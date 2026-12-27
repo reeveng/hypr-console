@@ -1,6 +1,6 @@
 /*! Network interface logic.
 
-The `interface` module deals with the *network interfaces*. It filters incoming frames,
+The `interface` module deals with the *network interfaces*. It screens incoming frames,
 provides lookup and caching of hardware addresses, and handles management packets.
 */
 

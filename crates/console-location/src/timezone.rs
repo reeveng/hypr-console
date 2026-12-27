@@ -28,6 +28,9 @@
 //! one thing kept: a zone's name in the defaults, which is still not an
 //! address. With nothing chosen the clock's zone answers, as it always has.
 
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::path::Path;
@@ -78,7 +81,7 @@ impl CachedLocation {
   ) -> Result<Coordinates, Never> {
     let fresh = self
       .0
-      .filter(|(asked, _)| now.saturating_duration_since(*asked) < KEEP_FOR);
+      .reject(|(asked, _)| !(now.time_since_or_zero(*asked) < KEEP_FOR));
 
     match fresh {
       Some((_, at)) => return Ok(at),
@@ -101,7 +104,12 @@ impl LocalTimezone {
   pub fn run<Value, Error>(
     effect: impl Effect<Value, Error, (LocalDefaults, LocalFiles)>,
   ) -> Result<Value, Error> {
-    effect.run(&mut (LocalDefaults, LocalFiles))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<(LocalDefaults, LocalFiles), Error, ()> {
+    |_: &mut ()| Ok((LocalDefaults, LocalFiles))
   }
 }
 
@@ -109,7 +117,7 @@ impl LocalTimezone {
 pub fn current<Dependency: Store>() -> impl Effect<Option<String>, Never, Dependency> {
   |settings: &mut Dependency| {
     let told = console_defaults::setting(CHOSEN).run(settings)?;
-    Ok(told.filter(|zone| !zone.is_empty()))
+    Ok(told.reject(|zone| zone.is_empty()))
   }
 }
 
@@ -162,8 +170,8 @@ pub fn zones(table: &str) -> Result<Vec<String>, Never> {
   Ok(
     table
       .lines()
-      .filter(|line| !line.starts_with('#'))
-      .filter_map(|line| line.split('\t').nth(2))
+      .reject(|line| line.starts_with('#'))
+      .flat_map(|line| line.split('\t').nth(2))
       .map(str::to_string)
       .collect(),
   )
@@ -301,7 +309,7 @@ pub fn city(zone: Zone<'_>) -> Result<String, Never> {
 }
 
 pub fn at(zone: Zone<'_>, table: &str) -> Result<Option<Coordinates>, Never> {
-  for line in table.lines().filter(|line| !line.starts_with('#')) {
+  for line in table.lines().reject(|line| line.starts_with('#')) {
     let mut columns = line.split('\t');
 
     let place = match columns.nth(1) {
@@ -389,15 +397,15 @@ fn degrees(said: &str) -> Result<Option<f64>, Never> {
 
   let digits = match said
     .get(1..)
-    .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))
+    .reject(|digits| !digits.bytes().all(|byte| byte.is_ascii_digit()))
   {
     Some(digits) => digits,
     None => return Ok(None),
   };
 
   let parts = match digits.len() {
-    4 | 5 => digits.split_at_checked(digits.len().saturating_sub(2)),
-    6 | 7 => digits.split_at_checked(digits.len().saturating_sub(4)),
+    4 | 5 => digits.split_at_checked(digits.len().within_limits_subtract(2)),
+    6 | 7 => digits.split_at_checked(digits.len().within_limits_subtract(4)),
     _ => None,
   };
   let (written_whole, rest) = match parts {

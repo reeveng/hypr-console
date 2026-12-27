@@ -1,9 +1,27 @@
 //! Typed async service acquisition. Composed layers share one acquisition scope.
 
+use core::future::Future;
 use std::sync::Arc;
 
 use super::Effect;
+use crate::Exit;
 
+#[doc = r#"
+`AsyncLayer<S, E, R>` builds `S` from `R` or fails with `E`. Use `value` for
+an existing service, `effect` for a fresh one and `scoped` for resources
+whose release must wait for the scope to drain. Share an acquisition by
+putting it before a `zip`. Running two copies of a constructor acquires twice.
+
+```
+use console_core_effect::{AsyncLayer, Effect, Exit, Runtime};
+
+struct Device(u32);
+let device = AsyncLayer::effect(Effect::from_sync(|port: &u32| Ok(Device(*port))));
+let read = Effect::<u32, (), Device>::from_sync(|device| Ok(device.0));
+let program = AsyncLayer::value(7).then(device).provide(read);
+assert!(matches!(Runtime::default().run(program, ()), Exit::Success(7)));
+```
+"#]
 #[must_use]
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
@@ -44,6 +62,23 @@ where
     Self(acquire)
   }
 
+  #[doc = "Construct a fresh service on each run from the required environment."]
+  pub fn effect(acquire: Effect<S, E, R>) -> Self {
+    Self::new(acquire.map(Arc::new))
+  }
+
+  #[doc = "Release the service once after the program and its children finish."]
+  pub fn scoped<F>(
+    acquire: Effect<S, E, R>,
+    release: impl Fn(Arc<S>) -> F + Send + Sync + 'static,
+  ) -> Self
+  where
+    F: Future<Output = Result<(), E>> + Send + 'static,
+  {
+    Self::new(Effect::acquire_release(acquire, release))
+  }
+
+  #[doc = "Share an existing value across runs of this recipe."]
   pub fn value(service: S) -> Self {
     let shared = Arc::new(service);
     Self::new(Effect::from_async(move |_| {
@@ -57,10 +92,33 @@ where
   where
     A: Send + 'static,
   {
-    self
-      .0
-      .and_then(move |service| program.clone().requiring(move |_| Arc::clone(&service)))
-      .scoped()
+    self.supply(program).scoped()
+  }
+
+  #[doc = "Keep one open scope across the graph. Closing it between constructors"]
+  #[doc = "would release the upstream service before the program could use it."]
+  fn supply<A: Send + 'static>(self, program: Effect<A, E, S>) -> Effect<A, E, R> {
+    Effect::recipe(move |context| {
+      let acquisition = self.0.run(context.clone());
+      let body = program.clone();
+      async move {
+        match acquisition.await {
+          Exit::Success(service) => {
+            let Ok(provided) = context.with_services(service);
+            body.run(provided).await
+          }
+          Exit::Failure(cause) => Exit::Failure(cause),
+        }
+      }
+    })
+  }
+
+  #[doc = "Supply this layer to a dependent constructor, hiding the upstream service."]
+  pub fn then<T>(self, next: AsyncLayer<T, E, S>) -> AsyncLayer<T, E, R>
+  where
+    T: Send + Sync + 'static,
+  {
+    AsyncLayer::new(self.supply(next.0))
   }
 
   #[doc = "Build two services in order against the same input service."]
@@ -68,12 +126,7 @@ where
   where
     T: Send + Sync + 'static,
   {
-    AsyncLayer::new(self.0.and_then(move |first| {
-      other
-        .0
-        .clone()
-        .map(move |second| Arc::new((Arc::clone(&first), second)))
-    }))
+    AsyncLayer::effect(self.0.zip(other.0))
   }
 
   #[doc = "Acquire the dependency once and pass it to the dependent layer."]

@@ -10,7 +10,7 @@ console-operating-system-calendar.workspace = true
 console-core-never.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-calendar-linux.workspace = true
+console-operating-system-linux-calendar.workspace = true
 
 [lints]
 workspace = true

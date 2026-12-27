@@ -11,6 +11,7 @@ autoexamples = false
 description = "Unicode 17 extended and legacy grapheme boundaries for contiguous UTF-8 text"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 

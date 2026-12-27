@@ -91,6 +91,7 @@ pub(super) fn normalize_renderer_ids<'a>(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::svg::SvgPipeline;
 
@@ -119,7 +120,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&output).unwrap();
             let target = document
                 .descendants()
-                .filter(|node| node.attribute("id") == Some("embed-node"))
+                .reject(|node| node.attribute("id") != Some("embed-node"))
                 .collect::<Vec<_>>();
             assert_eq!(target.len(), 1);
             assert!(target[0].has_tag_name("g"));

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -171,7 +172,7 @@ impl WardleyTypographyThemePlan {
                 &["themeVariables", "wardley", "fontFamily"],
             )
             .map(|font| crate::config::normalize_css_font_family(&font))
-            .filter(|font| !font.is_empty())
+            .reject(|font| font.is_empty())
             .map(String::into_boxed_str),
             inherited_font_stack: InheritedFontStackPlan::resolve_property_local(
                 theme,
@@ -490,7 +491,7 @@ fn wardley_direct_text_fill_routes(
         .family_mechanism_routes()
         .iter()
         .copied()
-        .filter_map(|route| match route.mechanism() {
+        .flat_map(|route| match route.mechanism() {
             FamilyThemeMechanism::RuleFacet {
                 rule_index,
                 target: ThemeTarget::Text,
@@ -524,7 +525,7 @@ fn wardley_unsupported_routes(
         .family_mechanism_routes()
         .iter()
         .copied()
-        .filter_map(|route| {
+        .flat_map(|route| {
             if matches!(route.mechanism(),
                 FamilyThemeMechanism::RuleFacet { target, .. }
                 | FamilyThemeMechanism::OrdinalPalette { target }

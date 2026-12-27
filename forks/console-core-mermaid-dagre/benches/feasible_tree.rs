@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use dugong::graphlib::{Graph, GraphOptions};
 use dugong::rank;
@@ -59,18 +60,18 @@ fn build_dag_spec(name: &str, node_count: usize, fanout: usize) -> GraphSpec {
     let node_ids: Vec<String> = (0..node_count).map(|i| format!("{name}_n{i}")).collect();
     let mut edges: Vec<(usize, usize, usize, f64)> = Vec::new();
 
-    for i in 0..node_count.saturating_sub(1) {
+    for i in 0..node_count.within_limits_subtract(1) {
         edges.push((i, i + 1, 1, 2.0));
     }
     for i in 0..node_count {
         for k in 2..=(fanout + 1) {
-            let to = i.saturating_add(k);
+            let to = i.within_limits_add(k);
             if to >= node_count {
                 break;
             }
             edges.push((i, to, 1, 1.0));
         }
-        let to = i.saturating_add(10);
+        let to = i.within_limits_add(10);
         if to < node_count {
             edges.push((i, to, 2, 0.5));
         }

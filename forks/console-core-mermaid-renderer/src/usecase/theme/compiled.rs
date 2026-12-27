@@ -1,5 +1,7 @@
 //! Family-owned theme terminals shared by Usecase measurement and SVG emission.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -691,7 +693,7 @@ impl UsecaseThemePlan {
             theme
                 .family_mechanism_routes()
                 .len()
-                .saturating_add(surface.source.len()),
+                .within_limits_add(surface.source.len()),
         )?;
         let resolved = if surface.textual {
             theme.text_style_with_work_meter(
@@ -780,7 +782,7 @@ impl UsecaseThemePlan {
                 capability: supported
                     .then(|| capability(property, &resolved))
                     .flatten()
-                    .filter(|_| !(property == ResolvedStyleProperty::Effect && style.clear_effect)),
+                    .reject(|_| property == ResolvedStyleProperty::Effect && style.clear_effect),
                 residual: (!supported).then(|| {
                     facet.map_or(
                         FamilyThemeResidualReason::UnsupportedTypography,
@@ -908,10 +910,10 @@ impl UsecaseThemePlan {
         work.charge_adapter(
             edges
                 .len()
-                .saturating_add(self.edges.len())
-                .saturating_add(self.edge_labels.len())
-                .saturating_add(self.edge_backgrounds.len())
-                .saturating_add(self.markers.len()),
+                .within_limits_add(self.edges.len())
+                .within_limits_add(self.edge_labels.len())
+                .within_limits_add(self.edge_backgrounds.len())
+                .within_limits_add(self.markers.len()),
         )?;
         let retained: std::collections::HashSet<_> = edges
             .iter()
@@ -967,7 +969,7 @@ impl UsecaseThemePlan {
     pub(crate) fn expected_effect_applications(&self) -> usize {
         self.shells
             .values()
-            .filter(|style| style.shadow.is_some())
+            .reject(|style| style.shadow.is_none())
             .count()
     }
 
@@ -1045,7 +1047,7 @@ fn source_styles(
 
     ::core::result::Result::Ok(super::super::measure::styles(model, classes, inline)
         .into_iter()
-        .filter_map(|(key, value)| {
+        .flat_map(|(key, value)| {
             let declared = format!("{key}:{value}");
             let style_declaration = crate::mermaid_style::parse_style_declaration(&declared)?;
             let property = style_declaration.property().to_owned();

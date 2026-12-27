@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Packet {
     pub track: usize,
@@ -133,8 +135,8 @@ impl<S: ByteSource> Demuxer<S> {
                 .file
                 .cues
                 .iter()
-                .filter(|c| c.time as i64 <= ticks)
-                .filter_map(|c| c.positions.iter().find(|p| p.track == tn).map(|p| (c.time, *p)))
+                .reject(|c| !(c.time as i64 <= ticks))
+                .flat_map(|c| c.positions.iter().find(|p| p.track == tn).map(|p| (c.time, *p)))
                 .next_back()
                 .or_else(|| self.file.cues.iter().find_map(|c| c.positions.iter().find(|p| p.track == tn).map(|p| (c.time, *p))));
             if let Some((_, cp)) = cue
@@ -174,10 +176,10 @@ impl<S: ByteSource> Demuxer<S> {
         let (ci, blocks) = scan_cluster(&mut io, &h, self.file.segment_end, &self.file.tracks, &mut warnings)?;
         let t = &self.file.tracks[track];
         let mut frames = Vec::new();
-        for b in blocks.iter().filter(|b| b.track == track && b.keyframe) {
+        for b in blocks.iter().reject(|b| b.track != track || !b.keyframe) {
             expand(b, t, self.file.info.timestamp_scale, 0, &mut frames);
         }
-        let best = frames.iter().filter(|f| f.pts <= ticks).max_by_key(|f| f.pts).or_else(|| frames.iter().min_by_key(|f| f.pts)).copied();
+        let best = frames.iter().reject(|f| !(f.pts <= ticks)).max_by_key(|f| f.pts).or_else(|| frames.iter().min_by_key(|f| f.pts)).copied();
         let Some(f) = best else { return Ok(None) };
         let sp = SeekPoint { track, pts: f.pts, pts_ns: f.pts_ns, sample: None, cluster_offset: ci.offset, block_offset: f.block_offset };
         self.position_at(ci, f.block_offset, f.lace);

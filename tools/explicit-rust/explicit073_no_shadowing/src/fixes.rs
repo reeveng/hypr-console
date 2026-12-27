@@ -1,5 +1,6 @@
 //! Rename a binding by its HIR ID and edit only references to that binding.
 
+use console_core_iteration::reject::*;
 use std::collections::{HashMap, HashSet};
 
 use rustc_hir::def::Res;
@@ -193,7 +194,7 @@ impl<'a, 'tcx> Renames<'a, 'tcx> {
             let usage = self
                 .reviewed_calls
                 .get(&arguments.close)
-                .filter(|(begin, _)| *begin < arguments.open)
+                .reject(|(begin, _)| !(*begin < arguments.open))
                 .map_or(MacroUse::Unknown, |(_, kind)| *kind);
             let mut captured = false;
             for token in &arguments.tokens {

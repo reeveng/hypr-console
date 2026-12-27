@@ -3,6 +3,8 @@
 //! generators before they were rewritten under the workspace's rules, so a
 //! rewrite that moves one coefficient by one bit is red here.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_audio_windows::{
   Extent, Gain, KaiserAlpha, WindowType, generate_window, vorbis_half,
 };
@@ -43,7 +45,7 @@ fn rows() -> Result<Vec<(String, u64)>, Never> {
       for (half, extent) in [("true", Extent::Half), ("false", Extent::Whole)] {
         for scale in [1.0f32, 0.5, 2.0] {
           let Ok(length) = index(size);
-          let mut window = vec![42.0; length.saturating_add(3).min(1027)];
+          let mut window = vec![42.0; length.within_limits_add(3).min(1027)];
 
           let Ok(()) = generate_window(kind, Gain(scale), size, extent, &mut window);
           let Ok(hash) = folded(&window);
@@ -62,12 +64,12 @@ fn every_window_comes_out_as_it_did_before_the_rewrite() {
   let Ok(found) = rows();
   let wrong: Vec<&str> = found
     .iter()
-    .filter(|(name, digest)| {
+    .reject(|(name, digest)| {
       GOLDEN
         .iter()
         .find(|(wanted, _)| wanted == name)
         .map(|(_, expected)| expected)
-        != Some(digest)
+        == Some(digest)
     })
     .map(|(name, _)| name.as_str())
     .collect();

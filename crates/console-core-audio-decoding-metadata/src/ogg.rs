@@ -1,5 +1,6 @@
 //! The identification and comment packets, followed by the final page's sample clock.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
@@ -22,11 +23,11 @@ fn final_page<R: Read + Seek>(reader: &mut R) -> Result<Option<PageHeader>, Pars
   let mut end = end_of_source;
   let mut window = [0u8; 65_536];
   let Ok(width) = length(&window);
-  let step = width.saturating_sub(4).max(1);
+  let step = width.within_limits_subtract(4).max(1);
 
-  'windows: for _window in 0..end_of_source.wrapping_div(step).saturating_add(1) {
-    let start = end.saturating_sub(width);
-    let Ok(size) = index(end.saturating_sub(start));
+  'windows: for _window in 0..end_of_source.wrapping_div(step).within_limits_add(1) {
+    let start = end.within_limits_subtract(width);
+    let Ok(size) = index(end.within_limits_subtract(start));
     let bytes = window.get_mut(..size).ok_or(Malformed::Short)?;
 
     reader.seek(SeekFrom::Start(start))?;
@@ -40,7 +41,7 @@ fn final_page<R: Read + Seek>(reader: &mut R) -> Result<Option<PageHeader>, Pars
 
       let Ok(offset_2) = fitted::<_, u64>(offset);
 
-      reader.seek(SeekFrom::Start(start.saturating_add(offset_2)))?;
+      reader.seek(SeekFrom::Start(start.within_limits_add(offset_2)))?;
 
       match Page::read(reader) {
         Ok(page) => return Ok(Some(page.header)),
@@ -60,7 +61,7 @@ fn final_page<R: Read + Seek>(reader: &mut R) -> Result<Option<PageHeader>, Pars
 
     match start {
       0 => break 'windows,
-      _earlier => end = start.saturating_add(3),
+      _earlier => end = start.within_limits_add(3),
     }
   }
 
@@ -122,8 +123,8 @@ fn read<R: Read + Seek>(reader: &mut R, codec: Codec) -> Result<Contents, ParseE
     Some(last) => {
       let samples = last
         .granule_position
-        .saturating_sub(first.granule_position)
-        .saturating_sub(skip);
+        .within_limits_subtract(first.granule_position)
+        .within_limits_subtract(skip);
 
       match (samples, rate) {
         (0, _) | (_, 0) => Ok(Duration::ZERO),

@@ -1,4 +1,7 @@
 #[cfg(test)]
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::WithinLimitsSubtract;
+#[cfg(test)]
 use std::cell::Cell;
 
 #[cfg(feature = "editor-facts")]
@@ -74,7 +77,7 @@ pub(super) fn scan_flowchart_accessibility_controlled(
 ) -> OperationControlResult<FlowchartAccessibilityScan> {
     #[cfg(test)]
     FLOWCHART_ACCESSIBILITY_SCAN_COUNT
-        .set(FLOWCHART_ACCESSIBILITY_SCAN_COUNT.get().saturating_add(1));
+        .set(FLOWCHART_ACCESSIBILITY_SCAN_COUNT.get().within_limits_add(1));
 
     control.checkpoint()?;
     let mut masked = code.as_bytes().to_vec();
@@ -90,7 +93,7 @@ pub(super) fn scan_flowchart_accessibility_controlled(
         let line_end = next_line_end_controlled(code, start, control)?;
         let line = &code[start..line_end];
         let trimmed = line.trim_start();
-        let prefix_start = start.wrapping_add(line.len().saturating_sub(trimmed.len()));
+        let prefix_start = start.wrapping_add(line.len().within_limits_subtract(trimmed.len()));
 
         match trimmed.strip_prefix("accTitle") {
             Some(after_prefix) => {
@@ -121,7 +124,7 @@ pub(super) fn scan_flowchart_accessibility_controlled(
         };
 
         let rest = after_prefix.trim_start();
-        let whitespace = after_prefix.len().saturating_sub(rest.len());
+        let whitespace = after_prefix.len().within_limits_subtract(rest.len());
         let delimiter_start = prefix_start.wrapping_add("accDescr".len()).wrapping_add(whitespace);
 
         match rest.strip_prefix(':') {

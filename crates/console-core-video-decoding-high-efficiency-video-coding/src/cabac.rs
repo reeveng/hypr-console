@@ -23,6 +23,23 @@ pub struct Initialization {
   pub qp: i32,
 }
 
+fn initialized_context(qp: i32, value: u8) -> std::result::Result<u8, Never> {
+  let slope = i32::from(value.wrapping_shr(4))
+    .wrapping_mul(5)
+    .wrapping_sub(45);
+  let offset = i32::from(value & 15).wrapping_shl(3).wrapping_sub(16);
+  let pre = slope
+    .wrapping_mul(qp)
+    .wrapping_shr(4)
+    .wrapping_add(offset)
+    .clamp(1, 126);
+  let bits = match pre {
+    ..=63 => 63i32.wrapping_sub(pre).wrapping_shl(1),
+    _ => pre.wrapping_sub(64).wrapping_shl(1) | 1,
+  };
+  wrapped::<_, u8>(bits)
+}
+
 fn init_contexts(
   contexts: &mut Contexts,
   initialization: Initialization,
@@ -36,20 +53,7 @@ fn init_contexts(
   let qp = initialization.qp.clamp(0, 51);
 
   for (state, &value) in contexts.iter_mut().zip(parameters) {
-    let slope = i32::from(value.wrapping_shr(4))
-      .wrapping_mul(5)
-      .wrapping_sub(45);
-    let offset = i32::from(value & 15).wrapping_shl(3).wrapping_sub(16);
-    let pre = slope
-      .wrapping_mul(qp)
-      .wrapping_shr(4)
-      .wrapping_add(offset)
-      .clamp(1, 126);
-    let bits = match pre {
-      ..=63 => 63i32.wrapping_sub(pre).wrapping_shl(1),
-      _ => pre.wrapping_sub(64).wrapping_shl(1) | 1,
-    };
-    let Ok(encoded) = wrapped::<_, u8>(bits);
+    let Ok(encoded) = initialized_context(qp, value);
     *state = encoded;
   }
 

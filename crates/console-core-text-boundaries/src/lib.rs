@@ -8,6 +8,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod properties;
 
 use console_core_never::Never;
@@ -296,7 +297,7 @@ impl<'text> Iterator for GraphemeIndices<'text> {
     let start = self.position;
     let Ok(bytes) = fitted::<_, u64>(cluster.len());
 
-    self.position = self.position.saturating_add(bytes);
+    self.position = self.position.within_limits_add(bytes);
 
     Some((start, cluster))
   }

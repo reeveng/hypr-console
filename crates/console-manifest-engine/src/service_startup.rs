@@ -73,27 +73,74 @@ impl<'a> SingleEffectMachine for Startup<'a> {
     state: State,
     report: Report<'a>,
   ) -> Result<SingleTransition<State, Effect<'a>>, Never> {
-    let (next, effect) = match (state, report) {
-      (State::Reloading, Report::ReloadAttempted) => (State::Starting, Some(Effect::Start)),
-      (State::Starting, Report::Started(attempted)) => {
-        (State::Checking, Some(Effect::Check(attempted)))
-      }
-      (State::Checking, Report::Checked(checked)) => match checked.failed.as_slice() {
-        [] => (State::Finished(Ok(())), None),
-        [_, ..] => (State::Restoring, Some(Effect::Restore(checked))),
-      },
-      (State::Restoring, Report::Restored(failed)) => {
-        (State::Finished(Err(Unapplied::Restore(failed))), None)
-      }
-      (unchanged, _) => (unchanged, None),
-    };
-
-    Ok(SingleTransition {
+match (state, report) {
+      (State::Reloading, Report::ReloadAttempted) => {
+        let (next, effect) = (State::Starting, Some(Effect::Start));
+        Ok(SingleTransition {
       state: next,
       effect,
     })
+      },
+      (State::Starting, Report::Started(attempted)) => {
+        let (next, effect) = {
+        (State::Checking, Some(Effect::Check(attempted)))
+      };
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+      split_rest => Self::handle_continued(split_rest.0, split_rest.1),
+    }
   }
 }
+
+impl<'a> Startup<'a> {
+
+  fn handle_continued(
+    state: State,
+    report: Report<'a>,
+  ) -> Result<SingleTransition<State, Effect<'a>>, Never> {
+    match (state, report) {
+      (State::Checking, Report::Checked(checked)) => {
+        let (next, effect) = match checked.failed.as_slice() {
+        [] => (State::Finished(Ok(())), None),
+        [_, ..] => (State::Restoring, Some(Effect::Restore(checked))),
+      };
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+      (State::Restoring, Report::Restored(failed)) => {
+        let (next, effect) = {
+        (State::Finished(Err(Unapplied::Restore(failed))), None)
+      };
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+      split_rest => Self::handle_continued_2(split_rest.0, split_rest.1),
+    }
+  }
+
+  fn handle_continued_2(
+    state: State,
+    report: Report<'a>,
+  ) -> Result<SingleTransition<State, Effect<'a>>, Never> {
+    match (state, report) {
+      (unchanged, _) => {
+        let (next, effect) = (unchanged, None);
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+    }
+  }
+}
+
 
 #[cfg(test)]
 mod tests {

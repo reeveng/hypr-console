@@ -20,8 +20,10 @@
 //! The disk is not read here. Standing on a thing by name needs to know where
 //! that name is in the folder, so the folder's names are handed in.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::session::{Tab, View};
 use console_core_never::Never;
@@ -209,7 +211,7 @@ impl Machine for Files {
     event: Event<FilesEvent>,
     effects: &mut Effects,
   ) -> Result<Standing, Never> {
-    let Ok(decided) = decide(state, &event);
+    let Ok(decided) = decide(state, event);
 
     decided.offered(effects)
   }
@@ -219,7 +221,7 @@ type Effects = Queue<Effect<FilesEffect>>;
 
 fn decide(
   state: Standing,
-  event: &Event<FilesEvent>,
+  event: Event<FilesEvent>,
 ) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
   let heard = match event {
     Event::Custom(heard) => heard,
@@ -236,91 +238,106 @@ fn decide(
     }
   };
 
-  let Ok(turn) = match heard {
-    FilesEvent::Places { now, previous } => {
-      let Ok(updated) = changed_places(state, now, previous);
-      Transition::without_effects(updated)
-    }
-    FilesEvent::Typed { tab, word } => {
-      let Ok(typed) = search_text(&state, *tab);
-
-      let Ok(with) = with_typed(&state, *tab, word);
-
-      match typed.cmp(word) {
-        core::cmp::Ordering::Equal => Transition::without_effects(state),
-        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
-          Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(0))])
-        }
-      }
-    }
-
-    FilesEvent::LookingFor { tab, word } => {
-      let Ok(with) = with_typed(&state, *tab, word);
-
-      Transition::without_effects(with)
-    }
-
-    FilesEvent::Opened { tab, onto, row } => {
-      let Ok(with) = with_onto(&state, *tab, onto.clone());
-
-      Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(*row))])
-    }
-
-    FilesEvent::Entered { tab, name, at } => {
-      let Ok(row) = first_thing(&state, *tab);
-
-      let Ok(held) = walked(&state, *tab, std::slice::from_ref(name), Line(*at));
-
-      let Ok(here) = here(&held, *tab);
-
-      Transition::new(
-        held,
-        vec![
-          Effect::Custom(FilesEffect::Replace(row)),
-          Effect::Custom(FilesEffect::WantingPictures(here)),
-        ],
-      )
-    }
-
-    FilesEvent::Walked { tab, steps } => {
-      let Ok(row) = first_thing(&state, *tab);
-
-      let Ok(held) = walked(&state, *tab, steps, Line(row));
-
-      let Ok(here) = here(&held, *tab);
-
-      Transition::new(
-        held,
-        vec![
-          Effect::Custom(FilesEffect::Replace(row)),
-          Effect::Custom(FilesEffect::WantingPictures(here)),
-        ],
-      )
-    }
-
-    FilesEvent::Up { tab } => went_up(&state, *tab),
-
+  match heard {
+    FilesEvent::Places { now, previous } => places_turn(state, &now, &previous),
+    FilesEvent::Typed { tab, word } => typed_turn(state, tab, &word),
+    FilesEvent::LookingFor { tab, word } => looking_turn(state, tab, &word),
+    FilesEvent::Opened { tab, onto, row } => opened_turn(state, &onto, TabAt { tab, at: row }),
+    FilesEvent::Entered { tab, name, at } => entered_turn(state, &name, TabAt { tab, at }),
+    FilesEvent::Walked { tab, steps } => walked_turn(state, tab, &steps),
+    FilesEvent::Up { tab } => went_up(&state, tab),
     FilesEvent::Copy(holding) => Transition::without_effects(Standing {
-      holding: Some(holding.clone()),
+      holding: Some(holding),
       ..state
     }),
-
     FilesEvent::Paste => Transition::new(
-      Standing {
-        holding: None,
-        ..state
-      },
+      Standing { holding: None, ..state },
       vec![Effect::Custom(FilesEffect::Replace(LINE))],
     ),
+    FilesEvent::Arrived { tab, names } => arrived(&state, tab, &names),
+    FilesEvent::Viewed { tab, position } => viewed(state, tab, position),
+    FilesEvent::Back { tab } => back(&state, tab),
+  }
+}
 
-    FilesEvent::Arrived { tab, names } => arrived(&state, *tab, names),
+fn places_turn(
+  state: Standing,
+  now: &[Place],
+  previous: &[Option<u32>],
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let Ok(updated) = changed_places(state, now, previous);
 
-    FilesEvent::Viewed { tab, position } => viewed(state, *tab, position.clone()),
+  Transition::without_effects(updated)
+}
 
-    FilesEvent::Back { tab } => back(&state, *tab),
-  };
+fn typed_turn(state: Standing, tab: u32, word: &str) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let Ok(typed) = search_text(&state, tab);
+  let Ok(with) = with_typed(&state, tab, word);
 
-  Ok(turn)
+  match typed.as_str().cmp(word) {
+    core::cmp::Ordering::Equal => Transition::without_effects(state),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+      Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(0))])
+    }
+  }
+}
+
+fn looking_turn(state: Standing, tab: u32, word: &str) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let Ok(with) = with_typed(&state, tab, word);
+
+  Transition::without_effects(with)
+}
+
+struct TabAt {
+  tab: u32,
+  at: u32,
+}
+
+fn opened_turn(
+  state: Standing,
+  onto: &Destination,
+  place: TabAt,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let Ok(with) = with_onto(&state, place.tab, onto.clone());
+
+  Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(place.at))])
+}
+
+fn entered_turn(
+  state: Standing,
+  name: &str,
+  place: TabAt,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let Ok(row) = first_thing(&state, place.tab);
+  let named = name.to_string();
+  let Ok(held) = walked(&state, place.tab, std::slice::from_ref(&named), Line(place.at));
+  let Ok(here) = here(&held, place.tab);
+
+  Transition::new(
+    held,
+    vec![
+      Effect::Custom(FilesEffect::Replace(row)),
+      Effect::Custom(FilesEffect::WantingPictures(here)),
+    ],
+  )
+}
+
+fn walked_turn(
+  state: Standing,
+  tab: u32,
+  steps: &[String],
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let Ok(row) = first_thing(&state, tab);
+  let Ok(held) = walked(&state, tab, steps, Line(row));
+  let Ok(here) = here(&held, tab);
+
+  Transition::new(
+    held,
+    vec![
+      Effect::Custom(FilesEffect::Replace(row)),
+      Effect::Custom(FilesEffect::WantingPictures(here)),
+    ],
+  )
 }
 
 fn changed_places(
@@ -332,7 +349,7 @@ fn changed_places(
   let retained: BTreeMap<_, _> = previous
     .iter()
     .enumerate()
-    .filter_map(|(slot, former)| {
+    .flat_map(|(slot, former)| {
       let Ok(next) = console_core_number_conversion::fitted::<_, u32>(slot);
       former.map(|old| (old, next))
     })
@@ -341,7 +358,7 @@ fn changed_places(
     .places
     .iter()
     .enumerate()
-    .filter_map(|(slot, place)| {
+    .flat_map(|(slot, place)| {
       let Ok(former) = console_core_number_conversion::fitted::<_, u32>(slot);
       (!retained.contains_key(&former)).then_some(place.path.as_path())
     })
@@ -378,18 +395,10 @@ fn changed_places(
   changed.stand_on = state
     .stand_on
     .and_then(|(tab, name)| retained.get(&tab).map(|next| (*next, name)));
-  changed.viewports = state
-    .viewports
-    .into_iter()
-    .filter_map(|(mut viewport, position)| {
-      let next = retained.get(&viewport.tab)?;
-      viewport.tab = *next;
-
-      Some((viewport, position))
-    })
-    .collect();
-  changed.holding = state.holding.filter(|holding| {
-    holding
+  let Ok(viewports) = kept_viewports(state.viewports, &retained);
+  changed.viewports = viewports;
+  changed.holding = state.holding.reject(|holding| {
+    !holding
       .paths
       .iter()
       .all(|path| !path.ancestors().any(|ancestor| removed.contains(ancestor)))
@@ -402,108 +411,159 @@ fn changed_places(
   changed.recalled.active = changed
     .recalled
     .active
-    .filter(|path| !removed.contains(path.as_path()));
+    .reject(|path| removed.contains(path.as_path()));
 
   Ok(changed)
+}
+
+fn kept_viewports(
+  viewports: BTreeMap<Viewport, PagePosition>,
+  retained: &BTreeMap<u32, u32>,
+) -> Result<BTreeMap<Viewport, PagePosition>, Never> {
+  Ok(
+    viewports
+      .into_iter()
+      .flat_map(|(mut viewport, position)| {
+        match retained.get(&viewport.tab) {
+          Some(next) => {
+            viewport.tab = *next;
+
+            Some((viewport, position))
+          }
+          None => None,
+        }
+      })
+      .collect(),
+  )
 }
 
 fn viewport(state: &Standing, tab: u32) -> Result<Viewport, Never> {
   let Ok(folder) = here(state, tab);
   let Ok(onto) = onto(state, tab);
-  let pane = match onto {
+  let Ok(pane) = pane_of(state, tab, onto);
+
+  Ok(Viewport { tab, folder, pane })
+}
+
+fn pane_of(state: &Standing, tab: u32, onto: Destination) -> Result<Pane, Never> {
+  Ok(match onto {
     Destination::Folder => {
       let Ok(word) = search_text(state, tab);
+
       Pane::Folder(word)
     }
     Destination::Here { .. } => Pane::Here,
     Destination::Ways { thing, .. } => Pane::Ways(thing.name),
-    Destination::Programs { thing, use_, .. } => match use_ {
-      ProgramUse::Edit => Pane::Editors(thing.name),
-      ProgramUse::Open => Pane::Openers(thing.name),
-    },
-  };
+    Destination::Programs { thing, use_, .. } => {
+      let Ok(pane) = program_pane(thing.name, use_);
 
-  Ok(Viewport { tab, folder, pane })
+      pane
+    }
+  })
+}
+
+fn program_pane(name: String, use_: ProgramUse) -> Result<Pane, Never> {
+  Ok(match use_ {
+    ProgramUse::Edit => Pane::Editors(name),
+    ProgramUse::Open => Pane::Openers(name),
+  })
 }
 
 pub(crate) fn position(state: &Standing, tab: u32) -> Result<Option<PagePosition>, Never> {
   let Ok(current) = viewport(state, tab);
 
   match state.viewports.get(&current) {
-    Some(position) => return Ok(Some(position.clone())),
-    None => {}
+    Some(position) => Ok(Some(position.clone())),
+    None => remembered(state, tab, &current),
   }
+}
 
+fn remembered(state: &Standing, tab: u32, current: &Viewport) -> Result<Option<PagePosition>, Never> {
   match &current.pane {
     Pane::Folder(word) => match word.as_str() {
-      "" => {}
-      _ => return Ok(None),
+      "" => stored_position(state, tab, &current.folder),
+      _ => Ok(None),
     },
-    Pane::Here | Pane::Ways(_) | Pane::Editors(_) | Pane::Openers(_) => {
-      return Ok(None);
-    }
+    Pane::Here | Pane::Ways(_) | Pane::Editors(_) | Pane::Openers(_) => Ok(None),
   }
+}
 
+fn stored_position(state: &Standing, tab: u32, folder: &Path) -> Result<Option<PagePosition>, Never> {
   let Ok(slot) = console_core_number_conversion::index(tab);
-  let position = state
-    .places
-    .get(slot)
-    .and_then(|place| state.recalled.tabs.get(&place.path))
-    .filter(|saved| saved.folder == current.folder)
-    .map(|saved| saved.position.clone());
 
-  Ok(position)
+  Ok(
+    state
+      .places
+      .get(slot)
+      .and_then(|place| state.recalled.tabs.get(&place.path))
+      .reject(|saved| saved.folder != folder)
+      .map(|saved| saved.position.clone()),
+  )
 }
 
 fn viewed(
-  mut state: Standing,
+  state: Standing,
   tab: u32,
   position: PagePosition,
 ) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
   let Ok(slot) = console_core_number_conversion::index(tab);
-
-  let place = {
-    let optional_place = state.places.get(slot);
-
-    match optional_place {
-      Some(matched_place) => matched_place,
-      ::core::option::Option::None => return Transition::without_effects(state),
-    }
+  let path = match state.places.get(slot) {
+    Some(place) => place.path.clone(),
+    None => return Transition::without_effects(state),
   };
-
   let Ok(current) = viewport(&state, tab);
+
+  store_view(state, path, current, position)
+}
+
+fn store_view(
+  mut state: Standing,
+  path: PathBuf,
+  current: Viewport,
+  position: PagePosition,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
   let remember = matches!(&current.pane, Pane::Folder(word) if word.is_empty());
 
   match ScrollPosition::from(remember) {
-    ScrollPosition::Persisted => {}
+    ScrollPosition::Persisted => keep_saved(state, path, current, position),
     ScrollPosition::Temporary => {
       let _ = state.viewports.insert(current, position);
-      return Transition::without_effects(state);
+
+      Transition::without_effects(state)
     }
   }
+}
 
+fn keep_saved(
+  mut state: Standing,
+  path: PathBuf,
+  current: Viewport,
+  position: PagePosition,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
   let saved = Tab {
     folder: current.folder.clone(),
     position: position.clone(),
   };
+  let Ok(same) = saved_view(&state, &path, &saved);
 
-  match SavedViewport::from(
-    state.recalled.active.as_ref() == Some(&place.path)
-      && state.recalled.tabs.get(&place.path) == Some(&saved),
-  ) {
-    SavedViewport::Current => {
-      return Transition::without_effects(state);
+  match same {
+    SavedViewport::Current => Transition::without_effects(state),
+    SavedViewport::Modified => {
+      let _ = state.viewports.insert(current, position);
+      state.recalled.active = Some(path.clone());
+      state.recalled.tabs.insert(path, saved);
+      let Ok(encoded) = state.recalled.encode();
+      let effects = encoded.map(|text| Effect::Custom(FilesEffect::Remember(text)));
+
+      Transition::new(state, effects.into_iter().collect())
     }
-    SavedViewport::Modified => {}
   }
+}
 
-  let _ = state.viewports.insert(current, position);
-  state.recalled.active = Some(place.path.clone());
-  state.recalled.tabs.insert(place.path.clone(), saved);
-  let Ok(encoded) = state.recalled.encode();
-  let effects = encoded.map(|text| Effect::Custom(FilesEffect::Remember(text)));
-
-  Transition::new(state, effects.into_iter().collect())
+fn saved_view(state: &Standing, path: &Path, saved: &Tab) -> Result<SavedViewport, Never> {
+  Ok(SavedViewport::from(
+    state.recalled.active.as_deref() == Some(path) && state.recalled.tabs.get(path) == Some(saved),
+  ))
 }
 
 enum ScrollPosition {
@@ -538,67 +598,121 @@ fn back(state: &Standing, tab: u32) -> Result<Transition<Standing, Effect<FilesE
   let word = search_text(state, tab)?;
   let onto = onto(state, tab)?;
 
-  match (onto, word.trim().is_empty()) {
-    (Destination::Folder, false) => {
-      let with = with_typed(state, tab, "")?;
+  retreat(state, tab, onto, EmptyWord::from(word.trim().is_empty()))
+}
 
-      Transition::new(
-        with,
-        vec![
-          Effect::Custom(FilesEffect::ForgetTyping),
-          Effect::Custom(FilesEffect::Replace(LINE)),
-        ],
-      )
-    }
+fn retreat(
+  state: &Standing,
+  tab: u32,
+  onto: Destination,
+  word: EmptyWord,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  match (onto, word) {
+    (Destination::Folder, EmptyWord::No) => clear_search(state, tab),
+    (Destination::Folder, EmptyWord::Yes) => climb_or_stay(state, tab),
+    (Destination::Here { from }, EmptyWord::Yes | EmptyWord::No)
+    | (Destination::Ways { from, .. }, EmptyWord::Yes | EmptyWord::No) => folder_from(state, TabAt { tab, at: from }),
+    (Destination::Programs { thing, from, .. }, EmptyWord::Yes | EmptyWord::No) => {
+      ways_from(state, thing, TabAt { tab, at: from })
+    },
+  }
+}
 
-    (Destination::Folder, true) => {
-      let at_top = at_top(state, tab)?;
+fn clear_search(state: &Standing, tab: u32) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let with = with_typed(state, tab, "")?;
 
-      match at_top {
-        Top::Yes => Transition::without_effects(state.clone()),
-        Top::No => went_up(state, tab),
-      }
-    }
+  Transition::new(
+    with,
+    vec![
+      Effect::Custom(FilesEffect::ForgetTyping),
+      Effect::Custom(FilesEffect::Replace(LINE)),
+    ],
+  )
+}
 
-    (Destination::Here { from }, _) | (Destination::Ways { from, .. }, _) => {
-      let with = with_onto(state, tab, Destination::Folder)?;
+fn climb_or_stay(state: &Standing, tab: u32) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let at_top = at_top(state, tab)?;
 
-      Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(from))])
-    }
+  match at_top {
+    Top::Yes => Transition::without_effects(state.clone()),
+    Top::No => went_up(state, tab),
+  }
+}
 
-    (Destination::Programs { thing, from, .. }, _) => {
-      let with = with_onto(state, tab, Destination::Ways { thing, from })?;
+fn folder_from(state: &Standing, place: TabAt) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let with = with_onto(state, place.tab, Destination::Folder)?;
 
-      Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(WAYS_START))])
+  Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(place.at))])
+}
+
+fn ways_from(
+  state: &Standing,
+  thing: Entry,
+  place: TabAt,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let with = with_onto(
+    state,
+    place.tab,
+    Destination::Ways { thing, from: place.at },
+  )?;
+
+  Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(WAYS_START))])
+}
+
+enum EmptyWord {
+  Yes,
+  No,
+}
+
+impl From<bool> for EmptyWord {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
 
-fn went_up(
-  state: &Standing,
-  tab: u32,
-) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+fn went_up(state: &Standing, tab: u32) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
   let mut walks = state.walks.clone();
+  let Ok(back_to) = climbed(&mut walks, tab);
 
+  match back_to {
+    Climbed::Missing => Transition::without_effects(state.clone()),
+    Climbed::At(row) => risen(state, walks, tab, row),
+  }
+}
+
+enum Climbed {
+  Missing,
+  At(Option<u32>),
+}
+
+fn climbed(walks: &mut [Walk], tab: u32) -> Result<Climbed, Never> {
   let Ok(slot) = console_core_number_conversion::index(tab);
-
   let walk = match walks.get_mut(slot) {
     Some(walk) => walk,
-    None => return Transition::without_effects(state.clone()),
+    None => return Ok(Climbed::Missing),
   };
-
   let back_to = walk.up()?;
-  let held = Standing {
-    walks,
-    ..state.clone()
-  };
+
+  Ok(Climbed::At(back_to))
+}
+
+fn risen(
+  state: &Standing,
+  walks: Vec<Walk>,
+  tab: u32,
+  back_to: Option<u32>,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let held = Standing { walks, ..state.clone() };
   let here = here(&held, tab)?;
 
   match back_to {
-    Some(back_to_2) => Transition::new(
+    Some(row) => Transition::new(
       held,
       vec![
-        Effect::Custom(FilesEffect::Replace(back_to_2)),
+        Effect::Custom(FilesEffect::Replace(row)),
         Effect::Custom(FilesEffect::WantingPictures(here)),
       ],
     ),
@@ -770,8 +884,8 @@ pub fn first_thing(state: &Standing, tab: u32) -> Result<u32, Never> {
 
   Ok(
     LINE
-      .saturating_add(2u32.saturating_mul(u32::from(below_top)))
-      .saturating_add(u32::from(state.holding.is_some())),
+      .within_limits_add(2u32.within_limits_multiply(u32::from(below_top)))
+      .within_limits_add(u32::from(state.holding.is_some())),
   )
 }
 
@@ -782,15 +896,19 @@ pub fn row_of(state: &Standing, tab: u32, name: &str, names: &[String]) -> Resul
     None => Ok(THE_FIRST_ROW),
   };
 
-  Ok(first.saturating_add(at))
+  Ok(first.within_limits_add(at))
 }
 
 pub fn closes(state: &Standing, tab: u32) -> Result<Closes, Never> {
   let onto = onto(state, tab)?;
   let typed = search_text(state, tab)?;
 
-  match (onto, typed.trim().is_empty()) {
-    (Destination::Folder, true) => {
+  closed(state, tab, onto, EmptyWord::from(typed.trim().is_empty()))
+}
+
+fn closed(state: &Standing, tab: u32, onto: Destination, word: EmptyWord) -> Result<Closes, Never> {
+  match (onto, word) {
+    (Destination::Folder, EmptyWord::Yes) => {
       let at_top = at_top(state, tab)?;
 
       Ok(match at_top {
@@ -798,16 +916,17 @@ pub fn closes(state: &Standing, tab: u32) -> Result<Closes, Never> {
         Top::No => Closes::No,
       })
     }
-    (Destination::Folder, false)
-    | (Destination::Here { .. }, _)
-    | (Destination::Programs { .. }, _)
-    | (Destination::Ways { .. }, _) => Ok(Closes::No),
+    (Destination::Folder, EmptyWord::No)
+    | (Destination::Here { .. }, EmptyWord::Yes | EmptyWord::No)
+    | (Destination::Programs { .. }, EmptyWord::Yes | EmptyWord::No)
+    | (Destination::Ways { .. }, EmptyWord::Yes | EmptyWord::No) => Ok(Closes::No),
   }
 }
 
 #[cfg(test)]
 mod tests {
 
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_state_machine::{Trace, run_from};
 
   use crate::doing::Carrying;
@@ -1118,7 +1237,7 @@ mod tests {
       }],
     );
 
-    assert_eq!(first_thing(&down.state, 0), Ok(LINE.saturating_add(2)));
+    assert_eq!(first_thing(&down.state, 0), Ok(LINE.within_limits_add(2)));
 
     let Ok(carrying) = said(
       &down.state,
@@ -1129,7 +1248,7 @@ mod tests {
       })],
     );
 
-    assert_eq!(first_thing(&carrying.state, 0), Ok(LINE.saturating_add(3)));
+    assert_eq!(first_thing(&carrying.state, 0), Ok(LINE.within_limits_add(3)));
   }
 
   #[test]
@@ -1162,7 +1281,7 @@ mod tests {
     assert_eq!(
       after.effects(),
       Ok(vec![Effect::Custom(FilesEffect::Replace(
-        first.saturating_add(1)
+        first.within_limits_add(1)
       ))])
     );
     assert_eq!(after.state.stand_on, None);

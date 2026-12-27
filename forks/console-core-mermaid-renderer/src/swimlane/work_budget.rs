@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(test)]
 use crate::RenderResourcePolicy;
 use crate::Result;
@@ -37,16 +38,16 @@ impl LayoutWorkBudget {
     }
 
     pub(super) fn preflight(&self, additional_ticks: usize) -> Result<()> {
-        let ticks = self.pending_ticks.saturating_add(additional_ticks);
+        let ticks = self.pending_ticks.within_limits_add(additional_ticks);
         let whole_units = ticks / self.ticks_per_work_unit;
         let work_units = whole_units
-            .saturating_add(usize::from(!ticks.is_multiple_of(self.ticks_per_work_unit)));
+            .within_limits_add(usize::from(!ticks.is_multiple_of(self.ticks_per_work_unit)));
         self.meter.preflight(work_units)?;
         Ok(())
     }
 
     pub(super) fn charge(&mut self, additional_ticks: usize) -> Result<()> {
-        let ticks = self.pending_ticks.saturating_add(additional_ticks);
+        let ticks = self.pending_ticks.within_limits_add(additional_ticks);
         let work_units = ticks / self.ticks_per_work_unit;
 
         match work_units {
@@ -92,11 +93,11 @@ impl LayoutWorkBudget {
 #[must_use]
 pub(super) fn unordered_pair_count(items: usize) -> usize {
     let (first, second) = if items.is_multiple_of(2) {
-        (items.wrapping_div(2), items.saturating_sub(1))
+        (items.wrapping_div(2), items.within_limits_subtract(1))
     } else {
-        (items, items.saturating_sub(1).wrapping_div(2))
+        (items, items.within_limits_subtract(1).wrapping_div(2))
     };
-    first.saturating_mul(second)
+    first.within_limits_multiply(second)
 }
 
 #[must_use]
@@ -108,8 +109,8 @@ pub(super) fn sorting_work_units(items: usize) -> usize {
         ::core::cmp::Ordering::Greater => {},
     }
 
-    let passes = ::core::primitive::u32::wrapping_sub(usize::BITS, items.saturating_sub(1).leading_zeros()) as usize;
-    items.saturating_mul(passes)
+    let passes = ::core::primitive::u32::wrapping_sub(usize::BITS, items.within_limits_subtract(1).leading_zeros()) as usize;
+    items.within_limits_multiply(passes)
 }
 
 #[cfg(test)]
@@ -142,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn rejected_charge_saturates_without_wrapping_or_reducing_usage() {
+    fn rejected_charge_reports_the_maximum_and_leaves_usage_unchanged() {
         let mut budget = LayoutWorkBudget::new(policy(10), 8).unwrap();
         let error = budget.charge(usize::MAX).unwrap_err();
         let crate::Error::ResourceLimitExceeded(error) = error else {
@@ -220,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn unordered_pair_count_saturates_without_dividing_the_saturated_value() {
+    fn unordered_pair_count_stops_at_the_largest_count() {
         assert_eq!(unordered_pair_count(4), 6);
         assert_eq!(unordered_pair_count(usize::MAX), usize::MAX);
     }

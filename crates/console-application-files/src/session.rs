@@ -1,5 +1,6 @@
 //! Folder and viewport state for each place in the Files window.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -35,7 +36,7 @@ pub(crate) struct View {
 
 fn folder(value: &str) -> Result<Option<PathBuf>, Never> {
   let Ok(parsed) = path(value);
-  Ok(parsed.filter(|path| path.is_absolute()))
+  Ok(parsed.reject(|path| !path.is_absolute()))
 }
 
 impl View {
@@ -81,34 +82,10 @@ impl View {
       None => return Ok(None),
     };
     let tabs = lines
-      .filter_map(|line| {
-        let mut words = line.split('\t');
-        let place_field = words.next()?;
-        let Ok(known_place) = folder(place_field);
-        let place = known_place?;
-        let folder_field = words.next()?;
-        let Ok(known_folder) = folder(folder_field);
-        let root = known_folder?;
-        let scroll_field = words.next()?;
-        let scroll = match scroll_field.parse::<i32>() {
-          Ok(number) => number.max(0),
-          Err(_invalid_scroll) => return None,
-        };
-        let key_field = words.next()?;
-        let Ok(key_path) = folder(key_field);
-        let key = key_path
-          .filter(|selected| selected.parent() == Some(root.as_path()))
-          .and_then(|selected| match selected.into_os_string().into_string() {
-            Ok(key_text) => Some(key_text),
-            Err(_non_utf8_path) => None,
-          });
-        root.starts_with(&place).then_some((
-          place,
-          Tab {
-            folder: root,
-            position: PagePosition { key, scroll },
-          },
-        ))
+      .flat_map(|line| {
+        let Ok(parsed) = parsed_tab(line);
+
+        parsed
       })
       .collect();
 
@@ -117,6 +94,138 @@ impl View {
       tabs,
     }))
   }
+}
+
+fn parsed_tab(line: &str) -> Result<Option<(PathBuf, Tab)>, Never> {
+  let mut words = line.split('\t');
+  let Ok(roots) = place_and_root(&mut words);
+  let (place, root) = match roots {
+    Some(pair) => pair,
+    None => return Ok(None),
+  };
+  let Ok(rest) = scroll_and_key(&mut words, &root);
+
+  assemble(place, root, rest)
+}
+
+fn place_and_root<'a>(
+  words: &mut impl Iterator<Item = &'a str>,
+) -> Result<Option<(PathBuf, PathBuf)>, Never> {
+  let Ok(place) = placed(words.next());
+  let place_3 = match place {
+    Some(place_2) => place_2,
+    None => return Ok(None),
+  };
+  let Ok(root) = placed(words.next());
+  let root_3 = match root {
+    Some(root_2) => root_2,
+    None => return Ok(None),
+  };
+
+  Ok(Some((place_3, root_3)))
+}
+
+fn placed(field: Option<&str>) -> Result<Option<PathBuf>, Never> {
+  let field_3 = match field {
+    Some(field_2) => field_2,
+    None => return Ok(None),
+  };
+
+  folder(field_3)
+}
+
+fn scroll_and_key<'a>(
+  words: &mut impl Iterator<Item = &'a str>,
+  root: &Path,
+) -> Result<Option<(i32, Option<String>)>, Never> {
+  let Ok(scroll) = scrolled(words.next());
+  let scroll_3 = match scroll {
+    Some(scroll_2) => scroll_2,
+    None => return Ok(None),
+  };
+  let field = match words.next() {
+    Some(field) => field,
+    None => return Ok(None),
+  };
+  let Ok(key) = keyed(field, root);
+
+  Ok(Some((scroll_3, key)))
+}
+
+fn scrolled(field: Option<&str>) -> Result<Option<i32>, Never> {
+  let field_3 = match field {
+    Some(field_2) => field_2,
+    None => return Ok(None),
+  };
+
+  Ok(match field_3.parse::<i32>() {
+    Ok(number) => Some(number.max(0)),
+    Err(_invalid_scroll) => None,
+  })
+}
+
+fn keyed(field: &str, root: &Path) -> Result<Option<String>, Never> {
+  let Ok(key_path) = folder(field);
+
+  match key_path {
+    Some(selected) => named_key(selected, root),
+    None => Ok(None),
+  }
+}
+
+enum ChildOf {
+  Yes,
+  No,
+}
+
+impl From<bool> for ChildOf {
+  fn from(inside: bool) -> Self {
+    match inside {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+fn named_key(selected: PathBuf, root: &Path) -> Result<Option<String>, Never> {
+  let fits = ChildOf::from(selected.parent() == Some(root));
+
+  Ok(match fits {
+    ChildOf::Yes => selected.to_str().map(str::to_owned),
+    ChildOf::No => None,
+  })
+}
+
+enum Under {
+  Yes,
+  No,
+}
+
+impl From<bool> for Under {
+  fn from(inside: bool) -> Self {
+    match inside {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+fn assemble(place: PathBuf, root: PathBuf, rest: Option<(i32, Option<String>)>) -> Result<Option<(PathBuf, Tab)>, Never> {
+  let (scroll, key) = match rest {
+    Some(pair) => pair,
+    None => return Ok(None),
+  };
+
+  Ok(match Under::from(root.starts_with(&place)) {
+    Under::Yes => Some((
+      place,
+      Tab {
+        folder: root,
+        position: PagePosition { key, scroll },
+      },
+    )),
+    Under::No => None,
+  })
 }
 
 #[cfg(test)]

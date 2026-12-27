@@ -555,6 +555,7 @@ fn is_start_switch_tag(tag: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsAdd;
     use super::*;
     use crate::environment::{
         HostMeasurementResult, HostTextMeasurementRequest, HostTextMeasurer, MeasurementProfileId,
@@ -653,7 +654,7 @@ mod tests {
         let mut checkpoints = 0usize;
 
         let error = apply_strip_foreign_objects(Cow::Borrowed(svg.as_str()), || {
-            checkpoints = checkpoints.saturating_add(1);
+            checkpoints = checkpoints.within_limits_add(1);
             if checkpoints == 5 {
                 control.cancel();
             }

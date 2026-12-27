@@ -1,5 +1,6 @@
 //! Select operating-system implementations through platform crates.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path};
@@ -108,7 +109,7 @@ impl Predicate {
             findings.push(format!(
               "{}:{}: {}({})",
               at.line,
-              at.column.saturating_add(1),
+              at.column.within_limits_add(1),
               self.name,
               self.text
             ));
@@ -155,7 +156,7 @@ fn operating_system_conditions(tokens: TokenStream) -> Result<Vec<String>, Endle
 fn read_source(stream: TokenStream, work: &mut Vec<Work>) -> Result<(), Never> {
   let sequence: Vec<_> = stream.into_iter().collect();
 
-  work.extend(sequence.windows(2).filter_map(|pair| {
+  work.extend(sequence.windows(2).flat_map(|pair| {
     match pair {
       [TokenTree::Punct(hash), TokenTree::Group(group)] => (hash.as_char() == '#'
         && group.delimiter() == Delimiter::Bracket)
@@ -164,7 +165,7 @@ fn read_source(stream: TokenStream, work: &mut Vec<Work>) -> Result<(), Never> {
     }
   }));
 
-  work.extend(sequence.windows(3).filter_map(|triple| {
+  work.extend(sequence.windows(3).flat_map(|triple| {
     match triple {
       [
         TokenTree::Punct(hash),
@@ -190,7 +191,7 @@ fn read_source(stream: TokenStream, work: &mut Vec<Work>) -> Result<(), Never> {
     }
   }));
 
-  work.extend(sequence.into_iter().filter_map(|token| match token {
+  work.extend(sequence.into_iter().flat_map(|token| match token {
     TokenTree::Group(group) => Some(Work::Source(group.stream())),
     TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
   }));

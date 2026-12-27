@@ -923,7 +923,7 @@ impl GitGraphNodePaletteReceipt {
             .flat_map(|slot| {
                 GitGraphPaletteSurface::ALL
                     .into_iter()
-                    .filter_map(move |surface| {
+                    .flat_map(move |surface| {
                         (plan.terminal_fill_css(surface, slot, ownership).is_some()
                             || plan.terminal_stroke_css(surface, slot, ownership).is_some())
                         .then_some(ExpectedStylesheetRule { surface, slot })

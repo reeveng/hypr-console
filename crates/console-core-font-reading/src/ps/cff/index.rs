@@ -22,36 +22,12 @@ impl<'a> Index<'a> {
     let Ok(font_data) = FontData::new(data);
     let Ok(length) = font_data.len();
 
-    match (version, length) {
-      (CffVersion::Cff2, 4) => {
-        let count = font_data.read_at::<u32>(0)?;
+    let empty = index_is_empty(font_data, version, length)?;
 
-        match count {
-          0 => return Ok(Self::Empty),
-          1.. => {}
-        }
-      }
-      (CffVersion::Cff1, 2) => {
-        let count = font_data.read_at::<u16>(0)?;
-
-        match count {
-          0 => return Ok(Self::Empty),
-          1.. => {}
-        }
-      }
-      _ => {}
+    match empty {
+      Emptiness::Empty => Ok(Self::Empty),
+      Emptiness::NonEmpty => read_index(font_data, version),
     }
-
-    Ok(match version {
-      CffVersion::Cff2 => {
-        let parsed = Index2::read(font_data)?;
-        Self::Format2(parsed)
-      }
-      CffVersion::Cff1 => {
-        let parsed = Index1::read(font_data)?;
-        Self::Format1(parsed)
-      }
-    })
   }
 
   #[must_use]
@@ -309,35 +285,95 @@ fn read_offset(request: OffsetRequest<'_>) -> Result<u64, Error> {
     migrated_value
   });
   let Ok(offset_data_2) = FontData::new(data);
-  match offset_size {
-    1 => {
-      let at = offset_data_2.read_at::<u8>(data_offset)?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
-      migrated_value
-    }
-    2 => {
-      let at = offset_data_2.read_at::<u16>(data_offset)?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
-      migrated_value
-    }
-    3 => {
-      let at = offset_data_2.read_at::<Uint24>(data_offset)?;
-      let Ok(value_1) = at.to_u32();
+  let raw = read_raw_offset(offset_data_2, data_offset, offset_size)?;
 
-      {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_1);
-        migrated_value
-      }
-    }
-    4 => {
-      let at = offset_data_2.read_at::<u32>(data_offset)?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
-      migrated_value
-    }
-    _ => return Err(Error::InvalidIndexOffsetSize(offset_size)),
+  raw.checked_sub(1).ok_or(Error::ZeroOffsetInIndex)
+}
+
+fn read_raw_offset(
+  offset_data_2: FontData<'_>,
+  data_offset: u64,
+  offset_size: u8,
+) -> Result<u64, Error> {
+  match offset_size {
+    1 => read_offset_u8(offset_data_2, data_offset),
+    2 => read_offset_u16(offset_data_2, data_offset),
+    3 => read_offset_u24(offset_data_2, data_offset),
+    4 => read_offset_u32(offset_data_2, data_offset),
+    _ => Err(Error::InvalidIndexOffsetSize(offset_size)),
   }
-  .checked_sub(1)
-  .ok_or(Error::ZeroOffsetInIndex)
+}
+
+fn read_offset_u8(offset_data_2: FontData<'_>, data_offset: u64) -> Result<u64, Error> {
+  let at = offset_data_2.read_at::<u8>(data_offset)?;
+  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
+
+  Ok(migrated_value)
+}
+
+fn read_offset_u16(offset_data_2: FontData<'_>, data_offset: u64) -> Result<u64, Error> {
+  let at = offset_data_2.read_at::<u16>(data_offset)?;
+  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
+
+  Ok(migrated_value)
+}
+
+fn read_offset_u24(offset_data_2: FontData<'_>, data_offset: u64) -> Result<u64, Error> {
+  let at = offset_data_2.read_at::<Uint24>(data_offset)?;
+  let Ok(value_1) = at.to_u32();
+  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_1);
+
+  Ok(migrated_value)
+}
+
+fn read_offset_u32(offset_data_2: FontData<'_>, data_offset: u64) -> Result<u64, Error> {
+  let at = offset_data_2.read_at::<u32>(data_offset)?;
+  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
+
+  Ok(migrated_value)
+}
+
+fn index_is_empty(
+  font_data: FontData<'_>,
+  version: CffVersion,
+  length: u64,
+) -> Result<Emptiness, Error> {
+  match (version, length) {
+    (CffVersion::Cff2, 4) => empty_if_zero_u32(font_data),
+    (CffVersion::Cff1, 2) => empty_if_zero_u16(font_data),
+    (CffVersion::Cff1, _) | (CffVersion::Cff2, _) => Ok(Emptiness::NonEmpty),
+  }
+}
+
+fn empty_if_zero_u32(font_data: FontData<'_>) -> Result<Emptiness, Error> {
+  let count = font_data.read_at::<u32>(0)?;
+
+  match count {
+    0 => Ok(Emptiness::Empty),
+    1.. => Ok(Emptiness::NonEmpty),
+  }
+}
+
+fn empty_if_zero_u16(font_data: FontData<'_>) -> Result<Emptiness, Error> {
+  let count = font_data.read_at::<u16>(0)?;
+
+  match count {
+    0 => Ok(Emptiness::Empty),
+    1.. => Ok(Emptiness::NonEmpty),
+  }
+}
+
+fn read_index(font_data: FontData<'_>, version: CffVersion) -> Result<Index<'_>, Error> {
+  match version {
+    CffVersion::Cff2 => {
+      let parsed = Index2::read(font_data)?;
+      Ok(Index::Format2(parsed))
+    }
+    CffVersion::Cff1 => {
+      let parsed = Index1::read(font_data)?;
+      Ok(Index::Format1(parsed))
+    }
+  }
 }
 
 #[cfg(test)]

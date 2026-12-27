@@ -335,13 +335,10 @@ impl Engine<'_> {
     let raw_value = self.value_stack.pop()?;
     let Ok(value) = console_core_number_conversion::wrapped::<_, u32>(raw_value);
 
-    match RangeMembership::from((1..=3).contains(&selector)) {
-      RangeMembership::Outside => {
-        return Ok(());
-      }
-      RangeMembership::Within => {}
+    match selector {
+      1..=3 => {}
+      _ => return Ok(()),
     }
-
     let selector_flag = u32::wrapping_shl(1, {
       let Ok(value_2) =
         console_core_number_conversion::wrapped::<_, u32>(u32::wrapping_sub(selector, 1));
@@ -542,20 +539,6 @@ impl From<bool> for LineOrientation {
     match selected {
       true => Self::Parallel,
       false => Self::Perpendicular,
-    }
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
     }
   }
 }

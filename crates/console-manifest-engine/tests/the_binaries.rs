@@ -32,6 +32,8 @@
 //! the rest. That is the same half a name test always leaves behind, and it is
 //! the reason the crate rule is a walk rather than a lint.
 
+use console_core_iteration::reject::*;
+
 mod reading;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,7 +158,7 @@ fn every_program_the_manifest_builds_is_one_a_crate_here_declares() -> Result<()
   let named = section(&held, Section::Build)?;
   let strange: Vec<String> = named
     .into_iter()
-    .filter(|named_2| !built.contains_key(named_2))
+    .reject(|named_2| built.contains_key(named_2))
     .collect();
 
   assert!(
@@ -175,19 +177,19 @@ fn a_part_is_named_for_the_crate_it_came_out_of() -> Result<(), Failure> {
 
   let strange: Vec<String> = named
     .into_iter()
-    .filter(|named_2| named_2 != THE_ENGINE && !named_2.starts_with("console-"))
-    .filter_map(|named_3| {
+    .reject(|named_2| named_2 == THE_ENGINE || named_2.starts_with("console-"))
+    .flat_map(|named_3| {
       built
         .get(&named_3)
         .map(|crate_| (named_3.clone(), crate_.clone()))
     })
-    .filter(|(named_4, crate_)| {
+    .reject(|(named_4, crate_)| {
       let opening = named_4
         .split_once('-')
         .map_or(named_4.as_str(), |(opening, _)| opening);
       let Ok(subject) = subject(crate_);
 
-      !subject.contains(opening) && (named_4.as_str(), crate_.as_str()) != NOTIFICATION_PANEL
+      subject.contains(opening) || (named_4.as_str(), crate_.as_str()) == NOTIFICATION_PANEL
     })
     .map(|(named_5, crate_)| format!("{named}, out of {crate_}", named = named_5))
     .collect();

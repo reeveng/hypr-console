@@ -364,21 +364,21 @@ impl<'a> Sbix<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(HeaderFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(HeaderFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_strikes_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -389,7 +389,7 @@ impl<'a> Sbix<'a> {
         let Ok(value_5) = transforms::to_u64(num_strikes);
 
         let end =
-            start.saturating_add(value_5.saturating_mul(Offset32::RAW_BYTE_LEN));
+            start.within_limits_add(value_5.within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -510,14 +510,14 @@ impl<'a> Strike<'a> {
 
     pub fn ppem_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ppi_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ppem_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -527,7 +527,7 @@ impl<'a> Strike<'a> {
         let start = previous.end;
         let Ok(value_8) = transforms::add(num_glyphs, 1_u64);
 
-        let end = start.saturating_add(value_8.saturating_mul(u32::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_8.within_limits_multiply(u32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -635,21 +635,21 @@ impl<'a> GlyphData<'a> {
 
     pub fn origin_offset_x_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn origin_offset_y_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.origin_offset_x_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn graphic_type_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.origin_offset_y_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Tag::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Tag::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -659,7 +659,7 @@ impl<'a> GlyphData<'a> {
         let Ok(value_12) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_12.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_12.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }

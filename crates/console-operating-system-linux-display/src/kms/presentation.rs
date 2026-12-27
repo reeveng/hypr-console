@@ -1,5 +1,6 @@
 //! Own the writable buffer on each controller until the kernel completes its flip.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::Duration;
@@ -148,7 +149,7 @@ impl Presentations {
       Some(previous) => {
         let Ok(low) = fitted::<u64, u32>(previous & u64::from(u32::MAX));
 
-        previous.saturating_add(u64::from(frame.wrapping_sub(low)))
+        previous.within_limits_add(u64::from(frame.wrapping_sub(low)))
       }
       None => u64::from(frame),
     };
@@ -206,6 +207,7 @@ impl Presentations {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -366,7 +368,7 @@ mod tests {
       Ok(Some(vec![Flip {
         controller,
         timestamp: Duration::from_millis(16),
-        sequence: u64::from(u32::MAX).saturating_add(2),
+        sequence: u64::from(u32::MAX).within_limits_add(2),
       }]))
     );
 

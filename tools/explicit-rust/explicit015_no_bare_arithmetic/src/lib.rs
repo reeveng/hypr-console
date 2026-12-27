@@ -22,7 +22,7 @@ dylint_linting::declare_late_lint! {
     /// EXPLICIT015: bare arithmetic on integers is forbidden. `+`, `-`, `*`
     /// and the shifts panic in a debug build and wrap in a release build --
     /// behavior that differs by profile is the definition of implicit -- and
-    /// `/` and `%` panic on zero in both. `checked_*`, `saturating_*` and
+    /// `/` and `%` panic on zero in both. `checked_*`, `within_limits_*` and
     /// `wrapping_*` each name a policy at the site, and what they return is a
     /// value the other rules make sure is met.
     ///
@@ -55,7 +55,7 @@ dylint_linting::declare_late_lint! {
     /// Potentially failing division and remainder still require a caller policy.
     pub EXPLICIT015_NO_BARE_ARITHMETIC,
     Deny,
-    "bare integer arithmetic is forbidden; name the policy with `checked_*`, `saturating_*`, or `wrapping_*`"
+    "bare integer arithmetic is forbidden; name the policy with `checked_*`, `within_limits_*`, or `wrapping_*`"
 }
 
 // The operators whose result is not always the number written. Comparison and
@@ -161,7 +161,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit015NoBareArithmetic {
                                 replacement,
                                 Applicability::MachineApplicable,
                             ),
-                            None => diagnostic.help("name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back"),
+                            None => diagnostic.help("name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back"),
                         };
                     },
                 }

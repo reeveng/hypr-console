@@ -12,7 +12,7 @@ codegen_test = []
 default = ["std"]
 experimental_font_api = []
 experimental_traverse = ["std"]
-hosted-compute = ["std", "dep:console-operating-system-linux"]
+hosted-compute = ["std", "dep:console-operating-system"]
 ift = []
 libm = ["dep:libm"]
 scaler_test = []
@@ -21,9 +21,11 @@ spec_next = []
 std = ["console-core-integer-sets/std"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-bytes.workspace = true
-console-operating-system-linux = { workspace = true, optional = true }
+console-operating-system = { workspace = true, optional = true }
 console-core-application-programming-interface-compatibility.workspace = true
 console-core-checksums = { path = "../console-core-checksums" }
 console-core-integer-sets = { workspace = true, features = ["font-types"] }
@@ -37,7 +39,6 @@ serde = { version = "1.0", features = ["derive"], optional = true }
 
 [dev-dependencies]
 console-core-atomic-writes.workspace = true
-console-core-font-reading = { path = ".", features = ["experimental_font_api"] }
 console-core-font-fixtures = { path = "../console-core-font-fixtures" }
 criterion.workspace = true
 serde_json = "1.0"

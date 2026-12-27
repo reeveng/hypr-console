@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -134,7 +135,7 @@ fn normalize_theme_compatibility_config(
                     ::core::option::Option::None => {},
                 }
 
-                variable_count = variable_count.saturating_add(1);
+                variable_count = variable_count.within_limits_add(1);
 
                 match {
                     ::core::primitive::bool::then_some(variable_count > MAX_THEME_COMPATIBILITY_VARIABLES, ())

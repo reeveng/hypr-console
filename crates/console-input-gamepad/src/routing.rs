@@ -239,7 +239,7 @@ mod tests {
 
   #[test]
   fn every_key_is_named_in_a_way_both_ends_know() -> Result<(), GamepadError> {
-    let keys = ROUTE.iter().filter_map(|(_, how)| match how {
+    let keys = ROUTE.iter().flat_map(|(_, how)| match how {
       Arrives::Keys(key) => Some(*key),
       Arrives::Pad(_) | Arrives::Hat(_, _) => None,
     });

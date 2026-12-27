@@ -1,5 +1,7 @@
 //! Support for accessing glyph names.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_reading::{
   FontRef, TableProvider,
   ps::{
@@ -35,25 +37,58 @@ enum Inner<'a> {
   Synthesized(u32),
 }
 
+fn glyph_count(font: &FontRef<'_>) -> core::result::Result<u32, Never> {
+  Ok(match font.maxp().map(|maxp| {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
+      let Ok(value) = maxp.num_glyphs();
+      value
+    });
+    migrated_value
+  }) {
+    Ok(value) => value,
+    Err(_missing_maxp_table) => Default::default(),
+  })
+}
+
+fn post_names<'a>(font: &FontRef<'a>) -> core::result::Result<Option<Post<'a>>, Never> {
+  Ok(match font.post() {
+    Ok(post) => Some(post).reject(|table| table.num_names() == 0),
+    Err(_missing_post_table) => None,
+  })
+}
+
+fn cff_names<'a>(
+  font: &FontRef<'a>,
+) -> core::result::Result<Option<(Cff<'a>, Charset<'a>)>, Never> {
+  let cff = match font.cff() {
+    Ok(value) => Some(value),
+    Err(_missing_cff_table) => None,
+  };
+
+  match cff {
+    Some(cff_2) => cff_charset(cff_2),
+    None => Ok(None),
+  }
+}
+
+fn cff_charset<'a>(cff: Cff<'a>) -> core::result::Result<Option<(Cff<'a>, Charset<'a>)>, Never> {
+  let charset = match cff.charset(0) {
+    Ok(value) => value,
+    Err(_missing_charset) => None,
+  };
+
+  match charset {
+    Some(charset_2) => Ok(Some((cff, charset_2))),
+    None => Ok(None),
+  }
+}
+
 impl<'a> GlyphNames<'a> {
   #[doc = " Creates a new object for accessing glyph names from the given font."]
   #[must_use]
   pub fn new(font: &FontRef<'a>) -> core::result::Result<Self, Never> {
-    let num_glyphs = match font.maxp().map(|maxp| {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-        let Ok(value) = maxp.num_glyphs();
-        value
-      });
-      migrated_value
-    }) {
-      Ok(value) => value,
-      Err(_missing_maxp_table) => Default::default(),
-    };
-
-    let names = match font.post() {
-      Ok(post) => Some(post).filter(|table| table.num_names() != 0),
-      Err(_missing_post_table) => None,
-    };
+    let Ok(num_glyphs) = glyph_count(font);
+    let Ok(names) = post_names(font);
 
     match names {
       Some(post) => {
@@ -64,20 +99,12 @@ impl<'a> GlyphNames<'a> {
       None => {}
     }
 
-    match match font.cff() {
-      Ok(value) => Some(value),
-      Err(_missing_cff_table) => None,
-    }
-    .and_then(|cff| {
-      let charset = match cff.charset(0) {
-        Ok(value) => value,
-        Err(_missing_charset) => None,
-      }?;
-      Some((cff, charset))
-    }) {
-      Some((cff, charset)) => {
+    let Ok(cff) = cff_names(font);
+
+    match cff {
+      Some((cff_2, charset)) => {
         return Ok(Self {
-          inner: Inner::Cff(cff, charset),
+          inner: Inner::Cff(cff_2, charset),
         });
       }
       None => {}
@@ -123,7 +150,26 @@ impl<'a> GlyphNames<'a> {
       crate::explicit_answers::Minimum::NotReached => {}
     }
 
-    let name = match &self.inner {
+    let Ok(name) = self.name_from_inner(glyph_id);
+
+    match crate::explicit_answers::Flag::from(name.as_ref().is_none_or(|s| s.is_empty())) {
+      crate::explicit_answers::Flag::Set => {
+        return Ok(Some({
+          let Ok(explicit_value) = GlyphName::synthesize(glyph_id);
+          explicit_value
+        }));
+      }
+      crate::explicit_answers::Flag::Clear => {}
+    }
+
+    found_or_synthesized(name, glyph_id)
+  }
+
+  fn name_from_inner(
+    &self,
+    glyph_id: GlyphId,
+  ) -> core::result::Result<Option<GlyphName>, Never> {
+    Ok(match &self.inner {
       Inner::Post(post, _) => {
         let Ok(explicit_value) = GlyphName::from_post(post, glyph_id);
         explicit_value
@@ -137,25 +183,7 @@ impl<'a> GlyphNames<'a> {
         explicit_value
       }),
       Inner::Synthesized(_) => None,
-    };
-
-    match crate::explicit_answers::Flag::from(name.as_ref().is_none_or(|s| s.is_empty())) {
-      crate::explicit_answers::Flag::Set => {
-        return Ok(Some({
-          let Ok(explicit_value) = GlyphName::synthesize(glyph_id);
-          explicit_value
-        }));
-      }
-      crate::explicit_answers::Flag::Clear => {}
-    }
-
-    Ok(Some(match name {
-      Some(found_value) => found_value,
-      None => {
-        let Ok(explicit_value) = GlyphName::synthesize(glyph_id);
-        explicit_value
-      }
-    }))
+    })
   }
 
   #[doc = " Returns an iterator yielding the identifier and name for all glyphs in"]
@@ -208,6 +236,10 @@ impl GlyphName {
       None => return Ok(""),
     };
 
+    Self::utf8_or_empty(bytes)
+  }
+
+  fn utf8_or_empty(bytes: &[u8]) -> core::result::Result<&str, Never> {
     Ok(match core::str::from_utf8(bytes) {
       Ok(s) => s,
       Err(_invalid_utf8) => "",
@@ -295,7 +327,7 @@ impl GlyphName {
       Some(space) => {
         for (slot, byte) in space.iter_mut().zip(bytes) {
           *slot = *byte;
-          self.len = self.len.saturating_add(1);
+          self.len = self.len.within_limits_add(1);
         }
       }
       None => {}
@@ -381,60 +413,90 @@ enum Iter<'a> {
 
 type NamedGlyph = Result<(GlyphId, GlyphName), GlyphId>;
 
+fn found_or_synthesized(
+  name: Option<GlyphName>,
+  glyph_id: GlyphId,
+) -> core::result::Result<Option<GlyphName>, Never> {
+  Ok(Some(match name {
+    Some(found_value) => found_value,
+    None => {
+      let Ok(explicit_value) = GlyphName::synthesize(glyph_id);
+      explicit_value
+    }
+  }))
+}
+
 impl Iter<'_> {
   fn next_name(&mut self) -> core::result::Result<Option<NamedGlyph>, Never> {
-    Ok(match self {
-      Self::Post(range, post) => {
-        let gid = {
-          let checked_value = match range.next() {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          };
-          let Ok(value) = GlyphId::new(checked_value);
-          value
-        };
-        Some(
-          ({
-            let Ok(explicit_value) = GlyphName::from_post(post, gid);
-            explicit_value
-          })
-          .map(|name| (gid, name))
-          .ok_or(gid),
-        )
-      }
-      Self::Cff(cff, iter) => {
-        let (gid, sid) = match iter.next() {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-        Some(
-          ({
-            let Ok(explicit_value) = GlyphName::from_cff_sid(cff, sid);
-            explicit_value
-          })
-          .map(|name| (gid, name))
-          .ok_or(gid),
-        )
-      }
-      Self::Synthesized(range) => {
-        let gid = {
-          let checked_value_2 = match range.next() {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          };
-          let Ok(value) = GlyphId::new(checked_value_2);
-          value
-        };
-        Some(Ok((
-          (gid),
-          ({
-            let Ok(explicit_value) = GlyphName::synthesize(gid);
-            explicit_value
-          }),
-        )))
-      }
-    })
+    match self {
+      Self::Post(range, post) => next_post_name(range, post),
+      Self::Cff(cff, iter) => next_cff_name(cff, iter),
+      Self::Synthesized(range) => next_synthesized_name(range),
+    }
   }
+}
+
+fn next_post_name(
+  range: &mut Range<u32>,
+  post: &Post<'_>,
+) -> core::result::Result<Option<NamedGlyph>, Never> {
+  let gid = {
+    let checked_value = match range.next() {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+    let Ok(value) = GlyphId::new(checked_value);
+    value
+  };
+
+  Ok(Some(
+    ({
+      let Ok(explicit_value) = GlyphName::from_post(post, gid);
+      explicit_value
+    })
+    .map(|name| (gid, name))
+    .ok_or(gid),
+  ))
+}
+
+fn next_cff_name(
+  cff: &Cff<'_>,
+  iter: &mut charset::Iter<'_>,
+) -> core::result::Result<Option<NamedGlyph>, Never> {
+  let (gid, sid) = match iter.next() {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+
+  Ok(Some(
+    ({
+      let Ok(explicit_value) = GlyphName::from_cff_sid(cff, sid);
+      explicit_value
+    })
+    .map(|name| (gid, name))
+    .ok_or(gid),
+  ))
+}
+
+fn next_synthesized_name(
+  range: &mut Range<u32>,
+) -> core::result::Result<Option<NamedGlyph>, Never> {
+  let gid = {
+    let checked_value_2 = match range.next() {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+    let Ok(value) = GlyphId::new(checked_value_2);
+    value
+  };
+
+  Ok(Some(Ok((
+    gid,
+    ({
+      let Ok(explicit_value) = GlyphName::synthesize(gid);
+      explicit_value
+    }),
+  ))))
 }
 
 impl Iterator for Iter<'_> {
@@ -466,6 +528,7 @@ impl Iterator for Iter<'_> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use console_core_font_reading::{FontData, FontRead};
 
@@ -495,73 +558,42 @@ mod tests {
   }
 
   #[test]
-  fn synthesize_for_empty_names() -> ::core::result::Result<(), &'static str> {
+  fn synthesize_for_empty_names()
+  -> ::core::result::Result<(), console_core_font_reading::ReadError> {
     let mut post_data = console_core_font_fixtures::post::SIMPLE.to_vec();
 
-    post_data.truncate(post_data.len().saturating_sub(5));
+    post_data.truncate(post_data.len().within_limits_subtract(5));
     post_data.push(0);
     let post = Post::read({
       let Ok(value) = FontData::new(&post_data);
       value
-    })
-    .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
+    })?;
     let Ok(gid) = GlyphId::new(9);
-    let map_err = gid
-      .try_into()
-      .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
-    assert!(
-      match post.glyph_name(map_err) {
-        Some(read_value) => read_value,
-        None =>
-          return ::core::result::Result::Err(::core::concat!(
-            ::core::file!(),
-            ":",
-            ::core::line!(),
-            ": expected Some, found None"
-          )),
-      }
-      .is_empty()
-    );
+    let short_id = gid.try_into().map_err(|_out_of_range| {
+      console_core_font_reading::ReadError::MalformedData("fixture glyph ID exceeds 16 bits")
+    })?;
+    let empty_name =
+      post
+        .glyph_name(short_id)
+        .ok_or(console_core_font_reading::ReadError::MalformedData(
+          "missing fixture name",
+        ))?;
+    assert!(empty_name.is_empty());
     let names = GlyphNames {
       inner: Inner::Post(post, 10),
     };
-    assert_eq!(
-      {
-        let Ok(explicit_value) = names.get(gid);
-
-        match explicit_value {
-          Some(read_value) => read_value,
-          None => {
-            return ::core::result::Result::Err(::core::concat!(
-              ::core::file!(),
-              ":",
-              ::core::line!(),
-              ": expected Some, found None"
-            ));
-          }
-        }
-      },
-      "gid9"
-    );
-    assert_eq!(
-      match ({
-        let Ok(explicit_value) = names.iter();
-        explicit_value
-      })
+    let Ok(found) = names.get(gid);
+    let found_2 = found.ok_or(console_core_font_reading::ReadError::MalformedData(
+      "missing synthesized name",
+    ))?;
+    assert_eq!(found_2, "gid9");
+    let Ok(entries) = names.iter();
+    let last = entries
       .last()
-      {
-        Some(read_value) => read_value,
-        None =>
-          return ::core::result::Result::Err(::core::concat!(
-            ::core::file!(),
-            ":",
-            ::core::line!(),
-            ": expected Some, found None"
-          )),
-      }
-      .1,
-      "gid9"
-    );
+      .ok_or(console_core_font_reading::ReadError::MalformedData(
+        "missing last glyph",
+      ))?;
+    assert_eq!(last.1, "gid9");
     ::core::result::Result::Ok(())
   }
 

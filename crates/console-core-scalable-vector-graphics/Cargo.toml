@@ -165,4 +165,6 @@ workspace = true
 workspace = true
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true

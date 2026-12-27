@@ -2,6 +2,7 @@
 //! Only the firmware can clear the BIOS-owned semaphore. On timeout this
 //! driver leaves the controller to firmware.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_state_machine::portable::Effect;
 
 use super::Error;
@@ -26,28 +27,26 @@ impl Capabilities {
   }
 
   fn claim_with(self, memory: &mut impl ControllerMemory) -> Result<(), Error> {
-    let mut offset = u64::from(self.parameters.wrapping_shr(16)).saturating_mul(4);
+    let offset = u64::from(self.parameters.wrapping_shr(16)).within_limits_multiply(4);
 
+    match offset {
+      0 => return Ok(()),
+      _ => self.walk(offset, memory),
+    }
+  }
+
+  fn walk(self, mut offset: u64, memory: &mut impl ControllerMemory) -> Result<(), Error> {
     for _entry in 0..64_u8 {
-      match offset {
+      (0x20..=0x3ff8)
+        .contains(&offset)
+        .then_some(())
+        .ok_or(Error::Registers)?;
+
+      let step = inspect(self.base.within_limits_add(offset), memory)?;
+
+      match step {
         0 => return Ok(()),
-        0x20..=0x3ff8 => {}
-        _ => return Err(Error::Registers),
-      }
-
-      let capability = self.base.saturating_add(offset);
-      let Ok(flags) = read32(capability).run(memory);
-
-      match flags & 0xff {
-        LEGACY => return claim_legacy(capability, flags, memory),
-        _ => {}
-      }
-
-      let next = u64::from(flags.wrapping_shr(8) & 0xff);
-
-      match next {
-        0 => return Ok(()),
-        step => offset = offset.saturating_add(step.saturating_mul(4)),
+        words => offset = offset.within_limits_add(words.within_limits_multiply(4)),
       }
     }
 
@@ -72,7 +71,7 @@ fn claim_legacy(
       now.wrapping_sub(start) >= WAIT_CYCLES,
     ) {
       (OS_OWNED, _) => {
-        let control = address.saturating_add(4);
+        let control = address.within_limits_add(4);
         let Ok(settings) = read32(control).run(memory);
         let Ok(()) = write32(control, (settings & CONTROL_KEEP) | ACK_SMI).run(memory);
 
@@ -84,4 +83,16 @@ fn claim_legacy(
   }
 
   Err(Error::Timeout("USB firmware ownership handoff"))
+}
+
+fn inspect(capability: u64, memory: &mut impl ControllerMemory) -> Result<u64, Error> {
+  let Ok(flags) = read32(capability).run(memory);
+
+  match flags & 0xff {
+    LEGACY => {
+      claim_legacy(capability, flags, memory)?;
+      Ok(0)
+    }
+    _ => Ok(u64::from(flags.wrapping_shr(8) & 0xff)),
+  }
 }

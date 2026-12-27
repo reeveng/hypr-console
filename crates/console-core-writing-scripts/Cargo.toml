@@ -17,6 +17,7 @@ console-core-never.workspace = true
 console-core-words.workspace = true
 
 [dev-dependencies]
+console-core-iteration.workspace = true
 console-core-number-conversion.workspace = true
 
 [lints]

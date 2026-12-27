@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -370,7 +371,7 @@ impl<'a> C4TypographyThemeReceipt<'a> {
 fn normalize_title(title: Option<&str>) -> Option<Box<str>> {
     title
         .map(str::trim)
-        .filter(|title_2| !title_2.is_empty())
+        .reject(|title_2| title_2.is_empty())
         .map(Into::into)
 }
 

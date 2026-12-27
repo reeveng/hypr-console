@@ -111,42 +111,42 @@ impl<'a> Stat<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn design_axis_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn design_axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.design_axis_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn design_axes_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.design_axis_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_value_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.design_axes_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn offset_to_axis_value_offsets_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_value_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -158,7 +158,7 @@ impl<'a> Stat<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(NameId::RAW_BYTE_LEN)
+                start.within_limits_add(NameId::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -347,7 +347,7 @@ impl<'a> AxisValueArray<'a> {
         let Ok(value_9) = transforms::to_u64(axis_value_count);
 
         let end =
-            start.saturating_add(value_9.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_9.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -603,35 +603,35 @@ impl<'a> AxisValueFormat1<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(AxisValueTableFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(AxisValueTableFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_name_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Fixed::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Fixed::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -770,49 +770,49 @@ impl<'a> AxisValueFormat2<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(AxisValueTableFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(AxisValueTableFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn nominal_value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_name_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Fixed::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Fixed::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_min_value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.nominal_value_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Fixed::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Fixed::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_max_value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.range_min_value_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Fixed::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Fixed::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -932,42 +932,42 @@ impl<'a> AxisValueFormat3<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(AxisValueTableFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(AxisValueTableFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_name_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Fixed::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Fixed::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn linked_value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Fixed::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Fixed::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1078,28 +1078,28 @@ impl<'a> AxisValueFormat4<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(AxisValueTableFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(AxisValueTableFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1109,7 +1109,7 @@ impl<'a> AxisValueFormat4<'a> {
         let start = previous.end;
         let Ok(value_20) = transforms::to_u64(axis_count);
 
-        let end = start.saturating_add(value_20.saturating_mul(AxisValueRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_20.within_limits_multiply(AxisValueRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

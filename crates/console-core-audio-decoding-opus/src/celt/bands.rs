@@ -17,6 +17,7 @@
 //! said once, where a value is taken to sixteen bits. The shapes themselves are floats, in the
 //! order the reference decoder sums them.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use std::cell::Cell;
@@ -134,7 +135,7 @@ fn pvq_rows(
           .zip(previous_2.iter().skip(1))
           .zip(previous_2.iter())
         {
-          *slot = up.saturating_add(left).saturating_add(*diagonal);
+          *slot = up.within_limits_add(left).within_limits_add(*diagonal);
           left = *slot;
         }
       }
@@ -271,7 +272,7 @@ fn exp_rotation1(x: &mut [f32], turn: Rotation) -> Result<(), Never> {
         first.set(turn.cosine * x1 + opposite * x2);
       }
 
-      let Ok(back) = index(length.saturating_sub(turn.stride.saturating_mul(2)));
+      let Ok(back) = index(length.within_limits_subtract(turn.stride.within_limits_multiply(2)));
 
       for (first, second) in cells.iter().zip(cells.iter().skip(stride)).take(back).rev() {
         let (x1, x2) = (first.get(), second.get());
@@ -412,7 +413,7 @@ fn haar1(
   let Ok(across) = index(stride);
 
   for pair in x
-    .chunks_exact_mut(across.saturating_mul(2).max(1))
+    .chunks_exact_mut(across.within_limits_multiply(2).max(1))
     .take(pairs)
   {
     let (even, odd) = pair.split_at_mut(across.min(pair.len()));
@@ -1250,7 +1251,7 @@ impl BandCtx<'_, '_, '_> {
   fn leaf(&mut self, partition: Partition<'_, '_>, part: Part) -> Result<u32, Never> {
     let Ok(from) = index(part.offset);
     let Ok(size) = index(part.size);
-    let x = match partition.x.get_mut(from..from.saturating_add(size)) {
+    let x = match partition.x.get_mut(from..from.within_limits_add(size)) {
       Some(x) => x,
       None => &mut [],
     };
@@ -1988,7 +1989,7 @@ fn copy_within(buffer: &mut [f32], from: (u32, u32), to: u32) -> Result<(), Neve
   match (
     start.cmp(&end),
     end.cmp(&length),
-    to.saturating_add(end.saturating_sub(start)).cmp(&length),
+    to.within_limits_add(end.within_limits_subtract(start)).cmp(&length),
   ) {
     (
       Ordering::Less | Ordering::Equal,
@@ -2124,7 +2125,7 @@ fn lowband_out(
 
   Ok(match last {
     Bit::One => None,
-    Bit::Zero => norm.get_mut(start..start.saturating_add(length)),
+    Bit::Zero => norm.get_mut(start..start.within_limits_add(length)),
   })
 }
 
@@ -2240,7 +2241,7 @@ fn lowband_choice(
         crate::quantities::BandIndex(folding.lowband_offset),
         crate::quantities::BlockOrder(lm),
       );
-      let effective = low.saturating_sub(folding.norm_offset.wrapping_add(placement.size));
+      let effective = low.within_limits_subtract(folding.norm_offset.wrapping_add(placement.size));
       let Ok(range) = folds(
         folding,
         Reachability {
@@ -2276,11 +2277,11 @@ fn code_band(
     Spectra::Mono(only) => (&mut **only, None),
     Spectra::Stereo { left, right } => (&mut **left, Some(&mut **right)),
   };
-  let x = match left.get_mut(from..from.saturating_add(size)) {
+  let x = match left.get_mut(from..from.within_limits_add(size)) {
     Some(x) => x,
     None => &mut [],
   };
-  let y = right.and_then(|channel| channel.get_mut(from..from.saturating_add(size)));
+  let y = right.and_then(|channel| channel.get_mut(from..from.within_limits_add(size)));
 
   match (folding.dual_stereo, y) {
     (Bit::One, Some(y_2)) => {
@@ -2674,7 +2675,7 @@ pub(crate) fn anti_collapse(
         Some(mask) => *mask,
         None => 0,
       };
-      let block = match x.get_mut(from..from.saturating_add(length)) {
+      let block = match x.get_mut(from..from.within_limits_add(length)) {
         Some(block) => block,
         None => &mut [],
       };

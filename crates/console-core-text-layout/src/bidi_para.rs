@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_text_direction::{BidiClass, BidiInfo, ParagraphInfo, bidi_class};
 
 #[derive(Debug)]
@@ -23,10 +24,10 @@ impl From<bool> for ParagraphAnalysis {
 
 impl<'text> BidiParagraphs<'text> {
   pub fn new(text: &'text str) -> Result<Self, console_core_never::Never> {
-    let simple = text.is_ascii()
-      && !text
-        .chars()
-        .any(|c| c.is_ascii_control() && c != '\n' && c != '\r' && c != '\t');
+    let simple = text.bytes().all(|byte| {
+      byte.is_ascii() && (!byte.is_ascii_control() || matches!(byte, b'\n' | b'\r' | b'\t'))
+    });
+
     let paragraphs = match ParagraphAnalysis::from(simple) {
       ParagraphAnalysis::Ascii => {
         let Ok(paragraphs) = ascii_paragraphs(text);
@@ -56,7 +57,7 @@ fn ascii_paragraphs(text: &str) -> Result<Vec<ParagraphInfo>, console_core_never
       range: start..end,
       level: console_core_text_direction::Level::LEFT_TO_RIGHT,
     });
-    start = end.saturating_add(1);
+    start = end.within_limits_add(1);
   }
 
   let Ok(length) = console_core_number_conversion::fitted::<_, u32>(text.len());

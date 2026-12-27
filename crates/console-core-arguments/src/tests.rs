@@ -302,6 +302,31 @@ fn a_program_that_needs_a_subcommand_refuses_a_line_without_one() -> Result<(), 
 }
 
 #[test]
+fn subcommand_validation_keeps_the_usage_and_the_first_unexpected_word()
+-> Result<(), ValidationError> {
+  let line = read(&CHECK, &["bad", "later"])?;
+  let Ok(usage) = usage::<NoSubcommand>(&CHECK);
+
+  assert_eq!(
+    line.exactly([]).map_err(|fault| fault.reason),
+    Err(Reason::ExtraArgument("bad".to_string()))
+  );
+  assert_eq!(
+    line.validate(Operand("CHECK").invalid::<()>("bad")),
+    Err(ValidationError {
+      name: CHECK.name,
+      usage,
+      reason: Reason::InvalidValue {
+        of: "CHECK",
+        value: "bad".to_string(),
+      },
+    })
+  );
+
+  Ok(())
+}
+
+#[test]
 fn exactly_hands_back_the_operands_it_names_and_refuses_any_other_count()
 -> Result<(), ValidationError> {
   let both = read(&CHECK, &["nl_NL.UTF-8", "UTF-8"])?;

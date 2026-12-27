@@ -29,20 +29,6 @@ impl From<bool> for Executable {
   }
 }
 
-enum BinaryContents {
-  Identical,
-  Different,
-}
-
-impl From<bool> for BinaryContents {
-  fn from(identical: bool) -> Self {
-    match identical {
-      true => Self::Identical,
-      false => Self::Different,
-    }
-  }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Programs {
   Compile,
@@ -116,9 +102,9 @@ pub fn state<Dependency: filesystem::FileSystem>(
     Ok(match (built, current) {
       (Err(_not_built), _) => State::Unbuilt,
       (Ok(_), Err(_not_installed)) => State::NotFound,
-      (Ok(compiled), Ok(there)) => match BinaryContents::from(compiled == there) {
-        BinaryContents::Identical => State::Ok,
-        BinaryContents::Different => State::Differs,
+      (Ok(compiled), Ok(there)) => match UpToDate::contents(&compiled, &there) {
+        Ok(UpToDate::Yes) => State::Ok,
+        Ok(UpToDate::No) => State::Differs,
       },
     })
   }

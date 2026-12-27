@@ -1,3 +1,5 @@
+use console_core_iteration::{Reject, RejectSome};
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::ModifierIndex;
 use crate::ModifierMask;
 use crate::by_variant::ByVariant;
@@ -246,31 +248,24 @@ impl Building<'_> {
       }
     }
 
-    for declared in &resolved.keycodes.indicators {
-      match Membership::from(
-        resolved
-          .compat
-          .indicator_maps
-          .contains_key(&declared.name.val),
-      ) {
-        Membership::Included => {}
-        Membership::Excluded => {
-          let Ok(name) = self.string(declared.name.val);
+    let missing = resolved.keycodes.indicators.iter().reject(|declared| {
+      resolved.compat.indicator_maps.contains_key(&declared.name.val)
+    });
+    for declared in missing {
+      let Ok(name) = self.string(declared.name.val);
 
-          indicators.push(Indicator {
-            kind: declared
-              .virt
-              .map_or(IndicatorKind::Physical, |_| IndicatorKind::Virtual),
-            index: declared.idx.val,
-            name,
-            modifier_mask: Default::default(),
-            group_mask: Default::default(),
-            controls: Default::default(),
-            mod_components: Default::default(),
-            group_component: Default::default(),
-          });
-        }
-      }
+      indicators.push(Indicator {
+        kind: declared
+          .virt
+          .map_or(IndicatorKind::Physical, |_| IndicatorKind::Virtual),
+        index: declared.idx.val,
+        name,
+        modifier_mask: Default::default(),
+        group_mask: Default::default(),
+        controls: Default::default(),
+        mod_components: Default::default(),
+        group_component: Default::default(),
+      });
     }
 
     indicators.sort_unstable_by_key(|i| {
@@ -392,19 +387,9 @@ impl Building<'_> {
       ModMapField::Keycode(keycode) => Some((keycode, None)),
     };
 
-    let named = match target {
-      Some((keycode, key_sym)) => {
-        match Membership::from(resolved.symbols.keys.contains_key(&keycode)) {
-          Membership::Included => resolved
-            .keycodes
-            .keycode_to_name
-            .get(&keycode)
-            .map(|name| (*name, key_sym)),
-          Membership::Excluded => None,
-        }
-      }
-      None => None,
-    };
+    let named = target
+      .reject(|(code, _)| !resolved.symbols.keys.contains_key(code))
+      .and_then(|(code, symbol)| resolved.keycodes.keycode_to_name.get(&code).map(|name| (*name, symbol)));
 
     Ok(match named {
       Some((name, key_sym)) => {
@@ -662,20 +647,18 @@ impl Building<'_> {
     let mut max_keycode: u32 = 255;
 
     for key in resolved.keycodes.name_to_key.values() {
-      match Membership::from(self.used_key_names.contains(&key.name.val)) {
-        Membership::Included => match &key.kind {
-          ResolvedKeyKind::Real(real) => {
-            let Ok(name) = self.string(key.name.val);
-            max_keycode = max_keycode.max(real.val.0);
+      let name = match self.used_key_names.get(&key.name.val) {
+        Some(used) => *used,
+        None => continue,
+      };
 
-            keycodes.push(Keycode {
-              name,
-              keycode: real.val,
-            });
-          }
-          ResolvedKeyKind::Alias(..) => {}
-        },
-        Membership::Excluded => {}
+      match &key.kind {
+        ResolvedKeyKind::Real(real) => {
+          let Ok(name) = self.string(name);
+          max_keycode = max_keycode.max(real.val.0);
+          keycodes.push(Keycode { name, keycode: real.val });
+        }
+        ResolvedKeyKind::Alias(..) => {}
       }
     }
 
@@ -694,15 +677,10 @@ fn pack_types(
   let mut remapped = HashMap::new();
   let mut kept = Vec::new();
 
-  for (previous, ty) in ordered {
-    match Membership::from(used.contains(&previous)) {
-      Membership::Included => {
-        let Ok(position) = fitted::<_, u32>(kept.len());
-        remapped.insert(previous, TypeId(position));
-        kept.push(ty);
-      }
-      Membership::Excluded => {}
-    }
+  for (previous, ty) in ordered.into_iter().reject(|(previous, _)| !used.contains(previous)) {
+    let Ok(position) = fitted::<_, u32>(kept.len());
+    remapped.insert(previous, TypeId(position));
+    kept.push(ty);
   }
 
   for key in keys.values_mut() {
@@ -719,7 +697,7 @@ fn pack_types(
 
 fn without_trailing<T>(list: &mut Vec<T>, empty: impl Fn(&T) -> bool) -> Result<(), Never> {
   list.truncate(match list.iter().rposition(|item| !empty(item)) {
-    Some(last) => last.saturating_add(1),
+    Some(last) => last.within_limits_add(1),
     None => 0,
   });
 
@@ -1406,18 +1384,4 @@ fn built_in_key_types(
   }
 
   Ok(built_in)
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

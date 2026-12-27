@@ -294,6 +294,7 @@ pub use merman_model::family::DiagramFamilyId;
 
 #[doc(hidden)]
 pub mod __private {
+    use console_core_arithmetic::WithinLimitsAdd;
     pub use crate::diagram_theme::EffectComposition;
     use crate::family::{FamilyRenderReport, FamilyStyleVerification};
 
@@ -452,7 +453,7 @@ pub mod __private {
             Self {
                 status: root.verification(),
                 required_count,
-                accounted_count: applied_count.saturating_add(residual_count),
+                accounted_count: applied_count.within_limits_add(residual_count),
                 applied_count,
                 residual_count,
                 output_mutated: root.output_mutated(),

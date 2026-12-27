@@ -5,6 +5,7 @@
 //! own rules for how long the chunk may be and what the bits mean, and a
 //! chunk that breaks one is refused rather than read as something near it.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::audio::Channels;
@@ -344,13 +345,13 @@ impl WaveFormat {
     let channels = u64::from(self.fields.channels);
     let fault = Error::DecodeError("wav: block align is too small for its adpcm header");
     let payload = u64::from(self.fields.block_align)
-      .checked_sub(layout.header_bytes.saturating_mul(channels))
+      .checked_sub(layout.header_bytes.within_limits_multiply(channels))
       .ok_or(fault)?;
 
     payload
-      .saturating_mul(8)
-      .checked_div(ADPCM_BITS.saturating_mul(channels))
-      .map(|frames| frames.saturating_add(layout.extra_frames))
+      .within_limits_multiply(8)
+      .checked_div(ADPCM_BITS.within_limits_multiply(channels))
+      .map(|frames| frames.within_limits_add(layout.extra_frames))
       .ok_or(Error::DecodeError("wav: adpcm has no channels"))
   }
 

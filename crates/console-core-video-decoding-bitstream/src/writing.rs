@@ -7,6 +7,7 @@
 //! Whole bytes leave the word as soon as they are made, so what is held is
 //! never more than the seven bits of a byte not yet finished and one field.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -44,10 +45,10 @@ impl BitWriter {
     let Ok(kept) = mask(u64::from(field.value), width);
 
     self.word = self.word.wrapping_shl(width) | kept;
-    self.count = self.count.saturating_add(width);
+    self.count = self.count.within_limits_add(width);
 
     for _byte in 0..self.count.div_euclid(BYTE) {
-      self.count = self.count.saturating_sub(BYTE);
+      self.count = self.count.within_limits_subtract(BYTE);
 
       let Ok(byte) = fitted::<u64, u8>(self.word.wrapping_shr(self.count) & 0xFF);
 
@@ -66,10 +67,10 @@ impl BitWriter {
   }
 
   pub fn write_se(&mut self, number: i32) -> Result<(), Never> {
-    let doubled = u64::from(number.unsigned_abs()).saturating_mul(2);
+    let doubled = u64::from(number.unsigned_abs()).within_limits_multiply(2);
 
     self.write_code(match number.cmp(&0) {
-      Ordering::Greater => doubled.saturating_sub(1),
+      Ordering::Greater => doubled.within_limits_subtract(1),
       Ordering::Less | Ordering::Equal => doubled,
     })
   }
@@ -94,17 +95,17 @@ impl BitWriter {
   }
 
   fn write_code(&mut self, code: u64) -> Result<(), Never> {
-    let coded = code.saturating_add(1);
-    let length = 64u32.saturating_sub(coded.leading_zeros());
+    let coded = code.within_limits_add(1);
+    let length = 64u32.within_limits_subtract(coded.leading_zeros());
     let Ok(()) = self.write_bits(Field {
       value: 0,
-      width: length.saturating_sub(1),
+      width: length.within_limits_subtract(1),
     });
     let low = length.min(WIDEST);
     let Ok(high) = fitted::<u64, u32>(coded.wrapping_shr(low));
     let Ok(()) = self.write_bits(Field {
       value: high,
-      width: length.saturating_sub(low),
+      width: length.within_limits_subtract(low),
     });
     let Ok(rest) = mask(coded, low);
     let Ok(narrowed) = fitted::<u64, u32>(rest);

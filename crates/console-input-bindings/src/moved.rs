@@ -19,6 +19,7 @@
 //! answer undid the last. Taking one away is its own act, and a button is still
 //! only ever one job's: given to a second, it leaves the first.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -123,25 +124,8 @@ impl Tasks {
     job: &str,
     onto: &Binding,
   ) -> Result<Moved, Never> {
-    let same = |other: &Binding| {
-      let Ok(same) = same_binding(onto, other);
-
-      same == BindingMatch::Same
-    };
-    let already = every.get(job).is_some_and(|bound| bound.iter().any(same));
-    #[cfg_attr(
-      dylint_lib = "explicit028_no_search_in_a_loop",
-      allow(
-        explicit028_no_search_in_a_loop,
-        reason = "every job that could hold a binding, against the bindings one job holds: a screen of them at the very most"
-      )
-    )]
-    let taken: Vec<String> = every
-      .iter()
-      .filter(|(named, _)| named.as_str() != job)
-      .filter(|(_, bound)| bound.iter().any(same))
-      .map(|(named, _)| named.clone())
-      .collect();
+    let Ok(already) = held_by(every.get(job).map_or(&[], Vec::as_slice), onto);
+    let Ok(taken) = taken_from(every, job, onto);
 
     for lost in &taken {
       let Ok(standing) = without(every.get(lost), onto);
@@ -149,25 +133,10 @@ impl Tasks {
       self.moved.insert(lost.clone(), standing);
     }
 
-    let mut ours: Vec<Binding> = match every.get(job) {
-      Some(bound) => bound
-        .iter()
-        .filter(|one| !same(one) && one.played() == Ok(Played::ByAPress))
-        .cloned()
-        .collect(),
-      None => Vec::new(),
-    };
-
-    ours.push(onto.clone());
-    ours.sort();
-
+    let Ok(ours) = ours_after(every.get(job), onto);
     self.moved.insert(job.to_string(), ours);
 
-    Ok(match (taken.first(), already) {
-      (Some(previous), _) => Moved::TookFrom(previous.clone()),
-      (None, true) => Moved::Already,
-      (None, false) => Moved::Onto,
-    })
+    moved_result(&taken, already)
   }
 
   pub fn remove(
@@ -220,6 +189,17 @@ impl Tasks {
   }
 }
 
+fn quote_char(character: char, quoted: &mut String) -> Result<(), Never> {
+  Ok(match character {
+    '"' => quoted.push_str("\\\""),
+    '\\' => quoted.push_str("\\\\"),
+    '\u{0000}'..='\u{001f}' | '\u{007f}' => {
+      quoted.push_str(&format!("\\u{:04X}", u32::from(character)));
+    }
+    letter => quoted.push(letter),
+  })
+}
+
 fn toml_key(key: &str) -> Result<String, Never> {
   let bare = key
     .bytes()
@@ -233,14 +213,7 @@ fn toml_key(key: &str) -> Result<String, Never> {
   let mut quoted = String::from("\"");
 
   for character in key.chars() {
-    match character {
-      '"' => quoted.push_str("\\\""),
-      '\\' => quoted.push_str("\\\\"),
-      '\u{0000}'..='\u{001f}' | '\u{007f}' => {
-        quoted.push_str(&format!("\\u{:04X}", u32::from(character)));
-      }
-      letter => quoted.push(letter),
-    }
+    let Ok(()) = quote_char(character, &mut quoted);
   }
 
   quoted.push('"');
@@ -263,30 +236,94 @@ impl From<bool> for BindingMatch {
   }
 }
 
-fn same_binding(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> {
-  let same = match (left.on, right.on) {
-    (Input::Keyboard, Input::Keyboard) => {
-      let Ok(left_mask) = keys::mask(&left.held);
-      let Ok(right_mask) = keys::mask(&right.held);
+fn same_keys(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> {
+  let Ok(left_mask) = keys::mask(&left.held);
+  let Ok(right_mask) = keys::mask(&right.held);
 
-      left.pressed == right.pressed
-        && (left.held == right.held || (left_mask.is_some() && left_mask == right_mask))
+  Ok(BindingMatch::from(
+    left.pressed == right.pressed
+      && (left.held == right.held || (left_mask.is_some() && left_mask == right_mask)),
+  ))
+}
+
+fn same_binding(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> {
+  match (left.on, right.on) {
+    (Input::Keyboard, Input::Keyboard) => same_keys(left, right),
+    (Input::Pad, Input::Pad) => Ok(BindingMatch::from(left == right)),
+    (Input::Pad, Input::Keyboard) | (Input::Keyboard, Input::Pad) => Ok(BindingMatch::Different),
+  }
+}
+
+fn held_by(bound: &[Binding], onto: &Binding) -> Result<BindingMatch, Never> {
+  for one in bound {
+    match same_binding(onto, one) {
+      Ok(BindingMatch::Same) => return Ok(BindingMatch::Same),
+      Ok(BindingMatch::Different) => {}
     }
-    (Input::Pad, Input::Pad) => left == right,
-    (Input::Pad, Input::Keyboard) | (Input::Keyboard, Input::Pad) => false,
+  }
+
+  Ok(BindingMatch::Different)
+}
+
+fn taken_from(
+  every: &BTreeMap<String, Vec<Binding>>,
+  job: &str,
+  onto: &Binding,
+) -> Result<Vec<String>, Never> {
+  let mut taken: Vec<String> = Vec::new();
+
+  for (named, bound) in every {
+    match named.as_str().cmp(job) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => match held_by(bound, onto) {
+        Ok(BindingMatch::Same) => taken.push(named.clone()),
+        Ok(BindingMatch::Different) => {}
+      },
+    }
+  }
+
+  Ok(taken)
+}
+
+fn ours_after(existing: Option<&Vec<Binding>>, onto: &Binding) -> Result<Vec<Binding>, Never> {
+  let mut ours: Vec<Binding> = match existing {
+    Some(bound) => bound
+      .iter()
+      .reject(|one| !match same_binding(onto, one) {
+        Ok(BindingMatch::Same) => false,
+        Ok(BindingMatch::Different) => {
+          let Ok(played) = one.played();
+
+          played == Played::ByAPress
+        }
+      })
+      .cloned()
+      .collect(),
+    None => Vec::new(),
   };
 
-  Ok(BindingMatch::from(same))
+  ours.push(onto.clone());
+  ours.sort();
+
+  Ok(ours)
+}
+
+fn moved_result(taken: &[String], already: BindingMatch) -> Result<Moved, Never> {
+  Ok(match (taken.first(), already) {
+    (Some(previous), _) => Moved::TookFrom(previous.clone()),
+    (None, BindingMatch::Same) => Moved::Already,
+    (None, BindingMatch::Different) => Moved::Onto,
+  })
 }
 
 fn without(bound: Option<&Vec<Binding>>, off: &Binding) -> Result<Vec<Binding>, Never> {
   let left: Vec<Binding> = match bound {
     Some(bound_2) => bound_2
       .iter()
-      .filter(|one| {
+      .reject(|one| {
         let Ok(same) = same_binding(off, one);
 
-        same == BindingMatch::Different
+        same != BindingMatch::Different
       })
       .cloned()
       .collect(),

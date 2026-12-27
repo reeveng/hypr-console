@@ -4,6 +4,7 @@
 //! widths come from the wire type, and a zero-copy record is checked by
 //! `bytemuck` before it is borrowed, including its alignment and array length.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::ops::{Bound, Range, RangeBounds};
 
 use bytemuck::AnyBitPattern;
@@ -109,17 +110,13 @@ impl<'a> FontData<'a> {
 
   pub fn slice(&self, range: impl RangeBounds<u64>) -> Result<Option<Self>, Never> {
     let Ok(length) = self.len();
-    let start = match range.start_bound() {
-      Bound::Included(position) => Some(*position),
-      Bound::Excluded(position) => position.checked_add(1),
-      Bound::Unbounded => Some(0),
-    };
-    let end = match range.end_bound() {
-      Bound::Included(position) => position.checked_add(1),
-      Bound::Excluded(position) => Some(*position),
-      Bound::Unbounded => Some(length),
-    };
+    let Ok(start) = slice_start(range.start_bound());
+    let Ok(end) = slice_end(range.end_bound(), length);
 
+    self.slice_between(start, end)
+  }
+
+  fn slice_between(&self, start: Option<u64>, end: Option<u64>) -> Result<Option<Self>, Never> {
     Ok(match (start, end) {
       (Some(start_2), Some(end_2)) => {
         let Ok(start_3) = index(start_2);
@@ -287,26 +284,48 @@ impl<'a> FontData<'a> {
   }
 }
 
+fn slice_start(bound: Bound<&u64>) -> Result<Option<u64>, Never> {
+  Ok(match bound {
+    Bound::Included(position) => Some(*position),
+    Bound::Excluded(position) => position.checked_add(1),
+    Bound::Unbounded => Some(0),
+  })
+}
+
+fn slice_end(bound: Bound<&u64>, length: u64) -> Result<Option<u64>, Never> {
+  Ok(match bound {
+    Bound::Included(position) => position.checked_add(1),
+    Bound::Excluded(position) => Some(*position),
+    Bound::Unbounded => Some(length),
+  })
+}
+
+fn u32_var_prefix(first: u8) -> Result<(u32, u32), Never> {
+  Ok(match first {
+    0..=0x7f => (u32::from(first), 0u32),
+    0x80..=0xbf => (u32::from(first & 0x3f), 1),
+    0xc0..=0xdf => (u32::from(first & 0x1f), 2),
+    0xe0..=0xef => (u32::from(first & 0x0f), 3),
+    0xf0..=0xff => (0, 4),
+  })
+}
+
 impl<'a> Cursor<'a> {
   pub(crate) fn advance<T: Scalar>(&mut self) -> Result<(), Never> {
     self.advance_by(T::RAW_BYTE_LEN)
   }
 
   pub(crate) fn advance_by(&mut self, n_bytes: u64) -> Result<(), Never> {
-    self.pos = self.pos.saturating_add(n_bytes);
+    self.pos = self.pos.within_limits_add(n_bytes);
 
     Ok(())
   }
 
   pub(crate) fn read_u32_var(&mut self) -> Result<u32, ReadError> {
     let first = self.read::<u8>()?;
-    let (mut value, following) = match first {
-      0..=0x7f => (u32::from(first), 0u32),
-      0x80..=0xbf => (u32::from(first & 0x3f), 1),
-      0xc0..=0xdf => (u32::from(first & 0x1f), 2),
-      0xe0..=0xef => (u32::from(first & 0x0f), 3),
-      0xf0..=0xff => (0, 4),
-    };
+    let Ok((start, following)) = u32_var_prefix(first);
+
+    let mut value = start;
 
     for _byte in 0..following {
       let byte = self.read::<u8>()?;
@@ -383,7 +402,7 @@ impl<'a> Cursor<'a> {
   pub(crate) fn remaining_bytes(&self) -> Result<u64, Never> {
     let Ok(length) = self.data.len();
 
-    Ok(length.saturating_sub(self.pos))
+    Ok(length.within_limits_subtract(self.pos))
   }
 
   pub(crate) fn remaining(self) -> Result<Option<FontData<'a>>, Never> {

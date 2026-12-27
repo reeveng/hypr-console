@@ -1,5 +1,6 @@
 #![cfg(all(feature = "native-fonts", feature = "diagram-flowchart"))]
 
+use console_core_iteration::reject::*;
 use merman::svg::SvgPipeline;
 use merman::svg::export::{NativeFontContext, NativeFontOptions};
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgEnvironment, SvgRequest};
@@ -108,8 +109,8 @@ fn class(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
 
 fn content(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect()
 }
 
@@ -169,7 +170,7 @@ fn native_svg_rows_are_wrapped_using_the_font_that_is_actually_drawn() {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let lines: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("tspan") && class(*node, "text-outer-tspan"))
+        .reject(|node| !node.has_tag_name("tspan") || !class(*node, "text-outer-tspan"))
         .map(content)
         .collect();
     assert_eq!(lines, ["iiii iiii", "iiii iiii", "iiii iiii"]);
@@ -245,8 +246,8 @@ fn default_html_geometry_and_resvg_safe_rows_share_native_wrapping() {
     );
     let lines: Vec<_> = safe_document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text") && class(*node, "merman-foreignobject-fallback-text")
+        .reject(|node| {
+            !node.has_tag_name("text") || !class(*node, "merman-foreignobject-fallback-text")
         })
         .map(content)
         .collect();
@@ -273,8 +274,8 @@ fn default_theme_html_metrics_follow_the_emitted_font_size() {
     let root_selector = format!("#{root_id}");
     let declarations = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .flat_map(|css| css.split('}'))
         .find_map(|rule| {
             let (selector, declarations) = rule.split_once('{')?;
@@ -331,8 +332,8 @@ fn default_theme_html_metrics_follow_the_emitted_font_size() {
     let safe_document = roxmltree::Document::parse(&safe).unwrap();
     let lines: Vec<_> = safe_document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text") && class(*node, "merman-foreignobject-fallback-text")
+        .reject(|node| {
+            !node.has_tag_name("text") || !class(*node, "merman-foreignobject-fallback-text")
         })
         .map(content)
         .collect();
@@ -382,8 +383,8 @@ fn resvg_safe_native_flowchart_keeps_literal_br_width_and_real_breaks() {
         );
         let lines: Vec<_> = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("text") && class(*node, "merman-foreignobject-fallback-text")
+            .reject(|node| {
+                !node.has_tag_name("text") || !class(*node, "merman-foreignobject-fallback-text")
             })
             .map(content)
             .collect();

@@ -427,7 +427,7 @@ mod ___parse___Root {
     ];
     #[must_use]
     fn ___expected_tokens(___state: i8) -> alloc::vec::Vec<alloc::string::String> {
-        ___TERMINAL.iter().enumerate().filter_map(|(index, terminal)| {
+        ___TERMINAL.iter().enumerate().flat_map(|(index, terminal)| {
             let next_state = ___action(___state, index);
 
             match next_state {
@@ -449,7 +449,7 @@ mod ___parse___Root {
         _: core::marker::PhantomData<()>,
     ) -> alloc::vec::Vec<alloc::string::String>
     {
-        ___TERMINAL.iter().enumerate().filter_map(|(index, terminal)| {
+        ___TERMINAL.iter().enumerate().flat_map(|(index, terminal)| {
             if ___accepts(None, ___states, Some(index), core::marker::PhantomData::<()>) {
                 Some(alloc::string::ToString::to_string(terminal))
             } else {
@@ -2422,7 +2422,7 @@ fn ___action4<
     (_, items, _): (usize, alloc::vec::Vec<Option<StateStatement>>, usize),
 ) -> Vec<StateStatement>
 {
-    items.into_iter().filter_map(|i| i).collect()
+    items.into_iter().flat_map(|i| i).collect()
 }
 
 #[allow(unused_variables)]

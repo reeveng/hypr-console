@@ -652,6 +652,7 @@ impl<'a> Socket<'a> {
 
 #[cfg(test)]
 mod test {
+  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
   use crate::wire::{InternetRepresentation, UserDatagramProtocolRepresentation};
 
@@ -668,7 +669,7 @@ mod test {
       vec![
         0;
         {
-          let Ok(native) = console_core_number_conversion::index(16_u32.saturating_mul(packets));
+          let Ok(native) = console_core_number_conversion::index(16_u32.within_limits_multiply(packets));
           native
         }
         .min(65535)

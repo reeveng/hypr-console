@@ -1,5 +1,7 @@
 #![cfg(all(feature = "diagram-usecase", feature = "compat-json"))]
 
+use console_core_iteration::reject::*;
+
 #[cfg(feature = "editor-facts")]
 use merman_core::{
     EditorRenamePolicy, EditorSemanticCompleteness, EditorSemanticKind, EditorSemanticRole,
@@ -48,7 +50,7 @@ fn usecase_public_parse_routes_preserve_preprocessed_source_identity() {
             let occurrences = facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == id)
+                .reject(|symbol| symbol.name != id)
                 .collect::<Vec<_>>();
             assert_eq!(
                 occurrences.len(),
@@ -138,9 +140,9 @@ fn usecase_recovery_preserves_declared_and_implicit_identity() {
         let occurrences = complete
             .symbols
             .iter()
-            .filter(|symbol| {
-                symbol.name == name
-                    && matches!(
+            .reject(|symbol| {
+                symbol.name != name
+                    || !matches!(
                         symbol.role,
                         EditorSemanticRole::Entity | EditorSemanticRole::Reference
                     )
@@ -150,7 +152,7 @@ fn usecase_recovery_preserves_declared_and_implicit_identity() {
         assert_eq!(
             occurrences
                 .iter()
-                .filter(|symbol| symbol.role == EditorSemanticRole::Entity)
+                .reject(|symbol| symbol.role != EditorSemanticRole::Entity)
                 .count(),
             1,
             "{name}"
@@ -217,7 +219,7 @@ fn usecase_recovery_disables_rename_for_conflicting_declaration_kinds() {
     let occurrences = facts
         .symbols
         .iter()
-        .filter(|symbol| symbol.name == "A")
+        .reject(|symbol| symbol.name != "A")
         .collect::<Vec<_>>();
     assert_eq!(occurrences.len(), 3);
     assert!(

@@ -1,7 +1,8 @@
 //! VirtIO block experiments for QEMU's transitional PCI transport.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 mod interrupts;
-mod io;
 mod measure;
 #[cfg(feature = "virtio-block-recovery")]
 pub(super) mod recovery;
@@ -27,7 +28,7 @@ use crate::timer;
 use crate::userspace;
 
 use self::interrupts::{Interrupt, Route, Wake, timestamp};
-use self::io::{Dma, LocalDeviceAccess, Ports, Register};
+use crate::virtio::{Dma, LocalDeviceAccess, Ports, Register};
 
 const READ_ONLY: u32 = 1 << 5;
 const ACKNOWLEDGE_AND_DRIVER: u32 = 3;
@@ -56,17 +57,24 @@ pub(super) enum Error {
   Quiescence,
   AlreadyCompleted,
   ReusedPagesChanged,
+  SubmissionBudget,
+  Allocation(amd_vi::Error),
+  Read(BlockError),
+  Userspace(userspace::Error),
+  Media(MediaError),
+}
+
+#[derive(Debug)]
+pub(crate) enum MediaError {
+  #[cfg(feature = "native-session")]
+  UnapprovedImage,
   #[cfg(feature = "virtio-block-recovery")]
   Flush,
   #[cfg(feature = "virtio-block-recovery")]
   Record,
   #[cfg(feature = "native-hibernation")]
   Image(console_kernel::hibernation::Invalid),
-  SubmissionBudget,
-  Allocation(amd_vi::Error),
-  Read(BlockError),
   Content,
-  Userspace(userspace::Error),
 }
 
 impl fmt::Display for Error {
@@ -76,15 +84,102 @@ impl fmt::Display for Error {
       Self::Ports => out.write_str("invalid VirtIO block I/O port range"),
       Self::Reset => out.write_str("VirtIO block reset did not complete"),
       Self::ReadOnly => out.write_str("expected a read-only VirtIO block device"),
+      Self::Queue
+      | Self::Interrupt
+      | Self::Quiescence
+      | Self::AlreadyCompleted
+      | Self::ReusedPagesChanged
+      | Self::SubmissionBudget
+      | Self::Allocation(..)
+      | Self::Read(BlockError::Completion)
+      | Self::Read(BlockError::Device)
+      | Self::Read(BlockError::Timeout)
+      | Self::Userspace(..)
+      | Self::Media(..) => self.write_queue_error(out),
+    }
+  }
+}
+
+impl Error {
+  fn write_queue_error(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::Queue => out.write_str("VirtIO block did not provide the preview queue"),
       Self::Interrupt => out.write_str("VirtIO block interrupt was unavailable or missing"),
       Self::Quiescence => out.write_str("VirtIO block did not retire the queue before DMA reuse"),
       Self::AlreadyCompleted => {
         out.write_str("both block requests completed before the outstanding-request probe")
       }
+      Self::Discovery
+      | Self::Ports
+      | Self::Reset
+      | Self::ReadOnly
+      | Self::ReusedPagesChanged
+      | Self::SubmissionBudget
+      | Self::Allocation(..)
+      | Self::Read(BlockError::Completion)
+      | Self::Read(BlockError::Device)
+      | Self::Read(BlockError::Timeout)
+      | Self::Userspace(..)
+      | Self::Media(..) => self.write_retirement_error(out),
+    }
+  }
+}
+
+impl Error {
+  fn write_retirement_error(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::ReusedPagesChanged => {
         out.write_str("the retired queue's former DMA pages changed during reuse")
       }
+      Self::SubmissionBudget => out.write_str("VirtIO block submission left a pending effect"),
+      Self::Allocation(error) => write!(out, "could not reserve block DMA pages: {error}"),
+      Self::Read(BlockError::Completion) => out.write_str("invalid VirtIO block completion"),
+      Self::Discovery
+      | Self::Ports
+      | Self::Reset
+      | Self::ReadOnly
+      | Self::Queue
+      | Self::Interrupt
+      | Self::Quiescence
+      | Self::AlreadyCompleted
+      | Self::Read(BlockError::Device)
+      | Self::Read(BlockError::Timeout)
+      | Self::Userspace(..)
+      | Self::Media(..) => self.write_completion_error(out),
+    }
+  }
+}
+
+impl Error {
+  fn write_completion_error(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Read(BlockError::Device) => {
+        out.write_str("VirtIO block device reported a read error")
+      }
+      Self::Read(BlockError::Timeout) => out.write_str("VirtIO block reads timed out"),
+      Self::Userspace(error) => write!(out, "user tasks failed: {error}"),
+      Self::Media(fault) => fmt::Display::fmt(fault, out),
+      Self::Discovery
+      | Self::Ports
+      | Self::Reset
+      | Self::ReadOnly
+      | Self::Queue
+      | Self::Interrupt
+      | Self::Quiescence
+      | Self::AlreadyCompleted
+      | Self::ReusedPagesChanged
+      | Self::SubmissionBudget
+      | Self::Allocation(..)
+      | Self::Read(BlockError::Completion) => Err(fmt::Error),
+    }
+  }
+}
+
+impl fmt::Display for MediaError {
+  fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      #[cfg(feature = "native-session")]
+      Self::UnapprovedImage => out.write_str("unapproved service image"),
       #[cfg(feature = "virtio-block-recovery")]
       Self::Flush => out.write_str("VirtIO block lacks durable flush support"),
       #[cfg(feature = "virtio-block-recovery")]
@@ -92,16 +187,10 @@ impl fmt::Display for Error {
         out.write_str("the durable document record is corrupt or conflicts with the retry")
       }
       #[cfg(feature = "native-hibernation")]
-      Self::Image(reason) => write!(out, "invalid hibernation image ({reason:?})"),
-      Self::SubmissionBudget => out.write_str("VirtIO block submission left a pending effect"),
-      Self::Allocation(error) => write!(out, "could not reserve block DMA pages: {error}"),
-      Self::Read(BlockError::Completion) => out.write_str("invalid VirtIO block completion"),
-      Self::Read(BlockError::Device) => {
-        out.write_str("VirtIO block device reported a read error")
+      Self::Image(reason) => {
+        write!(out, "invalid hibernation image ({reason:?})")
       }
-      Self::Read(BlockError::Timeout) => out.write_str("VirtIO block reads timed out"),
       Self::Content => out.write_str("VirtIO block read the wrong sector contents"),
-      Self::Userspace(error) => write!(out, "user tasks failed: {error}"),
     }
   }
 }
@@ -151,7 +240,7 @@ impl LocalBlockStorage {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -192,6 +281,15 @@ fn run_on_device<Context>(
   let () = latched.finish_latched(&mut early).map_err(Cause::Fail)?;
   let () = latched.device.close().map_err(Cause::Fail)?;
 
+  service_read(context, work, base, function)
+}
+
+fn service_read<Context>(
+  context: &mut Context,
+  work: impl FnOnce(&mut Context) -> Result<(), userspace::Error>,
+  base: u64,
+  function: Function,
+) -> Result<(), Cause<Error>> {
   let Ok(scope) = acquire_release(
     |_: &mut Context| start(function, base, Completion::Interrupt),
     |mut pending: Pending, _: &Exit<(), Error>| pending.device.close(),
@@ -209,6 +307,14 @@ fn run_on_device<Context>(
     }
   });
 
+  verify_read(base, function, outcome)
+}
+
+fn verify_read(
+  base: u64,
+  function: Function,
+  outcome: Exit<(), Error>,
+) -> Result<(), Cause<Error>> {
   let () = match outcome {
     Exit::Success(()) => (),
     Exit::Failure(cause) => return Err(cause),
@@ -259,10 +365,11 @@ fn start(function: Function, base: u64, completion: Completion) -> Result<Pendin
   );
 
   let Ok(submitted) = timestamp();
-  let started = Batch::run_portable_effects(initial, 1, &mut device, |Read(sectors)| {
+  let started = Batch::resume(initial, 1, |Read(sectors)| {
     let publish = move |target: &mut Device| target.publish(sectors);
     publish.map(|()| Request::Submitted)
-  });
+  })
+  .run(&mut device);
   let state = match started {
     Ok(reading @ State::Reading(_)) => reading,
     Ok(State::Submitting | State::Complete) => return Err(Error::Queue),
@@ -282,6 +389,10 @@ fn check_dma_retirement(function: Function, base: u64) -> Result<(), Error> {
   let () = abandoned.require_outstanding()?;
   let () = abandoned.device.close()?;
   drop(abandoned);
+  verify_retired_dma(function, base)
+}
+
+fn verify_retired_dma(function: Function, base: u64) -> Result<(), Error> {
   let mut released = Dma(base);
   let Ok(()) = LocalDeviceAccess::run(released.fill(0x5a5a_5a5a));
   let ticks =
@@ -308,7 +419,7 @@ impl Pending {
     let _polls = self.finish_polling()?;
 
     for _attempt in 0..READ_POLLS {
-      let Ok(()) = Wake::allow_delivery();
+      let Ok(()) = timer::allow_delivery();
 
       match wake.take() {
         Ok(Interrupt::Arrived) => return Ok(()),
@@ -328,47 +439,68 @@ impl Pending {
     let timer = timer::LocalInterruptTimer::run(timer::SchedulingTimer::start())
       .map_err(|_unavailable| Error::Interrupt);
     let _timer = timer?;
+    self.wait_parked(wake, context, work_after_park)
+  }
+
+  fn wait_parked<Context>(
+    &mut self,
+    wake: &mut Wake,
+    context: &mut Context,
+    work_after_park: impl FnOnce(&Self, &mut Context) -> Result<(), Error>,
+  ) -> Result<(u64, u64), Error> {
     let Ok(before) = timer::LocalInterruptTimer::run(timer::ticks());
     let mut during_wait = 0_u64;
     let mut after_park = Some(work_after_park);
 
-    for halts in 1..=DEADLINE_TICKS.saturating_mul(8) {
+    for halts in 1..=DEADLINE_TICKS.within_limits_multiply(8) {
       let Ok(parked) = timestamp();
       let Ok(()) = Wake::park();
       let Ok(resumed) = timestamp();
-      during_wait = during_wait.saturating_add(resumed.wrapping_sub(parked));
+      during_wait = during_wait.within_limits_add(resumed.wrapping_sub(parked));
 
-      match after_park.take() {
-        Some(work) => {
-          let () = work(self, context)?;
-        }
-        None => {}
-      }
-
-      let Ok(delivered) = wake.take();
-      let progress = match delivered {
-        Interrupt::Arrived => {
-          let progress = self.read_available()?;
-
-          progress
-        }
-        Interrupt::Pending => Progress::Waiting,
-      };
+      let progress = self.complete_parked_read(wake, context, &mut after_park)?;
 
       match progress {
         Progress::Complete => return Ok((during_wait, halts)),
         Progress::Waiting => {}
       }
 
-      let Ok(now) = timer::LocalInterruptTimer::run(timer::ticks());
-
-      match now.saturating_sub(before).cmp(&DEADLINE_TICKS) {
-        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => break,
-        core::cmp::Ordering::Less => {}
-      }
+      check_deadline(before)?;
     }
 
     Err(Error::Read(BlockError::Timeout))
+  }
+
+  fn complete_parked_read<Context>(
+    &mut self,
+    wake: &mut Wake,
+    context: &mut Context,
+    after_park: &mut Option<impl FnOnce(&Pending, &mut Context) -> Result<(), Error>>,
+  ) -> Result<Progress, Error> {
+    self.take_parked_result(context, after_park)?;
+    let Ok(delivered) = wake.take();
+    let progress = match delivered {
+      Interrupt::Arrived => {
+        let progress = self.read_available()?;
+
+        progress
+      }
+      Interrupt::Pending => Progress::Waiting,
+    };
+    Ok(progress)
+  }
+
+  fn take_parked_result<Context>(
+    &mut self,
+    context: &mut Context,
+    after_park: &mut Option<impl FnOnce(&Pending, &mut Context) -> Result<(), Error>>,
+  ) -> Result<(), Error> {
+    Ok(match after_park.take() {
+      Some(work) => {
+        let () = work(self, context)?;
+      }
+      None => {}
+    })
   }
 
   fn finish_polling(&mut self) -> Result<u32, Error> {
@@ -383,40 +515,74 @@ impl Pending {
 
     let Ok(timed_out) = Batch::handle(self.state, Request::Failed(BlockError::Timeout));
 
-    match timed_out.state {
-      State::Failed(fault) => Err(Error::Read(fault)),
-      State::Submitting | State::Reading(_) | State::Complete => {
-        Err(Error::Read(BlockError::Completion))
-      }
-    }
+    check_poll_result(timed_out)
   }
 
   fn read_available(&mut self) -> Result<Progress, Error> {
-    let device = &mut self.device;
-
     for _slot in 0..2 {
-      let completed = match self.state {
-        State::Reading(completed) => completed,
-        State::Submitting | State::Complete | State::Failed(_) => return Err(Error::Queue),
-      };
-      let request = match device.poll(UsedReads::from(completed)) {
-        Ok(Some(slot)) => Request::Received(slot),
-        Ok(None) => return Ok(Progress::Waiting),
-        Err(fault) => Request::Failed(fault),
-      };
-      let Ok(transition) = Batch::handle(self.state, request);
-      self.state = match transition.state {
-        State::Complete => {
-          let () = device.check_contents()?;
-          return Ok(Progress::Complete);
-        }
-        State::Failed(fault) => return Err(Error::Read(fault)),
-        reading @ State::Reading(_) => reading,
-        State::Submitting => return Err(Error::Queue),
-      };
+      let request = self.next_read()?;
+      let progress = self.read_progress(request)?;
+
+      match progress {
+        Some(done) => return Ok(done),
+        None => {}
+      }
     }
 
     Err(Error::Read(BlockError::Completion))
+  }
+
+  fn read_progress(&mut self, request: Option<Request>) -> Result<Option<Progress>, Error> {
+    match request {
+      Some(current) => self.accept_read(current),
+      None => Ok(Some(Progress::Waiting)),
+    }
+  }
+
+  fn next_read(&mut self) -> Result<Option<Request>, Error> {
+    let device = &mut self.device;
+    let completed = match self.state {
+      State::Reading(completed) => completed,
+      State::Submitting | State::Complete | State::Failed(_) => return Err(Error::Queue),
+    };
+    let request = match device.poll(UsedReads::from(completed)) {
+      Ok(Some(slot)) => Request::Received(slot),
+      Ok(None) => return Ok(None),
+      Err(fault) => Request::Failed(fault),
+    };
+    Ok(Some(request))
+  }
+
+  fn accept_read(&mut self, request: Request) -> Result<Option<Progress>, Error> {
+    let Ok(transition) = Batch::handle(self.state, request);
+    self.state = match transition.state {
+      State::Complete => {
+        let () = self.device.check_contents()?;
+        return Ok(Some(Progress::Complete));
+      }
+      State::Failed(fault) => return Err(Error::Read(fault)),
+      reading @ State::Reading(_) => reading,
+      State::Submitting => return Err(Error::Queue),
+    };
+    Ok(None)
+  }
+}
+
+fn check_deadline(before: u64) -> Result<(), Error> {
+  let Ok(now) = timer::LocalInterruptTimer::run(timer::ticks());
+  (now.within_limits_subtract(before) < DEADLINE_TICKS)
+    .then_some(())
+    .ok_or(Error::Read(BlockError::Timeout))
+}
+
+fn check_poll_result(
+  timed_out: console_core_state_machine::SingleTransition<State, Read>,
+) -> Result<u32, Error> {
+  match timed_out.state {
+    State::Failed(fault) => Err(Error::Read(fault)),
+    State::Submitting | State::Reading(_) | State::Complete => {
+      Err(Error::Read(BlockError::Completion))
+    }
   }
 }
 
@@ -434,7 +600,7 @@ impl Device {
   ) -> Result<Self, Error> {
     let Ok(bar_address) = LocalConfiguration::run(function.io_bar());
     let port = bar_address
-      .filter(|port_base| port_base.checked_add(LAST_PORT).is_some())
+      .reject(|port_base| port_base.checked_add(LAST_PORT).is_none())
       .ok_or(Error::Ports)?;
     let queue_frame = u32::try_from(base.div_euclid(PAGE_BYTES)).map_err(|_too_far| Error::Queue);
     let page = queue_frame?;
@@ -448,53 +614,15 @@ impl Device {
     let () = device.reset()?;
     let Ok(()) = LocalDeviceAccess::run(device.dma.fill(0));
     let Ok(()) =
-      LocalDeviceAccess::run(device.ports.write(Register::Status, ACKNOWLEDGE_AND_DRIVER));
-    let Ok(features) = LocalDeviceAccess::run(device.ports.read(Register::DeviceFeatures));
-
-    let negotiated = match (media, features & READ_ONLY) {
-      (Media::ReadOnly, READ_ONLY) => READ_ONLY,
-      (Media::ReadOnly, _) => return Err(Error::ReadOnly),
-      #[cfg(feature = "virtio-block-recovery")]
-      (Media::Writable, 0) => {
-        let flush = recovery::require_flush(features)?;
-        flush
-      }
-      #[cfg(feature = "virtio-block-recovery")]
-      (Media::Writable, _) => return Err(Error::ReadOnly),
-    };
-
-    let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::GuestFeatures, negotiated));
-    let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::QueueSelect, 0));
-    let Ok(size) = LocalDeviceAccess::run(device.ports.read(Register::QueueSize));
-    let Ok(queue_page) = LocalDeviceAccess::run(device.ports.read(Register::QueuePage));
-
-    match (size, queue_page) {
-      (QUEUE_SIZE, 0) => {}
-      _ => return Err(Error::Queue),
-    }
-
-    let flags = match completion {
-      Completion::Polling => NO_INTERRUPTS,
-      Completion::Interrupt => {
-        let route = Route::install(function, &device.ports)?;
-        device.route = Some(route);
-        0
-      }
-    };
-    let Ok(()) = LocalDeviceAccess::run(device.dma.write(AVAILABLE, flags));
-    fence(Ordering::SeqCst);
-    let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::QueuePage, page));
-    let Ok(()) = LocalConfiguration::run(function.io_master(Master::Enabled));
-    let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::Status, DRIVER_READY));
-
-    Ok(device)
+      LocalDeviceAccess::run(device.ports.write(Register::STATUS, ACKNOWLEDGE_AND_DRIVER));
+    negotiate_device(function, completion, media, page, device)
   }
 
   fn reset(&self) -> Result<(), Error> {
-    let Ok(()) = LocalDeviceAccess::run(self.ports.write(Register::Status, 0));
+    let Ok(()) = LocalDeviceAccess::run(self.ports.write(Register::STATUS, 0));
 
     for _poll in 0..RESET_POLLS {
-      match LocalDeviceAccess::run(self.ports.read(Register::Status)) {
+      match LocalDeviceAccess::run(self.ports.read(Register::STATUS)) {
         Ok(0) => return Ok(()),
         Ok(_) => core::hint::spin_loop(),
       }
@@ -515,19 +643,16 @@ impl Device {
     match route {
       Some(retired) => {
         drop(retired);
-        let Ok(()) = Wake::allow_delivery();
+        let Ok(()) = timer::allow_delivery();
       }
       None => {}
     }
 
     let () = reset?;
-    let Ok(page) = LocalDeviceAccess::run(self.ports.read(Register::QueuePage));
+    let Ok(page) = LocalDeviceAccess::run(self.ports.read(Register::QUEUE_PAGE));
     let Ok(command) = LocalConfiguration::run(function.read(4));
 
-    match (page, command & 4) {
-      (0, 0) => Ok(()),
-      _ => Err(Error::Quiescence),
-    }
+    check_reset((page, command))
   }
 
   fn publish(&mut self, sectors: Sectors) -> Result<(), Never> {
@@ -537,7 +662,7 @@ impl Device {
     let Ok(()) = LocalDeviceAccess::run(self.dma.write(AVAILABLE_INDEX, AVAILABLE_READS));
     fence(Ordering::SeqCst);
 
-    LocalDeviceAccess::run(self.ports.write(Register::QueueNotify, 0))
+    LocalDeviceAccess::run(self.ports.write(Register::QUEUE_NOTIFY, 0))
   }
 
   fn prepare(&mut self, slot: Slot, sector: u64) -> Result<(), Never> {
@@ -563,7 +688,7 @@ impl Device {
     };
     fence(Ordering::SeqCst);
     let Ok(id) = LocalDeviceAccess::run(self.dma.read::<u32, _>(entry));
-    let Ok(written) = LocalDeviceAccess::run(self.dma.read::<u32, _>(entry.saturating_add(4)));
+    let Ok(written) = LocalDeviceAccess::run(self.dma.read::<u32, _>(entry.within_limits_add(4)));
     let slot = used.slot(DescriptorHead(id), written)?;
     let Ok(layout) = SlotLayout::for_slot(slot);
     let Ok(status) = LocalDeviceAccess::run(self.dma.read::<u8, _>(layout.response));
@@ -580,11 +705,75 @@ impl Device {
 
       match Equality::from(block == expected) {
         Equality::Equal => {}
-        Equality::Unequal => return Err(Error::Content),
+        Equality::Unequal => return Err(Error::Media(MediaError::Content)),
       }
     }
 
     Ok(())
+  }
+}
+
+fn negotiate_device(
+  function: Function,
+  completion: Completion,
+  media: Media,
+  page: u32,
+  device: Device,
+) -> Result<Device, Error> {
+  let Ok(features) = LocalDeviceAccess::run(device.ports.read(Register::DEVICE_FEATURES));
+
+  let negotiated = match (media, features & READ_ONLY) {
+    (Media::ReadOnly, READ_ONLY) => READ_ONLY,
+    (Media::ReadOnly, _) => return Err(Error::ReadOnly),
+    #[cfg(feature = "virtio-block-recovery")]
+    (Media::Writable, 0) => {
+      let flush = recovery::require_flush(features)?;
+      flush
+    }
+    #[cfg(feature = "virtio-block-recovery")]
+    (Media::Writable, _) => return Err(Error::ReadOnly),
+  };
+
+  let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::GUEST_FEATURES, negotiated));
+  let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::QUEUE_SELECT, 0));
+  activate_queue(function, completion, page, device)
+}
+
+fn activate_queue(
+  function: Function,
+  completion: Completion,
+  page: u32,
+  mut device: Device,
+) -> Result<Device, Error> {
+  let Ok(size) = LocalDeviceAccess::run(device.ports.read(Register::QUEUE_SIZE));
+  let Ok(queue_page) = LocalDeviceAccess::run(device.ports.read(Register::QUEUE_PAGE));
+
+  match (size, queue_page) {
+    (QUEUE_SIZE, 0) => {}
+    _ => return Err(Error::Queue),
+  }
+
+  let flags = match completion {
+    Completion::Polling => NO_INTERRUPTS,
+    Completion::Interrupt => {
+      let route = Route::install(function, &device.ports)?;
+      device.route = Some(route);
+      0
+    }
+  };
+  let Ok(()) = LocalDeviceAccess::run(device.dma.write(AVAILABLE, flags));
+  fence(Ordering::SeqCst);
+  let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::QUEUE_PAGE, page));
+  let Ok(()) = LocalConfiguration::run(function.io_master(Master::Enabled));
+  let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::STATUS, DRIVER_READY));
+
+  Ok(device)
+}
+
+fn check_reset((page, command): (u32, u32)) -> Result<(), Error> {
+  match (page, command & 4) {
+    (0, 0) => Ok(()),
+    _ => Err(Error::Quiescence),
   }
 }
 

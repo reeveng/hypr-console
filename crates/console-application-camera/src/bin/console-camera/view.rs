@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::convert::Infallible;
 
 use console_core_color::{Oklch, palette::Wearing};
@@ -65,15 +66,15 @@ impl Layout {
     selected: u32,
     colors: &Wearing,
   ) -> Result<Self, Infallible> {
-    let wide = points.width.saturating_sub(MARGIN.wrapping_mul(2));
-    let bottom = points.height.saturating_sub(MARGIN.wrapping_add(ROW));
+    let wide = points.width.within_limits_subtract(MARGIN.wrapping_mul(2));
+    let bottom = points.height.within_limits_subtract(MARGIN.wrapping_add(ROW));
     let top = strip::CONTENT_TOP.unsigned_abs();
-    let status_top = bottom.saturating_sub(26);
+    let status_top = bottom.within_limits_subtract(26);
     let Ok(preview) = bounds(
       Point { x: MARGIN, y: top },
       Size {
         width: wide,
-        height: status_top.saturating_sub(top.wrapping_add(GAP)),
+        height: status_top.within_limits_subtract(top.wrapping_add(GAP)),
       },
     );
     let Ok(header) = header(points, labels, selected, colors);
@@ -87,8 +88,8 @@ impl Layout {
         height: 24,
       },
     );
-    let main_width = 176.min(wide.saturating_sub(GAP.wrapping_mul(2)).wrapping_div(2));
-    let main_left = MARGIN.wrapping_add(wide.saturating_sub(main_width).wrapping_div(2));
+    let main_width = 176.min(wide.within_limits_subtract(GAP.wrapping_mul(2)).wrapping_div(2));
+    let main_left = MARGIN.wrapping_add(wide.within_limits_subtract(main_width).wrapping_div(2));
     let Ok(x) = coordinate(main_left);
     let Ok(y) = coordinate(bottom);
     let Ok(capture_width) = coordinate(main_width);
@@ -297,11 +298,11 @@ fn preview_picture(
 }
 
 fn centered(area: Panel, size: Size<u32>) -> Result<Point<i32>, Infallible> {
-  let Ok(x) = coordinate(area.size.width.saturating_sub(size.width).wrapping_div(2));
-  let Ok(y) = coordinate(area.size.height.saturating_sub(size.height).wrapping_div(2));
+  let Ok(x) = coordinate(area.size.width.within_limits_subtract(size.width).wrapping_div(2));
+  let Ok(y) = coordinate(area.size.height.within_limits_subtract(size.height).wrapping_div(2));
   Ok(Point {
-    x: area.at.x.saturating_add(x),
-    y: area.at.y.saturating_add(y),
+    x: area.at.x.within_limits_add(x),
+    y: area.at.y.within_limits_add(y),
   })
 }
 
@@ -333,7 +334,7 @@ fn label(
 ) -> Result<Shape, Infallible> {
   let Ok(font) = style.font();
   let weight = Weight::Bold;
-  let width = area.size.width.saturating_sub(12);
+  let width = area.size.width.within_limits_subtract(12);
   let Ok(said) = painting::at_most(
     Run {
       said: text,

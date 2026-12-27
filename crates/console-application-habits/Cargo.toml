@@ -10,10 +10,10 @@ name = "console-application-habits"
 path = "src/main.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-waiting.workspace = true
 console-core-processes.workspace = true
 console-operating-system-wall-clock.workspace = true
-console-operating-system-wall-clock-local.workspace = true
 console-core-computer-concepts.workspace = true
 console-applications.workspace = true
 console-compositor.workspace = true
@@ -33,11 +33,10 @@ console-core-places.workspace = true
 console-core-state-machine.workspace = true
 console-core-temporary-directories.workspace = true
 console-core-time.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system = { workspace = true, features = ["wayland"] }
 console-program-lifetime.workspace = true
 console-panel-user-interface.workspace = true
-console-wayland = { path = "../console-wayland" }
-rustix.workspace = true
+console-operating-system-descriptors.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"

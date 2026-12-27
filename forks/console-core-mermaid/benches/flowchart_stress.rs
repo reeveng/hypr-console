@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use merman::svg::{LayoutOptions, SvgRenderOptions};
 use merman::{
@@ -150,7 +152,7 @@ impl FlowchartSpec {
                 let isolated_cluster = self.clusters - 1;
                 assert!(!nodes_by_cluster[isolated_cluster].is_empty());
                 (0..ordinary_nodes)
-                    .filter(|node| node % self.clusters != isolated_cluster)
+                    .reject(|node| node % self.clusters == isolated_cluster)
                     .collect::<Vec<_>>()
             }
         };
@@ -234,7 +236,7 @@ fn assert_cluster_edge_panel_roles(model: &serde_json::Value) {
             .expect("synthetic subgraph members")
             .iter()
             .map(|member| member.as_str().expect("synthetic member id"))
-            .filter(|member| !subgraph_ids.contains(member))
+            .reject(|member| subgraph_ids.contains(member))
             .collect::<HashSet<_>>();
         assert!(!members.is_empty(), "panel clusters must contain a node");
 
@@ -296,7 +298,7 @@ fn validated_synthetic_case(
         .expect("synthetic Flowchart subgraphs");
     assert_eq!(
         (
-            nodes.len().saturating_add(subgraphs.len()),
+            nodes.len().within_limits_add(subgraphs.len()),
             edges.len(),
             subgraphs.len(),
             subgraph_depth(subgraphs),
@@ -342,8 +344,8 @@ fn subgraph_depth(subgraphs: &[serde_json::Value]) -> usize {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|member| member.as_str())
-                .filter_map(|member| subgraph_index.get(member).copied())
+                .flat_map(|member| member.as_str())
+                .flat_map(|member| subgraph_index.get(member).copied())
                 .map(move |child| (child, parent))
         })
         .collect::<std::collections::HashMap<_, _>>();
@@ -353,7 +355,7 @@ fn subgraph_depth(subgraphs: &[serde_json::Value]) -> usize {
         .map(|(mut current, _)| {
             let mut depth = 1usize;
             while let Some(parent) = parents.get(&current) {
-                depth = depth.saturating_add(1);
+                depth = depth.within_limits_add(1);
                 assert!(
                     depth <= subgraphs.len(),
                     "synthetic subgraph hierarchy contains a cycle"

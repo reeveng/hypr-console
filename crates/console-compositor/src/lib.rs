@@ -74,6 +74,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
 use std::fmt;
 use std::process::Command;
 
@@ -88,11 +89,11 @@ use console_core_words::Words;
 
 mod answer;
 mod batch;
-#[cfg(feature = "color-transform")]
-pub mod color_transform;
-pub mod events;
-#[cfg(feature = "lock-notify")]
-pub mod lock_notify;
+
+pub mod events {
+  pub use console_compositor_events::*;
+}
+
 pub mod lua;
 pub mod native;
 mod operation;
@@ -100,24 +101,14 @@ pub mod quick_workspace;
 pub mod session;
 pub mod setup;
 pub mod socket;
+pub mod theme_borders;
 
-#[cfg(any(
-  feature = "color-transform",
-  feature = "lock-notify",
-  feature = "toplevel-mapping"
-))]
-mod scanner {
-  pub(super) mod wayland_backend {
-    pub use console_wayland::client::backend::*;
-  }
+#[cfg(feature = "toplevel-mapping")]
+pub mod thumbnails {
+  pub use console_operating_system::wayland::thumbnails::{Capture, Unpictured, take};
 }
 
-pub mod theme_borders;
-#[cfg(feature = "toplevel-mapping")]
-pub mod thumbnails;
 mod tile_position;
-#[cfg(feature = "toplevel-mapping")]
-mod toplevel_mapping;
 pub mod workspace_snapshot;
 
 pub use batch::ask_together;
@@ -177,7 +168,7 @@ impl Query {
 
   pub fn line(self) -> Result<String, Never> {
     let Ok(words) = self.words();
-    let asked: Vec<&str> = words.iter().copied().filter(|word| *word != JSON).collect();
+    let asked: Vec<&str> = words.iter().copied().reject(|word| *word == JSON).collect();
 
     Ok(format!("j/{}", asked.join(" ")))
   }
@@ -199,42 +190,62 @@ pub enum HyprctlError {
 impl fmt::Display for HyprctlError {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      HyprctlError::Spawn(query, fault) => {
-        let Ok(about) = query.about();
-
-        write!(to, "asking hyprctl {about}: {fault}")
-      }
-      HyprctlError::Socket(query, fault) => {
-        let Ok(about) = query.about();
-
-        write!(to, "asking the compositor {about}: {fault}")
-      }
-      HyprctlError::Failed(query, value) => {
-        let Ok(about) = query.about();
-
-        write!(to, "hyprctl would not say {about}: {value}")
-      }
-      HyprctlError::Parse(query, fault) => {
-        let Ok(about) = query.about();
-
-        write!(to, "reading hyprctl's answer about {about}: {fault}")
-      }
-      HyprctlError::Json(fault) => write!(to, "reading what hyprctl said: {fault}"),
-      HyprctlError::MissingField(query, field) => {
-        let Ok(about) = query.about();
-
-        write!(to, "hyprctl's answer about {about} missing field {field}")
-      }
-      HyprctlError::Console(query, fault) => {
-        let Ok(about) = query.about();
-
-        write!(to, "asking Console compositor {about}: {fault}")
-      }
+      HyprctlError::Spawn(query, fault) => fmt_spawn(*query, fault, to),
+      HyprctlError::Socket(query, fault) => fmt_socket(*query, fault, to),
+      HyprctlError::Failed(query, value) => fmt_failed(*query, value, to),
+      HyprctlError::Parse(query, fault) => fmt_parse(*query, fault, to),
+      HyprctlError::Json(inner) => write!(to, "reading what hyprctl said: {inner}"),
+      HyprctlError::MissingField(query, field) => fmt_missing(*query, field, to),
+      HyprctlError::Console(query, inner) => fmt_console(*query, inner, to),
     }
   }
 }
 
 impl std::error::Error for HyprctlError {}
+
+fn fmt_spawn(query: Query, fault: &std::io::Error, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  let Ok(about) = query.about();
+
+  write!(to, "asking hyprctl {about}: {fault}")
+}
+
+fn fmt_socket(
+  query: Query,
+  fault: &socket::SocketError,
+  to: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+  let Ok(about) = query.about();
+
+  write!(to, "asking the compositor {about}: {fault}")
+}
+
+fn fmt_failed(query: Query, value: &str, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  let Ok(about) = query.about();
+
+  write!(to, "hyprctl would not say {about}: {value}")
+}
+
+fn fmt_parse(
+  query: Query,
+  fault: &serde_json::Error,
+  to: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+  let Ok(about) = query.about();
+
+  write!(to, "reading hyprctl's answer about {about}: {fault}")
+}
+
+fn fmt_missing(query: Query, field: &str, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  let Ok(about) = query.about();
+
+  write!(to, "hyprctl's answer about {about} missing field {field}")
+}
+
+fn fmt_console(query: Query, fault: &native::Error, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  let Ok(about) = query.about();
+
+  write!(to, "asking Console compositor {about}: {fault}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -493,11 +504,11 @@ fn parse_layers(value: serde_json::Value) -> Result<Vec<Layer>, HyprctlError> {
 
   let layers = screens
     .values()
-    .filter_map(|screen| screen.get("levels").and_then(serde_json::Value::as_object))
+    .flat_map(|screen| screen.get("levels").and_then(serde_json::Value::as_object))
     .flat_map(serde_json::Map::values)
-    .filter_map(serde_json::Value::as_array)
+    .flat_map(serde_json::Value::as_array)
     .flatten()
-    .filter_map(|one| {
+    .flat_map(|one| {
       let Ok(layer) = parse_layer(one);
 
       layer
@@ -557,7 +568,7 @@ fn parse_workspaces(value: serde_json::Value) -> Result<Vec<Workspace>, HyprctlE
 
   let mut found: Vec<Workspace> = listed
     .iter()
-    .filter_map(|one| {
+    .flat_map(|one| {
       let Ok(workspace) = parse_workspace(one);
 
       workspace
@@ -628,7 +639,7 @@ fn parse_clients(value: serde_json::Value) -> Result<Vec<Window>, HyprctlError> 
   Ok(
     listed
       .iter()
-      .filter_map(|one| {
+      .flat_map(|one| {
         let Ok(window) = parse_window(one);
 
         window
@@ -643,79 +654,108 @@ fn parse_window(window: &serde_json::Value) -> Result<Option<Window>, Never> {
     None => return Ok(None),
   };
 
+  let Ok(parsed) = parsed_window(window, address);
+
+  Ok(Some(parsed))
+}
+
+fn parsed_window(window: &serde_json::Value, address: String) -> Result<Window, Never> {
   let Ok(title) = string_or_empty(window, "title");
   let Ok(first_class) = string_or_empty(window, "initialClass");
   let Ok(first_title) = string_or_empty(window, "initialTitle");
-
   let workspace = window.get("workspace");
-  let workspace_id = match workspace
-    .and_then(|one| one.get("id"))
-    .and_then(serde_json::Value::as_i64)
-  {
-    Some(id) => id,
-    None => NO_WORKSPACE,
-  };
+  let Ok(workspace_id) = parsed_workspace_id(workspace);
+  let Ok(workspace_named) = parsed_workspace_name(workspace, workspace_id);
+  let Ok(place) = parsed_place(window);
+  let Ok(floating) = parsed_floating(window);
+  let Ok(pinned) = parsed_pinned(window);
+  let Ok(filling) = parsed_filling(window);
+  let Ok(pid) = parsed_pid(window);
 
-  let workspace_named = match workspace
-    .and_then(|one| one.get("name"))
-    .and_then(serde_json::Value::as_str)
-  {
-    Some(named) => named.to_string(),
-    None => workspace_id.to_string(),
-  };
-
-  let monitor = window.get("monitor").and_then(serde_json::Value::as_i64);
-
-  let floating = match window.get("floating").and_then(serde_json::Value::as_bool) {
-    Some(true) => Floating::Yes,
-    Some(false) | None => Floating::No,
-  };
-
-  let pinned = match window.get("pinned").and_then(serde_json::Value::as_bool) {
-    Some(true) => Pinned::Yes,
-    Some(false) | None => Pinned::No,
-  };
-
-  let filling = match window.get("fullscreen").and_then(serde_json::Value::as_i64) {
-    Some(MAXIMIZED) => Filling::Maximized,
-    Some(SCREEN) => Filling::Screen,
-    Some(_nothing_hyprland_names_for) => Filling::None,
-    None => Filling::None,
-  };
-
-  let Ok(at) = parse_pair(window, "at");
-  let Ok(size) = parse_pair(window, "size");
-
-  let at_3 = match at {
-    Some(at_2) => at_2,
-    None => ORIGIN,
-  };
-
-  let size_3 = match size {
-    Some(size_2) => size_2,
-    None => ORIGIN,
-  };
-
-  let pid = match window.get("pid").and_then(serde_json::Value::as_i64) {
-    Some(pid) => pid,
-    None => NO_PROCESS,
-  };
-
-  Ok(Some(Window {
+  Ok(Window {
     address,
     title,
     first_class,
     first_title,
     workspace: workspace_id,
     workspace_named,
-    monitor,
+    monitor: window.get("monitor").and_then(serde_json::Value::as_i64),
     floating,
     pinned,
     filling,
-    at: at_3,
-    size: size_3,
+    at: place.0,
+    size: place.1,
     pid,
-  }))
+  })
+}
+
+fn parsed_workspace_id(workspace: Option<&serde_json::Value>) -> Result<i64, Never> {
+  Ok(match workspace
+    .and_then(|one| one.get("id"))
+    .and_then(serde_json::Value::as_i64)
+  {
+    Some(id) => id,
+    None => NO_WORKSPACE,
+  })
+}
+
+fn parsed_workspace_name(
+  workspace: Option<&serde_json::Value>,
+  workspace_id: i64,
+) -> Result<String, Never> {
+  Ok(match workspace
+    .and_then(|one| one.get("name"))
+    .and_then(serde_json::Value::as_str)
+  {
+    Some(named) => named.to_string(),
+    None => workspace_id.to_string(),
+  })
+}
+
+fn parsed_floating(window: &serde_json::Value) -> Result<Floating, Never> {
+  Ok(match window.get("floating").and_then(serde_json::Value::as_bool) {
+    Some(true) => Floating::Yes,
+    Some(false) | None => Floating::No,
+  })
+}
+
+fn parsed_pinned(window: &serde_json::Value) -> Result<Pinned, Never> {
+  Ok(match window.get("pinned").and_then(serde_json::Value::as_bool) {
+    Some(true) => Pinned::Yes,
+    Some(false) | None => Pinned::No,
+  })
+}
+
+fn parsed_filling(window: &serde_json::Value) -> Result<Filling, Never> {
+  Ok(match window.get("fullscreen").and_then(serde_json::Value::as_i64) {
+    Some(MAXIMIZED) => Filling::Maximized,
+    Some(SCREEN) => Filling::Screen,
+    Some(_nothing_hyprland_names_for) => Filling::None,
+    None => Filling::None,
+  })
+}
+
+fn parsed_place(window: &serde_json::Value) -> Result<((i64, i64), (i64, i64)), Never> {
+  let Ok(at) = parse_pair(window, "at");
+  let Ok(size) = parse_pair(window, "size");
+  let Ok(at_3) = origin_or(at);
+  let Ok(size_3) = origin_or(size);
+
+  Ok((at_3, size_3))
+}
+
+fn origin_or(pair: Option<(i64, i64)>) -> Result<(i64, i64), Never> {
+  Ok(match pair {
+    Some(pair_2) => pair_2,
+    None => ORIGIN,
+  })
+}
+
+fn parsed_pid(window: &serde_json::Value) -> Result<i64, Never> {
+  Ok(match window.get("pid").and_then(serde_json::Value::as_i64) {
+    Some(pid) => pid,
+    None => NO_PROCESS,
+  })
 }
 
 fn string_or_empty(window: &serde_json::Value, name: &str) -> Result<String, Never> {
@@ -745,13 +785,13 @@ fn parse_pair(window: &serde_json::Value, name: &str) -> Result<Option<(i64, i64
     Some(across) => across,
     None => return Ok(None),
   };
+  let Ok(down) = parsed_down(pair);
 
-  let down = match pair.get(1).and_then(serde_json::Value::as_i64) {
-    Some(down) => down,
-    None => return Ok(None),
-  };
+  Ok(down.map(|down_2| (across, down_2)))
+}
 
-  Ok(Some((across, down)))
+fn parsed_down(pair: &[serde_json::Value]) -> Result<Option<i64>, Never> {
+  Ok(pair.get(1).and_then(serde_json::Value::as_i64))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -773,40 +813,50 @@ fn parse_devices(value: serde_json::Value) -> Result<Vec<Keyboard>, HyprctlError
   let mut keyboards = Vec::new();
 
   for one in &listed {
-    let name = match one.get("name").and_then(serde_json::Value::as_str) {
-      Some(name) => name.to_string(),
-      None => return Err(HyprctlError::MissingField(Query::Devices, "name")),
-    };
-
-    let layouts = match one.get("layout").and_then(serde_json::Value::as_str) {
-      Some(value_2) => value_2
-        .split(',')
-        .map(str::trim)
-        .filter(|value_3| !value_3.is_empty())
-        .map(str::to_string)
-        .collect(),
-      None => Vec::new(),
-    };
-
-    let wearing = one
-      .get("active_keymap")
-      .and_then(serde_json::Value::as_str)
-      .map(str::to_string);
-
-    let leading = match one.get("main").and_then(serde_json::Value::as_bool) {
-      Some(true) => Leading::Yes,
-      Some(false) | None => Leading::No,
-    };
-
-    keyboards.push(Keyboard {
-      name,
-      layouts,
-      wearing,
-      leading,
-    });
+    let keyboard = parsed_keyboard(one)?;
+    keyboards.push(keyboard);
   }
 
   Ok(keyboards)
+}
+
+fn parsed_keyboard(one: &serde_json::Value) -> Result<Keyboard, HyprctlError> {
+  let name = match one.get("name").and_then(serde_json::Value::as_str) {
+    Some(name) => name.to_string(),
+    None => return Err(HyprctlError::MissingField(Query::Devices, "name")),
+  };
+  let Ok(layouts) = parsed_layouts(one);
+  let wearing = one
+    .get("active_keymap")
+    .and_then(serde_json::Value::as_str)
+    .map(str::to_string);
+  let Ok(leading) = parsed_leading(one);
+
+  Ok(Keyboard {
+    name,
+    layouts,
+    wearing,
+    leading,
+  })
+}
+
+fn parsed_layouts(one: &serde_json::Value) -> Result<Vec<String>, Never> {
+  Ok(match one.get("layout").and_then(serde_json::Value::as_str) {
+    Some(value_2) => value_2
+      .split(',')
+      .map(str::trim)
+      .reject(|value_3| value_3.is_empty())
+      .map(str::to_string)
+      .collect(),
+    None => Vec::new(),
+  })
+}
+
+fn parsed_leading(one: &serde_json::Value) -> Result<Leading, Never> {
+  Ok(match one.get("main").and_then(serde_json::Value::as_bool) {
+    Some(true) => Leading::Yes,
+    Some(false) | None => Leading::No,
+  })
 }
 
 fn parse_binds(value: serde_json::Value) -> Result<Vec<BoundKey>, HyprctlError> {
@@ -818,38 +868,71 @@ fn parse_binds(value: serde_json::Value) -> Result<Vec<BoundKey>, HyprctlError> 
   let mut binds = Vec::new();
 
   for one in listed {
-    let held = match one.get("modmask").and_then(serde_json::Value::as_u64) {
-      Some(held) => held,
-      None => return Err(HyprctlError::MissingField(Query::Binds, "modmask")),
-    };
-
-    let named = match one.get("key").and_then(serde_json::Value::as_str) {
-      Some("") => match one.get("keycode").and_then(serde_json::Value::as_u64) {
-        Some(code) => format!("code:{code}"),
-        None => String::new(),
-      },
-      Some(named) => named.to_string(),
-      None => return Err(HyprctlError::MissingField(Query::Binds, "key")),
-    };
-
-    let about = match one.get("description").and_then(serde_json::Value::as_str) {
-      Some("") => one
-        .get("dispatcher")
-        .and_then(serde_json::Value::as_str)
-        .map_or_else(String::new, |dispatcher| {
-          match one.get("arg").and_then(serde_json::Value::as_str) {
-            Some(argument) => format!("{dispatcher} {argument}"),
-            None => dispatcher.to_owned(),
-          }
-        }),
-      Some(about) => about.to_string(),
-      None => return Err(HyprctlError::MissingField(Query::Binds, "description")),
-    };
-
-    binds.push(BoundKey { held, named, about });
+    let bind = parsed_bind(one)?;
+    binds.push(bind);
   }
 
   Ok(binds)
+}
+
+fn parsed_bind(one: &serde_json::Value) -> Result<BoundKey, HyprctlError> {
+  let held = match one.get("modmask").and_then(serde_json::Value::as_u64) {
+    Some(held) => held,
+    None => return Err(HyprctlError::MissingField(Query::Binds, "modmask")),
+  };
+  let named = parsed_bind_name(one)?;
+  let about = parsed_bind_about(one)?;
+
+  Ok(BoundKey { held, named, about })
+}
+
+fn parsed_bind_name(one: &serde_json::Value) -> Result<String, HyprctlError> {
+  Ok(match one.get("key").and_then(serde_json::Value::as_str) {
+    Some("") => {
+      let Ok(named) = coded_bind_name(one);
+
+      named
+    }
+    Some(named) => named.to_string(),
+    None => return Err(HyprctlError::MissingField(Query::Binds, "key")),
+  })
+}
+
+fn coded_bind_name(one: &serde_json::Value) -> Result<String, Never> {
+  Ok(match one.get("keycode").and_then(serde_json::Value::as_u64) {
+    Some(code) => format!("code:{code}"),
+    None => String::new(),
+  })
+}
+
+fn parsed_bind_about(one: &serde_json::Value) -> Result<String, HyprctlError> {
+  Ok(match one.get("description").and_then(serde_json::Value::as_str) {
+    Some("") => {
+      let Ok(about) = dispatcher_about(one);
+
+      about
+    }
+    Some(about) => about.to_string(),
+    None => return Err(HyprctlError::MissingField(Query::Binds, "description")),
+  })
+}
+
+fn dispatcher_about(one: &serde_json::Value) -> Result<String, Never> {
+  Ok(match one.get("dispatcher").and_then(serde_json::Value::as_str) {
+    Some(dispatcher) => {
+      let Ok(about) = dispatcher_argument(one, dispatcher);
+
+      about
+    }
+    None => String::new(),
+  })
+}
+
+fn dispatcher_argument(one: &serde_json::Value, dispatcher: &str) -> Result<String, Never> {
+  Ok(match one.get("arg").and_then(serde_json::Value::as_str) {
+    Some(argument) => format!("{dispatcher} {argument}"),
+    None => dispatcher.to_owned(),
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -1083,33 +1166,12 @@ impl DisplayPower {
   pub fn set<CompositorConnection: socket::Connection>(
     self,
   ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
-    use console_compositor_core::output::Power;
-
     move |connection: &mut CompositorConnection| {
       let Ok(endpoint) = connection.native_control();
 
       match endpoint {
-        Some(at) => {
-          let power = match self {
-            Self::On => Power::On,
-            Self::Off => Power::Off,
-          };
-
-          Ok(
-            match crate::native::LocalDatagrams::run(native::set_display_power(&at, power)) {
-              Ok(()) => DispatchResult::Success,
-              Err(fault) => DispatchResult::Failure(fault.to_string()),
-            },
-          )
-        }
-        None => {
-          let dispatcher = match self {
-            Self::On => lua::ENABLE_DISPLAY,
-            Self::Off => lua::DISABLE_DISPLAY,
-          };
-
-          request(Request::Dispatch, dispatcher).run(connection)
-        }
+        Some(at) => native_power(self, &at),
+        None => lua_power(self, connection),
       }
     }
   }
@@ -1277,13 +1339,13 @@ pub fn paste_into<CompositorConnection: socket::Connection>(
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Carrying {
   Window,
   None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkspaceTarget {
   Relative(i32),
   Number(i64),
@@ -1292,19 +1354,19 @@ pub enum WorkspaceTarget {
 pub use console_compositor_commands::RequestedDirection;
 pub type Direction = RequestedDirection;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TileColumn {
   Left,
   Right,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TileEdge {
   Above,
   Below,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TileChange {
   Swap(RequestedDirection),
   Resize(RequestedDirection),
@@ -1321,13 +1383,9 @@ impl TileChange {
         format!("hl.dsp.window.swap({{ direction = '{name}' }})")
       }
       Self::Resize(direction) => {
-        let (x, y) = match direction {
-          RequestedDirection::Left => (-32_i32, 0_i32),
-          RequestedDirection::Right => (32, 0),
-          RequestedDirection::Up => (0, -32),
-          RequestedDirection::Down => (0, 32),
-        };
-        format!("hl.dsp.window.resize({{ x = {x}, y = {y}, relative = true }})")
+        let Ok(dispatcher) = resize_dispatcher(direction);
+
+        dispatcher
       }
       Self::Place { column, edge } => {
         let Ok(dispatcher) = tile_position::dispatcher(column, edge);
@@ -1339,7 +1397,20 @@ impl TileChange {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+fn resize_dispatcher(direction: RequestedDirection) -> Result<String, Never> {
+  let (x, y) = match direction {
+    RequestedDirection::Left => (-32_i32, 0_i32),
+    RequestedDirection::Right => (32, 0),
+    RequestedDirection::Up => (0, -32),
+    RequestedDirection::Down => (0, 32),
+  };
+
+  Ok(format!(
+    "hl.dsp.window.resize({{ x = {x}, y = {y}, relative = true }})"
+  ))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
   MoveWorkspace {
     target: WorkspaceTarget,
@@ -1360,60 +1431,99 @@ impl Action {
       let Ok(endpoint) = connection.native_control();
 
       match endpoint {
-        Some(at) => {
-          return Ok(match native::dispatch(&at, self) {
-            Ok(()) => DispatchResult::Success,
-            Err(fault) => DispatchResult::Failure(fault.to_string()),
-          });
-        }
-        None => {}
-      }
-
-      match self {
-        Action::Tile(TileChange::Place { column, edge }) => {
-          tile_position::place(column, edge, connection)
-        }
-        Action::MoveWorkspace { .. }
-        | Action::Focus(_)
-        | Action::Tile(
-          TileChange::Swap(_)
-          | TileChange::Resize(_)
-          | TileChange::MoveToRoot
-          | TileChange::ToggleSplit,
-        )
-        | Action::CloseWindow
-        | Action::ToggleFullscreen => {
-          let Ok(lua) = self.dispatcher();
-
-          request(Request::Dispatch, &lua).run(connection)
-        }
+        Some(at) => native_action(&at, self),
+        None => lua_action(self, connection),
       }
     }
   }
 
   pub fn dispatcher(self) -> Result<String, Never> {
     match self {
-      Action::MoveWorkspace { target, carrying } => {
-        let target_2 = match target {
-          WorkspaceTarget::Relative(step) => format!("{step:+}"),
-          WorkspaceTarget::Number(number) => number.to_string(),
-        };
-
-        onto(&target_2, carrying)
-      }
-      Action::Focus(direction) => {
-        let Ok(direction_2) = direction.name();
-
-        Ok(format!(
-          "hl.dsp.focus({{direction = \"{direction}\"}})",
-          direction = direction_2
-        ))
-      }
+      Action::MoveWorkspace { target, carrying } => moved_workspace(target, carrying),
+      Action::Focus(direction) => focused_direction(direction),
       Action::Tile(change) => change.dispatcher(),
       Action::CloseWindow => Ok(CLOSE_WINDOW.to_string()),
       Action::ToggleFullscreen => Ok("hl.dsp.window.fullscreen()".to_string()),
     }
   }
+}
+
+fn native_power(power: DisplayPower, at: &std::path::Path) -> Result<DispatchResult, Never> {
+  use console_compositor_core::output::Power;
+
+  let native = match power {
+    DisplayPower::On => Power::On,
+    DisplayPower::Off => Power::Off,
+  };
+
+  Ok(
+    match crate::native::LocalDatagrams::run(native::set_display_power(at, native)) {
+      Ok(()) => DispatchResult::Success,
+      Err(fault) => DispatchResult::Failure(fault.to_string()),
+    },
+  )
+}
+
+fn lua_power<CompositorConnection: socket::Connection>(
+  power: DisplayPower,
+  connection: &mut CompositorConnection,
+) -> Result<DispatchResult, Never> {
+  let dispatcher = match power {
+    DisplayPower::On => lua::ENABLE_DISPLAY,
+    DisplayPower::Off => lua::DISABLE_DISPLAY,
+  };
+
+  request(Request::Dispatch, dispatcher).run(connection)
+}
+
+fn native_action(at: &std::path::Path, action: Action) -> Result<DispatchResult, Never> {
+  Ok(match native::dispatch(at, action) {
+    Ok(()) => DispatchResult::Success,
+    Err(fault) => DispatchResult::Failure(fault.to_string()),
+  })
+}
+
+fn lua_action<CompositorConnection: socket::Connection>(
+  action: Action,
+  connection: &mut CompositorConnection,
+) -> Result<DispatchResult, Never> {
+  match action {
+    Action::Tile(TileChange::Place { column, edge }) => {
+      tile_position::place(column, edge, connection)
+    }
+    Action::MoveWorkspace { .. }
+    | Action::Focus(_)
+    | Action::Tile(
+      TileChange::Swap(_)
+      | TileChange::Resize(_)
+      | TileChange::MoveToRoot
+      | TileChange::ToggleSplit,
+    )
+    | Action::CloseWindow
+    | Action::ToggleFullscreen => {
+      let Ok(lua) = action.dispatcher();
+
+      request(Request::Dispatch, &lua).run(connection)
+    }
+  }
+}
+
+fn moved_workspace(target: WorkspaceTarget, carrying: Carrying) -> Result<String, Never> {
+  let target_2 = match target {
+    WorkspaceTarget::Relative(step) => format!("{step:+}"),
+    WorkspaceTarget::Number(number) => number.to_string(),
+  };
+
+  onto(&target_2, carrying)
+}
+
+fn focused_direction(direction: RequestedDirection) -> Result<String, Never> {
+  let Ok(direction_2) = direction.name();
+
+  Ok(format!(
+    "hl.dsp.focus({{direction = \"{direction}\"}})",
+    direction = direction_2
+  ))
 }
 
 pub fn onto(where_: &str, carrying: Carrying) -> Result<String, Never> {
@@ -1534,27 +1644,26 @@ impl Layer {
   }
 
   pub fn corner(&self) -> Result<Option<Frame>, Never> {
-    let placed = match (self.x, self.y) {
-      (Some(across), Some(down)) => (across, down),
-      (Some(_across), None) => return Ok(None),
-      (None, Some(_down)) => return Ok(None),
-      (None, None) => return Ok(None),
-    };
+    let Ok(placed) = both_numbers(self.x, self.y);
+    let Ok(sized) = both_numbers(self.width, self.height);
 
-    let sized = match (self.width, self.height) {
-      (Some(wide), Some(tall)) => (wide, tall),
-      (Some(_wide), None) => return Ok(None),
-      (None, Some(_tall)) => return Ok(None),
-      (None, None) => return Ok(None),
-    };
-
-    Ok(Some(Frame {
-      x: placed.0,
-      y: placed.1,
-      width: sized.0,
-      height: sized.1,
-    }))
+    Ok(match (placed, sized) {
+      (Some((across, down)), Some((wide, tall))) => Some(Frame {
+        x: across,
+        y: down,
+        width: wide,
+        height: tall,
+      }),
+      (None, _) | (_, None) => None,
+    })
   }
+}
+
+fn both_numbers(across: Option<i64>, down: Option<i64>) -> Result<Option<(i64, i64)>, Never> {
+  Ok(match (across, down) {
+    (Some(across_2), Some(down_2)) => Some((across_2, down_2)),
+    (Some(_), None) | (None, Some(_)) | (None, None) => None,
+  })
 }
 
 pub use console_monitor::Monitor;
@@ -1565,7 +1674,7 @@ pub fn monitors(monitors: &serde_json::Value) -> Result<Vec<Monitor>, Never> {
       .as_array()
       .into_iter()
       .flatten()
-      .filter_map(|monitor| {
+      .flat_map(|monitor| {
         let named = monitor.get("name").and_then(serde_json::Value::as_str)?;
         let wide = monitor.get("width").and_then(serde_json::Value::as_i64);
         let tall = monitor.get("height").and_then(serde_json::Value::as_i64);
@@ -1670,73 +1779,111 @@ pub fn windows_open(clients: &serde_json::Value) -> Result<Vec<Window>, Never> {
   let mut open = Vec::new();
 
   for window in clients.as_array().into_iter().flatten() {
-    let word = |name: &str| window.get(name).and_then(serde_json::Value::as_str);
-    let whether = |name: &str| window.get(name).and_then(serde_json::Value::as_bool);
+    let Ok(opened) = opened_window(window);
 
-    let string_in = |name: &str| {
-      let Ok(value) = word_in(window, name);
-
-      value
-    };
-
-    let address = match word("address") {
-      Some(address) => address,
-      None => continue,
-    };
-
-    let workspace = window.get("workspace");
-    let Ok(at) = pair(window, "at");
-    let Ok(size) = pair(window, "size");
-
-    open.push(Window {
-      address: address.to_string(),
-      title: string_in("title"),
-      first_class: string_in("initialClass"),
-      first_title: string_in("initialTitle"),
-      workspace: match workspace {
-        Some(workspace_2) => {
-          let Ok(id) = number_field(workspace_2, "id");
-
-          id
-        }
-        None => SAID_NO_NUMBER,
-      },
-      workspace_named: match workspace {
-        Some(workspace_3) => {
-          let Ok(named) = word_in(workspace_3, "name");
-
-          named
-        }
-        None => SAID_NOTHING.to_string(),
-      },
-      monitor: window.get("monitor").and_then(serde_json::Value::as_i64),
-      floating: match whether("floating") {
-        Some(true) => Floating::Yes,
-        Some(false) | None => Floating::No,
-      },
-      pinned: match whether("pinned") {
-        Some(true) => Pinned::Yes,
-        Some(false) | None => Pinned::No,
-      },
-      filling: match window.get("fullscreen").and_then(serde_json::Value::as_i64) {
-        Some(value) => match value {
-          1 => Filling::Maximized,
-          2 => Filling::Screen,
-          _filling_nothing => Filling::None,
-        },
-        None => Filling::None,
-      },
-      at,
-      size,
-      pid: {
-        let Ok(pid) = number_field(window, "pid");
-
-        pid
-      },
-    });
+    match opened {
+      Some(opened_2) => open.push(opened_2),
+      None => {}
+    }
   }
 
   Ok(open)
+}
+
+fn opened_window(window: &serde_json::Value) -> Result<Option<Window>, Never> {
+  let address = match window.get("address").and_then(serde_json::Value::as_str) {
+    Some(address) => address,
+    None => return Ok(None),
+  };
+  let Ok(opened) = said_window(window, address);
+
+  Ok(Some(opened))
+}
+
+fn said_window(window: &serde_json::Value, address: &str) -> Result<Window, Never> {
+  let Ok(title) = word_in(window, "title");
+  let Ok(first_class) = word_in(window, "initialClass");
+  let Ok(first_title) = word_in(window, "initialTitle");
+  let workspace = window.get("workspace");
+  let Ok(at) = pair(window, "at");
+  let Ok(size) = pair(window, "size");
+  let Ok(workspace_id) = said_workspace_id(workspace);
+  let Ok(workspace_named) = said_workspace_name(workspace);
+  let Ok(pid) = number_field(window, "pid");
+  let Ok(filling) = said_filling(window);
+  let Ok(floating) = said_floating(window);
+  let Ok(pinned) = said_pinned(window);
+
+  Ok(Window {
+    address: address.to_string(),
+    title,
+    first_class,
+    first_title,
+    workspace: workspace_id,
+    workspace_named,
+    monitor: window.get("monitor").and_then(serde_json::Value::as_i64),
+    floating,
+    pinned,
+    filling,
+    at,
+    size,
+    pid,
+  })
+}
+
+fn said_workspace_id(workspace: Option<&serde_json::Value>) -> Result<i64, Never> {
+  Ok(match workspace {
+    Some(workspace_2) => {
+      let Ok(id) = number_field(workspace_2, "id");
+
+      id
+    }
+    None => SAID_NO_NUMBER,
+  })
+}
+
+fn said_workspace_name(workspace: Option<&serde_json::Value>) -> Result<String, Never> {
+  Ok(match workspace {
+    Some(workspace_3) => {
+      let Ok(named) = word_in(workspace_3, "name");
+
+      named
+    }
+    None => SAID_NOTHING.to_string(),
+  })
+}
+
+fn said_floating(window: &serde_json::Value) -> Result<Floating, Never> {
+  Ok(match window.get("floating").and_then(serde_json::Value::as_bool) {
+    Some(true) => Floating::Yes,
+    Some(false) | None => Floating::No,
+  })
+}
+
+fn said_pinned(window: &serde_json::Value) -> Result<Pinned, Never> {
+  Ok(match window.get("pinned").and_then(serde_json::Value::as_bool) {
+    Some(true) => Pinned::Yes,
+    Some(false) | None => Pinned::No,
+  })
+}
+
+fn said_filling(window: &serde_json::Value) -> Result<Filling, Never> {
+  Ok(match window.get("fullscreen").and_then(serde_json::Value::as_i64) {
+    Some(value) => {
+      let Ok(filling) = filling_of(value);
+
+      filling
+    }
+    None => Filling::None,
+  })
+}
+
+fn filling_of(value: i64) -> Result<Filling, Never> {
+  Ok(match value {
+    1 => Filling::Maximized,
+    2 => Filling::Screen,
+    _filling_nothing => Filling::None,
+  })
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -1747,28 +1894,52 @@ pub fn instance<LocationService: Locations>()
 
     match control {
       Some(endpoint) => {
-        use std::hash::{Hash, Hasher};
-        let mut identity = std::collections::hash_map::DefaultHasher::new();
-        endpoint.hash(&mut identity);
-        return Ok(Some(format!("console-{:016x}", identity.finish())));
+        let Ok(identity) = control_identity(&endpoint);
+
+        Ok(Some(identity))
       }
-      None => {}
+      None => {
+        let Ok(signature) = hyprland_signature(locations);
+
+        Ok(signature)
+      }
     }
-
-    let Ok(value) = locations.variable(session::SIGNATURE);
-
-    Ok(match value {
-      Some(signature) => match signature.into_string() {
-        Ok(text) => Some(text).filter(|name| !name.is_empty()),
-        Err(_non_unicode_signature) => None,
-      },
-      None => None,
-    })
   }
+}
+
+fn control_identity(endpoint: &std::ffi::OsStr) -> Result<String, Never> {
+  use std::hash::{Hash, Hasher};
+  let mut identity = std::collections::hash_map::DefaultHasher::new();
+  endpoint.hash(&mut identity);
+
+  Ok(format!("console-{:016x}", identity.finish()))
+}
+
+fn hyprland_signature<LocationService: Locations>(
+  locations: &mut LocationService,
+) -> Result<Option<String>, Never> {
+  let Ok(value) = locations.variable(session::SIGNATURE);
+
+  Ok(match value {
+    Some(signature) => {
+      let Ok(named) = unicode_signature(signature);
+
+      named
+    }
+    None => None,
+  })
+}
+
+fn unicode_signature(signature: std::ffi::OsString) -> Result<Option<String>, Never> {
+  Ok(match signature.into_string() {
+    Ok(text) => Some(text).reject(|name| name.is_empty()),
+    Err(_non_unicode_signature) => None,
+  })
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use std::error::Error;
 
@@ -1799,7 +1970,7 @@ mod tests {
 
     let leading: Vec<&str> = keyboards
       .iter()
-      .filter(|keyboard| keyboard.leading == Leading::Yes)
+      .reject(|keyboard| keyboard.leading != Leading::Yes)
       .map(|keyboard| keyboard.name.as_str())
       .collect();
 
@@ -2103,7 +2274,7 @@ mod tests {
 
     let hidden: Vec<String> = layers
       .into_iter()
-      .filter_map(|layer| layer.address)
+      .flat_map(|layer| layer.address)
       .collect();
 
     assert_eq!(hidden, ["0x1", "0x2", "0x3"]);
@@ -2352,39 +2523,54 @@ mod tests {
     listener: &std::os::unix::net::UnixListener,
     answer: &[u8],
   ) -> std::io::Result<String> {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    use std::io::{BufRead, Write};
+    use console_operating_system_descriptors::{WatchSource, Conditions};
+    use std::io::Write;
 
-    let mut sockets = [PollFd::new(listener, PollFlags::IN)];
-    let patience = Timespec {
-      tv_sec: 2,
-      tv_nsec: 0,
-    };
+    let mut sockets = [WatchSource::new(listener, Conditions::READABLE)];
+    let patience = console_core_time::Duration::new(2, 0);
 
-    match poll(&mut sockets, Some(&patience)) {
-      Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
-      Ok(_ready) => {}
-      Err(fault) => return Err(std::io::Error::from(fault)),
-    }
+    waited_for_listener(&mut sockets, &patience)?;
 
-    let (mut asking, _) = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::accept(listener),
+    let mut asking = accepted_request(listener)?;
+    let asked = asked_request(&asking)?;
+    asking.write_all(answer)?;
+
+    Ok(asked)
+  }
+
+  fn accepted_request(
+    listener: &std::os::unix::net::UnixListener,
+  ) -> std::io::Result<std::os::unix::net::UnixStream> {
+    let (asking, _) = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::accept(listener),
     )?;
     asking.set_nonblocking(false)?;
     asking.set_read_timeout(Some(socket::PATIENCE))?;
     asking.set_write_timeout(Some(socket::PATIENCE))?;
 
-    let asked = {
-      let mut reading = std::io::BufReader::new(&asking);
-      let waiting = reading.fill_buf()?;
-      let request = std::str::from_utf8(waiting)
-        .map_err(|fault| std::io::Error::new(std::io::ErrorKind::InvalidData, fault))?;
+    Ok(asking)
+  }
 
-      request.to_owned()
-    };
-    asking.write_all(answer)?;
+  fn waited_for_listener(
+    sockets: &mut [console_operating_system_descriptors::WatchSource<'_>],
+    patience: &console_core_time::Duration,
+  ) -> std::io::Result<()> {
+    match console_operating_system_descriptors::wait_sources(sockets, Some(patience)) {
+      Ok(0) => Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+      Ok(_ready) => Ok(()),
+      Err(fault) => Err(std::io::Error::from(fault)),
+    }
+  }
 
-    Ok(asked)
+  fn asked_request(asking: &std::os::unix::net::UnixStream) -> std::io::Result<String> {
+    use std::io::BufRead;
+
+    let mut reading = std::io::BufReader::new(asking);
+    let waiting = reading.fill_buf()?;
+    let request = std::str::from_utf8(waiting)
+      .map_err(|fault| std::io::Error::new(std::io::ErrorKind::InvalidData, fault))?;
+
+    Ok(request.to_owned())
   }
 
   fn fake_socket<T>(
@@ -2395,29 +2581,66 @@ mod tests {
       console_core_temporary_directories::private("compositor"),
     )?;
     let at = folder.join("compositor.sock");
-    let listener = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::bind(&at),
+    let listener = bound_listener(&at)?;
+    let response = asked_on_socket(&listener, answer, &at, ask);
+    removed_socket(&at, &folder)?;
+    let (reply, exchanged) = response?;
+    let request = exchanged?;
+
+    Ok((reply, request))
+  }
+
+  fn bound_listener(at: &std::path::Path) -> Result<std::os::unix::net::UnixListener, Failure> {
+    let listener = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(at),
     )?;
     listener.set_nonblocking(true)?;
-    let mut heard = None;
-    let report = &mut heard;
 
-    let reply = std::thread::scope(|scope| {
-      scope.spawn(move || *report = Some(exchange(&listener, answer)));
+    Ok(listener)
+  }
 
-      ask(&at)
-    });
+  #[cfg_attr(
+    dylint_lib = "explicit057_no_unbounded_wait",
+    expect(
+      explicit057_no_unbounded_wait,
+      reason = "The scoped exchange polls for two seconds before accepting and has read and write deadlines on the accepted socket"
+    )
+  )]
+  fn asked_on_socket<T>(
+    listener: &std::os::unix::net::UnixListener,
+    answer: &[u8],
+    at: &std::path::Path,
+    ask: impl FnOnce(&std::path::Path) -> T,
+  ) -> Result<(T, std::io::Result<String>), Failure> {
+    std::thread::scope(|scope| {
+      let server = scope.spawn(move || exchange(listener, answer));
+      let reply = ask(at);
+      let heard = server
+        .join()
+        .map_err(|_panic| "the listener stopped before reporting a request")?;
+
+      Ok((reply, heard))
+    })
+  }
+
+  fn removed_socket(at: &std::path::Path, folder: &std::path::Path) -> Result<(), Failure> {
     console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+      console_core_atomic_writes::filesystem::remove_file(at),
     )?;
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_directory(folder),
     )?;
 
-    let exchanged = heard.ok_or("the listener stopped before reporting a request")?;
-    let request = exchanged?;
+    Ok(())
+  }
 
-    Ok((reply, request))
+  #[test]
+  fn binds_requests_json_over_both_transports() {
+    let Ok(words) = Query::Binds.words();
+    let Ok(line) = Query::Binds.line();
+
+    assert_eq!(words, &["binds", "-j"]);
+    assert_eq!(line, "j/binds");
   }
 
   #[test]

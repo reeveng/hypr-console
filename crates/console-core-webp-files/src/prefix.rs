@@ -16,6 +16,7 @@
 //! that is not is damage. Building and undoing the codes is
 //! `console-core-prefix-codes`, which deflate shares.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -53,7 +54,7 @@ pub(crate) fn read(bits: &mut Bits<'_>, alphabet: u32) -> Result<Code, WebpError
 fn simple(bits: &mut Bits<'_>, lengths: &mut [u8]) -> Result<(), WebpError> {
   let two = bits.take(1)?;
   let eight_bits = bits.take(1)?;
-  let first = bits.take(eight_bits.saturating_mul(7).saturating_add(1))?;
+  let first = bits.take(eight_bits.within_limits_multiply(7).within_limits_add(1))?;
   let Ok(()) = marked(lengths, first);
 
   match two {
@@ -81,7 +82,7 @@ fn marked(lengths: &mut [u8], symbol: u32) -> Result<(), Never> {
 fn normal(bits: &mut Bits<'_>, lengths: (&mut [u8], u32)) -> Result<(), WebpError> {
   let (lengths_2, alphabet) = lengths;
   let sent = bits.take(4)?;
-  let Ok(sent_2) = index(sent.saturating_add(4));
+  let Ok(sent_2) = index(sent.within_limits_add(4));
   let mut short = [0u8; 19];
 
   for at in ORDER.iter().take(sent_2) {
@@ -104,9 +105,9 @@ fn normal(bits: &mut Bits<'_>, lengths: (&mut [u8], u32)) -> Result<(), WebpErro
   let most = match limited {
     1 => {
       let long = bits.take(3)?;
-      let most = bits.take(long.saturating_mul(2).saturating_add(2))?;
+      let most = bits.take(long.within_limits_multiply(2).within_limits_add(2))?;
 
-      most.saturating_add(2)
+      most.within_limits_add(2)
     }
     _ => alphabet,
   };
@@ -128,7 +129,7 @@ fn normal(bits: &mut Bits<'_>, lengths: (&mut [u8], u32)) -> Result<(), WebpErro
     let Ok(()) = bits.fill();
     let symbol = short_2.decoded(bits)?;
     let repeat = repeated(bits, symbol, previous)?;
-    let past = filled.saturating_add(repeat.times);
+    let past = filled.within_limits_add(repeat.times);
 
     match past.cmp(&alphabet) {
       Ordering::Less | Ordering::Equal => {}
@@ -166,7 +167,7 @@ fn repeated(bits: &mut Bits<'_>, symbol: u16, previous: u8) -> Result<Repeat, We
 
       Repeat {
         length: previous,
-        times: more.saturating_add(3),
+        times: more.within_limits_add(3),
       }
     }
     17 => {
@@ -174,7 +175,7 @@ fn repeated(bits: &mut Bits<'_>, symbol: u16, previous: u8) -> Result<Repeat, We
 
       Repeat {
         length: 0,
-        times: more.saturating_add(3),
+        times: more.within_limits_add(3),
       }
     }
     18 => {
@@ -182,7 +183,7 @@ fn repeated(bits: &mut Bits<'_>, symbol: u16, previous: u8) -> Result<Repeat, We
 
       Repeat {
         length: 0,
-        times: more.saturating_add(11),
+        times: more.within_limits_add(11),
       }
     }
     _ => return Err(WebpError::Corrupt),

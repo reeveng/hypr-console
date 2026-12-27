@@ -9,7 +9,8 @@ pub mod user {
 
   pub use console_package_manager_nix::{
     Activation, Estimate, Installable, LocalNix, NixService, Profile, ProfileEntry, SearchMatch,
-    TestBuild, availability, build_test, check_daemon_store, installed_size, search,
+    TestBuild, availability, build_browser_engines, build_test, check_daemon_store, installed_size,
+    search,
   };
 }
 
@@ -19,9 +20,12 @@ pub mod system {
 
   pub use console_package_manager_pacman::applications;
 
+  pub use console_package_manager_pacman::upgrade;
+
   pub use console_package_manager_pacman::{
     LocalPacman, Ownership, PacmanOutput, PacmanService, Removal, explicit, install_with,
-    installed, mark_explicit, owner, remove, system_upgrade_command, unmet_dependencies,
+    installed, mark_explicit, owner, pending_command, prune_cache_command, refresh_command,
+    remove, system_upgrade_command, unmet_dependencies,
   };
 
   pub type InstallOutput = PacmanOutput;

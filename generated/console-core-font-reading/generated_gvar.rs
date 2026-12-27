@@ -111,49 +111,49 @@ impl<'a> Gvar<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn shared_tuple_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn shared_tuples_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.shared_tuple_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.shared_tuples_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(GvarFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(GvarFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_variation_data_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -165,8 +165,8 @@ impl<'a> Gvar<'a> {
 
         let Ok(flags) = self.flags();
         let Ok(size_or_zero) = transforms::size_or_zero(<U16Or32 as ComputeSize>::compute_size(&flags));
-        let end = start.saturating_add(value_2
-                .saturating_mul(size_or_zero));
+        let end = start.within_limits_add(value_2
+                .within_limits_multiply(size_or_zero));
         Ok(start..end)
     }
 }
@@ -553,7 +553,7 @@ impl<'a> SharedTuples<'a> {
 
         let Ok(axis_count) = self.axis_count();
         let Ok(size_or_zero) = transforms::size_or_zero(<Tuple as ComputeSize>::compute_size(&axis_count));
-        let end = start.saturating_add(value_8.saturating_mul(
+        let end = start.within_limits_add(value_8.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -669,14 +669,14 @@ impl<'a> GlyphVariationDataHeader<'a> {
 
     pub fn tuple_variation_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(TupleVariationCount::RAW_BYTE_LEN);
+        let end = start.within_limits_add(TupleVariationCount::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn serialized_data_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.tuple_variation_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -685,7 +685,7 @@ impl<'a> GlyphVariationDataHeader<'a> {
         let start = previous.end;
         let Ok(value_13) = self.data.len();
 
-        let end = start.saturating_add(value_13.saturating_sub(start));
+        let end = start.within_limits_add(value_13.within_limits_subtract(start));
         Ok(start..end)
     }
 }

@@ -14,8 +14,9 @@ name = "console-rename"
 path = "src/bin/console-rename.rs"
 
 [dependencies]
+console-operating-system.workspace = true
+console-core-arithmetic.workspace = true
 console-operating-system-wall-clock.workspace = true
-console-operating-system-wall-clock-local.workspace = true
 console-core-computer-concepts.workspace = true
 console-program-lifetime.workspace = true
 console-core-arguments.workspace = true

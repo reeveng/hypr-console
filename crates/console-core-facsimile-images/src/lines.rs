@@ -13,6 +13,7 @@
 //! which only a damaged picture asks for, takes the rest of the line: the fork
 //! subtracted and wrapped to the same answer, and this says it.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
@@ -92,7 +93,7 @@ impl DecoderContext {
 
     let run = match b2.checked_sub(self.decoded) {
       Some(run) => run,
-      None => self.settings.columns.saturating_sub(self.decoded),
+      None => self.settings.columns.within_limits_subtract(self.decoded),
     };
 
     let Ok(()) = self.push_pixels(decoder, run);
@@ -129,7 +130,7 @@ impl DecoderContext {
   }
 
   fn b2(&self) -> Result<u32, Never> {
-    self.change_above(self.b1.map(|b1| b1.saturating_add(1)))
+    self.change_above(self.b1.map(|b1| b1.within_limits_add(1)))
   }
 
   fn change_above(&self, which: Option<u32>) -> Result<u32, Never> {
@@ -154,7 +155,7 @@ impl DecoderContext {
 
     let least = match self.decoded {
       0 => 0,
-      decoded => decoded.saturating_add(1),
+      decoded => decoded.within_limits_add(1),
     };
 
     self.b1 = None;
@@ -163,7 +164,7 @@ impl DecoderContext {
       let Ok(place) = fitted::<_, u32>(at);
 
       match ::core::cmp::PartialOrd::partial_cmp(&(change.at), &(least)) {
-        Some(::core::cmp::Ordering::Less) => self.walked_from = place.saturating_add(1),
+        Some(::core::cmp::Ordering::Less) => self.walked_from = place.within_limits_add(1),
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
           match Equality::from(change.color == wanted) {
             Equality::Equal => {
@@ -185,10 +186,10 @@ impl DecoderContext {
     decoder: &mut impl Decoder,
     wanted: u32,
   ) -> Result<(), Never> {
-    let count = wanted.min(self.settings.columns.saturating_sub(self.decoded));
+    let count = wanted.min(self.settings.columns.within_limits_subtract(self.decoded));
     let color = self.color;
     let unaligned = count.min(self.decoded.wrapping_neg() & 7);
-    let aligned = count.saturating_sub(unaligned);
+    let aligned = count.within_limits_subtract(unaligned);
 
     for _pixel in 0..unaligned {
       let Ok(()) = decoder.push_pixel(color);
@@ -222,7 +223,7 @@ impl DecoderContext {
       Equality::Equal => {}
     }
 
-    self.decoded = self.decoded.saturating_add(count);
+    self.decoded = self.decoded.within_limits_add(count);
 
     Ok(())
   }
@@ -242,7 +243,7 @@ impl DecoderContext {
     self.walked_from = 0;
     self.b1 = Some(0);
     self.color = Color::White;
-    self.decoded_rows = self.decoded_rows.saturating_add(1);
+    self.decoded_rows = self.decoded_rows.within_limits_add(1);
 
     let Ok(()) = decoder.next_line();
 

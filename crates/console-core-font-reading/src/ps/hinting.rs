@@ -1,5 +1,6 @@
 //! Hinting parameters.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_types::Fixed;
 
 pub const MAX_BLUE_VALUES:
@@ -33,7 +34,7 @@ impl Blues {
         None => break,
       };
       *slot = (first, second);
-      blues.len = blues.len.saturating_add(1);
+      blues.len = blues.len.within_limits_add(1);
     }
 
     blues

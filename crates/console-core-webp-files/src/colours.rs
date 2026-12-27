@@ -17,6 +17,7 @@
 //! the whole picture. Rows a caller takes as they come are coloured into a
 //! single row, handed on before the next is coloured.
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -90,7 +91,7 @@ pub(crate) fn coloured(
 ) -> Result<(), WebpError> {
   let (luma, chroma, alpha) = planes;
   let (size, first, columns) = rows;
-  let Ok(line) = index(columns.width.saturating_mul(4));
+  let Ok(line) = index(columns.width.within_limits_multiply(4));
   let Ok(wide) = index(size.width);
   let Ok(luma_stride) = index(luma.stride);
   let chroma_width = size.width.div_ceil(2);
@@ -103,7 +104,7 @@ pub(crate) fn coloured(
 
   let luma_rows = luma.pixels.chunks_exact(luma_stride.max(1));
   let alpha_rows = alpha.chunks_exact(wide.max(1));
-  let no_alpha = core::iter::repeat_n(None, luma_rows.len().saturating_sub(alpha_rows.len()));
+  let no_alpha = core::iter::repeat_n(None, luma_rows.len().within_limits_subtract(alpha_rows.len()));
   let alphas = alpha_rows.map(Some).chain(no_alpha);
   let sources = (first..).zip(luma_rows.zip(alphas).map(|(luma_2, alpha_2)| Row {
     luma: luma_2,
@@ -118,8 +119,8 @@ pub(crate) fn coloured(
       mixing_2,
       &chroma,
       (
-        near.saturating_sub(chroma.origin),
-        far.saturating_sub(chroma.origin),
+        near.within_limits_subtract(chroma.origin),
+        far.within_limits_subtract(chroma.origin),
         chroma_width,
       ),
     );

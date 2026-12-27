@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(test)]
 use crate::resources::{RenderResourcePolicy, ResourceLimitId};
 use crate::{Error, Result};
@@ -247,9 +249,9 @@ fn visit_well_formed_svg_with_controls<const REFERENCES: bool>(
                     root_seen = true;
                 }
 
-                elements = elements.saturating_add(1);
+                elements = elements.within_limits_add(1);
                 depth = depth.wrapping_add(1);
-                max_tree_depth = max_tree_depth.max(depth.saturating_sub(1));
+                max_tree_depth = max_tree_depth.max(depth.within_limits_subtract(1));
                 checkpoint()?;
                 check_structure(elements, max_tree_depth)?;
 
@@ -278,7 +280,7 @@ fn visit_well_formed_svg_with_controls<const REFERENCES: bool>(
                     is_root,
                     checkpoint,
                 )?;
-                elements = elements.saturating_add(1);
+                elements = elements.within_limits_add(1);
                 max_tree_depth = max_tree_depth.max(depth);
                 checkpoint()?;
                 check_structure(elements, max_tree_depth)?;
@@ -579,7 +581,7 @@ fn validate_xml_characters(value: &str, checkpoint: &mut dyn FnMut() -> Result<(
 
     while start < value.len() {
         checkpoint()?;
-        let mut end = start.saturating_add(MAX_BLOCK_BYTES).min(value.len());
+        let mut end = start.within_limits_add(MAX_BLOCK_BYTES).min(value.len());
 
         while !value.is_char_boundary(end) {
             end = ::core::primitive::usize::wrapping_sub(end, 1);
@@ -1278,7 +1280,7 @@ impl ReferenceDependencyGraph {
 
             for edge in node_edges {
                 checkpoint_loop(edge_iteration, checkpoint)?;
-                edge_iteration = edge_iteration.saturating_add(1);
+                edge_iteration = edge_iteration.within_limits_add(1);
                 edges.push(edge);
             }
 
@@ -1735,7 +1737,7 @@ fn observe_terminal_resource_url(resources: &mut SvgResourceClosureBuilder, valu
 
     if let Some(fragment) = value_2
         .strip_prefix('#')
-        .filter(|fragment| !fragment.is_empty())
+        .reject(|fragment| fragment.is_empty())
     {
         resources.observe_parsed_fragment_reference(fragment);
     } else if value_2
@@ -1901,8 +1903,8 @@ fn marker_mid_instance_upper_bound(element_name: &str, geometry_source_len: usiz
     match element_name {
 
 
-        "path" => geometry_source_len.saturating_mul(4).saturating_add(16),
-        "polyline" | "polygon" => geometry_source_len.saturating_add(4),
+        "path" => geometry_source_len.within_limits_multiply(4).within_limits_add(16),
+        "polyline" | "polygon" => geometry_source_len.within_limits_add(4),
         "line" => 2,
         "rect" | "circle" | "ellipse" => 16,
         _ => 0,
@@ -2143,7 +2145,7 @@ fn resolve_fact_id_dependency<'a, E>(
 
     let mut candidates_2 = candidates
         .iter()
-        .filter_map(|&(index, is_marker)| (!marker_only || is_marker).then_some(index));
+        .flat_map(|&(index, is_marker)| (!marker_only || is_marker).then_some(index));
     let dependency = match (candidates_2.next(), candidates_2.next()) {
         (None, _) => None,
         (Some(first), None) => Some(first),
@@ -2200,7 +2202,7 @@ fn analyze_compact_reference_dependencies<const DETAILED: bool, E>(
     while let Some((index, complete)) = stack.pop() {
         checkpoint_loop(traversal_iteration, checkpoint)
             .map_err(ReferencePlanningError::Checkpoint)?;
-        traversal_iteration = traversal_iteration.saturating_add(1);
+        traversal_iteration = traversal_iteration.within_limits_add(1);
 
         if complete {
             let is_group = index >= graph.real_nodes;
@@ -2210,15 +2212,15 @@ fn analyze_compact_reference_dependencies<const DETAILED: bool, E>(
             for &(dependency, multiplicity) in graph.dependencies(index) {
                 checkpoint_loop(dependency_iteration, checkpoint)
                     .map_err(ReferencePlanningError::Checkpoint)?;
-                dependency_iteration = dependency_iteration.saturating_add(1);
+                dependency_iteration = dependency_iteration.within_limits_add(1);
                 let dependency_elements =
-                    expanded_elements[dependency].saturating_mul(multiplicity);
-                elements = elements.saturating_add(dependency_elements);
+                    expanded_elements[dependency].within_limits_multiply(multiplicity);
+                elements = elements.within_limits_add(dependency_elements);
                 let dependency_depth = expanded_depths[dependency];
                 depth = depth.max(if is_group {
                     dependency_depth
                 } else {
-                    dependency_depth.saturating_add(1)
+                    dependency_depth.within_limits_add(1)
                 });
             }
 
@@ -2241,7 +2243,7 @@ fn analyze_compact_reference_dependencies<const DETAILED: bool, E>(
                 for &(dependency, _) in graph.dependencies(index).iter().rev() {
                     checkpoint_loop(dependency_iteration, checkpoint)
                         .map_err(ReferencePlanningError::Checkpoint)?;
-                    dependency_iteration = dependency_iteration.saturating_add(1);
+                    dependency_iteration = dependency_iteration.within_limits_add(1);
 
                     match states[dependency] {
                         0 => stack.push((dependency, false)),
@@ -2292,12 +2294,12 @@ fn analyze_compact_reference_dependencies<const DETAILED: bool, E>(
 
 
         expanded_elements[0] = expanded_elements[0]
-            .saturating_add(expanded_elements[index].saturating_mul(application_upper_bound));
-        expanded_depths[0] = expanded_depths[0].max(expanded_depths[index].saturating_add(1));
+            .within_limits_add(expanded_elements[index].within_limits_multiply(application_upper_bound));
+        expanded_depths[0] = expanded_depths[0].max(expanded_depths[index].within_limits_add(1));
 
         if DETAILED {
             raw_element_occurrences[index] =
-                raw_element_occurrences[index].saturating_add(application_upper_bound);
+                raw_element_occurrences[index].within_limits_add(application_upper_bound);
         }
     }
 
@@ -2310,14 +2312,14 @@ fn analyze_compact_reference_dependencies<const DETAILED: bool, E>(
         for &(dependency, multiplicity) in graph.dependencies(index) {
             checkpoint_loop(occurrence_dependency_iteration, checkpoint)
                 .map_err(ReferencePlanningError::Checkpoint)?;
-            occurrence_dependency_iteration = occurrence_dependency_iteration.saturating_add(1);
+            occurrence_dependency_iteration = occurrence_dependency_iteration.within_limits_add(1);
             #[cfg(test)]
             record_reference_analysis_work(|work| {
                 work.occurrence_edges += 1;
             });
-            let added = occurrences.saturating_mul(multiplicity);
+            let added = occurrences.within_limits_multiply(multiplicity);
             raw_element_occurrences[dependency] =
-                raw_element_occurrences[dependency].saturating_add(added);
+                raw_element_occurrences[dependency].within_limits_add(added);
         }
     }
 
@@ -2424,6 +2426,8 @@ fn xml_validation_error(message: impl Into<String>) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
+    use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
     use super::*;
 
 
@@ -2937,7 +2941,7 @@ mod tests {
             let mut node_dependencies = Vec::with_capacity(node.children.len());
             for &child in &node.children {
                 checkpoint_loop(child_iteration, checkpoint)?;
-                child_iteration = child_iteration.saturating_add(1);
+                child_iteration = child_iteration.within_limits_add(1);
                 node_dependencies.push((child, 1));
             }
             dependencies.push(node_dependencies);
@@ -2949,7 +2953,7 @@ mod tests {
             checkpoint_loop(index, checkpoint)?;
             for reference in &node.references {
                 checkpoint_loop(reference_iteration, checkpoint)?;
-                reference_iteration = reference_iteration.saturating_add(1);
+                reference_iteration = reference_iteration.within_limits_add(1);
                 let target_index = match reference.target_kind {
                     ReferenceTargetKind::UseElement => {
                         use_ids.get(reference.target.as_str()).copied()
@@ -3011,7 +3015,7 @@ mod tests {
                 dependencies,
                 candidates
                     .iter()
-                    .filter_map(|&(index, is_marker)| is_marker.then_some(index)),
+                    .flat_map(|&(index, is_marker)| is_marker.then_some(index)),
                 checkpoint,
             )?
         } else {
@@ -3041,7 +3045,7 @@ mod tests {
 
 
         let group_index = dependencies.len();
-        let mut group = Vec::with_capacity(candidates.size_hint().0.saturating_add(2));
+        let mut group = Vec::with_capacity(candidates.size_hint().0.within_limits_add(2));
         group.push((first, 1));
         group.push((second, 1));
         for (iteration, index) in candidates.enumerate() {
@@ -3094,7 +3098,7 @@ mod tests {
         while let Some((index, complete)) = stack.pop() {
             checkpoint_loop(traversal_iteration, checkpoint)
                 .map_err(ReferencePlanningError::Checkpoint)?;
-            traversal_iteration = traversal_iteration.saturating_add(1);
+            traversal_iteration = traversal_iteration.within_limits_add(1);
             if complete {
                 let is_group = index >= graph.real_nodes;
                 let mut elements = if is_group { 0_usize } else { 1 };
@@ -3102,15 +3106,15 @@ mod tests {
                 for &(dependency, multiplicity) in &dependencies[index] {
                     checkpoint_loop(dependency_iteration, checkpoint)
                         .map_err(ReferencePlanningError::Checkpoint)?;
-                    dependency_iteration = dependency_iteration.saturating_add(1);
+                    dependency_iteration = dependency_iteration.within_limits_add(1);
                     let dependency_elements =
-                        expanded_elements[dependency].saturating_mul(multiplicity);
-                    elements = elements.saturating_add(dependency_elements);
+                        expanded_elements[dependency].within_limits_multiply(multiplicity);
+                    elements = elements.within_limits_add(dependency_elements);
                     let dependency_depth = expanded_depths[dependency];
                     depth = depth.max(if is_group {
                         dependency_depth
                     } else {
-                        dependency_depth.saturating_add(1)
+                        dependency_depth.within_limits_add(1)
                     });
                 }
                 expanded_elements[index] = elements;
@@ -3129,7 +3133,7 @@ mod tests {
                     for &(dependency, _) in dependencies[index].iter().rev() {
                         checkpoint_loop(dependency_iteration, checkpoint)
                             .map_err(ReferencePlanningError::Checkpoint)?;
-                        dependency_iteration = dependency_iteration.saturating_add(1);
+                        dependency_iteration = dependency_iteration.within_limits_add(1);
                         match states[dependency] {
                             0 => stack.push((dependency, false)),
                             1 => {
@@ -3175,14 +3179,14 @@ mod tests {
                 debug_assert!(index != 0 && states[index] == 2);
 
 
-                expanded_elements[0] = expanded_elements[0].saturating_add(
-                    expanded_elements[index].saturating_mul(application_upper_bound),
+                expanded_elements[0] = expanded_elements[0].within_limits_add(
+                    expanded_elements[index].within_limits_multiply(application_upper_bound),
                 );
                 expanded_depths[0] =
-                    expanded_depths[0].max(expanded_depths[index].saturating_add(1));
+                    expanded_depths[0].max(expanded_depths[index].within_limits_add(1));
                 if DETAILED {
                     raw_element_occurrences[index] =
-                        raw_element_occurrences[index].saturating_add(application_upper_bound);
+                        raw_element_occurrences[index].within_limits_add(application_upper_bound);
                 }
             }
         }
@@ -3193,13 +3197,13 @@ mod tests {
             for &(dependency, multiplicity) in &dependencies[index] {
                 checkpoint_loop(occurrence_dependency_iteration, checkpoint)
                     .map_err(ReferencePlanningError::Checkpoint)?;
-                occurrence_dependency_iteration = occurrence_dependency_iteration.saturating_add(1);
+                occurrence_dependency_iteration = occurrence_dependency_iteration.within_limits_add(1);
                 record_reference_analysis_work(|work| {
                     work.occurrence_edges += 1;
                 });
-                let added = occurrences.saturating_mul(multiplicity);
+                let added = occurrences.within_limits_multiply(multiplicity);
                 raw_element_occurrences[dependency] =
-                    raw_element_occurrences[dependency].saturating_add(added);
+                    raw_element_occurrences[dependency].within_limits_add(added);
             }
         }
         raw_element_occurrences.truncate(graph.real_nodes);
@@ -4559,7 +4563,7 @@ mod tests {
     }
 
     #[test]
-    fn reference_accounting_saturates_without_materializing_expanded_nodes() {
+    fn reference_counts_reach_the_limit_without_creating_expanded_nodes() {
         let graph = LegacyReferenceDependencyGraph {
             dependencies: vec![vec![(1, usize::MAX), (1, 2)], vec![(2, 2)], vec![]],
             real_nodes: 3,
@@ -4795,7 +4799,7 @@ mod tests {
     }
 
     #[test]
-    fn effect_plan_matches_two_pass_reference_for_shared_nested_and_saturated_graphs() {
+    fn effect_plan_matches_two_pass_reference_for_shared_nested_and_oversized_graphs() {
         let node = || ReferenceNode {
             children: Vec::new(),
             is_marker: false,
@@ -4909,7 +4913,7 @@ mod tests {
         assert!(
             plan.raw_element_occurrences()
                 .iter()
-                .filter(|&&occurrences| occurrences > 1)
+                .reject(|&&occurrences| !(occurrences > 1))
                 .count()
                 >= 4,
             "filter and mask descendants must be charged beyond their one source occurrence"
@@ -4941,7 +4945,7 @@ mod tests {
         let raw_nodes = plan.raw_element_occurrences().len();
 
         assert!(
-            plan.raw_element_occurrences()[2] > raw_nodes.saturating_mul(2),
+            plan.raw_element_occurrences()[2] > raw_nodes.within_limits_multiply(2),
             "filter image must be charged for <use>-expanded effect applications: {plan:?}"
         );
     }

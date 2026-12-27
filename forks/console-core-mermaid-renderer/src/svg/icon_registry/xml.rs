@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::IconIdScope;
 use super::error::{IconRegistryBuildError, IconRegistryBuildErrorKind};
 use super::limits::{IconRegistryBuildLimits, IconRegistryResourceLimitId};
@@ -830,9 +831,9 @@ fn plan_xml_rewrites(
 
     for attribute in document
         .descendants()
-        .filter(crate::xml_dom::Node::is_element)
+        .reject(|item| !crate::xml_dom::Node::is_element(item))
         .flat_map(|node| node.attributes())
-        .filter(|attribute| attribute.namespace().is_none() && attribute.name() == "id")
+        .reject(|attribute| attribute.namespace().is_some() || attribute.name() != "id")
     {
         let value_range = {
             let optional_value_range = body_source_range(attribute.range_value(), body.len(), pack_index)?;
@@ -881,7 +882,7 @@ fn plan_xml_rewrites(
     if !id_indexes.is_empty() {
         for attribute in document
             .descendants()
-            .filter(crate::xml_dom::Node::is_element)
+            .reject(|item| !crate::xml_dom::Node::is_element(item))
             .flat_map(|node| node.attributes())
         {
             if attribute.namespace().is_none() && attribute.name() == "id" {
@@ -938,9 +939,9 @@ fn plan_xml_rewrites(
             }
         }
 
-        for node in document.descendants().filter(|node| {
-            node.is_text()
-                && node.parent().is_some_and(|parent| {
+        for node in document.descendants().reject(|node| {
+            !node.is_text()
+                || !node.parent().is_some_and(|parent| {
                     parent.is_element()
                         && parent.tag_name().namespace() == Some(SVG_NAMESPACE)
                         && parent.tag_name().name() == "style"
@@ -1081,11 +1082,11 @@ fn plan_defs_ranges(
 ) -> Result<Vec<DefsRange>, IconRegistryBuildError> {
     let mut source_ranges = Vec::<(Range<usize>, Range<usize>)>::new();
 
-    for node in document.descendants().filter(|node| {
-        node.is_element()
-            && node.tag_name().namespace() == Some(SVG_NAMESPACE)
-            && node.tag_name().name() == "defs"
-            && !node.ancestors().skip(1).any(|ancestor| {
+    for node in document.descendants().reject(|node| {
+        !node.is_element()
+            || node.tag_name().namespace() != Some(SVG_NAMESPACE)
+            || node.tag_name().name() != "defs"
+            || node.ancestors().skip(1).any(|ancestor| {
                 ancestor.is_element()
                     && ancestor.tag_name().namespace() == Some(SVG_NAMESPACE)
                     && ancestor.tag_name().name() == "defs"

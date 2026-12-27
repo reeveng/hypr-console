@@ -65,6 +65,7 @@ The crate is `no_std` compatible but requires an allocator to be available.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate alloc;
 
 use alloc::vec::Vec;
@@ -148,7 +149,7 @@ pub(crate) fn resize_decoder_buffer<T: Clone>(
 
   let count = checked_index(length).map_err(|_overflow| ValidationError::ImageTooLarge)?;
   let Ok(current) = fixed_index(buffer.len());
-  let additional = checked_index(length.saturating_sub(current))
+  let additional = checked_index(length.within_limits_subtract(current))
     .map_err(|_overflow| ValidationError::ImageTooLarge)?;
   buffer
     .try_reserve(additional)

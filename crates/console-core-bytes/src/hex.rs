@@ -1,6 +1,8 @@
 //! Strict ASCII hexadecimal digits, pairs and whole byte sequences.
 
 #[cfg(feature = "alloc")]
+use console_core_arithmetic::WithinLimitsMultiply;
+#[cfg(feature = "alloc")]
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
@@ -81,7 +83,7 @@ pub fn append(output: &mut String, bytes: &[u8], case: Case) -> Result<(), Never
 #[cfg(feature = "alloc")]
 #[must_use]
 pub fn encode(bytes: &[u8], case: Case) -> Result<String, Never> {
-  let mut output = String::with_capacity(bytes.len().saturating_mul(2));
+  let mut output = String::with_capacity(bytes.len().within_limits_multiply(2));
   let Ok(()) = append(&mut output, bytes, case);
 
   Ok(output)

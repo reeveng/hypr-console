@@ -1,3 +1,5 @@
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 
 use console_kernel_scheduling::{
@@ -28,7 +30,7 @@ fn task(
 fn every(period: Duration, work: Duration, task: TaskId) -> Result<Vec<Wake>, SchedulingError> {
   let last = match SECOND
     .as_nanos()
-    .saturating_sub(1)
+    .within_limits_subtract(1)
     .checked_div(period.as_nanos())
   {
     Some(last) => last,
@@ -43,7 +45,7 @@ fn every(period: Duration, work: Duration, task: TaskId) -> Result<Vec<Wake>, Sc
     (0..=last_index)
       .map(|index| Wake {
         at: Instant {
-          since_boot: period.saturating_mul(index),
+          since_boot: period.within_limits_multiply(index),
         },
         task,
         work,
@@ -139,7 +141,7 @@ fn lavd_keeps_fewer_cores_awake_than_round_robin_for_a_light_interactive_load()
   let round_robin = replay(&RoundRobin, &workload)?;
 
   assert!(
-    lavd.cores_awake.saturating_mul(4) < round_robin.cores_awake,
+    lavd.cores_awake.within_limits_multiply(4) < round_robin.cores_awake,
     "{lavd:?} against {round_robin:?}"
   );
   assert!(

@@ -1,5 +1,6 @@
 //! The calendar ranges, totals, and uninterrupted runs shown in the window.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 
 use console_core_never::Never;
@@ -76,7 +77,7 @@ pub fn lanes(
       LaneView::Timeline => match lane
         .periods
         .last_mut()
-        .filter(|last| last.end == period.start)
+        .reject(|last| last.end != period.start)
       {
         Some(last) => last.end = period.end,
         None => lane.periods.push(period),

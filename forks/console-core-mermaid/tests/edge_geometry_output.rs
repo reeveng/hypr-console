@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use merman::svg::{RenderResourcePolicy, ResourceLimitId};
 use merman::{
     OperationControl, RenderOutput, RenderRequest, RenderTarget, Renderer, SvgEnvironment,
@@ -178,7 +179,7 @@ fn geometry_encoding_observes_cancellation_inside_long_ids_and_point_lists() {
     }
     impl std::io::Write for CancellingWriter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.remaining = self.remaining.saturating_sub(bytes.len());
+            self.remaining = self.remaining.within_limits_subtract(bytes.len());
             if self.remaining == 0 {
                 self.control.cancel();
             }

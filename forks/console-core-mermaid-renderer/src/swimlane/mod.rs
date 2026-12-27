@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 mod bounds;
 mod config;
 mod direction;
@@ -47,7 +49,7 @@ fn output_bounds(layout: &working::WorkingLayout) -> Option<Bounds> {
     for node in layout
         .nodes
         .values()
-        .filter(|node| node.kind != working::WorkingNodeKind::Dummy)
+        .reject(|node| node.kind == working::WorkingNodeKind::Dummy)
     {
         let width = if node.kind == working::WorkingNodeKind::EdgeLabel {
             node.label_width
@@ -85,7 +87,7 @@ pub(crate) fn layout_swimlane_typed_with_work_meter_and_svg_label_sidecar(
     edge_style_plan: &crate::svg::FlowchartEdgeStylePlan,
     work_meter: Arc<OperationWorkMeter>,
 ) -> Result<SwimlaneLayout> {
-    let source_nodes = model.nodes.len().saturating_add(model.subgraphs.len());
+    let source_nodes = model.nodes.len().within_limits_add(model.subgraphs.len());
     let source_edges = model.edges.len();
     work_meter.preflight(swimlane_layout_preflight_work_units(
         source_nodes,
@@ -121,7 +123,7 @@ pub(crate) fn layout_swimlane_typed_with_work_meter_and_svg_label_sidecar(
         .edge_defaults
         .as_ref()
         .and_then(|defaults| defaults.interpolate.as_deref())
-        .filter(|curve| !curve.is_empty())
+        .reject(|curve| curve.is_empty())
         .or(config_curve.as_deref())
         .unwrap_or("basis");
     let curve_by_owner = model
@@ -130,7 +132,7 @@ pub(crate) fn layout_swimlane_typed_with_work_meter_and_svg_label_sidecar(
         .map(|edge| {
             edge.interpolate
                 .as_deref()
-                .filter(|curve| !curve.is_empty())
+                .reject(|curve| curve.is_empty())
                 .unwrap_or(default_curve)
         })
         .collect::<Vec<_>>();
@@ -220,8 +222,8 @@ fn project_layout(
     let nodes = working
         .nodes
         .values()
-        .filter(|node| {
-            matches!(
+        .reject(|node| {
+            !matches!(
                 node.kind,
                 working::WorkingNodeKind::Content | working::WorkingNodeKind::EdgeLabel
             )
@@ -247,7 +249,7 @@ fn project_layout(
     let lanes = working
         .nodes
         .values()
-        .filter(|node| node.kind == working::WorkingNodeKind::Group)
+        .reject(|node| node.kind != working::WorkingNodeKind::Group)
         .map(|lane| SwimlaneLaneLayout {
             id: lane.id.clone(),
             title: lane.label.clone(),
@@ -304,15 +306,15 @@ fn project_layout(
 #[must_use]
 fn swimlane_core_layout_work_units(nodes: usize, edges: usize) -> usize {
     let baseline = nodes
-        .saturating_mul(4)
-        .saturating_add(edges.saturating_mul(5));
+        .within_limits_multiply(4)
+        .within_limits_add(edges.within_limits_multiply(5));
 
 
 
 
 
 
-    baseline.saturating_add(work_budget::unordered_pair_count(edges))
+    baseline.within_limits_add(work_budget::unordered_pair_count(edges))
 }
 
 #[must_use]
@@ -322,7 +324,7 @@ fn swimlane_layout_preflight_work_units(nodes: usize, edges: usize) -> usize {
 
 
     swimlane_core_layout_work_units(nodes, edges)
-        .saturating_add(work_budget::unordered_pair_count(edges))
+        .within_limits_add(work_budget::unordered_pair_count(edges))
 }
 
 #[cfg(test)]
@@ -365,7 +367,7 @@ mod work_tests {
     }
 
     #[test]
-    fn swimlane_layout_work_estimates_saturate() {
+    fn swimlane_layout_work_estimates_stop_at_the_largest_count() {
         assert_eq!(
             swimlane_core_layout_work_units(usize::MAX, usize::MAX),
             usize::MAX

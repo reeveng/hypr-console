@@ -15,11 +15,10 @@ name = "console-resume"
 path = "src/main.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-operating-system-sleep.workspace = true
-console-operating-system-process-supervision-local.workspace = true
 console-operating-system-wall-clock.workspace = true
-console-operating-system-wall-clock-local.workspace = true
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-bus.workspace = true
 console-concurrency.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
@@ -34,8 +33,8 @@ console-core-never.workspace = true
 console-applications.workspace = true
 console-core-number-conversion.workspace = true
 console-response-times.workspace = true
-console-events.workspace = true
-console-operating-system-linux.workspace = true
+console-events-client.workspace = true
+console-operating-system.workspace = true
 console-program-contract.workspace = true
 console-program-lifetime.workspace = true
 console-core-places.workspace = true

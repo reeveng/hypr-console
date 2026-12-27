@@ -1,6 +1,7 @@
 //! Wayland text input keeps the published editor, focus, and commit serial
 //! together. Password prompts publish content hints and cursor geometry.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
   ContentHint, ContentPurpose, ZwpTextInputV3,
 };
@@ -264,11 +265,11 @@ fn surrounding(text: &str, cursor: u32) -> Result<Option<(&str, i32)>, Never> {
     SurroundingText::Invalid => return Ok(None),
   }
 
-  let Ok(start) = fixed_index(text.ceil_char_boundary(cursor_index.saturating_sub(2_000)));
+  let Ok(start) = fixed_index(text.ceil_char_boundary(cursor_index.within_limits_subtract(2_000)));
   let Ok(from) = index(start);
-  let Ok(end) = fixed_index(text.floor_char_boundary(text.len().min(from.saturating_add(4_000))));
+  let Ok(end) = fixed_index(text.floor_char_boundary(text.len().min(from.within_limits_add(4_000))));
   let Ok(through) = index(end);
-  let Ok(relative) = fitted::<_, i32>(u64::from(cursor).saturating_sub(start));
+  let Ok(relative) = fitted::<_, i32>(u64::from(cursor).within_limits_subtract(start));
 
   Ok(text.get(from..through).map(|window| (window, relative)))
 }

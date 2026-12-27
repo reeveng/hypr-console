@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -76,7 +78,7 @@ struct Selection {
 
 fn parse(words: Vec<OsString>) -> Result<Selection, Failure> {
   let mut request = Selection {
-    runs: NonZeroU32::MIN.saturating_add(127),
+    runs: NonZeroU32::MIN.within_limits_add(127),
     sanitizer: Sanitizer::Coverage,
     directory: None,
     targets: Vec::new(),
@@ -197,7 +199,7 @@ fn selected(suite: &Path, names: Vec<String>) -> Result<Vec<String>, Failure> {
     .workspace_packages()
     .iter()
     .flat_map(|package| &package.targets)
-    .filter(|target| matches!(target.kind.as_slice(), [TargetKind::Test]) && !target.test)
+    .reject(|target| !matches!(target.kind.as_slice(), [TargetKind::Test]) || target.test)
     .map(|target| target.name.clone())
     .collect();
 
@@ -207,9 +209,9 @@ fn selected(suite: &Path, names: Vec<String>) -> Result<Vec<String>, Failure> {
     ))
   })?;
 
-  match Emptiness::from(names.is_empty()) {
-    Emptiness::Empty => return Ok(available.into_iter().collect()),
-    Emptiness::Nonempty => {}
+  match names.as_slice() {
+    [] => return Ok(available.into_iter().collect()),
+    [_, ..] => {}
   }
 
   let mut seen = BTreeSet::new();
@@ -324,12 +326,12 @@ fn flags(sanitizer: Sanitizer) -> Result<String, env::VarError> {
   let spaced = compiler_flags("RUSTFLAGS")?;
   let mut flags: Vec<_> = encoded
     .split('\x1f')
-    .filter(|flag| !flag.is_empty())
+    .reject(|flag| flag.is_empty())
     .collect();
 
-  match Emptiness::from(flags.is_empty()) {
-    Emptiness::Empty => flags.extend(spaced.split_whitespace()),
-    Emptiness::Nonempty => {}
+  match flags.as_slice() {
+    [] => flags.extend(spaced.split_whitespace()),
+    [_, ..] => {}
   }
 
   flags.extend(COVERAGE);
@@ -499,21 +501,21 @@ fn install_seed(root: &Path, relative: &str, recorded: &Path) -> Result<(), Fail
 }
 
 fn campaigns(plan: &Plan, jobs: &[Task]) -> Result<(), Failure> {
-  let limit = NonZeroU32::MIN.saturating_add(1);
+  let limit = NonZeroU32::MIN.within_limits_add(1);
   let Ok(cores) = Cores::limited(limit);
   let results = for_each(cores, jobs, |job| campaign(plan, job))?;
   let failures: Vec<_> = jobs
     .iter()
     .zip(results)
-    .filter_map(|(job, result)| match result {
+    .flat_map(|(job, result)| match result {
       Ok(()) => None,
       Err(fault) => Some(format!("{}: {fault}", job.name)),
     })
     .collect();
 
-  match Emptiness::from(failures.is_empty()) {
-    Emptiness::Empty => Ok(()),
-    Emptiness::Nonempty => Err(Box::new(io::Error::other(format!(
+  match failures.as_slice() {
+    [] => Ok(()),
+    [_, ..] => Err(Box::new(io::Error::other(format!(
       "failed fuzz targets: {}",
       failures.join(", ")
     )))),
@@ -605,11 +607,6 @@ impl ::core::convert::From<bool> for PrefixMatch {
   }
 }
 
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
 enum TargetSelection {
   New,
   Repeated,
@@ -634,15 +631,6 @@ impl From<bool> for FixtureDirectory {
     match directory {
       true => Self::Available,
       false => Self::Unavailable,
-    }
-  }
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
     }
   }
 }

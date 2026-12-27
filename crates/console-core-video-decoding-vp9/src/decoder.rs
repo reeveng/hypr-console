@@ -3,6 +3,7 @@
 //! (band assembly, loop filter, publication, output picture) that runs behind the next frame
 //! (frame threading).
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::error::{Error, Invalid, MissingReference, Result};
 use crate::frame::{
   BAND_PAD, Band, Frame, FrameInfo, FrameKind, MiGrid, MiInfo, MiPlace, Pools, SampleRange,
@@ -284,7 +285,7 @@ fn split_tiles<'a>(
     .collect();
   let rows = 1u64.wrapping_shl(header.tile_rows_log2);
   let last_row = rows.wrapping_sub(1);
-  let Ok(last_column) = fixed_index(strips.len().saturating_sub(1));
+  let Ok(last_column) = fixed_index(strips.len().within_limits_subtract(1));
 
   for row in 0..rows {
     for (column, strip) in (0u64..).zip(&mut strips) {
@@ -685,9 +686,9 @@ impl Decoder {
     let decode = |column: &TileColumn<'_>| {
       let Ok(mut tile) = TileDecoder::new(shared, column.columns.clone());
 
-      match Emptiness::from(column.columns.is_empty()) {
-        Emptiness::Empty => {}
-        Emptiness::Nonempty => {
+      match column.columns.start.cmp(&column.columns.end) {
+        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
+        core::cmp::Ordering::Less => {
           for (data, rows) in column.tiles.iter().zip(row_bounds.clone()) {
             let Ok(()) = tile.decode_tile(data, rows);
           }
@@ -1273,7 +1274,7 @@ impl PostJob {
       'over_strip_2: for strip in &self.strips {
         let Ok(stride) = read(&strip.strides, p);
         let Ok(first_x) = read(&strip.x_off, p);
-        let width = stride.min(layout.stride.saturating_sub(first_x));
+        let width = stride.min(layout.stride.within_limits_subtract(first_x));
         let samples = match strip.planes.get(plane) {
           Some(samples) => samples,
           None => continue 'over_strip_2,
@@ -1628,18 +1629,4 @@ fn picture_of(
   }
 
   picture.finish()
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }

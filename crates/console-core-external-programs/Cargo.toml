@@ -10,6 +10,7 @@ default = ["std"]
 std = ["dep:console-core-processes", "dep:console-operating-system-files"]
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-processes = { workspace = true, optional = true }
 console-operating-system-files = { workspace = true, optional = true }
 console-core-never.workspace = true

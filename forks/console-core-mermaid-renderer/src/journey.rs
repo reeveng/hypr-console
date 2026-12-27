@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::Result;
 use crate::model::{
     Bounds, JourneyActorLegendItemLayout, JourneyActorLegendLineLayout, JourneyDiagramLayout,
@@ -303,7 +305,7 @@ pub(crate) fn layout_journey_diagram_typed_with_resolved_typography(
         } else {
             Some(
                 JOURNEY_FACE_BASE_Y_PX
-                    + (5_i64.saturating_sub(task.score) as f64) * JOURNEY_FACE_SCORE_STEP_Y_PX,
+                    + (5_i64.within_limits_subtract(task.score) as f64) * JOURNEY_FACE_SCORE_STEP_Y_PX,
             )
         };
         let mouth = if task.score_is_nan {
@@ -380,7 +382,7 @@ pub(crate) fn layout_journey_diagram_typed_with_resolved_typography(
         .title
         .as_deref()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .reject(|s| s.is_empty());
     let extra_vert_for_title = match title {
         ::core::option::Option::Some(_) => {
             JOURNEY_TITLE_EXTRA_HEIGHT_PX

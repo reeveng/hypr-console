@@ -79,21 +79,21 @@ impl<'a> Cvar<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn tuple_variation_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(TupleVariationCount::RAW_BYTE_LEN);
+        let end = start.within_limits_add(TupleVariationCount::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn data_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.tuple_variation_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -102,7 +102,7 @@ impl<'a> Cvar<'a> {
         let start = previous.end;
         let Ok(value_3) = self.data.len();
 
-        let end = start.saturating_add(value_3.saturating_sub(start));
+        let end = start.within_limits_add(value_3.within_limits_subtract(start));
         Ok(start..end)
     }
 }

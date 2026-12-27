@@ -150,6 +150,8 @@ pub fn retry_scheduled<Context, A, E>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
+  use console_core_time::DurationArithmetic;
   use super::*;
 
   use console_core_schedules::{Decision, Elapsed};
@@ -168,13 +170,13 @@ mod tests {
       schedule,
       &mut attempts,
       |count| {
-        *count = count.saturating_add(1);
+        *count = count.within_limits_add(1);
 
         ControlFlow::<Result<(), u16>, u16>::Continue(*count)
       },
       || Ok(elapsed.get()),
       |_, gap| {
-        elapsed.set(elapsed.get().saturating_add(gap));
+        elapsed.set(elapsed.get().within_limits_add(gap));
 
         ControlFlow::Continue(())
       },
@@ -198,7 +200,7 @@ mod tests {
       || Ok(clock.get()),
       |(_, gaps), gap| {
         gaps.push(gap);
-        clock.set(clock.get().saturating_add(gap));
+        clock.set(clock.get().within_limits_add(gap));
 
         match gaps.as_slice() {
           [_first] => ControlFlow::Continue(()),
@@ -210,7 +212,7 @@ mod tests {
     let (rounds, gaps) = history;
     assert_eq!(ended, Some(()));
     assert_eq!(rounds, [Duration::ZERO, FIRST]);
-    assert_eq!(gaps, [FIRST, FIRST.saturating_mul(2)]);
+    assert_eq!(gaps, [FIRST, FIRST.within_limits_multiply(2)]);
   }
 
   #[test]
@@ -269,7 +271,7 @@ mod tests {
       this_try: Duration::from_millis(4_999),
     });
 
-    assert_eq!(nearly, Decision::Continue(FIRST.saturating_mul(2)));
+    assert_eq!(nearly, Decision::Continue(FIRST.within_limits_multiply(2)));
   }
 
   #[test]
@@ -277,7 +279,7 @@ mod tests {
     let attempts = core::cell::Cell::new(0_u8);
     let Ok(()) = retry(
       || {
-        attempts.set(attempts.get().saturating_add(1));
+        attempts.set(attempts.get().within_limits_add(1));
         Round::Another
       },
       || Ok(Duration::ZERO),

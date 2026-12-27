@@ -1,5 +1,6 @@
 //! Pure Mermaid-compatible JSON projection of declared family data.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{IshikawaDiagramModel, project_root_controlled};
 use crate::json::ManagedJson;
 use crate::presentation::compat::{CompatJsonMetadata, CompatProjectionError};
@@ -43,7 +44,7 @@ pub fn project_controlled(
 
         for &child in node.children.iter().rev() {
             control.checkpoint()?;
-            stack.push((child, depth.saturating_add(1)));
+            stack.push((child, depth.within_limits_add(1)));
         }
     }
 

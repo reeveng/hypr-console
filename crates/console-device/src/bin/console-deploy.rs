@@ -22,7 +22,7 @@ use console_device::deploying::{
   self, Alive, Deploy, DeployingEffect, DeployingEvent, Deployment, Holder,
 };
 use console_device_name::{LocalDeviceName, device};
-use console_operating_system_linux::program_runtime::{Clock, Interpreter};
+use console_operating_system::program_runtime::{Clock, Interpreter};
 use console_program_contract::Event;
 
 const NAMED: &str = "/proc/sys/kernel/hostname";
@@ -74,6 +74,10 @@ impl Locking {
       None => {}
     }
 
+    Self::take_continued(self, at)
+  }
+
+  fn take_continued(&mut self, at: &Path, ) -> Result<DeployingEvent, LockError> {
     match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_directory(at),
     ) {
@@ -88,6 +92,11 @@ impl Locking {
       }
     }
 
+    Self::take_continued_continued(self, at)
+  }
+
+  fn take_continued_continued(&mut self, at: &Path, ) -> Result<DeployingEvent, LockError> {
+    let _ = &self;
     let host = here()?;
     let Ok(since) = today();
     let pid = std::process::id().to_string();
@@ -257,6 +266,12 @@ fn main() -> ExitCode {
       return ExitCode::FAILURE;
     }
   };
+  let Ok(answer) = main_continued(host);
+
+  answer
+}
+
+fn main_continued(host: String) -> Result<ExitCode, Never> {
   let words: Vec<String> = std::env::args().skip(1).collect();
 
   let line = match read(&deploying::COMMAND, &words) {
@@ -264,11 +279,15 @@ fn main() -> ExitCode {
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return ExitCode::from(code);
+      return Ok(ExitCode::from(code));
     }
   };
   let Ok(deployment) = Deployment::of(&host, &line);
 
+  main_continued_continued(host, deployment)
+}
+
+fn main_continued_continued(host: String, deployment: Deployment) -> Result<ExitCode, Never> {
   match console_repository::LocalFiles::run(console_repository::root()) {
     Ok(root) => {
       match console_repository::LocalFiles::run(console_repository::change_directory(&root)) {
@@ -276,17 +295,24 @@ fn main() -> ExitCode {
         Err(fault) => {
           eprintln!("console-deploy: {}: {fault}", root.display());
 
-          return ExitCode::FAILURE;
+          return Ok(ExitCode::FAILURE);
         }
       }
     }
     Err(fault) => {
       eprintln!("console-deploy: {fault}");
 
-      return ExitCode::FAILURE;
+      return Ok(ExitCode::FAILURE);
     }
   }
 
+  main_continued_continued_continued(host, deployment)
+}
+
+fn main_continued_continued_continued(
+  host: String,
+  deployment: Deployment,
+) -> Result<ExitCode, Never> {
   let Ok(asked) = console_awake::LocalInhibitor::run(console_awake::taking_on(
     &host,
     console_awake::InhibitReason::FromDeploying,
@@ -302,15 +328,15 @@ fn main() -> ExitCode {
 
   let mut locking = Locking { held: None };
 
-  let Ok(how) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::program_runtime::run::<Deploy, Locking>(
+  let Ok(how) = console_operating_system::Effect::run(
+    console_operating_system::program_runtime::run::<Deploy, Locking>(
       "console-deploy",
       &deployment,
     ),
     &mut locking,
   );
 
-  how
+  Ok(how)
 }
 
 #[cfg(test)]

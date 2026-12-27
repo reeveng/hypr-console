@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::device::DeviceCapabilities;
 use crate::wire::*;
 
@@ -141,9 +142,9 @@ impl<'p> Packet<'p> {
               let Ok(tcp_header) = tcp_repr.header_len();
               let maximum = caps
                 .max_transmission_unit
-                .saturating_sub(ip_header)
-                .saturating_sub(tcp_header)
-                .saturating_mul(max_burst_size);
+                .within_limits_subtract(ip_header)
+                .within_limits_subtract(tcp_header)
+                .within_limits_multiply(max_burst_size);
               let Ok(limit) = console_core_number_conversion::fitted::<_, u16>(maximum);
               tcp_repr.window_len = tcp_repr.window_len.min(limit);
             }
@@ -202,6 +203,6 @@ pub(super) fn icmp_reply_payload_len(
     InternetVersion::InternetProtocolVersion6 => (IPV6_MIN_MTU, IPV6_HEADER_LEN),
   };
   let Ok(length) = console_core_number_conversion::fitted::<_, u32>(payload.len());
-  let overhead = header.saturating_mul(2).saturating_add(8);
-  Ok(length.min(mtu.saturating_sub(overhead)))
+  let overhead = header.within_limits_multiply(2).within_limits_add(8);
+  Ok(length.min(mtu.within_limits_subtract(overhead)))
 }

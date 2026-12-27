@@ -3,6 +3,7 @@
 //! Overlapping and adjacent ranges are automatically merged together.
 
 use alloc::collections::BTreeMap;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::{
   cmp::{Ordering, max, min},
   fmt::{Debug, Formatter},
@@ -60,64 +61,166 @@ where
   )]
   pub fn insert(&mut self, range: RangeInclusive<T>) {
     match ::core::cmp::PartialOrd::partial_cmp(&(range.end()), &(range.start())) {
-      Some(::core::cmp::Ordering::Less) => {
-        return;
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        let Ok(()) = self.insert_ordered(*range.start(), *range.end());
       }
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+    }
+  }
+
+  fn insert_ordered(&mut self, start: T, end: T) -> Result<(), console_core_never::Never> {
+    let Ok(merged_prev) = self.merge_previous(start, end);
+
+    match merged_prev {
+      InsertProgress::Covered => {}
+      InsertProgress::Open {
+        start: start_2,
+        end: end_2,
+      } => {
+        let Ok(merged_next) = self.merge_following(start_2, end_2);
+
+        match merged_next {
+          InsertProgress::Covered => {}
+          InsertProgress::Open {
+            start: start_3,
+            end: end_3,
+          } => {
+            self.ranges.insert(start_3, end_3);
+          }
+        }
+      }
     }
 
-    let mut start = *range.start();
-    let mut end = *range.end();
+    Ok(())
+  }
 
+  fn merge_previous(
+    &mut self,
+    start: T,
+    end: T,
+  ) -> Result<InsertProgress<T>, console_core_never::Never> {
     let Ok(prev_range) = self.prev_range(start);
 
     match prev_range {
-      Some((prev_start, prev_end)) => {
-        match range_is_subset(start, end, prev_start, prev_end) {
-          Ok(Containment::Subset) => {
-            return;
-          }
-          Ok(Containment::Outside) => {}
-        }
+      Some((prev_start, prev_end)) => self.merge_previous_range(start, end, prev_start, prev_end),
+      ::core::option::Option::None => Ok(InsertProgress::Open { start, end }),
+    }
+  }
 
-        match ranges_overlap_or_adjacent(start, end, prev_start, prev_end) {
-          Ok(MergeDecision::Merge) => {
-            start = min(start, prev_start);
-            end = max(end, prev_end);
-            self.ranges.remove(&prev_start);
-          }
-          Ok(MergeDecision::KeepSeparate) => {}
-        }
+  fn merge_previous_range(
+    &mut self,
+    start: T,
+    end: T,
+    prev_start: T,
+    prev_end: T,
+  ) -> Result<InsertProgress<T>, console_core_never::Never> {
+    match range_is_subset(start, end, prev_start, prev_end) {
+      Ok(Containment::Subset) => Ok(InsertProgress::Covered),
+      Ok(Containment::Outside) => self.merge_previous_overlap(start, end, prev_start, prev_end),
+    }
+  }
+
+  fn merge_previous_overlap(
+    &mut self,
+    start: T,
+    end: T,
+    prev_start: T,
+    prev_end: T,
+  ) -> Result<InsertProgress<T>, console_core_never::Never> {
+    match ranges_overlap_or_adjacent(start, end, prev_start, prev_end) {
+      Ok(MergeDecision::Merge) => {
+        self.ranges.remove(&prev_start);
+
+        Ok(InsertProgress::Open {
+          start: min(start, prev_start),
+          end: max(end, prev_end),
+        })
       }
-      ::core::option::Option::None => {}
-    };
+      Ok(MergeDecision::KeepSeparate) => Ok(InsertProgress::Open { start, end }),
+    }
+  }
 
+  fn merge_following(
+    &mut self,
+    start: T,
+    end: T,
+  ) -> Result<InsertProgress<T>, console_core_never::Never> {
+    let mut start_2 = start;
+    let mut end_2 = end;
     let Ok(max_removals) = console_core_number_conversion::fitted::<_, u64>(self.ranges.len());
 
     for _ in 0..max_removals {
-      let (next_start, next_end) = match self.next_range(start) {
-        Ok(Some(next)) => next,
-        Ok(None) => break,
-      };
+      let Ok(step) = self.merge_next_range(start_2, end_2);
 
-      match range_is_subset(start, end, next_start, next_end) {
-        Ok(Containment::Subset) => {
-          return;
+      match step {
+        FollowStep::Covered => return Ok(InsertProgress::Covered),
+        FollowStep::Stop {
+          start: start_3,
+          end: end_3,
+        } => {
+          return Ok(InsertProgress::Open {
+            start: start_3,
+            end: end_3,
+          });
         }
-        Ok(Containment::Outside) => {}
-      }
-
-      match ranges_overlap_or_adjacent(start, end, next_start, next_end) {
-        Ok(MergeDecision::Merge) => {
-          start = min(start, next_start);
-          end = max(end, next_end);
-          self.ranges.remove(&next_start);
+        FollowStep::Merged {
+          start: start_4,
+          end: end_4,
+        } => {
+          start_2 = start_4;
+          end_2 = end_4;
         }
-        Ok(MergeDecision::KeepSeparate) => break,
       }
     }
 
-    self.ranges.insert(start, end);
+    Ok(InsertProgress::Open {
+      start: start_2,
+      end: end_2,
+    })
+  }
+
+  fn merge_next_range(
+    &mut self,
+    start: T,
+    end: T,
+  ) -> Result<FollowStep<T>, console_core_never::Never> {
+    match self.next_range(start) {
+      Ok(Some((next_start, next_end))) => self.merge_found_next(start, end, next_start, next_end),
+      Ok(None) => Ok(FollowStep::Stop { start, end }),
+    }
+  }
+
+  fn merge_found_next(
+    &mut self,
+    start: T,
+    end: T,
+    next_start: T,
+    next_end: T,
+  ) -> Result<FollowStep<T>, console_core_never::Never> {
+    match range_is_subset(start, end, next_start, next_end) {
+      Ok(Containment::Subset) => Ok(FollowStep::Covered),
+      Ok(Containment::Outside) => self.merge_next_overlap(start, end, next_start, next_end),
+    }
+  }
+
+  fn merge_next_overlap(
+    &mut self,
+    start: T,
+    end: T,
+    next_start: T,
+    next_end: T,
+  ) -> Result<FollowStep<T>, console_core_never::Never> {
+    match ranges_overlap_or_adjacent(start, end, next_start, next_end) {
+      Ok(MergeDecision::Merge) => {
+        self.ranges.remove(&next_start);
+
+        Ok(FollowStep::Merged {
+          start: min(start, next_start),
+          end: max(end, next_end),
+        })
+      }
+      Ok(MergeDecision::KeepSeparate) => Ok(FollowStep::Stop { start, end }),
+    }
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
@@ -149,7 +252,7 @@ where
     IntersectionIter {
       it_a: self.iter().peekable(),
       it_b: other.iter().peekable(),
-      steps_remaining: left_count.saturating_add(right_count),
+      steps_remaining: left_count.within_limits_add(right_count),
     }
   }
 
@@ -243,7 +346,7 @@ where
       };
 
       let Ok(()) = self.step_iterators(&left, &right);
-      self.steps_remaining = self.steps_remaining.saturating_sub(1);
+      self.steps_remaining = self.steps_remaining.within_limits_subtract(1);
 
       match range_intersection(&left, &right) {
         Ok(Some(intersection)) => return Some(intersection),
@@ -327,6 +430,17 @@ fn range_intersection<T: Ord + Copy>(
 enum MergeDecision {
   Merge,
   KeepSeparate,
+}
+
+enum InsertProgress<T> {
+  Covered,
+  Open { start: T, end: T },
+}
+
+enum FollowStep<T> {
+  Covered,
+  Stop { start: T, end: T },
+  Merged { start: T, end: T },
 }
 
 enum Containment {

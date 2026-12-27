@@ -40,6 +40,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+use console_core_time::DurationArithmetic;
 use console_core_never::Never;
 use console_core_time::Duration;
 
@@ -127,10 +128,10 @@ impl RetryDelay {
 impl Attempt {
   pub fn retry(self, now: Duration, policy: GapPolicy) -> Result<Recovery, Never> {
     let mut backoff = self.backoff;
-    let total = now.saturating_sub(backoff.began);
+    let total = now.within_limits_subtract(backoff.began);
     let elapsed = Elapsed {
       total,
-      this_try: now.saturating_sub(self.started),
+      this_try: now.within_limits_subtract(self.started),
     };
     let Ok(decision) = backoff.driver.next(elapsed);
 
@@ -139,7 +140,7 @@ impl Attempt {
       Decision::Continue(interval) => {
         let gap = match (policy, backoff.driver.schedule.lasting) {
           (GapPolicy::UntilDeadline, Lasting::UpTo(limit)) => {
-            interval.min(limit.saturating_sub(total))
+            interval.min(limit.within_limits_subtract(total))
           }
           (GapPolicy::UntilDeadline, Lasting::Forever) | (GapPolicy::FullInterval, _) => interval,
         };
@@ -223,7 +224,7 @@ impl Schedule {
 
         match decided {
           Decision::Continue(gap) => {
-            *total = total.saturating_add(gap);
+            *total = total.within_limits_add(gap);
 
             Some(gap)
           }
@@ -288,12 +289,13 @@ fn first(spacing: Spacing) -> Result<Duration, Never> {
 fn grown(spacing: Spacing, gap: Duration) -> Result<Duration, Never> {
   Ok(match spacing {
     Spacing::Spaced(between) => between,
-    Spacing::Exponential { first: _, longest } => gap.saturating_mul(GROWTH).min(longest),
+    Spacing::Exponential { first: _, longest } => gap.within_limits_multiply(GROWTH).min(longest),
   })
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::DurationArithmetic;
   use super::*;
 
   #[test]
@@ -309,7 +311,7 @@ mod tests {
         Recovery::Exhausted => return Err("no recovery offered"),
       };
       assert_eq!(gap, Duration::from_secs(seconds));
-      let now = second.saturating_add(gap);
+      let now = second.within_limits_add(gap);
       let Ok(last) = backoff.begin_attempt(now);
       assert!(matches!(
         last.retry(now, GapPolicy::UntilDeadline),

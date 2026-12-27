@@ -1,6 +1,7 @@
 //! PCI configuration access for the legacy segment-zero host bridge.
 //! Discovery follows only the secondary buses assigned by firmware.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use core::arch::asm;
 use core::cmp::Ordering;
@@ -45,7 +46,7 @@ impl LocalConfiguration {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -61,6 +62,8 @@ pub(super) enum Scope {
   Remapped,
   #[cfg(feature = "virtio-block-smoke")]
   VirtualBlock,
+  #[cfg(feature = "native-network")]
+  VirtualNetwork,
 }
 
 pub(super) enum Master {
@@ -144,6 +147,14 @@ impl Discovery {
       Some(false) | None => return Ok(()),
     }
 
+    self.visit_device(bus, configuration)
+  }
+
+  fn visit_device(
+    &mut self,
+    bus: u8,
+    configuration: &mut impl Configuration,
+  ) -> Result<(), TooManyControllers> {
     for device in 0..32_u16 {
       let base = u16::from(bus).wrapping_shl(8) | device.wrapping_shl(3);
       let Ok(id) = configuration.read(Function(base), 0);
@@ -153,15 +164,26 @@ impl Discovery {
         _ => {}
       }
 
-      let Ok(header) = configuration.read(Function(base), 0x0c);
-      let limit = match header & 0x0080_0000 {
-        0 => 1,
-        _ => 8,
-      };
+      self.visit_functions(bus, configuration, base)?;
+    }
 
-      for number in 0..limit {
-        let () = self.function(bus, Function(base | number), configuration)?;
-      }
+    Ok(())
+  }
+
+  fn visit_functions(
+    &mut self,
+    bus: u8,
+    configuration: &mut impl Configuration,
+    base: u16,
+  ) -> Result<(), TooManyControllers> {
+    let Ok(header) = configuration.read(Function(base), 0x0c);
+    let limit = match header & 0x0080_0000 {
+      0 => 1,
+      _ => 8,
+    };
+
+    for number in 0..limit {
+      let () = self.function(bus, Function(base | number), configuration)?;
     }
 
     Ok(())
@@ -193,6 +215,14 @@ impl Discovery {
     let Ok(id) = configuration.read(function, 0);
     let Ok(controller) = matches(self.scope, ClassCode(class), id);
 
+    self.remember_controller(function, controller)
+  }
+
+  fn remember_controller(
+    &mut self,
+    function: Function,
+    controller: Match,
+  ) -> Result<(), TooManyControllers> {
     match controller {
       Match::Controller => {
         let vacant = self
@@ -228,9 +258,9 @@ fn matches(scope: Scope, ClassCode(class): ClassCode, id: u32) -> Result<Match, 
     ) => Match::Controller,
     #[cfg(feature = "virtio-block-smoke")]
     (Scope::VirtualBlock, _, VIRTIO_TRANSITIONAL_BLOCK) => Match::Controller,
-    #[cfg(feature = "virtio-block-smoke")]
-    (Scope::VirtualBlock, _, _) => Match::Other,
-    (Scope::Remapped | Scope::Emulated, _, _) => Match::Other,
+    #[cfg(feature = "native-network")]
+    (Scope::VirtualNetwork, 0x02_00_00, 0x1000_1af4) => Match::Controller,
+    (_, _, _) => Match::Other,
   })
 }
 
@@ -354,7 +384,7 @@ impl Function {
     index: u32,
     configuration: &mut impl Configuration,
   ) -> Result<Option<u64>, Never> {
-    let offset = 0x10_u32.saturating_add(index.saturating_mul(4));
+    let offset = 0x10_u32.within_limits_add(index.within_limits_multiply(4));
     let low = match index {
       0..=5 => {
         let Ok(value) = configuration.read(self, offset);
@@ -365,7 +395,7 @@ impl Function {
     let high = match (low & 0b111, index) {
       (0b000, _) => 0,
       (0b100, 0..=4) => {
-        let Ok(high) = configuration.read(self, offset.saturating_add(4));
+        let Ok(high) = configuration.read(self, offset.within_limits_add(4));
 
         high
       }
@@ -373,10 +403,7 @@ impl Function {
     };
     let base = u64::from(high).wrapping_shl(32) | u64::from(low & !0xf);
 
-    Ok(match base {
-      0 => None,
-      address => Some(address),
-    })
+    checked_bar(base)
   }
 
   #[cfg(feature = "virtio-block-smoke")]
@@ -455,4 +482,11 @@ impl Function {
 
     Ok(u16::from_le_bytes([low, high]))
   }
+}
+
+fn checked_bar(base: u64) -> Result<Option<u64>, Never> {
+  Ok(match base {
+    0 => None,
+    address => Some(address),
+  })
 }

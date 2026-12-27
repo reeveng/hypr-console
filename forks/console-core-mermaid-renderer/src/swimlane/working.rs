@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::model::{LayoutPoint, SwimlaneDirection, SwimlaneTitleRect};
 use indexmap::IndexMap;
 
@@ -125,6 +126,6 @@ impl WorkingLayout {
     pub fn children_of<'a>(&'a self, parent_id: &'a str) -> impl Iterator<Item = &'a WorkingNode> {
         self.nodes
             .values()
-            .filter(move |node| node.parent_id.as_deref() == Some(parent_id))
+            .reject(move |node| node.parent_id.as_deref() != Some(parent_id))
     }
 }

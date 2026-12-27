@@ -1,6 +1,9 @@
 //! The browser's native downloads view. Search uses the current snapshot
 //! while a replacement catalog is built on the scanner thread.
 
+use console_core_arithmetic::{
+  SignedChange, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::io;
 use std::path::PathBuf;
 
@@ -30,9 +33,13 @@ pub(crate) enum Action {
   Handled,
   Dismiss,
   Refresh,
-  Folder,
-  Open(Id),
+  Open(Target),
   File { id: Id, action: FileAction },
+}
+
+pub(crate) enum Target {
+  Folder,
+  File(Id),
 }
 
 struct RowMenu {
@@ -104,6 +111,26 @@ pub(crate) struct View {
   drawn_rows: Vec<Id>,
   menu: Option<RowMenu>,
   file_activity: FileActivity,
+}
+
+impl Focus {
+  fn next(self) -> Result<Self, Never> {
+    Ok(match self {
+      Self::Search => Self::Rows,
+      Self::Rows => Self::Folder,
+      Self::Folder => Self::Refresh,
+      Self::Refresh => Self::Search,
+    })
+  }
+
+  fn previous(self) -> Result<Self, Never> {
+    Ok(match self {
+      Self::Search => Self::Refresh,
+      Self::Rows => Self::Search,
+      Self::Folder => Self::Rows,
+      Self::Refresh => Self::Folder,
+    })
+  }
 }
 
 impl View {
@@ -183,8 +210,8 @@ impl View {
       FileAction::Reveal => "Opening file location…",
       FileAction::Trash => "Moving to Trash…",
     };
-    let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-      console_notifications::Application("Browser"),
+    let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+      console_notifications_client::Application("Browser"),
       message,
       None,
     ));
@@ -200,8 +227,8 @@ impl View {
     match message {
       Some(notice) => {
         let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::notify(
-            console_notifications::Application("Browser"),
+          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+            console_notifications_client::Application("Browser"),
             notice,
             None,
           ));
@@ -216,17 +243,26 @@ impl View {
 
   pub(crate) fn file(&self, id: &Id) -> io::Result<PathBuf> {
     let Ok(current) = self.catalog.snapshot();
-    let root = match current {
-      Some(catalog) => match console_core_atomic_writes::LocalFiles::run(catalog.file(id)) {
-        Ok(path) => return Ok(path),
-        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          std::cmp::Ordering::Equal => catalog.root.clone(),
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
-        },
+
+    match current {
+      Some(catalog) => Self::catalog_file(catalog, id),
+      None => {
+        let root = downloads::LocalDownloads::run(downloads::folder())?;
+        downloads::LocalDownloads::run(downloads::locate(&root, id))
+      }
+    }
+  }
+
+  fn catalog_file(catalog: &Catalog, id: &Id) -> io::Result<PathBuf> {
+    match console_core_atomic_writes::LocalFiles::run(catalog.file(id)) {
+      Ok(path) => Ok(path),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => {
+          downloads::LocalDownloads::run(downloads::locate(&catalog.root, id))
+        }
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
       },
-      None => downloads::LocalDownloads::run(downloads::folder())?,
-    };
-    downloads::LocalDownloads::run(downloads::locate(&root, id))
+    }
   }
 
   #[must_use]
@@ -270,155 +306,137 @@ impl View {
     Ok(())
   }
 
-  pub(crate) fn key(
-    &mut self,
-    key: Keysym,
-    mods: u32,
-  ) -> core::result::Result<Action, console_core_never::Never> {
+  pub(crate) fn key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
     let Ok(()) = self.invalidate();
 
     match (mods, key) {
-      (0, Keysym::Escape) => {
-        return Ok(match (self.menu.take(), self.focus) {
-          (Some(_menu), _) => Action::Handled,
-          (None, Focus::Search) => {
-            self.focus = Focus::Rows;
-            let Ok(caret) = self.search.caret();
-            let Ok(_) = self.search.moved_to(caret);
-            Action::Handled
-          }
-          (None, _) => Action::Dismiss,
-        });
-      }
+      (0, Keysym::Escape) => self.escape(),
       (0, Keysym::F6 | Keysym::F18 | Keysym::XF86Launch9) | (CONTROL, Keysym::j | Keysym::w) => {
-        return Ok(Action::Dismiss);
+        Ok(Action::Dismiss)
       }
-      (CONTROL, Keysym::r) | (0, Keysym::F5) => return Ok(Action::Refresh),
-      _ => {}
+      (CONTROL, Keysym::r) | (0, Keysym::F5) => Ok(Action::Refresh),
+      _ => self.focused_key(key, mods),
     }
+  }
 
-    let Ok(menu_action) = self.menu_key(key, mods);
-
-    match menu_action {
-      Some(action) => return Ok(action),
-      None => {}
-    }
-
-    Ok(match (self.focus, mods, key, self.selected) {
-      (Focus::Rows, SHIFT, Keysym::F10, _)
-      | (Focus::Rows, 0, Keysym::Menu | Keysym::Right, _) => {
-        let Ok(selected_menu) = self.selected_menu();
-
-        selected_menu
-      }
-      (Focus::Search, CONTROL, Keysym::a, _) => {
-        let Ok(press) = edit_press(key, mods);
-        let Ok(_) = self.search.typed_press(press);
+  fn escape(&mut self) -> Result<Action, Never> {
+    Ok(match (self.menu.take(), self.focus) {
+      (Some(_menu), _) => Action::Handled,
+      (None, Focus::Search) => {
+        self.focus = Focus::Rows;
+        let Ok(caret) = self.search.caret();
+        let Ok(_) = self.search.moved_to(caret);
         Action::Handled
       }
-      (_, 0, Keysym::Tab, _) => {
-        self.focus = match self.focus {
-          Focus::Search => Focus::Rows,
-          Focus::Rows => Focus::Folder,
-          Focus::Folder => Focus::Refresh,
-          Focus::Refresh => Focus::Search,
-        };
-        Action::Handled
-      }
-      (_, SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab, _) => {
-        self.focus = match self.focus {
-          Focus::Search => Focus::Refresh,
-          Focus::Rows => Focus::Search,
-          Focus::Folder => Focus::Rows,
-          Focus::Refresh => Focus::Folder,
-        };
-        Action::Handled
-      }
-      (_, 0, Keysym::Down, _) => {
-        let Ok(move_rows) = self.move_rows(1);
-
-        move_rows
-      }
-      (Focus::Rows, 0, Keysym::Up, 0) => {
-        self.focus = Focus::Search;
-        Action::Handled
-      }
-      (_, 0, Keysym::Up, _) => {
-        let Ok(move_rows) = self.move_rows(-1);
-
-        move_rows
-      }
-      (_, 0, Keysym::Page_Down, _) => {
-        let page_rows = self.page_rows()?;
-        let Ok(move_rows) = self.move_rows(page_rows);
-
-        move_rows
-      }
-      (_, 0, Keysym::Page_Up, _) => {
-        let page_rows = self.page_rows()?;
-        let Ok(move_rows) = self.move_rows(page_rows.wrapping_neg());
-
-        move_rows
-      }
-      (focus, 0, Keysym::Return | Keysym::KP_Enter, _) => match focus {
-        Focus::Search => {
-          let Ok(search) = self.search.text();
-
-          match Id::parse(search.trim()) {
-            Ok(id) => Action::Open(id),
-            Err(console_browser_downloads::InvalidId) => {
-              self.focus = Focus::Rows;
-              Action::Handled
-            }
-          }
-        }
-        Focus::Rows => {
-          let Ok(open_row) = self.open_row(self.selected);
-
-          open_row
-        }
-        Focus::Folder => Action::Folder,
-        Focus::Refresh => Action::Refresh,
-      },
-      (Focus::Search, 0 | SHIFT, _, _)
-      | (Focus::Search, CONTROL | CONTROL_SHIFT, Keysym::BackSpace, _) => {
-        let Ok(press) = edit_press(key, mods);
-        let Ok(()) = self.edit(press);
-        Action::Handled
-      }
-      _ => Action::Handled,
+      (None, _) => Action::Dismiss,
     })
   }
 
-  fn menu_key(&mut self, key: Keysym, mods: u32) -> Result<Option<Action>, Never> {
-    let menu = match &mut self.menu {
-      Some(matched_menu) => matched_menu,
-      None => return Ok(None),
-    };
-
-    let action = match (mods, key) {
-      (0, Keysym::Return | Keysym::KP_Enter | Keysym::space) => {
-        let action = menu.focus;
-        let Ok(choose_file_action) = self.choose_file_action(action);
-
-        choose_file_action
+  fn focused_key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
+    match (self.menu.as_ref(), mods, key) {
+      (Some(menu), _, _) => self.menu_key(key, mods, menu.focus),
+      (None, 0, Keysym::Tab) => {
+        let Ok(next) = self.focus.next();
+        self.focus = next;
+        Ok(Action::Handled)
       }
+      (None, SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab) => {
+        let Ok(previous) = self.focus.previous();
+        self.focus = previous;
+        Ok(Action::Handled)
+      }
+      (None, 0, Keysym::Return | Keysym::KP_Enter) => self.activate(),
+      (None, _, _) => self.row_key(key, mods),
+    }
+  }
+
+  fn row_key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
+    match (self.focus, mods, key, self.selected) {
+      (Focus::Rows, SHIFT, Keysym::F10, _)
+      | (Focus::Rows, 0, Keysym::Menu | Keysym::Right, _) => self.selected_menu(),
+      (Focus::Rows, 0, Keysym::Up, 0) => {
+        self.focus = Focus::Search;
+        Ok(Action::Handled)
+      }
+      (_, 0, Keysym::Down | Keysym::Up | Keysym::Page_Down | Keysym::Page_Up, _) => {
+        self.move_by_key(key)
+      }
+      (Focus::Search, _, _, _) => self.search_key(key, mods),
+      _ => Ok(Action::Handled),
+    }
+  }
+
+  fn move_by_key(&mut self, key: Keysym) -> Result<Action, Never> {
+    let Ok(page) = self.page_rows();
+
+    match key {
+      Keysym::Down => self.move_rows(1),
+      Keysym::Up => self.move_rows(-1),
+      Keysym::Page_Down => self.move_rows(page),
+      Keysym::Page_Up => self.move_rows(page.wrapping_neg()),
+      _ => Ok(Action::Handled),
+    }
+  }
+
+  fn search_key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
+    match (mods, key) {
+      (CONTROL, Keysym::a) => {
+        let Ok(press) = edit_press(key, mods);
+        let Ok(_) = self.search.typed_press(press);
+      }
+      (0 | SHIFT, _) | (CONTROL | CONTROL_SHIFT, Keysym::BackSpace) => {
+        let Ok(press) = edit_press(key, mods);
+        let Ok(()) = self.edit(press);
+      }
+      _ => {}
+    }
+
+    Ok(Action::Handled)
+  }
+
+  fn activate(&mut self) -> Result<Action, Never> {
+    match self.focus {
+      Focus::Search => self.open_search(),
+      Focus::Rows => self.open_row(self.selected),
+      Focus::Folder => Ok(Action::Open(Target::Folder)),
+      Focus::Refresh => Ok(Action::Refresh),
+    }
+  }
+
+  fn open_search(&mut self) -> Result<Action, Never> {
+    let Ok(search) = self.search.text();
+
+    Ok(match Id::parse(search.trim()) {
+      Ok(id) => Action::Open(Target::File(id)),
+      Err(console_browser_downloads::InvalidId) => {
+        self.focus = Focus::Rows;
+        Action::Handled
+      }
+    })
+  }
+
+  fn menu_key(&mut self, key: Keysym, mods: u32, focused: FileAction) -> Result<Action, Never> {
+    match (mods, key) {
+      (0, Keysym::Return | Keysym::KP_Enter | Keysym::space) => self.choose_file_action(focused),
       (0, Keysym::Up) | (SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab) => {
-        menu.focus = FileAction::Reveal;
-        Action::Handled
+        self.focus_action(FileAction::Reveal)
       }
-      (0, Keysym::Down | Keysym::Tab) => {
-        menu.focus = FileAction::Trash;
-        Action::Handled
-      }
+      (0, Keysym::Down | Keysym::Tab) => self.focus_action(FileAction::Trash),
       (0, Keysym::Left) => {
         self.menu = None;
-        Action::Handled
+        Ok(Action::Handled)
       }
-      _ => Action::Handled,
-    };
+      _ => Ok(Action::Handled),
+    }
+  }
 
-    Ok(Some(action))
+  fn focus_action(&mut self, action: FileAction) -> Result<Action, Never> {
+    match &mut self.menu {
+      Some(menu) => menu.focus = action,
+      None => {}
+    }
+
+    Ok(Action::Handled)
   }
 
   fn selected_menu(&mut self) -> core::result::Result<Action, console_core_never::Never> {
@@ -437,15 +455,16 @@ impl View {
       None => return Ok(Action::Handled),
     };
 
-    let Ok(offset) =
-      console_core_number_conversion::fitted::<_, i32>(self.selected.saturating_sub(self.first));
+    let Ok(offset) = console_core_number_conversion::fitted::<_, i32>(
+      self.selected.within_limits_subtract(self.first),
+    );
     self.menu = Some(RowMenu {
       id: record.id.clone(),
       anchor: layout
         .rows
         .origin
         .y
-        .saturating_add(offset.saturating_mul(ROW_HEIGHT)),
+        .within_limits_add(offset.within_limits_multiply(ROW_HEIGHT)),
       focus: FileAction::Reveal,
       drawn: None,
     });
@@ -507,8 +526,12 @@ impl View {
   pub(crate) fn paste(&mut self, text: &str) -> Result<(), Never> {
     let Ok(current) = self.search.text();
     let Ok(selection) = self.search.selected_text();
-    let Ok(kept) = fixed_index(current.len().saturating_sub(selection.map_or(0, str::len)));
-    let Ok(limit) = index(SEARCH_LIMIT.saturating_sub(kept));
+    let Ok(kept) = fixed_index(
+      current
+        .len()
+        .within_limits_subtract(selection.map_or(0, str::len)),
+    );
+    let Ok(limit) = index(SEARCH_LIMIT.within_limits_subtract(kept));
     let clipped = match text.get(..text.floor_char_boundary(limit)) {
       Some(clipped) => clipped,
       None => return Ok(()),
@@ -536,7 +559,10 @@ impl View {
     }
 
     let Ok(edited) = self.search.typed_press(press);
+    self.after_edit(edited)
+  }
 
+  fn after_edit(&mut self, edited: Typed) -> Result<(), Never> {
     match edited {
       Typed::Edited => self.find(),
       Typed::None | Typed::Moved => Ok(()),
@@ -571,6 +597,10 @@ impl View {
       None => {}
     }
 
+    self.control_click(at, layout)
+  }
+
+  fn control_click(&mut self, at: Point<i32>, layout: Layout) -> Result<Action, Never> {
     let Ok(control) = under(at, &[layout.search, layout.folder, layout.refresh]);
 
     match control {
@@ -579,7 +609,7 @@ impl View {
         let Ok(()) = self.invalidate();
         Ok(Action::Handled)
       }
-      Some(1) => Ok(Action::Folder),
+      Some(1) => Ok(Action::Open(Target::Folder)),
       Some(2) => Ok(Action::Refresh),
       Some(_) | None => self.row_click(at, layout),
     }
@@ -615,24 +645,34 @@ impl View {
       RowHit::Outside => return Ok(Action::Handled),
     }
 
-    let delta = at.y.saturating_sub(ROW_TOP).div_euclid(ROW_HEIGHT);
+    let delta = at.y.within_limits_subtract(ROW_TOP).div_euclid(ROW_HEIGHT);
     let position = match u32::try_from(delta) {
       Ok(position) => position,
       Err(_above_rows) => return Ok(Action::Handled),
     };
     let Ok(index) = console_core_number_conversion::index(position);
-    let id = match self.drawn_rows.get(index).cloned() {
+    let y = ROW_TOP.within_limits_add(delta.within_limits_multiply(ROW_HEIGHT));
+    self.drawn_click(self.drawn_rows.get(index).cloned(), at, layout, y)
+  }
+
+  fn drawn_click(
+    &mut self,
+    drawn: Option<Id>,
+    at: Point<i32>,
+    layout: Layout,
+    y: i32,
+  ) -> Result<Action, Never> {
+    let id = match drawn {
       Some(id) => id,
       None => return Ok(Action::Handled),
     };
-    let y = ROW_TOP.saturating_add(delta.saturating_mul(ROW_HEIGHT));
     let Ok(row) = layout.row(y);
     let Ok(action) = actions_button(row);
     let Ok(on_actions) = under(at, &[action]);
 
     match RowPart::from(on_actions.is_some()) {
       RowPart::Actions => self.show_row_menu(id, y),
-      RowPart::File => Ok(Action::Open(id)),
+      RowPart::File => Ok(Action::Open(Target::File(id))),
     }
   }
 
@@ -669,7 +709,9 @@ impl View {
 
           catalog_row
         })
-        .map_or(Action::Handled, |record| Action::Open(record.id.clone())),
+        .map_or(Action::Handled, |record| {
+          Action::Open(Target::File(record.id.clone()))
+        }),
     )
   }
 
@@ -700,8 +742,8 @@ impl View {
         let Ok(count) = self.count();
         self.selected = self
           .selected
-          .saturating_add_signed(step)
-          .min(count.saturating_sub(1));
+          .within_limits_add_signed(step)
+          .min(count.within_limits_subtract(1));
       }
       Focus::Search | Focus::Folder | Focus::Refresh => {
         self.focus = Focus::Rows;
@@ -717,9 +759,12 @@ impl View {
     let Ok(rows) = self.page_rows();
     let Ok(count) = self.count();
     let page = rows.unsigned_abs().max(1);
-    let first_visible = self.selected.saturating_add(1).saturating_sub(page);
+    let first_visible = self
+      .selected
+      .within_limits_add(1)
+      .within_limits_subtract(page);
     self.first = self.first.min(self.selected).max(first_visible);
-    self.first = self.first.min(count.saturating_sub(page));
+    self.first = self.first.min(count.within_limits_subtract(page));
     Ok(())
   }
 
@@ -732,17 +777,17 @@ impl View {
     let step = u64::from(steps);
     let Ok(count) = self.count();
     let Ok(page) = self.page_rows();
-    let maximum = count.saturating_sub(page.unsigned_abs().max(1));
+    let maximum = count.within_limits_subtract(page.unsigned_abs().max(1));
     self.first = match by.partial_cmp(&0.0) {
-      Some(std::cmp::Ordering::Greater) => self.first.saturating_add(step),
+      Some(std::cmp::Ordering::Greater) => self.first.within_limits_add(step),
       Some(std::cmp::Ordering::Less) | Some(std::cmp::Ordering::Equal) | None => {
-        self.first.saturating_sub(step)
+        self.first.within_limits_subtract(step)
       }
     }
     .min(maximum);
     let last = self
       .first
-      .saturating_add(page.unsigned_abs().saturating_sub(1));
+      .within_limits_add(page.unsigned_abs().within_limits_subtract(1));
     self.selected = self.selected.clamp(self.first, last);
     let Ok(()) = self.invalidate();
     Ok(())
@@ -779,26 +824,11 @@ impl View {
       &mut shapes,
       layout.title,
       "Downloads",
-      &title_font,
-      palette.text,
+      (&title_font, palette.text),
       Alignment::Start,
     );
-    let Ok(()) = self.paint_button(
-      &mut shapes,
-      layout.folder,
-      "Open folder",
-      Focus::Folder,
-      palette,
-      font,
-    );
-    let Ok(()) = self.paint_button(
-      &mut shapes,
-      layout.refresh,
-      "Refresh",
-      Focus::Refresh,
-      palette,
-      font,
-    );
+    let style = crate::settings::Style { palette, font };
+    let Ok(()) = self.paint_controls(&mut shapes, layout, style);
     let Ok(()) = self.paint_search(&mut shapes, layout.search, palette, font);
     let Ok(()) = self.paint_rows(&mut shapes, layout, palette, font);
     let Ok(()) = self.paint_menu(&mut shapes, layout, palette, font);
@@ -813,25 +843,33 @@ impl View {
     Ok(())
   }
 
-  fn paint_button(
+  fn paint_controls(
     &self,
     shapes: &mut Vec<Shape>,
-    area: Rectangle<i32>,
-    name: &str,
-    focus: Focus,
-    palette: &Wearing,
-    font: &Font,
-  ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      let Ok(background) = panel(area, 6, palette.fill, {
-        let Ok(explicit_value) = edge(Highlight::from(self.focus == focus), palette);
-        explicit_value
-      });
+    layout: Layout,
+    crate::settings::Style { palette, font }: crate::settings::Style<'_>,
+  ) -> Result<(), Never> {
+    for (area, name, focus) in [
+      (layout.folder, "Open folder", Focus::Folder),
+      (layout.refresh, "Refresh", Focus::Refresh),
+    ] {
+      let Ok(border) = edge(Highlight::from(self.focus == focus), palette);
+      let Ok(background) = panel(area, 6, palette.fill, border);
       shapes.push(background);
-      let Ok(()) = label_at(shapes, area, name, font, palette.text, Alignment::Center);
-    };
+      let Ok(()) = label_at(shapes, area, name, (font, palette.text), Alignment::Center);
+    }
 
     Ok(())
+  }
+
+  fn search_selection(&self) -> Result<(SelectionPaint, CaretPaint), Never> {
+    let focused = self.focus == Focus::Search;
+    let Ok(query) = self.search.text();
+    let Ok(selected) = self.search.selection();
+    Ok((
+      SelectionPaint::from(focused && selected.is_some() && !query.is_empty()),
+      CaretPaint::from(focused && selected.is_none()),
+    ))
   }
 
   fn paint_search(
@@ -849,27 +887,25 @@ impl View {
       });
       shapes.push(field);
       let Ok(query) = self.search.text();
-      let Ok(selected) = self.search.selection();
+      let Ok((selection_paint, caret_paint)) = self.search_selection();
       let Ok(before) = self.search.before_caret();
       let Ok(measured_prefix) = measured(before, font);
       let Ok(caret) = console_core_number_conversion::fitted::<_, i32>(measured_prefix.width);
-      let text_width = area.size.width.saturating_sub(18).max(1);
-      let x = area.origin.x.saturating_add(9);
-      let overflow = caret.saturating_sub(text_width.saturating_sub(1)).max(0);
-      let label = match query {
-        "" => "Search by name, site, date, or ID",
-        label => label,
-      };
-      let ink = match query {
-        "" => palette.soft,
-        _ => palette.text,
-      };
+      let text_width = area.size.width.within_limits_subtract(18).max(1);
+      let x = area.origin.x.within_limits_add(9);
+      let overflow = caret
+        .within_limits_subtract(text_width.within_limits_subtract(1))
+        .max(0);
+      let Ok((label, ink)) = search_label(query, palette);
       let Ok(metrics) = measured(label, font);
       let Ok(line_height) = console_core_number_conversion::fitted::<_, i32>(metrics.height);
-      let y = area
-        .origin
-        .y
-        .saturating_add(area.size.height.saturating_sub(line_height).div_euclid(2));
+      let y = area.origin.y.within_limits_add(
+        area
+          .size
+          .height
+          .within_limits_subtract(line_height)
+          .div_euclid(2),
+      );
       shapes.push(Shape::Clip(Clip::To {
         at: Point {
           x,
@@ -881,7 +917,7 @@ impl View {
         },
       }));
 
-      match SelectionPaint::from(focused && selected.is_some() && !query.is_empty()) {
+      match selection_paint {
         SelectionPaint::Highlight => {
           let Ok(selection) = panel(
             Rectangle {
@@ -904,22 +940,22 @@ impl View {
         label,
         font,
         Point {
-          x: x.saturating_sub(overflow),
+          x: x.within_limits_subtract(overflow),
           y,
         },
-        metrics.width.saturating_add(4),
+        metrics.width.within_limits_add(4),
         ink,
       );
       shapes.push(line);
 
-      match CaretPaint::from(focused && selected.is_none()) {
+      match caret_paint {
         CaretPaint::Visible => {
-          let at = x.saturating_add(caret.saturating_sub(overflow));
+          let at = x.within_limits_add(caret.within_limits_subtract(overflow));
           shapes.push(Shape::Line(Line {
             from: Point { x: at, y },
             to: Point {
               x: at,
-              y: y.saturating_add(line_height),
+              y: y.within_limits_add(line_height),
             },
             width: 1,
             color: palette.pink,
@@ -946,15 +982,19 @@ impl View {
     let status = match &self.catalog {
       CatalogState::Failed { error: message, .. } => String::from(*message),
       CatalogState::Reading(_) => String::from("Indexing downloads…"),
-      CatalogState::Empty | CatalogState::Ready(_) => match (count, query.trim().is_empty()) {
-        (0, true) => String::from("No downloads yet"),
-        (0, false) => String::from("No matching downloads"),
-        (1, _) => String::from("1 download"),
-        (_, _) => format!("{count} downloads"),
-      },
+      CatalogState::Empty | CatalogState::Ready(_) => {
+        let Ok(summary) = result_count(count, query);
+        summary
+      }
     };
 
-    label_at(shapes, area, &status, font, palette.soft, Alignment::Start)
+    label_at(
+      shapes,
+      area,
+      &status,
+      (font, palette.soft),
+      Alignment::Start,
+    )
   }
 
   fn paint_rows(
@@ -984,7 +1024,9 @@ impl View {
       let mut y = ROW_TOP;
 
       let Ok(visible_rows) = layout.visible_rows();
-      let last = self.first.saturating_add(u64::from(visible_rows));
+      let last = self.first.within_limits_add(u64::from(visible_rows));
+
+      let selected_row = (self.focus == Focus::Rows).then_some(self.selected);
 
       for position in self.first..last {
         let record = {
@@ -997,7 +1039,7 @@ impl View {
         };
 
         self.drawn_rows.push(record.id.clone());
-        let focused = self.focus == Focus::Rows && self.selected == position;
+        let focused = selected_row == Some(position);
         let Ok(row) = layout.row(y);
         let style = DownloadRow {
           palette,
@@ -1006,7 +1048,7 @@ impl View {
           highlight: Highlight::from(focused),
         };
         let Ok(()) = paint_download(shapes, row, record, style);
-        y = y.saturating_add(ROW_HEIGHT);
+        y = y.within_limits_add(ROW_HEIGHT);
       }
     };
 
@@ -1049,7 +1091,7 @@ impl View {
           MenuRow::Ready => {}
         }
 
-        let Ok(()) = label_at(shapes, area, label, font, ink, Alignment::Start);
+        let Ok(()) = label_at(shapes, area, label, (font, ink), Alignment::Start);
       }
     };
 
@@ -1071,16 +1113,16 @@ impl Layout {
   #[must_use]
   fn new(size: Size<i32>) -> Result<Self, Never> {
     let Size { width, height } = size;
-    let content = width.saturating_sub(24).clamp(1, 900);
-    let left = width.saturating_sub(content).div_euclid(2);
+    let content = width.within_limits_subtract(24).clamp(1, 900);
+    let left = width.within_limits_subtract(content).div_euclid(2);
     let refresh = content.div_euclid(4).min(88);
     let folder = content.div_euclid(3).min(110);
     let title = content
-      .saturating_sub(folder)
-      .saturating_sub(refresh)
-      .saturating_sub(16)
+      .within_limits_subtract(folder)
+      .within_limits_subtract(refresh)
+      .within_limits_subtract(16)
       .max(1);
-    let right = left.saturating_add(content);
+    let right = left.within_limits_add(content);
 
     Ok(Self {
       title: (Rectangle {
@@ -1093,9 +1135,9 @@ impl Layout {
       folder: (Rectangle {
         origin: Point {
           x: right
-            .saturating_sub(refresh)
-            .saturating_sub(8)
-            .saturating_sub(folder),
+            .within_limits_subtract(refresh)
+            .within_limits_subtract(8)
+            .within_limits_subtract(folder),
           y: 15,
         },
         size: Size {
@@ -1105,7 +1147,7 @@ impl Layout {
       }),
       refresh: (Rectangle {
         origin: Point {
-          x: right.saturating_sub(refresh),
+          x: right.within_limits_subtract(refresh),
           y: 15,
         },
         size: Size {
@@ -1134,7 +1176,7 @@ impl Layout {
         },
         size: Size {
           width: content,
-          height: height.saturating_sub(ROW_TOP).max(0),
+          height: height.within_limits_subtract(ROW_TOP).max(0),
         },
       }),
     })
@@ -1154,7 +1196,7 @@ impl Layout {
       },
       size: Size {
         width: self.rows.size.width,
-        height: ROW_HEIGHT.saturating_sub(4),
+        height: ROW_HEIGHT.within_limits_subtract(4),
       },
     })
   }
@@ -1170,22 +1212,22 @@ impl Layout {
       .rows
       .origin
       .y
-      .saturating_add(self.rows.size.height)
-      .saturating_sub(height)
+      .within_limits_add(self.rows.size.height)
+      .within_limits_subtract(height)
       .max(0);
-    let top = anchor.saturating_add(ROW_HEIGHT).min(max_top);
+    let top = anchor.within_limits_add(ROW_HEIGHT).min(max_top);
     let x = self
       .rows
       .origin
       .x
-      .saturating_add(self.rows.size.width.saturating_sub(width));
+      .within_limits_add(self.rows.size.width.within_limits_subtract(width));
     let action = |y| Rectangle {
       origin: Point {
-        x: x.saturating_add(4),
+        x: x.within_limits_add(4),
         y,
       },
       size: Size {
-        width: width.saturating_sub(8),
+        width: width.within_limits_subtract(8),
         height: 32,
       },
     };
@@ -1196,8 +1238,8 @@ impl Layout {
         size: Size { width, height },
       }),
       [
-        action(top.saturating_add(4)),
-        action(top.saturating_add(40)),
+        action(top.within_limits_add(4)),
+        action(top.within_limits_add(40)),
       ],
     ))
   }
@@ -1207,16 +1249,19 @@ impl Layout {
 fn actions_button(
   row: Rectangle<i32>,
 ) -> core::result::Result<Rectangle<i32>, console_core_never::Never> {
-  let width = row.size.width.saturating_sub(16).clamp(0, 38);
-  let left = row
-    .origin
-    .x
-    .saturating_add(row.size.width.saturating_sub(width).saturating_sub(8));
+  let width = row.size.width.within_limits_subtract(16).clamp(0, 38);
+  let left = row.origin.x.within_limits_add(
+    row
+      .size
+      .width
+      .within_limits_subtract(width)
+      .within_limits_subtract(8),
+  );
 
   Ok(Rectangle {
     origin: Point {
       x: left,
-      y: row.origin.y.saturating_add(10),
+      y: row.origin.y.within_limits_add(10),
     },
     size: Size { width, height: 32 },
   })
@@ -1227,6 +1272,24 @@ struct DownloadRow<'a> {
   font: &'a Font,
   subtitle: &'a Font,
   highlight: Highlight,
+}
+
+fn download_summary(record: &Record) -> Result<String, Never> {
+  let Ok(id_text) = record.id.as_str();
+  let short_id = match id_text.split_once('-') {
+    Some((prefix, _suffix)) => prefix,
+    None => id_text,
+  };
+  let summary = [
+    record.site.as_deref(),
+    record.date.as_deref(),
+    Some(short_id),
+  ]
+  .into_iter()
+  .flatten()
+  .collect::<Vec<_>>()
+  .join(", ");
+  Ok(summary)
 }
 
 fn paint_download(
@@ -1243,7 +1306,11 @@ fn paint_download(
   } = style;
   let Point { x, y } = row.origin;
   let Ok(actions) = actions_button(row);
-  let label_width = actions.origin.x.saturating_sub(x).saturating_sub(12);
+  let label_width = actions
+    .origin
+    .x
+    .within_limits_subtract(x)
+    .within_limits_subtract(12);
   let Ok(background) = panel(row, 7, palette.panel, {
     let Ok(explicit_value) = edge(highlight, palette);
     explicit_value
@@ -1251,12 +1318,18 @@ fn paint_download(
   shapes.push(background);
   let Ok(action_background) = panel(actions, 5, palette.fill, Edge::None);
   shapes.push(action_background);
-  let Ok(()) = label_at(shapes, actions, "⋯", font, palette.text, Alignment::Center);
+  let Ok(()) = label_at(
+    shapes,
+    actions,
+    "⋯",
+    (font, palette.text),
+    Alignment::Center,
+  );
   let Ok(()) = label_at(
     shapes,
     Rectangle {
       origin: Point {
-        x: x.saturating_add(6),
+        x: x.within_limits_add(6),
         y,
       },
       size: Size {
@@ -1265,30 +1338,16 @@ fn paint_download(
       },
     },
     &record.label,
-    font,
-    palette.text,
+    (font, palette.text),
     Alignment::Start,
   );
-  let Ok(id_text) = record.id.as_str();
-  let short_id = match id_text.split_once('-') {
-    Some((prefix, _suffix)) => prefix,
-    None => id_text,
-  };
-  let summary = [
-    record.site.as_deref(),
-    record.date.as_deref(),
-    Some(short_id),
-  ]
-  .into_iter()
-  .flatten()
-  .collect::<Vec<_>>()
-  .join("  ·  ");
+  let Ok(summary) = download_summary(record);
   let Ok(()) = label_at(
     shapes,
     Rectangle {
       origin: Point {
-        x: x.saturating_add(6),
-        y: y.saturating_add(27),
+        x: x.within_limits_add(6),
+        y: y.within_limits_add(27),
       },
       size: Size {
         width: label_width,
@@ -1296,8 +1355,7 @@ fn paint_download(
       },
     },
     &summary,
-    subtitle,
-    palette.soft,
+    (subtitle, palette.soft),
     Alignment::Start,
   );
 
@@ -1375,6 +1433,25 @@ impl From<bool> for RowPart {
   }
 }
 
+fn search_label<'a>(
+  query: &'a str,
+  palette: &Wearing,
+) -> Result<(&'a str, console_core_color::Oklch), Never> {
+  Ok(match query {
+    "" => ("Search by name, site, date, or ID", palette.soft),
+    label => (label, palette.text),
+  })
+}
+
+fn result_count(count: u64, query: &str) -> Result<String, Never> {
+  Ok(match (count, query.trim().is_empty()) {
+    (0, true) => String::from("No downloads yet"),
+    (0, false) => String::from("No matching downloads"),
+    (1, _) => String::from("1 download"),
+    (_, _) => format!("{count} downloads"),
+  })
+}
+
 enum SelectionPaint {
   Highlight,
   Plain,
@@ -1436,7 +1513,9 @@ mod tests {
     let Ok(_) = view.key(Keysym::a, CONTROL);
     assert_eq!(
       view.menu_action(menu::Effect::Cut),
-      Ok(toolbar::Action::Copy("report".to_owned()))
+      Ok(toolbar::Action::Edit(toolbar::Edit::Copy(
+        "report".to_owned()
+      )))
     );
     assert_eq!(view.search.text(), Ok(""));
     let Ok(_) = view.menu_action(menu::Effect::Edit(menu::Edit::Undo));

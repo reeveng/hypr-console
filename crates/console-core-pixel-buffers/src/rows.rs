@@ -8,6 +8,8 @@
 //! callback may convert samples, and repeated edge rows reuse the copied
 //! samples. The destination layout is checked before any writes.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -40,7 +42,7 @@ pub struct RowLayout {
 pub(super) fn row_extent(size: Size<u64>, step: u64) -> Result<Option<u64>, Never> {
   let extent = size
     .height
-    .saturating_sub(1)
+    .within_limits_subtract(1)
     .checked_mul(step)
     .and_then(|before_last| before_last.checked_add(size.width));
 
@@ -140,7 +142,7 @@ impl RowLayout {
       order: self.order,
     };
 
-    Ok(rows.filter_map(move |row| row.get(..width)))
+    Ok(rows.flat_map(move |row| row.get(..width)))
   }
 
   #[inline]
@@ -157,7 +159,7 @@ impl RowLayout {
       order: self.order,
     };
 
-    Ok(rows.filter_map(move |row| row.get_mut(..width)))
+    Ok(rows.flat_map(move |row| row.get_mut(..width)))
   }
 }
 
@@ -183,19 +185,19 @@ pub fn copy_clamped_window<Sample, Pixel: Copy, Row: Deref<Target = [Sample]>>(
   let last_column = bound(layout.width.wrapping_sub(1))?;
   let last_row = bound(layout.height.wrapping_sub(1))?;
   let first = origin.x.clamp(0, last_x);
-  let last = origin.x.saturating_add(last_column).clamp(0, last_x);
+  let last = origin.x.within_limits_add(last_column).clamp(0, last_x);
   let Ok(last_source_column) = fitted::<_, u64>(last);
   let Ok(first_source_column) = fitted::<_, u64>(first);
   let Ok(columns) = indices(first_source_column..last_source_column.wrapping_add(1));
-  let Ok(left) = index(origin.x.saturating_neg().clamp(0, last_column));
+  let Ok(left) = index(origin.x.within_limits_reverse_sign().clamp(0, last_column));
   let mut previous: Option<(i64, &mut [Pixel])> = None;
 
   let rows_mut = layout.rows_mut(pixels)?;
 
   for (dy, out) in (0..=last_row).zip(rows_mut) {
-    let y = origin.y.saturating_add(dy).clamp(0, last_y);
+    let y = origin.y.within_limits_add(dy).clamp(0, last_y);
 
-    match previous.as_ref().filter(|(previous_y, _)| y == *previous_y) {
+    match previous.as_ref().reject(|(previous_y, _)| y != *previous_y) {
       Some((_, previous_row)) => {
         match out.len().cmp(&previous_row.len()) {
           Ordering::Equal => {}
@@ -261,6 +263,8 @@ impl<I: DoubleEndedIterator> Iterator for InRowOrder<I> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use core::cell::Cell;
 
@@ -305,10 +309,10 @@ mod tests {
         let rows = layout.rows(&output)?;
 
         for (dy, row) in (0..4).zip(rows) {
-          let Ok(sy) = index(y.saturating_add(dy).clamp(0, 1));
+          let Ok(sy) = index(y.within_limits_add(dy).clamp(0, 1));
           let source_row = source.get(sy).ok_or(RowLayoutError::Bounds)?;
           let expected = (0..5).map(|dx| {
-            let Ok(sx) = index(x.saturating_add(dx).clamp(0, 2));
+            let Ok(sx) = index(x.within_limits_add(dx).clamp(0, 2));
 
             source_row.get(sx).copied().map(i32::from)
           });
@@ -316,7 +320,7 @@ mod tests {
         }
 
         assert_eq!(
-          output.iter().filter(|&&sample| sample == UNWRITTEN).count(),
+          output.iter().reject(|&&sample| sample != UNWRITTEN).count(),
           4
         );
       }

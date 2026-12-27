@@ -372,23 +372,7 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
       }
     };
 
-    Ok({
-      let Ok(explicit_value) = NonZeroRect::from_xywh(
-        match ::console_core_number_conversion::nearest_f32_from_f64(vb.x) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-        match ::console_core_number_conversion::nearest_f32_from_f64(vb.y) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-        match ::console_core_number_conversion::nearest_f32_from_f64(vb.w) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-        match ::console_core_number_conversion::nearest_f32_from_f64(vb.h) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-      );
-      explicit_value
-    })
+    viewbox_rect(vb)
   }
 
   pub(crate) fn resolve_length(
@@ -453,52 +437,11 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
     aid: AId,
   ) -> core::result::Result<crate::HasValidTransformAnswer, console_core_never::Never> {
     let Ok(attribute) = self.attribute(aid);
-    let authored = match attribute {
-      Some(authored) => authored,
-      None => return Ok(crate::HasValidTransformAnswer::Yes),
-    };
 
-    let ts = match console_core_scalable_vector_graphics_values::Transform::from_str(authored) {
-      Ok(transform) => transform,
-      Err(problem) => {
-        console_core_logging::debug!("Invalid authored SVG transform: {problem}");
-
-        return Ok(crate::HasValidTransformAnswer::Yes);
-      }
-    };
-
-    let ts_2 = {
-      let Ok(explicit_value) = Transform::from_row(
-        match ::console_core_number_conversion::nearest_f32_from_f64(ts.a) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-        match ::console_core_number_conversion::nearest_f32_from_f64(ts.b) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-        match ::console_core_number_conversion::nearest_f32_from_f64(ts.c) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-        match ::console_core_number_conversion::nearest_f32_from_f64(ts.d) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-        match ::console_core_number_conversion::nearest_f32_from_f64(ts.e) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-        match ::console_core_number_conversion::nearest_f32_from_f64(ts.f) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-      );
-      explicit_value
-    };
-
-    Ok({
-      let Ok(explicit_value) = ts_2.is_valid();
-
-      match explicit_value {
-        console_core_paths::IsValidAnswer::Yes => crate::HasValidTransformAnswer::Yes,
-        console_core_paths::IsValidAnswer::No => crate::HasValidTransformAnswer::No,
-      }
-    })
+    match attribute {
+      Some(authored) => valid_authored_transform(authored),
+      None => Ok(crate::HasValidTransformAnswer::Yes),
+    }
   }
 
   pub fn is_visible_element(
@@ -528,6 +471,55 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
   }
 }
 
+fn viewbox_rect(
+  vb: console_core_scalable_vector_graphics_values::ViewBox,
+) -> core::result::Result<Option<NonZeroRect>, console_core_never::Never> {
+  let Ok(x) = ::console_core_number_conversion::nearest_f32_from_f64(vb.x);
+  let Ok(y) = ::console_core_number_conversion::nearest_f32_from_f64(vb.y);
+  let Ok(width) = ::console_core_number_conversion::nearest_f32_from_f64(vb.w);
+  let Ok(height) = ::console_core_number_conversion::nearest_f32_from_f64(vb.h);
+
+  NonZeroRect::from_xywh(x, y, width, height)
+}
+
+fn valid_authored_transform(
+  authored: &str,
+) -> core::result::Result<crate::HasValidTransformAnswer, console_core_never::Never> {
+  match console_core_scalable_vector_graphics_values::Transform::from_str(authored) {
+    Ok(transform) => valid_transform_row(transform),
+    Err(problem) => {
+      console_core_logging::debug!("Invalid authored SVG transform: {problem}");
+
+      Ok(crate::HasValidTransformAnswer::Yes)
+    }
+  }
+}
+
+fn valid_transform_row(
+  ts: console_core_scalable_vector_graphics_values::Transform,
+) -> core::result::Result<crate::HasValidTransformAnswer, console_core_never::Never> {
+  let Ok(ts_2) = transform_row(ts);
+  let Ok(valid) = ts_2.is_valid();
+
+  Ok(match valid {
+    console_core_paths::IsValidAnswer::Yes => crate::HasValidTransformAnswer::Yes,
+    console_core_paths::IsValidAnswer::No => crate::HasValidTransformAnswer::No,
+  })
+}
+
+fn transform_row(
+  ts: console_core_scalable_vector_graphics_values::Transform,
+) -> core::result::Result<Transform, console_core_never::Never> {
+  let Ok(a) = ::console_core_number_conversion::nearest_f32_from_f64(ts.a);
+  let Ok(b) = ::console_core_number_conversion::nearest_f32_from_f64(ts.b);
+  let Ok(c) = ::console_core_number_conversion::nearest_f32_from_f64(ts.c);
+  let Ok(d) = ::console_core_number_conversion::nearest_f32_from_f64(ts.d);
+  let Ok(e) = ::console_core_number_conversion::nearest_f32_from_f64(ts.e);
+  let Ok(f) = ::console_core_number_conversion::nearest_f32_from_f64(ts.f);
+
+  Transform::from_row(a, b, c, d, e, f)
+}
+
 pub trait SvgColorExt {
   fn split_alpha(self) -> (Color, Opacity);
 }
@@ -545,13 +537,6 @@ impl SvgColorExt for console_core_scalable_vector_graphics_values::Color {
 }
 
 #[cfg_attr(
-  all(feature = "text", dylint_lib = "explicit081_no_shared_ownership"),
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The parser cache and returned tree use the same immutable font catalogue as the options until a font resolver extends its local catalogue"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
@@ -560,7 +545,55 @@ impl SvgColorExt for console_core_scalable_vector_graphics_values::Color {
 )]
 pub(crate) fn convert_doc(svg_doc: &svgtree::Document, opt: &Options) -> Result<Tree, Error> {
   let svg = svg_doc.root_element()?;
-  let (size, restore_viewbox) = resolve_svg_size(svg, opt)?;
+  let prepared = prepare_document(svg, opt)?;
+  let PreparedDocument {
+    mut tree,
+    view_box,
+    size,
+    restore,
+  } = prepared;
+
+  match svg.is_visible_element(opt) {
+    Ok(crate::IsVisibleElementAnswer::No) => return Ok(tree),
+    Ok(crate::IsVisibleElementAnswer::Yes) => {}
+  }
+
+  fill_visible_document(
+    &mut tree,
+    svg_doc,
+    svg,
+    DocumentFill {
+      view_box,
+      size,
+    },
+    opt,
+  )?;
+  let Ok(()) = restore_document_size(&mut tree, restore);
+
+  Ok(tree)
+}
+
+struct PreparedDocument {
+  tree: Tree,
+  view_box: ViewBox,
+  size: Size,
+  restore: ViewportSizing,
+}
+
+fn prepare_document(svg: SvgNode, opt: &Options) -> Result<PreparedDocument, Error> {
+  let (size, restore) = resolve_svg_size(svg, opt)?;
+  let view_box = document_view_box(svg, size)?;
+  let Ok(tree) = empty_document_tree(size, opt);
+
+  Ok(PreparedDocument {
+    tree,
+    view_box,
+    size,
+    restore,
+  })
+}
+
+fn document_view_box(svg: SvgNode, size: Size) -> Result<ViewBox, Error> {
   let Ok(parsed_viewbox) = svg.parse_viewbox();
   let bounds = match parsed_viewbox {
     Some(bounds) => bounds,
@@ -570,15 +603,28 @@ pub(crate) fn convert_doc(svg_doc: &svgtree::Document, opt: &Options) -> Result<
     }
   };
   let Ok(aspect) = svg.attribute(AId::PreserveAspectRatio);
-  let view_box = ViewBox {
+
+  Ok(ViewBox {
     rect: bounds,
     aspect: match aspect {
       Some(authored) => authored,
       None => console_core_scalable_vector_graphics_values::AspectRatio::default(),
     },
-  };
+  })
+}
+
+#[cfg_attr(
+  all(feature = "text", dylint_lib = "explicit081_no_shared_ownership"),
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "The parser cache and returned tree use the same immutable font catalogue as the options until a font resolver extends its local catalogue"
+  )
+)]
+fn empty_document_tree(size: Size, opt: &Options) -> Result<Tree, console_core_never::Never> {
   let Ok(root) = Group::empty();
-  let mut tree = Tree {
+  let _ = opt;
+
+  Ok(Tree {
     size,
     root,
     linear_gradients: Vec::new(),
@@ -589,18 +635,40 @@ pub(crate) fn convert_doc(svg_doc: &svgtree::Document, opt: &Options) -> Result<
     filters: Vec::new(),
     #[cfg(feature = "text")]
     console_core_font_database: Arc::clone(&opt.console_core_font_database),
-  };
+  })
+}
 
-  match svg.is_visible_element(opt) {
-    Ok(crate::IsVisibleElementAnswer::No) => return Ok(tree),
-    Ok(crate::IsVisibleElementAnswer::Yes) => {}
-  }
+struct DocumentFill {
+  view_box: ViewBox,
+  size: Size,
+}
 
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "The cache retains the immutable options catalogue until a resolver extends its own copy"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Nested documents enter DocumentDepth and each root child enters the conversion guard in convert_element"
+  )
+)]
+fn fill_visible_document(
+  tree: &mut Tree,
+  svg_doc: &svgtree::Document,
+  svg: SvgNode,
+  fill: DocumentFill,
+  opt: &Options,
+) -> Result<(), Error> {
   let state = State {
     paint_scope: PaintScope::Normal,
     context_paint: ContextPaint::default(),
     parent_markers: Vec::new(),
-    view_box: view_box.rect,
+    view_box: fill.view_box.rect,
     use_size: (None, None),
     opt,
   };
@@ -611,30 +679,33 @@ pub(crate) fn convert_doc(svg_doc: &svgtree::Document, opt: &Options) -> Result<
   let Ok(()) = reserve_document_ids(svg_doc, &mut cache);
   let Ok(document_root) = svg_doc.root();
   let Ok(background) = document_background(svg);
-  let Ok(transform) = view_box.to_transform(size);
+  let Ok(transform) = fill.view_box.to_transform(fill.size);
   let Ok(()) = convert_document_root(
-    document_root,
+    DocumentRoot {
+      document_root,
+      transform,
+      background,
+    },
     &state,
     &mut cache,
     &mut tree.root,
-    transform,
-    background,
   );
 
   (!(cache.depth_limit_reached))
     .then_some(())
     .ok_or_else(|| Error::ElementsLimitReached)?;
 
-  finish_document(&mut tree, cache)?;
+  finish_document(tree, cache)
+}
 
-  match restore_viewbox {
-    ViewportSizing::FromContentBounds => {
-      let Ok(()) = calculate_svg_bbox(&mut tree);
-    }
-    ViewportSizing::Explicit => {}
+fn restore_document_size(
+  tree: &mut Tree,
+  restore: ViewportSizing,
+) -> Result<(), console_core_never::Never> {
+  match restore {
+    ViewportSizing::FromContentBounds => calculate_svg_bbox(tree),
+    ViewportSizing::Explicit => Ok(()),
   }
-
-  Ok(tree)
 }
 
 fn reserve_document_ids<'a>(
@@ -699,53 +770,82 @@ fn document_background(
   }
 }
 
+struct DocumentRoot<'a, 'input> {
+  document_root: SvgNode<'a, 'input>,
+  transform: Transform,
+  background: Option<console_core_scalable_vector_graphics_values::Color>,
+}
+
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "convert_children enters the bounded conversion path at each element"
+    reason = "Nested documents enter DocumentDepth and each root child enters the conversion guard in convert_element"
   )
 )]
 fn convert_document_root(
-  document_root: SvgNode,
+  root_draw: DocumentRoot<'_, '_>,
   state: &State,
   cache: &mut Cache,
   root: &mut Group,
-  transform: Transform,
-  background: Option<console_core_scalable_vector_graphics_values::Color>,
 ) -> Result<(), console_core_never::Never> {
-  let Ok(identity) = transform.is_identity();
+  let Ok(identity) = root_draw.transform.is_identity();
 
-  match (identity, background) {
+  match (identity, root_draw.background) {
     (console_core_paths::IsIdentityAnswer::Yes, None) => {
-      return convert_children(document_root, state, cache, root);
+      convert_children(root_draw.document_root, state, cache, root)
     }
     (console_core_paths::IsIdentityAnswer::Yes | console_core_paths::IsIdentityAnswer::No, _) => {
+      wrapped_document_root(root_draw, state, cache, root)
     }
   }
+}
 
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Nested documents enter DocumentDepth and each root child enters the conversion guard in convert_element"
+  )
+)]
+fn wrapped_document_root(
+  root_draw: DocumentRoot<'_, '_>,
+  state: &State,
+  cache: &mut Cache,
+  root: &mut Group,
+) -> Result<(), console_core_never::Never> {
   let Ok(mut group) = Group::empty();
+  let Ok(()) = push_document_background(&mut group, root_draw.background, state);
+  group.transform = root_draw.transform;
+  group.abs_transform = root_draw.transform;
+  let Ok(()) = convert_children(root_draw.document_root, state, cache, &mut group);
+  let Ok(_geometry_bounds) = group.calculate_bounding_boxes();
+  root.children.push(Node::Group(Box::new(group)));
 
+  Ok(())
+}
+
+fn push_document_background(
+  group: &mut Group,
+  background: Option<console_core_scalable_vector_graphics_values::Color>,
+  state: &State,
+) -> Result<(), console_core_never::Never> {
   match background {
     Some(color) => {
       let Ok(area) = state.view_box.to_rect();
       let Ok(path) = background_path(color, area);
 
       match path {
-        Some(path_2) => group.children.push(Node::Path(Box::new(path_2))),
-        None => {}
+        Some(path_2) => {
+          group.children.push(Node::Path(Box::new(path_2)));
+
+          Ok(())
+        }
+        None => Ok(()),
       }
     }
-    None => {}
+    None => Ok(()),
   }
-
-  group.transform = transform;
-  group.abs_transform = transform;
-  let Ok(()) = convert_children(document_root, state, cache, &mut group);
-  let Ok(_geometry_bounds) = group.calculate_bounding_boxes();
-  root.children.push(Node::Group(Box::new(group)));
-
-  Ok(())
 }
 
 fn finish_document(tree: &mut Tree, mut cache: Cache) -> Result<(), Error> {
@@ -835,18 +935,9 @@ enum ViewBoxSource {
 }
 
 fn resolve_svg_size(svg: SvgNode, opt: &Options) -> Result<(Size, ViewportSizing), Error> {
-  let Ok(author_width) = svg.attribute(AId::Width);
-  let Ok(author_height) = svg.attribute(AId::Height);
   let Ok(author_viewbox) = svg.parse_viewbox();
-  let (view_box, source) = match author_viewbox {
-    Some(bounds) => (bounds, ViewBoxSource::Authored),
-    None => {
-      let Ok(default) = NonZeroRect::from_xywh(0.0, 0.0, 100.0, 100.0);
-      let bounds = default.ok_or(Error::InvalidSize)?;
-
-      (bounds, ViewBoxSource::Default)
-    }
-  };
+  let (view_box, source) = svg_view_box(author_viewbox)?;
+  let Ok(authored) = authored_viewport(svg);
   let state = State {
     paint_scope: PaintScope::Normal,
     context_paint: ContextPaint::default(),
@@ -855,58 +946,107 @@ fn resolve_svg_size(svg: SvgNode, opt: &Options) -> Result<(Size, ViewportSizing
     use_size: (None, None),
     opt,
   };
-  let Ok(default_dimension) = Length::new(100.0, LengthUnit::Percent);
-  let width = match author_width {
-    Some(length) => length,
-    None => default_dimension,
+  let Ok((width, height, sizing)) = match source {
+    ViewBoxSource::Authored => authored_svg_size(svg, authored, view_box, &state),
+    ViewBoxSource::Default => default_svg_size(svg, authored, &state),
   };
-  let height = match author_height {
-    Some(length) => length,
-    None => default_dimension,
-  };
-  let Ok(reference_width) = view_box.width();
-  let Ok(reference_height) = view_box.height();
-
-  let (w, h, sizing) = match source {
-    ViewBoxSource::Authored => {
-      let Ok(w) = viewport_dimension(svg, AId::Width, width, UserLength(reference_width), &state);
-      let Ok(h) = viewport_dimension(
-        svg,
-        AId::Height,
-        height,
-        UserLength(reference_height),
-        &state,
-      );
-
-      match (author_width, author_height) {
-        (Some(_), None) => (
-          w,
-          reference_height * w / reference_width,
-          ViewportSizing::Explicit,
-        ),
-        (None, Some(_)) => (
-          reference_width * h / reference_height,
-          h,
-          ViewportSizing::Explicit,
-        ),
-        (_, _) => (w, h, ViewportSizing::Explicit),
-      }
-    }
-    ViewBoxSource::Default => {
-      let Ok(w) = units::convert_user_length(width, svg, AId::Width, &state);
-      let Ok(h) = units::convert_user_length(height, svg, AId::Height, &state);
-      let sizing = match (width.unit, height.unit) {
-        (LengthUnit::Percent, _) | (_, LengthUnit::Percent) => ViewportSizing::FromContentBounds,
-        (_, _) => ViewportSizing::Explicit,
-      };
-
-      (w, h, sizing)
-    }
-  };
-  let Ok(resolved) = Size::from_wh(w, h);
+  let Ok(resolved) = Size::from_wh(width, height);
   let size = resolved.ok_or(Error::InvalidSize)?;
 
   Ok((size, sizing))
+}
+
+fn svg_view_box(
+  author_viewbox: Option<NonZeroRect>,
+) -> Result<(NonZeroRect, ViewBoxSource), Error> {
+  match author_viewbox {
+    Some(bounds) => Ok((bounds, ViewBoxSource::Authored)),
+    None => {
+      let Ok(default) = NonZeroRect::from_xywh(0.0, 0.0, 100.0, 100.0);
+      let bounds = default.ok_or(Error::InvalidSize)?;
+
+      Ok((bounds, ViewBoxSource::Default))
+    }
+  }
+}
+
+struct AuthoredViewport {
+  width: Option<Length>,
+  height: Option<Length>,
+  resolved_width: Length,
+  resolved_height: Length,
+}
+
+fn authored_viewport(svg: SvgNode) -> Result<AuthoredViewport, console_core_never::Never> {
+  let Ok(width) = svg.attribute(AId::Width);
+  let Ok(height) = svg.attribute(AId::Height);
+  let Ok(default_dimension) = Length::new(100.0, LengthUnit::Percent);
+
+  Ok(AuthoredViewport {
+    width,
+    height,
+    resolved_width: match width {
+      Some(length) => length,
+      None => default_dimension,
+    },
+    resolved_height: match height {
+      Some(length) => length,
+      None => default_dimension,
+    },
+  })
+}
+
+fn authored_svg_size(
+  svg: SvgNode,
+  authored: AuthoredViewport,
+  view_box: NonZeroRect,
+  state: &State,
+) -> Result<(f32, f32, ViewportSizing), console_core_never::Never> {
+  let Ok(reference_width) = view_box.width();
+  let Ok(reference_height) = view_box.height();
+  let Ok(width) = viewport_dimension(
+    svg,
+    AId::Width,
+    authored.resolved_width,
+    UserLength(reference_width),
+    state,
+  );
+  let Ok(height) = viewport_dimension(
+    svg,
+    AId::Height,
+    authored.resolved_height,
+    UserLength(reference_height),
+    state,
+  );
+
+  Ok(match (authored.width, authored.height) {
+    (Some(_), None) => (
+      width,
+      reference_height * width / reference_width,
+      ViewportSizing::Explicit,
+    ),
+    (None, Some(_)) => (
+      reference_width * height / reference_height,
+      height,
+      ViewportSizing::Explicit,
+    ),
+    (_, _) => (width, height, ViewportSizing::Explicit),
+  })
+}
+
+fn default_svg_size(
+  svg: SvgNode,
+  authored: AuthoredViewport,
+  state: &State,
+) -> Result<(f32, f32, ViewportSizing), console_core_never::Never> {
+  let Ok(width) = units::convert_user_length(authored.resolved_width, svg, AId::Width, state);
+  let Ok(height) = units::convert_user_length(authored.resolved_height, svg, AId::Height, state);
+  let sizing = match (authored.resolved_width.unit, authored.resolved_height.unit) {
+    (LengthUnit::Percent, _) | (_, LengthUnit::Percent) => ViewportSizing::FromContentBounds,
+    (_, _) => ViewportSizing::Explicit,
+  };
+
+  Ok((width, height, sizing))
 }
 
 fn viewport_dimension(
@@ -1009,84 +1149,179 @@ pub(crate) fn convert_element(
     Err(super::ConversionLimit) => return Ok(()),
   };
 
-  let Ok(tag) = node.tag_name();
-  let tag_name = match tag {
-    Some(name) => name,
-    None => return Ok(()),
-  };
+  convert_descended_element(node, state, cache, parent)
+}
 
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
+  )
+)]
+fn convert_descended_element(
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(tag) = node.tag_name();
+
+  match tag {
+    Some(tag_name) => convert_tagged_element(tag_name, node, state, cache, parent),
+    None => Ok(()),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
+  )
+)]
+fn convert_tagged_element(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
   let Ok(graphic) = tag_name.is_graphic();
 
   match (graphic, tag_name) {
     (crate::IsGraphicAnswer::Yes, _)
-    | (crate::IsGraphicAnswer::No, EId::G | EId::Switch | EId::Svg) => {}
-    (crate::IsGraphicAnswer::No, _) => return Ok(()),
-  }
-
-  {
-    let Ok(explicit_value) = node.is_visible_element(state.opt);
-
-    match explicit_value {
-      crate::IsVisibleElementAnswer::No => {
-        return Ok(());
-      }
-      crate::IsVisibleElementAnswer::Yes => {}
+    | (crate::IsGraphicAnswer::No, EId::G | EId::Switch | EId::Svg) => {
+      convert_visible_element(tag_name, node, state, cache, parent)
     }
+    (crate::IsGraphicAnswer::No, _) => Ok(()),
   }
+}
 
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
+  )
+)]
+fn convert_visible_element(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(visible) = node.is_visible_element(state.opt);
+
+  match visible {
+    crate::IsVisibleElementAnswer::No => Ok(()),
+    crate::IsVisibleElementAnswer::Yes => convert_use_or_switch(tag_name, node, state, cache, parent),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
+  )
+)]
+fn convert_use_or_switch(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
   match Equality::from(tag_name == EId::Use) {
-    Equality::Equal => {
-      ({
-        let Ok(explicit_value) = super::use_node::convert(node, state, cache, parent);
-        explicit_value
-      });
-      return Ok(());
-    }
-    Equality::Unequal => {}
+    Equality::Equal => super::use_node::convert(node, state, cache, parent),
+    Equality::Unequal => convert_switch_or_svg(tag_name, node, state, cache, parent),
   }
+}
 
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
+  )
+)]
+fn convert_switch_or_svg(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
   match Equality::from(tag_name == EId::Switch) {
     Equality::Equal => {
-      ({
-        let Ok(explicit_value) = super::switch::convert(node, state, cache, parent);
-        explicit_value
-      });
-      return Ok(());
-    }
-    Equality::Unequal => {}
-  }
+      let Ok(_) = super::switch::convert(node, state, cache, parent);
 
+      Ok(())
+    }
+    Equality::Unequal => convert_nested_svg(tag_name, node, state, cache, parent),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
+  )
+)]
+fn convert_nested_svg(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
   let Ok(ancestor) = node.parent_element();
 
   match (tag_name, ancestor) {
-    (EId::Svg, Some(_)) => return super::use_node::convert_svg(node, state, cache, parent),
-    (_, _) => {}
+    (EId::Svg, Some(_)) => super::use_node::convert_svg(node, state, cache, parent),
+    (_, _) => convert_grouped_element(tag_name, node, state, cache, parent),
   }
+}
 
-  {
-    let Ok(explicit_value) = convert_group(
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
+  )
+)]
+fn convert_grouped_element(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(explicit_value) = convert_group(
+    GroupCall {
       node,
-      state,
-      GroupRequirement::AsNeeded,
-      cache,
-      parent,
-      &|cache_2, g| {
-        ({
-          let Ok(explicit_value) = convert_element_impl(tag_name, node, state, cache_2, g);
-          explicit_value
-        });
+      requirement: GroupRequirement::AsNeeded,
+      collect_children: &|cache_2, g| {
+        let Ok(explicit_value) = convert_element_impl(tag_name, node, state, cache_2, g);
+        explicit_value
       },
-    );
+    },
+    state,
+    cache,
+    parent,
+  );
 
-    match explicit_value {
-      Some(g) => {
-        parent.children.push(Node::Group(Box::new(g)));
-      }
-      None => {}
+  match explicit_value {
+    Some(g) => {
+      parent.children.push(Node::Group(Box::new(g)));
+
+      Ok(())
     }
+    None => Ok(()),
   }
-
-  Ok(())
 }
 
 #[inline(never)]
@@ -1118,42 +1353,87 @@ fn convert_element_impl(
     | EId::Line
     | EId::Polyline
     | EId::Polygon
-    | EId::Path => {
-      let Ok(explicit_value) = super::shapes::convert(node, state);
-
-      match explicit_value {
-        Some(path) => {
-          let Ok(()) = convert_path(node, path, state, cache, parent);
-        }
-        None => {}
-      }
+    | EId::Path => convert_shape_element(node, state, cache, parent),
+    EId::Image | EId::Text | EId::Svg | EId::G => {
+      convert_container_element(tag_name, node, state, cache, parent)
     }
-    EId::Image => {
-      ({
-        let Ok(explicit_value) = super::image::convert(node, state, cache, parent);
-        explicit_value
-      });
-    }
-    EId::Text => {
-      #[cfg(feature = "text")]
-      {
-        let Ok(()) = super::text::convert(node, state, cache, parent);
-      }
-    }
-    EId::Svg => {
-      ({
-        let Ok(explicit_value) = convert_children(node, state, cache, parent);
-        explicit_value
-      });
-    }
-    EId::G => {
-      ({
-        let Ok(explicit_value) = convert_children(node, state, cache, parent);
-        explicit_value
-      });
-    }
-    _ => {}
+    _ => Ok(()),
   }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
+  )
+)]
+fn convert_shape_element(
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(explicit_value) = super::shapes::convert(node, state);
+
+  match explicit_value {
+    Some(path) => convert_path(node, path, state, cache, parent),
+    None => Ok(()),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit016_no_wildcard_arm",
+  expect(
+    explicit016_no_wildcard_arm,
+    reason = "The drawing dispatch deliberately skips every tag outside the rendered element subset"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
+  )
+)]
+fn convert_container_element(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  match tag_name {
+    EId::Image => {
+      let Ok(_) = super::image::convert(node, state, cache, parent);
+
+      Ok(())
+    }
+    EId::Text => convert_text_element(node, state, cache, parent),
+    EId::Svg | EId::G => convert_children(node, state, cache, parent),
+    _ => Ok(()),
+  }
+}
+
+#[cfg_attr(
+  all(feature = "text", dylint_lib = "explicit049_no_recursion"),
+  expect(
+    explicit049_no_recursion,
+    reason = "Embedded glyph documents enter DocumentDepth before their text is converted"
+  )
+)]
+fn convert_text_element(
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  #[cfg(feature = "text")]
+  {
+    let Ok(()) = super::text::convert(node, state, cache, parent);
+  }
+
+  let _ = (node, state, cache, parent);
 
   Ok(())
 }
@@ -1181,74 +1461,116 @@ pub(crate) fn convert_clip_path_elements(
     let Ok(explicit_value) = clip_node.children();
     explicit_value
   } {
-    let tag_name = {
-      let Ok(explicit_value) = node.tag_name();
-
-      match explicit_value {
-        Some(v) => v,
-        None => continue,
-      }
-    };
-
-    {
-      let Ok(explicit_value) = tag_name.is_graphic();
-
-      match explicit_value {
-        crate::IsGraphicAnswer::No => {
-          continue;
-        }
-        crate::IsGraphicAnswer::Yes => {}
-      }
-    }
-
-    {
-      let Ok(explicit_value) = node.is_visible_element(state.opt);
-
-      match explicit_value {
-        crate::IsVisibleElementAnswer::No => {
-          continue;
-        }
-        crate::IsVisibleElementAnswer::Yes => {}
-      }
-    }
-
-    match Equality::from(tag_name == EId::Use) {
-      Equality::Equal => {
-        ({
-          let Ok(explicit_value) = super::use_node::convert(node, state, cache, parent);
-          explicit_value
-        });
-        continue;
-      }
-      Equality::Unequal => {}
-    }
-
-    {
-      let Ok(explicit_value) = convert_group(
-        node,
-        state,
-        GroupRequirement::AsNeeded,
-        cache,
-        parent,
-        &|cache_2, g| {
-          ({
-            let Ok(explicit_value) =
-              convert_clip_path_elements_impl(tag_name, node, state, cache_2, g);
-            explicit_value
-          });
-        },
-      );
-
-      match explicit_value {
-        Some(g) => {
-          parent.children.push(Node::Group(Box::new(g)));
-        }
-        None => {}
-      }
-    }
+    let Ok(()) = convert_clip_child(node, state, cache, parent);
   }
 
   Ok(())
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each clip subtree consumes the shared conversion depth on entry"
+  )
+)]
+fn convert_clip_child(
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(tag) = node.tag_name();
+  let tag_name = match tag {
+    Some(v) => v,
+    None => return Ok(()),
+  };
+  let Ok(graphic) = tag_name.is_graphic();
+
+  match graphic {
+    crate::IsGraphicAnswer::No => Ok(()),
+    crate::IsGraphicAnswer::Yes => visible_clip_child(tag_name, node, state, cache, parent),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Every nested clip subtree enters Cache::descend in convert_clip_path_elements"
+  )
+)]
+fn visible_clip_child(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(visible) = node.is_visible_element(state.opt);
+
+  match visible {
+    crate::IsVisibleElementAnswer::No => Ok(()),
+    crate::IsVisibleElementAnswer::Yes => clip_use_or_group(tag_name, node, state, cache, parent),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each clip subtree consumes the shared conversion depth on entry"
+  )
+)]
+fn clip_use_or_group(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  match Equality::from(tag_name == EId::Use) {
+    Equality::Equal => super::use_node::convert(node, state, cache, parent),
+    Equality::Unequal => clip_group(tag_name, node, state, cache, parent),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each clip subtree consumes the shared conversion depth on entry"
+  )
+)]
+fn clip_group(
+  tag_name: EId,
+  node: SvgNode,
+  state: &State,
+  cache: &mut Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(explicit_value) = convert_group(
+    GroupCall {
+      node,
+      requirement: GroupRequirement::AsNeeded,
+      collect_children: &|cache_2, g| {
+        let Ok(explicit_value) = convert_clip_path_elements_impl(tag_name, node, state, cache_2, g);
+        explicit_value
+      },
+    },
+    state,
+    cache,
+    parent,
+  );
+
+  match explicit_value {
+    Some(g) => {
+      parent.children.push(Node::Group(Box::new(g)));
+
+      Ok(())
+    }
+    None => Ok(()),
+  }
 }
 
 #[inline(never)]
@@ -1330,42 +1652,37 @@ impl From<bool> for GroupRequirement {
   }
 }
 
+pub(crate) struct GroupCall<'a, 'input> {
+  pub(crate) node: SvgNode<'a, 'input>,
+  pub(crate) requirement: GroupRequirement,
+  pub(crate) collect_children: &'a dyn Fn(&mut Cache<'_>, &mut Group),
+}
+
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "Clip and mask links consume their own levels within the enclosing element traversal"
+    reason = "Mask and clip references enter Cache::descend and filter image targets reenter through guarded element conversion"
   )
 )]
 pub(crate) fn convert_group(
-  node: SvgNode,
+  call: GroupCall<'_, '_>,
   state: &State,
-  requirement: GroupRequirement,
   cache: &mut Cache,
   parent: &mut Group,
-  collect_children: &dyn Fn(&mut Cache, &mut Group),
 ) -> core::result::Result<Option<Group>, console_core_never::Never> {
-  let Ok(group_settings) = authored_group(node, state, parent.abs_transform);
+  let Ok(group_settings) = authored_group(call.node, state, parent.abs_transform);
   let (mut group, named) = group_settings;
-  collect_children(cache, &mut group);
+  (call.collect_children)(cache, &mut group);
 
-  match group_resources(node, state, cache, &mut group) {
+  match group_resources(call.node, state, cache, &mut group) {
     Ok(GroupResources::Available) => {}
     Ok(GroupResources::InvalidReference) => return Ok(None),
   }
 
-  let Ok(identity) = group.transform.is_identity();
-  let required = group.opacity.get().approx_ne_ulps(&1.0, 4)
-    || group.clip_path.is_some()
-    || group.mask.is_some()
-    || !group.filters.is_empty()
-    || matches!(identity, console_core_paths::IsIdentityAnswer::No)
-    || group.blend_mode != BlendMode::Normal
-    || group.isolation == crate::IsolateAnswer::Yes
-    || matches!(named, GroupElement::GroupOrUse)
-    || matches!(requirement, GroupRequirement::Required);
+  let Ok(requirement) = group_requirement(&group, named, call.requirement);
 
-  match GroupRequirement::from(required) {
+  match requirement {
     GroupRequirement::Required => {
       let Ok(_) = group.calculate_bounding_boxes();
 
@@ -1379,6 +1696,67 @@ pub(crate) fn convert_group(
   }
 }
 
+fn group_requirement(
+  group: &Group,
+  named: GroupElement,
+  requirement: GroupRequirement,
+) -> Result<GroupRequirement, console_core_never::Never> {
+  let required = group.opacity.get().approx_ne_ulps(&1.0, 4)
+    || group.clip_path.is_some()
+    || group.mask.is_some()
+    || !group.filters.is_empty();
+
+  match crate::Presence::from(required) {
+    crate::Presence::Present => Ok(GroupRequirement::Required),
+    crate::Presence::Absent => identity_requirement(group, named, requirement),
+  }
+}
+
+fn identity_requirement(
+  group: &Group,
+  named: GroupElement,
+  requirement: GroupRequirement,
+) -> Result<GroupRequirement, console_core_never::Never> {
+  let Ok(identity) = group.transform.is_identity();
+
+  match identity {
+    console_core_paths::IsIdentityAnswer::No => Ok(GroupRequirement::Required),
+    console_core_paths::IsIdentityAnswer::Yes => blend_requirement(group, named, requirement),
+  }
+}
+
+fn blend_requirement(
+  group: &Group,
+  named: GroupElement,
+  requirement: GroupRequirement,
+) -> Result<GroupRequirement, console_core_never::Never> {
+  match Equality::from(group.blend_mode == BlendMode::Normal) {
+    Equality::Unequal => Ok(GroupRequirement::Required),
+    Equality::Equal => isolation_requirement(group, named, requirement),
+  }
+}
+
+fn isolation_requirement(
+  group: &Group,
+  named: GroupElement,
+  requirement: GroupRequirement,
+) -> Result<GroupRequirement, console_core_never::Never> {
+  match Equality::from(group.isolation == crate::IsolateAnswer::Yes) {
+    Equality::Equal => Ok(GroupRequirement::Required),
+    Equality::Unequal => named_requirement(named, requirement),
+  }
+}
+
+fn named_requirement(
+  named: GroupElement,
+  requirement: GroupRequirement,
+) -> Result<GroupRequirement, console_core_never::Never> {
+  match named {
+    GroupElement::GroupOrUse => Ok(GroupRequirement::Required),
+    GroupElement::Other => Ok(requirement),
+  }
+}
+
 enum GroupElement {
   GroupOrUse,
   Other,
@@ -1389,34 +1767,13 @@ fn authored_group(
   state: &State,
   parent_transform: Transform,
 ) -> Result<(Group, GroupElement), console_core_never::Never> {
-  let opacity = match state.paint_scope {
-    PaintScope::ClipOutline => Opacity::ONE,
-    PaintScope::Normal => {
-      let Ok(authored) = node.attribute(AId::Opacity);
-
-      match authored {
-        Some(value) => value,
-        None => Opacity::ONE,
-      }
-    }
-  };
+  let Ok(opacity) = group_opacity(node, state);
   let Ok(transform) = node.resolve_transform(AId::Transform, state);
   let Ok(abs_transform) = parent_transform.pre_concat(transform);
-  let Ok(authored_blend) = node.attribute(AId::MixBlendMode);
-  let Ok(authored_isolation) = node.attribute(AId::Isolation);
-  let Ok(tag) = node.tag_name();
-  let kind = match tag {
-    Some(EId::G | EId::Use) => GroupElement::GroupOrUse,
-    Some(_) | None => GroupElement::Other,
-  };
-  let id = match (&kind, state.parent_markers.first()) {
-    (GroupElement::GroupOrUse, None) => {
-      let Ok(authored) = node.element_id();
-
-      authored.to_owned()
-    }
-    (_, _) => String::new(),
-  };
+  let Ok(kind) = group_kind(node);
+  let Ok(id) = group_id(node, state, &kind);
+  let Ok(blend_mode) = group_blend(node);
+  let Ok(isolation) = group_isolation(node);
   let Ok(empty) = Group::empty();
 
   Ok((
@@ -1425,18 +1782,75 @@ fn authored_group(
       transform,
       abs_transform,
       opacity,
-      blend_mode: match authored_blend {
-        Some(mode) => mode,
-        None => BlendMode::Normal,
-      },
-      isolation: match authored_isolation {
-        Some(Isolation::Isolate) => crate::IsolateAnswer::Yes,
-        Some(Isolation::Auto) | None => crate::IsolateAnswer::No,
-      },
+      blend_mode,
+      isolation,
       ..empty
     },
     kind,
   ))
+}
+
+fn group_opacity(
+  node: SvgNode,
+  state: &State,
+) -> Result<Opacity, console_core_never::Never> {
+  match state.paint_scope {
+    PaintScope::ClipOutline => Ok(Opacity::ONE),
+    PaintScope::Normal => authored_opacity(node),
+  }
+}
+
+fn authored_opacity(node: SvgNode) -> Result<Opacity, console_core_never::Never> {
+  let Ok(authored) = node.attribute(AId::Opacity);
+
+  Ok(match authored {
+    Some(value) => value,
+    None => Opacity::ONE,
+  })
+}
+
+fn group_kind(node: SvgNode) -> Result<GroupElement, console_core_never::Never> {
+  let Ok(tag) = node.tag_name();
+
+  Ok(match tag {
+    Some(EId::G | EId::Use) => GroupElement::GroupOrUse,
+    Some(_) | None => GroupElement::Other,
+  })
+}
+
+fn group_id(
+  node: SvgNode,
+  state: &State,
+  kind: &GroupElement,
+) -> Result<String, console_core_never::Never> {
+  match (kind, state.parent_markers.first()) {
+    (GroupElement::GroupOrUse, None) => {
+      let Ok(authored) = node.element_id();
+
+      Ok(authored.to_owned())
+    }
+    (_, _) => Ok(String::new()),
+  }
+}
+
+fn group_blend(node: SvgNode) -> Result<BlendMode, console_core_never::Never> {
+  let Ok(authored_blend) = node.attribute(AId::MixBlendMode);
+
+  Ok(match authored_blend {
+    Some(mode) => mode,
+    None => BlendMode::Normal,
+  })
+}
+
+fn group_isolation(
+  node: SvgNode,
+) -> Result<crate::IsolateAnswer, console_core_never::Never> {
+  let Ok(authored_isolation) = node.attribute(AId::Isolation);
+
+  Ok(match authored_isolation {
+    Some(Isolation::Isolate) => crate::IsolateAnswer::Yes,
+    Some(Isolation::Auto) | None => crate::IsolateAnswer::No,
+  })
 }
 
 enum GroupResources {
@@ -1458,52 +1872,217 @@ fn group_resources(
   group: &mut Group,
 ) -> Result<GroupResources, console_core_never::Never> {
   let Ok(bounds) = group.calculate_object_bbox();
+  let Ok(clip) = apply_group_clip(node, state, bounds, cache, group);
+
+  match clip {
+    GroupResources::Available => painted_group_resources(node, state, bounds, cache, group),
+    GroupResources::InvalidReference => Ok(GroupResources::InvalidReference),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
+  )
+)]
+fn apply_group_clip(
+  node: SvgNode,
+  state: &State,
+  bounds: Option<NonZeroRect>,
+  cache: &mut Cache,
+  group: &mut Group,
+) -> Result<GroupResources, console_core_never::Never> {
   let Ok(clip) = node.attribute::<SvgNode>(AId::ClipPath);
 
   match clip {
-    Some(link) => match super::clippath::convert(link, state, bounds, cache) {
-      Ok(Some(compiled)) => group.clip_path = Some(compiled),
-      Ok(None) => return Ok(GroupResources::InvalidReference),
-    },
-    None => {}
+    Some(link) => store_group_clip(link, state, bounds, cache, group),
+    None => Ok(GroupResources::Available),
   }
+}
 
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
+  )
+)]
+fn store_group_clip(
+  link: SvgNode,
+  state: &State,
+  bounds: Option<NonZeroRect>,
+  cache: &mut Cache,
+  group: &mut Group,
+) -> Result<GroupResources, console_core_never::Never> {
+  match super::clippath::convert(link, state, bounds, cache) {
+    Ok(Some(compiled)) => {
+      group.clip_path = Some(compiled);
+
+      Ok(GroupResources::Available)
+    }
+    Ok(None) => Ok(GroupResources::InvalidReference),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Mask and clip references enter Cache::descend and filter image targets reenter through guarded element conversion"
+  )
+)]
+fn painted_group_resources(
+  node: SvgNode,
+  state: &State,
+  bounds: Option<NonZeroRect>,
+  cache: &mut Cache,
+  group: &mut Group,
+) -> Result<GroupResources, console_core_never::Never> {
   match state.paint_scope {
-    PaintScope::ClipOutline => return Ok(GroupResources::Available),
-    PaintScope::Normal => {}
+    PaintScope::ClipOutline => Ok(GroupResources::Available),
+    PaintScope::Normal => masked_group_resources(node, state, bounds, cache, group),
   }
+}
 
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
+  )
+)]
+fn masked_group_resources(
+  node: SvgNode,
+  state: &State,
+  bounds: Option<NonZeroRect>,
+  cache: &mut Cache,
+  group: &mut Group,
+) -> Result<GroupResources, console_core_never::Never> {
   let Ok(mask) = node.attribute::<SvgNode>(AId::Mask);
 
   match mask {
-    Some(link) => match super::mask::convert(link, state, bounds, cache) {
-      Ok(Some(compiled)) => group.mask = Some(compiled),
-      Ok(None) => return Ok(GroupResources::InvalidReference),
-    },
-    None => {}
-  }
+    Some(link) => {
+      let Ok(stored) = store_group_mask(link, state, bounds, cache, group);
 
+      match stored {
+        GroupResources::Available => filtered_group_resources(node, state, bounds, cache, group),
+        GroupResources::InvalidReference => Ok(GroupResources::InvalidReference),
+      }
+    }
+    None => filtered_group_resources(node, state, bounds, cache, group),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
+  )
+)]
+fn store_group_mask(
+  link: SvgNode,
+  state: &State,
+  bounds: Option<NonZeroRect>,
+  cache: &mut Cache,
+  group: &mut Group,
+) -> Result<GroupResources, console_core_never::Never> {
+  match super::mask::convert(link, state, bounds, cache) {
+    Ok(Some(compiled)) => {
+      group.mask = Some(compiled);
+
+      Ok(GroupResources::Available)
+    }
+    Ok(None) => Ok(GroupResources::InvalidReference),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
+  )
+)]
+fn filtered_group_resources(
+  node: SvgNode,
+  state: &State,
+  bounds: Option<NonZeroRect>,
+  cache: &mut Cache,
+  group: &mut Group,
+) -> Result<GroupResources, console_core_never::Never> {
   let Ok(filter) = node.attribute::<&str>(AId::Filter);
 
   match filter {
-    Some(value) => match value.cmp("none") {
-      core::cmp::Ordering::Equal => {}
-      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
-        match super::filter::convert(node, state, bounds, cache) {
-          Ok(compiled) => group.filters = compiled,
-          Err(problem) => {
-            console_core_logging::debug!(
-              "SVG element has no usable filter reference: {problem:?}"
-            );
-            return Ok(GroupResources::InvalidReference);
-          }
-        }
-      }
-    },
-    None => {}
+    Some(value) => named_group_filter(
+      FilterApply {
+        node,
+        value,
+        bounds,
+      },
+      state,
+      cache,
+      group,
+    ),
+    None => Ok(GroupResources::Available),
   }
+}
 
-  Ok(GroupResources::Available)
+struct FilterApply<'a, 'input> {
+  node: SvgNode<'a, 'input>,
+  value: &'a str,
+  bounds: Option<NonZeroRect>,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "An feImage target must pass the conversion depth check in convert_element"
+  )
+)]
+fn named_group_filter(
+  apply: FilterApply<'_, '_>,
+  state: &State,
+  cache: &mut Cache,
+  group: &mut Group,
+) -> Result<GroupResources, console_core_never::Never> {
+  match apply.value.cmp("none") {
+    core::cmp::Ordering::Equal => Ok(GroupResources::Available),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+      store_group_filter(apply.node, state, apply.bounds, cache, group)
+    }
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
+  )
+)]
+fn store_group_filter(
+  node: SvgNode,
+  state: &State,
+  bounds: Option<NonZeroRect>,
+  cache: &mut Cache,
+  group: &mut Group,
+) -> Result<GroupResources, console_core_never::Never> {
+  match super::filter::convert(node, state, bounds, cache) {
+    Ok(compiled) => {
+      group.filters = compiled;
+
+      Ok(GroupResources::Available)
+    }
+    Err(problem) => {
+      console_core_logging::debug!("SVG element has no usable filter reference: {problem:?}");
+
+      Ok(GroupResources::InvalidReference)
+    }
+  }
 }
 
 #[cfg_attr(
@@ -1534,209 +2113,350 @@ fn convert_path(
     [_, _, ..] => {}
   }
 
-  let console_core_paths = Arc::new(path);
-  let Ok(bounds) = console_core_paths.bounds();
-  let Ok(width) = bounds.width();
-  let Ok(height) = bounds.height();
-  let object_bounds = super::style::ObjectBounds::from(width > 0.0 && height > 0.0);
-  let Ok(mut fill) = super::style::resolve_fill(node, object_bounds, state, cache);
-  let Ok(mut stroke) = super::style::resolve_stroke(node, object_bounds, state, cache);
-  let Ok(authored_visibility) = node.find_attribute(AId::Visibility);
-  let visibility = match authored_visibility {
-    Some(value) => value,
-    None => Visibility::Visible,
-  };
-  let Ok(authored_rendering) = node.find_attribute(AId::ShapeRendering);
-  let rendering_mode = match authored_rendering {
-    Some(mode) => mode,
-    None => state.opt.shape_rendering,
-  };
+  let outline = Arc::new(path);
+  let Ok(paints) = resolved_path_paints(node, &outline, state, cache);
+  let Ok(paints_2) = contextual_path_paints(paints, &outline, parent.abs_transform, cache);
+  let Ok(marker) = path_markers(
+    MarkerDraw {
+      node,
+      outline: &outline,
+      paints: &paints_2,
+      transform: parent.abs_transform,
+    },
+    state,
+    cache,
+  );
+  let Ok(drawn) = drawn_path(node, outline, paints_2, state, parent.abs_transform);
+  let Ok(raw_paint_order) = paints_order(node);
+
+  match drawn {
+    Some(path_2) => emit_path(parent, path_2, marker, raw_paint_order),
+    None => Ok(()),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "Markers and layered fill and stroke nodes reuse the same immutable outline"
+  )
+)]
+type SharedOutline = Arc<console_core_paths::Path>;
+
+fn paints_order(
+  node: SvgNode,
+) -> core::result::Result<console_core_scalable_vector_graphics_values::PaintOrder, console_core_never::Never>
+{
   let Ok(authored_order) = node.find_attribute(AId::PaintOrder);
-  let raw_paint_order = match authored_order {
+
+  Ok(match authored_order {
     Some(order) => order,
     None => console_core_scalable_vector_graphics_values::PaintOrder::default(),
-  };
+  })
+}
+
+struct PathPaints {
+  fill: Option<Fill>,
+  stroke: Option<Stroke>,
+  visibility: Visibility,
+  rendering_mode: ShapeRendering,
+  paint_order: PaintOrder,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "A linked pattern reenters path conversion through children guarded by convert_element"
+  )
+)]
+fn resolved_path_paints(
+  node: SvgNode,
+  outline: &SharedOutline,
+  state: &State,
+  cache: &mut Cache,
+) -> core::result::Result<PathPaints, console_core_never::Never> {
+  let Ok(object_bounds) = path_object_bounds(outline);
+  let Ok(fill) = super::style::resolve_fill(node, object_bounds, state, cache);
+  let Ok(stroke) = super::style::resolve_stroke(node, object_bounds, state, cache);
+  let Ok(visibility) = path_visibility(node);
+  let Ok(rendering_mode) = path_rendering(node, state);
+  let Ok(raw_paint_order) = paints_order(node);
   let Ok(paint_order) = svg_paint_order_to_usvg(raw_paint_order);
-  let path_transform = parent.abs_transform;
 
-  let paint_visibility = match (&fill, &stroke) {
-    (None, None) => Visibility::Hidden,
-    (_, _) => visibility,
-  };
+  Ok(PathPaints {
+    fill,
+    stroke,
+    visibility,
+    rendering_mode,
+    paint_order,
+  })
+}
 
+fn path_object_bounds(
+  outline: &SharedOutline,
+) -> core::result::Result<super::style::ObjectBounds, console_core_never::Never> {
+  let Ok(bounds) = outline.bounds();
+  let Ok(width) = bounds.width();
+  let Ok(height) = bounds.height();
+
+  Ok(super::style::ObjectBounds::from(width > 0.0 && height > 0.0))
+}
+
+fn path_visibility(node: SvgNode) -> core::result::Result<Visibility, console_core_never::Never> {
+  let Ok(authored_visibility) = node.find_attribute(AId::Visibility);
+
+  Ok(match authored_visibility {
+    Some(value) => value,
+    None => Visibility::Visible,
+  })
+}
+
+fn path_rendering(
+  node: SvgNode,
+  state: &State,
+) -> core::result::Result<ShapeRendering, console_core_never::Never> {
+  let Ok(authored_rendering) = node.find_attribute(AId::ShapeRendering);
+
+  Ok(match authored_rendering {
+    Some(mode) => mode,
+    None => state.opt.shape_rendering,
+  })
+}
+
+fn contextual_path_paints(
+  mut paints: PathPaints,
+  outline: &SharedOutline,
+  path_transform: Transform,
+  cache: &mut Cache,
+) -> core::result::Result<PathPaints, console_core_never::Never> {
+  let Ok(()) = apply_fill_context(&mut paints.fill, outline, path_transform, cache);
+  let Ok(()) = apply_stroke_context(&mut paints.stroke, outline, path_transform, cache);
+
+  Ok(paints)
+}
+
+fn apply_fill_context(
+  fill: &mut Option<Fill>,
+  outline: &SharedOutline,
+  path_transform: Transform,
+  cache: &mut Cache,
+) -> core::result::Result<(), console_core_never::Never> {
   match fill.as_mut() {
-    Some(fill_3) => match fill_3.context_element {
-      Some(ContextElement::PathNode(context_transform, context_bbox)) => {
-        matches!(
-          {
-            let Ok(explicit_value) = process_paint(
-              &mut fill_3.paint,
-              super::paint_server::PaintCoordinates::Context,
-              context_transform,
-              context_bbox.map(|r| {
-                let Ok(explicit_value) = r.to_rect();
-                explicit_value
-              }),
-              path_transform,
-              {
-                let Ok(explicit_value) = console_core_paths.bounds();
-                explicit_value
-              },
-              cache,
-            );
-            explicit_value
-          },
-          crate::ProcessPaintAnswer::Yes
-        );
-        fill_3.context_element = None;
-      }
-      Some(ContextElement::UseNode) | None => {}
-    },
-    None => {}
+    Some(fill_2) => apply_paint_context(&mut fill_2.paint, &mut fill_2.context_element, outline, path_transform, cache),
+    None => Ok(()),
   }
+}
 
+fn apply_stroke_context(
+  stroke: &mut Option<Stroke>,
+  outline: &SharedOutline,
+  path_transform: Transform,
+  cache: &mut Cache,
+) -> core::result::Result<(), console_core_never::Never> {
   match stroke.as_mut() {
-    Some(stroke_3) => match stroke_3.context_element {
-      Some(ContextElement::PathNode(context_transform, context_bbox)) => {
-        matches!(
-          {
-            let Ok(explicit_value) = process_paint(
-              &mut stroke_3.paint,
-              super::paint_server::PaintCoordinates::Context,
-              context_transform,
-              context_bbox.map(|r| {
-                let Ok(explicit_value) = r.to_rect();
-                explicit_value
-              }),
-              path_transform,
-              {
-                let Ok(explicit_value) = console_core_paths.bounds();
-                explicit_value
-              },
-              cache,
-            );
-            explicit_value
-          },
-          crate::ProcessPaintAnswer::Yes
-        );
-        stroke_3.context_element = None;
-      }
-      Some(ContextElement::UseNode) | None => {}
-    },
-    None => {}
-  }
-
-  let mut marker = None;
-
-  let Ok(marker_validity) = marker::is_valid(node);
-
-  match (marker_validity, visibility) {
-    (crate::IsValidAnswer::Yes, Visibility::Visible) => {
-      let mut marker_group = Group {
-        abs_transform: parent.abs_transform,
-        ..({
-          let Ok(explicit_value) = Group::empty();
-          explicit_value
-        })
-      };
-
-      let mut marker_state = state.clone();
-
-      let bbox = ({
-        let Ok(explicit_value) = console_core_paths.compute_tight_bounds();
-        explicit_value
-      })
-      .and_then(|r| {
-        let Ok(explicit_value) = r.to_non_zero_rect();
-        explicit_value
-      });
-
-      let fill_2 = fill.clone().map(|mut f| {
-        f.context_element = Some(ContextElement::PathNode(path_transform, bbox));
-        f
-      });
-
-      let stroke_2 = stroke.clone().map(|mut s| {
-        s.context_element = Some(ContextElement::PathNode(path_transform, bbox));
-        s
-      });
-
-      marker_state.context_paint = ContextPaint {
-        fill: fill_2,
-        stroke: stroke_2,
-      };
-
-      ({
-        let Ok(explicit_value) = marker::convert(
-          node,
-          &console_core_paths,
-          &marker_state,
-          cache,
-          &mut marker_group,
-        );
-        explicit_value
-      });
-      ({
-        let Ok(explicit_value) = marker_group.calculate_bounding_boxes();
-        explicit_value
-      });
-      marker = Some(marker_group);
+    Some(stroke_2) => {
+      apply_paint_context(&mut stroke_2.paint, &mut stroke_2.context_element, outline, path_transform, cache)
     }
-    (_, _) => {}
+    None => Ok(()),
   }
+}
 
-  let id = match state.parent_markers.len() {
-    0 => ({
-      let Ok(explicit_value) = node.element_id();
-      explicit_value
-    })
-    .to_string(),
+fn apply_paint_context(
+  paint: &mut Paint,
+  context: &mut Option<ContextElement>,
+  outline: &SharedOutline,
+  path_transform: Transform,
+  cache: &mut Cache,
+) -> core::result::Result<(), console_core_never::Never> {
+  match *context {
+    Some(ContextElement::PathNode(context_transform, context_bbox)) => {
+      let Ok(context_rect) = context_rectangle(context_bbox);
+      let Ok(bounds) = outline.bounds();
+      let Ok(_answer) = process_paint(
+        paint,
+        super::paint_server::PaintCoordinates::Context,
+        context_transform,
+        context_rect,
+        path_transform,
+        bounds,
+        cache,
+      );
+      *context = None;
+
+      Ok(())
+    }
+    Some(ContextElement::UseNode) | None => Ok(()),
+  }
+}
+
+fn context_rectangle(
+  context_bbox: Option<NonZeroRect>,
+) -> core::result::Result<Option<FloatRectangle>, console_core_never::Never> {
+  match context_bbox {
+    Some(rect) => {
+      let Ok(mapped) = rect.to_rect();
+
+      Ok(Some(mapped))
+    }
+    None => Ok(None),
+  }
+}
+
+struct MarkerDraw<'a, 'input> {
+  node: SvgNode<'a, 'input>,
+  outline: &'a SharedOutline,
+  paints: &'a PathPaints,
+  transform: Transform,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Marker children enter convert_element under the shared conversion depth limit"
+  )
+)]
+fn path_markers(
+  draw: MarkerDraw<'_, '_>,
+  state: &State,
+  cache: &mut Cache,
+) -> core::result::Result<Option<Group>, console_core_never::Never> {
+  let Ok(marker_validity) = marker::is_valid(draw.node);
+
+  match (marker_validity, draw.paints.visibility) {
+    (crate::IsValidAnswer::Yes, Visibility::Visible) => drawn_markers(draw, state, cache),
+    (_, _) => Ok(None),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "The element guard remains held while path conversion resolves paints and markers"
+  )
+)]
+fn drawn_markers(
+  draw: MarkerDraw<'_, '_>,
+  state: &State,
+  cache: &mut Cache,
+) -> core::result::Result<Option<Group>, console_core_never::Never> {
+  let Ok(empty) = Group::empty();
+  let mut marker_group = Group {
+    abs_transform: draw.transform,
+    ..empty
+  };
+  let Ok(marker_state) = marker_context(draw.outline, draw.paints, state, draw.transform);
+  let Ok(()) = marker::convert(draw.node, draw.outline, &marker_state, cache, &mut marker_group);
+  let Ok(_) = marker_group.calculate_bounding_boxes();
+
+  Ok(Some(marker_group))
+}
+
+fn marker_context<'state>(
+  outline: &SharedOutline,
+  paints: &PathPaints,
+  state: &'state State<'state>,
+  path_transform: Transform,
+) -> core::result::Result<State<'state>, console_core_never::Never> {
+  let mut marker_state = state.clone();
+  let Ok(bbox) = tight_marker_bbox(outline);
+  marker_state.context_paint = ContextPaint {
+    fill: paints.fill.clone().map(|mut fill| {
+      fill.context_element = Some(ContextElement::PathNode(path_transform, bbox));
+      fill
+    }),
+    stroke: paints.stroke.clone().map(|mut stroke| {
+      stroke.context_element = Some(ContextElement::PathNode(path_transform, bbox));
+      stroke
+    }),
+  };
+
+  Ok(marker_state)
+}
+
+fn tight_marker_bbox(
+  outline: &SharedOutline,
+) -> core::result::Result<Option<NonZeroRect>, console_core_never::Never> {
+  let Ok(bounds) = outline.compute_tight_bounds();
+
+  match bounds {
+    Some(rect) => rect.to_non_zero_rect(),
+    None => Ok(None),
+  }
+}
+
+fn drawn_path(
+  node: SvgNode,
+  outline: SharedOutline,
+  paints: PathPaints,
+  state: &State,
+  path_transform: Transform,
+) -> core::result::Result<Option<Path>, console_core_never::Never> {
+  let Ok(id) = path_element_id(node, state);
+  let paint_visibility = match (&paints.fill, &paints.stroke) {
+    (None, None) => Visibility::Hidden,
+    (_, _) => paints.visibility,
+  };
+
+  Path::new(crate::tree::PathParts {
+    id,
+    visible: paint_visibility,
+    fill: paints.fill,
+    stroke: paints.stroke,
+    paint_order: paints.paint_order,
+    rendering_mode: paints.rendering_mode,
+    data: outline,
+    abs_transform: path_transform,
+  })
+}
+
+fn path_element_id(
+  node: SvgNode,
+  state: &State,
+) -> core::result::Result<String, console_core_never::Never> {
+  Ok(match state.parent_markers.len() {
+    0 => {
+      let Ok(element_id) = node.element_id();
+
+      element_id.to_string()
+    }
     1.. => String::new(),
-  };
+  })
+}
 
-  let path_3 = {
-    let Ok(explicit_value) = Path::new(
-      id,
-      paint_visibility,
-      fill,
-      stroke,
-      paint_order,
-      rendering_mode,
-      console_core_paths,
-      path_transform,
-    );
-    explicit_value
-  };
-
-  let path_2 = match path_3 {
-    Some(v) => v,
-    None => return Ok(()),
-  };
-
+fn emit_path(
+  parent: &mut Group,
+  path: Path,
+  marker: Option<Group>,
+  raw_paint_order: console_core_scalable_vector_graphics_values::PaintOrder,
+) -> core::result::Result<(), console_core_never::Never> {
   match (raw_paint_order.order, marker) {
     ([PaintOrderKind::Markers, _, _], Some(markers_node)) => {
       parent.children.push(Node::Group(Box::new(markers_node)));
-      parent.children.push(Node::Path(Box::new(path_2.clone())));
+      parent.children.push(Node::Path(Box::new(path.clone())));
+
+      Ok(())
     }
     ([first, PaintOrderKind::Markers, last], Some(markers_node)) => {
-      ({
-        let Ok(explicit_value) = append_single_paint_path(first, &path_2, parent);
-        explicit_value
-      });
+      let Ok(()) = append_single_paint_path(first, &path, parent);
       parent.children.push(Node::Group(Box::new(markers_node)));
-      ({
-        let Ok(explicit_value) = append_single_paint_path(last, &path_2, parent);
-        explicit_value
-      });
+      append_single_paint_path(last, &path, parent)
     }
     ([_, _, PaintOrderKind::Markers], Some(markers_node)) => {
-      parent.children.push(Node::Path(Box::new(path_2.clone())));
+      parent.children.push(Node::Path(Box::new(path.clone())));
       parent.children.push(Node::Group(Box::new(markers_node)));
-    }
-    _ => parent.children.push(Node::Path(Box::new(path_2.clone()))),
-  }
 
-  Ok(())
+      Ok(())
+    }
+    (_, _) => {
+      parent.children.push(Node::Path(Box::new(path.clone())));
+
+      Ok(())
+    }
+  }
 }
 
 fn append_single_paint_path(

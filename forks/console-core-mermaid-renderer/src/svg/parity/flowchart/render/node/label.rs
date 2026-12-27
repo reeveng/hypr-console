@@ -1,5 +1,6 @@
 //! Flowchart node label renderer.
 
+use console_core_iteration::reject::*;
 use crate::diagram_theme::ThemeTarget;
 use std::fmt::Write as _;
 
@@ -393,7 +394,7 @@ fn render_flowchart_node_label_with_wrapper(
     let min_width = ctx
         .nodes_by_id
         .get(common.node_id)
-        .filter(|_| !ctx.subgraphs_by_id.contains_key(common.node_id))
+        .reject(|_| ctx.subgraphs_by_id.contains_key(common.node_id))
         .map_or(0.0, |node| {
             crate::flowchart::flowchart_node_label_min_width(
                 label.text,

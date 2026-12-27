@@ -60,7 +60,7 @@ downstream, and a desktop someone serves rather than ships is not a hole in
 that.
 
 The exception is
-[`crates/console-input-keyboard`](crates/console-input-keyboard), which is
+[`crates/console-input-keyboard-service`](crates/console-input-keyboard-service), which is
 GPL-3.0-or-later. It is a port of [wvkbd](https://git.sr.ht/~proycon/wvkbd) and
 carries the license it was given; the AGPL is not a later version of the GPL, so
 it was never ours to move. Its own module comment says so.

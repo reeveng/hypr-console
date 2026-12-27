@@ -11,6 +11,8 @@
 //! A deletion that splits a UTF-8 character is skipped. Committed characters
 //! can still be inserted at a valid caret.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::string::ToString;
@@ -174,7 +176,7 @@ impl TextField {
         return Ok(
           match ::core::cmp::PartialOrd::partial_cmp(&(self.caret), &(last)) {
             Some(::core::cmp::Ordering::Less) => {
-              let Ok(edited) = self.remove(self.caret..self.caret.saturating_add(1));
+              let Ok(edited) = self.remove(self.caret..self.caret.within_limits_add(1));
 
               edited
             }
@@ -184,8 +186,8 @@ impl TextField {
           },
         );
       }
-      Keysym::Left => return self.moved_to(self.caret.saturating_sub(1)),
-      Keysym::Right => return self.moved_to(self.caret.saturating_add(1).min(last)),
+      Keysym::Left => return self.moved_to(self.caret.within_limits_subtract(1)),
+      Keysym::Right => return self.moved_to(self.caret.within_limits_add(1).min(last)),
       Keysym::Home => return self.moved_to(0),
       Keysym::End => return self.moved_to(last),
       _ => {}
@@ -193,7 +195,7 @@ impl TextField {
 
     let Ok(written) = key.char();
 
-    match written.filter(|letter| !letter.is_control()) {
+    match written.reject(|letter| letter.is_control()) {
       Some(letter) => self.insert(letter),
       None => Ok(Typed::None),
     }
@@ -211,9 +213,9 @@ impl TextField {
       | (Keysym::y | Keysym::Y, KeyPress::CONTROL, 0) => self.replay(HistoryDirection::Redo),
       (Keysym::BackSpace, KeyPress::CONTROL, _) => self.delete_previous_word(),
       (Keysym::Left | Keysym::Right, KeyPress::CONTROL, _) => self.move_word(press),
-      (Keysym::Left, 0, SHIFT) => self.move_caret(self.caret.saturating_sub(1), Movement::Extend),
+      (Keysym::Left, 0, SHIFT) => self.move_caret(self.caret.within_limits_subtract(1), Movement::Extend),
       (Keysym::Right, 0, SHIFT) => {
-        self.move_caret(self.caret.saturating_add(1), Movement::Extend)
+        self.move_caret(self.caret.within_limits_add(1), Movement::Extend)
       }
       (Keysym::Home, 0, SHIFT) => self.move_caret(0, Movement::Extend),
       (Keysym::End, 0, SHIFT) => {
@@ -241,7 +243,7 @@ impl TextField {
           None => return Ok(Typed::None),
         };
         let Ok(offset) = next_word_end(remaining);
-        Ok(at.saturating_add(offset))
+        Ok(at.within_limits_add(offset))
       }
     };
     let Ok(edge) = fitted(byte);
@@ -327,7 +329,7 @@ impl TextField {
       Err(DeletionError::Caret) => return Ok(Typed::None),
     };
     let mut inserted = String::new();
-    inserted.extend(committed.chars().filter(|letter| !letter.is_control()));
+    inserted.extend(committed.chars().reject(|letter| letter.is_control()));
     let Ok(selection) = self.selection_bytes();
     let range = match (selection, inserted.is_empty(), deletion.is_empty()) {
       (Some(selected), false, _) | (Some(selected), _, false) => {
@@ -376,7 +378,7 @@ impl TextField {
   }
 
   fn set_caret(&mut self, caret: u32, anchor: Option<u32>) -> Result<Typed, Never> {
-    let selection_start = anchor.filter(|from| *from != caret);
+    let selection_start = anchor.reject(|from| *from == caret);
 
     Ok(
       match Equality::from((caret, selection_start) == (self.caret, self.anchor)) {
@@ -404,7 +406,7 @@ impl TextField {
     inserted: &str,
   ) -> Result<Typed, Never> {
     let Ok(inserted_bytes) = fixed_index(inserted.len());
-    let Ok(end) = fitted(range.start.saturating_add(inserted_bytes));
+    let Ok(end) = fitted(range.start.within_limits_add(inserted_bytes));
     let start = range.start;
     let before = (self.caret, self.anchor);
     let Ok(native_range) = indices(range);
@@ -441,7 +443,7 @@ impl TextField {
       HistoryDirection::Redo => (&edit.removed, &edit.inserted, (edit.after, None)),
     };
     let Ok(bytes) = fixed_index(current.len());
-    let Ok(range) = indices(edit.start..edit.start.saturating_add(bytes));
+    let Ok(range) = indices(edit.start..edit.start.within_limits_add(bytes));
     self.text.replace_range(range, replacement);
     self.caret = caret;
     self.anchor = anchor;

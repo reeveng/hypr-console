@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::{collections::BTreeSet, fmt, io, marker::PhantomData};
 
 use console_compositor::{DispatchResult, Query, Request, quote};
@@ -57,25 +58,56 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Field<T> {
 
     for _ in 0..=DEVICE_REPLY_BYTES {
       let next_key = fields.next_key::<String>()?;
+      let read = read_field(self.name, &mut fields, &mut value, next_key)?;
 
-      match next_key {
-        Some(key) => match (key == self.name, value.as_ref()) {
-          (true, None) => {
-            let decoded = fields.next_value()?;
-            value = Some(decoded);
-          }
-          (true, Some(_)) => return Err(M::Error::duplicate_field(self.name)),
-          (false, _) => {
-            let _extension = fields.next_value::<IgnoredAny>()?;
-          }
-        },
-        None => return value.ok_or_else(|| M::Error::missing_field(self.name)),
+      match read {
+        Read::More => {}
+        Read::Finished(decoded) => return Ok(decoded),
       }
     }
 
     Err(M::Error::custom(
       "too many fields in a Hyprland device reply",
     ))
+  }
+}
+
+enum Read<T> {
+  More,
+  Finished(T),
+}
+
+fn read_field<'de, T: Deserialize<'de>, M: MapAccess<'de>>(
+  name: &'static str,
+  fields: &mut M,
+  value: &mut Option<T>,
+  next_key: Option<String>,
+) -> Result<Read<T>, M::Error> {
+  let key = match next_key {
+    Some(key) => key,
+    None => return finish(name, value.take()),
+  };
+
+  match (key == name, value.as_ref()) {
+    (true, None) => {
+      let decoded = fields.next_value()?;
+      *value = Some(decoded);
+
+      Ok(Read::More)
+    }
+    (true, Some(_)) => Err(M::Error::duplicate_field(name)),
+    (false, _) => {
+      let _extension = fields.next_value::<IgnoredAny>()?;
+
+      Ok(Read::More)
+    }
+  }
+}
+
+fn finish<T, E: de::Error>(name: &'static str, value: Option<T>) -> Result<Read<T>, E> {
+  match value {
+    Some(decoded) => Ok(Read::Finished(decoded)),
+    None => Err(E::missing_field(name)),
   }
 }
 
@@ -97,7 +129,7 @@ fn touchpad_names(database: &str) -> Result<BTreeSet<String>, Never> {
   Ok(
     database
       .split("\n\n")
-      .filter_map(|device| {
+      .flat_map(|device| {
         device
           .lines()
           .any(|line| line == "E: ID_INPUT_TOUCHPAD=1")
@@ -123,9 +155,9 @@ fn toggle_script(touchpads: &BTreeSet<String>, devices: &Devices) -> Result<Stri
   let names: Vec<_> = devices
     .mice
     .iter()
-    .filter(|mouse| {
-      touchpads.contains(&mouse.name)
-        || mouse.name.rsplit_once('-').is_some_and(|(name, suffix)| {
+    .reject(|mouse| {
+      !touchpads.contains(&mouse.name)
+        && !mouse.name.rsplit_once('-').is_some_and(|(name, suffix)| {
           !suffix.is_empty()
             && suffix.bytes().all(|byte| byte.is_ascii_digit())
             && touchpads.contains(name)

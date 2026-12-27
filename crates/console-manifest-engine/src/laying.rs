@@ -132,6 +132,10 @@ impl Deploy {
       .collect();
     lays.note(&plan)?;
 
+    Self::swap_continued(self, lays)
+  }
+
+  fn swap_continued(&mut self, lays: &mut impl Lays, ) -> Result<Vec<Undone>, Unapplied> {
     for live in std::mem::take(&mut self.staged) {
       match lays.swap(&live) {
         Ok(back) => self.laid.push(Install { at: live, back }),
@@ -192,6 +196,7 @@ impl Deploy {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   type Failure = Box<dyn std::error::Error>;
@@ -311,8 +316,8 @@ mod tests {
     )?;
     let copies: Vec<&str> = held
       .lines()
-      .filter(|line| !line.trim_start().starts_with("//"))
-      .filter(|line| line.contains("fs::copy"))
+      .reject(|line| line.trim_start().starts_with("//"))
+      .reject(|line| !line.contains("fs::copy"))
       .collect();
 
     assert!(
@@ -401,26 +406,7 @@ mod tests {
         PaperOperation::Allowed => {}
       }
 
-      let coming = match self.waiting.remove(live) {
-        Some(coming) => coming,
-        None => {
-          return Err(Unapplied::Staging(
-            live.to_string(),
-            "nothing is staged for it",
-            std::io::Error::other("the paper machine"),
-          ));
-        }
-      };
-      let back = match self.on.insert(live.to_string(), coming) {
-        None => Back::Closed,
-        Some(was) => {
-          self.aside.insert(live.to_string(), was);
-
-          Back::Retained
-        }
-      };
-
-      Ok(back)
+      Self::swap_continued_2(self, live)
     }
 
     fn put_back(&mut self, laid: &Install) -> Result<(), Unapplied> {
@@ -487,6 +473,33 @@ mod tests {
       self.noted.clear();
     }
   }
+
+impl Paper {
+
+    fn swap_continued_2(&mut self, live: &str, ) -> Result<Back, Unapplied> {
+      let coming = match self.waiting.remove(live) {
+        Some(coming) => coming,
+        None => {
+          return Err(Unapplied::Staging(
+            live.to_string(),
+            "nothing is staged for it",
+            std::io::Error::other("the paper machine"),
+          ));
+        }
+      };
+      let back = match self.on.insert(live.to_string(), coming) {
+        None => Back::Closed,
+        Some(was) => {
+          self.aside.insert(live.to_string(), was);
+
+          Back::Retained
+        }
+      };
+
+      Ok(back)
+    }
+}
+
 
   fn machine_with(held: &[(&str, &str)]) -> Result<Paper, Never> {
     Ok(Paper {

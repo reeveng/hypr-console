@@ -1,6 +1,7 @@
 //! An arithmetic fix is automatic only when its operands prove the operator cannot fail.
 //! An explicit wrapping policy also permits rewrites without a range proof.
 
+use console_core_iteration::reject::*;
 use super::boundary_conversion;
 use clippy_utils::consts::{ConstEvalCtxt, Constant};
 use clippy_utils::higher::{ForLoop, Range};
@@ -188,7 +189,7 @@ fn call_bounds(
     if maximum {
         return Some((left.0.max(right.0), left.1.max(right.1)));
     }
-    result_bounds(arithmetic?, left, right).filter(|range| range.1 <= kind.maximum)
+    result_bounds(arithmetic?, left, right).reject(|range| !(range.1 <= kind.maximum))
 }
 
 fn wrapped_input<'tcx>(cx: &LateContext<'tcx>, binding: rustc_hir::HirId) -> Option<&'tcx Expr<'tcx>> {
@@ -259,7 +260,7 @@ fn local_bounds(cx: &LateContext<'_>, expr: &Expr<'_>, budget: u32) -> Option<(u
     }
     if let Some(input) = wrapped_input(cx, id) {
         let maximum = integer(cx, expr)?.portable_maximum();
-        return bounds(cx, input, budget).filter(|range| range.1 <= maximum);
+        return bounds(cx, input, budget).reject(|range| !(range.1 <= maximum));
     }
     if let Some(init) = clippy_utils::find_binding_init(cx, id) {
         let types = cx.typeck_results();
@@ -280,7 +281,7 @@ fn local_bounds(cx: &LateContext<'_>, expr: &Expr<'_>, budget: u32) -> Option<(u
         let rustc_hir::Node::Expr(parent) = node else {
             return None;
         };
-        ForLoop::hir(parent).filter(|walked| walked.pat.hir_id == id)
+        ForLoop::hir(parent).reject(|walked| walked.pat.hir_id != id)
     })?;
     if !matches!(
         walked.pat.kind,
@@ -336,13 +337,13 @@ fn bounds(cx: &LateContext<'_>, expression: &Expr<'_>, budget: u32) -> Option<(u
             if source_ty.is_bool() {
                 Some((0, 1))
             } else if source_ty.is_integral() {
-                bounds(cx, source, next).filter(|range| range.1 <= kind.maximum)
+                bounds(cx, source, next).reject(|range| !(range.1 <= kind.maximum))
             } else {
                 None
             }
         }
         ExprKind::Cast(value, _) if cx.typeck_results().expr_ty(value).is_bool() => Some((0, 1)),
-        ExprKind::Cast(value, _) => bounds(cx, value, next).filter(|range| range.1 <= kind.maximum),
+        ExprKind::Cast(value, _) => bounds(cx, value, next).reject(|range| !(range.1 <= kind.maximum)),
         ExprKind::DropTemps(value) => bounds(cx, value, next),
         ExprKind::Block(block, None) => block.expr.and_then(|tail| bounds(cx, tail, next)),
         ExprKind::Call(callee, args)
@@ -381,7 +382,7 @@ fn bounds(cx: &LateContext<'_>, expression: &Expr<'_>, budget: u32) -> Option<(u
                 | BinOpKind::Rem => bounds(cx, left, next / 2)
                     .zip(bounds(cx, right, next / 2))
                     .and_then(|(left, right)| result_bounds(op.node, left, right))
-                    .filter(|range| range.1 <= kind.maximum),
+                    .reject(|range| !(range.1 <= kind.maximum)),
                 BinOpKind::Shr | BinOpKind::Shl => {
                     let shift = u32::try_from(constant(cx, right)?).ok()?;
 

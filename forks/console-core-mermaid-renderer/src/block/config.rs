@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{config_f64, config_font_family_or_first_array_css};
 use crate::text::TextStyle;
 use serde_json::Value;
@@ -43,7 +44,7 @@ impl<'a> BlockConfigView<'a> {
     pub(crate) fn shape_settings(&self) -> BlockShapeSettings {
         let radius = self.effective_config.pointer("/themeVariables/radius");
         let round_radius = match radius
-            .filter(|value| match value {
+            .reject(|value| !match value {
                 Value::Number(number) => number.as_f64().is_some_and(|value_2| !::core::matches!(::core::primitive::f64::classify(value_2), ::core::num::FpCategory::Zero)),
                 Value::String(value_3) => !value_3.is_empty(),
                 _ => false,

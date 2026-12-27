@@ -18,8 +18,10 @@
 //! means and what the compositor is asked for. The binary draws what it says
 //! and carries it out.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 pub mod pictures {
-  pub use console_compositor::thumbnails::*;
+  pub use console_compositor::thumbnails::{Capture, Unpictured, take};
 }
 
 use console_core_computer_concepts::Equality;
@@ -267,7 +269,7 @@ pub fn points(size: Size<u32>) -> Result<Size<f64>, Never> {
 pub fn overview(places: &[Place], screen: Size<u32>) -> Result<Overview, Never> {
   let Ok(room) = points(screen);
   let Ok(count) = fitted::<_, u32>(places.len());
-  let Ok(laid) = grid(count.saturating_add(1), room);
+  let Ok(laid) = grid(count.within_limits_add(1), room);
   let shrink = Shrink(laid.card.width / room.width.max(1.0));
 
   let targets = places.iter().map(Some).chain(std::iter::once(None));
@@ -834,7 +836,7 @@ fn every_window(overview: &Overview) -> Result<Vec<Standing>, Never> {
           Target::New => None,
         };
 
-        shown.tiles.iter().filter_map(move |tile| {
+        shown.tiles.iter().flat_map(move |tile| {
           place.map(|place_2| Standing {
             place: place_2,
             card,
@@ -1274,7 +1276,7 @@ fn render_card<'a>(
   for tile in card
     .tiles
     .iter()
-    .filter(|tile| drawn.held.is_none_or(|held| held.address != tile.address))
+    .reject(|tile| !drawn.held.is_none_or(|held| held.address != tile.address))
   {
     let edge_2 = match Equality::from(drawn.chosen == Some(tile.address.as_str())) {
       Equality::Equal => Edge::Of {

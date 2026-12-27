@@ -138,6 +138,7 @@ pub fn role(name: &str) -> Result<Option<&'static str>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   #[test]
@@ -145,10 +146,10 @@ mod tests {
     let undecided: Vec<&str> = NAMES
       .iter()
       .copied()
-      .filter(|name| {
+      .reject(|name| {
         let Ok(role) = role(name);
 
-        role.is_none()
+        role.is_some()
       })
       .collect();
     assert!(undecided.is_empty(), "no color decided for {undecided:?}");

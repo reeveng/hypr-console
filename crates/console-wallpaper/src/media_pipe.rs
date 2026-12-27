@@ -1,6 +1,9 @@
 //! A renderer reads stdout while draining stderr from the same child.
 //! The idle limit bounds pipe backpressure without capping active renders.
 
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
@@ -12,8 +15,8 @@ use console_core_processes::pipe::{
   LocalPipes, PipeReady, PipeService, TimedPipe, TimedReadPipe,
 };
 use console_core_time::{MonotonicClock, monotonic_time};
-use console_operating_system_linux::{Effect, run_shared};
-use console_operating_system_process_supervision_local::BoundToParent;
+use console_operating_system::{Effect, run_shared};
+use console_operating_system::program_lifetime::BoundToParent;
 use console_waiting::clock::SystemMonotonicClock;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -40,7 +43,12 @@ impl LocalRenderPipes {
   pub(crate) fn run<Value, Error>(
     effect: impl Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    effect.run(&mut Self(LocalPipes))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub(crate) fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self(LocalPipes))
   }
 }
 
@@ -105,22 +113,7 @@ impl Output {
     services: &mut impl RenderPipes,
   ) -> io::Result<u32> {
     let Ok(began) = run_shared(monotonic_time(), services.clock());
-    let reading = iterate((self, target, services), |(output, bytes, services_2)| {
-      let Ok(now) = run_shared(monotonic_time(), services_2.clock());
-      let remaining = WAIT.saturating_sub(now.saturating_duration_since(began));
-
-      Ok(match remaining {
-        Duration::ZERO => Step::Halt(Err(io::Error::from(ErrorKind::TimedOut))),
-        time => match output.next(bytes, time, services_2.pipes()) {
-          Ok(Some(count)) => Step::Halt(Ok(count)),
-          Ok(None) => Step::Again((output, bytes, services_2)),
-          Err(fault) => match fault.kind().cmp(&ErrorKind::Interrupted) {
-            std::cmp::Ordering::Equal => Step::Again((output, bytes, services_2)),
-            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Step::Halt(Err(fault)),
-          },
-        },
-      })
-    });
+    let reading = iterate((self, target, services, began), read_step);
 
     match reading {
       Ok(read) => read,
@@ -134,24 +127,20 @@ impl Output {
     wait: Duration,
     pipes: &mut impl PipeService,
   ) -> io::Result<Option<u32>> {
-    let [stdout_ready, stderr_ready] = match (&self.stdout, &self.stderr) {
-      (Some(stdout), Some(stderr)) => stdout.ready_with(stderr, wait).run(pipes)?,
-      (Some(_), None) => [PipeReady::Readable, PipeReady::Pending],
-      (None, Some(_)) => [PipeReady::Pending, PipeReady::Readable],
-      (None, None) => return Ok(Some(0)),
-    };
+    let ready = both_ready(self, wait, pipes)?;
 
-    match stderr_ready {
-      PipeReady::Readable => self.drain(wait, pipes)?,
-      PipeReady::Pending => {}
-    }
-
-    match stdout_ready {
-      PipeReady::Readable => {
-        let count = read_from(&mut self.stdout, target, wait, pipes)?;
-        Ok((count != 0).then_some(count))
-      }
-      PipeReady::Pending => Ok(None),
+    match ready {
+      Ready::Finished => Ok(Some(0)),
+      Ready::Waiting { stdout, stderr } => read_ready(
+        self,
+        target,
+        pipes,
+        Poll {
+          stdout,
+          stderr,
+          wait,
+        },
+      ),
     }
   }
 
@@ -161,7 +150,7 @@ impl Output {
     let Ok(limit) = index(DIAGNOSTIC_BYTES);
     let Ok(length) = index(count);
 
-    match buffer.get(..length.min(limit.saturating_sub(self.diagnostics.len()))) {
+    match buffer.get(..length.min(limit.within_limits_subtract(self.diagnostics.len()))) {
       Some(bytes) => self.diagnostics.extend_from_slice(bytes),
       None => {}
     }
@@ -207,20 +196,7 @@ fn read_pixels(
   frame: &mut [u8],
   services: &mut impl RenderPipes,
 ) -> io::Result<FrameRead> {
-  let state = iterate((output, frame, services), |(out, remaining, services_2)| {
-    let count = match out.read(remaining).run(services_2) {
-      Ok(0) => return Ok(Step::Halt(Ok(FrameRead::Eof))),
-      Ok(count) => count,
-      Err(fault) => return Ok(Step::Halt(Err(fault))),
-    };
-    let Ok(written) = index(count);
-
-    Ok(match remaining.get_mut(written..) {
-      Some([]) => Step::Halt(Ok(FrameRead::Whole)),
-      Some(next) => Step::Again((out, next, services_2)),
-      None => Step::Halt(Err(io::Error::from(ErrorKind::InvalidData))),
-    })
-  });
+  let state = iterate((output, frame, services), pixel_step);
 
   match state {
     Ok(read) => read,
@@ -237,20 +213,7 @@ pub(crate) fn write_frame<'buffer, Dependency: PipeService>(
 }
 
 fn write_pixels(input: &TimedPipe, frame: &[u8], pipes: &mut impl PipeService) -> io::Result<()> {
-  let written = iterate((frame, pipes), |(remaining, pipes_2)| {
-    let count = match input.write_some(remaining, WAIT).run(pipes_2) {
-      Ok(0) => return Ok(Step::Halt(Err(io::Error::from(ErrorKind::WriteZero)))),
-      Ok(count) => count,
-      Err(fault) => return Ok(Step::Halt(Err(fault))),
-    };
-    let Ok(sent) = index(count);
-
-    Ok(match remaining.get(sent..) {
-      Some([]) => Step::Halt(Ok(())),
-      Some(rest) => Step::Again((rest, pipes_2)),
-      None => Step::Halt(Err(io::Error::from(ErrorKind::InvalidData))),
-    })
-  });
+  let written = iterate((input, frame, pipes), write_step);
 
   match written {
     Ok(done) => done,
@@ -258,12 +221,210 @@ fn write_pixels(input: &TimedPipe, frame: &[u8], pipes: &mut impl PipeService) -
   }
 }
 
+fn read_step<'a, S: RenderPipes>(
+  state: (&'a mut Output, &'a mut [u8], &'a mut S, Instant),
+) -> Result<
+  Step<(&'a mut Output, &'a mut [u8], &'a mut S, Instant), io::Result<u32>>,
+  console_core_never::Never,
+>
+{
+  let (output, bytes, services, began) = state;
+  let Ok(now) = run_shared(monotonic_time(), services.clock());
+  let remaining = WAIT.within_limits_subtract(now.time_since_or_zero(began));
+
+  match remaining {
+    Duration::ZERO => Ok(Step::Halt(Err(io::Error::from(ErrorKind::TimedOut)))),
+    time => read_arrived(output, bytes, services, began, time),
+  }
+}
+
+fn read_arrived<'a, S: RenderPipes>(
+  output: &'a mut Output,
+  bytes: &'a mut [u8],
+  services: &'a mut S,
+  began: Instant,
+  time: Duration,
+) -> Result<
+  Step<(&'a mut Output, &'a mut [u8], &'a mut S, Instant), io::Result<u32>>,
+  console_core_never::Never,
+>
+{
+  Ok(match output.next(bytes, time, services.pipes()) {
+    Ok(Some(count)) => Step::Halt(Ok(count)),
+    Ok(None) => Step::Again((output, bytes, services, began)),
+    Err(fault) => read_interrupted(output, bytes, services, began, fault)?,
+  })
+}
+
+fn read_interrupted<'a, S: RenderPipes>(
+  output: &'a mut Output,
+  bytes: &'a mut [u8],
+  services: &'a mut S,
+  began: Instant,
+  fault: io::Error,
+) -> Result<
+  Step<(&'a mut Output, &'a mut [u8], &'a mut S, Instant), io::Result<u32>>,
+  console_core_never::Never,
+>
+{
+  Ok(match fault.kind().cmp(&ErrorKind::Interrupted) {
+    std::cmp::Ordering::Equal => Step::Again((output, bytes, services, began)),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Step::Halt(Err(fault)),
+  })
+}
+
+enum Ready {
+  Finished,
+  Waiting { stdout: PipeReady, stderr: PipeReady },
+}
+
+struct Poll {
+  stdout: PipeReady,
+  stderr: PipeReady,
+  wait: Duration,
+}
+
+fn both_ready(
+  output: &Output,
+  wait: Duration,
+  pipes: &mut impl PipeService,
+) -> io::Result<Ready> {
+  match (&output.stdout, &output.stderr) {
+    (Some(stdout), Some(stderr)) => {
+      let [stdout_ready, stderr_ready] = stdout.ready_with(stderr, wait).run(pipes)?;
+
+      Ok(Ready::Waiting {
+        stdout: stdout_ready,
+        stderr: stderr_ready,
+      })
+    }
+    (Some(_), None) => Ok(Ready::Waiting {
+      stdout: PipeReady::Readable,
+      stderr: PipeReady::Pending,
+    }),
+    (None, Some(_)) => Ok(Ready::Waiting {
+      stdout: PipeReady::Pending,
+      stderr: PipeReady::Readable,
+    }),
+    (None, None) => Ok(Ready::Finished),
+  }
+}
+
+fn read_ready(
+  output: &mut Output,
+  target: &mut [u8],
+  pipes: &mut impl PipeService,
+  poll: Poll,
+) -> io::Result<Option<u32>> {
+  note_stderr(output, poll.stderr, poll.wait, pipes)?;
+
+  take_stdout(output, poll.stdout, target, poll.wait, pipes)
+}
+
+fn note_stderr(
+  output: &mut Output,
+  stderr: PipeReady,
+  wait: Duration,
+  pipes: &mut impl PipeService,
+) -> io::Result<()> {
+  match stderr {
+    PipeReady::Readable => output.drain(wait, pipes),
+    PipeReady::Pending => Ok(()),
+  }
+}
+
+fn take_stdout(
+  output: &mut Output,
+  stdout: PipeReady,
+  target: &mut [u8],
+  wait: Duration,
+  pipes: &mut impl PipeService,
+) -> io::Result<Option<u32>> {
+  match stdout {
+    PipeReady::Readable => counted(output, target, wait, pipes),
+    PipeReady::Pending => Ok(None),
+  }
+}
+
+fn counted(
+  output: &mut Output,
+  target: &mut [u8],
+  wait: Duration,
+  pipes: &mut impl PipeService,
+) -> io::Result<Option<u32>> {
+  let count = read_from(&mut output.stdout, target, wait, pipes)?;
+
+  Ok((count != 0).then_some(count))
+}
+
+fn pixel_step<'a, S: RenderPipes>(
+  state: (&'a mut Output, &'a mut [u8], &'a mut S),
+) -> Result<
+  Step<(&'a mut Output, &'a mut [u8], &'a mut S), io::Result<FrameRead>>,
+  console_core_never::Never,
+> {
+  let (out, remaining, services) = state;
+  let count = match out.read(remaining).run(services) {
+    Ok(0) => return Ok(Step::Halt(Ok(FrameRead::Eof))),
+    Ok(count) => count,
+    Err(fault) => return Ok(Step::Halt(Err(fault))),
+  };
+
+  advance_pixels(out, remaining, services, count)
+}
+
+fn advance_pixels<'a, S: RenderPipes>(
+  out: &'a mut Output,
+  remaining: &'a mut [u8],
+  services: &'a mut S,
+  count: u32,
+) -> Result<
+  Step<(&'a mut Output, &'a mut [u8], &'a mut S), io::Result<FrameRead>>,
+  console_core_never::Never,
+> {
+  let Ok(written) = index(count);
+  Ok(match remaining.get_mut(written..) {
+    Some([]) => Step::Halt(Ok(FrameRead::Whole)),
+    Some(next) => Step::Again((out, next, services)),
+    None => Step::Halt(Err(io::Error::from(ErrorKind::InvalidData))),
+  })
+}
+
+fn write_step<'a, S: PipeService>(
+  state: (&'a TimedPipe, &'a [u8], &'a mut S),
+) -> Result<Step<(&'a TimedPipe, &'a [u8], &'a mut S), io::Result<()>>, console_core_never::Never>
+{
+  let (input, remaining, pipes) = state;
+  let count = match input.write_some(remaining, WAIT).run(pipes) {
+    Ok(0) => return Ok(Step::Halt(Err(io::Error::from(ErrorKind::WriteZero)))),
+    Ok(count) => count,
+    Err(fault) => return Ok(Step::Halt(Err(fault))),
+  };
+
+  advance_write(input, remaining, pipes, count)
+}
+
+fn advance_write<'a, S: PipeService>(
+  input: &'a TimedPipe,
+  remaining: &'a [u8],
+  pipes: &'a mut S,
+  count: u32,
+) -> Result<Step<(&'a TimedPipe, &'a [u8], &'a mut S), io::Result<()>>, console_core_never::Never>
+{
+  let Ok(sent) = index(count);
+  Ok(match remaining.get(sent..) {
+    Some([]) => Step::Halt(Ok(())),
+    Some(rest) => Step::Again((input, rest, pipes)),
+    None => Step::Halt(Err(io::Error::from(ErrorKind::InvalidData))),
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use std::process::Stdio;
 
   use console_core_external_programs::Program;
-  use console_operating_system_process_supervision_local::alongside;
+  use console_operating_system::program_lifetime::alongside;
 
   use super::*;
 
@@ -275,7 +436,7 @@ mod tests {
       .args(["-c", "head -c 131072 /dev/zero >&2; printf RGB"])
       .stdout(Stdio::piped())
       .stderr(Stdio::piped());
-    let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)?;
+    let mut child = console_operating_system::Effect::run(alongside(), &mut command)?;
     let mut output = LocalPipes::run(Output::take(&mut child))?;
     let mut frame = [0; 3];
 

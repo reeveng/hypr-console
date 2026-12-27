@@ -32,15 +32,22 @@
 //! shortcuts while the prompt is open. The keycode identifies the physical key,
 //! and the seat's modifier state includes layout options such as Caps as Super.
 
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_time::Duration;
 use console_panel_user_interface::ui::theme::{LocalPalette, worn};
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use console_input_event_devices::{AbsoluteAxisCode, KeyCode};
 
-use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
+use console_core_arguments::{
+  Command, CommandLine, NoSubcommand, Operands, Reason, ValidationError, read,
+};
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_geometry::{Point, Size};
 use console_core_number_conversion::fitted;
@@ -59,9 +66,9 @@ use console_input_bindings::moved::Moved;
 use console_input_controller::actions::Table;
 use console_input_controller::mode::INPUT_BINDING_PROMPT;
 use console_input_controller::reading::{Trigger, pulled};
-use console_input_focus::{CONTROLLER, Claim, DeviceKind, Direction, InputEvent};
+use console_input_focus::{CONTROLLER, Claim, ClaimError, DeviceKind, Direction, InputEvent};
 use console_input_gamepad::vocabulary::{button_name, spoken_for, trigger_spoken};
-use console_input_mapping::rows::{Part, aloud, every, parts, question};
+use console_input_mapping::rows::{Part, Plays, aloud, every, parts, question};
 use console_input_mapping::table;
 use console_input_mapping::update::REGISTER_SPECIAL_WORKSPACE;
 use console_waiting::clock::SystemMonotonicClock;
@@ -91,89 +98,24 @@ struct Reading {
 
 impl Reading {
   fn open(complained: &mut Silent) -> Result<Option<Self>, Never> {
-    let claim = match Claim::of(&CONTROLLER) {
-      Ok(claim) => claim,
-      Err(refused) => {
-        match *complained {
-          Silent::Yes => {}
-          Silent::No => {
-            let Ok(said) = refused.message();
-
-            eprintln!("console-input-binding-prompt: {said}");
-            *complained = Silent::Yes;
-          }
-        }
-
-        return Ok(None);
-      }
-    };
-    let told = match claim.spans(DeviceKind::Pad) {
-      Ok(told) => told,
-      Err(refused) => {
-        let Ok(said) = refused.message();
-
-        eprintln!("console-input-binding-prompt: {said}; a chord cannot be seen");
-        Vec::new()
-      }
-    };
-    let span = told
-      .into_iter()
-      .find(|(axis, _)| *axis == AbsoluteAxisCode::ABS_Z)
-      .map_or(UNSAID, |(_, span)| span);
-
-    Ok(Some(Reading {
-      claim,
-      span,
-      held: Vec::new(),
-    }))
+    match Claim::of(&CONTROLLER) {
+      Ok(claim) => reading_from(claim),
+      Err(refused) => claim_refused(complained, &refused),
+    }
   }
 
   fn pressed(&mut self) -> Result<Option<Binding>, Never> {
     let Ok(heard) = self.claim.receive();
-
     let mut down: Option<String> = None;
 
     for (which, event) in heard.events {
       let Ok(said) = console_input_focus::translate(which, event.kind, event.code, event.value);
+      let Ok(next) = note_press(self, &said, down);
 
-      match said {
-        InputEvent::Pressed { button, direction } => {
-          let Ok(spoken) = spoken_for(button);
-
-          match direction {
-            Direction::Down => down = down.or_else(|| Some(spoken.to_string())),
-            Direction::Up => self.held.retain(|held| held != spoken),
-          }
-        }
-        InputEvent::Pulled { trigger, value } => {
-          let Ok(()) = self.handle_pull(trigger, value);
-        }
-        InputEvent::Trigger {
-          trigger: _,
-          direction: _,
-        }
-        | InputEvent::Typed {
-          code: _,
-          direction: _,
-        }
-        | InputEvent::Unnamed {
-          code: _,
-          direction: _,
-        }
-        | InputEvent::None => {}
-      }
+      down = next;
     }
 
-    let pressed = match down {
-      Some(pressed) => pressed,
-      None => return Ok(None),
-    };
-    let held: Vec<&str> = self.held.iter().map(String::as_str).collect();
-    let Ok(binding) = Binding::chord(Input::Pad, &held, &pressed);
-
-    self.held.push(pressed);
-
-    Ok(Some(binding))
+    chord_of(self, down)
   }
 
   fn handle_pull(&mut self, named: &str, value: i32) -> Result<(), Never> {
@@ -194,8 +136,101 @@ impl Reading {
   }
 }
 
-fn shortcut(press: ShortcutPress) -> Result<Option<Binding>, Never> {
-  match press.key {
+fn claim_refused(complained: &mut Silent, refused: &ClaimError) -> Result<Option<Reading>, Never> {
+  match *complained {
+    Silent::Yes => {}
+    Silent::No => {
+      let Ok(said) = refused.message();
+
+      eprintln!("console-input-binding-prompt: {said}");
+      *complained = Silent::Yes;
+    }
+  }
+
+  Ok(None)
+}
+
+fn reading_from(claim: Claim) -> Result<Option<Reading>, Never> {
+  let told = match claim.spans(DeviceKind::Pad) {
+    Ok(told) => told,
+    Err(refused) => {
+      let Ok(said) = refused.message();
+
+      eprintln!("console-input-binding-prompt: {said}; a chord cannot be seen");
+
+      Vec::new()
+    }
+  };
+  let span = told
+    .into_iter()
+    .find(|(axis, _)| *axis == AbsoluteAxisCode::ABS_Z)
+    .map_or(UNSAID, |(_, span)| span);
+
+  Ok(Some(Reading {
+    claim,
+    span,
+    held: Vec::new(),
+  }))
+}
+
+fn note_press(
+  reading: &mut Reading,
+  said: &InputEvent,
+  down: Option<String>,
+) -> Result<Option<String>, Never> {
+  match said {
+    InputEvent::Pressed { button, direction } => pressed_down(reading, button, *direction, down),
+    InputEvent::Pulled { trigger, value } => {
+      let Ok(()) = reading.handle_pull(trigger, *value);
+
+      Ok(down)
+    }
+    InputEvent::Trigger { .. }
+    | InputEvent::Typed { .. }
+    | InputEvent::Unnamed { .. }
+    | InputEvent::None => Ok(down),
+  }
+}
+
+fn pressed_down(
+  reading: &mut Reading,
+  button: &str,
+  direction: Direction,
+  down: Option<String>,
+) -> Result<Option<String>, Never> {
+  let Ok(spoken) = spoken_for(button);
+
+  match direction {
+    Direction::Down => Ok(down.or_else(|| Some(spoken.to_string()))),
+    Direction::Up => {
+      reading.held.retain(|held| held != spoken);
+
+      Ok(down)
+    }
+  }
+}
+
+fn chord_of(reading: &mut Reading, down: Option<String>) -> Result<Option<Binding>, Never> {
+  match down {
+    Some(pressed) => {
+      let held: Vec<&str> = reading.held.iter().map(String::as_str).collect();
+      let Ok(binding) = Binding::chord(Input::Pad, &held, &pressed);
+
+      reading.held.push(pressed);
+
+      Ok(Some(binding))
+    }
+    None => Ok(None),
+  }
+}
+
+enum ModifierKey {
+  Yes,
+  No,
+}
+
+fn modifier_key(key: Keysym) -> Result<ModifierKey, Never> {
+  Ok(match key {
     Keysym::Super_L
     | Keysym::Super_R
     | Keysym::Control_L
@@ -206,25 +241,41 @@ fn shortcut(press: ShortcutPress) -> Result<Option<Binding>, Never> {
     | Keysym::Alt_R
     | Keysym::Meta_L
     | Keysym::Meta_R
-    | Keysym::ISO_Level3_Shift => return Ok(None),
-    _ => {}
-  }
+    | Keysym::ISO_Level3_Shift => ModifierKey::Yes,
+    _ => ModifierKey::No,
+  })
+}
 
-  let code = match u16::try_from(press.code) {
-    Ok(code) => KeyCode(code),
-    Err(_outside_evdev) => return Ok(None),
-  };
+fn shortcut(press: ShortcutPress) -> Result<Option<Binding>, Never> {
+  match modifier_key(press.key) {
+    Ok(ModifierKey::Yes) => Ok(None),
+    Ok(ModifierKey::No) => shortcut_code(press),
+  }
+}
+
+fn shortcut_code(press: ShortcutPress) -> Result<Option<Binding>, Never> {
+  match u16::try_from(press.code) {
+    Ok(code) => named_code(KeyCode(code), press),
+    Err(_outside_evdev) => Ok(None),
+  }
+}
+
+fn named_code(code: KeyCode, press: ShortcutPress) -> Result<Option<Binding>, Never> {
   let Ok(known_key) = keys::key_name(code);
-  let name = match known_key {
-    Some(name) => name,
-    None => return Ok(None),
-  };
+
+  match known_key {
+    Some(name) => chord_named(&name, press),
+    None => Ok(None),
+  }
+}
+
+fn chord_named(name: &str, press: ShortcutPress) -> Result<Option<Binding>, Never> {
   let modifiers = u64::from(press.depressed_modifiers);
   let held: Vec<&str> = keys::MODIFIERS
     .iter()
-    .filter_map(|(word, _, mask, _, _)| (modifiers & mask != 0).then_some(*word))
+    .flat_map(|(word, _, mask, _, _)| (modifiers & mask != 0).then_some(*word))
     .collect();
-  let Ok(binding) = Binding::chord(Input::Keyboard, &held, &name);
+  let Ok(binding) = Binding::chord(Input::Keyboard, &held, name);
 
   Ok(Some(binding))
 }
@@ -244,6 +295,75 @@ enum Turned {
   Over,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Patience {
+  Over,
+  Still,
+}
+
+fn patience(waited: Duration, effect: &Action) -> Result<Patience, Never> {
+  Ok(match (waited.cmp(&PATIENCE), effect) {
+    (Ordering::Greater, Action::Settling | Action::Prompting(_) | Action::Keyboard) => {
+      Patience::Over
+    }
+    (Ordering::Greater, Action::Replied(_, _)) | (Ordering::Less | Ordering::Equal, _) => {
+      Patience::Still
+    }
+  })
+}
+
+fn replied_long_enough(now: Instant, when: Instant, over: Duration) -> Result<Turned, Never> {
+  let elapsed = now.time_since_or_zero(when);
+
+  Ok(match elapsed.cmp(&over) {
+    Ordering::Greater => Turned::Over,
+    Ordering::Less | Ordering::Equal => Turned::Again,
+  })
+}
+
+fn keyboard_binding(surface: &mut Surface) -> Result<Option<Binding>, Never> {
+  let Ok(presses) = surface.shortcut_presses();
+
+  Ok(presses.into_iter().find_map(|press| {
+    let Ok(binding) = shortcut(press);
+
+    binding
+  }))
+}
+
+fn kept(moved: Moved) -> Result<table::Change<Moved>, Never> {
+  Ok(match moved {
+    Moved::Already => table::Change::Retain(moved),
+    Moved::Onto | Moved::TookFrom(_) => table::Change::Save(moved),
+  })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shares {
+  Yes,
+  No,
+}
+
+impl From<bool> for Shares {
+  fn from(shares: bool) -> Self {
+    match shares {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+fn bare_press<'a>(bare: &mut BTreeSet<&'a str>, one: &'a Plays) -> Result<(), Never> {
+  match one.binding.held.as_slice() {
+    [] => {
+      bare.insert(one.binding.pressed.as_str());
+    }
+    [_, ..] => {}
+  }
+
+  Ok(())
+}
+
 struct Card {
   effect: Action,
   since: Instant,
@@ -261,65 +381,93 @@ impl Card {
     mut clock: &impl MonotonicClock<Instant = Instant>,
   ) -> Result<Turned, Never> {
     let Ok(now) = monotonic_time().run(&mut clock);
-    let waited = now.saturating_duration_since(self.since);
+    let waited = now.time_since_or_zero(self.since);
 
-    match (waited.cmp(&PATIENCE), &self.effect) {
-      (Ordering::Greater, Action::Settling | Action::Prompting(_) | Action::Keyboard) => {
-        return Ok(Turned::Over);
+    match patience(waited, &self.effect) {
+      Ok(Patience::Over) => Ok(Turned::Over),
+      Ok(Patience::Still) => self.act(surface, clock, now),
+    }
+  }
+
+  fn act(
+    &mut self,
+    surface: &mut Surface,
+    clock: &impl MonotonicClock<Instant = Instant>,
+    now: Instant,
+  ) -> Result<Turned, Never> {
+    let held = std::mem::replace(&mut self.effect, Action::Settling);
+
+    match held {
+      Action::Replied(when, over) => {
+        self.effect = Action::Replied(when, over);
+
+        replied_long_enough(now, when, over)
       }
-      (Ordering::Greater, Action::Replied(_, _)) | (Ordering::Less | Ordering::Equal, _) => {}
+      Action::Settling => self.settle(),
+      Action::Prompting(reading) => self.prompted(reading, clock),
+      Action::Keyboard => self.keyed(surface, clock),
+    }
+  }
+
+  fn settle(&mut self) -> Result<Turned, Never> {
+    let Ok(opened) = Reading::open(&mut self.complained);
+
+    match opened {
+      Some(reading) => {
+        let Ok(waiting) = self.part.waiting();
+
+        self.hint = waiting.to_string();
+        self.effect = Action::Prompting(Box::new(reading));
+      }
+      None => {}
     }
 
-    let heard = match &mut self.effect {
-      Action::Replied(when, over) => {
-        let elapsed = now.saturating_duration_since(*when);
+    Ok(Turned::Again)
+  }
 
-        return Ok(match elapsed.cmp(over) {
-          Ordering::Greater => Turned::Over,
-          Ordering::Less | Ordering::Equal => Turned::Again,
-        });
-      }
-      Action::Settling => {
-        let Ok(opened) = Reading::open(&mut self.complained);
+  fn prompted(
+    &mut self,
+    mut reading: Box<Reading>,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> Result<Turned, Never> {
+    let Ok(heard) = reading.pressed();
 
-        match opened {
-          Some(reading) => {
-            let Ok(waiting) = self.part.waiting();
+    self.effect = Action::Prompting(reading);
+    self.bound(heard, clock)
+  }
 
-            self.hint = waiting.to_string();
-            self.effect = Action::Prompting(Box::new(reading));
-          }
-          None => {}
-        }
+  fn keyed(
+    &mut self,
+    surface: &mut Surface,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> Result<Turned, Never> {
+    self.effect = Action::Keyboard;
+    let Ok(heard) = keyboard_binding(surface);
 
-        return Ok(Turned::Again);
-      }
-      Action::Prompting(reading) => {
-        let Ok(heard) = reading.pressed();
+    self.bound(heard, clock)
+  }
 
-        heard
-      }
-      Action::Keyboard => {
-        let Ok(presses) = surface.shortcut_presses();
+  fn bound(
+    &mut self,
+    heard: Option<Binding>,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> Result<Turned, Never> {
+    match heard {
+      Some(binding) => self.apply_known(&binding, clock),
+      None => Ok(Turned::Again),
+    }
+  }
 
-        presses.into_iter().find_map(|press| {
-          let Ok(binding) = shortcut(press);
-
-          binding
-        })
-      }
-    };
-
-    let binding = match heard {
-      Some(binding) => binding,
-      None => return Ok(Turned::Again),
-    };
-
-    let Ok(known) = known(&binding);
+  fn apply_known(
+    &mut self,
+    binding: &Binding,
+    mut clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> Result<Turned, Never> {
+    let Ok(known) = known(binding);
 
     match known {
       Known::Yes => {
-        let Ok((saying, under)) = self.moving(&binding);
+        let Ok((saying, under)) = self.moving(binding);
         let Ok(replied) = monotonic_time().run(&mut clock);
         let Ok(()) = self.set_prompt(&saying, Under(&under), replied);
       }
@@ -338,66 +486,86 @@ impl Card {
       let Ok(every) = every(&current);
       let Ok(moved) = jobs.add(&every, &self.part.slug, onto);
 
-      Ok(match moved {
-        Moved::Already => table::Change::Retain(moved),
-        Moved::Onto | Moved::TookFrom(_) => table::Change::Save(moved),
-      })
+      kept(moved)
     }));
-    let moved = match updated {
-      Ok(result) => result,
-      Err(fault) => return Ok((fault.to_string(), String::new())),
-    };
+
+    match updated {
+      Ok(moved) => self.said_moved(onto, moved),
+      Err(fault) => Ok((fault.to_string(), String::new())),
+    }
+  }
+
+  fn said_moved(&self, onto: &Binding, moved: Moved) -> Result<(String, String), Never> {
     let Ok(said) = aloud(onto);
     let on = format!("{} is {}", self.part.does, said);
 
-    match moved {
-      Moved::Already => return Ok((format!("{on} already"), String::new())),
-      Moved::Onto | Moved::TookFrom(_) => {}
-    }
+    match &moved {
+      Moved::Already => Ok((format!("{on} already"), String::new())),
+      Moved::Onto | Moved::TookFrom(_) => {
+        let Ok(under) = self.taken_under(onto, &moved);
 
-    let under = match moved {
+        Ok((on, under))
+      }
+    }
+  }
+
+  fn taken_under(&self, onto: &Binding, moved: &Moved) -> Result<String, Never> {
+    match moved {
       Moved::TookFrom(taken) => {
-        let Ok(does) = self.does_of(&taken);
+        let Ok(does) = self.does_of(taken);
         let Ok(word) = self.part.on.word();
 
-        format!("\u{201c}{does}\u{201d} now has no {word}")
+        Ok(format!("\u{201c}{does}\u{201d} now has no {word}"))
       }
-      Moved::Onto => {
-        let Ok(over) = self.over(onto);
-
-        over
-      }
-      Moved::Already => String::new(),
-    };
-
-    Ok((on, under))
+      Moved::Onto => self.over(onto),
+      Moved::Already => Ok(String::new()),
+    }
   }
 
   fn over(&self, onto: &Binding) -> Result<String, Never> {
-    #[cfg_attr(
-      dylint_lib = "explicit028_no_search_in_a_loop",
-      allow(
-        explicit028_no_search_in_a_loop,
-        reason = "the parts of one controller against the words held down on one binding, which is what fits on a card someone is looking at"
-      )
-    )]
-    let still: Vec<String> = self
-      .parts
-      .iter()
-      .filter(|part| part.slug != self.part.slug)
-      .filter(|part| {
-        part
-          .plays
-          .iter()
-          .any(|one| one.binding.held.is_empty() && onto.held.contains(&one.binding.pressed))
-      })
-      .map(|part| part.does.clone())
-      .collect();
+    let held: BTreeSet<&str> = onto.held.iter().map(String::as_str).collect();
+    let mut still: Vec<String> = Vec::new();
+
+    for part in &self.parts {
+      let Ok(()) = self.note_shared(part, &held, &mut still);
+    }
 
     Ok(match still.first() {
       Some(first) => format!("\u{201c}{first}\u{201d} also runs"),
       None => String::new(),
     })
+  }
+
+  fn note_shared(
+    &self,
+    part: &Part,
+    held: &BTreeSet<&str>,
+    still: &mut Vec<String>,
+  ) -> Result<(), Never> {
+    match part.slug.cmp(&self.part.slug) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => self.note_other(part, held, still),
+    }
+  }
+
+  fn note_other(
+    &self,
+    part: &Part,
+    held: &BTreeSet<&str>,
+    still: &mut Vec<String>,
+  ) -> Result<(), Never> {
+    let mut bare = BTreeSet::new();
+
+    for one in &part.plays {
+      let Ok(()) = bare_press(&mut bare, one);
+    }
+
+    match Shares::from(bare.intersection(held).next().is_some()) {
+      Shares::Yes => still.push(part.does.clone()),
+      Shares::No => {}
+    }
+
+    Ok(())
   }
 
   fn does_of(&self, slug: &str) -> Result<String, Never> {
@@ -478,67 +646,90 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
   let Ok(workspace) = line.value(REGISTER_SPECIAL_WORKSPACE);
 
   match workspace {
-    Some(name) => {
-      let operands = line.exactly([]);
-      let [] = operands?;
-      return Ok(Request::RegisterSpecialWorkspace(name.to_owned()));
-    }
-    None => {}
+    Some(name) => register_request(&line, name),
+    None => capture_request(&line),
   }
+}
 
+fn register_request(
+  line: &CommandLine<NoSubcommand>,
+  name: &str,
+) -> Result<Request, ValidationError> {
+  let operands = line.exactly([]);
+  let [] = operands?;
+
+  Ok(Request::RegisterSpecialWorkspace(name.to_owned()))
+}
+
+fn capture_request(line: &CommandLine<NoSubcommand>) -> Result<Request, ValidationError> {
   let operands = line.exactly(NAMED);
   let [slug, input] = operands?;
   let Ok(on) = Input::from_word(input);
 
   match on {
     Some(on_2) => Ok(Request::Capture(slug.clone(), on_2)),
-    None => {
-      let Ok(refusal) = line.refusal(Reason::InvalidValue {
-        of: INPUT,
-        value: input.clone(),
-      });
-
-      Err(refusal)
-    }
+    None => refused_input(line, input),
   }
+}
+
+fn refused_input(
+  line: &CommandLine<NoSubcommand>,
+  input: &String,
+) -> Result<Request, ValidationError> {
+  let Ok(refusal) = line.refusal(Reason::InvalidValue {
+    of: INPUT,
+    value: input.clone(),
+  });
+
+  Err(refusal)
 }
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
 
-  let (slug, on) = match request(&words) {
-    Ok(Request::Capture(slug, on)) => (slug, on),
+  match request(&words) {
+    Ok(Request::Capture(slug, on)) => {
+      let Ok(returned) = open_prompt(slug, on);
+
+      returned
+    },
     Ok(Request::RegisterSpecialWorkspace(name)) => {
       let Ok(status) = register_special_workspace(&name);
-      return status;
+
+      status
     }
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return ExitCode::from(code);
+      ExitCode::from(code)
     }
-  };
+  }
+}
 
+fn open_prompt(slug: String, on: Input) -> Result<ExitCode, Never> {
   let Ok(table) = table::LocalMappings::run(table::table());
   let Ok(front) = table::LocalMappings::run(table::front());
   let Ok(all) = parts(&table, &front, on);
 
-  let part = match all.iter().find(|part| part.slug == slug).cloned() {
-    Some(part) => part,
-    None => {
+  match all.iter().find(|part| part.slug == slug).cloned() {
+    Some(part) => show_prompt(part, all),
+    None => Ok({
       eprintln!("console-input-binding-prompt: this desktop does nothing called {slug}");
-      return ExitCode::FAILURE;
-    }
-  };
 
-  match raised(part, all) {
+      ExitCode::FAILURE
+    })
+  }
+}
+
+fn show_prompt(part: Part, all: Vec<Part>) -> Result<ExitCode, Never> {
+  Ok(match raised(part, all) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       eprintln!("console-input-binding-prompt: {fault}");
 
       ExitCode::FAILURE
     }
-  }
+  })
 }
 
 fn register_special_workspace(name: &str) -> Result<ExitCode, Never> {
@@ -580,12 +771,12 @@ fn card_background(
   let width = saying
     .width
     .max(hint.width)
-    .saturating_add(pad.saturating_mul(2));
+    .within_limits_add(pad.within_limits_multiply(2));
   let height = saying
     .height
-    .saturating_add(between)
-    .saturating_add(hint.height)
-    .saturating_add(pad.saturating_mul(2));
+    .within_limits_add(between)
+    .within_limits_add(hint.height)
+    .within_limits_add(pad.within_limits_multiply(2));
   let Ok(card_wide) = fitted::<u32, i32>(width);
   let Ok(card_tall) = fitted::<u32, i32>(height);
   let Ok(room_wide) = fitted::<u32, i32>(room.width);
@@ -593,15 +784,15 @@ fn card_background(
 
   Ok(Panel {
     at: Point {
-      x: room_wide.saturating_sub(card_wide).saturating_div(2),
-      y: room_tall.saturating_sub(card_tall).saturating_div(2),
+      x: room_wide.within_limits_subtract(card_wide).within_limits_divide(2),
+      y: room_tall.within_limits_subtract(card_tall).within_limits_divide(2),
     },
     size: Size { width, height },
     round: Round(CARD_ROUND),
     fill: wearing.panel,
     edge: Edge::Of {
       wide: CARD_EDGE,
-      color: wearing.coral,
+      color: wearing.pink,
     },
   })
 }
@@ -634,14 +825,14 @@ fn render(card: &Card, room: Size<u32>, wearing: &Wearing) -> Result<Vec<Shape>,
   let Ok(saying_wide) = fitted::<u32, i32>(saying.width);
   let Ok(hint_wide) = fitted::<u32, i32>(hint.width);
   let Ok(saying_tall) = fitted::<u32, i32>(saying.height);
-  let middle = at_x.saturating_add(card_wide.saturating_div(2));
+  let middle = at_x.within_limits_add(card_wide.within_limits_divide(2));
 
   Ok(vec![
     Shape::Panel(background),
     Shape::Text(Text {
       at: Point {
-        x: middle.saturating_sub(saying_wide.saturating_div(2)),
-        y: at_y.saturating_add(PAD),
+        x: middle.within_limits_subtract(saying_wide.within_limits_divide(2)),
+        y: at_y.within_limits_add(PAD),
       },
       width: saying.width,
       said: card.saying.clone(),
@@ -651,11 +842,11 @@ fn render(card: &Card, room: Size<u32>, wearing: &Wearing) -> Result<Vec<Shape>,
     }),
     Shape::Text(Text {
       at: Point {
-        x: middle.saturating_sub(hint_wide.saturating_div(2)),
+        x: middle.within_limits_subtract(hint_wide.within_limits_divide(2)),
         y: at_y
-          .saturating_add(PAD)
-          .saturating_add(saying_tall)
-          .saturating_add(BETWEEN),
+          .within_limits_add(PAD)
+          .within_limits_add(saying_tall)
+          .within_limits_add(BETWEEN),
       },
       width: hint.width,
       said: card.hint.clone(),
@@ -682,15 +873,14 @@ impl std::fmt::Display for Unraised {
   }
 }
 
-fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
-  let Ok(asked) = question(&part);
-  let wearing = LocalPalette::run(worn()).map_err(Unraised::Palette)?;
-  let mut surface = Surface::run(Surface::connect()).map_err(Unraised::Surface)?;
-  let keyboard = match part.on {
+fn keyboard_for(on: Input) -> Result<Keyboard, Never> {
+  Ok(match on {
     Input::Keyboard => Keyboard::Takes,
     Input::Pad => Keyboard::Declines,
-  };
+  })
+}
 
+fn show_layer(surface: &mut Surface, keyboard: Keyboard) -> Result<(), Unraised> {
   surface
     .perform(Surface::show(&Wanted {
       namespace: INPUT_BINDING_PROMPT.to_string(),
@@ -711,6 +901,25 @@ fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
     }))
     .map_err(Unraised::Surface)?;
 
+  Ok(())
+}
+
+fn prompt_surface(on: Input) -> Result<(Wearing, Surface), Unraised> {
+  let wearing = LocalPalette::run(worn()).map_err(Unraised::Palette)?;
+  let mut surface = Surface::run(Surface::connect()).map_err(Unraised::Surface)?;
+  let Ok(keyboard) = keyboard_for(on);
+  let shown = show_layer(&mut surface, keyboard);
+
+  let () = shown?;
+
+  Ok((wearing, surface))
+}
+
+fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
+  let Ok(asked) = question(&part);
+  let on = part.on;
+  let prepared = prompt_surface(on);
+  let (wearing, mut surface) = prepared?;
   let mut clock = &SystemMonotonicClock;
   let Ok(since) = monotonic_time().run(&mut clock);
   let mut card = Card {
@@ -723,30 +932,57 @@ fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
     hint: "\u{2026}".to_string(),
   };
 
-  match card.part.on {
-    Input::Pad => {}
-    Input::Keyboard => match surface.perform(Surface::capture_shortcuts()) {
-      Ok(()) => {
-        let Ok(waiting) = card.part.waiting();
+  let Ok(()) = arm_keyboard(&mut card, &mut surface, &mut clock);
 
-        card.effect = Action::Keyboard;
-        card.hint = waiting.to_string();
-      }
-      Err(fault) => {
-        eprintln!("console-input-binding-prompt: {fault}");
-        let Ok(replied) = monotonic_time().run(&mut clock);
-        let Ok(()) = card.set_prompt(
-          "Keyboard shortcut capture is unavailable",
-          Under(""),
-          replied,
-        );
-      }
-    },
+  finish_prompt(card, surface, &wearing, clock)
+}
+
+fn arm_keyboard(
+  card: &mut Card,
+  surface: &mut Surface,
+  clock: &mut &SystemMonotonicClock,
+) -> Result<(), Never> {
+  match card.part.on {
+    Input::Pad => Ok(()),
+    Input::Keyboard => capture_keys(card, surface, clock),
+  }
+}
+
+fn capture_keys(
+  card: &mut Card,
+  surface: &mut Surface,
+  clock: &mut &SystemMonotonicClock,
+) -> Result<(), Never> {
+  match surface.perform(Surface::capture_shortcuts()) {
+    Ok(()) => {
+      let Ok(waiting) = card.part.waiting();
+
+      card.effect = Action::Keyboard;
+      card.hint = waiting.to_string();
+    }
+    Err(fault) => {
+      eprintln!("console-input-binding-prompt: {fault}");
+      let Ok(replied) = monotonic_time().run(clock);
+      let Ok(()) = card.set_prompt(
+        "Keyboard shortcut capture is unavailable",
+        Under(""),
+        replied,
+      );
+    }
   }
 
+  Ok(())
+}
+
+fn finish_prompt(
+  card: Card,
+  surface: Surface,
+  wearing: &Wearing,
+  clock: &SystemMonotonicClock,
+) -> Result<(), Unraised> {
   let shown = console_core_iteration::iterate(
     (card, Rendered::default(), surface),
-    |(card_2, drew, displayed)| framed(card_2, drew, displayed, &wearing, clock),
+    |(card_2, drew, displayed)| framed(card_2, drew, displayed, wearing, clock),
   )
   .map_err(Unraised::Endless)?;
 
@@ -757,7 +993,7 @@ type Frame = Step<(Card, Rendered, Surface), Result<(), SurfaceError>>;
 
 fn framed(
   mut card: Card,
-  mut drew: Rendered,
+  drew: Rendered,
   mut surface: Surface,
   wearing: &Wearing,
   clock: &impl MonotonicClock<Instant = Instant>,
@@ -765,15 +1001,24 @@ fn framed(
   let Ok(turned) = card.turn(&mut surface, clock);
 
   match turned {
-    Turned::Over => return Ok(Step::Halt(Ok(()))),
-    Turned::Again => {}
+    Turned::Over => Ok(Step::Halt(Ok(()))),
+    Turned::Again => frame_again(card, drew, surface, wearing),
   }
+}
 
+fn frame_again(
+  card: Card,
+  mut drew: Rendered,
+  mut surface: Surface,
+  wearing: &Wearing,
+) -> Result<Frame, Never> {
   match draw_current(&card, &mut drew, &mut surface, wearing) {
-    Ok(()) => {}
-    Err(fault) => return Ok(Step::Halt(Err(fault))),
+    Ok(()) => waited(card, drew, surface),
+    Err(fault) => Ok(Step::Halt(Err(fault))),
   }
+}
 
+fn waited(card: Card, drew: Rendered, mut surface: Surface) -> Result<Frame, Never> {
   Ok(match surface.perform(Surface::wait(&[], Some(A_FRAME))) {
     Ok(()) => Step::Again((card, drew, surface)),
     Err(fault) => Step::Halt(Err(fault)),

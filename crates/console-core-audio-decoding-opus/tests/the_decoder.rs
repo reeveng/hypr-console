@@ -9,6 +9,7 @@
 //! packet that was lost. The checksum covers every sample the decoder returned, bit for bit,
 //! so a rewrite that changes one rounding is red.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_audio_decoding_opus::{Decoder, Error};
 use console_core_checksums::crc32;
 use console_core_number_conversion::{fitted, index};
@@ -130,7 +131,7 @@ fn heard(file: &[u8], listening: Subscriber) -> Result<Audio, FixtureError> {
     for channel in &planar {
       let Ok(length) = fitted::<_, u32>(channel.len());
 
-      samples = samples.saturating_add(length);
+      samples = samples.within_limits_add(length);
 
       for sample in channel {
         bytes.extend_from_slice(&sample.to_bits().to_le_bytes());

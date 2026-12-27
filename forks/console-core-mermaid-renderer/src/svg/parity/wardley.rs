@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use super::*;
 use crate::diagram_theme::{ResolvedStyleProperty, ThemeTarget};
 use crate::family::{TerminalPaint, TerminalPaintPlan};
@@ -810,7 +812,7 @@ fn write_nodes(
     for (index, node) in layout.nodes.iter().enumerate() {
         out.push_str(r#"<g class="wardley-node"#);
 
-        if let Some(class_name) = node.class_name.as_deref().filter(|class| !class.is_empty()) {
+        if let Some(class_name) = node.class_name.as_deref().reject(|class| class.is_empty()) {
             let _ = write!(out, " wardley-node--{}", escape_attr_display(class_name));
         }
 
@@ -1219,7 +1221,7 @@ fn write_defs(
 ) -> Result<()> {
     paint_context
         .plan
-        .charge(layout.links.len().saturating_mul(2))?;
+        .charge(layout.links.len().within_limits_multiply(2))?;
     let diagram_id_2 = escape_attr_display(diagram_id);
     let _ = write!(
         out,
@@ -1280,8 +1282,8 @@ pub(crate) fn render_wardley_diagram_svg_model(
     options: &SvgExecution<'_>,
 ) -> Result<root_svg::RootedSvg> {
     let diagram_id = options.diagram_id_or("wardley");
-    let acc_title = model.acc_title.as_deref().filter(|value| !value.is_empty());
-    let acc_descr = model.acc_descr.as_deref().filter(|value| !value.is_empty());
+    let acc_title = model.acc_title.as_deref().reject(|value| value.is_empty());
+    let acc_descr = model.acc_descr.as_deref().reject(|value| value.is_empty());
     let aria_labelledby = acc_title.map(|_| format!("chart-title-{diagram_id}"));
     let aria_describedby = acc_descr.map(|_| format!("chart-desc-{diagram_id}"));
     let theme = typography_theme.paint_binding();

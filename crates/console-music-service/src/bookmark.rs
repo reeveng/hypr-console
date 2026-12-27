@@ -27,7 +27,7 @@ use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer};
 use console_core_never::Never;
 use console_core_places::{Base, LocalPlaces, Locations};
 
-pub const NOTE: &str = "music-player.playing";
+use console_music_client::NOTE;
 
 const QUEUE: &str = "music-player.queue";
 
@@ -61,10 +61,17 @@ impl LocalBookmarks {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self {
-      places: LocalPlaces,
-      files: LocalFiles,
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
+    |_: &mut ()| {
+      Ok(Self {
+        places: LocalPlaces,
+        files: LocalFiles,
+      })
+    }
   }
 }
 
@@ -102,39 +109,49 @@ pub fn of(said: &str) -> Result<Option<Bookmark>, Never> {
     console_core_initialization_files::Under(UNDER),
   )?;
 
-  let song = match fields.get("song-uri") {
-    Some(uri) => {
-      let Ok(path) = console_core_file_uniform_resource_locators::path(uri);
-
-      match path {
-        Some(matched_song) => matched_song,
-        None => return Ok(None),
-      }
-    }
-    None => match fields.get(SONG) {
-      Some(path) => PathBuf::from(path),
-      None => return Ok(None),
-    },
+  let Ok(song) = bookmark_song(&fields);
+  let song_3 = match song {
+    Some(song_2) => song_2,
+    None => return Ok(None),
   };
 
-  match song.as_os_str().len() {
+  match song_3.as_os_str().len() {
     0 => return Ok(None),
     1.. => {}
   }
 
-  let at = match fields.get(AT).map(|at| at.parse::<f64>()) {
-    Some(Ok(at)) => match (at.is_finite() && at >= 0.0).then_some(at) {
-      Some(seconds) => seconds,
-      None => 0.0,
-    },
-    Some(Err(_that_is_not_a_number)) => 0.0,
-    None => 0.0,
-  };
+  let Ok(at) = bookmark_at(&fields);
 
   Ok(Some(Bookmark {
-    song,
+    song: song_3,
     at: crate::Seconds(at),
   }))
+}
+
+fn bookmark_song(
+  fields: &std::collections::BTreeMap<&str, &str>,
+) -> Result<Option<PathBuf>, Never> {
+  match fields.get("song-uri") {
+    Some(uri) => {
+      let Ok(path) = console_core_file_uniform_resource_locators::path(uri);
+
+      Ok(path)
+    }
+    None => Ok(fields.get(SONG).map(PathBuf::from)),
+  }
+}
+
+fn bookmark_at(fields: &std::collections::BTreeMap<&str, &str>) -> Result<f64, Never> {
+  let position = match fields.get(AT).map(|at| at.parse::<f64>()) {
+    Some(Ok(parsed)) => parsed,
+    None => return Ok(0.0),
+    Some(Err(_invalid_position)) => return Ok(0.0),
+  };
+
+  Ok(match (position.is_finite(), position >= 0.0) {
+    (true, true) => position,
+    (false, _) | (true, false) => 0.0,
+  })
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -191,90 +208,187 @@ pub fn read<Dependency: BookmarkStorage>() -> impl Effect<Option<Bookmark>, Neve
 
 #[must_use]
 fn encode_queue(queue: &SavedQueue) -> Result<String, Never> {
-  use std::fmt::Write;
-  let shuffle = match queue.ordered {
-    Order::Any => "shuffle",
-    Order::AsListed => "listed",
-  };
-  let repeat = match queue.over {
-    Over::On => "none",
-    Over::Again => "track",
-    Over::Round => "queue",
-  };
-  let mode = match queue.context {
-    Context::Library => "",
-    Context::Album => " album",
-    Context::OrderedTracks => " tracks",
-  };
+  let Ok(shuffle) = shuffle_word(queue.ordered);
+  let Ok(repeat) = repeat_word(queue.over);
+  let Ok(mode) = mode_word(queue.context);
   let mut text = format!("{shuffle} {repeat}{mode}\n");
   let mut ranks = vec![0_u32; queue.songs.len()];
 
-  for (rank, song) in (0_u32..).zip(&queue.order) {
+  let Ok(()) = fill_ranks(&mut ranks, &queue.order);
+  let Ok(()) = write_queue_lines(&mut text, &queue.songs, &ranks);
+
+  Ok(text)
+}
+
+fn shuffle_word(ordered: Order) -> Result<&'static str, Never> {
+  Ok(match ordered {
+    Order::Any => "shuffle",
+    Order::AsListed => "listed",
+  })
+}
+
+fn repeat_word(over: Over) -> Result<&'static str, Never> {
+  Ok(match over {
+    Over::On => "none",
+    Over::Again => "track",
+    Over::Round => "queue",
+  })
+}
+
+fn mode_word(context: Context) -> Result<&'static str, Never> {
+  Ok(match context {
+    Context::Library => "",
+    Context::Album => " album",
+    Context::OrderedTracks => " tracks",
+  })
+}
+
+fn fill_ranks(ranks: &mut [u32], order: &[u32]) -> Result<(), Never> {
+  for (rank, song) in (0_u32..).zip(order) {
     let Ok(song_2) = console_core_number_conversion::index(*song);
 
-    {
-      match ranks.get_mut(song_2) {
-        Some(slot) => {
-          *slot = rank;
-        }
-        ::core::option::Option::None => {}
-      };
+    match ranks.get_mut(song_2) {
+      Some(slot) => {
+        *slot = rank;
+      }
+      ::core::option::Option::None => {}
     }
   }
 
-  for (path, rank) in queue.songs.iter().zip(ranks) {
+  Ok(())
+}
+
+fn write_queue_lines(text: &mut String, songs: &[PathBuf], ranks: &[u32]) -> Result<(), Never> {
+  use std::fmt::Write;
+
+  for (path, rank) in songs.iter().zip(ranks) {
     let Ok(url) = console_core_file_uniform_resource_locators::url(path);
     let _written = writeln!(text, "{rank} {url}");
   }
 
-  Ok(text)
+  Ok(())
 }
 
 #[must_use]
 fn decode_queue(text: &str) -> Result<Option<SavedQueue>, Never> {
   let mut lines = text.lines();
-  let (shuffle, repeat_and_context) = match lines.next().and_then(|header| header.split_once(' '))
-  {
+  let Ok(header) = queue_header(lines.next());
+  let header_3 = match header {
+    Some(header_2) => header_2,
+    None => return Ok(None),
+  };
+  let Ok(listed) = queue_songs(lines);
+
+  decoded_queue(header_3, listed)
+}
+
+struct QueueHeader {
+  ordered: Order,
+  over: Over,
+  context: Context,
+}
+
+fn queue_header(line: Option<&str>) -> Result<Option<QueueHeader>, Never> {
+  let (shuffle, repeat_and_context) = match line.and_then(|header| header.split_once(' ')) {
     Some(modes) => modes,
     None => return Ok(None),
   };
-  let ordered = match shuffle {
-    "shuffle" => Order::Any,
-    "listed" => Order::AsListed,
-    _ => return Ok(None),
+  let Ok(ordered) = shuffle_order(shuffle);
+  let ordered_3 = match ordered {
+    Some(ordered_2) => ordered_2,
+    None => return Ok(None),
   };
-  let (repeat, context) = match repeat_and_context.strip_suffix(" album") {
+  let Ok((repeat, context)) = repeat_context(repeat_and_context);
+  let Ok(over) = repeat_over(repeat);
+
+  Ok(over.map(|over_2| QueueHeader {
+    ordered: ordered_3,
+    over: over_2,
+    context,
+  }))
+}
+
+fn shuffle_order(shuffle: &str) -> Result<Option<Order>, Never> {
+  Ok(match shuffle {
+    "shuffle" => Some(Order::Any),
+    "listed" => Some(Order::AsListed),
+    _ => None,
+  })
+}
+
+fn repeat_context(repeat_and_context: &str) -> Result<(&str, Context), Never> {
+  Ok(match repeat_and_context.strip_suffix(" album") {
     Some(mode) => (mode, Context::Album),
     None => match repeat_and_context.strip_suffix(" tracks") {
       Some(mode) => (mode, Context::OrderedTracks),
       None => (repeat_and_context, Context::Library),
     },
-  };
-  let over = match repeat {
-    "none" => Over::On,
-    "track" => Over::Again,
-    "queue" => Over::Round,
-    _ => return Ok(None),
-  };
+  })
+}
+
+fn repeat_over(repeat: &str) -> Result<Option<Over>, Never> {
+  Ok(match repeat {
+    "none" => Some(Over::On),
+    "track" => Some(Over::Again),
+    "queue" => Some(Over::Round),
+    _ => None,
+  })
+}
+
+fn queue_songs<'a>(
+  lines: impl Iterator<Item = &'a str>,
+) -> Result<Option<(Vec<PathBuf>, Vec<(u32, u32)>)>, Never> {
   let mut songs = Vec::new();
   let mut order = Vec::new();
 
   for (index, line) in (0_u32..).zip(lines) {
-    let (rank, url) = match line.split_once(' ') {
-      Some(parts) => parts,
-      None => return Ok(None),
-    };
-    let Ok(path) = console_core_file_uniform_resource_locators::path(url);
+    let Ok(kept) = keep_queue_line(line, index, &mut songs, &mut order);
 
-    match (path, rank.parse::<u32>()) {
-      (Some(song), Ok(position)) => {
-        songs.push(song);
-        order.push((position, index));
-      }
-      (None, _) => return Ok(None),
-      (Some(_), Err(_invalid_rank)) => return Ok(None),
+    match kept {
+      LineKept::Yes => {}
+      LineKept::No => return Ok(None),
     }
   }
+
+  Ok(Some((songs, order)))
+}
+
+enum LineKept {
+  Yes,
+  No,
+}
+
+fn keep_queue_line(
+  line: &str,
+  index: u32,
+  songs: &mut Vec<PathBuf>,
+  order: &mut Vec<(u32, u32)>,
+) -> Result<LineKept, Never> {
+  let (rank, url) = match line.split_once(' ') {
+    Some(parts) => parts,
+    None => return Ok(LineKept::No),
+  };
+  let Ok(path) = console_core_file_uniform_resource_locators::path(url);
+
+  Ok(match (path, rank.parse::<u32>()) {
+    (Some(song), Ok(position)) => {
+      songs.push(song);
+      order.push((position, index));
+      LineKept::Yes
+    }
+    (None, _) => LineKept::No,
+    (Some(_), Err(_invalid_rank)) => LineKept::No,
+  })
+}
+
+fn decoded_queue(
+  header: QueueHeader,
+  listed: Option<(Vec<PathBuf>, Vec<(u32, u32)>)>,
+) -> Result<Option<SavedQueue>, Never> {
+  let (songs, mut order) = match listed {
+    Some(listed_2) => listed_2,
+    None => return Ok(None),
+  };
 
   order.sort_unstable_by_key(|(rank, _)| *rank);
 
@@ -283,17 +397,15 @@ fn decode_queue(text: &str) -> Result<Option<SavedQueue>, Never> {
     .zip(0_u32..)
     .find(|((rank, _), index)| rank != index)
   {
-    Some((_entry, _expected_rank)) => return Ok(None),
-    None => {}
+    Some((_entry, _expected_rank)) => Ok(None),
+    None => Ok(Some(SavedQueue {
+      songs,
+      order: order.into_iter().map(|(_, index)| index).collect(),
+      ordered: header.ordered,
+      over: header.over,
+      context: header.context,
+    })),
   }
-
-  Ok(Some(SavedQueue {
-    songs,
-    order: order.into_iter().map(|(_, index)| index).collect(),
-    ordered,
-    over,
-    context,
-  }))
 }
 
 #[must_use = "this effect does nothing until it is run"]

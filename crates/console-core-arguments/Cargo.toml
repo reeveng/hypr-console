@@ -14,6 +14,7 @@ default = ["std"]
 std = []
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 

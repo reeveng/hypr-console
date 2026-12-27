@@ -200,7 +200,7 @@ impl From<RequestedVisit> for Visit {
   }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestedDirection {
   Left,
@@ -279,7 +279,7 @@ impl RequestedDirection {
   }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Shortcut {
   pub code: u16,
   pub held: u64,
@@ -320,7 +320,7 @@ impl<'de> Deserialize<'de> for Shortcut {
   }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(from = "bool", into = "bool")]
 pub enum LockBehavior {
   EvenThen,
@@ -343,7 +343,7 @@ impl From<LockBehavior> for bool {
   }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(from = "bool", into = "bool")]
 pub enum RepeatMode {
   WhileHeld,

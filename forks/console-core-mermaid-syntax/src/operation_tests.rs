@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use merman_model::operation::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -377,7 +378,7 @@ mod tests {
         let references = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.role == EditorSemanticRole::Reference)
+            .reject(|symbol| symbol.role != EditorSemanticRole::Reference)
             .collect::<Vec<_>>();
         assert_eq!(references.len(), ids.len());
         let mut start = source.find("S0").unwrap();

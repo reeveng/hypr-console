@@ -2,6 +2,7 @@
 //! second is `OpusTags`, and every packet after is audio whose table-of-contents byte says how
 //! long it plays.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::audio::Channels;
@@ -186,7 +187,7 @@ pub fn packet_duration(packet: &[u8]) -> Certain<u64> {
     },
   };
 
-  Ok(frame_duration.saturating_mul(frames))
+  Ok(frame_duration.within_limits_multiply(frames))
 }
 
 impl OpusMapper {

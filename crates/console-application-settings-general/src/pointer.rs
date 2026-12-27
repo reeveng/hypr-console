@@ -110,8 +110,8 @@ fn speed_row(at: &Path) -> Result<Row, Never> {
       }
       Err(InvalidSpeed) => {
         let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::notify(
-            console_notifications::Application("Settings"),
+          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+            console_notifications_client::Application("Settings"),
             "Enter a whole number from -100 to +100",
             None,
           ));
@@ -195,8 +195,8 @@ fn save(
         DispatchResult::Failure(fault) => {
           console_core_logging::warn!("settings-panel: applying pointer setting: {fault}");
           let Ok(()) =
-            console_notifications::LocalNotifications::run(console_notifications::notify(
-              console_notifications::Application("Settings"),
+            console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+              console_notifications_client::Application("Settings"),
               "Pointer setting saved",
               Some("It will apply when Console reloads."),
             ));
@@ -206,8 +206,8 @@ fn save(
       showing.refresh();
     }
     Err(fault) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
         "Could not save pointer setting",
         Some(&fault.to_string()),
       ));

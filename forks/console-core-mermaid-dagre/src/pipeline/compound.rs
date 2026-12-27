@@ -1,5 +1,6 @@
 //! Compound-graph helpers for layout pipelines.
 
+use console_core_iteration::reject::*;
 use crate::graphlib;
 use crate::{EdgeLabel, GraphLabel, NodeLabel};
 
@@ -7,7 +8,7 @@ pub(super) fn remove_border_nodes(g: &mut graphlib::Graph<NodeLabel, EdgeLabel, 
 
     let compound_nodes: Vec<String> = g
         .nodes()
-        .filter(|v| !g.children(v).is_empty())
+        .reject(|v| g.children(v).is_empty())
         .map(|s| s.to_string())
         .collect();
 
@@ -56,7 +57,7 @@ pub(super) fn remove_border_nodes(g: &mut graphlib::Graph<NodeLabel, EdgeLabel, 
 
         let mut lx: f64 = f64::INFINITY;
 
-        'over_id_2: for id in node.border_left.iter().filter_map(|v_2| v_2.as_ref()) {
+        'over_id_2: for id in node.border_left.iter().flat_map(|v_2| v_2.as_ref()) {
             let n = {
                 let optional_n_2 = g.node(id);
 
@@ -74,7 +75,7 @@ pub(super) fn remove_border_nodes(g: &mut graphlib::Graph<NodeLabel, EdgeLabel, 
 
         let mut rx: f64 = f64::NEG_INFINITY;
 
-        'over_id_2: for id in node.border_right.iter().filter_map(|v_3| v_3.as_ref()) {
+        'over_id_2: for id in node.border_right.iter().flat_map(|v_3| v_3.as_ref()) {
             let n = {
                 let optional_n_2 = g.node(id);
 

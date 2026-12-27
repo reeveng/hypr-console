@@ -1,6 +1,8 @@
 //! Local audio comparisons and review decisions. Findings refer to playable paths.
 //! The scanner compares decoded audio and titles without modifying the library.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -12,7 +14,8 @@ use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_places::Base;
 use console_core_places::Locations;
-use console_music_service::{Seconds, decoding};
+use console_music_library::Seconds;
+use console_music_playback::decoding;
 use serde::{Deserialize, Serialize};
 
 use crate::looking::{FileRevision, Song};
@@ -119,8 +122,8 @@ pub enum Evidence {
 impl Evidence {
   pub fn label(self) -> Result<&'static str, Never> {
     Ok(match self {
-      Self::Title => "Similar title · listen to compare",
-      Self::Waveform => "Similar waveform · listen to compare",
+      Self::Title => "Similar title. Listen to compare.",
+      Self::Waveform => "Similar waveform. Listen to compare.",
       Self::IdenticalAudio => "Identical decoded audio",
     })
   }
@@ -199,7 +202,7 @@ impl Capture {
           self.power.0 += mono * mono;
           self.motion.0 += (mono - self.previous.0).powi(2);
           self.previous = SampleAmplitude(mono);
-          self.in_window = self.in_window.saturating_add(1);
+          self.in_window = self.in_window.within_limits_add(1);
 
           match self.in_window.cmp(&target) {
             Ordering::Greater | Ordering::Equal => {
@@ -225,23 +228,23 @@ impl Capture {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => 0,
     };
-    self.frames = self.frames.saturating_add(frames);
-    self.total_micros = self.total_micros.saturating_add(
+    self.frames = self.frames.within_limits_add(frames);
+    self.total_micros = self.total_micros.within_limits_add(
       match frames
-        .saturating_mul(1_000_000)
+        .within_limits_multiply(1_000_000)
         .checked_div(u64::from(rate))
       {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 0,
       },
     );
-    self.blocks = self.blocks.saturating_add(1);
+    self.blocks = self.blocks.within_limits_add(1);
 
     Ok(())
   }
 
   fn finished(self) -> Result<Option<Audio>, Never> {
-    Ok(self.hash.filter(|_| self.frames > 0).map(|hash| Audio {
+    Ok(self.hash.reject(|_| self.frames == 0).map(|hash| Audio {
       hash,
       millis: match self.total_micros.checked_div(1_000) {
         ::core::option::Option::Some(present) => present,
@@ -331,7 +334,7 @@ fn load_audio(
 
   let Ok(stored) = read_json::<Cached, _>(&at).run(files);
 
-  match stored.filter(|cached| cached.path == path && cached.revision == expected) {
+  match stored.reject(|cached| cached.path != path || cached.revision != expected) {
     Some(cached) => return Ok(cached.audio),
     None => {}
   }
@@ -346,7 +349,7 @@ fn load_audio(
   };
   let Ok(after) = FileRevision::of(&song.path).run(files);
 
-  match after.filter(|current| *current == expected) {
+  match after.reject(|current| *current != expected) {
     Some(current) => {
       let saved = Cached {
         path,
@@ -504,7 +507,7 @@ fn normalized(said: &str) -> Result<String, Never> {
   Ok(
     said
       .chars()
-      .filter(|word| word.is_alphanumeric())
+      .reject(|word| !word.is_alphanumeric())
       .flat_map(char::to_lowercase)
       .collect(),
   )
@@ -583,10 +586,10 @@ fn resembles<'a>(
   let mut variation = 0.0;
   let mut level_sum = 0.0;
 
-  for (a, b) in windows.filter(|(left, right)| left.power.0 > 1e-8 && right.power.0 > 1e-8) {
+  for (a, b) in windows.reject(|(left, right)| !(left.power.0 > 1e-8) || !(right.power.0 > 1e-8)) {
     let level = a.power.0.log10();
     let difference = level - b.power.0.log10();
-    used = used.saturating_add(1);
+    used = used.within_limits_add(1);
     total += difference;
     squares += difference * difference;
     level_sum += level;
@@ -633,7 +636,7 @@ pub fn compare(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Finding>, 
           ::core::option::Option::Some(present) => present,
           ::core::option::Option::None => 0,
         };
-        let nearby = lengths.range(second.saturating_sub(2)..=second.saturating_add(2));
+        let nearby = lengths.range(second.within_limits_subtract(2)..=second.within_limits_add(2));
         let Ok(()) = link_waveforms(
           &mut similar,
           audio,
@@ -761,7 +764,7 @@ impl From<bool> for Resemblance {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_music_service::tags::Tags;
+  use console_music_playback::tags::Tags;
 
   struct Title<'a>(&'a str);
 

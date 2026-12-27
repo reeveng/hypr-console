@@ -74,29 +74,76 @@ impl SingleEffectMachine for Notice {
   }
 
   fn handle(state: State, report: Report) -> Result<SingleTransition<State, Effect>, Never> {
-    let (next, effect) = match (state, report) {
+match (state, report) {
       (State::Inspecting, Report::Inspected(Ok(Eligibility::Offer))) => {
+        let (next, effect) = {
         (State::Posting, Some(Effect::Post))
-      }
-      (State::Posting, Report::Posted(Ok(Delivery::Posted))) => {
-        (State::Remembering, Some(Effect::Remember))
-      }
-      (State::Inspecting, Report::Inspected(Ok(Eligibility::Suppressed)))
-      | (State::Posting, Report::Posted(Ok(Delivery::Deferred))) => {
-        (State::Finished(Ok(())), None)
-      }
-      (State::Inspecting, Report::Inspected(Err(fault)))
-      | (State::Posting, Report::Posted(Err(fault))) => (State::Finished(Err(fault)), None),
-      (State::Remembering, Report::Remembered(result)) => (State::Finished(result), None),
-      (unchanged, _) => (unchanged, None),
-    };
-
-    Ok(SingleTransition {
+      };
+        Ok(SingleTransition {
       state: next,
       effect,
     })
+      },
+      (State::Posting, Report::Posted(Ok(Delivery::Posted))) => {
+        let (next, effect) = {
+        (State::Remembering, Some(Effect::Remember))
+      };
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+      (State::Inspecting, Report::Inspected(Ok(Eligibility::Suppressed)))
+      | (State::Posting, Report::Posted(Ok(Delivery::Deferred))) => {
+        let (next, effect) = {
+        (State::Finished(Ok(())), None)
+      };
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+      (State::Inspecting, Report::Inspected(Err(fault)))
+      | (State::Posting, Report::Posted(Err(fault))) => {
+        let (next, effect) = (State::Finished(Err(fault)), None);
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+      split_rest => Self::handle_continued(split_rest.0, split_rest.1),
+    }
   }
 }
+
+impl Notice {
+
+  fn handle_continued(state: State, report: Report) -> Result<SingleTransition<State, Effect>, Never> {
+    match (state, report) {
+      (State::Remembering, Report::Remembered(result)) => {
+        let (next, effect) = (State::Finished(result), None);
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+      split_rest => Self::handle_continued_2(split_rest.0, split_rest.1),
+    }
+  }
+
+  fn handle_continued_2(state: State, report: Report) -> Result<SingleTransition<State, Effect>, Never> {
+    match (state, report) {
+      (unchanged, _) => {
+        let (next, effect) = (unchanged, None);
+        Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+      },
+    }
+  }
+}
+
 
 #[cfg(test)]
 mod tests {

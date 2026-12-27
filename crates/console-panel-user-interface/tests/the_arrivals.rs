@@ -9,8 +9,8 @@ use std::os::fd::AsFd;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_time::Duration;
 
-use console_events::{serving, sources};
-use console_operating_system_linux::latch;
+use console_events_service::{serving, sources};
+use console_operating_system::latch;
 use console_panel_user_interface::{arrivals, frames};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 use console_waiting::{Outcome, Ready, Schedule, clock::LiveClock, until};
@@ -38,7 +38,7 @@ fn a_song_landing_in_a_kept_folder_asks_the_open_card_for_its_rows_again() -> Re
     match serving::LocalRelay::run(serving::serve_until(
       &relay_socket,
       |group, say| sources::LocalSources::run(sources::hold(group, say)),
-      console_events::ipc::Trace::Disabled,
+      console_events_client::ipc::Trace::Disabled,
       &clock,
       stop.waiting.as_fd(),
     )) {

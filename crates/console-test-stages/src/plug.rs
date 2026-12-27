@@ -39,7 +39,7 @@ impl Plugged for Plug<'_> {
 
     plugged
       .into_iter()
-      .filter_map(|path| {
+      .flat_map(|path| {
         let Ok(found) = self.descriptor(&path);
         let descriptor = found?;
 

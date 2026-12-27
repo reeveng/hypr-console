@@ -171,6 +171,7 @@ ours! {
     CalendarPanel, "calendar-panel";
     Camera, "console-application-camera";
     Clipboard, "console-application-clipboard";
+    ClipboardService, "console-clipboard-service";
     Compositor, "console-compositor";
     CompositorService, "console-compositor-service";
     Confirm, "console-confirm";
@@ -217,6 +218,7 @@ ours! {
     SessionStart, "session-start";
     Resume, "console-resume";
     SettingsLoginPattern, "settings-login-pattern";
+    Setup, "console-setup";
     SettingsPanel, "settings-panel";
     SoftwareStore, "console-application-software-store";
     SoundEffect, "console-sound-effect";
@@ -226,9 +228,33 @@ ours! {
     UpdatePattern, "console-update-pattern";
     Viewer, "console-application-media-viewer";
     Volume, "console-volume";
+    Web, "console-web";
     Paper, "console-paper";
     Wallpaper, "console-wallpaper";
     WallpaperRender, "wallpaper-render";
+    ButtonGuide, "console-buttons";
+    Dependencies, "console-dependencies";
+    Home, "console-home";
+    Keyboard, "console-keyboard";
+    Machine, "console-machine";
+    MusicLibrary, "console-application-music-library";
+    ReportCrash, "console-report-crash";
+    ResourceUsage, "console-resource-usage";
+    ResponseTimes, "console-response-times";
+    Say, "console-say";
+    SearchEngine, "console-engine";
+    Updating, "console-updating";
+    UploadErrors, "console-upload-errors";
+    Wifi, "console-wifi";
+    DoNotDisturb, "console-do-not-disturb";
+    Display, "console-display";
+    General, "console-general";
+    Language, "console-language";
+    Power, "console-power";
+    BookAppearance, "console-book-appearance";
+    Security, "console-security";
+    StatusBar, "console-status-bar";
+    Theme, "console-theme";
 }
 
 pub const APPS: [InternalProgram; 12] = [
@@ -256,6 +282,12 @@ pub const CLIPBOARD_COPY_TEXT: Flag = Flag {
   spelling: "--copy-text",
   takes: Takes::None,
   about: "copy UTF-8 text from standard input to the clipboard",
+};
+
+pub const CLIPBOARD_WATCH: Flag = Flag {
+  spelling: "--watch",
+  takes: Takes::None,
+  about: "run the clipboard history service for this session",
 };
 
 pub const CLIPBOARD_READ_TEXT: Flag = Flag {
@@ -343,7 +375,7 @@ pub struct LocalInternalPrograms;
 #[cfg(feature = "std")]
 impl LocalInternalPrograms {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -380,34 +412,52 @@ pub fn beside_this_program<Dependency: InternalPrograms>(
 #[cfg(feature = "std")]
 fn locate(named: &str, programs: &mut impl InternalPrograms) -> Result<PathBuf, Never> {
   let named_path = Path::new(named);
-  let sibling = match Sibling::of(named_path) {
-    Ok(Some(sibling)) => sibling,
-    Ok(None) => return Ok(named_path.to_path_buf()),
-  };
+
+  match Sibling::of(named_path) {
+    Ok(Some(sibling)) => beside_running(sibling, named, programs),
+    Ok(None) => Ok(named_path.to_path_buf()),
+  }
+}
+
+#[cfg(feature = "std")]
+fn beside_running(
+  sibling: Sibling<'_>,
+  named: &str,
+  programs: &mut impl InternalPrograms,
+) -> Result<PathBuf, Never> {
   let running = match programs.current_executable() {
     Ok(running) => running,
     Err(_this_program_cannot_say_where_it_is) => return Ok(PathBuf::from(named)),
   };
-
   let beside = running.parent();
   let above_that = beside.and_then(Path::parent);
-
   let candidates = [beside, above_that]
     .into_iter()
     .flatten()
     .map(|at| at.join(sibling));
 
+  match found(candidates, programs) {
+    Ok(Some(at)) => Ok(at),
+    Ok(None) => Ok(PathBuf::from(named)),
+  }
+}
+
+#[cfg(feature = "std")]
+fn found(
+  candidates: impl IntoIterator<Item = PathBuf>,
+  programs: &mut impl InternalPrograms,
+) -> Result<Option<PathBuf>, Never> {
   for at in candidates {
     match programs.metadata(&at) {
       Ok(entry) => match RegularFile::from(entry.is_file()) {
-        RegularFile::Regular => return Ok(at),
+        RegularFile::Regular => return Ok(Some(at)),
         RegularFile::Other => {}
       },
       Err(_candidate_metadata_unavailable) => continue,
     }
   }
 
-  Ok(PathBuf::from(named))
+  Ok(None)
 }
 
 #[cfg(feature = "std")]

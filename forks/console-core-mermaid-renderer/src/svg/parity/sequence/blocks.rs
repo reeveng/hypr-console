@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::super::*;
 use super::SequenceEmitCheckpoints;
 use super::block_text::{
@@ -294,7 +295,7 @@ fn section_separator_ys(
     sections: &[AltSection<'_>],
     checkpoints: SequenceEmitCheckpoints<'_>,
 ) -> Result<Option<Vec<f64>>> {
-    let mut separator_ys = Vec::with_capacity(sections.len().saturating_sub(1));
+    let mut separator_ys = Vec::with_capacity(sections.len().within_limits_subtract(1));
 
     for (section_index, section) in sections.iter().skip(1).enumerate() {
         checkpoints.checkpoint_loop(section_index)?;

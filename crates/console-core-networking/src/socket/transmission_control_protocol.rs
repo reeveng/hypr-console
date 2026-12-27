@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::storage::BufferRegion;
 use core::fmt;
 use core::fmt::Display;
@@ -172,13 +173,13 @@ impl RoundTripTimeEstimator {
           Measurement {
             smoothed: previous
               .smoothed
-              .saturating_mul(7)
-              .saturating_add(new_rtt)
+              .within_limits_multiply(7)
+              .within_limits_add(new_rtt)
               .div_ceil(8),
             variation: previous
               .variation
-              .saturating_mul(3)
-              .saturating_add(difference)
+              .within_limits_multiply(3)
+              .within_limits_add(difference)
               .div_ceil(4),
           }
         }
@@ -188,10 +189,10 @@ impl RoundTripTimeEstimator {
         },
       };
       self.measurement = Some(estimate);
-      let margin = RTTE_MIN_MARGIN.max(estimate.variation.saturating_mul(RTTE_K));
+      let margin = RTTE_MIN_MARGIN.max(estimate.variation.within_limits_multiply(RTTE_K));
       self.rto = estimate
         .smoothed
-        .saturating_add(margin)
+        .within_limits_add(margin)
         .clamp(RTTE_MIN_RTO, RTTE_MAX_RTO);
       self.rto_count = 0;
 
@@ -414,7 +415,7 @@ impl Timer {
   ) -> core::result::Result<(), console_core_never::Never> {
     *self = Timer::Idle {
       keep_alive_at: interval.map(|interval_2| {
-        let Ok(deadline) = timestamp.saturating_add(interval_2);
+        let Ok(deadline) = timestamp.within_limits_add(interval_2);
         deadline
       }),
     };
@@ -444,7 +445,7 @@ impl Timer {
     match self {
       Timer::Idle { keep_alive_at } => {
         *keep_alive_at = interval.map(|interval_2| {
-          let Ok(deadline) = timestamp.saturating_add(interval_2);
+          let Ok(deadline) = timestamp.within_limits_add(interval_2);
           deadline
         })
       }
@@ -469,7 +470,7 @@ impl Timer {
       | Timer::ZeroWindowProbe { .. } => {
         *self = Timer::Retransmit {
           expires_at: {
-            let Ok(deadline) = timestamp.saturating_add(delay);
+            let Ok(deadline) = timestamp.within_limits_add(delay);
             deadline
           },
         }
@@ -492,7 +493,7 @@ impl Timer {
   ) -> core::result::Result<(), console_core_never::Never> {
     *self = Timer::Close {
       expires_at: {
-        let Ok(deadline) = timestamp.saturating_add(CLOSE_DELAY);
+        let Ok(deadline) = timestamp.within_limits_add(CLOSE_DELAY);
         deadline
       },
     };
@@ -507,7 +508,7 @@ impl Timer {
   ) -> core::result::Result<(), console_core_never::Never> {
     *self = Timer::ZeroWindowProbe {
       expires_at: {
-        let Ok(deadline) = timestamp.saturating_add(delay);
+        let Ok(deadline) = timestamp.within_limits_add(delay);
         deadline
       },
       delay,
@@ -526,7 +527,7 @@ impl Timer {
         delay = (delay * 2).min(duration);
         *self = Timer::ZeroWindowProbe {
           expires_at: {
-            let Ok(deadline) = timestamp.saturating_add(delay);
+            let Ok(deadline) = timestamp.within_limits_add(delay);
             deadline
           },
           delay,
@@ -697,7 +698,7 @@ impl<'a> Socket<'a> {
         remote_last_win: 0,
         remote_win_len: 0,
         remote_win_shift: match console_core_number_conversion::wrapped::<_, u8>(
-          rx_cap_log2.saturating_sub(16).min(14),
+          rx_cap_log2.within_limits_subtract(16).min(14),
         ) {
           Ok(converted_position) => converted_position,
         },
@@ -964,7 +965,7 @@ impl<'a> Socket<'a> {
       self.remote_win_len = 0;
       self.remote_win_scale = None;
       self.remote_win_shift = match console_core_number_conversion::wrapped::<_, u8>(
-        rx_cap_log2.saturating_sub(16).min(14),
+        rx_cap_log2.within_limits_subtract(16).min(14),
       ) {
         Ok(converted_position) => converted_position,
       };
@@ -1525,7 +1526,7 @@ impl<'a> Socket<'a> {
     match inner.window() {
       Some(window) => {
         let Ok(flight) = self.flight_size();
-        Ok(window.saturating_sub(flight))
+        Ok(window.within_limits_subtract(flight))
       }
       None => Ok(self.remote_win_len),
     }

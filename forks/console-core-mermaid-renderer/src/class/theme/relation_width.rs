@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::diagram_theme::{
     FamilyThemeDisposition, FamilyThemeRuleFacet, ResolvedDiagramTheme, ResolvedThemeStyle,
     Specified,
@@ -41,7 +42,7 @@ impl ClassRelationWidthBinding {
         };
         let paint_width = config_origin.and_then(|_| {
             crate::config::config_f64_css_px(config.as_value(), &["themeVariables", "strokeWidth"])
-                .filter(|value| value.is_finite() && *value >= 0.0 && *value <= <f64 as ::core::convert::From<::core::primitive::f32>>::from(f32::MAX))
+                .reject(|value| !value.is_finite() || !(*value >= 0.0) || !(*value <= <f64 as ::core::convert::From<::core::primitive::f32>>::from(f32::MAX)))
                 .map(|value| value as f32)
         });
         Self {

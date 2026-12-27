@@ -15,6 +15,7 @@
 //! covers it made, and the library reads that one file. A book the catalog has
 //! not reached yet is in the library under its file's name until it has.
 
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -98,7 +99,7 @@ pub fn names<Files: filesystem::FileSystem>(
     Ok(
       entries
         .flatten()
-        .filter_map(|entry| match entry.file_name().into_string() {
+        .flat_map(|entry| match entry.file_name().into_string() {
           Ok(name) => Some(name),
           Err(_the_filename_is_not_text) => None,
         })
@@ -150,7 +151,7 @@ pub fn read_catalog(text: &str) -> Result<BTreeMap<String, CatalogEntry>, Never>
     match (parts.next(), parts.next(), parts.next()) {
       (Some(name), Some(title), cover) => {
         let cover_3 = cover
-          .filter(|cover_2| !cover_2.is_empty())
+          .reject(|cover_2| cover_2.is_empty())
           .map(PathBuf::from);
 
         found.insert(
@@ -234,7 +235,7 @@ pub fn search<'a>(books: &'a [Book], search: &str) -> Result<Vec<&'a Book>, Neve
   Ok(
     books
       .iter()
-      .filter(|book| book.title.to_lowercase().contains(&wanted))
+      .reject(|book| !book.title.to_lowercase().contains(&wanted))
       .collect(),
   )
 }

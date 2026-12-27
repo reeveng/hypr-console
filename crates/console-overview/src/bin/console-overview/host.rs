@@ -1,9 +1,9 @@
 use console_compositor::{LocalCompositor, socket::Connection};
 use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
 use console_core_places::{LocalPlaces, Locations};
-use console_draw_surface::{Connections, LocalWayland};
-use console_events::ipc::{ConnectionService, LocalEvents};
-use console_operating_system_linux::unix_datagram::{Datagrams, LocalDatagrams};
+use console_draw_surface::{SurfaceProvider, LocalSurfaces};
+use console_events_client::ipc::{ConnectionService, LocalEvents};
+use console_operating_system::unix_datagram::{Datagrams, LocalDatagrams};
 use console_operating_system_palette::LocalPalette;
 use console_overview::{CachedMetrics, Measure};
 use console_palette::Sources;
@@ -14,7 +14,7 @@ pub(super) trait Services {
   type Files: FileSystem;
   type Sockets: Datagrams;
   type Palette: Sources;
-  type Wayland: Connections;
+  type Surfaces: SurfaceProvider;
   type Compositor: Connection;
   type Relay: ConnectionService;
   type Timing: TimingSources + Journal;
@@ -28,7 +28,7 @@ pub(super) trait Services {
 
   fn palette(&mut self) -> &mut Self::Palette;
 
-  fn wayland(&mut self) -> &mut Self::Wayland;
+  fn surfaces(&mut self) -> &mut Self::Surfaces;
 
   fn compositor(&mut self) -> &mut Self::Compositor;
 
@@ -44,7 +44,7 @@ pub(super) struct LocalHost {
   files: LocalFiles,
   sockets: LocalDatagrams,
   palette: LocalPalette,
-  wayland: LocalWayland,
+  surfaces: LocalSurfaces,
   compositor: LocalCompositor,
   relay: LocalEvents,
   timing: LocalTiming,
@@ -58,7 +58,7 @@ impl Default for LocalHost {
       files: LocalFiles,
       sockets: LocalDatagrams,
       palette: LocalPalette,
-      wayland: LocalWayland,
+      surfaces: LocalSurfaces,
       compositor: LocalCompositor::default(),
       relay: LocalEvents::default(),
       timing: LocalTiming,
@@ -72,7 +72,7 @@ impl Services for LocalHost {
   type Files = LocalFiles;
   type Sockets = LocalDatagrams;
   type Palette = LocalPalette;
-  type Wayland = LocalWayland;
+  type Surfaces = LocalSurfaces;
   type Compositor = LocalCompositor;
   type Relay = LocalEvents;
   type Timing = LocalTiming;
@@ -94,8 +94,8 @@ impl Services for LocalHost {
     &mut self.palette
   }
 
-  fn wayland(&mut self) -> &mut Self::Wayland {
-    &mut self.wayland
+  fn surfaces(&mut self) -> &mut Self::Surfaces {
+    &mut self.surfaces
   }
 
   fn compositor(&mut self) -> &mut Self::Compositor {

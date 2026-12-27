@@ -4,6 +4,7 @@
 //! split of the second and the position is the difference of their lengths. Upstream kept an
 //! index into the slice instead, which every read had to check against the end by hand.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::{cmp::Ordering, io};
 
 use console_core_bytes::{Cursor, Truncated};
@@ -47,11 +48,11 @@ impl<'a> BufReader<'a> {
     let scanned = match region.len().cmp(&pattern.len()) {
       Ordering::Less => rest.split_at_checked(region.len()),
       Ordering::Equal | Ordering::Greater => (pattern.len()
-        ..=region.len().saturating_add(step.max(1)))
+        ..=region.len().within_limits_add(step.max(1)))
         .step_by(step.max(1))
         .find(|end| {
           *end >= region.len()
-            || region.get(end.saturating_sub(pattern.len())..*end) == Some(pattern)
+            || region.get(end.within_limits_subtract(pattern.len())..*end) == Some(pattern)
         })
         .and_then(|end| rest.split_at_checked(end.min(rest.len()))),
     };
@@ -125,7 +126,7 @@ impl ReadBytes for BufReader<'_> {
   #[inline(always)]
   fn pos(&self) -> u64 {
     let Ok(rest) = self.cursor.rest();
-    let Ok(position) = fitted::<_, u64>(self.whole.len().saturating_sub(rest.len()));
+    let Ok(position) = fitted::<_, u64>(self.whole.len().within_limits_subtract(rest.len()));
 
     position
   }

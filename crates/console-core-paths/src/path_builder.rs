@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -496,7 +497,7 @@ impl PathBuilder {
       _ => {
         let Ok(base) = fixed_index(self.points.len());
         let Ok(addition) = other.contour.start();
-        let Ok(contour) = self.contour.with_start(base.saturating_add(addition));
+        let Ok(contour) = self.contour.with_start(base.within_limits_add(addition));
         self.contour = contour;
       }
     }

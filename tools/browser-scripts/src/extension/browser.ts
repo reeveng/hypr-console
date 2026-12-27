@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { pipe } from "effect/Function"
 
-import { when } from "../decision"
+import { reject, rejectSome, when } from "../decision"
 import {
   Command, type Bookmark, type BookmarkNode, type BrowserApi, type CommandOutcome,
   type Completion, type Message, type Sender, type Tab,
@@ -45,7 +45,7 @@ const answer = (said: Message | null, from: Sender) => Match.value(said).pipe(
   Match.when({ say: "ask" }, ({ query, engine }) => acknowledge(request(() =>
     browser.search.search({
       query,
-      ...pipe(Option.fromNullishOr(engine), Option.filter((name) => name.length > 0),
+      ...pipe(Option.fromNullishOr(engine), rejectSome((name) => name.length === 0),
         Option.map((name) => ({ engine: name })), Option.getOrElse(() => ({}))),
     })
   ))),
@@ -94,7 +94,7 @@ const under = (nodes: readonly BookmarkNode[]): Bookmark[] => nodes.flatMap((nod
     onSome: under,
     onNone: () => pipe(
       Option.fromNullishOr(node.url),
-      Option.filter((url) => url.length > 0),
+      rejectSome((url) => url.length === 0),
       Option.map((url) => ({
         id: node.id,
         url,
@@ -210,8 +210,8 @@ const sweep = Effect.gen(function* () {
   const identities = yield* request(() => browser.contextualIdentities.query({}))
   const tabs = yield* request(() => browser.tabs.query({}))
   const held = new Set(tabs.map((tab) => tab.cookieStoreId))
-  const empty = identities.filter((identity) =>
-    identity.name.startsWith(ONCE) && !held.has(identity.cookieStoreId)
+  const empty = reject(identities, (identity) =>
+    !identity.name.startsWith(ONCE) || held.has(identity.cookieStoreId)
   )
   yield* Effect.forEach(empty, (identity) =>
     request(() => browser.contextualIdentities.remove(identity.cookieStoreId)),

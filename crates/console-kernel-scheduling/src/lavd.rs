@@ -1,3 +1,7 @@
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply,
+};
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use core::cmp::Ordering;
 
@@ -31,15 +35,15 @@ fn log2(of: u64) -> Result<u32, Never> {
 }
 
 fn factor(of: Frequency) -> Result<u64, Never> {
-  Ok(u64::from(of.per_second.min(FREQUENCY_MAX)).saturating_add(1))
+  Ok(u64::from(of.per_second.min(FREQUENCY_MAX)).within_limits_add(1))
 }
 
 fn reverse_runtime(of: Duration) -> Result<u64, Never> {
-  let shorter = RUNTIME_MAX.saturating_sub(of).as_micros();
-  let steps = shorter.saturating_div(SLICE_MIN.as_micros());
+  let shorter = RUNTIME_MAX.within_limits_subtract(of).as_micros();
+  let steps = shorter.within_limits_divide(SLICE_MIN.as_micros());
 
   Ok(match u64::try_from(steps) {
-    Ok(steps_2) => steps_2.saturating_add(1),
+    Ok(steps_2) => steps_2.within_limits_add(1),
     Err(_too_large) => 1,
   })
 }
@@ -47,18 +51,18 @@ fn reverse_runtime(of: Duration) -> Result<u64, Never> {
 fn criticality(of: Statistics) -> Result<Criticality, Never> {
   let Ok(waits) = factor(of.waits);
   let Ok(wakes) = factor(of.wakes_others);
-  let Ok(chain) = log2(waits.saturating_mul(wakes));
+  let Ok(chain) = log2(waits.within_limits_multiply(wakes));
   let Ok(runtime) = reverse_runtime(of.average_runtime);
   let Ok(brevity) = log2(runtime);
-  let sum = chain.saturating_add(brevity);
+  let sum = chain.within_limits_add(brevity);
 
-  Ok(Criticality(sum.saturating_mul(sum)))
+  Ok(Criticality(sum.within_limits_multiply(sum)))
 }
 
 fn deadline(of: &Runnable) -> Result<Instant, Never> {
   let Ok(Criticality(critical)) = criticality(of.statistics);
 
-  let window = match TARGETED_LATENCY.checked_div(critical.saturating_add(1)) {
+  let window = match TARGETED_LATENCY.checked_div(critical.within_limits_add(1)) {
     Some(window) => window,
     None => TARGETED_LATENCY,
   };
@@ -107,11 +111,11 @@ impl Scheduler for Lavd {
   ) -> Result<Cores, Never> {
     let required = demand
       .millicores
-      .saturating_mul(HEADROOM_PERCENT)
-      .saturating_div(100);
-    let whole = present.count.saturating_mul(MILLICORES_PER_CORE);
+      .within_limits_multiply(HEADROOM_PERCENT)
+      .within_limits_divide(100);
+    let whole = present.count.within_limits_multiply(MILLICORES_PER_CORE);
 
-    let target = match (mode, required.saturating_mul(2).cmp(&whole)) {
+    let target = match (mode, required.within_limits_multiply(2).cmp(&whole)) {
       (EnergyMode::HighPower, _)
       | (EnergyMode::Automatic, Ordering::Equal | Ordering::Greater) => {
         return Ok(present);

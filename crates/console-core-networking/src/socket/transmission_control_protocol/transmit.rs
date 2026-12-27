@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::*;
 use crate::storage::BufferRegion;
 
@@ -23,7 +24,7 @@ impl Socket<'_> {
       match (self.remote_last_ts, self.timeout) {
         (Some(remote_last_ts), Some(timeout)) => {
           timestamp >= {
-            let Ok(deadline) = remote_last_ts.saturating_add(timeout);
+            let Ok(deadline) = remote_last_ts.within_limits_add(timeout);
             deadline
           }
         }
@@ -71,7 +72,7 @@ impl Socket<'_> {
     let local_mss = internet_packet_size_limit
       .wrapping_sub(ip_header_len)
       .wrapping_sub(TCP_HEADER_LEN);
-    let effective_mss = local_mss.min(self.remote_mss).saturating_sub(options_len);
+    let effective_mss = local_mss.min(self.remote_mss).within_limits_subtract(options_len);
 
     let data_in_flight = self.remote_last_seq != self.local_seq_no;
 
@@ -346,13 +347,13 @@ impl Socket<'_> {
   {
     use crate::explicit_answers::ZeroWindowProbe;
     let Ok(header) = segment.header_len();
-    let options = header.saturating_sub(TCP_HEADER_LEN);
+    let options = header.within_limits_subtract(TCP_HEADER_LEN);
     let Ok(limit) = cx.internet_packet_size_limit();
     let Ok(ip_header) = ip.header_len();
     let local = limit
-      .saturating_sub(ip_header)
-      .saturating_sub(TCP_HEADER_LEN);
-    let maximum = local.min(self.remote_mss).saturating_sub(options);
+      .within_limits_subtract(ip_header)
+      .within_limits_subtract(TCP_HEADER_LEN);
+    let maximum = local.min(self.remote_mss).within_limits_subtract(options);
 
     match crate::explicit_answers::Flag::from(self.pending_fast_retransmit) {
       crate::explicit_answers::Flag::Set => {
@@ -515,7 +516,7 @@ impl Socket<'_> {
         let Ok(length) = console_core_number_conversion::fitted::<_, u32>(data.len());
         let Ok(queued) = self.tx_buffer.len();
         let Ok(control) =
-          self.segment_control(region.offset.saturating_add(length).cmp(&queued), data);
+          self.segment_control(region.offset.within_limits_add(length).cmp(&queued), data);
         repr.control = control;
       }
 
@@ -786,7 +787,7 @@ impl Socket<'_> {
     };
     let timeout = match self.timeout {
       Some(delay) => {
-        let Ok(at) = last.saturating_add(delay);
+        let Ok(at) = last.within_limits_add(delay);
         PollAt::Time(at)
       }
       None => PollAt::Ingress,

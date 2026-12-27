@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::presentation::SourcePresentationConfig;
 use crate::*;
 use futures::executor::block_on;
@@ -3953,7 +3954,7 @@ fn parse_flowchart_editor_facts_emit_label_payload_spans() {
         facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.detail.as_deref() == Some("flowchart edge label"))
+            .reject(|symbol| symbol.detail.as_deref() != Some("flowchart edge label"))
             .count(),
         1
     );
@@ -4303,7 +4304,7 @@ fn flowchart_directive_targets_remain_references_before_later_definitions() {
     let roles: Vec<_> = facts
         .symbols
         .iter()
-        .filter(|symbol| symbol.name == "Future")
+        .reject(|symbol| symbol.name != "Future")
         .map(|symbol| symbol.role)
         .collect();
     assert_eq!(
@@ -4329,7 +4330,7 @@ fn flowchart_node_occurrences_only_define_the_first_implicit_node() {
     let a_roles: Vec<_> = facts
         .symbols
         .iter()
-        .filter(|symbol| symbol.name == "A")
+        .reject(|symbol| symbol.name != "A")
         .map(|symbol| symbol.role)
         .collect();
     assert_eq!(
@@ -4353,7 +4354,7 @@ fn flowchart_node_occurrences_only_define_the_first_implicit_node() {
     let explicit_a_roles: Vec<_> = explicit_facts
         .symbols
         .iter()
-        .filter(|symbol| symbol.name == "A")
+        .reject(|symbol| symbol.name != "A")
         .map(|symbol| symbol.role)
         .collect();
     assert_eq!(

@@ -18,31 +18,20 @@ fn row(line: &str) -> Result<Option<(String, String)>, Never> {
     Some(row) => row,
     None => return Ok(None),
   };
-
   let mut fields = row.split(" | ");
-
-  let said = match fields.next() {
-    Some(said) => said,
-    None => return Ok(None),
+  let (name, written) = match (fields.next(), fields.next()) {
+    (Some(name), Some(code)) => (name.trim_matches('`'), code.trim_matches('`')),
+    _ => return Ok(None),
   };
-
-  let name = said.trim_matches('`');
-
-  let written = match fields.next() {
-    Some(written) => written,
-    None => return Ok(None),
-  };
-
-  let code = match written.trim_matches('`').strip_prefix('#') {
+  let code = match written.strip_prefix('#') {
     Some(code) => code,
     None => return Ok(None),
   };
-
-  let sound = |text: &str, of: &dyn Fn(char) -> bool| !text.is_empty() && text.chars().all(of);
-  let named = sound(name, &|letter| {
-    letter.is_ascii_alphanumeric() || letter == '_'
-  });
-  let colored = code.len() == 6 && sound(code, &|digit| digit.is_ascii_hexdigit());
+  let named = !name.is_empty()
+    && name
+      .chars()
+      .all(|letter| letter.is_ascii_alphanumeric() || letter == '_');
+  let colored = code.len() == 6 && code.chars().all(|digit| digit.is_ascii_hexdigit());
 
   Ok((named && colored).then(|| (name.to_string(), code.to_string())))
 }

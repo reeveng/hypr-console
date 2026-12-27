@@ -1,5 +1,6 @@
 //! Axes of variation in a variable font.
 
+use console_core_iteration::reject::*;
 use alloc::vec;
 use console_core_font_reading::{
   FontRef, TableProvider,
@@ -13,6 +14,75 @@ use crate::{
   setting::VariationSetting,
   string::NameId,
 };
+
+fn axis_record(
+  axes: &AxisCollection<'_>,
+  index: u64,
+) -> core::result::Result<Option<fvar::VariationAxisRecord>, console_core_never::Never> {
+  let checked_value = match axes.fvar.as_ref() {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+
+  axis_record_in(checked_value, index)
+}
+
+fn axis_record_in(
+  fvar: &Fvar<'_>,
+  index: u64,
+) -> core::result::Result<Option<fvar::VariationAxisRecord>, console_core_never::Never> {
+  let axes = match fvar.axes() {
+    Ok(value) => Some(value),
+    Err(_invalid_axes) => None,
+  };
+  let axes_2 = match axes {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+
+  Ok(::core::option::Option::<&_>::copied(axes_2.get({
+    let Ok(position) = console_core_number_conversion::index(index);
+    position
+  })))
+}
+
+fn instance_record<'a>(
+  instances: &NamedInstanceCollection<'a>,
+  index: u64,
+) -> core::result::Result<Option<fvar::InstanceRecord<'a>>, console_core_never::Never> {
+  let fvar = match instances.axes.fvar.as_ref() {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+
+  instance_record_in(fvar, index)
+}
+
+fn instance_record_in<'a>(
+  fvar: &Fvar<'a>,
+  index: u64,
+) -> core::result::Result<Option<fvar::InstanceRecord<'a>>, console_core_never::Never> {
+  let instances = match fvar.instances() {
+    Ok(value) => Some(value),
+    Err(_invalid_instances) => None,
+  };
+  let instances_2 = match instances {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+  let record = instances_2.get(index);
+
+  instance_at(record)
+}
+
+fn instance_at<'a>(
+  record: Result<fvar::InstanceRecord<'a>, console_core_font_reading::ReadError>,
+) -> core::result::Result<Option<fvar::InstanceRecord<'a>>, console_core_never::Never> {
+  Ok(match record {
+    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+  })
+}
 
 #[doc = " Axis of variation in a variable font."]
 #[doc = ""]
@@ -190,32 +260,16 @@ impl<'a> AxisCollection<'a> {
     &self,
     index: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<Axis>, console_core_never::Never> {
-    let checked_value = match self.fvar.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let record = match ::core::option::Option::<&_>::copied(
-      (match match checked_value.axes() {
-        Ok(value) => Some(value),
-        Err(_invalid_axes) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      })
-      .get({
-        let Ok(position) = console_core_number_conversion::index(index);
-        position
-      }),
-    ) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(index);
+    let Ok(record) = axis_record(self, fixed_index);
+    let record_2 = match record {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
 
     Ok(Some(Axis {
       index: fixed_index,
-      record,
+      record: record_2,
     }))
   }
 
@@ -227,7 +281,8 @@ impl<'a> AxisCollection<'a> {
   #[doc = " # use console_core_font_metrics::prelude::*;"]
   #[doc = " # fn wrapper(font: &FontRef) {"]
   #[doc = " let Ok(opsz) = Tag::new(b\"opsz\");"]
-  #[doc = " assert_eq!(font.axes().get_by_tag(opsz).map(|axis| axis.tag()), Some(opsz));"]
+  #[doc = " let Ok(axis) = font.axes().get_by_tag(opsz);"]
+  #[doc = " assert_eq!(axis.map(|axis| axis.tag()), Some(Ok(opsz)));"]
   #[doc = " # }"]
   #[doc = " ```"]
   #[must_use]
@@ -307,8 +362,9 @@ impl<'a> AxisCollection<'a> {
   #[doc = " # use console_core_font_metrics::prelude::*;"]
   #[doc = " # fn wrapper(font: &FontRef) {"]
   #[doc = " let axes = font.axes();"]
-  #[doc = " let mut location = vec![NormalizedCoord::default(); axes.len()];"]
-  #[doc = " axes.location_to_slice([(\"wght\", 250.0), (\"wdth\", 75.0)], &mut location);"]
+  #[doc = " let Ok(count) = axes.len();"]
+  #[doc = " let mut location = vec![NormalizedCoord::default(); count];"]
+  #[doc = " let Ok(()) = axes.location_to_slice([(\"wght\", 250.0), (\"wdth\", 75.0)], &mut location);"]
   #[doc = " # }"]
   #[doc = " ```"]
   pub fn location_to_slice<I>(
@@ -366,16 +422,16 @@ impl<'a> AxisCollection<'a> {
   #[doc = " // Assuming a font contains a single \"wght\" (weight) axis with range"]
   #[doc = " // 100-900:"]
   #[doc = " let axes = font.axes();"]
-  #[doc = " let filtered: Vec<_> = axes"]
-  #[doc = "     .filter([(\"wght\", 400.0), (\"opsz\", 100.0), (\"wght\", 1200.0)])"]
-  #[doc = "     .collect();"]
+  #[doc = " let Ok(settings) = axes"]
+  #[doc = "     .resolve_settings([(\"wght\", 400.0), (\"opsz\", 100.0), (\"wght\", 1200.0)]);"]
+  #[doc = " let resolved: Vec<_> = settings.collect();"]
   #[doc = " // The first \"wght\" and \"opsz\" settings are dropped and the final"]
   #[doc = " // \"wght\" axis is clamped to the maximum value of 900."]
-  #[doc = " assert_eq!(&filtered, &[(\"wght\", 900.0).into()]);"]
+  #[doc = " assert_eq!(&resolved, &[(\"wght\", 900.0).into()]);"]
   #[doc = " # }"]
   #[doc = " ```"]
   #[must_use = "iterators are lazy and must be consumed"]
-  pub fn filter<I>(
+  pub fn resolve_settings<I>(
     &self,
     settings: I,
   ) -> core::result::Result<
@@ -410,50 +466,47 @@ impl<'a> AxisCollection<'a> {
       .min(65_535)
     ];
 
-    for (axis, result) in ({
-      let Ok(explicit_value) = self.iter();
-      explicit_value
-    })
-    .zip(results.as_mut_slice())
-    {
-      result.tag = {
-        let Ok(explicit_value) = axis.tag();
-        explicit_value
-      };
-      result.min = {
-        let Ok(explicit_value) = axis.min_value();
-        explicit_value
-      };
-      result.max = {
-        let Ok(explicit_value) = axis.max_value();
-        explicit_value
-      };
-      result.value = {
-        let Ok(explicit_value) = axis.default_value();
-        explicit_value
+    let Ok(axes) = self.iter();
+
+    for (axis, result) in axes.zip(&mut results) {
+      let Ok(tag) = axis.tag();
+      let Ok(min) = axis.min_value();
+      let Ok(max) = axis.max_value();
+      let Ok(value) = axis.default_value();
+      *result = Entry {
+        tag,
+        min,
+        max,
+        value,
+        present: false,
       };
     }
 
     for setting in settings {
-      let setting_2 = <_ as ::core::convert::Into<
-        crate::setting::Setting<::core::primitive::f32>,
-      >>::into(setting);
+      let Ok(()) = apply_setting(&mut results, Into::<VariationSetting>::into(setting));
+    }
 
-      for entry in results.as_mut_slice() {
-        match console_core_computer_concepts::Equality::from(entry.tag == setting_2.selector) {
+    fn apply_setting(
+      results: &mut [Entry],
+      setting: crate::setting::Setting<f32>,
+    ) -> core::result::Result<(), console_core_never::Never> {
+      for entry in results {
+        match console_core_computer_concepts::Equality::from(entry.tag == setting.selector) {
           console_core_computer_concepts::Equality::Equal => {
-            entry.value = setting_2.value.max(entry.min).min(entry.max);
+            entry.value = setting.value.max(entry.min).min(entry.max);
             entry.present = true;
           }
           console_core_computer_concepts::Equality::Unequal => {}
         }
       }
+
+      Ok(())
     }
 
     Ok(
       results
         .into_iter()
-        .filter(|entry| entry.present)
+        .reject(|entry| !entry.present)
         .map(|entry| {
           let Ok(explicit_value) = VariationSetting::new(entry.tag, entry.value);
           explicit_value
@@ -473,7 +526,7 @@ impl<'a> AxisCollection<'a> {
       (0..(match self.len() {
         Ok(position) => position,
       }))
-        .filter_map(move |i| {
+        .flat_map(move |i| {
           let Ok(explicit_value) = copy.get(i);
           explicit_value
         }),
@@ -528,7 +581,9 @@ impl<'a> NamedInstance<'a> {
   #[doc = " ```rust"]
   #[doc = " # use console_core_font_metrics::prelude::*;"]
   #[doc = " # fn wrapper(font: &FontRef) {"]
-  #[doc = " let location = font.named_instances().get(0).unwrap().location();"]
+  #[doc = " let Ok(instance) = font.named_instances().get(0);"]
+  #[doc = " let instance = instance.expect(\"No named instance\");"]
+  #[doc = " let Ok(location) = instance.location();"]
   #[doc = " # }"]
   #[doc = " ```"]
   #[must_use]
@@ -552,9 +607,11 @@ impl<'a> NamedInstance<'a> {
   #[doc = " ```rust"]
   #[doc = " # use console_core_font_metrics::prelude::*;"]
   #[doc = " # fn wrapper(font: &FontRef) {"]
-  #[doc = " let instance = font.named_instances().get(0).unwrap();"]
-  #[doc = " let mut location = vec![NormalizedCoord::default(); instance.user_coords().count()];"]
-  #[doc = " instance.location_to_slice(&mut location);"]
+  #[doc = " let Ok(instance) = font.named_instances().get(0);"]
+  #[doc = " let instance = instance.expect(\"No named instance\");"]
+  #[doc = " let Ok(coords) = instance.user_coords();"]
+  #[doc = " let mut location = vec![NormalizedCoord::default(); coords.count()];"]
+  #[doc = " let Ok(()) = instance.location_to_slice(&mut location);"]
   #[doc = " # }"]
   #[doc = " ```"]
   pub fn location_to_slice(
@@ -641,32 +698,16 @@ impl<'a> NamedInstanceCollection<'a> {
     &self,
     index: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<NamedInstance<'a>>, console_core_never::Never> {
-    let record = match match (match match (match self.axes.fvar.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    })
-    .instances()
-    {
-      Ok(value) => Some(value),
-      Err(_invalid_instances) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    })
-    .get({
-      let Ok(value) = console_core_number_conversion::fitted::<_, u64>(index);
-      value
-    }) {
-      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
+    let Ok(position) = console_core_number_conversion::fixed_index(index);
+    let Ok(record) = instance_record(self, position);
+    let record_2 = match record {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
 
     Ok(Some(NamedInstance {
       axes: self.axes.clone(),
-      record,
+      record: record_2,
     }))
   }
 
@@ -684,7 +725,7 @@ impl<'a> NamedInstanceCollection<'a> {
       (0..(match self.len() {
         Ok(position) => position,
       }))
-        .filter_map(move |i| {
+        .flat_map(move |i| {
           let Ok(explicit_value) = copy.get(i);
           explicit_value
         }),
@@ -788,7 +829,7 @@ mod tests {
   }
 
   #[test]
-  fn filter() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+  fn resolves_axis_settings() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
     let font = FontRef::from_index(VAZIRMATN_VAR, 0)?;
 
     let axes = {
@@ -797,14 +838,14 @@ mod tests {
     };
 
     let drop_missing: Vec<_> = ({
-      let Ok(explicit_value) = axes.filter(&[("slnt", 25.0), ("wdth", 50.0)]);
+      let Ok(explicit_value) = axes.resolve_settings(&[("slnt", 25.0), ("wdth", 50.0)]);
       explicit_value
     })
     .collect();
     assert_eq!(&drop_missing, &[]);
 
     let clamp: Vec<_> = ({
-      let Ok(explicit_value) = axes.filter(&[("wght", 50.0)]);
+      let Ok(explicit_value) = axes.resolve_settings(&[("wght", 50.0)]);
       explicit_value
     })
     .collect();
@@ -819,7 +860,7 @@ mod tests {
     );
 
     let drop_missing_and_clamp: Vec<_> = ({
-      let Ok(explicit_value) = axes.filter(&[("slnt", 25.0), ("wght", 1000.0)]);
+      let Ok(explicit_value) = axes.resolve_settings(&[("slnt", 25.0), ("wght", 1000.0)]);
       explicit_value
     })
     .collect();
@@ -834,7 +875,7 @@ mod tests {
     );
 
     let drop_duplicate_and_missing: Vec<_> = ({
-      let Ok(explicit_value) = axes.filter(&[("wght", 400.0), ("opsz", 100.0), ("wght", 120.5)]);
+      let Ok(explicit_value) = axes.resolve_settings(&[("wght", 400.0), ("opsz", 100.0), ("wght", 120.5)]);
       explicit_value
     })
     .collect();

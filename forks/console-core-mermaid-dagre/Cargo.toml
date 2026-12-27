@@ -13,6 +13,8 @@ keywords = ["graph", "layout", "dagre", "diagrams"]
 categories = ["visualization"]
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 console-core-geometry = { path = "../../crates/console-core-geometry" }
 dugong-graphlib = { package = "console-core-mermaid-graph", path = "../console-core-mermaid-graph", version = "=0.10.0-alpha.2" }
 console-core-perfect-hash = { path = "../../crates/console-core-perfect-hash", features = ["std"] }

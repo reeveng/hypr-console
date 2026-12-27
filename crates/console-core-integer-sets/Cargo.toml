@@ -14,6 +14,8 @@ font-types = ["dep:console-core-font-types"]
 serde = ["dep:serde"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 console-core-font-types = { path = "../console-core-font-types", optional = true, default-features = false }

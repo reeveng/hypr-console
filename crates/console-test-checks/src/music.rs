@@ -31,14 +31,15 @@
 //! press and written back after the last one, and a machine that had none has
 //! none afterwards.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 
 use console_awake::InhibitReason;
 use console_core_never::Never;
 use console_core_places::{APPLICATION, Base};
-use console_music_service::answers::{NAME, OBJECT, PLAYER, Status};
-use console_music_service::bookmark::NOTE;
+use console_music_client::answers::{NAME, OBJECT, PLAYER, Status};
+use console_music_client::NOTE;
 use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, failed};
 use console_test_stages::device::{Device, Outcome, PATIENCE, Ready};
 
@@ -126,31 +127,37 @@ enum ShuffleRequest {
 }
 
 fn there(stage: &mut Device) -> CheckResult {
+  let songs = ready_library(stage)?;
+
+  walked_shuffle(stage, &songs)
+}
+
+fn ready_library(stage: &mut Device) -> Result<Vec<String>, Why> {
   let Ok(playing) = playing(stage);
 
   match playing {
-    Ready::Yes => {
-      return cannot(
-        "this machine is already playing something, and the check would have to stop it",
-      );
-    }
-    Ready::NotYet => {}
+    Ready::Yes => Err(Why::Cannot(
+      "this machine is already playing something, and the check would have to stop it"
+        .to_string(),
+    )),
+    Ready::NotYet => library_present(stage),
   }
+}
 
+fn library_present(stage: &mut Device) -> Result<Vec<String>, Why> {
   let Ok(songs) = library(stage);
 
   match songs.len() {
-    0 => return cannot("this machine has no music on it to play"),
-    1.. => {}
+    0 => Err(Why::Cannot("this machine has no music on it to play".to_string())),
+    1.. => Ok(songs),
   }
+}
 
+fn walked_shuffle(stage: &mut Device, songs: &[String]) -> CheckResult {
   let Ok(many) = console_core_number_conversion::fitted::<_, u32>(songs.len());
   let far = many.min(WALK);
-
   let first = songs.first().ok_or(Why::Cannot("no songs".to_string()))?;
-
-  playing_the_library(stage, first)?;
-
+  let () = playing_the_library(stage, first)?;
   let asked = [
     ("as the press left it", ShuffleRequest::LeaveAsIs),
     ("with shuffle pressed", ShuffleRequest::Press),
@@ -158,96 +165,99 @@ fn there(stage: &mut Device) -> CheckResult {
   ];
 
   for (when, press) in asked {
-    match press {
-      ShuffleRequest::Press => {
-        let Ok(_) = stage.user(&format!(
-          "busctl --user set-property {NAME} {OBJECT} {PLAYER} Shuffle b true"
-        ));
-        let Ok(_) = stage.until(shuffling, SWITCH);
-      }
-      ShuffleRequest::LeaveAsIs => {}
-    }
-
-    let Ok(walked) = walk(stage, far);
-    let different: BTreeSet<&String> = walked.iter().collect();
-
-    match Ready::from(!walked.iter().any(String::is_empty)) {
-      Ready::NotYet => {
-        let Ok(()) = ended(stage);
-        return failed(format!(
-          "{when}, the player stopped saying what it was playing"
-        ));
-      }
-      Ready::Yes => {}
-    }
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(different.len()), &(walked.len())) {
-      Some(::core::cmp::Ordering::Equal) => {}
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
-        let Ok(()) = ended(stage);
-        return failed(format!(
-          "{when}, {} presses of next played {} different songs: {walked:?}",
-          walked.len(),
-          different.len()
-        ));
-      }
-    }
+    let () = one_shuffle(stage, far, when, press)?;
   }
 
   let Ok(()) = ended(stage);
+
   Ok(())
 }
 
-fn quiet(stage: &mut Device) -> CheckResult {
-  let Ok(playing) = playing(stage);
-
-  match playing {
-    Ready::Yes => {
-      return cannot(
-        "this machine is already playing something, and the check would have to stop it",
-      );
+fn one_shuffle(
+  stage: &mut Device,
+  far: u32,
+  when: &str,
+  press: ShuffleRequest,
+) -> CheckResult {
+  match press {
+    ShuffleRequest::Press => {
+      let Ok(_) = stage.user(&format!(
+        "busctl --user set-property {NAME} {OBJECT} {PLAYER} Shuffle b true"
+      ));
+      let Ok(_) = stage.until(shuffling, SWITCH);
     }
-    Ready::NotYet => {}
+    ShuffleRequest::LeaveAsIs => {}
   }
 
+  let Ok(walked) = walk(stage, far);
+
+  match Ready::from(!walked.iter().any(String::is_empty)) {
+    Ready::NotYet => {
+      let Ok(()) = ended(stage);
+
+      failed(format!(
+        "{when}, the player stopped saying what it was playing"
+      ))
+    }
+    Ready::Yes => distinct(stage, when, &walked),
+  }
+}
+
+fn distinct(stage: &mut Device, when: &str, walked: &[String]) -> CheckResult {
+  let songs: BTreeSet<&String> = walked.iter().collect();
+
+  match songs.len().cmp(&walked.len()) {
+    core::cmp::Ordering::Equal => Ok(()),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+      let Ok(()) = ended(stage);
+
+      failed(format!(
+        "{when}, {} presses of next played {} different songs: {walked:?}",
+        walked.len(),
+        songs.len()
+      ))
+    }
+  }
+}
+
+fn quiet(stage: &mut Device) -> CheckResult {
+  let songs = ready_library(stage)?;
+  let () = sound_free(stage)?;
+
+  heard_then_paused(stage, &songs)
+}
+
+fn sound_free(stage: &mut Device) -> CheckResult {
   let Ok(rested) = at_rest(stage);
 
   match rested {
-    Ready::Yes => {}
-    Ready::NotYet => {
-      return cannot("something else on this machine is already holding the sound open");
-    }
+    Ready::Yes => Ok(()),
+    Ready::NotYet => cannot("something else on this machine is already holding the sound open"),
   }
+}
 
-  let Ok(songs) = library(stage);
-
-  match songs.len() {
-    0 => return cannot("this machine has no music on it to play"),
-    1.. => {}
-  }
-
+fn heard_then_paused(stage: &mut Device, songs: &[String]) -> CheckResult {
   let first = songs.first().ok_or(Why::Cannot("no songs".to_string()))?;
-
-  playing_the_library(stage, first)?;
-
+  let () = playing_the_library(stage, first)?;
   let Ok(_) = stage.until(sounding, PATIENCE);
   let Ok(heard) = sounding(stage);
 
   match heard {
-    Ready::Yes => {}
+    Ready::Yes => paused_sink(stage),
     Ready::NotYet => {
       let Ok(()) = ended(stage);
 
-      return cannot("nothing came out of this machine while a song was playing");
+      cannot("nothing came out of this machine while a song was playing")
     }
   }
+}
 
+fn paused_sink(stage: &mut Device) -> CheckResult {
   let Ok(_) = stage.user(&format!(
     "busctl --user call {NAME} {OBJECT} {PLAYER} Pause"
   ));
   let Ok(_) = stage.until(at_rest, SETTLING);
   let Ok(rested_2) = at_rest(stage);
-
   let Ok(()) = ended(stage);
 
   match rested_2 {
@@ -260,61 +270,44 @@ fn quiet(stage: &mut Device) -> CheckResult {
 }
 
 fn a_song_of_our_own(stage: &mut Device) -> CheckResult {
-  let Ok(playing) = playing(stage);
-
-  match playing {
-    Ready::Yes => {
-      return cannot(
-        "this machine is already playing something, and the check would have to stop it",
-      );
-    }
-    Ready::NotYet => {}
-  }
-
-  let Ok(already) = locked(stage);
-
-  match already {
-    Ready::Yes => {
-      return cannot("something on this machine is already holding a sleep lock");
-    }
-    Ready::NotYet => {}
-  }
-
-  let Ok(songs) = library(stage);
-
-  match songs.len() {
-    0 => return cannot("this machine has no music on it to play"),
-    1.. => {}
-  }
-
+  let songs = ready_library(stage)?;
+  let () = unlocked_sleep(stage)?;
   let first = songs.first().ok_or(Why::Cannot("no songs".to_string()))?;
 
   playing_the_library(stage, first)
 }
 
-fn sleep_over_a_song(stage: &mut Device) -> CheckResult {
-  a_song_of_our_own(stage)?;
+fn unlocked_sleep(stage: &mut Device) -> CheckResult {
+  let Ok(already) = locked(stage);
 
+  match already {
+    Ready::Yes => cannot("something on this machine is already holding a sleep lock"),
+    Ready::NotYet => Ok(()),
+  }
+}
+
+fn sleep_over_a_song(stage: &mut Device) -> CheckResult {
+  let () = a_song_of_our_own(stage)?;
   let Ok(_) = stage.until(locked, PATIENCE);
   let Ok(_) = stage.exec_cmd(ON_BATTERY);
   let Ok(up) = stage.wait_for_menu(PATIENCE);
 
   match up {
-    Outcome::Happened => {}
+    Outcome::Happened => sleep_pressed(stage),
     Outcome::RanOut => {
       let Ok(()) = ended(stage);
 
-      return failed(format!("{ON_BATTERY} never came up to press Sleep on"));
+      failed(format!("{ON_BATTERY} never came up to press Sleep on"))
     }
   }
+}
 
+fn sleep_pressed(stage: &mut Device) -> CheckResult {
   let Ok(()) = stage.press("a");
   let Ok(_) = stage.until(paused, SETTLING);
   let Ok(stopped) = paused(stage);
   let Ok(held) = locked(stage);
-
   let Ok(()) = ended(stage);
-
   let Ok(what) = InhibitReason::FromSleeping.what();
 
   match (stopped, held) {
@@ -391,52 +384,35 @@ fn unlocked(stage: &mut Device) -> Result<Ready, Never> {
 }
 
 fn again(stage: &mut Device) -> CheckResult {
-  let Ok(playing) = playing(stage);
-
-  match playing {
-    Ready::Yes => {
-      return cannot(
-        "this machine is already playing something, and the check would have to stop it",
-      );
-    }
-    Ready::NotYet => {}
-  }
-
-  let Ok(songs) = library(stage);
-
-  match songs.len() {
-    0 => return cannot("this machine has no music on it to play"),
-    1.. => {}
-  }
-
+  let songs = ready_library(stage)?;
   let first = songs.first().ok_or(Why::Cannot("no songs".to_string()))?;
   let Ok(note) = note(stage);
-
-  playing_the_library(stage, first)?;
-
+  let () = playing_the_library(stage, first)?;
   let Ok(was) = song_playing(stage);
   let Ok(()) = ended(stage);
   let Ok(()) = started(stage);
-
   let Ok(now) = song_playing(stage);
   let Ok(held) = paused(stage);
-
   let Ok(()) = ended(stage);
   let Ok(()) = put_back(stage, &note);
 
-  match Equality::from(now == was) {
-    Equality::Equal => {}
-    Equality::Unequal => {
-      return failed(format!(
-        "the player was left on {was} and came up holding {}, so the panel opens on                  nothing until someone goes and finds a song",
-        match now.as_str() {
-          "" => "nothing at all",
-          track => track,
-        }
-      ));
-    }
-  }
+  came_back([&was, &now], held)
+}
 
+fn came_back([was, now]: [&str; 2], held: Ready) -> CheckResult {
+  match Equality::from(now == was) {
+    Equality::Equal => paused_on(was, held),
+    Equality::Unequal => failed(format!(
+      "the player was left on {was} and came up holding {}, so the panel opens on                  nothing until someone goes and finds a song",
+      match now {
+        "" => "nothing at all",
+        track => track,
+      }
+    )),
+  }
+}
+
+fn paused_on(was: &str, held: Ready) -> CheckResult {
   match held {
     Ready::Yes => Ok(()),
     Ready::NotYet => failed(format!(
@@ -502,10 +478,7 @@ fn put_back(stage: &mut Device, note: &str) -> Result<(), Never> {
 fn sounding(stage: &mut Device) -> Result<Ready, Never> {
   let Ok(said) = stage.user("pactl list short sinks");
 
-  Ok(match Membership::from(said.contains("RUNNING")) {
-    Membership::Included => Ready::Yes,
-    Membership::Excluded => Ready::NotYet,
-  })
+  Ok(Ready::from(said.contains("RUNNING")))
 }
 
 fn at_rest(stage: &mut Device) -> Result<Ready, Never> {
@@ -535,7 +508,7 @@ fn library(stage: &mut Device) -> Result<Vec<String>, Never> {
     found
       .lines()
       .map(str::trim)
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .map(String::from)
       .collect(),
   )
@@ -631,20 +604,6 @@ impl ::core::convert::From<bool> for PrefixMatch {
     match prefix_matches {
       true => Self::Found,
       false => Self::NotFound,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

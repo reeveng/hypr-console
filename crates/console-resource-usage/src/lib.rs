@@ -3,6 +3,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -359,7 +361,7 @@ fn regular_counts(moments: &[Moment]) -> Result<CounterTotals, Never> {
   let mut totals = CounterTotals::default();
   let mut regular = moments
     .iter()
-    .filter(|moment| moment.power.sample == Sample::Periodic);
+    .reject(|moment| moment.power.sample != Sample::Periodic);
   let mut previous = match regular.next() {
     Some(first) => first,
     None => return Ok(totals),
@@ -424,7 +426,7 @@ fn account_window(
   after: &Moment,
   Seconds(elapsed): Seconds,
 ) -> Result<(), Never> {
-  let Ok(wall) = after.at.saturating_sub(before.at).float();
+  let Ok(wall) = after.at.within_limits_subtract(before.at).float();
   let Ok(Seconds(asleep)) = sleep_duration(before, after, Seconds(elapsed));
   let awake = (elapsed - asleep).max(NONE);
 
@@ -520,7 +522,7 @@ fn add_growth(counted: Counted<'_>, into: &mut BTreeMap<String, f64>) -> Result<
 }
 
 fn grew(moments: &[Moment]) -> Result<Vec<(String, f64)>, Never> {
-  let mut read = moments.iter().filter(|moment| !moment.held.is_empty());
+  let mut read = moments.iter().reject(|moment| moment.held.is_empty());
 
   let (first, last) = match (read.next(), read.next_back()) {
     (Some(first), Some(last)) => (first, last),

@@ -1,4 +1,6 @@
 #![feature(rustc_private)]
+use console_core_iteration::reject::*;
+
 extern crate rustc_abi;
 extern crate rustc_hir;
 extern crate rustc_middle;
@@ -28,7 +30,7 @@ fn selected_source(name: &str) -> bool {
         Ok(packages) => packages
             .split(',')
             .map(str::trim)
-            .filter(|package| !package.is_empty())
+            .reject(|package| package.is_empty())
             .any(|package| name.contains(&format!("{package}/"))),
         Err(_) => {
             name.contains("crates/console-core-video-decoding-")

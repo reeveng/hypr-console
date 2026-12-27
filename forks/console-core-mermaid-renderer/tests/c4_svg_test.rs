@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::diagram_theme::{
@@ -260,8 +262,8 @@ fn c4_node_body_property(node: roxmltree::Node<'_, '_>, property: &str) -> Optio
                 .is_some_and(|classes| classes.split_whitespace().any(|class| class == "c4-shape"))
         })?
         .descendants()
-        .filter(|node| {
-            ["rect", "path", "polygon", "circle", "ellipse"].contains(&node.tag_name().name())
+        .reject(|node| {
+            !["rect", "path", "polygon", "circle", "ellipse"].contains(&node.tag_name().name())
         })
         .find_map(|node| c4_effective_property(node, property))
 }
@@ -281,7 +283,7 @@ fn c4_node_receipts_track_layout_occurrences_after_alias_updates() {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| { node.has_tag_name("text") && svg_text_content(*node) == "B" })
+                .reject(|node| { !node.has_tag_name("text") || svg_text_content(*node) != "B" })
                 .count(),
             2
         );
@@ -320,7 +322,7 @@ fn c4_boundary_text_receipts_track_layout_occurrences_after_alias_updates() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| { node.has_tag_name("text") && svg_text_content(*node) == "B" })
+            .reject(|node| { !node.has_tag_name("text") || svg_text_content(*node) != "B" })
             .count(),
         2
     );
@@ -408,7 +410,7 @@ fn assert_c4_shared_relationship_markers(document: &roxmltree::Document<'_>) {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.has_tag_name("marker"))
+            .reject(|node| !node.has_tag_name("marker"))
             .count(),
         4
     );
@@ -958,8 +960,8 @@ fn layout_c4_with_options(source: &str, options: &LayoutOptions) -> C4DiagramLay
 
 fn svg_text_content(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
-        .filter(|descendant| descendant.is_text())
-        .filter_map(|descendant| descendant.text())
+        .reject(|descendant| !descendant.is_text())
+        .flat_map(|descendant| descendant.text())
         .collect()
 }
 
@@ -994,7 +996,7 @@ fn c4_rect_labeled<'a, 'input>(
 
     label_node
         .ancestors()
-        .filter(|node| node.has_tag_name("g"))
+        .reject(|node| !node.has_tag_name("g"))
         .find_map(|group| {
             group.children().find(|child| {
                 child.has_tag_name("rect")
@@ -1309,11 +1311,11 @@ fn c4_text_fill_reaches_untitled_nodes_but_preserves_explicit_text_color() {
             let css = svg_text_content(style);
             let root_fills = css
                 .split('}')
-                .filter_map(|rule| rule.split_once('{'))
-                .filter(|(selector, _)| selector.trim() == root_selector)
+                .flat_map(|rule| rule.split_once('{'))
+                .reject(|(selector, _)| selector.trim() != root_selector)
                 .flat_map(|(_, declarations)| declarations.split(';'))
-                .filter_map(|declaration| declaration.split_once(':'))
-                .filter_map(|(property, value)| (property.trim() == "fill").then_some(value.trim()))
+                .flat_map(|declaration| declaration.split_once(':'))
+                .flat_map(|(property, value)| (property.trim() == "fill").then_some(value.trim()))
                 .collect::<Vec<_>>();
             assert_eq!(root_fills, ["#abcdef"]);
         }
@@ -1383,8 +1385,8 @@ fn c4_boundary_only_text_keeps_stroke_and_effect_applicable() {
             let document = roxmltree::Document::parse(rendered.svg()).expect("valid boundary SVG");
             let texts = document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
-                .filter(|node| !svg_text_content(*node).trim().is_empty())
+                .reject(|node| !node.has_tag_name("text"))
+                .reject(|node| svg_text_content(*node).trim().is_empty())
                 .collect::<Vec<_>>();
             assert_eq!(texts.len(), usize::from(!label.is_empty()));
             if let Some(text) = texts.first() {
@@ -1951,7 +1953,7 @@ System(framed, "Framed", "A component-shaped system", $shape="component")
     }
     let type_texts = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("c4-type"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("c4-type"))
         .map(svg_text_content)
         .collect::<Vec<_>>();
     assert!(type_texts.iter().any(|text| text == "[Person]"));
@@ -1959,7 +1961,7 @@ System(framed, "Framed", "A component-shaped system", $shape="component")
     assert!(
         document
             .descendants()
-            .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("c4-descr"))
+            .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("c4-descr"))
             .map(svg_text_content)
             .any(|text| text == "A short description")
     );
@@ -2038,7 +2040,7 @@ System(framed, "Framed", "Component description", $shape="component")
         content_height += description.height;
         section_count += 1;
     }
-    content_height += 3.0 * section_count.saturating_sub(1) as f64;
+    content_height += 3.0 * section_count.within_limits_subtract(1) as f64;
 
     assert!((shape.width - (content_width + 44.0)).abs() < 1e-6);
     assert!((shape.height - (content_height + 12.0)).abs() < 1e-6);
@@ -2086,9 +2088,9 @@ System(queue, "Queue", "SQS", $shape="queue")
     let document = roxmltree::Document::parse(&svg).expect("valid hand-drawn C4 SVG");
     let shape_groups = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("g")
+                || !node
                     .attribute("class")
                     .is_some_and(|classes| classes.split_whitespace().any(|c| c == "c4-shape"))
         })
@@ -2106,9 +2108,9 @@ fn c4_hand_drawn_look_honors_configured_seed() {
         let document = roxmltree::Document::parse(svg).expect("valid hand-drawn C4 SVG");
         document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("path")
-                    && node.attribute("class").is_some_and(|classes| {
+            .reject(|node| {
+                !node.has_tag_name("path")
+                    || !node.attribute("class").is_some_and(|classes| {
                         classes
                             .split_whitespace()
                             .any(|class| class == "rough-stroke")
@@ -2152,7 +2154,7 @@ Container(app, "Application", $type="Domain Service")
     let document = roxmltree::Document::parse(&svg).expect("valid SVG");
     let type_texts = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("c4-type"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("c4-type"))
         .map(svg_text_content)
         .collect::<Vec<_>>();
 
@@ -2177,7 +2179,7 @@ Container(app, "Application", "Rust", $type="Domain Service")
     let document = roxmltree::Document::parse(&svg).expect("valid SVG");
     let type_texts = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("c4-type"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("c4-type"))
         .map(svg_text_content)
         .collect::<Vec<_>>();
 
@@ -2227,10 +2229,10 @@ Rel(inner_shape, root_before, "Leaves subtree")
     let document = roxmltree::Document::parse(&svg).expect("valid SVG");
     let labels = document
         .descendants()
-        .filter(|node| node.has_tag_name("text"))
+        .reject(|node| !node.has_tag_name("text"))
         .map(svg_text_content)
-        .filter(|text| {
-            matches!(
+        .reject(|text| {
+            !matches!(
                 text.as_str(),
                 "Root Before"
                     | "Root After"
@@ -2373,7 +2375,7 @@ fn c4_hand_drawn_person_body_shares_the_classic_body_coordinate_domain() {
         .unwrap();
     let transforms = body
         .children()
-        .filter(|node| node.has_tag_name("g"))
+        .reject(|node| !node.has_tag_name("g"))
         .map(|node| node.attribute("transform").unwrap())
         .collect::<Vec<_>>();
     assert_eq!(transforms.len(), 2);

@@ -1,5 +1,6 @@
 //! Reads sizes for the selected package with one worker and one current selection.
 
+use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_operation_slots::{InsertError, OperationSlot};
 use std::io;
@@ -54,10 +55,10 @@ fn estimate(source: &Source) -> io::Result<Option<String>> {
       Ok(match estimate {
         user::Estimate::Present => Some(String::from("Estimated extra disk space  0 B")),
         user::Estimate::Fetch { download, unpacked } => Some(format!(
-          "Estimated extra disk space  {unpacked}   ·   Download  {download}"
+          "Estimated extra disk space  {unpacked}, download  {download}"
         )),
         user::Estimate::RequiresBuild => Some(String::from(
-          "Install size estimate unavailable · Requires a build",
+          "Install size estimate unavailable. A build is required.",
         )),
         user::Estimate::Unavailable => None,
       })
@@ -104,7 +105,7 @@ fn installed(source: &Source) -> io::Result<Option<String>> {
 
 fn package_estimate(installed: &str, download: Option<&str>) -> Result<String, Never> {
   Ok(match download {
-    Some(size) => format!("Estimated package size  {installed}   ·   Download  {size}"),
+    Some(size) => format!("Estimated package size  {installed}, download  {size}"),
     None => format!("Estimated package size  {installed}"),
   })
 }
@@ -120,9 +121,9 @@ fn formatted(bytes: u64) -> Result<String, Never> {
     MIB..GIB => (MIB, "MiB"),
     GIB.. => (GIB, "GiB"),
   };
-  let whole = bytes.saturating_div(scale);
-  let remainder = bytes.saturating_sub(whole.saturating_mul(scale));
-  let tenth = remainder.saturating_mul(10).saturating_div(scale);
+  let whole = bytes.within_limits_divide(scale);
+  let remainder = bytes.within_limits_subtract(whole.within_limits_multiply(scale));
+  let tenth = remainder.within_limits_multiply(10).within_limits_divide(scale);
   Ok(format!("{whole}.{tenth} {unit}"))
 }
 

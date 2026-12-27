@@ -13,6 +13,7 @@
 //! which matters only to a decoder that dithers them back, and this one does
 //! not.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -43,7 +44,7 @@ pub(crate) fn decoded(data: &[u8], size: Size<u32>) -> Result<Vec<u8>, WebpError
     _ => Filter::Gradient,
   };
 
-  let Ok(area) = index(u64::from(size.width).saturating_mul(u64::from(size.height)));
+  let Ok(area) = index(u64::from(size.width).within_limits_multiply(u64::from(size.height)));
 
   let mut plane = match (
     header & 3,

@@ -241,20 +241,110 @@ pub(crate) fn aligned_pos(align: Align, origin: Point, spare: Point) -> Result<P
     x: width,
     y: height,
   } = spare;
-  let (aligned_x, aligned_y) = match align {
-    Align::None | Align::XMinYMin => (x, y),
-    Align::XMidYMin => (x + width / 2.0, y),
-    Align::XMaxYMin => (x + width, y),
-    Align::XMinYMid => (x, y + height / 2.0),
-    Align::XMidYMid => (x + width / 2.0, y + height / 2.0),
-    Align::XMaxYMid => (x + width, y + height / 2.0),
-    Align::XMinYMax => (x, y + height),
-    Align::XMidYMax => (x + width / 2.0, y + height),
-    Align::XMaxYMax => (x + width, y + height),
-  };
 
-  Ok(Point {
-    x: aligned_x,
-    y: aligned_y,
+  Ok(match align {
+    Align::None | Align::XMinYMin => Point { x, y },
+    Align::XMidYMin => Point {
+      x: x + width / 2.0,
+      y,
+    },
+    Align::XMaxYMin => Point { x: x + width, y },
+    Align::XMinYMid => Point {
+      x,
+      y: y + height / 2.0,
+    },
+    Align::XMidYMid | Align::XMaxYMid | Align::XMinYMax | Align::XMidYMax | Align::XMaxYMax => {
+      let Ok(point) = aligned_lower(align, origin, spare);
+      point
+    }
+  })
+}
+
+fn aligned_lower(align: Align, origin: Point, spare: Point) -> Result<Point, Never> {
+  let Point { x, y } = origin;
+  let Point {
+    x: width,
+    y: height,
+  } = spare;
+
+  Ok(match align {
+    Align::XMidYMid => Point {
+      x: x + width / 2.0,
+      y: y + height / 2.0,
+    },
+    Align::XMaxYMid => Point {
+      x: x + width,
+      y: y + height / 2.0,
+    },
+    Align::XMinYMax => Point { x, y: y + height },
+    Align::XMidYMax => Point {
+      x: x + width / 2.0,
+      y: y + height,
+    },
+    Align::XMaxYMax | Align::None | Align::XMinYMin | Align::XMidYMin | Align::XMaxYMin
+    | Align::XMinYMid => {
+      let Ok(answer) = aligned_bottom(align, origin, spare);
+
+      answer
+    },
+  })
+}
+
+fn aligned_bottom(align: Align, origin: Point, spare: Point) -> Result<Point, Never> {
+  use crate::Presence;
+
+  let Point { x, y } = origin;
+  let Point {
+    x: width,
+    y: height,
+  } = spare;
+
+  match Presence::from(matches!(align, Align::XMaxYMax)) {
+    Presence::Present => Ok(Point { x: x + width, y: y + height }),
+    Presence::Absent => aligned_known(align, origin, spare),
+  }
+}
+
+fn aligned_known(align: Align, origin: Point, spare: Point) -> Result<Point, Never> {
+  use crate::Presence;
+
+  let Point { x, y } = origin;
+
+  match Presence::from(matches!(align, Align::None | Align::XMinYMin)) {
+    Presence::Present => Ok(Point { x, y }),
+    Presence::Absent => aligned_min_x(align, origin, spare),
+  }
+}
+
+fn aligned_min_x(align: Align, origin: Point, spare: Point) -> Result<Point, Never> {
+  use crate::Presence;
+
+  let Point { x, y } = origin;
+  let Point { x: width, y: _ } = spare;
+
+  match Presence::from(matches!(align, Align::XMidYMin)) {
+    Presence::Present => Ok(Point {
+      x: x + width / 2.0,
+      y,
+    }),
+    Presence::Absent => aligned_max_x(align, origin, spare),
+  }
+}
+
+fn aligned_max_x(align: Align, origin: Point, spare: Point) -> Result<Point, Never> {
+  use crate::Presence;
+
+  let Point { x, y } = origin;
+  let Point {
+    x: width,
+    y: height,
+  } = spare;
+
+  Ok(match Presence::from(matches!(align, Align::XMaxYMin)) {
+    Presence::Present => Point { x: x + width, y },
+    Presence::Absent => Point {
+      x,
+      y: y + height / 2.0,
+    },
   })
 }

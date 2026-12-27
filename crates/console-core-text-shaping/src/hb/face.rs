@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use console_core_font_reading::types::{F2Dot14, Fixed};
@@ -541,7 +542,7 @@ impl Scale {
     scale: Option<(i32, i32)>,
     upem: i32,
   ) -> core::result::Result<Self, console_core_never::Never> {
-    let (x_scale, y_scale) = match scale.filter(|_| upem != 0) {
+    let (x_scale, y_scale) = match scale.reject(|_| upem == 0) {
       Some(pair) => pair,
       None => return Ok(Self::default()),
     };
@@ -1028,7 +1029,7 @@ impl<'a> crate::Shaper<'a> {
         let Ok(explicit_value) = TableIndex::iter();
         explicit_value
       })
-      .filter_map(move |idx| {
+      .flat_map(move |idx| {
         ({
           let Ok(explicit_value) = self.layout_table(idx);
           explicit_value

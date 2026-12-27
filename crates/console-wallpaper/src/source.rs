@@ -101,7 +101,12 @@ pub struct LocalSources(LocalFiles);
 
 impl LocalSources {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self(LocalFiles))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self(LocalFiles))
   }
 }
 
@@ -130,32 +135,65 @@ fn fetch(
   into: &Path,
   services: &mut impl SourceServices,
 ) -> Result<NameRequestResult, Unpainted> {
-  let Source { from, wanted } = source;
+  let held = already_there(into, source.wanted, services)?;
 
+  match held {
+    Some(result) => Ok(result),
+    None => download_into(source, into, services),
+  }
+}
+
+fn already_there(
+  into: &Path,
+  wanted: &str,
+  services: &mut impl SourceServices,
+) -> Result<Option<NameRequestResult>, Unpainted> {
   let Ok(held) = crate::place::file_status(into).run(services.files());
 
   match held {
     crate::place::FileStatus::File => {
       let status = verify_checksum(into, wanted).run(services.files())?;
-      return match status {
-        ChecksumStatus::Unspecified | ChecksumStatus::Matches => Ok(NameRequestResult::Cached),
-        ChecksumStatus::Differs { found } => Ok(NameRequestResult::Replaced {
-          wanted: wanted.to_string(),
-          found,
-        }),
-      };
-    }
-    crate::place::FileStatus::Other => {}
-  }
+      let Ok(result) = cached_or_replaced(wanted, status);
 
+      Ok(Some(result))
+    }
+    crate::place::FileStatus::Other => Ok(None),
+  }
+}
+
+fn cached_or_replaced(wanted: &str, status: ChecksumStatus) -> Result<NameRequestResult, Never> {
+  Ok(match status {
+    ChecksumStatus::Unspecified | ChecksumStatus::Matches => NameRequestResult::Cached,
+    ChecksumStatus::Differs { found } => NameRequestResult::Replaced {
+      wanted: wanted.to_string(),
+      found,
+    },
+  })
+}
+
+fn download_into(
+  source: Source<'_>,
+  into: &Path,
+  services: &mut impl SourceServices,
+) -> Result<NameRequestResult, Unpainted> {
+  prepare_parent(into, services)?;
+  let Ok(part) = beside(into).run(services.files());
+  let done = ask(source.from, &part, services)?;
+  let checked = accept(source, &part, &done, services)?;
+
+  place_part(&part, into, source.wanted, checked, services)
+}
+
+fn prepare_parent(into: &Path, services: &mut impl SourceServices) -> Result<(), Unpainted> {
   match into.parent() {
     Some(holding) => filesystem::create_folders(holding)
       .run(services.files())
-      .map_err(|fault| Unpainted::Holding(holding.to_path_buf(), fault))?,
-    None => {}
+      .map_err(|fault| Unpainted::Holding(holding.to_path_buf(), fault)),
+    None => Ok(()),
   }
+}
 
-  let Ok(part) = beside(into).run(services.files());
+fn ask(from: &str, part: &Path, services: &mut impl SourceServices) -> Result<Output, Unpainted> {
   let Ok(mut asking) = Program::Curl.command();
 
   asking
@@ -168,31 +206,50 @@ fn fetch(
       "600",
     ])
     .arg("--output")
-    .arg(&part)
+    .arg(part)
     .arg(from);
-  let done = services.download(&mut asking).map_err(Unpainted::NoCurl)?;
 
+  services.download(&mut asking).map_err(Unpainted::NoCurl)
+}
+
+fn accept(
+  Source { from, wanted }: Source<'_>,
+  part: &Path,
+  done: &Output,
+  services: &mut impl SourceServices,
+) -> Result<ChecksumStatus, Unpainted> {
   match done.status.code() {
     Some(0) => {}
     ::core::option::Option::None | ::core::option::Option::Some(_) => {
-      let Ok(()) = discard(&part, services.files());
+      let Ok(()) = discard(part, services.files());
       let Ok(diagnostic) = crate::diagnostic(&done.stderr);
+
       return Err(Unpainted::Unfetched(from.to_string(), diagnostic));
     }
   }
 
-  let checked = match verify_checksum(&part, wanted).run(services.files()) {
-    Ok(checked) => checked,
+  match verify_checksum(part, wanted).run(services.files()) {
+    Ok(checked) => Ok(checked),
     Err(fault) => {
-      let Ok(()) = discard(&part, services.files());
-      return Err(fault);
-    }
-  };
+      let Ok(()) = discard(part, services.files());
 
+      Err(fault)
+    }
+  }
+}
+
+fn place_part(
+  part: &Path,
+  into: &Path,
+  wanted: &str,
+  checked: ChecksumStatus,
+  services: &mut impl SourceServices,
+) -> Result<NameRequestResult, Unpainted> {
   match checked {
     ChecksumStatus::Unspecified | ChecksumStatus::Matches => {}
     ChecksumStatus::Differs { found } => {
-      let Ok(()) = discard(&part, services.files());
+      let Ok(()) = discard(part, services.files());
+
       return Ok(NameRequestResult::Replaced {
         wanted: wanted.to_string(),
         found,
@@ -200,10 +257,11 @@ fn fetch(
     }
   }
 
-  match filesystem::rename(&part, into).run(services.files()) {
+  match filesystem::rename(part, into).run(services.files()) {
     Ok(()) => Ok(NameRequestResult::Fetched),
     Err(fault) => {
-      let Ok(()) = discard(&part, services.files());
+      let Ok(()) = discard(part, services.files());
+
       Err(Unpainted::Unplaced(into.to_path_buf(), fault))
     }
   }

@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-flowchart")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::environment::RenderEnvironment;
 use merman_render::model::FlowchartLayout;
@@ -134,7 +135,7 @@ fn bpmn_shared_shapes_reach_layout_svg_and_editor_in_every_existing_look() {
                     if index < 4 {
                         let rings: Vec<_> = group
                             .descendants()
-                            .filter(|node| class_contains(*node, "bpmn-event-ring"))
+                            .reject(|node| !class_contains(*node, "bpmn-event-ring"))
                             .collect();
                         assert_eq!(rings.len(), if index == 1 || index == 2 { 2 } else { 1 });
                         assert_eq!(rings[0].attribute("r"), Some("18"));
@@ -169,7 +170,7 @@ fn bpmn_shared_shapes_reach_layout_svg_and_editor_in_every_existing_look() {
                 assert_eq!(
                     document
                         .descendants()
-                        .filter(|node| class_contains(*node, "bpmn-store-rings"))
+                        .reject(|node| !class_contains(*node, "bpmn-store-rings"))
                         .count(),
                     3
                 );
@@ -216,7 +217,7 @@ fn bpmn_captions_reserve_space_without_resizing_the_notation_and_annotation_wrap
     assert!(
         document
             .descendants()
-            .filter(|node| class_contains(*node, "bpmn-event-ring"))
+            .reject(|node| !class_contains(*node, "bpmn-event-ring"))
             .all(|ring| matches!(ring.attribute("r"), Some("18" | "15")))
     );
 }

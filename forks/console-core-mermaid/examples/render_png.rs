@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman::svg::export::{RasterFitBox, RasterOptions};
 use merman::{OperationControl, PngRequest, RenderOutput, RenderRequest, Renderer, SvgRequest};
 use std::path::PathBuf;
@@ -38,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(parent) = output_path
         .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
+        .reject(|parent| parent.as_os_str().is_empty())
     {
         std::fs::create_dir_all(parent)?;
     }

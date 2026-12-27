@@ -113,3 +113,7 @@ features = ["scaler_test"]
 [dependencies.console-core-number-conversion]
 path = "../console-core-number-conversion"
 default-features = false
+
+[dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true

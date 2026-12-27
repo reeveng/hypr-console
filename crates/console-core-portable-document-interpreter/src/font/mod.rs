@@ -1,5 +1,6 @@
 //! Interacting with the different kinds of PDF fonts.
 
+use console_core_iteration::reject::*;
 use crate::context::Context;
 use crate::context::InterpreterCache;
 use crate::device::Device;
@@ -140,7 +141,7 @@ pub(crate) fn strip_subset_prefix(
   Ok(
     name
       .split_once('+')
-      .filter(|(prefix, _)| prefix.len() == 6)
+      .reject(|(prefix, _)| prefix.len() != 6)
       .map_or(name, |(_, rest)| rest),
   )
 }
@@ -803,14 +804,11 @@ impl FallbackFontQuery {
         .map(FontFlags::from_bits_truncate)
         {
           Some(flags) => {
-            data.serifs = match Membership::from(flags.contains(FontFlags::SERIF)) {
-              Membership::Included => crate::Serifs::Serif,
-              Membership::Excluded => crate::Serifs::SansSerif,
-            };
+            data.serifs = crate::Serifs::from(flags.contains(FontFlags::SERIF));
             data.slant = crate::Slant::from(flags.contains(FontFlags::ITALIC));
-            data.capitalization = match Membership::from(flags.contains(FontFlags::SMALL_CAP)) {
-              Membership::Included => Capitalization::SmallCaps,
-              Membership::Excluded => Capitalization::AsWritten,
+            data.capitalization = match (flags & FontFlags::SMALL_CAP).bits() {
+              0 => Capitalization::AsWritten,
+              _ => Capitalization::SmallCaps,
             };
           }
           None => {}
@@ -973,18 +971,4 @@ pub(crate) fn normalized_glyph_name(
   }
 
   Ok(name)
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

@@ -1,6 +1,13 @@
 //! What a program on this device speaks: the events it can be told and the
 //! effects it can ask for.
 //!
+//! This crate uses `core` and `alloc`. Provide [`message_storage::Inline`] to borrow
+//! command and job text with fixed capacity, or [`message_storage::Owned`] for
+//! queued messages. Paths, output and notifications still own their data.
+//! The service protocols, configuration records and
+//! recovery machines use borrowed inputs or fixed storage. The `std` feature
+//! enables host-specific program resolution and path events.
+//!
 //! The `programs.md` note in Orbit is the argument and this is the contract it
 //! arrives at.
 //! A program here is a `console_core_state_machine::Machine` whose input is
@@ -83,9 +90,24 @@ pub mod background_job;
 pub mod effect;
 pub mod event;
 pub mod file_changes;
+pub mod message_storage;
 mod file_path;
 pub mod subscription;
 
+pub mod configuration;
+pub mod pausable;
+pub mod replication;
+pub mod save;
+pub mod services;
+pub mod sharing;
+pub mod sync;
+
+#[cfg(kani)]
+#[path = "../proofs/save.rs"]
+mod save_laws;
+#[cfg(kani)]
+#[path = "../proofs/sharing.rs"]
+mod sharing_laws;
 pub use effect::{
   Command, Effect, EffectKind, Executable, Exit, FileWrite, Fork, JobId, JobOwner, Notification,
   Prompt, Task,

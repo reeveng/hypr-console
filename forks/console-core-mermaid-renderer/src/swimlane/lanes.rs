@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::working::{ProducerLaneRole, WorkingNode};
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
@@ -14,22 +15,22 @@ impl LaneModel {
     pub fn new(nodes: &IndexMap<String, WorkingNode>) -> Self {
         let group_parents: HashSet<&str> = nodes
             .values()
-            .filter(|node| node.is_group())
-            .filter_map(|node| node.parent_id.as_deref())
+            .reject(|node| !node.is_group())
+            .flat_map(|node| node.parent_id.as_deref())
             .collect();
         let pools: HashSet<String> = nodes
             .values()
-            .filter(|node| {
-                node.is_group()
-                    && matches!(node.producer_lane_role, Some(ProducerLaneRole::Pool))
-                    && group_parents.contains(node.id.as_str())
+            .reject(|node| {
+                !node.is_group()
+                    || !matches!(node.producer_lane_role, Some(ProducerLaneRole::Pool))
+                    || !group_parents.contains(node.id.as_str())
             })
             .map(|node| node.id.clone())
             .collect();
         let mut lanes = HashSet::new();
         let mut lanes_by_pool: HashMap<String, Vec<String>> = HashMap::new();
 
-        for node in nodes.values().filter(|node| node.is_group()) {
+        for node in nodes.values().reject(|node| !node.is_group()) {
             if pools.contains(&node.id) {
                 continue;
             }
@@ -37,7 +38,7 @@ impl LaneModel {
             if let Some(parent) = node
                 .parent_id
                 .as_ref()
-                .filter(|parent| pools.contains(*parent))
+                .reject(|parent| !pools.contains(*parent))
             {
                 lanes.insert(node.id.clone());
                 lanes_by_pool
@@ -120,7 +121,7 @@ impl LaneModel {
     ) -> Vec<String> {
         let lane_ids: Vec<String> = nodes
             .values()
-            .filter(|node| self.is_lane(&node.id))
+            .reject(|node| !self.is_lane(&node.id))
             .map(|node| node.id.clone())
             .collect();
 
@@ -142,7 +143,7 @@ impl LaneModel {
 
         let mut order = Vec::new();
 
-        for node in nodes.values().filter(|node| node.parent_id.is_none()) {
+        for node in nodes.values().reject(|node| node.parent_id.is_some()) {
             if self.is_pool(&node.id) {
                 order.extend(
                     self.lanes_by_pool

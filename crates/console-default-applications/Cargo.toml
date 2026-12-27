@@ -22,10 +22,11 @@ name = "console-open"
 path = "src/bin/console-open.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-content-types.workspace = true
 console-applications.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-bus.workspace = true
 console-core-arguments.workspace = true
 console-core-external-programs.workspace = true

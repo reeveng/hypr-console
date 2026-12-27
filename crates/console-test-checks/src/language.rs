@@ -50,7 +50,7 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_panel_user_interface::description::{Description, Standing};
 use console_test_stages::checking::{
-  Body, Check, CheckResult, cannot, failed, happened, happened_handed,
+  Body, Check, CheckResult, Why, failed, happened, happened_handed,
 };
 use console_test_stages::device::{Device, Outcome, PATIENCE, Ready};
 
@@ -163,34 +163,54 @@ fn toward(card: &Description, says: &str) -> Result<Next, Never> {
 
 fn walked_to(stage: &mut Device, says: &str) -> Result<Outcome, Never> {
   for _ in 0..STEPS {
-    let Ok((drawn, card)) = latest(stage);
-
-    let card_3 = match card {
-      Some(card_2) => card_2,
-      None => return Ok(Outcome::RanOut),
-    };
-
-    let Ok(next) = toward(&card_3, says);
-
-    let way = match next {
-      Next::Arrived => {
-        let Ok(()) = stage.press("a");
-
-        return wait_for_highlight_to_move(stage, says);
-      }
-      Next::Button(way) => way,
-    };
-
-    let Ok(()) = stage.press(way);
-    let Ok(moved) = drawn_again(stage, drawn);
+    let Ok(moved) = one_step(stage, says);
 
     match moved {
-      Outcome::Happened => {}
-      Outcome::RanOut => return Ok(Outcome::RanOut),
+      Some(outcome) => return Ok(outcome),
+      None => {}
     }
   }
 
   Ok(Outcome::RanOut)
+}
+
+fn one_step(stage: &mut Device, says: &str) -> Result<Option<Outcome>, Never> {
+  let Ok((drawn, card)) = latest(stage);
+  let card_3 = match card {
+    Some(card_2) => card_2,
+    None => return Ok(Some(Outcome::RanOut)),
+  };
+
+  step_way(stage, &card_3, says, drawn)
+}
+
+fn step_way(
+  stage: &mut Device,
+  card: &Description,
+  says: &str,
+  drawn: u32,
+) -> Result<Option<Outcome>, Never> {
+  let Ok(next) = toward(card, says);
+
+  match next {
+    Next::Arrived => {
+      let Ok(()) = stage.press("a");
+      let Ok(moved) = wait_for_highlight_to_move(stage, says);
+
+      Ok(Some(moved))
+    }
+    Next::Button(way) => pressed(stage, way, drawn),
+  }
+}
+
+fn pressed(stage: &mut Device, way: &str, drawn: u32) -> Result<Option<Outcome>, Never> {
+  let Ok(()) = stage.press(way);
+  let Ok(moved) = drawn_again(stage, drawn);
+
+  Ok(match moved {
+    Outcome::Happened => None,
+    Outcome::RanOut => Some(Outcome::RanOut),
+  })
 }
 
 fn console_put_away(stage: &mut Device) -> Result<(), Never> {
@@ -232,42 +252,72 @@ fn put_back(stage: &mut Device, was: &str) -> Result<(), Never> {
   Ok(())
 }
 
+struct Trip {
+  was: String,
+  going: String,
+  part: String,
+  place: String,
+  tab: String,
+}
+
 fn there(stage: &mut Device) -> CheckResult {
+  let trip = chosen_zone(stage)?;
+  let () = open_settings(stage, &trip)?;
+  let () = walk_rows(stage, &trip)?;
+
+  zone_moved(stage, &trip)
+}
+
+fn chosen_zone(stage: &mut Device) -> Result<Trip, Why> {
   let Ok(was) = zone(stage);
   let Ok(listed) = stage.user("timedatectl list-timezones");
   let Ok(zones) = hours::zones(&listed);
 
   match zones.len() {
-    0 => {
-      return cannot("this machine will not say what zones it has");
-    }
-    1.. => {}
+    0 => Err(Why::Cannot(
+      "this machine will not say what zones it has".to_string(),
+    )),
+    1.. => offered(was, &zones),
   }
+}
 
+fn offered(was: String, zones: &[String]) -> Result<Trip, Why> {
   let going = OFFERED
     .into_iter()
     .find(|zone| *zone != was && zones.iter().any(|known| known == zone));
 
-  let going_3 = match going {
-    Some(going_2) => going_2,
-    None => return cannot("neither of the two zones this presses is one this machine has"),
-  };
+  match going {
+    Some(going_2) => placed(was, zones, going_2),
+    None => Err(Why::Cannot(
+      "neither of the two zones this presses is one this machine has".to_string(),
+    )),
+  }
+}
 
-  let Ok(part) = hours::part_of(going_3);
-  let Ok(places) = hours::places(&zones, &part);
-
-  let place = match places.into_iter().find(|place| place.zone == going_3) {
+fn placed(was: String, zones: &[String], going: &str) -> Result<Trip, Why> {
+  let Ok(part) = hours::part_of(going);
+  let Ok(places) = hours::places(zones, &part);
+  let place = match places.into_iter().find(|place| place.zone == going) {
     Some(place) => place.says,
     None => {
-      return failed(format!(
-        "{going} is in the list and not in the pages built from it",
-        going = going_3
-      ));
+      return Err(Why::Failed(format!(
+        "{going} is in the list and not in the pages built from it"
+      )));
     }
   };
-
   let Ok(tab) = configuration();
-  let Ok(opened) = asked_for(stage, &tab);
+
+  Ok(Trip {
+    was,
+    going: going.to_string(),
+    part,
+    place,
+    tab,
+  })
+}
+
+fn open_settings(stage: &mut Device, trip: &Trip) -> CheckResult {
+  let Ok(opened) = asked_for(stage, &trip.tab);
 
   match opened {
     Outcome::RanOut => {
@@ -277,46 +327,66 @@ fn there(stage: &mut Device) -> CheckResult {
   }
 
   happened(opened, || {
-    format!("the settings panel did not draw on {tab}")
-  })?;
+    format!("the settings panel did not draw on {tab}", tab = trip.tab)
+  })
+}
 
+fn walk_rows(stage: &mut Device, trip: &Trip) -> CheckResult {
   let Ok(zone_row) = where_you_are();
 
-  for row in [zone_row.as_str(), part.as_str(), place.as_str()] {
-    let Ok(walked) = walked_to(stage, row);
-
-    match walked {
-      Outcome::Happened => {}
-      Outcome::RanOut => {
-        let Ok((_, card)) = latest(stage);
-        let on = match card.as_ref().map(highlighted) {
-          Some(Ok(Some((_, on)))) => on.to_string(),
-          Some(Ok(None)) | None => "nothing".to_string(),
-        };
-        let Ok(()) = console_put_away(stage);
-        let Ok(()) = put_back(stage, &was);
-
-        return failed(format!(
-          "walking to {row} on {tab} for {going}, the highlight stopped on {on}",
-          going = going_3
-        ));
-      }
-    }
+  for row in [zone_row.as_str(), trip.part.as_str(), trip.place.as_str()] {
+    let () = one_row(stage, trip, row)?;
   }
 
-  let there = |seen: &mut Device| -> Result<Ready, Never> {
-    let Ok(now) = zone(seen);
+  Ok(())
+}
 
-    Ok(match Equality::from(now == going_3) {
-      Equality::Equal => Ready::Yes,
-      Equality::Unequal => Ready::NotYet,
-    })
+fn one_row(stage: &mut Device, trip: &Trip, row: &str) -> CheckResult {
+  let Ok(walked) = walked_to(stage, row);
+
+  match walked {
+    Outcome::Happened => Ok(()),
+    Outcome::RanOut => stopped(stage, trip, row),
+  }
+}
+
+fn stopped(stage: &mut Device, trip: &Trip, row: &str) -> CheckResult {
+  let Ok((_, card)) = latest(stage);
+  let on = match card.as_ref().map(highlighted) {
+    Some(Ok(Some((_, on)))) => on.to_string(),
+    Some(Ok(None)) | None => "nothing".to_string(),
   };
-
-  let Ok(moved) = stage.until(there, ANSWERS);
-
   let Ok(()) = console_put_away(stage);
-  let Ok(()) = put_back(stage, &was);
+  let Ok(()) = put_back(stage, &trip.was);
+
+  failed(format!(
+    "walking to {row} on {tab} for {going}, the highlight stopped on {on}",
+    tab = trip.tab,
+    going = trip.going
+  ))
+}
+
+fn zone_ready(trip: &mut Trip, seen: &mut Device) -> Result<Ready, Never> {
+  let Ok(now) = zone(seen);
+
+  Ok(match Equality::from(now == trip.going) {
+    Equality::Equal => Ready::Yes,
+    Equality::Unequal => Ready::NotYet,
+  })
+}
+
+fn zone_moved(stage: &mut Device, trip: &Trip) -> CheckResult {
+  let mut wanted = trip.going.clone();
+  let mut watching = Trip {
+    was: trip.was.clone(),
+    going: std::mem::take(&mut wanted),
+    part: trip.part.clone(),
+    place: trip.place.clone(),
+    tab: trip.tab.clone(),
+  };
+  let Ok(moved) = stage.until_handed(&mut watching, zone_ready, ANSWERS);
+  let Ok(()) = console_put_away(stage);
+  let Ok(()) = put_back(stage, &trip.was);
 
   happened_handed(moved, stage, |stage_2| {
     let Ok(now) = zone(stage_2);
@@ -324,51 +394,69 @@ fn there(stage: &mut Device) -> CheckResult {
     format!(
       "{going} was chosen on the panel and the machine is still in {now}. It was asked for \
              on {tab} and walked to as {part} and then {place}.",
-      going = going_3
+      going = trip.going,
+      tab = trip.tab,
+      part = trip.part,
+      place = trip.place
     )
   })
 }
 
 fn first_row(stage: &mut Device) -> CheckResult {
-  stage.point(MIDDLE)?;
+  let () = stage.point(MIDDLE)?;
+  let opened = opened_tab(stage)?;
 
+  first_highlighted(&opened.0, opened.1)
+}
+
+fn opened_tab(stage: &mut Device) -> Result<(String, Description), Why> {
   let Ok(tab) = configuration();
   let Ok(opened) = asked_for(stage, &tab);
   let Ok(drawn) = drawn_again(stage, 0);
   let Ok((_, card)) = latest(stage);
   let Ok(()) = console_put_away(stage);
-
-  happened(opened, || {
+  let () = happened(opened, || {
     format!("the settings panel did not draw on {tab}")
   })?;
-  happened(drawn, || {
-    "the settings panel did not say what it drew".to_string()
-  })?;
+  let () = happened(drawn, || "the settings panel did not say what it drew".to_string())?;
 
-  let card_3 = match card {
-    Some(card_2) => card_2,
-    None => return failed("the settings panel did not say what it drew".to_string()),
-  };
+  match card {
+    Some(card_2) => Ok((tab, card_2)),
+    None => Err(Why::Failed(
+      "the settings panel did not say what it drew".to_string(),
+    )),
+  }
+}
 
-  let first = card_3
+fn first_highlighted(tab: &str, card: Description) -> CheckResult {
+  let first = card
     .lines
     .iter()
     .find(|line| line.heading == console_panel_user_interface::description::Heading::No);
-  let Ok(on) = highlighted(&card_3);
+  let Ok(on) = highlighted(&card);
 
   match (first, on) {
-    (Some(first_2), Some((at, _))) => match Equality::from(first_2.at == at) {
-      Equality::Equal => Ok(()),
-      Equality::Unequal => failed(format!(
-        "{tab} opened with {} highlighted and not {}, the row under a pointer resting in the middle of the screen",
-        on.map_or("nothing", |(_, says)| says),
-        first_2.says
-      )),
-    },
+    (Some(first_2), Some((at, _))) => aligned(tab, first_2, at, on),
     (Some(first_3), None) => failed(format!(
       "{tab} opened with nothing highlighted rather than {}",
       first_3.says
     )),
     (None, _) => failed(format!("{tab} drew no row a highlight could stand on")),
+  }
+}
+
+fn aligned(
+  tab: &str,
+  first: &console_panel_user_interface::description::Line,
+  at: u32,
+  on: Option<(u32, &str)>,
+) -> CheckResult {
+  match Equality::from(first.at == at) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => failed(format!(
+      "{tab} opened with {} highlighted and not {}, the row under a pointer resting in the middle of the screen",
+      on.map_or("nothing", |(_, says)| says),
+      first.says
+    )),
   }
 }

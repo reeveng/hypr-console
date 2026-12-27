@@ -279,6 +279,7 @@ fn find_with(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::paths::RelativePath;
   use console_core_atomic_writes::LocalFiles;
@@ -376,7 +377,7 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let long_file = fixture("console-film-decoding/tests/films/dark-then-green.h264.mp4")?;
     let short_file = fixture("console-film-decoding/tests/films/red-then-blue.h264.mp4")?;
-    let workers = std::num::NonZeroU32::MIN.saturating_add(1);
+    let workers = std::num::NonZeroU32::MIN.within_limits_add(1);
     let Ok(cores) = Cores::limited(workers);
     let answers = console_concurrency::for_each(cores, &[long_file, short_file], |path| {
       let Ok(single_core) = Cores::one();

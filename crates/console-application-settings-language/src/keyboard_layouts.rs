@@ -207,8 +207,8 @@ fn finish(
     Ok(()) => open(KeyboardMenu::Closed, showing),
     Err(fault) => {
       console_core_logging::warn!("could not change the keyboard layout: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
         "Could not change the keyboard layout",
         Some(&fault.to_string()),
       ));

@@ -26,8 +26,9 @@
 //! whatever happened to be flushed. A display is that shape; half a pid is
 //! not.
 
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
-use console_operating_system_linux::systemd::LocalSystemd;
+use console_operating_system::systemd::LocalSystemd;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -146,7 +147,7 @@ pub fn lines(at: &Path) -> Result<u64, Never> {
     at,
   )) {
     Ok(read) => {
-      console_core_number_conversion::fitted(read.iter().filter(|byte| **byte == b'\n').count())
+      console_core_number_conversion::fitted(read.iter().reject(|byte| **byte != b'\n').count())
     }
     Err(_unreadable) => Ok(NOT_A_LINE),
   }
@@ -276,7 +277,7 @@ pub fn swept() -> Result<(), Never> {
 
     match named {
       Some(unit) => {
-        let Ok(()) = LocalSystemd::run(console_operating_system_linux::systemd::nothing_left_in(
+        let Ok(()) = LocalSystemd::run(console_operating_system::systemd::nothing_left_in(
           &unit,
         ));
       }
@@ -296,44 +297,54 @@ pub fn swept() -> Result<(), Never> {
 
 pub fn abandoned() -> Result<Vec<PathBuf>, Never> {
   let Ok(stages) = stages();
-
   let entries = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_directory(stages),
   ) {
     Ok(entries) => entries,
     Err(_unreadable) => return Ok(Vec::new()),
   };
-
   let mut found: Vec<PathBuf> = entries
     .flatten()
     .map(|entry| entry.path())
-    .filter_map(|path| {
-      let name = path.file_name().and_then(std::ffi::OsStr::to_str)?;
-      let raw = name.strip_prefix("session-")?;
-      let digits = raw
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then_some(raw)?;
-      let number = match digits.parse::<i32>() {
-        Ok(number) => number,
-        Err(fault) => {
-          console_core_logging::debug!("console-desktop: invalid process ID {digits:?}: {fault}");
+    .reject(|path| {
+      let Ok(presence) = session_process(path);
 
-          return None;
-        }
-      };
-      let pid = rustix::process::Pid::from_raw(number)?;
-      let Ok(state) = process_presence(pid);
-
-      match state {
-        Process::Gone => Some(path),
-        Process::Present => None,
-      }
+      !matches!(presence, Some(Process::Gone))
     })
     .collect();
   found.sort();
 
   Ok(found)
+}
+
+fn session_process(path: &Path) -> Result<Option<Process>, Never> {
+  let name = path.file_name().and_then(std::ffi::OsStr::to_str);
+  let digits = match name.and_then(|name_2| name_2.strip_prefix("session-")) {
+    Some(raw) => raw,
+    None => return Ok(None),
+  };
+  let numeric = digits.bytes().all(|byte| byte.is_ascii_digit());
+
+  match numeric.then_some(digits) {
+    Some(raw) => parsed_session(raw),
+    None => Ok(None),
+  }
+}
+
+fn parsed_session(digits: &str) -> Result<Option<Process>, Never> {
+  let number = match digits.parse::<i32>() {
+    Ok(value) => value,
+    Err(cause) => {
+      console_core_logging::debug!("console-desktop: invalid process ID {digits:?}: {cause}");
+
+      return Ok(None);
+    }
+  };
+
+  match std::num::NonZeroI32::new(number) {
+    Some(pid) => process_presence(pid).map(Some),
+    None => Ok(None),
+  }
 }
 
 #[cfg_attr(
@@ -356,13 +367,13 @@ pub fn dead_instances() -> Result<Vec<PathBuf>, Never> {
   Ok(
     instances
       .into_iter()
-      .filter(|name| *name != ours)
-      .filter(|name| {
+      .reject(|name| *name == ours)
+      .reject(|name| {
         let Ok(status) = console_core_external_programs::LocalPrograms::run(responds(name));
 
-        status == InstanceStatus::Unreachable
+        status != InstanceStatus::Unreachable
       })
-      .filter_map(|name| {
+      .flat_map(|name| {
         let Ok(directory) = instance_directory(&runtime, &name);
 
         directory
@@ -378,41 +389,64 @@ pub struct Starting {
 impl Starting {
   pub fn now() -> Result<Self, Never> {
     let Ok(stages) = stages();
+    let Ok(ready) = prepared(&stages);
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&stages),
-    ) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::warn!("console-desktop: preparing {}: {fault}", stages.display());
-
-        return Ok(Starting { _held: None });
-      }
+    match ready {
+      Ready::No => Ok(Starting { _held: None }),
+      Ready::Yes => locked(&stages),
     }
+  }
+}
 
-    let lock = stages.join("starting.lock");
-    let held = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::open_lock_file(&lock),
-    ) {
-      Ok(file) => match rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive) {
-        Ok(()) => Some(file),
-        Err(fault) => {
-          console_core_logging::warn!(
-            "console-desktop: the startup lock would not be taken: {fault}"
-          );
+enum Ready {
+  Yes,
+  No,
+}
 
-          None
-        }
-      },
-      Err(fault) => {
-        console_core_logging::warn!("console-desktop: opening the startup lock: {fault}");
+fn prepared(stages: &Path) -> Result<Ready, Never> {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(stages),
+  ) {
+    Ok(()) => Ok(Ready::Yes),
+    Err(cause) => {
+      console_core_logging::warn!("console-desktop: preparing {}: {cause}", stages.display());
+
+      Ok(Ready::No)
+    }
+  }
+}
+
+fn locked(stages: &Path) -> Result<Starting, Never> {
+  let lock = stages.join("starting.lock");
+  let held = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::open_lock_file(&lock),
+  ) {
+    Ok(file) => {
+      let Ok(held) = exclusive(file);
+
+      held
+    }
+    Err(cause) => {
+      console_core_logging::warn!("console-desktop: opening the startup lock: {cause}");
+
+      None
+    }
+  };
+
+  Ok(Starting { _held: held })
+}
+
+fn exclusive(file: File) -> Result<Option<File>, Never> {
+  Ok(
+    match console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), &file) {
+      Ok(()) => Some(file),
+      Err(cause) => {
+        console_core_logging::warn!("console-desktop: the startup lock would not be taken: {cause}");
 
         None
       }
-    };
-
-    Ok(Starting { _held: held })
-  }
+    },
+  )
 }
 
 #[cfg(test)]

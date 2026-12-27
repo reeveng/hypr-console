@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{FlowEdgeMarker, FlowEdgeStroke, FlowEdgeVisibility};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +18,7 @@ pub(super) struct EndLinkSemantics {
 }
 
 fn count_char(ch: char, s: &str) -> ::core::result::Result<usize, ::core::convert::Infallible> {
-    ::core::result::Result::Ok(s.chars().filter(|&c| c == ch).count())
+    ::core::result::Result::Ok(s.chars().reject(|&c| c != ch).count())
 }
 
 #[must_use]
@@ -117,7 +119,7 @@ fn destruct_end_link_with_source_marker(
     } else {
         FlowEdgeStroke::Normal
     };
-    let mut length = stroke.len().saturating_sub(1);
+    let mut length = stroke.len().within_limits_subtract(1);
     let ::core::result::Result::Ok(dots) = count_char('.', stroke);
 
     if dots > 0 {

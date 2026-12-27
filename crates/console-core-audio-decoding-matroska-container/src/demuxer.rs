@@ -1,5 +1,7 @@
 //! Matroska and WebM as a `FormatReader`: the packets of a file, in order, and seeking among them.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{HashMap, VecDeque};
 
 use console_core_audio_decoding_interfaces::errors::{Error, SeekErrorKind};
@@ -50,7 +52,7 @@ impl MkvReader {
     self.current_cluster = self
       .current_cluster
       .take()
-      .filter(|cluster| cluster.end.is_none_or(|end| at < end));
+      .reject(|cluster| !cluster.end.is_none_or(|end| at < end));
 
     Ok(())
   }
@@ -165,7 +167,7 @@ impl MkvReader {
     self.frames = held
       .into_iter()
       .skip_while(|frame| {
-        !(frame.timestamp.saturating_add(frame.duration) >= ts && frame.track == track_id)
+        !(frame.timestamp.within_limits_add(frame.duration) >= ts && frame.track == track_id)
       })
       .collect();
 

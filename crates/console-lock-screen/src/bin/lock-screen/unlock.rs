@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::os::fd::{AsFd, BorrowedFd};
 
@@ -218,7 +219,7 @@ impl Unlock {
     Ok(
       Method::ALL
         .into_iter()
-        .filter(|method| self.availability(*method) == Ok(Availability::Available)),
+        .reject(|method| self.availability(*method) != Ok(Availability::Available)),
     )
   }
 

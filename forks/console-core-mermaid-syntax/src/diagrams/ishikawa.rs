@@ -1,3 +1,6 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::diagrams::scan::strip_line_ending;
@@ -342,7 +345,7 @@ fn construct_ishikawa_semantic_source_controlled(
     #[cfg(feature = "editor-facts")]
     if let Some(facts) = editor_facts
         .as_mut()
-        .filter(|_| editor_demand.captures_rich())
+        .reject(|_| !editor_demand.captures_rich())
     {
         for (index, node) in nodes.iter().enumerate() {
             if index % 128 == 0 {
@@ -386,7 +389,7 @@ fn parse_ishikawa_header_line(
     line_start: usize,
     diagram_type: &str,
 ) -> Result<IshikawaHeader> {
-    let trimmed_start = line.len().saturating_sub(line.trim_start().len());
+    let trimmed_start = line.len().within_limits_subtract(line.trim_start().len());
     let trimmed = &line[trimmed_start..];
 
     for header in ["ishikawa-beta", "ishikawa"] {
@@ -411,7 +414,7 @@ fn parse_ishikawa_header_line(
         }
 
         #[cfg(feature = "editor-facts")]
-        let rel = rest.len().saturating_sub(rest.trim_start().len());
+        let rel = rest.len().within_limits_subtract(rest.trim_start().len());
         #[cfg(feature = "editor-facts")]
         let start = line_start + trimmed_start + header.len() + rel;
         #[cfg(feature = "editor-facts")]
@@ -452,7 +455,7 @@ fn parse_ishikawa_node_line(line: &str, line_start: usize, diagram_type: &str) -
     }
 
     #[cfg(feature = "editor-facts")]
-    let rel = body.len().saturating_sub(body.trim_start().len());
+    let rel = body.len().within_limits_subtract(body.trim_start().len());
     #[cfg(feature = "editor-facts")]
     let start = line_start + indent + rel;
     #[cfg(feature = "editor-facts")]
@@ -512,7 +515,7 @@ fn nodes_to_semantic_model_controlled(
     for flat in iter {
         control.checkpoint()?;
         let base = *base_level.get_or_insert(flat.raw_level);
-        let level = flat.raw_level.saturating_sub(base).wrapping_add(1);
+        let level = flat.raw_level.within_limits_subtract(base).wrapping_add(1);
 
         while stack.len() > 1
             && stack

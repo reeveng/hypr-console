@@ -1,5 +1,6 @@
 //! HTML5 recovery and target serialization share one flat, non-recursive tree.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{DompurifyEffectiveConfig, SanitizeFailure, SanitizeOutputSink};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{BufferQueue, TokenSink, TokenSinkResult, Tokenizer};
@@ -136,18 +137,18 @@ impl<S: SanitizeOutputSink> Tracer for FormattingWork<'_, '_, S> {
 
 
 
-                let existing = attrs_2.saturating_add(1);
-                let incoming = self.tag.attrs.len().saturating_add(1);
+                let existing = attrs_2.within_limits_add(1);
+                let incoming = self.tag.attrs.len().within_limits_add(1);
                 let comparison_bytes = handle
                     .attribute_bytes
-                    .saturating_add(self.attribute_bytes)
+                    .within_limits_add(self.attribute_bytes)
                     .div_ceil(WORK_BYTES_PER_UNIT)
                     .max(1);
                 let _charge_recorded_in_parser = self.builder.charge_parse_work(
                     existing
-                        .saturating_mul(existing)
-                        .saturating_add(incoming.saturating_mul(incoming))
-                        .saturating_mul(comparison_bytes),
+                        .within_limits_multiply(existing)
+                        .within_limits_add(incoming.within_limits_multiply(incoming))
+                        .within_limits_multiply(comparison_bytes),
                 );
             },
             ::core::option::Option::None => {},
@@ -189,8 +190,8 @@ impl<S: SanitizeOutputSink> TokenSink for StoppingTreeBuilder<'_, S> {
                 tag,
                 attribute_bytes: tag.attrs.iter().fold(0usize, |bytes, attr| {
                     bytes
-                        .saturating_add(attr.name.local.len())
-                        .saturating_add(attr.value.len())
+                        .within_limits_add(attr.name.local.len())
+                        .within_limits_add(attr.value.len())
                 }),
             });
 
@@ -261,7 +262,7 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
             }
 
             state.total_parse_work = total;
-            state.parse_work = state.parse_work.saturating_add(additional);
+            state.parse_work = state.parse_work.within_limits_add(additional);
 
             match {
                 ::core::primitive::bool::then_some(state.parse_work >= PARSE_WORK_BATCH, ())
@@ -327,7 +328,7 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
         }
 
         let mut state = self.state.borrow_mut();
-        let retained = state.retained.saturating_add(bytes);
+        let retained = state.retained.within_limits_add(bytes);
 
 
 
@@ -336,8 +337,8 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
         let record_bytes = std::mem::size_of::<Node>().wrapping_add(std::mem::size_of::<Attribute>()).wrapping_mul(2);
         let ceiling = self
             .input_bytes
-            .saturating_add(3)
-            .saturating_mul(record_bytes);
+            .within_limits_add(3)
+            .within_limits_multiply(record_bytes);
         let result = self.sink.checkpoint().and_then(|()| {
             self.sink
                 .check_parse_storage(self.input_bytes, nodes, retained)
@@ -367,10 +368,10 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
 
     #[must_use]
     fn allocate(&self, kind: Kind, bytes: usize) -> usize {
-        let count = self.state.borrow().nodes.len().saturating_add(1);
+        let count = self.state.borrow().nodes.len().within_limits_add(1);
 
         match {
-            ::core::primitive::bool::then_some(!self.admit(count, std::mem::size_of::<Node>().saturating_add(bytes)), ())
+            ::core::primitive::bool::then_some(!self.admit(count, std::mem::size_of::<Node>().within_limits_add(bytes)), ())
         } {
             ::core::option::Option::Some(()) => {
                 return NONE;
@@ -593,14 +594,14 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
         let attribute_bytes = attrs.iter().fold(0usize, |bytes, attr| {
             bytes
-                .saturating_add(attr.name.local.len())
-                .saturating_add(attr.value.len())
+                .within_limits_add(attr.name.local.len())
+                .within_limits_add(attr.value.len())
         });
         let bytes = attrs.iter().fold(name.local.len(), |total, attr| {
             total
-                .saturating_add(std::mem::size_of::<Attribute>())
-                .saturating_add(attr.name.local.len())
-                .saturating_add(attr.value.len())
+                .within_limits_add(std::mem::size_of::<Attribute>())
+                .within_limits_add(attr.name.local.len())
+                .within_limits_add(attr.value.len())
         });
         let index = self.allocate(
             Kind::Element {
@@ -912,13 +913,13 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
 
 
 
-        let next_pending = pending_token_bytes.saturating_add(::core::primitive::usize::wrapping_sub(end, cursor));
+        let next_pending = pending_token_bytes.within_limits_add(::core::primitive::usize::wrapping_sub(end, cursor));
         let token_work = next_pending
-            .saturating_mul(next_pending)
+            .within_limits_multiply(next_pending)
             .div_ceil(WORK_BYTES_PER_UNIT)
-            .saturating_sub(
+            .within_limits_subtract(
                 pending_token_bytes
-                    .saturating_mul(pending_token_bytes)
+                    .within_limits_multiply(pending_token_bytes)
                     .div_ceil(WORK_BYTES_PER_UNIT),
             );
         let _token_charge_recorded = parser.sink.inner.sink.charge_parse_work(token_work);

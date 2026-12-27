@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_cascading_style_sheets::DeclarationImportance;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
@@ -143,7 +144,7 @@ fn write_open_node(
       write_open_element(node, f, depth)?;
 
       match node.has_children() {
-        Ok(crate::Presence::Present) => Ok(depth.saturating_add(2)),
+        Ok(crate::Presence::Present) => Ok(depth.within_limits_add(2)),
         Ok(crate::Presence::Absent) => Ok(depth),
       }
     }
@@ -162,7 +163,7 @@ fn write_close_element(
 
   let child_depth = match node.has_children() {
     Ok(crate::Presence::Present) => {
-      let indentation = depth.saturating_sub(2);
+      let indentation = depth.within_limits_subtract(2);
       write_debug_line(f, indentation, format_args!("    ]"))?;
 
       indentation
@@ -199,13 +200,13 @@ fn write_open_element(
   match attributes {
     [] => {}
     [_, ..] => {
-      let attr_depth = depth.saturating_add(1);
+      let attr_depth = depth.within_limits_add(1);
       write_debug_line(f, attr_depth, format_args!("attributes: ["))?;
 
       for attribute in attributes {
         write_debug_line(
           f,
-          attr_depth.saturating_add(1),
+          attr_depth.within_limits_add(1),
           format_args!("{attribute:?}"),
         )?;
       }
@@ -245,7 +246,7 @@ impl NodeId {
 
   #[inline]
   fn get(self) -> core::result::Result<u32, console_core_never::Never> {
-    Ok(self.0.get().saturating_sub(1))
+    Ok(self.0.get().within_limits_subtract(1))
   }
 }
 

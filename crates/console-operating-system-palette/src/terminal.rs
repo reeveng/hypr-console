@@ -35,55 +35,11 @@ impl Terminal {
     palette: &Palette,
   ) -> Result<Self, console_core_color::Short> {
     let setting = &configuration.terminal;
-    let normal: IndexMap<String, String> = setting
-      .normal
-      .iter()
-      .map(|(slot, name)| {
-        let color = palette.must(name)?;
+    let normal = normal_slots(palette, setting)?;
+    let bright = bright_slots(palette, setting, &normal)?;
 
-        Ok((slot.clone(), color.to_owned()))
-      })
-      .collect::<Result<_, console_core_color::Short>>()?;
-    let bright: IndexMap<String, String> = normal
-      .iter()
-      .map(|(slot, code)| match slot.as_str() {
-        "white" => {
-          let text = palette.must("text")?;
-
-          Ok((slot.clone(), text.to_owned()))
-        }
-        _ => {
-          let Ok(lifted) = console_core_color::lift(code, setting.bright_lift);
-
-          Ok((slot.clone(), lifted))
-        }
-      })
-      .collect::<Result<_, console_core_color::Short>>()?;
-
-    for slot in SLOTS {
-      match (normal.get(slot), bright.get(slot)) {
-        (Some(_), Some(_)) => {}
-        (Some(_) | None, _) => {
-          return Err(console_core_color::Short(format!(
-            "the terminal table names no {slot}"
-          )));
-        }
-      }
-    }
-
-    let background = palette.must(&setting.background)?;
-    let foreground = palette.must(&setting.foreground)?;
-    let cursor = palette.must(&setting.cursor)?;
-    let selection = palette.must(&setting.selection)?;
-
-    Ok(Terminal {
-      background: background.to_owned(),
-      foreground: foreground.to_owned(),
-      cursor: cursor.to_owned(),
-      selection: selection.to_owned(),
-      normal,
-      bright,
-    })
+    require_slots(&normal, &bright)?;
+    named_terminal(palette, setting, normal, bright)
   }
 
   pub fn slot(&self, shade: Shade, name: &str) -> Result<&str, Never> {
@@ -97,6 +53,90 @@ impl Terminal {
       None => &self.background,
     })
   }
+}
+
+fn normal_slots(
+  palette: &Palette,
+  setting: &crate::configuration::Terminal,
+) -> Result<IndexMap<String, String>, console_core_color::Short> {
+  setting
+    .normal
+    .iter()
+    .map(|(slot, name)| {
+      let color = palette.must(name)?;
+
+      Ok((slot.clone(), color.to_owned()))
+    })
+    .collect()
+}
+
+fn bright_one(
+  palette: &Palette,
+  setting: &crate::configuration::Terminal,
+  (slot, code): (&str, &str),
+) -> Result<(String, String), console_core_color::Short> {
+  match slot {
+    "white" => {
+      let text = palette.must("text")?;
+
+      Ok((slot.to_owned(), text.to_owned()))
+    }
+    _ => {
+      let Ok(lifted) = console_core_color::lift(code, setting.bright_lift);
+
+      Ok((slot.to_owned(), lifted))
+    }
+  }
+}
+
+fn bright_slots(
+  palette: &Palette,
+  setting: &crate::configuration::Terminal,
+  normal: &IndexMap<String, String>,
+) -> Result<IndexMap<String, String>, console_core_color::Short> {
+  normal
+    .iter()
+    .map(|(slot, code)| bright_one(palette, setting, (slot, code)))
+    .collect()
+}
+
+fn require_slots(
+  normal: &IndexMap<String, String>,
+  bright: &IndexMap<String, String>,
+) -> Result<(), console_core_color::Short> {
+  for slot in SLOTS {
+    match (normal.get(slot), bright.get(slot)) {
+      (Some(_), Some(_)) => {}
+      (Some(_) | None, _) => {
+        return Err(console_core_color::Short(format!(
+          "the terminal table names no {slot}"
+        )));
+      }
+    }
+  }
+
+  Ok(())
+}
+
+fn named_terminal(
+  palette: &Palette,
+  setting: &crate::configuration::Terminal,
+  normal: IndexMap<String, String>,
+  bright: IndexMap<String, String>,
+) -> Result<Terminal, console_core_color::Short> {
+  let background = palette.must(&setting.background)?;
+  let foreground = palette.must(&setting.foreground)?;
+  let cursor = palette.must(&setting.cursor)?;
+  let selection = palette.must(&setting.selection)?;
+
+  Ok(Terminal {
+    background: background.to_owned(),
+    foreground: foreground.to_owned(),
+    cursor: cursor.to_owned(),
+    selection: selection.to_owned(),
+    normal,
+    bright,
+  })
 }
 
 #[cfg(test)]

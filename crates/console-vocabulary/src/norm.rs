@@ -10,6 +10,7 @@
 //! about three times in a million, and [`Norm::of`] says so with a `None` that
 //! every caller has to meet.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -64,7 +65,7 @@ impl Norm {
   fn parse(at: &Path, said: &str) -> Result<Norm, Unread> {
     let mut held = BTreeMap::new();
 
-    for line in said.lines().filter(|line| !line.starts_with(COMMENT)) {
+    for line in said.lines().reject(|line| line.starts_with(COMMENT)) {
       let (word, rate) = line
         .split_once(BETWEEN)
         .ok_or_else(|| Unread::Rate(at.to_path_buf(), line.to_string()))?;

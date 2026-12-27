@@ -334,11 +334,11 @@ crates/console-core-video-decoding-aomedia-video-1/src/send_sync_non_null.rs	1	u
 crates/console-core-video-decoding-aomedia-video-1/src/send_sync_non_null.rs	1	unsafe impl < T : ? Sized > Sync for SendSyncNonNull < T > { }
 crates/console-core-video-decoding-aomedia-video-1/src/send_sync_non_null.rs	1	unsafe { Box : : from_raw ( ptr ) }
 crates/console-core-video-decoding-aomedia-video-1/src/send_sync_non_null.rs	1	unsafe { self . 0 . as_ref ( ) }
-crates/console-login-greeter/src/display.rs	1	let _ = unsafe { rustix : : mm : : munmap ( self . at , long ) } ;
-crates/console-login-greeter/src/display.rs	1	let bytes = unsafe { std : : slice : : from_raw_parts_mut ( self . at . cast : : < u8 > ( ) , long ) } ;
-crates/console-login-greeter/src/display.rs	1	let code = unsafe { ioctl ( card . as_raw_fd ( ) , request , std : : ptr : : from_mut ( value ) ) } ;
-crates/console-login-greeter/src/display.rs	1	unsafe extern "C" { | fn ioctl ( descriptor : c_int , request : c_ulong , . . . ) - > c_int ;
-crates/console-login-greeter/src/display.rs	1	unsafe { | rustix : : mm : : mmap (
+crates/console-operating-system-linux-login/src/display.rs	1	let _ = unsafe { rustix : : mm : : munmap ( self . at , long ) } ;
+crates/console-operating-system-linux-login/src/display.rs	1	let bytes = unsafe { std : : slice : : from_raw_parts_mut ( self . at . cast : : < u8 > ( ) , long ) } ;
+crates/console-operating-system-linux-login/src/display.rs	1	let code = unsafe { ioctl ( card . as_raw_fd ( ) , request , std : : ptr : : from_mut ( value ) ) } ;
+crates/console-operating-system-linux-login/src/display.rs	1	unsafe extern "C" { | fn ioctl ( descriptor : c_int , request : c_ulong , . . . ) - > c_int ;
+crates/console-operating-system-linux-login/src/display.rs	1	unsafe { | rustix : : mm : : mmap (
 crates/console-login-session/src/lib.rs	1	let _ = unsafe { pam : : pam_close_session ( handle , 0 ) } ;
 crates/console-login-session/src/lib.rs	1	let _ = unsafe { pam : : pam_end ( self . handle , self . last ) } ;
 crates/console-login-session/src/lib.rs	1	let _ = unsafe { pam : : pam_setcred ( handle , pam : : DELETE_CRED ) } ;
@@ -371,25 +371,25 @@ crates/console-login-session/src/pam.rs	1	unsafe extern "C" { | pub fn pam_start
 crates/console-login-window/src/stored_pattern.rs	1	let made = unsafe { | crypt_gensalt_rn (
 crates/console-login-window/src/stored_pattern.rs	1	let made = unsafe { | crypt_rn (
 crates/console-login-window/src/stored_pattern.rs	1	unsafe extern "C" { | fn crypt_rn (
-crates/console-login-window/src/system.rs	1	let _pre_exec = unsafe { | command . pre_exec ( move | | {
-crates/console-login-window/src/system.rs	1	let code = unsafe { | getpwnam_r (
-crates/console-login-window/src/system.rs	1	let found = unsafe { getgrouplist ( name . as_ptr ( ) , primary , output , & mut required ) } ;
-crates/console-login-window/src/system.rs	1	let result = unsafe { ioctl ( descriptor , command , value ) } ;
-crates/console-login-window/src/system.rs	1	unsafe extern "C" { | # [ cfg_attr (
+crates/console-operating-system-linux-login/src/system.rs	1	let _pre_exec = unsafe { | command . pre_exec ( move | | {
+crates/console-operating-system-linux-login/src/system.rs	1	let code = unsafe { | getpwnam_r (
+crates/console-operating-system-linux-login/src/system.rs	1	let found = unsafe { getgrouplist ( name . as_ptr ( ) , primary , output , & mut required ) } ;
+crates/console-operating-system-linux-login/src/system.rs	1	let result = unsafe { ioctl ( descriptor , command , value ) } ;
+crates/console-operating-system-linux-login/src/system.rs	1	unsafe extern "C" { | # [ cfg_attr (
+crates/console-operating-system-linux-camera/src/lib.rs	1	let caps = unsafe { ioctl ( fd , Getter : : < QUERY_CAPABILITIES , QueryCapabilities > : : new ( ) ) } ? ;
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe fn output_from_ptr (
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe impl Ioctl for Call < '_ > { | type Output = ( ) ;
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe { ioctl ( file , self ) } . map_err ( io : : Error : : from )
-crates/console-operating-system-linux/src/camera.rs	1	let caps = unsafe { ioctl ( fd , Getter : : < QUERY_CAPABILITIES , QueryCapabilities > : : new ( ) ) } ? ;
-crates/console-operating-system-process-supervision-linux/src/hooks.rs	1	unsafe { | command . pre_exec ( move | | {
-crates/console-signals/src/lib.rs	1	let installed = unsafe { install_handler ( & [ Signal : : USR2 ] , record_signal ) } ;
-crates/console-signals/src/lib.rs	1	let refused = unsafe { install_handler ( & [ Signal : : KILL ] , record_signal ) } ;
-crates/console-signals/src/lib.rs	1	let was = unsafe { signal ( which . as_raw ( ) , disposition ) } ;
-crates/console-signals/src/lib.rs	1	pub unsafe fn install_handler ( signals : & [ Signal ] , by : Handler ) - > Result < ( ) , SignalError > { | for which in signals {
-crates/console-signals/src/lib.rs	1	unsafe extern "C" { | fn signal ( number : c_int , disposition : Option < Handler > ) - > * const u8 ;
-crates/console-signals/src/lib.rs	1	unsafe fn set ( which : Signal , disposition : Option < Handler > ) - > Result < ( ) , SignalError > { | let was = unsafe { signal ( which . as_raw ( ) , disposition ) } ;
-crates/console-signals/src/lib.rs	1	unsafe { install_handler ( & STOPPING , on_stop ) }
-crates/console-signals/src/lib.rs	1	unsafe { set ( * which , Some ( by ) ) } ? ;
-crates/console-signals/src/lib.rs	1	unsafe { set ( which , DEFAULT ) }
+crates/console-operating-system-linux-process-supervision/src/hooks.rs	1	unsafe { | command . pre_exec ( move | | {
+crates/console-operating-system-signals/src/lib.rs	1	let installed = unsafe { install_handler ( & [ Signal : : USR2 ] , record_signal ) } ;
+crates/console-operating-system-signals/src/lib.rs	1	let refused = unsafe { install_handler ( & [ Signal : : KILL ] , record_signal ) } ;
+crates/console-operating-system-signals/src/lib.rs	1	let was = unsafe { signal ( which . as_raw ( ) , disposition ) } ;
+crates/console-operating-system-signals/src/lib.rs	1	pub unsafe fn install_handler ( signals : & [ Signal ] , by : Handler ) - > Result < ( ) , SignalError > { | for which in signals {
+crates/console-operating-system-signals/src/lib.rs	1	unsafe extern "C" { | fn signal ( number : c_int , disposition : Option < Handler > ) - > * const u8 ;
+crates/console-operating-system-signals/src/lib.rs	1	unsafe fn set ( which : Signal , disposition : Option < Handler > ) - > Result < ( ) , SignalError > { | let was = unsafe { signal ( which . as_raw ( ) , disposition ) } ;
+crates/console-operating-system-signals/src/lib.rs	1	unsafe { install_handler ( & STOPPING , on_stop ) }
+crates/console-operating-system-signals/src/lib.rs	1	unsafe { set ( * which , Some ( by ) ) } ? ;
+crates/console-operating-system-signals/src/lib.rs	1	unsafe { set ( which , DEFAULT ) }
 forks/console-core-mermaid/benches/native_memory/allocator.rs	1	let new_pointer = unsafe { System . realloc ( pointer , layout , new_size ) } ;
 forks/console-core-mermaid/benches/native_memory/allocator.rs	1	let pointer = unsafe { System . alloc ( layout ) } ;
 forks/console-core-mermaid/benches/native_memory/allocator.rs	1	let pointer = unsafe { System . alloc_zeroed ( layout ) } ;

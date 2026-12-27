@@ -1,4 +1,5 @@
 //! Return a test failure at the authored read, including reads in assertion operands.
+use console_core_iteration::reject::*;
 use super::test_results::{self, Unwrap};
 use clippy_utils::{
   macros::root_macro_call_first_node, sym, ty::implements_trait,
@@ -208,7 +209,7 @@ pub(super) fn edits<'tcx>(
       }
       let options = sites
         .iter()
-        .filter(|read| read.access.error.is_none())
+        .reject(|read| read.access.error.is_some())
         .count();
       let mut counts = Vec::<(Ty<'tcx>, usize)>::new();
       for site in &sites {

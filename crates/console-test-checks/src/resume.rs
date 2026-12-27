@@ -74,6 +74,7 @@
 //! and if the file never comes the check says the session was never written,
 //! which is a true sentence about the feature.
 
+use console_core_iteration::reject::*;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
@@ -83,7 +84,7 @@ use std::process::Stdio;
 
 use console_compositor::Window;
 use console_core_never::Never;
-use console_operating_system_process_supervision_local::BoundToParent;
+use console_operating_system::program_lifetime::BoundToParent;
 use console_program_lifetime::Still;
 use console_resume::SAVE_EVERY;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, failed, same};
@@ -229,8 +230,8 @@ fn refused(_stage: &mut Here) -> CheckResult {
     .stdout(Stdio::null())
     .stderr(Stdio::null());
 
-  let mut running = match console_operating_system_linux::Effect::run(
-    console_operating_system_process_supervision_local::alongside(),
+  let mut running = match console_operating_system::Effect::run(
+    console_operating_system::program_lifetime::alongside(),
     &mut command,
   ) {
     Ok(running) => running,
@@ -270,20 +271,22 @@ fn ended(mut running: BoundToParent, waited: Outcome) -> CheckResult {
              all -- and no word at all is the mode that closes every window",
       REFUSING.as_secs()
     )),
-    Outcome::Happened => {
-      let how = match console_waiting::clock::LiveClock::run(running.wait()) {
-        Ok(how) => how,
-        Err(fault) => return failed(format!("what {KEEPER} ended as: {fault}")),
-      };
+    Outcome::Happened => ended_as(&mut running),
+  }
+}
 
-      match how.code() {
-        Some(0) => failed(format!(
-          "{KEEPER} {UNKNOWN} ended saying all was well, so a word no one wrote it \
+fn ended_as(running: &mut BoundToParent) -> CheckResult {
+  let how = match console_waiting::clock::LiveClock::run(running.wait()) {
+    Ok(how) => how,
+    Err(cause) => return failed(format!("what {KEEPER} ended as: {cause}")),
+  };
+
+  match how.code() {
+    Some(0) => failed(format!(
+      "{KEEPER} {UNKNOWN} ended saying all was well, so a word no one wrote it \
                      for is a word it takes"
-        )),
-        Some(_) | None => Ok(()),
-      }
-    }
+    )),
+    Some(_) | None => Ok(()),
   }
 }
 
@@ -298,7 +301,7 @@ fn terminals(open: &[Window]) -> Result<u32, Never> {
   console_core_number_conversion::fitted(
     open
       .iter()
-      .filter(|window| window.first_class == CLASS)
+      .reject(|window| window.first_class != CLASS)
       .count(),
   )
 }
@@ -389,12 +392,15 @@ fn put_back_and_started_again(stage: &mut Desktop, at: &Path) -> CheckResult {
   let Ok(started_again) = after_file(&opened, &second);
 
   let Ok(()) = stage.fresh();
+  let () = stage.open(&first)?;
+  let () = stage.open(&no_one_saved_it)?;
+  let () = stage.open(&started_again)?;
 
-  stage.open(&first)?;
-  stage.open(&no_one_saved_it)?;
-  stage.open(&started_again)?;
-  stage.not_before(&again)?;
+  opened_twice(stage, &again)
+}
 
+fn opened_twice(stage: &mut Desktop, again: &std::path::Path) -> CheckResult {
+  let () = stage.not_before(again)?;
   let open = stage.windows()?;
   let Ok(many) = terminals(&open);
 

@@ -1,4 +1,5 @@
 //! Group adjacent primitive arguments only when every reference is a known call.
+use console_core_iteration::reject::*;
 use crate::scope::{References, Scope};
 use rustc_hir::{
     BindingMode, Body, ExprKind, FnDecl, ItemKind, Node, PatKind, QPath, TyKind,
@@ -314,7 +315,7 @@ impl Fixes {
             .map(|s| s.span)
             .or_else(|| block.expr.map(|e| e.span))
             .and_then(|s| clippy_utils::source::indent_of(cx, s))
-            .filter(|&n| n > indent.len());
+            .reject(|&n| !(n > indent.len()));
         let field_indent = " ".repeat(body_indent.unwrap_or(indent.len() + 2));
         let gated = gates
             .iter()

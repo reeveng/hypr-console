@@ -1,5 +1,6 @@
 //! Retained device pixels for pointer feedback and changes to the sound icon.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_computer_concepts::Equality;
 use std::io;
 
@@ -15,7 +16,7 @@ use crate::arrangement::Widget;
 use crate::measuring::{compact, sized};
 use crate::preferences::{Placement, Preferences};
 use crate::reading::{Reading, StatusItem, Tone};
-use crate::settings::SettingsTab;
+use console_panel_user_interface::settings::SettingsTab;
 use crate::showing::{self, BarAction, Filling, Fitting, HitRegion, Rendered, Slot, Wearing};
 use crate::state::BarState;
 
@@ -124,8 +125,8 @@ impl HoverFrame {
 
 fn frame_storage(device: Size<u32>) -> io::Result<Vec<u8>> {
   let bytes = u64::from(device.width)
-    .saturating_mul(u64::from(device.height))
-    .saturating_mul(4);
+    .within_limits_multiply(u64::from(device.height))
+    .within_limits_multiply(4);
 
   match bytes {
     0..=2_147_483_647 => {}

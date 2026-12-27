@@ -75,8 +75,8 @@ use console_core_external_programs::shell;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_words::Words;
-pub use console_operating_system_linux::Effect;
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+pub use console_operating_system::Effect;
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use std::process::{Command, Stdio};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Words)]
@@ -132,7 +132,7 @@ impl LocalInhibitor {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -303,7 +303,7 @@ mod tests {
     asking.stdin(Stdio::piped());
 
     Ok(
-      match console_operating_system_linux::Effect::run(alongside(), &mut asking) {
+      match console_operating_system::Effect::run(alongside(), &mut asking) {
         Ok(holding) => InhibitResult::Acquired(Staying {
           holding: Some(holding),
         }),
@@ -321,7 +321,7 @@ mod tests {
 
     asking.stdin(Stdio::piped()).stdout(Stdio::null());
 
-    let holding = console_operating_system_linux::Effect::run(alongside(), &mut asking)?;
+    let holding = console_operating_system::Effect::run(alongside(), &mut asking)?;
 
     let Ok(id) = holding.id();
     let staying = Staying {

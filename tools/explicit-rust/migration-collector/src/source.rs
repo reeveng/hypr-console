@@ -5,6 +5,8 @@
 //! compiler in bytes. This is the one conversion, and the one list of where literals are, so no
 //! edit lands inside a string.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
 use std::str::FromStr;
 
@@ -19,13 +21,13 @@ impl<'a> Text<'a> {
         starts.extend(
             text.bytes()
                 .enumerate()
-                .filter_map(|(at, byte)| (byte == b'\n').then_some(at + 1)),
+                .flat_map(|(at, byte)| (byte == b'\n').then_some(at + 1)),
         );
         Self { text, starts }
     }
 
     pub fn offset(&self, position: LineColumn) -> usize {
-        let line = position.line.saturating_sub(1);
+        let line = position.line.within_limits_subtract(1);
         let start = self.starts.get(line).copied().unwrap_or(self.text.len());
         let rest = &self.text[start..];
         let end = rest.find('\n').unwrap_or(rest.len());
@@ -44,7 +46,7 @@ impl<'a> Text<'a> {
     pub fn line_of(&self, offset: usize) -> usize {
         match self.starts.binary_search(&offset) {
             Ok(line) => line,
-            Err(next) => next.saturating_sub(1),
+            Err(next) => next.within_limits_subtract(1),
         }
     }
 
@@ -150,7 +152,7 @@ pub fn moved(text: &str, from: &str, to: &str) -> String {
 pub fn spans_literal_lines(text: &str, literals: &[(usize, usize)], lo: usize, hi: usize) -> bool {
     literals
         .iter()
-        .filter(|(start, end)| lo <= *start && *end <= hi)
+        .reject(|(start, end)| !(lo <= *start) || !(*end <= hi))
         .any(|(start, end)| text[*start..*end].contains('\n'))
 }
 

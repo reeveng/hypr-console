@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_bytes::Cursor;
 use console_core_never::Never;
 
@@ -80,14 +81,14 @@ impl<'a> Bits<'a> {
     match self.rest {
       [] => Err(ParseError::Truncated),
       [byte, after @ ..] => {
-        let bit = byte.rotate_left(u32::from(self.used).saturating_add(1)) & 1;
+        let bit = byte.rotate_left(u32::from(self.used).within_limits_add(1)) & 1;
 
         match self.used {
           7 => {
             self.rest = after;
             self.used = 0;
           }
-          _within_the_byte => self.used = self.used.saturating_add(1),
+          _within_the_byte => self.used = self.used.within_limits_add(1),
         }
 
         Ok(u32::from(bit))

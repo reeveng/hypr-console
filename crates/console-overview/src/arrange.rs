@@ -1,4 +1,5 @@
 //! Shared geometry for the grips, drop targets and the placement preview.
+use console_core_iteration::reject::*;
 use super::*;
 
 const TARGET_RADIUS: f64 = 26.0;
@@ -37,7 +38,7 @@ pub(super) fn dividers_of(tiles: &[Tile]) -> Result<Vec<Divider>, Never> {
     let right = first.at.x + first.size.width;
     let bottom = first.at.y + first.size.height;
 
-    for other in tiles.iter().filter(|other| other.address != tile.address) {
+    for other in tiles.iter().reject(|other| other.address == tile.address) {
       let second = other.frame;
       let top = first.at.y.max(second.at.y);
       let left = first.at.x.max(second.at.x);
@@ -105,7 +106,7 @@ fn markers(card: &Card) -> Result<Vec<Marker<'_>>, Never> {
   });
 
   for (column, (first, last)) in
-    columns.filter_map(|column| column.first().zip(column.last()).map(|ends| (column, ends)))
+    columns.flat_map(|column| column.first().zip(column.last()).map(|ends| (column, ends)))
   {
     let left = first.frame.at.x;
     let right = left + first.frame.size.width;
@@ -141,7 +142,7 @@ pub(super) fn marker_drop(
   let Ok(markers) = markers(card);
   let nearest = markers
     .iter()
-    .filter_map(|marker| {
+    .flat_map(|marker| {
       let distance = (at.x - marker.point.x).hypot(at.y - marker.point.y);
       (distance <= TARGET_RADIUS).then_some((marker, distance))
     })
@@ -151,7 +152,7 @@ pub(super) fn marker_drop(
     Some((closest, _)) => closest,
     None => return Ok(None),
   };
-  let mut remaining = marker.column.iter().filter(|tile| tile.address != moving);
+  let mut remaining = marker.column.iter().reject(|tile| tile.address == moving);
   let candidate = match marker.side {
     Side::Below => remaining.next_back(),
     Side::Above | Side::Left | Side::Right => remaining.next(),
@@ -217,8 +218,8 @@ pub(super) fn controls(card: &Card, drawn: &Scene<'_>) -> Result<Vec<Shape>, Nev
 
   let Ok(markers) = markers(card);
 
-  for marker in markers.into_iter().filter(|marker| {
-    drawn.held.is_none_or(|held| {
+  for marker in markers.into_iter().reject(|marker| {
+    !drawn.held.is_none_or(|held| {
       marker
         .column
         .iter()

@@ -2,6 +2,7 @@
 //! Version 3 advertises supported format/modifier pairs as events.
 //! Presented frames are immutable and complete. After import the compositor owns its own file descriptor.
 
+use crate::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
 use std::os::fd::BorrowedFd;
 
 use console_core_computer_concepts::Equality;
@@ -10,7 +11,7 @@ use console_core_never::Never;
 use console_response_times::frames::PresentationCounts;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_buffer;
-use wayland_client::{Connection, Dispatch, QueueHandle, event_created_child};
+use wayland_client::{QueueHandle, event_created_child};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
   zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
 };
@@ -279,7 +280,7 @@ impl Surface {
     };
     let result = self.queue.roundtrip(&mut self.bound).map(|_| ());
     parameters.destroy();
-    result.map_err(SurfaceError::Went)?;
+    result.map_err(|fault| SurfaceError::Went(std::io::Error::other(fault)))?;
 
     Ok(self.bound.dmabuf.as_mut().and_then(|import| {
       let Ok(buffer) = import.take_buffer();
@@ -288,15 +289,16 @@ impl Surface {
   }
 }
 
-impl Dispatch<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for Bound {
+delegate_dispatch!(Bound: [zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1: ()] => QueueEvents);
+
+impl HandleEvent<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for Bound {
   fn event(
     state: &mut Self,
     _: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     event: zwp_linux_dmabuf_v1::Event,
     _: &(),
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match (event, state.dmabuf.as_mut()) {
       (
         zwp_linux_dmabuf_v1::Event::Modifier {
@@ -310,20 +312,23 @@ impl Dispatch<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for Bound {
       }
       _ => {}
     }
+
+    Ok(())
   }
 }
 
 struct Imported;
 
-impl Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()> for Bound {
+delegate_dispatch!(Bound: [zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1: ()] => QueueEvents);
+
+impl HandleEvent<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()> for Bound {
   fn event(
     state: &mut Self,
     _: &zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
     event: zwp_linux_buffer_params_v1::Event,
     _: &(),
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match (state.dmabuf.as_mut(), event) {
       (Some(import), reply) => {
         let Ok(()) = import.observe(reply);
@@ -331,6 +336,8 @@ impl Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()> for Bound 
       (None, zwp_linux_buffer_params_v1::Event::Created { buffer }) => buffer.destroy(),
       (None, _) => {}
     }
+
+    Ok(())
   }
 
   event_created_child!(Bound, zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, [
@@ -338,18 +345,21 @@ impl Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()> for Bound 
   ]);
 }
 
-impl Dispatch<wl_buffer::WlBuffer, Imported> for Bound {
+delegate_dispatch!(Bound: [wl_buffer::WlBuffer: Imported] => QueueEvents);
+
+impl HandleEvent<wl_buffer::WlBuffer, Imported> for Bound {
   fn event(
     _: &mut Self,
     buffer: &wl_buffer::WlBuffer,
     event: wl_buffer::Event,
     _: &Imported,
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match Equality::from(matches!(event, wl_buffer::Event::Release)) {
       Equality::Equal => buffer.destroy(),
       Equality::Unequal => {}
     }
+
+    Ok(())
   }
 }

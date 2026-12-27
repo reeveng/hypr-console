@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use crate::src::intra_edge::EdgeAvailability;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::intops::ulog2;
@@ -752,24 +753,23 @@ fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult 
         BackupBank::Second => (second, first),
       };
 
-      match (
-        left_planes,
-        Membership::from(row.edges.contains(CdefEdgeFlags::HAVE_LEFT)),
-      ) {
+      let Ok(left_edge) = row.edges.availability(CdefEdgeFlags::HAVE_LEFT);
+      match (left_planes, left_edge) {
         (
           BackupPlanes::Luma | BackupPlanes::Chroma | BackupPlanes::Both,
-          Membership::Included,
+          EdgeAvailability::Present,
         ) => {
           let Ok(()) = backup2x8::<BD>(left, &current_pictures, 0, row.layout, left_planes);
         }
-        (BackupPlanes::None, _) | (_, Membership::Excluded) => {}
+        (BackupPlanes::None, _) | (_, EdgeAvailability::Absent) => {}
       }
 
-      match Membership::from(row.edges.contains(CdefEdgeFlags::HAVE_RIGHT)) {
-        Membership::Included => {
+      let Ok(right_edge) = row.edges.availability(CdefEdgeFlags::HAVE_RIGHT);
+      match right_edge {
+        EdgeAvailability::Present => {
           let Ok(()) = backup2x8::<BD>(right, &current_pictures, 8, row.layout, preset.planes);
         }
-        Membership::Excluded => {}
+        EdgeAvailability::Absent => {}
       }
 
       let block = CdefBlock {
@@ -860,17 +860,15 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    let backup = Membership::from(
-      (!threaded || bounds.span == CdefRowSpan::AboveBoundary || after_row < bounds.rows.end)
-        && edges.contains(CdefEdgeFlags::HAVE_BOTTOM),
-    );
+    let keep_rows = !threaded || bounds.span == CdefRowSpan::AboveBoundary || after_row < bounds.rows.end;
+    let backup = (keep_rows && edges.contains(CdefEdgeFlags::HAVE_BOTTOM)).then_some(future_offsets);
 
     match backup {
-      Membership::Included => {
-        let Ok(offsets) = lines.backup_offsets(future_offsets);
+      Some(next) => {
+        let Ok(offsets) = lines.backup_offsets(next);
         let Ok(()) = backup2lines::<BD>(&f.lf.cdef_line_buf, offsets, pictures, layout);
       }
-      Membership::Excluded => {}
+      None => {}
     }
 
     let row = CdefFilterRow {
@@ -897,18 +895,4 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
   }
 
   Ok(())
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

@@ -1,5 +1,10 @@
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
+#[cfg(feature = "c-ffi")]
+use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_number_conversion::{fitted, index};
 #[cfg(feature = "c-ffi")]
@@ -546,7 +551,7 @@ fn read_sequence_timing(
     Ok(HeaderBit::Zero) => None,
     Ok(HeaderBit::One) => {
       let ticks_minus_one = gb.get_vlc()?;
-      Some(ticks_minus_one.saturating_add(1))
+      Some(ticks_minus_one.within_limits_add(1))
     }
   };
   let decoder = read_decoder_timing(gb, compliance)?;
@@ -1004,7 +1009,7 @@ pub(crate) fn rav1d_parse_sequence_header(
     let Ok(extension) = gb.get_bit();
     let Ok(length_field) = gb.get_bit();
     let Ok(_reserved_and_extension) =
-      gb.get_bits(1i32.saturating_add(i32::from(extension).saturating_mul(8)));
+      gb.get_bits(1i32.within_limits_add(i32::from(extension).within_limits_multiply(8)));
     gb.check()?;
 
     match length_field {
@@ -1175,7 +1180,7 @@ fn parse_frame_size(
 
 #[inline]
 fn tile_log2(span: NonZeroU32, extent: u32) -> Result<u8, console_core_never::Never> {
-  let limit = extent.saturating_sub(1).wrapping_div(span.get());
+  let limit = extent.within_limits_subtract(1).wrapping_div(span.get());
   let log2 = u32::BITS.wrapping_sub(limit.leading_zeros());
   console_core_number_conversion::wrapped::<_, u8>(log2)
 }
@@ -1208,8 +1213,8 @@ struct ReferenceCandidates([Option<ReferenceCandidate>; 8]);
 
 impl ReferenceCandidates {
   fn take(&mut self, search: ReferenceSearch) -> Result<Option<i8>, console_core_never::Never> {
-    let matching = self.0.iter_mut().filter(|entry| {
-      entry.is_some_and(|candidate| match search {
+    let matching = self.0.iter_mut().reject(|entry| {
+      !entry.is_some_and(|candidate| match search {
         ReferenceSearch::LatestFuture | ReferenceSearch::EarliestFuture => {
           candidate.distance >= 0
         }
@@ -1297,7 +1302,7 @@ fn choose_short_references(
     alternate,
   ];
 
-  for slot in chosen.iter_mut().filter(|slot| slot.is_none()) {
+  for slot in chosen.iter_mut().reject(|slot| slot.is_some()) {
     let Ok(latest) = available.take(ReferenceSearch::LatestPast);
     *slot = latest;
   }
@@ -1462,7 +1467,7 @@ impl<const N: usize> TileAxis<N> {
     let mut largest = 0u16;
     let mut position = 0u16;
 
-    for boundary in boundaries.iter_mut().take(N.saturating_sub(1)) {
+    for boundary in boundaries.iter_mut().take(N.within_limits_subtract(1)) {
       let remaining = extent.wrapping_sub(position);
 
       match remaining {
@@ -1538,7 +1543,7 @@ impl TileAxes {
         length: grid.width.div_ceil(column_count),
       },
     )?;
-    let min_rows = limits.minimum_total.saturating_sub(log2_columns);
+    let min_rows = limits.minimum_total.within_limits_subtract(log2_columns);
     let Ok(log2_rows) = uniform_tiling_log2(gb, min_rows..limits.maximum_rows);
     let row_count = 1u16.wrapping_shl(u32::from(log2_rows));
     let rows = TileAxis::read(
@@ -2204,7 +2209,7 @@ impl SkipOrderHints {
       .hints
       .iter()
       .zip(0i8..)
-      .filter_map(|(&hint, index)| {
+      .flat_map(|(&hint, index)| {
         let Ok(distance) = get_poc_diff(
           self.width,
           OrderHintComparison {

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::KanbanDiagramModel;
 #[cfg(feature = "presentation-data")]
 use super::KanbanDiagramRenderModel;
@@ -31,14 +33,14 @@ pub fn model_complexity_from_kanban_semantic(model: &KanbanDiagramModel) -> Mode
         .into_iter()
         .flatten()
         {
-            complexity.text_bytes = complexity.text_bytes.saturating_add(text.len());
+            complexity.text_bytes = complexity.text_bytes.within_limits_add(text.len());
         }
 
         match &node.metadata {
             Some(metadata) => {
                 let metadata_2 = json_value_complexity(metadata.as_value(), 0);
-                complexity.items = complexity.items.saturating_add(metadata_2.items);
-                complexity.text_bytes = complexity.text_bytes.saturating_add(metadata_2.text_bytes);
+                complexity.items = complexity.items.within_limits_add(metadata_2.items);
+                complexity.text_bytes = complexity.text_bytes.within_limits_add(metadata_2.text_bytes);
                 complexity.nesting_depth = complexity.nesting_depth.max(metadata_2.nesting_depth);
             },
             ::core::option::Option::None => {},
@@ -64,7 +66,7 @@ pub fn model_complexity_from_kanban(model: &KanbanDiagramRenderModel) -> ModelCo
         .into_iter()
         .flatten()
         .fold(total, |subtotal, value| {
-            subtotal.saturating_add(value.len())
+            subtotal.within_limits_add(value.len())
         })
     });
     let nesting_depth = kanban_nesting_depth(
@@ -121,14 +123,14 @@ fn kanban_nesting_depth<'a>(
         }
 
         let mut depth = match cursor
-            .filter(|index| completed[*index])
+            .reject(|index| !completed[*index])
             .map(|index| depths[index]) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
         };
 
         for index in path.into_iter().rev() {
-            depth = depth.saturating_add(1);
+            depth = depth.within_limits_add(1);
             depths[index] = depth;
             completed[index] = true;
         }

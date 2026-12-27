@@ -2,6 +2,7 @@
 //!
 //! Each is continuous: every value from zero to its width's maximum is a member.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{Continuity, Domain, InDomain, Presence};
 #[cfg(feature = "font-types")]
 use console_core_font_types::{GlyphId, GlyphId16, NameId, Tag};
@@ -44,7 +45,7 @@ impl Domain for u32 {
   }
 
   fn count() -> Result<u64, Never> {
-    Ok(u64::from(u32::MAX).saturating_add(1))
+    Ok(u64::from(u32::MAX).within_limits_add(1))
   }
 }
 
@@ -79,7 +80,7 @@ impl Domain for u16 {
   }
 
   fn count() -> Result<u64, Never> {
-    Ok(u64::from(u16::MAX).saturating_add(1))
+    Ok(u64::from(u16::MAX).within_limits_add(1))
   }
 }
 
@@ -114,7 +115,7 @@ impl Domain for u8 {
   }
 
   fn count() -> Result<u64, Never> {
-    Ok(u64::from(u8::MAX).saturating_add(1))
+    Ok(u64::from(u8::MAX).within_limits_add(1))
   }
 }
 
@@ -152,7 +153,7 @@ impl Domain for GlyphId16 {
   }
 
   fn count() -> Result<u64, Never> {
-    Ok(u64::from(u16::MAX).saturating_add(1))
+    Ok(u64::from(u16::MAX).within_limits_add(1))
   }
 }
 
@@ -188,7 +189,7 @@ impl Domain for GlyphId {
   }
 
   fn count() -> Result<u64, Never> {
-    Ok(u64::from(u32::MAX).saturating_add(1))
+    Ok(u64::from(u32::MAX).within_limits_add(1))
   }
 }
 
@@ -226,7 +227,7 @@ impl Domain for Tag {
   }
 
   fn count() -> Result<u64, Never> {
-    Ok(u64::from(u32::MAX).saturating_add(1))
+    Ok(u64::from(u32::MAX).within_limits_add(1))
   }
 }
 
@@ -266,6 +267,6 @@ impl Domain for NameId {
   }
 
   fn count() -> Result<u64, Never> {
-    Ok(u64::from(u16::MAX).saturating_add(1))
+    Ok(u64::from(u16::MAX).within_limits_add(1))
   }
 }

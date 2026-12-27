@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::json::{
     clone_value_nonrecursive, clone_value_nonrecursive_with_control, drop_value_nonrecursive,
 };
@@ -96,7 +98,7 @@ impl ManagedJson {
                 ::core::option::Option::None => {},
             }
 
-            steps = steps.saturating_add(1);
+            steps = steps.within_limits_add(1);
             let result = match task {
                 Task::ArrayItems(mut items, first) => {
                     match items.next() {
@@ -301,7 +303,7 @@ impl Serialize for ManagedJson {
                 ::core::option::Option::None => {},
             }
 
-            let container_depth = depth.saturating_add(1);
+            let container_depth = depth.within_limits_add(1);
 
             match {
                 ::core::primitive::bool::then_some(container_depth > 128, ())
@@ -319,7 +321,7 @@ impl Serialize for ManagedJson {
                     stack.extend(
                         items
                             .iter()
-                            .filter(|child| matches!(child, Value::Array(_) | Value::Object(_)))
+                            .reject(|child| !matches!(child, Value::Array(_) | Value::Object(_)))
                             .map(|child| (child, container_depth)),
                     );
                 }
@@ -327,7 +329,7 @@ impl Serialize for ManagedJson {
                     stack.extend(
                         entries
                             .values()
-                            .filter(|child| matches!(child, Value::Array(_) | Value::Object(_)))
+                            .reject(|child| !matches!(child, Value::Array(_) | Value::Object(_)))
                             .map(|child| (child, container_depth)),
                     );
                 }

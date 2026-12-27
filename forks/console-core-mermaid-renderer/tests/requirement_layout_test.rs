@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -63,8 +64,8 @@ fn requirement_registered_layout_keeps_direction_nodes_and_relationship_labels()
     for text in ["Stop safely", "hardware", "satisfies"] {
         let visible = document
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect::<String>();
         assert!(visible.contains(text), "missing {text}: {visible}");
     }
@@ -164,9 +165,9 @@ fn requirement_prototype_ids_keep_nodes_and_edges_in_default_and_dagre_layouts()
             let document = roxmltree::Document::parse(&svg).expect("valid SVG");
             let rendered_nodes: Vec<_> = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("g")
-                        && node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.has_tag_name("g")
+                        || !node.attribute("class").is_some_and(|classes| {
                             classes.split_whitespace().any(|class| class == "node")
                         })
                 })
@@ -185,8 +186,8 @@ fn requirement_prototype_ids_keep_nodes_and_edges_in_default_and_dagre_layouts()
             let edges = layout["edges"].as_array().expect("edges");
             let rendered_edges: Vec<_> = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                .reject(|node| {
+                    !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                 })
                 .collect();
             assert_eq!(edges.len(), usize::from(endpoints.is_some()), "{config}");
@@ -224,7 +225,7 @@ fn requirement_label_mode_controls_nodes_edges_and_self_loop_anchors() {
             let doc = roxmltree::Document::parse(&svg).unwrap();
             let foreign_objects = doc
                 .descendants()
-                .filter(|node| node.has_tag_name("foreignObject"))
+                .reject(|node| !node.has_tag_name("foreignObject"))
                 .count();
             if html_labels {
                 assert!(foreign_objects > 0);
@@ -233,8 +234,8 @@ fn requirement_label_mode_controls_nodes_edges_and_self_loop_anchors() {
                 assert!(doc.descendants().any(|node| node.has_tag_name("text")));
                 let visible = doc
                     .descendants()
-                    .filter(|node| node.is_text())
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.is_text())
+                    .flat_map(|node| node.text())
                     .collect::<String>();
                 for expected in [
                     "<<Requirement>>",
@@ -267,11 +268,11 @@ fn requirement_elk_body_aligns_left_and_keeps_headings_centered() {
         let doc = roxmltree::Document::parse(&svg).unwrap();
         let mut bodies = 0;
         let mut headings = 0;
-        for div in doc.descendants().filter(|node| node.has_tag_name("div")) {
+        for div in doc.descendants().reject(|node| !node.has_tag_name("div")) {
             let visible = div
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<String>();
             let body = visible.starts_with("Text:") || visible.starts_with("Type:");
             let alignment = if body && algorithm == "elk" {
@@ -333,7 +334,7 @@ fn requirement_elk_line_hops_change_only_crossing_paths() {
             );
             let doc = roxmltree::Document::parse(&svg).unwrap();
             doc.descendants()
-                .filter(|node| node.attribute("data-edge") == Some("true"))
+                .reject(|node| node.attribute("data-edge") != Some("true"))
                 .map(|node| {
                     (
                         node.attribute("data-id").unwrap().to_owned(),
@@ -353,7 +354,7 @@ fn requirement_elk_line_hops_change_only_crossing_paths() {
             let enabled = paths(enabled);
             let changed = disabled
                 .iter()
-                .filter(|(id, values)| enabled[*id].0 != values.0)
+                .reject(|(id, values)| enabled[*id].0 == values.0)
                 .count();
             assert!(
                 changed > 0 && changed < disabled.len(),
@@ -371,7 +372,7 @@ fn requirement_elk_line_hops_change_only_crossing_paths() {
                 let masks: Vec<_> = actual
                     .4
                     .split(';')
-                    .filter_map(|declaration| {
+                    .flat_map(|declaration| {
                         declaration
                             .trim()
                             .strip_prefix("stroke-dasharray:")
@@ -428,8 +429,8 @@ fn requirement_svg_labels_preserve_wrapped_markdown_and_bold_names() {
     }
     let text = doc
         .descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect::<String>();
     assert!(text.contains("second row & value"), "{text}");
     assert!(!text.contains("<br") && !text.contains("**"), "{text}");
@@ -443,7 +444,7 @@ fn nearest_svg_text_property<'a>(node: roxmltree::Node<'a, 'a>, property: &str) 
                 style
                     .split(';')
                     .rev()
-                    .filter_map(|declaration| declaration.split_once(':'))
+                    .flat_map(|declaration| declaration.split_once(':'))
                     .find_map(|(name, value)| (name.trim() == property).then_some(value.trim()))
             })
             .or_else(|| ancestor.attribute(property))

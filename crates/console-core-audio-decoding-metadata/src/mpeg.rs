@@ -1,5 +1,6 @@
 //! MPEG duration comes from a declared frame count, or the bytes between matching headers.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
 
@@ -28,7 +29,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   };
   let mut first = None;
 
-  'headers: for offset in beginning..audio_end_2.saturating_sub(3) {
+  'headers: for offset in beginning..audio_end_2.within_limits_subtract(3) {
     source.seek_to(offset)?;
 
     let word = source.array::<4>()?;
@@ -64,7 +65,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   let (offset, first_2) = first.ok_or(Malformed::NoAudio)?;
   let duration = match first_2.declared_frames {
     Some(frames) => crate::duration::rounded(crate::duration::Interval {
-      units: first_2.samples.saturating_mul(u64::from(frames)),
+      units: first_2.samples.within_limits_multiply(u64::from(frames)),
       per_second: u64::from(first_2.sample_rate),
     })
     .map_err(ParseError::from),
@@ -97,9 +98,9 @@ fn estimated<R: Read + Seek>(
   first: FrameTiming,
   range: std::ops::Range<u64>,
 ) -> Result<console_core_time::Duration, ParseError> {
-  let mut end = range.start.saturating_add(u64::from(first.bytes));
+  let mut end = range.start.within_limits_add(u64::from(first.bytes));
 
-  'headers: for offset in (range.start..range.end.saturating_sub(3)).rev() {
+  'headers: for offset in (range.start..range.end.within_limits_subtract(3)).rev() {
     source.seek_to(offset)?;
 
     let word = source.array::<4>()?;
@@ -108,7 +109,7 @@ fn estimated<R: Read + Seek>(
     match candidate {
       Some(candidate_2) => match candidate_2.stream.cmp(&first.stream) {
         Ordering::Equal => {
-          end = offset.saturating_add(u64::from(candidate_2.bytes));
+          end = offset.within_limits_add(u64::from(candidate_2.bytes));
 
           break 'headers;
         }
@@ -118,11 +119,11 @@ fn estimated<R: Read + Seek>(
     }
   }
 
-  let bytes = end.saturating_sub(range.start);
-  let bits = bytes.saturating_mul(8);
+  let bytes = end.within_limits_subtract(range.start);
+  let bits = bytes.within_limits_multiply(8);
   let rate = u64::from(first.bitrate).wrapping_div(1000);
   let milliseconds = bits
-    .saturating_add(rate.wrapping_div(2))
+    .within_limits_add(rate.wrapping_div(2))
     .checked_div(rate)
     .ok_or(Malformed::Properties)?;
 

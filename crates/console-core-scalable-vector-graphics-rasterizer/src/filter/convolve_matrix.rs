@@ -1,6 +1,7 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::{ChannelValue, Error, ImageRef, ImageRefMut, PixelPosition};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -105,7 +106,7 @@ impl<'a> Kernel<'a> {
 
     for row in 0..self.dimensions.height {
       let Ok(y) = crop_axis(
-        base_y.saturating_add(i64::from(row)),
+        base_y.within_limits_add(i64::from(row)),
         size.height,
         self.edge,
       );
@@ -113,7 +114,7 @@ impl<'a> Kernel<'a> {
       'over_column_2: for column in 0..self.dimensions.width {
         let coefficient = coefficients.next().ok_or(Error::InvalidRegion)?;
         let Ok(x) = crop_axis(
-          base_x.saturating_add(i64::from(column)),
+          base_x.within_limits_add(i64::from(column)),
           size.width,
           self.edge,
         );
@@ -172,11 +173,11 @@ fn crop_axis(value: i64, span: u32, edge: EdgeMode) -> Result<Option<u32>, Never
   let extent = i64::from(span);
   let bounded = match (edge, span) {
     (_, 0) => return Ok(None),
-    (EdgeMode::Duplicate, _) => value.clamp(0, extent.saturating_sub(1)),
+    (EdgeMode::Duplicate, _) => value.clamp(0, extent.within_limits_subtract(1)),
     (EdgeMode::Wrap, _) => value.rem_euclid(extent),
-    (EdgeMode::None, _) => match RangeMembership::from((0..extent).contains(&value)) {
-      RangeMembership::Within => value,
-      RangeMembership::Outside => return Ok(None),
+    (EdgeMode::None, _) => match console_core_arithmetic::checked_in(value, 0..extent) {
+      Ok(inside) => inside,
+      Err(_) => return Ok(None),
     },
   };
   Ok(match u32::try_from(bounded) {
@@ -189,17 +190,3 @@ fn crop_axis(value: i64, span: u32, edge: EdgeMode) -> Result<Option<u32>, Never
 mod compute;
 #[cfg(feature = "hosted-compute")]
 pub(crate) use compute::{CONVOLUTION, mapped};
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
-}

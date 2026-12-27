@@ -136,7 +136,7 @@ fn list_notes(
 
   let mut found = Vec::new();
 
-  for entry in entries.filter_map(Result::ok) {
+  for entry in entries.flat_map(Result::ok) {
     let Ok(listed) = note(entry.path(), files);
 
     found.extend(listed);
@@ -158,24 +158,8 @@ fn note(
     (Some(ENDING), Some(stem)) => stem.to_string(),
     (Some(_) | None, Some(_) | None) => return Ok(None),
   };
-
-  let changed = match filesystem::metadata(&path)
-    .run(files)
-    .and_then(|held| held.modified())
-  {
-    Ok(changed) => changed,
-    Err(_said_when_it_is_opened) => SystemTime::UNIX_EPOCH,
-  };
-
-  let opening = match console_core_atomic_writes::text_or_empty(&path).run(files) {
-    Ok(file) => {
-      let Ok(written) = text(&file, &path);
-      let Ok(opening) = opening(&written);
-
-      opening
-    }
-    Err(_said_when_it_is_opened) => String::new(),
-  };
+  let Ok(changed) = recorded(&path, files);
+  let Ok(opening) = preview(&path, files);
 
   Ok(Some((
     changed,
@@ -185,6 +169,35 @@ fn note(
       opening,
     },
   )))
+}
+
+fn recorded(
+  path: &Path,
+  files: &mut (impl Reader + FileSystem),
+) -> Result<SystemTime, Never> {
+  Ok(
+    match filesystem::metadata(path)
+      .run(files)
+      .and_then(|held| held.modified())
+    {
+      Ok(changed) => changed,
+      Err(_said_when_it_is_opened) => SystemTime::UNIX_EPOCH,
+    },
+  )
+}
+
+fn preview(path: &Path, files: &mut (impl Reader + FileSystem)) -> Result<String, Never> {
+  Ok(
+    match console_core_atomic_writes::text_or_empty(path).run(files) {
+      Ok(file) => {
+        let Ok(written) = text(&file, path);
+        let Ok(opening) = opening(&written);
+
+        opening
+      }
+      Err(_said_when_it_is_opened) => String::new(),
+    },
+  )
 }
 
 struct NoteFile(String);
@@ -217,36 +230,63 @@ pub fn rename_hint<Files: FileSystem>(
 
     match filesystem::link_metadata(at).run(files) {
       Ok(_) => Ok(None),
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        std::cmp::Ordering::Equal => Ok(Some(name)),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
-      },
+      Err(fault) => absent_name(name, fault),
     }
   }
 }
 
+fn absent_name(name: &str, fault: std::io::Error) -> Result<Option<&str>, std::io::Error> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => Ok(Some(name)),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
+  }
+}
+
 pub fn text(file: &str, at: &Path) -> Result<String, Never> {
-  let name = match at.file_stem().and_then(|stem| stem.to_str()) {
+  let Ok(parts) = heading_of(file, at);
+
+  joined(parts)
+}
+
+fn stem_name(at: &Path) -> Result<&str, Never> {
+  Ok(match at.file_stem().and_then(|stem| stem.to_str()) {
     Some(stem) => stem,
     None => "",
-  };
+  })
+}
 
-  let (first, rest) = match file.split_once('\n') {
+fn split_line(file: &str) -> Result<(&str, &str), Never> {
+  Ok(match file.split_once('\n') {
     Some((first, rest)) => (first, rest),
     None => (file, ""),
-  };
+  })
+}
 
-  let (title, under) = match first.strip_prefix(HEADING) {
-    Some(title) => (
-      title,
-      match rest.strip_prefix('\n') {
-        Some(under) => under,
-        None => rest,
-      },
-    ),
-    None => (name, file),
-  };
+fn heading_of<'a>(file: &'a str, at: &'a Path) -> Result<(&'a str, &'a str), Never> {
+  let Ok((first, rest)) = split_line(file);
 
+  match first.strip_prefix(HEADING) {
+    Some(title) => {
+      let Ok(under) = after_heading(rest);
+
+      Ok((title, under))
+    }
+    None => {
+      let Ok(name) = stem_name(at);
+
+      Ok((name, file))
+    }
+  }
+}
+
+fn after_heading(rest: &str) -> Result<&str, Never> {
+  Ok(match rest.strip_prefix('\n') {
+    Some(under) => under,
+    None => rest,
+  })
+}
+
+fn joined((title, under): (&str, &str)) -> Result<String, Never> {
   let body = under.trim_end();
 
   Ok(match body.len() {
@@ -313,21 +353,36 @@ fn keep_new(
   });
 
   for at in std::iter::once(first).chain(another) {
-    match console_core_atomic_writes::whole_in_new_file_with_folders(&at, bytes).run(files) {
-      Ok(()) => return Ok(at),
-      Err(Unwritten::Moving(target, fault)) => {
-        match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
-          ::core::cmp::Ordering::Equal => continue,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            return Err(Unkept::Unwritten(Unwritten::Moving(target, fault)));
-          }
-        }
-      }
-      Err(fault) => return Err(Unkept::Unwritten(fault)),
+    let kept = place_new(at, bytes, files)?;
+
+    match kept {
+      Some(path) => return Ok(path),
+      None => {}
     }
   }
 
   Err(Unkept::NamesTaken(title.to_string()))
+}
+
+fn place_new(
+  at: PathBuf,
+  bytes: &[u8],
+  files: &mut impl Writer,
+) -> Result<Option<PathBuf>, Unkept> {
+  match console_core_atomic_writes::whole_in_new_file_with_folders(&at, bytes).run(files) {
+    Ok(()) => Ok(Some(at)),
+    Err(Unwritten::Moving(target, fault)) => already_there(target, fault),
+    Err(fault) => Err(Unkept::Unwritten(fault)),
+  }
+}
+
+fn already_there(target: PathBuf, fault: std::io::Error) -> Result<Option<PathBuf>, Unkept> {
+  match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
+    ::core::cmp::Ordering::Equal => Ok(None),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      Err(Unkept::Unwritten(Unwritten::Moving(target, fault)))
+    }
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -349,27 +404,54 @@ fn save_note(
   let Ok(whole) = file(text);
   let Ok(title) = title(text);
 
-  let destination = match at {
-    Some(at_2) => {
-      let now = console_core_atomic_writes::text_or_empty(at_2).run(files)?;
+  match at {
+    Some(path) => {
+      let placed = write_where_it_was(path, known.as_bytes(), &whole, files)?;
 
-      match now.as_str().cmp(known) {
-        core::cmp::Ordering::Equal => {
-          console_core_atomic_writes::whole_with_folders(at_2, whole.as_bytes()).run(files)?;
-
-          return Ok(Record {
-            at: at_2.to_path_buf(),
-            known: whole,
-            destination: Destination::Original,
-          });
-        }
-        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Destination::Copy,
+      match placed {
+        Placed::Written(record) => Ok(record),
+        Placed::Aside => copied(folder, &title, whole, Destination::Copy, files),
       }
     }
-    None => Destination::Original,
-  };
+    None => copied(folder, &title, whole, Destination::Original, files),
+  }
+}
 
-  let saved = keep_new(folder, &title, whole.as_bytes(), files)?;
+enum Placed {
+  Written(Record),
+  Aside,
+}
+
+fn write_where_it_was(
+  at: &Path,
+  known: &[u8],
+  whole: &str,
+  files: &mut (impl Reader + Writer),
+) -> Result<Placed, Unkept> {
+  let now = console_core_atomic_writes::text_or_empty(at).run(files)?;
+
+  match now.as_bytes().cmp(known) {
+    core::cmp::Ordering::Equal => {
+      console_core_atomic_writes::whole_with_folders(at, whole.as_bytes()).run(files)?;
+
+      Ok(Placed::Written(Record {
+        at: at.to_path_buf(),
+        known: whole.to_string(),
+        destination: Destination::Original,
+      }))
+    }
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Ok(Placed::Aside),
+  }
+}
+
+fn copied(
+  folder: &Path,
+  title: &str,
+  whole: String,
+  destination: Destination,
+  files: &mut (impl Reader + Writer),
+) -> Result<Record, Unkept> {
+  let saved = keep_new(folder, title, whole.as_bytes(), files)?;
 
   Ok(Record {
     at: saved,
@@ -400,44 +482,76 @@ fn finish_note(
     } => (at, known),
     OnDisk { at: None, .. } => return Ok(Leave::Retain),
   };
-
   let now = console_core_atomic_writes::text_or_empty(at).run(files)?;
 
   match now.as_str().cmp(known) {
-    core::cmp::Ordering::Equal => {}
-    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Ok(Leave::Retain),
+    core::cmp::Ordering::Equal => leave_body(folder, text, at, files),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Ok(Leave::Retain),
   }
+}
 
+fn leave_body(
+  folder: &Path,
+  text: &str,
+  at: &Path,
+  files: &mut (impl Reader + Writer + FileSystem),
+) -> Result<Leave, Unkept> {
   match text.trim().as_bytes() {
-    [] => {
-      return match filesystem::remove_file(at).run(files) {
-        Ok(()) => Ok(Leave::Remove),
-        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-          ::core::cmp::Ordering::Equal => Ok(Leave::Remove),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            Err(Unkept::Unnamed(at.to_path_buf(), fault))
-          }
-        },
-      };
-    }
-    [_, ..] => {}
+    [] => remove_note(at, files),
+    [_, ..] => rename_if_needed(folder, text, at, files),
   }
+}
 
+fn remove_note(
+  at: &Path,
+  files: &mut (impl Reader + Writer + FileSystem),
+) -> Result<Leave, Unkept> {
+  match filesystem::remove_file(at).run(files) {
+    Ok(()) => Ok(Leave::Remove),
+    Err(fault) => gone_already(at, fault),
+  }
+}
+
+fn gone_already(at: &Path, fault: std::io::Error) -> Result<Leave, Unkept> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => Ok(Leave::Remove),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      Err(Unkept::Unnamed(at.to_path_buf(), fault))
+    }
+  }
+}
+
+fn rename_if_needed(
+  folder: &Path,
+  text: &str,
+  at: &Path,
+  files: &mut (impl Reader + Writer + FileSystem),
+) -> Result<Leave, Unkept> {
   let Ok(title) = title(text);
   let Ok(named) = path(folder, &title);
 
   match named.as_path().cmp(at) {
     core::cmp::Ordering::Equal => Ok(Leave::Retain),
-    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
-      match console_core_atomic_writes::rename_without_overwriting(at, &named).run(files) {
-        Ok(()) => Ok(Leave::Rename(named)),
-        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
-          ::core::cmp::Ordering::Equal => Ok(Leave::Retain),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            Err(Unkept::Unnamed(at.to_path_buf(), fault))
-          }
-        },
-      }
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => rename_away(at, named, files),
+  }
+}
+
+fn rename_away(
+  at: &Path,
+  named: PathBuf,
+  files: &mut (impl Reader + Writer + FileSystem),
+) -> Result<Leave, Unkept> {
+  match console_core_atomic_writes::rename_without_overwriting(at, &named).run(files) {
+    Ok(()) => Ok(Leave::Rename(named)),
+    Err(fault) => name_taken(at, fault),
+  }
+}
+
+fn name_taken(at: &Path, fault: std::io::Error) -> Result<Leave, Unkept> {
+  match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
+    ::core::cmp::Ordering::Equal => Ok(Leave::Retain),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      Err(Unkept::Unnamed(at.to_path_buf(), fault))
     }
   }
 }
@@ -446,6 +560,7 @@ fn finish_note(
 mod tests {
   use super::*;
   use console_core_atomic_writes::LocalFiles;
+  use std::path::Path;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -512,20 +627,7 @@ mod tests {
     let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("notes-listed"),
     )?;
-
-    let old = LocalFiles::run(save(&folder, NOTHING_YET, "Old\nfirst words"))?;
-    let _new = LocalFiles::run(save(&folder, NOTHING_YET, "New"))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
-      &folder.join("picture.png"),
-      b"",
-    ))?;
-
-    let older = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(&old.at),
-    )?;
-
-    filesystem::set_file_modified(SystemTime::UNIX_EPOCH).run(&mut &older)?;
-
+    let _old = age_the_first(&folder)?;
     let notes = LocalFiles::run(listed(&folder))?;
     let seen: Vec<(String, String)> = notes
       .into_iter()
@@ -631,12 +733,7 @@ mod tests {
 
     assert_eq!(kept.destination, Destination::Copy);
     assert_eq!(kept.at, folder.join("Groceries 2.md"));
-    let theirs = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&first.at),
-    )?;
-    let mine = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&kept.at),
-    )?;
+    let (theirs, mine) = both_texts(&first.at, &kept.at)?;
 
     assert_eq!(
       theirs, "# Groceries\n\nbread\n",
@@ -684,25 +781,7 @@ mod tests {
     let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("notes-taken"),
     )?;
-
-    let _theirs = LocalFiles::run(save(&folder, NOTHING_YET, "Groceries"))?;
-    let mine = LocalFiles::run(save(&folder, NOTHING_YET, "Shopping"))?;
-    let typed = LocalFiles::run(save(
-      &folder,
-      OnDisk {
-        at: Some(&mine.at),
-        known: &mine.known,
-      },
-      "Groceries\nmilk",
-    ))?;
-    let left = LocalFiles::run(leave(
-      &folder,
-      OnDisk {
-        at: Some(&typed.at),
-        known: &typed.known,
-      },
-      "Groceries\nmilk",
-    ))?;
+    let (mine, typed, left) = leave_a_taken_title(&folder)?;
     let kept = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(&mine.at),
     )?;
@@ -743,5 +822,56 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  fn age_the_first(folder: &Path) -> Result<Record, Failure> {
+    let old = LocalFiles::run(save(folder, NOTHING_YET, "Old\nfirst words"))?;
+    let _new = LocalFiles::run(save(folder, NOTHING_YET, "New"))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &folder.join("picture.png"),
+      b"",
+    ))?;
+
+    let older = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(&old.at),
+    )?;
+
+    filesystem::set_file_modified(SystemTime::UNIX_EPOCH).run(&mut &older)?;
+
+    Ok(old)
+  }
+
+  fn both_texts(theirs: &Path, mine: &Path) -> Result<(String, String), Failure> {
+    let theirs_2 = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(theirs),
+    )?;
+    let mine_2 = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(mine),
+    )?;
+
+    Ok((theirs_2, mine_2))
+  }
+
+  fn leave_a_taken_title(folder: &Path) -> Result<(Record, Record, Leave), Failure> {
+    let _theirs = LocalFiles::run(save(folder, NOTHING_YET, "Groceries"))?;
+    let mine = LocalFiles::run(save(folder, NOTHING_YET, "Shopping"))?;
+    let typed = LocalFiles::run(save(
+      folder,
+      OnDisk {
+        at: Some(&mine.at),
+        known: &mine.known,
+      },
+      "Groceries\nmilk",
+    ))?;
+    let left = LocalFiles::run(leave(
+      folder,
+      OnDisk {
+        at: Some(&typed.at),
+        known: &typed.known,
+      },
+      "Groceries\nmilk",
+    ))?;
+
+    Ok((mine, typed, left))
   }
 }

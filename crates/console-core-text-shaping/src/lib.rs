@@ -87,6 +87,17 @@ mod buffer_flags {
 
 pub use buffer_flags::BufferFlags;
 
+impl BufferFlags {
+  pub(crate) fn includes(
+    &self,
+    required: Self,
+  ) -> Result<explicit_answers::Membership, console_core_never::Never> {
+    use console_core_computer_concepts::BitMask;
+
+    BitMask(self.bits()).contains(BitMask(required.bits()))
+  }
+}
+
 #[doc = " A cluster level."]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum BufferClusterLevel {
@@ -187,6 +198,17 @@ mod serialize_flags {
 }
 
 pub use serialize_flags::SerializeFlags;
+
+impl SerializeFlags {
+  pub(crate) fn includes(
+    &self,
+    required: Self,
+  ) -> Result<explicit_answers::Membership, console_core_never::Never> {
+    use console_core_computer_concepts::BitMask;
+
+    BitMask(self.bits()).contains(BitMask(required.bits()))
+  }
+}
 
 pub mod arguments;
 pub mod explicit_answers;

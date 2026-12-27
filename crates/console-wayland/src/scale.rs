@@ -20,6 +20,7 @@
 //! the kind of fault that shows up on one machine at one scale and on no one
 //! else's.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::Size;
 use console_core_never::Never;
 
@@ -50,7 +51,7 @@ impl Scale {
   }
 
   fn along(self, logical: u32) -> Result<u32, Never> {
-    Ok(logical.saturating_mul(self.0).div_ceil(Scale::WHOLE))
+    Ok(logical.within_limits_multiply(self.0).div_ceil(Scale::WHOLE))
   }
 }
 

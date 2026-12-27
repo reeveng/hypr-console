@@ -2,6 +2,7 @@
 //! The card owns the selection actor. A confirmation captures a window's
 //! identity, and dispatches only while that window is still selected.
 
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ use console_core_arguments::{Command, Operands};
 use console_core_atomic_writes::{Effect, filesystem};
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Queue};
-use console_notifications::{Application, LocalNotifications, notify};
+use console_notifications_client::{Application, LocalNotifications, notify};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing, Subject,
@@ -46,7 +47,7 @@ fn add_name(path: &Path, said: &str, names: &mut BTreeMap<String, String>) -> Re
   let Ok(worth) = entry.worth();
   let Ok(says) = entry.says();
 
-  let name = match says.filter(|_| worth == Worth::Drawing) {
+  let name = match says.reject(|_| worth != Worth::Drawing) {
     Some(name) => name,
     None => return Ok(()),
   };
@@ -102,7 +103,7 @@ fn task(window: Window, names: &BTreeMap<String, String>) -> Result<Task, Never>
   };
   let place = window.workspace_named.trim_start_matches("special:");
   let detail = match (title.is_empty() || title == name, place.is_empty()) {
-    (false, false) => format!("Workspace {place} · {title}"),
+    (false, false) => format!("Workspace {place} — {title}"),
     (true, false) => format!("Workspace {place}"),
     (false, true) => title.to_string(),
     (true, true) => String::new(),
@@ -278,8 +279,8 @@ fn task_rows(names: &BTreeMap<String, String>, selected: &Selection) -> Result<V
         Ok(_chosen) => showing.replace(2),
         Err(SendError::Closed | SendError::MachineDefect(_)) => {
           let Ok(()) =
-            console_notifications::LocalNotifications::run(console_notifications::notify(
-              console_notifications::Application("Task Manager"),
+            console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+              console_notifications_client::Application("Task Manager"),
               "Couldn’t select that window",
               None,
             ));
@@ -343,7 +344,7 @@ fn force_quit_row(task: &Task, selected: &Selection) -> Result<Row, Never> {
   let Ok(force_quit) = Handler::and_stay(move |showing| {
     let target = force.clone();
     let confirmation = selection.clone();
-    let label = format!("{} · {}", force.name, force.detail);
+    let label = format!("{} — {}", force.name, force.detail);
 
     showing.sure(
       "Force quit this app? Its open windows will close.",
@@ -404,14 +405,14 @@ fn action_rows(task: &Task, selected: &Selection) -> Result<Vec<Row>, Never> {
   Ok(rows)
 }
 
-fn window_changed(line: &str) -> Result<console_events::again::Worth, Never> {
+fn window_changed(line: &str) -> Result<console_events_client::again::Worth, Never> {
   let Ok(event) = events::read(line);
 
   Ok(match event {
     CompositorEvent::WindowOpened(_)
     | CompositorEvent::WindowClosed(_)
     | CompositorEvent::WindowRenamed(_)
-    | CompositorEvent::WindowMoved => console_events::again::Worth::Querying,
+    | CompositorEvent::WindowMoved => console_events_client::again::Worth::Querying,
     CompositorEvent::WindowFloated
     | CompositorEvent::WindowPinned
     | CompositorEvent::WindowFilled
@@ -421,7 +422,7 @@ fn window_changed(line: &str) -> Result<console_events::again::Worth, Never> {
     | CompositorEvent::WorkspaceChanged
     | CompositorEvent::ScreenFocused
     | CompositorEvent::ConfigurationReloaded
-    | CompositorEvent::Ignored => console_events::again::Worth::Ignoring,
+    | CompositorEvent::Ignored => console_events_client::again::Worth::Ignoring,
   })
 }
 
@@ -561,8 +562,8 @@ mod tests {
     let Ok(second) = task(second_window.clone(), &names);
 
     assert_eq!(first.name, second.name);
-    assert_eq!(first.detail, "Workspace 2 · Draft");
-    assert_eq!(second.detail, "Workspace 3 · Review");
+    assert_eq!(first.detail, "Workspace 2 — Draft");
+    assert_eq!(second.detail, "Workspace 3 — Review");
     assert_eq!(presence(&second.window, &open), Ok(WindowPresence::Open));
     assert_eq!(
       presence(&second.window, std::slice::from_ref(first_window)),

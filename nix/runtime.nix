@@ -1,13 +1,14 @@
 { pkgs, manifest }:
 let
+  reject = import ./reject.nix;
   lib = pkgs.lib;
   decisions = builtins.fromJSON (builtins.readFile ./package-map.json);
-  unhandled = builtins.filter (name: !(builtins.hasAttr name decisions)) manifest.packages;
-  runtimeDecisions = builtins.filter
-    (name: decisions.${name}.role == "runtime") manifest.packages;
+  unhandled = reject (name: builtins.hasAttr name decisions) manifest.packages;
+  runtimeDecisions = reject
+    (name: decisions.${name}.role != "runtime") manifest.packages;
   attrs = lib.unique (lib.concatMap (name: decisions.${name}.nix) runtimeDecisions);
   languages = map (name: lib.removePrefix "tesseract-data-" name)
-    (builtins.filter (name: lib.hasPrefix "tesseract-data-" name) manifest.packages);
+    (reject (name: !lib.hasPrefix "tesseract-data-" name) manifest.packages);
   resolve = attr:
     if attr == "tesseract" then pkgs.tesseract.override { enableLanguages = languages; }
     else lib.attrByPath (lib.splitString "." attr)

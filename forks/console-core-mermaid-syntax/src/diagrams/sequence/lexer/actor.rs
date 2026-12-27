@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 pub(super) use merman_model::text::is_ecmascript_whitespace;
 
 use super::super::{
@@ -289,7 +290,7 @@ fn char_at_is_ecmascript_whitespace(input: &str, position: usize) -> bool {
 fn starts_with_ci_at(input: &str, position: usize, expected: &str) -> bool {
     let Some(actual) = input
         .as_bytes()
-        .get(position..position.saturating_add(expected.len()))
+        .get(position..position.within_limits_add(expected.len()))
     else {
         return false;
     };

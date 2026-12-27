@@ -6,6 +6,7 @@
 //! references rather than as colors, so that a role changing its shade
 //! changes every name that stands for it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::palette::{Palette, Spent};
 use console_core_color::Short;
 use console_core_number_conversion::{fitted, index};
@@ -62,13 +63,13 @@ pub fn spend(palette: &Palette) -> Result<String, Short> {
 
   let Ok(widest) = widest(&breeze::NAMES);
   let Ok(suffix) = fitted::<_, u32>(SUFFIX.len());
-  let Ok(breeze_width) = index(widest.saturating_add(suffix));
+  let Ok(breeze_width) = index(widest.within_limits_add(suffix));
   let sorted = {
     let mut names = breeze::NAMES;
     names.sort_unstable();
     names
   };
-  let breeze = sorted.into_iter().filter_map(move |name| {
+  let breeze = sorted.into_iter().flat_map(move |name| {
     let Ok(role) = breeze::role(name);
 
     let role_2 = role?;
@@ -108,6 +109,7 @@ pub fn spend(palette: &Palette) -> Result<String, Short> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::spend::tests::blossom;
   use std::error::Error;
@@ -120,7 +122,7 @@ mod tests {
     for name in ROLES {
       let written: Vec<&str> = css
         .lines()
-        .filter(|line| line.starts_with(&format!("@define-color {name} ")))
+        .reject(|line| !line.starts_with(&format!("@define-color {name} ")))
         .collect();
       assert_eq!(written.len(), 1, "{name} is defined as {written:?}");
     }
@@ -137,8 +139,8 @@ mod tests {
 
     for line in css
       .lines()
-      .filter(|line| line.starts_with("@define-color"))
-      .filter(|line| holds_hex(line))
+      .reject(|line| !line.starts_with("@define-color"))
+      .reject(|line| !holds_hex(line))
     {
       let name = line.split_whitespace().nth(1).ok_or("a name")?;
       assert!(
@@ -155,7 +157,7 @@ mod tests {
     let palette = blossom()?;
     let css = spend(&palette)?;
 
-    for line in css.lines().filter(|line| line.contains(" @")) {
+    for line in css.lines().reject(|line| !line.contains(" @")) {
       let role = line
         .rsplit(" @")
         .next()

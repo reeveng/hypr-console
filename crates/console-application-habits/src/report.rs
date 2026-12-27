@@ -1,5 +1,7 @@
 //! Recorder status and Markdown reports understood by Console Notes.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
@@ -7,8 +9,8 @@ use std::ops::Range;
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::whole;
-use console_operating_system_linux::{Effect, run_shared};
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::{Effect, run_shared};
+use console_operating_system::wall_clock::SystemWallClock;
 use serde::{Deserialize, Serialize};
 
 use crate::activity::{Span, read_history};
@@ -57,7 +59,7 @@ fn label(text: &str) -> core::result::Result<String, console_core_never::Never> 
   Ok(
     text
       .chars()
-      .filter(|character| !character.is_control())
+      .reject(|character| character.is_control())
       .map(|character| match character {
         ':' | ',' | ';' | '%' | '`' | '<' | '>' | '#' => ' ',
         other => other,
@@ -95,7 +97,7 @@ fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
         })
         .or_default();
 
-      match lane.last_mut().filter(|previous| previous.1 == start) {
+      match lane.last_mut().reject(|previous| previous.1 != start) {
         Some(previous) => {
           previous.1 = end;
           continue 'over_name_2;
@@ -110,12 +112,12 @@ fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
   let mut document =
     String::from("# Habits\n\nSampled foreground activity. Blank time is unmeasured.\n\n");
 
-  match Emptiness::from(lanes.is_empty()) {
-    Emptiness::Empty => {
+  match lanes.len() {
+    0 => {
       document.push_str("No foreground activity in this range.\n");
       return Ok(document);
     }
-    Emptiness::Nonempty => {}
+    1.. => {}
   }
 
   document.push_str("```mermaid\ngantt\n    title Foreground activity\n    dateFormat X\n    axisFormat %b %d %H:%M\n    todayMarker off\n");
@@ -148,46 +150,14 @@ fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
   Ok(document)
 }
 
-pub fn export(paths: &Paths, hours: u64) -> Result<()> {
-  match RangeMembership::from((1..=u64::wrapping_mul(24, 30)).contains(&hours)) {
-    RangeMembership::Outside => {
-      return Err(Box::from("choose between 1 and 720 hours"));
-    }
-    RangeMembership::Within => {}
-  }
+pub fn export(paths: &Paths, requested: u64) -> Result<()> {
+  let hours = console_core_arithmetic::checked_in(requested, 1..=720)
+    .map_err(|_| "choose between 1 and 720 hours")?;
 
   let Ok(to) = run_shared(now(), &SystemWallClock);
-  let from = to.saturating_sub(u64::wrapping_mul(hours, 3600));
+  let from = to.within_limits_subtract(u64::wrapping_mul(hours, 3600));
   let history = LocalFiles::run(read_history(paths, to))?;
   let document = mermaid(&history, from..to)?;
   print!("{document}");
   Ok(())
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
 }

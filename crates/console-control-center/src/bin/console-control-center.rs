@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixDatagram;
 use std::process::{ExitCode, Stdio};
@@ -29,7 +30,7 @@ use console_draw_surface::{
   PointerCursor, PointerEvent, RepaintHover, Room, Surface, SurfaceError, Under, Wanted,
 };
 use console_onscreen::{CONTROL_CENTER, CONTROL_CENTER_PANEL, focus};
-use console_operating_system_linux::Effect;
+use console_operating_system::Effect;
 use console_palette::worn;
 
 enum Showing {
@@ -87,7 +88,7 @@ fn main() -> ExitCode {
     (Some(SCREENSHOT_AREA_ARGUMENT), None) => Intent::SelectArea,
     _ => Intent::Serve,
   };
-  let Ok(exit) = launch(intent).run(&mut host::LocalHost::default());
+  let Ok(exit) = launch::<host::LocalHost>(intent).provide_default().run(&mut ());
 
   exit
 }
@@ -116,7 +117,7 @@ fn serve(host: &mut impl host::Services) -> Result<ExitCode, Never> {
     }
   };
 
-  let mut surface = match Surface::connect().run(host.wayland()) {
+  let mut surface = match Surface::connect().run(host.surfaces()) {
     Ok(surface) => surface,
     Err(why) => {
       eprintln!("console-control-center: {why}");
@@ -212,7 +213,7 @@ fn round(
   };
 
   match shortcut {
-    Some(socket) => match console_operating_system_linux::run_shared(focus::heard(), socket) {
+    Some(socket) => match console_operating_system::run_shared(focus::heard(), socket) {
       Ok(Some(focus::Request::Take)) => match showing {
         Showing::Selecting {
           purpose: Purpose::Screenshot,
@@ -686,8 +687,8 @@ fn screen_region(
   let Ok(size) = region.size.map(i64::from);
   Ok(Rectangle {
     origin: Point {
-      x: frame_2.x.saturating_add(i64::from(region.origin.x)),
-      y: frame_2.y.saturating_add(i64::from(region.origin.y)),
+      x: frame_2.x.within_limits_add(i64::from(region.origin.x)),
+      y: frame_2.y.within_limits_add(i64::from(region.origin.y)),
     },
     size,
   })

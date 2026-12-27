@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
@@ -1780,7 +1781,7 @@ impl<BD: BitDepth> CompoundMaskRounding<BD> {
 
   #[inline]
   fn blend(&self, [first, second]: [i16; 2]) -> Result<(BD::Pixel, u8), Never> {
-    let difference = first.abs_diff(second).saturating_add(self.weight_round);
+    let difference = first.abs_diff(second).within_limits_add(self.weight_round);
     let contribution = 38_u16
       .wrapping_add(difference.wrapping_shr(self.weight_shift))
       .min(64);
@@ -2561,6 +2562,9 @@ impl Rav1dMCDSPContext {
   }
 
   pub(crate) fn init(flags: CpuFlags) -> Result<MotionCompensation, console_core_never::Never> {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    use crate::src::cpu::SimdAvailability;
+
     let mut table = MotionCompensation::default();
 
     #[cfg(target_arch = "x86_64")]
@@ -2569,42 +2573,42 @@ impl Rav1dMCDSPContext {
         install_avx2, install_avx512,
       };
 
-      match Membership::from(flags.contains(CpuFlags::AVX2)) {
-        Membership::Included => {
+      match flags.availability(CpuFlags::AVX2) {
+        Ok(SimdAvailability::Available) => {
           let Ok(()) = install_avx2(&mut table);
         }
-        Membership::Excluded => {}
+        Ok(SimdAvailability::Unavailable) => {}
       }
 
-      match Membership::from(flags.contains(CpuFlags::AVX512ICL)) {
-        Membership::Included => {
+      match flags.availability(CpuFlags::AVX512ICL) {
+        Ok(SimdAvailability::Available) => {
           let Ok(()) = install_avx512(&mut table);
         }
-        Membership::Excluded => {}
+        Ok(SimdAvailability::Unavailable) => {}
       }
     }
 
     #[cfg(target_arch = "aarch64")]
     {
-      match Membership::from(flags.contains(CpuFlags::NEON)) {
-        Membership::Included => {
+      match flags.availability(CpuFlags::NEON) {
+        Ok(SimdAvailability::Available) => {
           console_core_aomedia_video_1_digital_signal_processing::aarch64::install_neon(&mut table)
         }
-        Membership::Excluded => {}
+        Ok(SimdAvailability::Unavailable) => {}
       }
       #[cfg(rav1d_arm_dotprod)]
-      match Membership::from(flags.contains(CpuFlags::DOTPROD)) {
-        Membership::Included => {
+      match flags.availability(CpuFlags::DOTPROD) {
+        Ok(SimdAvailability::Available) => {
           console_core_aomedia_video_1_digital_signal_processing::aarch64::install_dot_product(
             &mut table,
           )
         }
-        Membership::Excluded => {}
+        Ok(SimdAvailability::Unavailable) => {}
       }
       #[cfg(rav1d_arm_i8mm)]
-      match Membership::from(flags.contains(CpuFlags::I8MM)) {
-        Membership::Included => console_core_aomedia_video_1_digital_signal_processing::aarch64::install_integer_matrix_multiply(&mut table),
-        Membership::Excluded => {}
+      match flags.availability(CpuFlags::I8MM) {
+        Ok(SimdAvailability::Available) => console_core_aomedia_video_1_digital_signal_processing::aarch64::install_integer_matrix_multiply(&mut table),
+        Ok(SimdAvailability::Unavailable) => {}
       }
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -3295,17 +3299,3 @@ mod unscaled_sampling_tests {
 #[cfg(test)]
 #[path = "mc_eight_tap_tests.rs"]
 mod eight_tap_tests;
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}

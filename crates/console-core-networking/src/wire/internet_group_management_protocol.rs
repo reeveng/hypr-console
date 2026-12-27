@@ -1,3 +1,5 @@
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::network_byte_order::NetworkEndian;
 use core::fmt;
 
@@ -410,7 +412,7 @@ fn max_resp_code_to_duration(
         let mant = value_2 & 0xF;
         let exp = u64::wrapping_shr(value_2, 4_u32) & 0x7;
         (mant | 0x10).wrapping_shl({
-          let Ok(shift) = console_core_number_conversion::fitted::<_, u32>(exp.saturating_add(3));
+          let Ok(shift) = console_core_number_conversion::fitted::<_, u32>(exp.within_limits_add(3));
           shift
         })
       }
@@ -432,8 +434,9 @@ const fn duration_to_max_resp_code(
       console_core_number_conversion::const_wrapped_integer!(unsigned u64 => u8, decisecs)
     }
     128..=31743 => {
-      let exponent = 56u32.saturating_sub(decisecs.leading_zeros());
-      let mantissa = decisecs.wrapping_shr(exponent.saturating_add(3));
+      let Ok(exponent) = WithinLimits(56u32).subtract(decisecs.leading_zeros());
+      let Ok(shift) = WithinLimits(exponent).add(3);
+      let mantissa = decisecs.wrapping_shr(shift);
       let exp =
         console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, exponent);
       0x80

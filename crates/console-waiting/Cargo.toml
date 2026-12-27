@@ -14,6 +14,7 @@ default = ["std"]
 std = []
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-iteration = { path = "../console-core-iteration" }
 console-core-never = { path = "../console-core-never" }

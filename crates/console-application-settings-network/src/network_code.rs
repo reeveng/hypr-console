@@ -63,9 +63,9 @@ impl std::fmt::Display for Unshared {
         to,
         "The name and password of {name} are too long for a code."
       ),
-      Unshared::Bitmap(fault) => write!(to, "{fault}"),
-      Unshared::Making(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Unshared::Unwritten(fault) => write!(to, "{fault}"),
+      Unshared::Bitmap(inner) => write!(to, "{inner}"),
+      Unshared::Making(at, inner) => write!(to, "{}: {inner}", at.display()),
+      Unshared::Unwritten(inner) => write!(to, "{inner}"),
     }
   }
 }
@@ -76,21 +76,27 @@ pub fn put_away() -> Result<(), Never> {
   let Ok(folder) = folder();
 
   match folder {
-    Some(path) => match LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&path),
-    ) {
-      Ok(()) => {}
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => {}
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          console_core_logging::warn!(
-            "could not remove Wi-Fi code folder {}: {fault}",
-            path.display()
-          )
-        }
-      },
-    },
-    None => {}
+    Some(path) => remove_code_folder(&path),
+    None => Ok(()),
+  }
+}
+
+fn remove_code_folder(path: &Path) -> Result<(), Never> {
+  let fault = match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    path,
+  )) {
+    Ok(()) => return Ok(()),
+    Err(fault) => fault,
+  };
+
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      console_core_logging::warn!(
+        "could not remove Wi-Fi code folder {}: {fault}",
+        path.display()
+      )
+    }
   }
 
   Ok(())
@@ -117,6 +123,12 @@ fn password<Dependency: Programs>(
   network: &wifi::Network,
 ) -> impl Effect<String, Unshared, Dependency> {
   move |programs: &mut Dependency| read_password(network, programs)
+}
+
+pub fn credentials(network: &wifi::Network) -> Result<(String, String), Unshared> {
+  let password = LocalPrograms::run(password(network))?;
+
+  Ok((network.name.clone(), password))
 }
 
 fn read_password(
@@ -167,22 +179,10 @@ fn file_name_for(said: &str) -> Result<CodeFileName, Never> {
 }
 
 fn write_qr_code(network: &wifi::Network) -> Result<PathBuf, Unshared> {
-  let password = LocalPrograms::run(password(network))?;
-  let Ok(key) = console_core_quick_response_codes::Password::borrowed(&password);
-  let configuration = console_core_quick_response_codes::Network {
-    name: &network.name,
-    password: key,
-  };
-
-  let Ok(said) = console_core_quick_response_codes::wifi(configuration);
-  let Ok(code) = console_core_quick_response_codes::encoded(said.as_bytes());
-
-  let code_3 = match code {
-    Some(code_2) => code_2,
-    None => return Err(Unshared::TooLong(network.name.clone())),
-  };
-
-  let drawn = code_3.render(SCALE).map_err(Unshared::Bitmap)?;
+  let word = LocalPrograms::run(password(network))?;
+  let prepared = prepared_code(network, &word)?;
+  let (said, code) = prepared;
+  let drawn = code.render(SCALE).map_err(Unshared::Bitmap)?;
   let Ok(bytes) = console_pictures::portable_pixmap(
     Size {
       width: drawn.side,
@@ -190,22 +190,48 @@ fn write_qr_code(network: &wifi::Network) -> Result<PathBuf, Unshared> {
     },
     &drawn.rgb,
   );
+  let folder = code_folder()?;
+
+  store_code(&folder, &said, &bytes)
+}
+
+fn prepared_code(
+  network: &wifi::Network,
+  word: &str,
+) -> Result<(String, console_core_quick_response_codes::Code), Unshared> {
+  let Ok(key) = console_core_quick_response_codes::Password::borrowed(word);
+  let configuration = console_core_quick_response_codes::Network {
+    name: &network.name,
+    password: key,
+  };
+  let Ok(said) = console_core_quick_response_codes::wifi(configuration);
+  let Ok(code) = console_core_quick_response_codes::encoded(said.as_bytes());
+
+  match code {
+    Some(code_2) => Ok((said, code_2)),
+    None => Err(Unshared::TooLong(network.name.clone())),
+  }
+}
+
+fn code_folder() -> Result<PathBuf, Unshared> {
   let Ok(folder) = folder();
 
-  let folder_3 = match folder {
-    Some(folder_2) => folder_2,
-    None => return Err(Unshared::Placeless),
-  };
+  match folder {
+    Some(path) => Ok(path),
+    None => Err(Unshared::Placeless),
+  }
+}
 
+fn store_code(folder: &Path, said: &str, bytes: &[u8]) -> Result<PathBuf, Unshared> {
   LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    &folder_3,
+    folder,
   ))
-  .map_err(|fault| Unshared::Making(folder_3.clone(), fault))?;
+  .map_err(|fault| Unshared::Making(folder.to_path_buf(), fault))?;
 
-  let Ok(name) = file_name_for(&said);
-  let at = folder_3.join(name);
+  let Ok(name) = file_name_for(said);
+  let at = folder.join(name);
 
-  LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes)).map_err(Unshared::Unwritten)?;
+  LocalFiles::run(console_core_atomic_writes::whole(&at, bytes)).map_err(Unshared::Unwritten)?;
 
   Ok(at)
 }

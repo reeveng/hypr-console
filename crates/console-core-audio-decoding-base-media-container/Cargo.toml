@@ -11,6 +11,7 @@ name = "console_core_audio_decoding_base_media_container"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true

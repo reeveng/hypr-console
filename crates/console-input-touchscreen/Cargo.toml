@@ -10,9 +10,10 @@ name = "console-tap"
 path = "src/bin/tap.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-waiting.workspace = true
-console-operating-system-linux = { workspace = true, features = ["raw-input"] }
+console-operating-system = { workspace = true, features = ["raw-input"] }
 console-core-arguments.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true

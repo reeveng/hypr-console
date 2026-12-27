@@ -43,9 +43,11 @@
 //! so there is no scanning for a boundary and no buffer of leftovers: what is
 //! read is exactly one message, every time.
 
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
-use console_operating_system_linux::unix_stream::LocalSocket;
+use console_operating_system::unix_stream::LocalSocket;
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
@@ -59,11 +61,8 @@ use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 use console_core_synchronization::TimedMutex;
-pub use console_operating_system_linux::Effect;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
-use rustix::net::{RecvFlags, SendFlags, recv, send};
-use rustix::process::getuid;
+pub use console_operating_system::Effect;
+use console_operating_system_descriptors::{WatchSource, Conditions, Readiness, wait_sources};
 
 use crate::messages::{self, Error, Header, Message, Value, Whom};
 use crate::replies::{Pending, Received};
@@ -734,7 +733,7 @@ impl Receiver {
   }
 
   fn defer(&mut self, message: Message, bytes: u64) -> Result<(), ConnectionError> {
-    let total = self.inbox_bytes.saturating_add(bytes);
+    let total = self.inbox_bytes.within_limits_add(bytes);
     let Ok(count) = fixed_index(self.inbox.len());
 
     use core::cmp::Ordering::{Equal, Greater, Less};
@@ -764,8 +763,8 @@ impl Receiver {
   #[must_use = "this effect does nothing until it is run"]
   pub fn shutdown_handle<'receiver>() -> impl Effect<UnixStream, io::Error, &'receiver Self> {
     |receiver: &mut &'receiver Self| {
-      console_operating_system_linux::run_shared(
-        console_operating_system_linux::unix_stream::duplicate(),
+      console_operating_system::run_shared(
+        console_operating_system::unix_stream::duplicate(),
         &receiver.stream,
       )
     }
@@ -792,10 +791,11 @@ impl Receiver {
       Deferred::Empty => {}
     }
 
-    let mut watched = [PollFd::new(&self.stream, PollFlags::IN)];
+    let mut watched = [WatchSource::new(&self.stream, Conditions::READABLE)];
 
-    match poll(&mut watched, Some(&Timespec::default())) {
-      Ok(0) | Err(Errno::INTR) => Ok(None),
+    match wait_sources(&mut watched, Some(&console_core_time::Duration::default())) {
+      Ok(0) => Ok(None),
+      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(None),
       Ok(_ready) => self.receive_until(None).map(Some),
       Err(fault) => Err(ConnectionError::from(io::Error::from(fault))),
     }
@@ -812,22 +812,18 @@ impl Receiver {
   ) -> Result<Incoming, ConnectionError> {
     let Ok(deferred) = self.deferred();
     let timeout = match deferred {
-      Deferred::Ready => Some(Timespec::default()),
+      Deferred::Ready => Some(console_core_time::Duration::default()),
       Deferred::Empty => None,
     };
     let watched = [
-      PollFd::new(&self.stream, PollFlags::IN),
-      PollFd::from_borrowed_fd(wakeup, PollFlags::IN),
+      WatchSource::new(&self.stream, Conditions::READABLE),
+      WatchSource::borrowed(wakeup, Conditions::READABLE),
     ];
     let events = iterate(watched, |mut waiting| {
-      Ok(match poll(&mut waiting, timeout.as_ref()) {
+      Ok(match wait_sources(&mut waiting, timeout.as_ref()) {
         Ok(_) => Step::Halt(Ok(waiting)),
-        Err(Errno::INTR) => Step::Again(waiting),
-        Err(fault) => {
-          let io_fault = io::Error::from(fault);
-
-          Step::Halt(Err(ConnectionError::from(io_fault)))
-        }
+        Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(waiting),
+        Err(fault) => Step::Halt(Err(ConnectionError::from(fault))),
       })
     })
     .map_err(|Endless| ConnectionError::Ended)?;
@@ -835,8 +831,8 @@ impl Receiver {
 
     match (
       deferred,
-      bus.revents().is_empty(),
-      waker.revents().is_empty(),
+      bus.observed().is_empty(),
+      waker.observed().is_empty(),
     ) {
       (_, _, false) => Ok(Incoming::Wake),
       (Deferred::Ready, _, true) | (Deferred::Empty, false, true) => {
@@ -849,7 +845,7 @@ impl Receiver {
   fn receive_until(&mut self, deadline: Option<Deadline>) -> Result<Message, ConnectionError> {
     match self.inbox.pop_front() {
       Some((message, bytes)) => {
-        self.inbox_bytes = self.inbox_bytes.saturating_sub(bytes);
+        self.inbox_bytes = self.inbox_bytes.within_limits_subtract(bytes);
 
         Ok(message)
       }
@@ -956,19 +952,19 @@ fn read_frame(
       Equality::Unequal => {}
     }
 
-    let room = size.saturating_sub(written).min(chunk_size);
+    let room = size.within_limits_subtract(written).min(chunk_size);
     let Ok(offered_end) = index(room);
     let offered = scratch.get_mut(..offered_end).ok_or(Error::Short)?;
     let received = read_part(stream, offered, Some(deadline), stop)?;
     let Ok(received_end) = index(received);
     let bytes = offered.get(..received_end).ok_or(Error::Short)?;
-    let required = written.saturating_add(received);
+    let required = written.within_limits_add(received);
     let Ok(allocated) = fitted::<_, u32>(frame.capacity());
 
     match required.cmp(&allocated) {
       core::cmp::Ordering::Greater => {
-        let capacity = allocated.saturating_mul(2).max(required).min(size);
-        let additional = capacity.saturating_sub(written);
+        let capacity = allocated.within_limits_multiply(2).max(required).min(size);
+        let additional = capacity.within_limits_subtract(written);
         let Ok(reservation) = index(additional);
 
         #[cfg_attr(
@@ -1011,27 +1007,24 @@ fn read_part(
     }
 
     match stop {
-      Some(signal) => match wait_ready(stream, PollFlags::IN, deadline, Some(signal)) {
+      Some(signal) => match wait_ready(stream, Conditions::READABLE, deadline, Some(signal)) {
         Ok(()) => {}
         Err(fault) => return Ok(Step::Halt(Err(fault))),
       },
       None => {}
     }
 
-    Ok(match recv(stream, &mut *part, RecvFlags::DONTWAIT) {
-      Ok((0, _)) => Step::Halt(Err(ConnectionError::Ended)),
-      Ok((got, _)) => Step::Halt(
+    Ok(match console_operating_system::sockets::receive_available(stream, &mut *part) {
+      Ok(0) => Step::Halt(Err(ConnectionError::Ended)),
+      Ok(got) => Step::Halt(
         u32::try_from(got).map_err(|_outside_u32| ConnectionError::Error(Error::MessageTooLarge)),
       ),
-      Err(Errno::INTR) => Step::Again(part),
-      Err(Errno::AGAIN) => match wait_ready(stream, PollFlags::IN, deadline, stop) {
+      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(part),
+      Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => match wait_ready(stream, Conditions::READABLE, deadline, stop) {
         Ok(()) => Step::Again(part),
         Err(fault) => Step::Halt(Err(fault)),
       },
-      Err(fault) => {
-        let io_fault = io::Error::from(fault);
-        Step::Halt(Err(ConnectionError::from(io_fault)))
-      }
+      Err(fault) => Step::Halt(Err(ConnectionError::from(fault))),
     })
   })
   .map_err(|Endless| ConnectionError::Ended)?
@@ -1039,17 +1032,17 @@ fn read_part(
 
 fn wait_ready(
   stream: &UnixStream,
-  events: PollFlags,
+  events: Conditions,
   deadline: Option<Deadline>,
   stop: Option<&OwnedFd>,
 ) -> Result<(), ConnectionError> {
-  let mut input = [PollFd::new(stream, events)];
+  let mut input = [WatchSource::new(stream, events)];
   let mut interruptible;
   let descriptors = match stop {
     Some(stop_signal) => {
       interruptible = [
-        PollFd::new(stream, events),
-        PollFd::new(stop_signal, PollFlags::IN),
+        WatchSource::new(stream, events),
+        WatchSource::new(stop_signal, Conditions::READABLE),
       ];
       interruptible.as_mut_slice()
     }
@@ -1062,32 +1055,24 @@ fn wait_ready(
       Err(fault) => return Ok(Step::Halt(Err(fault))),
     };
 
-    Ok(match poll(watched, timeout.as_ref()) {
+    Ok(match wait_sources(watched, timeout.as_ref()) {
       Ok(0) => Step::Halt(Err(ConnectionError::TimedOut)),
       Ok(_) => match watched {
-        [_, stop_signal] => match Emptiness::from(stop_signal.revents().is_empty()) {
-          Emptiness::Empty => Step::Halt(Ok(())),
-          Emptiness::Nonempty => Step::Halt(Err(ConnectionError::Stopped)),
+        [_, stop_signal] => match stop_signal.observed().readiness() {
+          Readiness::Idle => Step::Halt(Ok(())),
+          Readiness::Ready(_) => Step::Halt(Err(ConnectionError::Stopped)),
         },
         _ => Step::Halt(Ok(())),
       },
-      Err(Errno::INTR) => Step::Again(watched),
-      Err(fault) => {
-        let io_fault = io::Error::from(fault);
-        Step::Halt(Err(ConnectionError::from(io_fault)))
-      }
+      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(watched),
+      Err(fault) => Step::Halt(Err(ConnectionError::from(fault))),
     })
   })
   .map_err(|Endless| ConnectionError::Ended)?
 }
 
-fn poll_timeout(deadline: Option<Deadline>) -> Result<Option<Timespec>, ConnectionError> {
-  let remaining = deadline.map(Deadline::remaining).transpose()?;
-
-  remaining
-    .map(Timespec::try_from)
-    .transpose()
-    .map_err(|_outside_timespec| ConnectionError::TimedOut)
+fn poll_timeout(deadline: Option<Deadline>) -> Result<Option<console_core_time::Duration>, ConnectionError> {
+  deadline.map(Deadline::remaining).transpose()
 }
 
 type ReadClock = fn() -> Instant;
@@ -1108,7 +1093,7 @@ impl Deadline {
   }
 
   fn remaining(self) -> Result<Duration, ConnectionError> {
-    let span = self.end.saturating_duration_since((self.clock)());
+    let span = self.end.time_since_or_zero((self.clock)());
 
     match span {
       Duration::ZERO => Err(ConnectionError::TimedOut),
@@ -1210,7 +1195,6 @@ fn write_part(
   deadline: Deadline,
   stop: Option<&OwnedFd>,
 ) -> Result<u64, ConnectionError> {
-  let flags = SendFlags::DONTWAIT | SendFlags::NOSIGNAL;
 
   iterate((), |()| {
     match deadline.remaining() {
@@ -1219,37 +1203,32 @@ fn write_part(
     }
 
     match stop {
-      Some(signal) => match wait_ready(stream, PollFlags::OUT, Some(deadline), Some(signal)) {
+      Some(signal) => match wait_ready(stream, Conditions::WRITABLE, Some(deadline), Some(signal)) {
         Ok(()) => {}
         Err(fault) => return Ok(Step::Halt(Err(fault))),
       },
       None => {}
     }
 
-    Ok(match send(stream, bytes, flags) {
+    Ok(match console_operating_system::sockets::send_available(stream, bytes) {
       Ok(0) => Step::Halt(Err(ConnectionError::Ended)),
       Ok(sent) => {
         let Ok(written) = fixed_index(sent);
         Step::Halt(Ok(written))
       }
-      Err(Errno::INTR) => Step::Again(()),
-      Err(Errno::AGAIN) => match wait_ready(stream, PollFlags::OUT, Some(deadline), stop) {
+      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(()),
+      Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => match wait_ready(stream, Conditions::WRITABLE, Some(deadline), stop) {
         Ok(()) => Step::Again(()),
         Err(fault) => Step::Halt(Err(fault)),
       },
-      Err(fault) => {
-        let io_fault = io::Error::from(fault);
-        Step::Halt(Err(ConnectionError::from(io_fault)))
-      }
+      Err(fault) => Step::Halt(Err(ConnectionError::from(fault))),
     })
   })
   .map_err(|Endless| ConnectionError::Ended)?
 }
 
 fn whoever() -> Result<u32, Never> {
-  let mine = getuid();
-
-  Ok(mine.as_raw())
+  console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces)
 }
 
 fn opened(value: &str) -> Result<UnixStream, ConnectionError> {
@@ -1272,10 +1251,10 @@ fn opened(value: &str) -> Result<UnixStream, ConnectionError> {
   }
 
   let opened = match (path, hidden) {
-    (Some(path_2), _) => console_operating_system_linux::unix_stream::connect(Path::new(path_2))
+    (Some(path_2), _) => console_operating_system::unix_stream::connect(Path::new(path_2))
       .run(&mut LocalSocket),
     (None, Some(hidden_2)) => {
-      console_operating_system_linux::unix_stream::connect_abstract(hidden_2.as_bytes())
+      console_operating_system::unix_stream::connect_abstract(hidden_2.as_bytes())
         .run(&mut LocalSocket)
     }
     (None, None) => return Err(ConnectionError::Nowhere),
@@ -1284,27 +1263,14 @@ fn opened(value: &str) -> Result<UnixStream, ConnectionError> {
   opened.map_err(|fault| ConnectionError::Machine(fault.to_string()))
 }
 
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
 
   #[test]
   fn an_owned_shutdown_handle_stops_a_receiver_while_its_peer_is_open() -> io::Result<()> {
-    use console_operating_system_linux::{run_shared, unix_stream};
+    use console_operating_system::{run_shared, unix_stream};
 
     let (stream, _peer) = UnixStream::pair()?;
     let Ok(mut receiver) = Receiver::new(stream, || {
@@ -1329,8 +1295,8 @@ mod tests {
     use std::sync::mpsc::sync_channel;
 
     let (stream, peer) = UnixStream::pair()?;
-    let stop = console_operating_system_linux::latch::LocalWakeups::run(
-      console_operating_system_linux::latch::pipe(),
+    let stop = console_operating_system::latch::LocalWakeups::run(
+      console_operating_system::latch::pipe(),
     )?;
     let (reading, ready) = sync_channel(1);
     let (tell, ended) = sync_channel(1);
@@ -1383,13 +1349,13 @@ mod tests {
       serial: 2,
       ..Message::default()
     };
-    reader.defer(first.clone(), INBOX_BYTES.saturating_sub(1))?;
+    reader.defer(first.clone(), INBOX_BYTES.within_limits_subtract(1))?;
     reader.defer(second.clone(), 1)?;
     assert_eq!(Receiver::receive().run(&mut reader), Ok(first));
     assert_eq!(Receiver::receive().run(&mut reader), Ok(second));
     assert_eq!(reader.inbox_bytes, 0);
 
-    let too_large = INBOX_BYTES.saturating_add(1);
+    let too_large = INBOX_BYTES.within_limits_add(1);
     assert_eq!(
       reader.defer(Message::default(), too_large),
       Err(ConnectionError::InboxFull)
@@ -1591,7 +1557,7 @@ mod tests {
   #[test]
   fn a_timeout_after_a_write_starts_closes_the_stream() -> Result<(), ConnectionError> {
     let (stream, peer) = UnixStream::pair().map_err(ConnectionError::from)?;
-    rustix::net::sockopt::set_socket_send_buffer_size(&stream, 4096).map_err(io::Error::from)?;
+    console_operating_system::sockets::send_buffer_size(&stream, 4096)?;
     let payload = [7_u8; 65_536];
     let Ok(payload_size) = fitted::<_, u32>(payload.len());
     let deadline = Deadline::after(Duration::from_secs(1), || {
@@ -1613,7 +1579,7 @@ mod tests {
 
     for _ in 0..payload_size {
       match read_part(&peer, &mut scratch, Some(read_until), None) {
-        Ok(count) => received = received.saturating_add(count),
+        Ok(count) => received = received.within_limits_add(count),
         Err(ConnectionError::Ended) => {
           assert!((1..payload_size).contains(&received));
           return Ok(());

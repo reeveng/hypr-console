@@ -6,6 +6,7 @@
 //! stop windows either side of it are long windows with a short slope on the
 //! side that meets it, which is what the cut points below are.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_audio_decoding_interfaces::errors::Result;
 use console_core_audio_windows::{Extent, Gain, KaiserAlpha, WindowType, generate_window};
 use console_core_frequency_transforms::mdct::{Imdct, Scale};
@@ -146,8 +147,8 @@ impl Dsp {
     let (sources, _) = self.pcm_long.as_chunks::<256>();
 
     for (window, source) in (0u32..).zip(sources) {
-      let base = window.saturating_mul(128);
-      let target = self.pcm_short.between_mut(base..base.saturating_add(256))?;
+      let base = window.within_limits_multiply(128);
+      let target = self.pcm_short.between_mut(base..base.within_limits_add(256))?;
 
       match window {
         0 => first_window(target, source, prev_short_win, short_win)?,

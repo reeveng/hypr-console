@@ -52,7 +52,7 @@ pub enum How {
   Region,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
   pub path: PathBuf,
   pub how: How,
@@ -65,8 +65,26 @@ pub fn everywhere(
   terminal: &Terminal,
 ) -> Result<Vec<Written>, Short> {
   let home = files.join("home/@user@");
-  let Ok(ours) = console_core_places::Base::Configuration.application_under(&home);
-  let chrome = home.join(".librewolf/console/chrome");
+
+  outputs(&home, Target::Repository(files), palette, terminal)
+}
+
+pub(crate) enum Target<'a> {
+  Repository(&'a Path),
+  Installed(&'a Path),
+}
+
+pub(crate) fn outputs(
+  home: &Path,
+  target: Target<'_>,
+  palette: &Palette,
+  terminal: &Terminal,
+) -> Result<Vec<Written>, Short> {
+  let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
+  let browser = home.join(".librewolf/console");
+  let css = gtk::spend(palette)?;
+  let stylesheet = librewolf::stylesheet(palette)?;
+  let Ok(colors) = alacritty::spend(terminal);
   let whole = |path: PathBuf, body: String| Written {
     path,
     how: How::Whole,
@@ -78,32 +96,48 @@ pub fn everywhere(
     body,
   };
 
-  let css = gtk::spend(palette)?;
-  let stylesheet = librewolf::stylesheet(palette)?;
-  let sh = shell::spend(palette)?;
+  let mut written = vec![
+    whole(ours.join("palette.css"), css),
+    whole(ours.join("palette.toml"), colors),
+    whole(browser.join("chrome/palette.css"), stylesheet),
+  ];
+
+  let (system, user) = match target {
+    Target::Repository(files) => {
+      let sh = shell::spend(palette)?;
+      written.push(whole(files.join("usr/local/lib/console/palette.sh"), sh));
+
+      (files, browser.join("user.ts"))
+    }
+    Target::Installed(system) => (system, browser.join("user.js")),
+  };
   let kdeglobals = kde::spend(palette)?;
   let preferences = librewolf::preferences(palette)?;
+  let (hypr, paper, icon) = system_spent(palette)?;
+
+  written.extend([
+    whole(ours.join("kdeglobals"), format!("{kdeglobals}\n")),
+    region(home.join(".config/kdeglobals"), kdeglobals),
+    region(user, preferences),
+    region(ours.join("hypr/hyprland.lua"), hypr),
+    region(system.join("etc/systemd/user/console-paper.service"), paper),
+    whole(system.join("usr/share/icons/console-placeholder.svg"), icon),
+  ]);
+
+  Ok(written)
+}
+
+fn system_spent(palette: &Palette) -> Result<(String, String, String), Short> {
   let hypr = hyprland::spend(palette)?;
   let paper = paper::spend(palette)?;
   let icon = icon::spend(palette)?;
-  let Ok(colors) = alacritty::spend(terminal);
 
-  Ok(vec![
-    whole(ours.join("palette.css"), css),
-    whole(ours.join("palette.toml"), colors),
-    whole(chrome.join("palette.css"), stylesheet),
-    whole(files.join("usr/local/lib/console/palette.sh"), sh),
-    whole(ours.join("kdeglobals"), format!("{kdeglobals}\n")),
-    region(home.join(".config/kdeglobals"), kdeglobals),
-    region(home.join(".librewolf/console/user.js"), preferences),
-    region(ours.join("hypr/hyprland.lua"), hypr),
-    region(files.join("etc/systemd/user/console-paper.service"), paper),
-    whole(files.join("usr/share/icons/console-placeholder.svg"), icon),
-  ])
+  Ok((hypr, paper, icon))
 }
 
 #[cfg(test)]
 pub mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::configuration::Configuration;
   use std::error::Error;
@@ -132,6 +166,37 @@ pub mod tests {
     Ok(written)
   }
 
+  fn installed() -> Result<Vec<Written>, Box<dyn Error>> {
+    let configuration = declared_palette()?;
+    let palette = blossom()?;
+    let terminal = Terminal::of(&configuration, &palette)?;
+    let system = Path::new("files");
+    let home = system.join("home/@user@");
+    let written = outputs(&home, Target::Installed(system), &palette, &terminal)?;
+
+    Ok(written)
+  }
+
+  #[test]
+  fn installed_files_keep_the_base_shell_palette_and_use_user_js() -> Result<(), Box<dyn Error>> {
+    let mut expected = spent()?;
+    let shell = Path::new("files/usr/local/lib/console/palette.sh");
+    let user = Path::new("files/home/@user@/.librewolf/console/user.ts");
+    assert_eq!(expected.len(), 10);
+    expected.retain(|file| file.path != shell);
+    let preferences = expected
+      .iter_mut()
+      .find(|file| file.path == user)
+      .ok_or("missing browser preferences")?;
+    preferences.path.set_extension("js");
+    let live = installed()?;
+
+    assert_eq!(live.len(), 9);
+    assert_eq!(live, expected);
+
+    Ok(())
+  }
+
   #[test]
   fn no_file_is_written_twice() -> Result<(), Box<dyn Error>> {
     let written = spent()?;
@@ -151,7 +216,7 @@ pub mod tests {
   fn nothing_written_whole_is_empty() -> Result<(), Box<dyn Error>> {
     let spent = spent()?;
 
-    for written in spent.iter().filter(|file| file.how == How::Whole) {
+    for written in spent.iter().reject(|file| file.how != How::Whole) {
       assert!(
         !written.body.trim().is_empty(),
         "{:?} is empty",

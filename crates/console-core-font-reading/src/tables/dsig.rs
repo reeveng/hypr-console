@@ -1,5 +1,6 @@
 //! The [DSIG](https://learn.microsoft.com/en-us/typography/opentype/spec/dsig) table
 
+use console_core_arithmetic::WithinLimitsSubtract;
 include!("../../../../generated/console-core-font-reading/generated_dsig.rs");
 
 impl SignatureRecord {
@@ -41,7 +42,7 @@ impl SignatureBlockFormat1<'_> {
   fn compute_len(&self) -> core::result::Result<u64, console_core_never::Never> {
     let Ok(value_1) = self.min_byte_range();
 
-    Ok(value_1.end.saturating_sub(value_1.start))
+    Ok(value_1.end.within_limits_subtract(value_1.start))
   }
 }
 

@@ -1,5 +1,6 @@
 //! Parsing for CFF FDSelect tables.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_font_types::GlyphId;
 
 pub use super::v1::FdSelect;
@@ -53,7 +54,7 @@ impl FdSelect<'_> {
             .cmp(value_2)
           }) {
             Ok(ix) => ix,
-            Err(ix) => ix.saturating_sub(1),
+            Err(ix) => ix.within_limits_subtract(1),
           },
         );
         Some({
@@ -78,7 +79,7 @@ impl FdSelect<'_> {
             first_range.cmp(value_3)
           }) {
             Ok(ix) => ix,
-            Err(ix) => ix.saturating_sub(1),
+            Err(ix) => ix.within_limits_subtract(1),
           },
         );
         let checked_value_2 = ranges.get(match ::console_core_number_conversion::index(ix) {

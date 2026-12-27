@@ -2,6 +2,7 @@
 //!
 //! See <https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6Tables.html>
 
+use console_core_arithmetic::WithinLimitsSubtract;
 include!("../../../../generated/console-core-font-reading/generated_aat.rs");
 
 pub mod class {
@@ -92,7 +93,7 @@ impl Lookup2<'_> {
         value_3.cmp(&index)
       }) {
         Ok(ix) => ix,
-        Err(ix) => ix.saturating_sub(1),
+        Err(ix) => ix.within_limits_subtract(1),
       },
     );
     let segment = segments
@@ -105,14 +106,14 @@ impl Lookup2<'_> {
 
     let value_4 = value_42..=value_43;
 
-    match Membership::from(value_4.contains(&index)) {
-      Membership::Included => {
+    match console_core_arithmetic::checked_in(index, value_4) {
+      Ok(_) => {
         let value = segment.value;
         let Ok(value_5) = value.get();
 
         return Ok(value_5);
       }
-      Membership::Excluded => {}
+      Err(_) => {}
     }
 
     Err(ReadError::OutOfBounds)
@@ -142,7 +143,7 @@ impl Lookup4<'_> {
         value_7.cmp(&index)
       }) {
         Ok(ix) => ix,
-        Err(ix) => ix.saturating_sub(1),
+        Err(ix) => ix.within_limits_subtract(1),
       },
     );
     let segment = segments
@@ -155,8 +156,8 @@ impl Lookup4<'_> {
 
     let value_8 = value_44..=value_45;
 
-    match Membership::from(value_8.contains(&index)) {
-      Membership::Included => {
+    match console_core_arithmetic::checked_in(index, value_8) {
+      Ok(_) => {
         let base_offset = {
           let Ok(value_offset) = segment.value_offset();
           let Ok(migrated_value) =
@@ -182,7 +183,7 @@ impl Lookup4<'_> {
 
         return value_9.read_at(offset);
       }
-      Membership::Excluded => {}
+      Err(_) => {}
     }
 
     Err(ReadError::OutOfBounds)
@@ -811,20 +812,6 @@ pub(crate) fn safe_read_array_to_end<'a, T: bytemuck::AnyBitPattern + FixedSize>
     .ok_or(ReadError::OutOfBounds)?;
   let end = offset.wrapping_add(count.wrapping_mul(T::RAW_BYTE_LEN));
   data.read_array(offset..end)
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

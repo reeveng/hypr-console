@@ -48,13 +48,14 @@
 //! gesture on the card now, which is a line of code nothing but a screen would
 //! ever catch the loss of.
 
+use console_core_arithmetic::WithinLimitsDivide;
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_notifications::saying::{Content, Notification};
-use console_notifications::serving;
-use console_notifications::showing;
+use console_notifications_client::saying::{Content, Notification};
+use console_notifications_client::requests;
+use console_notifications_client::placement;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, expect_ready, failed};
 use console_test_stages::desktop::Desktop;
 use console_test_stages::device::{Device, Outcome, PATIENCE, Ready};
@@ -106,7 +107,7 @@ fn draws(stage: &mut Desktop) -> CheckResult {
 fn raising() -> Result<String, Never> {
   let Ok(notify) = Program::NotifySend.name();
   let Ok(wait) = Program::Gdbus.name();
-  let service = serving::NOTIFICATIONS;
+  let service = requests::NOTIFICATIONS;
 
   Ok(format!(
     "console-notify >/dev/null 2>&1 & {wait} wait --session --timeout=5 {service} && \
@@ -119,8 +120,8 @@ fn inside(stage: &mut Desktop) -> Result<Point<f64>, Unchecked> {
   let Ok(under) = crate::updating::reserved();
 
   Ok(Point {
-    x: f64::from(room.width) - f64::from(showing::IN) - f64::from(showing::PAD),
-    y: under + f64::from(showing::IN) + f64::from(showing::PAD),
+    x: f64::from(room.width) - f64::from(placement::IN) - f64::from(placement::PAD),
+    y: under + f64::from(placement::IN) + f64::from(placement::PAD),
   })
 }
 
@@ -134,18 +135,31 @@ fn spent(name: &str) -> Result<String, Unchecked> {
 }
 
 fn card(stage: &mut Desktop) -> CheckResult {
-  stage.notifying()?;
+  let () = raised_card(stage)?;
 
+  sampled(stage)
+}
+
+fn raised_card(stage: &mut Desktop) -> CheckResult {
+  let () = stage.notifying()?;
   let Ok(raising) = raising();
 
-  stage.open(&raising)?;
+  let () = stage.open(&raising)?;
 
+  Ok(())
+}
+
+fn sampled(stage: &mut Desktop) -> CheckResult {
   let panel = spent("panel")?;
   let at = inside(stage)?;
   let beside = Point { x: OUT, y: at.y };
   let on = stage.color(at)?;
   let off = stage.color(beside)?;
 
+  card_drawn(&panel, at, [&on, &off])
+}
+
+fn card_drawn(panel: &str, at: Point<f64>, [on, off]: [&str; 2]) -> CheckResult {
   let drawn = match (on == panel, off == panel) {
     (true, false) => Ready::Yes,
     (true, true) | (false, true) | (false, false) => Ready::NotYet,
@@ -164,22 +178,24 @@ fn card(stage: &mut Desktop) -> CheckResult {
 const PRESS: i32 = 12;
 
 fn dismiss_by_touch(stage: &mut Desktop) -> CheckResult {
-  stage.notifying()?;
+  let () = raised_card(stage)?;
 
-  let Ok(raising) = raising();
+  touched(stage)
+}
 
-  stage.open(&raising)?;
-
+fn touched(stage: &mut Desktop) -> CheckResult {
   let Ok(across) =
-    console_core_number_conversion::fitted::<i32, u32>(showing::WIDE.saturating_div(2));
+    console_core_number_conversion::fitted::<i32, u32>(placement::WIDE.within_limits_divide(2));
   let Ok(down) = console_core_number_conversion::fitted::<i32, u32>(PRESS);
+  let () = stage.click_in(placement::WHO, (across, down))?;
 
-  stage.click_in(showing::WHO, (across, down))?;
+  after_touch(stage, (across, down))
+}
 
+fn after_touch(stage: &mut Desktop, (across, down): (u32, u32)) -> CheckResult {
   let panel = spent("panel")?;
   let at = inside(stage)?;
   let after = stage.color(at)?;
-
   let gone = match Equality::from(after == panel) {
     Equality::Equal => Ready::NotYet,
     Equality::Unequal => Ready::Yes,
@@ -196,7 +212,7 @@ fn dismiss_by_touch(stage: &mut Desktop) -> CheckResult {
 }
 
 fn came_up(stage: &mut Device) -> Result<Ready, Never> {
-  let Ok(where_) = stage.layer(showing::WHO);
+  let Ok(where_) = stage.layer(placement::WHO);
 
   Ok(where_.as_ref().map_or(Ready::NotYet, |_| Ready::Yes))
 }
@@ -211,8 +227,8 @@ fn in_the_corner(box_: (u32, u32, u32, u32)) -> Result<Point<f64>, Never> {
   let (across, down, wide, _tall) = box_;
 
   Ok(Point {
-    x: f64::from(across) + f64::from(wide) - f64::from(showing::PAD),
-    y: f64::from(down) + f64::from(showing::PAD),
+    x: f64::from(across) + f64::from(wide) - f64::from(placement::PAD),
+    y: f64::from(down) + f64::from(placement::PAD),
   })
 }
 
@@ -220,15 +236,15 @@ fn on_the_device(stage: &mut Device) -> CheckResult {
   let Ok(already) = came_up(stage);
 
   match already {
-    Ready::NotYet => {}
-    Ready::Yes => {
-      return cannot(
-        "there is already a card on the screen, and a check may not take away what it \
+    Ready::NotYet => raised_on_device(stage),
+    Ready::Yes => cannot(
+      "there is already a card on the screen, and a check may not take away what it \
                  found",
-      );
-    }
+    ),
   }
+}
 
+fn raised_on_device(stage: &mut Device) -> CheckResult {
   let Ok(notification) = Notification::new(Content {
     summary: SUMMARY,
     body: RAISED_HERE,
@@ -239,46 +255,49 @@ fn on_the_device(stage: &mut Device) -> CheckResult {
   let Ok(up) = stage.until(came_up, PATIENCE);
 
   match up {
-    Outcome::Happened => {}
+    Outcome::Happened => look_at_card(stage),
     Outcome::RanOut => {
       let Ok(said) = stage.journal("console-notify", JOURNAL);
 
-      return failed(format!(
+      failed(format!(
         "a notification was raised on the device and no card came up, so the daemon \
                  under its own unit never drew what the nested desktop draws. What \
                  console-notify said: {said}"
-      ));
+      ))
     }
   }
+}
 
-  let Ok(where_) = stage.layer(showing::WHO);
+fn look_at_card(stage: &mut Device) -> CheckResult {
+  let Ok(where_) = stage.layer(placement::WHO);
 
-  let box_ = match where_ {
-    Some(box_) => box_,
-    None => {
-      return failed(
-        "the compositor had a card a moment ago and has none now, so there is nowhere \
+  match where_ {
+    Some(box_) => painted(stage, box_),
+    None => failed(
+      "the compositor had a card a moment ago and has none now, so there is nowhere \
                  to look for it"
-          .to_string(),
-      );
-    }
-  };
+        .to_string(),
+    ),
+  }
+}
 
+fn painted(stage: &mut Device, box_: (u32, u32, u32, u32)) -> CheckResult {
   let Ok(at) = in_the_corner(box_);
   let panel = spent("panel")?;
   let Ok(()) = stage.again();
   let on = stage.color(at)?;
 
+  touched_away(stage, at, [&panel, &on])
+}
+
+fn touched_away(stage: &mut Device, at: Point<f64>, [panel, on]: [&str; 2]) -> CheckResult {
   let Ok(across) =
-    console_core_number_conversion::fitted::<i32, u32>(showing::WIDE.saturating_div(2));
+    console_core_number_conversion::fitted::<i32, u32>(placement::WIDE.within_limits_divide(2));
   let Ok(down) = console_core_number_conversion::fitted::<i32, u32>(PRESS);
-
-  stage.click_in(showing::WHO, (across, down))?;
-
+  let () = stage.click_in(placement::WHO, (across, down))?;
   let Ok(away) = stage.until(closed_state, PATIENCE);
   let Ok(()) = stage.again();
   let after = stage.color(at)?;
-
   let drawn = match (on == panel, away, after == panel) {
     (true, Outcome::Happened, false) => Ready::Yes,
     (false, _, _) | (_, Outcome::RanOut, _) | (_, _, true) => Ready::NotYet,

@@ -1,6 +1,7 @@
 //! Recognize a pair of presses, a drag, or a held click at integer pixel
 //! positions. The caller supplies the timestamps and thresholds.
 
+use console_core_time::DurationArithmetic;
 use core::cmp::Ordering;
 
 use console_core_state_machine::Never;
@@ -62,7 +63,7 @@ impl ClickRecognizer {
           .0
           .abs_diff(at.0)
           .max(previous.at.1.abs_diff(at.1));
-        let since = when.saturating_sub(previous.when);
+        let since = when.within_limits_subtract(previous.when);
 
         match (
           nearby.cmp(&self.thresholds.slop),
@@ -103,7 +104,7 @@ impl ClickRecognizer {
   pub fn released(&mut self, when: Duration) -> Result<Option<(i32, i32)>, Never> {
     Ok(match self.phase {
       Phase::Pressed(press) => {
-        let elapsed = when.saturating_sub(press.when);
+        let elapsed = when.within_limits_subtract(press.when);
 
         match elapsed.cmp(&self.thresholds.hold_after) {
           Ordering::Less => {

@@ -32,6 +32,7 @@ where
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[derive(Debug, PartialEq, Eq)]
@@ -50,7 +51,7 @@ mod tests {
   fn effects_use_one_supplied_service_and_stop_at_the_halt() {
     let count = iterate_effect(2_u32, |left| {
       move |turns: &mut u32| -> Result<Step<u32, u32>, IterationError> {
-        *turns = turns.saturating_add(1);
+        *turns = turns.within_limits_add(1);
         Ok(match left.checked_sub(1) {
           Some(remaining) => Step::Again(remaining),
           None => Step::Halt(*turns),
@@ -67,7 +68,7 @@ mod tests {
   fn the_first_failed_effect_stops_iteration() {
     let count = iterate_effect((), |()| {
       |turns: &mut u32| -> Result<Step<(), ()>, IterationError> {
-        *turns = turns.saturating_add(1);
+        *turns = turns.within_limits_add(1);
         Err(IterationError::Rejected)
       }
     });

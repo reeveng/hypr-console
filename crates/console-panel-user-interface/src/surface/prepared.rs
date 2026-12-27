@@ -1,6 +1,8 @@
 //! Retain an opening's pixels only when a later opening can validate the same
 //! shapes and geometry. The compositor can attach the retained storage directly.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use console_core_color::palette::Wearing;
@@ -40,7 +42,7 @@ impl PreparedCard {
       self
         .fixed
         .as_ref()
-        .filter(|known| &known.appearance == appearance && stored == device)
+        .reject(|known| &known.appearance != appearance || stored != device)
         .map(|fixed| fixed.rows),
     )
   }
@@ -49,8 +51,8 @@ impl PreparedCard {
     let Ok(size) = self.pixels.size();
     Ok(
       u64::from(size.width)
-        .saturating_mul(u64::from(size.height))
-        .saturating_mul(4),
+        .within_limits_multiply(u64::from(size.height))
+        .within_limits_multiply(4),
     )
   }
 }
@@ -290,8 +292,8 @@ fn drawing_mode(panel: &Panelled, device: Size<u32>) -> Result<DrawingMode, Neve
   let Ok(shape_limit) = console_core_number_conversion::index(MAX_SHAPES);
 
   let bytes = u64::from(device.width)
-    .saturating_mul(u64::from(device.height))
-    .saturating_mul(4);
+    .within_limits_multiply(u64::from(device.height))
+    .within_limits_multiply(4);
 
   Ok(DrawingMode::from(
     bytes <= MAX_FRAME_BYTES
@@ -434,10 +436,10 @@ impl Preparing {
     }
 
     let Ok(current) = super::nth(&state.pages, state.here);
-    let eligible = current.filter(|page| {
-      page.entered.is_none()
-        && page.sought.is_none()
-        && state.pages.iter().all(|tab| tab.tab_updates.is_none())
+    let eligible = current.reject(|page| {
+      page.entered.is_some()
+        || page.sought.is_some()
+        || !state.pages.iter().all(|tab| tab.tab_updates.is_none())
     });
 
     Ok(
@@ -651,8 +653,8 @@ impl Preparing {
       DrawingMode::Prepared => {}
     }
 
-    let matching = self.previous.filter(|held| {
-      held.part == part && held.shapes == panel.shapes && held.pixels.size() == Ok(device)
+    let matching = self.previous.reject(|held| {
+      held.part != part || held.shapes != panel.shapes || held.pixels.size() != Ok(device)
     });
     let Ok(mut saved) = Reusable::from_previous(matching);
     let visible = surface.perform(Surface::draw_prepared_layer(

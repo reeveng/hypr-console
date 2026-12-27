@@ -4,6 +4,7 @@
 //!
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#miscellaneous-instructions>
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{Engine, OpResult};
 use console_core_font_reading::types::F2Dot14;
 
@@ -93,7 +94,7 @@ impl Engine<'_> {
 
     let Ok(axis_count) = console_core_number_conversion::index(self.axis_count);
     let Ok(actual_axes) = console_core_number_conversion::fitted::<_, u64>(self.coords.len());
-    let missing = u64::from(self.axis_count).saturating_sub(actual_axes);
+    let missing = u64::from(self.axis_count).within_limits_subtract(actual_axes);
     let Ok(padding_count) = console_core_number_conversion::index(missing);
     let padding = core::iter::repeat_n(F2Dot14::default(), padding_count);
 

@@ -1,5 +1,8 @@
 //! Vertical scrollbars for lists, using their viewport height and scroll range.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use core::cmp::Ordering;
 
 use console_core_color::palette::Wearing;
@@ -52,8 +55,8 @@ pub struct Viewport {
 impl Viewport {
   pub(crate) fn reveal(self, target: Area) -> Result<Option<i32>, Never> {
     let left = target.origin.x.max(self.area.origin.x);
-    let right = target.origin.x.saturating_add(target.size.width);
-    let view_right = self.area.origin.x.saturating_add(self.area.size.width);
+    let right = target.origin.x.within_limits_add(target.size.width);
+    let view_right = self.area.origin.x.within_limits_add(self.area.size.width);
 
     match (
       left.cmp(&right.min(view_right)),
@@ -66,15 +69,15 @@ impl Viewport {
       | (Ordering::Less, 1.., ..=0) => return Ok(None),
     }
 
-    let top = target.origin.y.saturating_sub(self.area.origin.y);
+    let top = target.origin.y.within_limits_subtract(self.area.origin.y);
     let height = target.size.height.min(self.area.size.height);
-    let bottom = top.saturating_add(height);
+    let bottom = top.within_limits_add(height);
     let adjustment = top
       .min(0)
-      .saturating_add(bottom.saturating_sub(self.area.size.height).max(0));
+      .within_limits_add(bottom.within_limits_subtract(self.area.size.height).max(0));
     let offset = self
       .scroll
-      .saturating_add(adjustment)
+      .within_limits_add(adjustment)
       .clamp(0, self.maximum.max(0));
     Ok(Some(offset))
   }
@@ -82,7 +85,7 @@ impl Viewport {
 
 impl Scrollbar {
   pub fn new(view: Viewport) -> Result<Option<Self>, Never> {
-    let height = view.area.size.height.saturating_sub(12);
+    let height = view.area.size.height.within_limits_subtract(12);
 
     match (view.maximum, height, view.area.size.width.cmp(&GUTTER)) {
       (1.., 2.., Ordering::Equal | Ordering::Greater) => {}
@@ -92,30 +95,30 @@ impl Scrollbar {
     let Ok(right) = view.area.right();
     let track = Area {
       origin: Point {
-        x: right.saturating_sub(GUTTER),
-        y: view.area.origin.y.saturating_add(6),
+        x: right.within_limits_subtract(GUTTER),
+        y: view.area.origin.y.within_limits_add(6),
       },
       size: Size {
         width: GUTTER,
         height,
       },
     };
-    let extent = i64::from(view.area.size.height).saturating_add(i64::from(view.maximum));
+    let extent = i64::from(view.area.size.height).within_limits_add(i64::from(view.maximum));
     let proportion = i64::from(height)
-      .saturating_mul(i64::from(view.area.size.height))
-      .saturating_div(extent);
+      .within_limits_multiply(i64::from(view.area.size.height))
+      .within_limits_divide(extent);
     let Ok(preferred) = fitted::<_, i32>(proportion);
-    let visible = preferred.max(26).min(height.saturating_sub(1));
-    let travel = height.saturating_sub(visible);
+    let visible = preferred.max(26).min(height.within_limits_subtract(1));
+    let travel = height.within_limits_subtract(visible);
     let scroll = view.scroll.clamp(0, view.maximum);
     let progress = i64::from(travel)
-      .saturating_mul(i64::from(scroll))
-      .saturating_div(i64::from(view.maximum));
+      .within_limits_multiply(i64::from(scroll))
+      .within_limits_divide(i64::from(view.maximum));
     let Ok(offset) = fitted::<_, i32>(progress);
     let thumb = Area {
       origin: Point {
-        x: track.origin.x.saturating_add(4),
-        y: track.origin.y.saturating_add(offset),
+        x: track.origin.x.within_limits_add(4),
+        y: track.origin.y.within_limits_add(offset),
       },
       size: Size {
         width: 8,
@@ -166,8 +169,8 @@ impl Scrollbar {
 
     let offset = at.y - f64::from(self.thumb.origin.y);
     let height = f64::from(self.thumb.size.height);
-    let press = match RangeMembership::from((0.0..height).contains(&offset)) {
-      RangeMembership::Within => {
+    let press = match console_core_arithmetic::checked_in(offset, 0.0..height) {
+      Ok(_) => {
         let Ok(travel) = self.travel();
         let exact_top = f64::from(self.track.origin.y)
           + f64::from(travel) * (f64::from(self.scroll) / f64::from(self.maximum));
@@ -176,7 +179,7 @@ impl Scrollbar {
           scroll: None,
         }
       }
-      RangeMembership::Outside => {
+      Err(_) => {
         let grab = Grab(height * 0.5);
         let Ok(position) = self.position(at, grab);
         Press {
@@ -202,23 +205,9 @@ impl Scrollbar {
         .track
         .size
         .height
-        .saturating_sub(self.thumb.size.height)
+        .within_limits_subtract(self.thumb.size.height)
         .max(1),
     )
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }
 

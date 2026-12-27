@@ -12,7 +12,7 @@
 //! The greeter asks for a pattern, and a person who never chose one has none
 //! to give. So with no pattern kept, a login that is asked for goes straight
 //! through, and a desktop that fell ends this program instead: systemd starts
-//! it again, and three falls in a minute is the recovery menu, which is a way
+//! it again, and three consecutive startup failures reach the recovery menu, a way
 //! out that asks nobody for anything.
 //!
 //! **No session is opened by the login window itself.** PAM's session step
@@ -39,11 +39,15 @@
 //!
 //! The login worker and its PAM session both run until logout. A command
 //! deadline on either process would tear down a healthy desktop.
+//! Only the login window signals systemd. The greeter reports its first
+//! frame and the desktop worker reports successful launch over stdout.
+//! The desktop itself sends output to the journal.
 
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -67,12 +71,12 @@ use console_login_window::sessions::{self, SESSIONS};
 use console_login_window::stored_pattern::{self, Hash, PatternAttempts, PatternStoreError};
 use console_login_window::system::{self, LocalLoginResources, Person, Terminal};
 use console_login_window::way_in::{Autologin, Before, Ended, FELL, WayIn, way_in};
-use console_operating_system_linux::descriptor_wait::{self, LocalPolling, Polling, Wake};
-use console_operating_system_process_supervision_local::{LocalSignals, alongside};
+use console_operating_system::descriptor_wait::{self, LocalPolling, Polling, Wake};
+use console_operating_system::program_lifetime::{BoundToParent, LocalSignals, alongside};
+use console_readiness::LocalServiceManager;
 use console_program_lifetime::LocalChildren;
 use console_session::{LoginBackend, PlasmaLogin};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 const CONSOLE: &str = "/dev/tty1";
 
@@ -181,19 +185,18 @@ fn main() -> ExitCode {
           return ExitCode::FAILURE;
         }
       };
-      let Ok(status) = console_core_state_machine::portable::Effect::run(
-        password::work(
-          service,
-          login_name,
-          input,
-          &console_waiting::clock::SystemMonotonicClock,
-        ),
-        &mut (
+      let Ok(status) = password::work(
+        service,
+        login_name,
+        input,
+        &console_waiting::clock::SystemMonotonicClock,
+      )
+        .provide_service((
           console_core_processes::pipe::LocalPipes,
           console_login_window::LocalAuthenticationFiles,
           console_login_session::LocalPam,
-        ),
-      );
+        ))
+        .run(&mut ());
       return status;
     }
     Some((fingerprint::WORKER, [operation, person])) => {
@@ -206,17 +209,10 @@ fn main() -> ExitCode {
         console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL));
       let Ok(now) =
         console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-      let Ok(status) = console_core_state_machine::portable::Effect::run(
-        fingerprint::work(
-          fingerprint::WorkerRequest {
-            operation,
-            person,
-            login_name,
-          },
-          now,
-        ),
-        &mut (fingerprint::LocalBus, console_login_session::LocalPam),
-      );
+      let request = fingerprint::WorkerRequest { operation, person, login_name };
+      let Ok(status) = fingerprint::work(request, now)
+        .provide_service((fingerprint::LocalBus, console_login_session::LocalPam))
+        .run(&mut ());
       return status;
     }
     Some(_) | None => {}
@@ -483,21 +479,40 @@ fn prepared(command: &mut Command, session: &Session, person: &Person) -> Result
 
 fn desktop(person: &Person) -> Result<Ended, LoginWindowError> {
   let Ok(mut starting) = worker(Worker::Desktop, person);
-  run_session(&mut starting, &mut LocalPolling)
+  starting.stdout(Stdio::piped());
+  run_session(&mut starting, &mut LocalPolling, |worker| {
+    let Ok(pipe) = worker.take_stdout();
+    let mut pipe = pipe.ok_or_else(|| io::Error::other("missing session startup pipe"))?;
+    session_started(&mut pipe)?;
+    LocalServiceManager::run(console_readiness::ready())
+  })
+}
+
+const STARTED: [u8; 1] = [1];
+
+fn session_started(pipe: &mut impl Read) -> io::Result<()> {
+  let mut message = [0];
+  pipe.read_exact(&mut message)?;
+  match message {
+    STARTED => Ok(()),
+    _ => Err(io::Error::other("invalid session startup message")),
+  }
 }
 
 fn run_session(
   starting: &mut Command,
   polling: &mut impl Polling,
+  started: impl FnOnce(&mut BoundToParent) -> io::Result<()>,
 ) -> Result<Ended, LoginWindowError> {
-  let began = console_operating_system_linux::Effect::run(alongside(), starting);
+  let began = console_operating_system::Effect::run(alongside(), starting);
   let mut running = began.map_err(LoginWindowError::Starting)?;
   let descriptor = LocalSignals::run(running.exit_descriptor());
   let exited = descriptor.map_err(LoginWindowError::Starting)?;
-  let mut watched = [PollFd::new(&exited, PollFlags::IN)];
+  started(&mut running).map_err(LoginWindowError::Starting)?;
+  let mut watched = [WatchSource::new(&exited, Conditions::READABLE)];
   let waited = iterate((&mut watched, polling), |(watching, service)| {
     let wake =
-      console_operating_system_linux::Effect::run(descriptor_wait::wait(watching, None), service);
+      console_operating_system::Effect::run(descriptor_wait::wait(watching, None), service);
     Ok(match wake {
       Ok(Wake::Interrupted | Wake::TimedOut) => Step::Again((watching, service)),
       Ok(Wake::Ready) => Step::Halt(Ok(())),
@@ -525,7 +540,7 @@ impl<'a> SessionEntry<'a> {
   fn from_name(name: &'a str) -> Result<Self, LoginWindowError> {
     let entry = OsStr::new(name);
 
-    match Path::new(entry).file_name().filter(|file| *file == entry) {
+    match Path::new(entry).file_name().reject(|file| *file != entry) {
       Some(component) => Ok(Self(component)),
       None => Err(LoginWindowError::NoDesktop(name.to_owned())),
     }
@@ -585,7 +600,11 @@ fn desktop_session(
     Terminal::Controlling,
   ))
   .map_err(LoginWindowError::Starting)?;
-  let ended = run_session(&mut starting, &mut LocalPolling);
+  let ended = run_session(&mut starting, &mut LocalPolling, |_| {
+    let mut pipe = io::stdout().lock();
+    pipe.write_all(&STARTED)?;
+    pipe.flush()
+  });
   drop(session);
 
   ended
@@ -629,7 +648,7 @@ fn greeter_session(greeter: &Person, before: Before) -> Result<Ended, LoginWindo
 
   LocalLoginResources::run(system::started_as(&mut starting, greeter, Terminal::None))
     .map_err(LoginWindowError::Starting)?;
-  let ended = run_session(&mut starting, &mut LocalPolling);
+  let ended = run_session(&mut starting, &mut LocalPolling, |_| Ok(()));
   drop(session);
 
   ended
@@ -645,7 +664,7 @@ fn greeted(
 
   starting.stdin(Stdio::piped()).stdout(Stdio::piped());
 
-  let began = console_operating_system_linux::Effect::run(alongside(), &mut starting);
+  let began = console_operating_system::Effect::run(alongside(), &mut starting);
   let mut running = began.map_err(LoginWindowError::Starting)?;
   let Ok(reading) = running.take_stdout();
   let Ok(writing) = running.take_stdin();
@@ -720,6 +739,11 @@ impl Conversation {
         let Ok(request) = from_greeter(&line);
 
         match request {
+          Some(FromGreeter::Ready) => {
+            LocalServiceManager::run(console_readiness::ready())
+              .map_err(LoginWindowError::Starting)?;
+            None
+          }
           Some(FromGreeter::Login(secret)) => {
             let Ok(reply) = self.patterns.check(&secret, hash, clock());
             Some(reply)
@@ -763,10 +787,7 @@ enum Ready {
 }
 
 fn listening(reading: &Reader<ChildStdout>, fingerprint: &Verifier) -> io::Result<Ready> {
-  const INTERVAL: Timespec = Timespec {
-    tv_sec: 30,
-    tv_nsec: 0,
-  };
+  const INTERVAL: console_core_time::Duration = console_core_time::Duration::new(30, 0);
   let Ok(buffered) = reading.buffered();
 
   match buffered {
@@ -775,19 +796,20 @@ fn listening(reading: &Reader<ChildStdout>, fingerprint: &Verifier) -> io::Resul
   }
 
   let Ok(descriptor) = fingerprint.fd();
-  let mut watched = vec![PollFd::new(reading, PollFlags::IN)];
+  let mut watched = vec![WatchSource::new(reading, Conditions::READABLE)];
 
   match descriptor {
-    Some(scanner) => watched.push(PollFd::from_borrowed_fd(scanner, PollFlags::IN)),
+    Some(scanner) => watched.push(WatchSource::borrowed(scanner, Conditions::READABLE)),
     None => {}
   }
 
   let received = iterate(watched, |mut descriptors| {
-    Ok(match poll(&mut descriptors, Some(&INTERVAL)) {
-      Ok(0) | Err(Errno::INTR) => Step::Again(descriptors),
+    Ok(match wait_sources(&mut descriptors, Some(&INTERVAL)) {
+      Ok(0) => Step::Again(descriptors),
+      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(descriptors),
       Ok(_ready) => {
-        let greeter = descriptors.first().map(PollFd::revents);
-        Step::Halt(Ok(match greeter.filter(|flags| !flags.is_empty()) {
+        let greeter = descriptors.first().map(WatchSource::observed);
+        Step::Halt(Ok(match greeter.reject(|flags| flags.is_empty()) {
           None => Ready::Fingerprint,
           Some(_ready) => Ready::Greeter,
         }))
@@ -821,6 +843,7 @@ fn send(writing: &mut impl Write, message: &ToGreeter) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[derive(Default)]
@@ -831,7 +854,7 @@ mod tests {
   impl Polling for SessionPoll {
     fn wait(
       &mut self,
-      descriptors: &mut [PollFd<'_>],
+      descriptors: &mut [WatchSource<'_>],
       timeout: Option<console_core_time::Duration>,
     ) -> io::Result<Wake> {
       assert_eq!(
@@ -839,7 +862,7 @@ mod tests {
         "a session must never inherit a command budget"
       );
       assert_eq!(descriptors.len(), 1);
-      self.calls = self.calls.saturating_add(1);
+      self.calls = self.calls.within_limits_add(1);
 
       match self.calls {
         1 => Ok(Wake::Interrupted),
@@ -856,7 +879,7 @@ mod tests {
       let Ok(mut command) = console_core_external_programs::Program::Sh.command();
       command.args(["-c", "exit \"$1\"", "sh", code]);
       let mut polling = SessionPoll::default();
-      let ended = run_session(&mut command, &mut polling)
+      let ended = run_session(&mut command, &mut polling, |_| Ok(()))
         .map_err(|why| io::Error::other(why.to_string()))?;
 
       assert_eq!(ended, expected);
@@ -864,6 +887,22 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[test]
+  fn startup_requires_an_explicit_worker_message_and_a_successful_launch() {
+    assert!(session_started(&mut &[][..]).is_err());
+    assert!(session_started(&mut &[0][..]).is_err());
+    assert!(session_started(&mut &STARTED[..]).is_ok());
+    let mut signalled = None;
+    let Ok(mut missing) =
+      console_core_external_programs::Program::Sh.command_from(Path::new("/dev/null"));
+    let result = run_session(&mut missing, &mut LocalPolling, |_| {
+      signalled = Some(());
+      Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(signalled, None);
   }
 
   #[test]

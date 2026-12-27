@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -22,7 +23,7 @@ impl<'a> Reader<'a> {
 
     let Ok(at) = self.byte_position();
 
-    Ok(held.saturating_sub(at))
+    Ok(held.within_limits_subtract(at))
   }
 
   pub(crate) fn byte_position(&self) -> Result<u64, Never> {
@@ -32,7 +33,7 @@ impl<'a> Reader<'a> {
   }
 
   pub(crate) fn align(&mut self) -> Result<(), Never> {
-    let Ok(BitPosition(aligned)) = BitPosition(self.at).saturating_align_to_byte();
+    let Ok(BitPosition(aligned)) = BitPosition(self.at).round_up_to_byte_or_last_position();
     self.at = aligned;
 
     Ok(())
@@ -42,7 +43,7 @@ impl<'a> Reader<'a> {
     let Ok(from) = self.byte_position();
     let Ok(to) = fitted::<_, u64>(count);
     let Ok(start) = index(from);
-    let Ok(end) = index(from.saturating_add(to));
+    let Ok(end) = index(from.within_limits_add(to));
 
     self.data.get(start..end).ok_or(DecodeError::EndOfData)
   }
@@ -51,7 +52,7 @@ impl<'a> Reader<'a> {
     let taken = self.peek(count)?;
     let Ok(width) = fitted::<_, u64>(count);
 
-    self.at = self.at.saturating_add(width.saturating_mul(BYTE));
+    self.at = self.at.within_limits_add(width.within_limits_multiply(BYTE));
 
     Ok(taken)
   }
@@ -119,9 +120,9 @@ impl<'a> Reader<'a> {
     let Ok(offset) = BitPosition(self.at).bit_offset_in_byte();
     let Ok(within) = fitted::<_, u32>(offset);
 
-    self.at = self.at.saturating_add(1);
+    self.at = self.at.within_limits_add(1);
 
-    Ok(u32::from(held).wrapping_shr(7u32.saturating_sub(within)) & 1)
+    Ok(u32::from(held).wrapping_shr(7u32.within_limits_subtract(within)) & 1)
   }
 
   pub(crate) fn bits(&mut self, count: u32) -> Result<u32, DecodeError> {

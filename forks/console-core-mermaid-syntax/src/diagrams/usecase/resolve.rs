@@ -1,4 +1,5 @@
 //! Deferred symbol resolution; implicit endpoints are created only after declarations.
+use console_core_iteration::reject::*;
 use super::parse::{Draft, Entity, Property};
 use super::*;
 use std::collections::HashMap;
@@ -318,7 +319,7 @@ fn build(
             .iter()
             .map(|json| (json.span.start, Declaration::Json(json))),
     );
-    declarations.extend(draft.relationships.iter().filter_map(|relation| {
+    declarations.extend(draft.relationships.iter().flat_map(|relation| {
         relation
             .id_span
             .map(|span| (span.start, Declaration::Edge(relation)))
@@ -681,7 +682,7 @@ fn build(
                 }
             },
             actor_type,
-            icon: state.icon.filter(|icon| !icon.is_empty()),
+            icon: state.icon.reject(|icon| icon.is_empty()),
             parent_id: entity.parent,
             business,
             stereotype: entity.stereotype,
@@ -818,7 +819,7 @@ fn target_index(model: &UsecaseDiagramModel) -> ::core::result::Result<HashMap<S
             .relationships
             .iter()
             .enumerate()
-            .filter(|(_, edge)| edge.explicit_id)
+            .reject(|(_, edge)| !edge.explicit_id)
             .map(|(index, edge)| (edge.id.clone(), (Kind::Edge, index))),
     );
     ::core::result::Result::Ok(targets)

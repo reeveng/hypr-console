@@ -27,6 +27,7 @@
 //! path, so a crate, a directory or one file all say themselves; a word with
 //! nothing after it is a word the whole tree decided on, which is most of them.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -160,7 +161,7 @@ fn where_it_belongs(said: &str) -> Result<Vec<String>, Never> {
     said
       .split(AND)
       .map(str::trim)
-      .filter(|place| !place.is_empty())
+      .reject(|place| place.is_empty())
       .map(str::to_string)
       .collect(),
   )

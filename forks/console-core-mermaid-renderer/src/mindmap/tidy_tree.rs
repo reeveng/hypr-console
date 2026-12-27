@@ -4,6 +4,7 @@
 //! upstream source at commit `63852fb7646eb079ce0e1976044d54545de273e8`, then adapted to
 //! Merman's typed model, iterative traversal, resource limits, and Mermaid layout conventions.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{MindmapEdgeModel, MindmapNodeModel};
 use crate::model::{LayoutEdge, LayoutNode, LayoutPoint};
 use crate::resources::OperationWorkMeter;
@@ -761,7 +762,7 @@ fn build_edge(
         .unwrap_or_else(|| target_center.clone());
     points[0] = edge_intersection(source, &source_outside, &source_center, source_round);
     let target_outside = points
-        .get(points.len().saturating_sub(2))
+        .get(points.len().within_limits_subtract(2))
         .cloned()
         .unwrap_or_else(|| source_center.clone());
     let last = points.len().wrapping_sub(1);

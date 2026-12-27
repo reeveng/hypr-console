@@ -33,6 +33,8 @@ This crate has one optional feature:
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use crate::renderer::Renderer;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -247,7 +249,7 @@ fn viewport(page: Size<f32>, settings: &RenderSettings) -> Result<Size<u16>, Ren
     _ => {}
   }
 
-  let area = u64::from(width).saturating_mul(u64::from(height));
+  let area = u64::from(width).within_limits_multiply(u64::from(height));
 
   match ::core::cmp::PartialOrd::partial_cmp(&(area), &(MAX_VIEWPORT_PIXELS)) {
     Some(::core::cmp::Ordering::Greater) => Err(RenderError::TooLarge),
@@ -274,9 +276,9 @@ pub fn render_pdf(
   };
   let mut pixmaps = Vec::new();
 
-  let selected = pages.iter().enumerate().filter(|(index, _)| {
+  let selected = pages.iter().enumerate().reject(|(index, _)| {
     let Ok(number) = fitted(*index);
-    range
+    !range
       .as_ref()
       .is_none_or(|selected| selected.contains(&number))
   });

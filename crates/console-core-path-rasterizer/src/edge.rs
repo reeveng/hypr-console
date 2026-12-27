@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_i64, toward_zero_i32, wrapped};
 use core::num::Wrapping;
@@ -228,7 +229,7 @@ impl QuadraticAxis {
     Ok(Self {
       at: start.wrapping_shl(10),
       delta: slope_2.wrapping_add(bend_2.wrapping_shr(bits)),
-      change: bend_2.wrapping_shr(bits.saturating_sub(1)),
+      change: bend_2.wrapping_shr(bits.within_limits_subtract(1)),
       end: end.wrapping_shl(10),
     })
   }
@@ -292,7 +293,7 @@ impl QuadraticEdge {
         ..LineEdge::default()
       },
       remaining: 1u8.wrapping_shl(bits),
-      step_bits: bits.saturating_sub(1),
+      step_bits: bits.within_limits_subtract(1),
       horizontal,
       vertical,
     };
@@ -364,7 +365,7 @@ impl CubicAxis {
     let inflection_2 = inflection.0.wrapping_shl(bits.coefficient_shift);
     let third = inflection_2
       .wrapping_mul(3)
-      .wrapping_shr(bits.subdivision.saturating_sub(1));
+      .wrapping_shr(bits.subdivision.within_limits_subtract(1));
 
     Ok(Self {
       at: start.wrapping_shl(10),
@@ -426,12 +427,12 @@ impl CubicEdge {
     let Ok(dx) = cubic_delta(xs);
     let Ok(dy) = cubic_delta(ys);
     let Ok(adaptive) = subdivision_bits([dx, dy], 2);
-    let step = adaptive.saturating_add(1).min(MAX_COEFF_BITS);
-    let coefficient_shift = 6u32.max(10u32.saturating_sub(step));
+    let step = adaptive.within_limits_add(1).min(MAX_COEFF_BITS);
+    let coefficient_shift = 6u32.max(10u32.within_limits_subtract(step));
     let bits = CubicBits {
       subdivision: step,
       coefficient_shift,
-      step_shift: step.saturating_add(coefficient_shift).saturating_sub(10),
+      step_shift: step.within_limits_add(coefficient_shift).within_limits_subtract(10),
     };
     let Ok(horizontal) = CubicAxis::new(xs, bits);
     let Ok(vertical) = CubicAxis::new(ys, bits);
@@ -490,7 +491,7 @@ fn subdivision_bits([dx, dy]: [FDot6; 2], samples: u32) -> Result<u32, Never> {
 
   Ok(
     i32::BITS
-      .saturating_sub(adjusted.leading_zeros())
+      .within_limits_subtract(adjusted.leading_zeros())
       .wrapping_shr(1),
   )
 }

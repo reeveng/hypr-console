@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::common::*;
 use crate::Result;
 use crate::swimlane::direction::LayoutWorkBudget;
@@ -67,7 +68,7 @@ fn candidate_with_destination_tail(
         ],
         EPSILON,
     ));
-    (segments_for(&candidate).len() == candidate.len().saturating_sub(1)).then_some(candidate)
+    (segments_for(&candidate).len() == candidate.len().within_limits_subtract(1)).then_some(candidate)
 }
 
 fn path_has_node_hit(
@@ -78,7 +79,7 @@ fn path_has_node_hit(
 ) -> Result<bool> {
     let excluded = endpoint_id_slices(edge);
     let segments = segments_for(path);
-    work_budget.charge(segments.len().saturating_mul(real_node_rects.len()))?;
+    work_budget.charge(segments.len().within_limits_multiply(real_node_rects.len()))?;
     Ok(segments.iter().any(|segment| {
         segment_hits_any_rect(&segment.a, &segment.b, real_node_rects, &excluded, -BUFFER)
     }))
@@ -153,7 +154,7 @@ pub(in crate::swimlane::direction) fn swap_destination_terminal_tails_to_reduce_
                     let candidate_path_work = layout.original_edges[first_index]
                         .points
                         .len()
-                        .saturating_add(layout.original_edges[second_index].points.len());
+                        .within_limits_add(layout.original_edges[second_index].points.len());
                     work_budget.charge(candidate_path_work)?;
 
                     let (first_tail, second_tail) = {
@@ -199,7 +200,7 @@ pub(in crate::swimlane::direction) fn swap_destination_terminal_tails_to_reduce_
                         continue 'over_second_position_4;
                     }
 
-                    work_budget.charge(layout.original_edges.len().saturating_sub(1))?;
+                    work_budget.charge(layout.original_edges.len().within_limits_subtract(1))?;
 
                     if path_has_shared_track(
                         &layout.original_edges,
@@ -219,7 +220,7 @@ pub(in crate::swimlane::direction) fn swap_destination_terminal_tails_to_reduce_
                         continue 'over_second_position_4;
                     }
 
-                    work_budget.charge(layout.original_edges.len().saturating_sub(1))?;
+                    work_budget.charge(layout.original_edges.len().within_limits_subtract(1))?;
 
                     if path_has_shared_track(
                         &layout.original_edges,

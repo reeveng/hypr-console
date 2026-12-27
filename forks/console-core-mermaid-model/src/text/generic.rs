@@ -1,8 +1,10 @@
 //! Mermaid generic-type canonicalization shared by source and output consumers.
 
+use console_core_iteration::reject::*;
+
 #[must_use]
 pub fn count_occurrence(haystack: &str, needle: char) -> usize {
-    haystack.chars().filter(|c| *c == needle).count()
+    haystack.chars().reject(|c| *c != needle).count()
 }
 
 #[must_use]

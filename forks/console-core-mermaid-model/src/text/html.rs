@@ -1,5 +1,6 @@
 //! Mermaid entity spellings and streaming HTML character-reference decoding.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::borrow::Cow;
 
 #[cfg(test)]
@@ -229,7 +230,7 @@ fn visit_decoded_html_entity_fragments_impl<'a, E>(
                     ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {},
                 }
 
-                next_checkpoint = scan.saturating_add(checkpoint_bytes);
+                next_checkpoint = scan.within_limits_add(checkpoint_bytes);
             },
             ::core::cmp::Ordering::Less => {},
         }

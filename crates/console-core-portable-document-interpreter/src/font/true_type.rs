@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::font::blob::OpenTypeFontBlob;
 use crate::font::standard_font::{StandardFontMatch, StandardKind};
 use crate::font::{
@@ -177,7 +178,7 @@ impl TrueTypeFont {
         match embedded
           .font_flags
           .as_ref()
-          .filter(|flags| flags.contains(FontFlags::ITALIC))
+          .reject(|flags| !flags.contains(FontFlags::ITALIC))
           .map(|_| crate::Slant::Italic)
         {
           Some(slant) => Ok(slant),
@@ -220,7 +221,7 @@ impl TrueTypeFont {
         match embedded
           .font_flags
           .as_ref()
-          .filter(|flags| flags.contains(FontFlags::FIXED_PITCH))
+          .reject(|flags| !flags.contains(FontFlags::FIXED_PITCH))
           .map(|_| crate::Spacing::Monospace)
         {
           Some(spacing) => Ok(spacing),
@@ -563,7 +564,7 @@ impl EmbeddedKind {
 
         match subtable
           .map_codepoint(codepoint)
-          .filter(|glyph| *glyph != GlyphId::NOTDEF)
+          .reject(|glyph| *glyph == GlyphId::NOTDEF)
         {
           Some(glyph) => return Ok(Some(glyph)),
           None => {}
@@ -601,7 +602,7 @@ impl EmbeddedKind {
 
         match subtable
           .map_codepoint(point)
-          .filter(|glyph| *glyph != GlyphId::NOTDEF)
+          .reject(|glyph| *glyph == GlyphId::NOTDEF)
         {
           Some(glyph) => return Ok(Some(glyph)),
           None => {}

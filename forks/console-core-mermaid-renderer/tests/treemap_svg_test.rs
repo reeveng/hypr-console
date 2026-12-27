@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::diagram_theme::{
     CanvasPaint, DiagramTheme, DiagramThemeCompiler, DiagramThemeSpec, FontStack, OrdinalPalette,
@@ -213,7 +214,7 @@ impl CountingTreemapHost {
             .lock()
             .expect("text measurement recorder is not poisoned")
             .iter()
-            .filter(|(observed_text, _)| observed_text == text)
+            .reject(|(observed_text, _)| observed_text != text)
             .map(|(_, style)| style.clone())
             .collect()
     }
@@ -274,7 +275,7 @@ fn font_size_px(tag: &str) -> Option<f64> {
 fn css_declarations_for_selector_suffix<'a>(stylesheet: &'a str, suffix: &str) -> &'a str {
     stylesheet
         .split('}')
-        .filter_map(|rule| rule.rsplit_once('{'))
+        .flat_map(|rule| rule.rsplit_once('{'))
         .find_map(|(selectors, declarations)| {
             selectors
                 .split(',')
@@ -575,8 +576,8 @@ fn treemap_title_fill_reaches_terminal_css_and_title_text() {
             roxmltree::Document::parse(rendered.svg()).expect("valid themed Treemap SVG");
         let titles = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("text") && node.attribute("class") == Some("treemapTitle")
+            .reject(|node| {
+                !node.has_tag_name("text") || node.attribute("class") != Some("treemapTitle")
             })
             .collect::<Vec<_>>();
         assert_eq!(titles.len(), 1);
@@ -830,7 +831,7 @@ fn treemap_receipts_exclude_hidden_values_and_empty_truncated_sections() {
         if every_text {
             let sections: Vec<_> = document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("treemapSectionLabel"))
+                .reject(|node| node.attribute("class") != Some("treemapSectionLabel"))
                 .collect();
             assert!(!sections.is_empty());
             assert!(
@@ -2172,13 +2173,13 @@ fn treemap_node_and_node_label_paints_reach_sections_and_leaves() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let bodies = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("rect")
-                        && (node.attribute("class") == Some("treemapLeaf")
+                .reject(|node| {
+                    !node.has_tag_name("rect")
+                        || !(node.attribute("class") == Some("treemapLeaf")
                             || node
                                 .attribute("class")
                                 .is_some_and(|class| class.starts_with("treemapSection section")))
-                        && !node
+                        || node
                             .attribute("style")
                             .unwrap_or_default()
                             .contains("display: none")
@@ -2191,9 +2192,9 @@ fn treemap_node_and_node_label_paints_reach_sections_and_leaves() {
             }
             let text = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("text")
-                        && matches!(
+                .reject(|node| {
+                    !node.has_tag_name("text")
+                        || !matches!(
                             node.attribute("class"),
                             Some(
                                 "treemapSectionLabel"
@@ -2202,11 +2203,11 @@ fn treemap_node_and_node_label_paints_reach_sections_and_leaves() {
                                     | "treemapValue"
                             )
                         )
-                        && !node
+                        || node
                             .attribute("style")
                             .unwrap_or_default()
                             .contains("display: none")
-                        && node.text().is_some_and(|text| !text.is_empty())
+                        || !node.text().is_some_and(|text| !text.is_empty())
                 })
                 .collect::<Vec<_>>();
             assert!(
@@ -2257,13 +2258,13 @@ fn treemap_source_class_paints_override_only_their_own_properties() {
         );
         let rendered = render_treemap_with_theme(&source, &theme, MermaidEngine::new());
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
-        for node in document.descendants().filter(|node| {
-            node.has_tag_name("rect")
-                && (node.attribute("class") == Some("treemapLeaf")
+        for node in document.descendants().reject(|node| {
+            !node.has_tag_name("rect")
+                || !(node.attribute("class") == Some("treemapLeaf")
                     || node
                         .attribute("class")
                         .is_some_and(|class| class.starts_with("treemapSection section")))
-                && !node
+                || node
                     .attribute("style")
                     .unwrap_or_default()
                     .contains("display: none")
@@ -2280,10 +2281,10 @@ fn treemap_source_class_paints_override_only_their_own_properties() {
                 assert_eq!(node.attribute("stroke"), Some("#654321"));
             }
         }
-        for node in document.descendants().filter(|node| {
-            node.has_tag_name("text")
-                && node.text().is_some_and(|text| !text.is_empty())
-                && !node
+        for node in document.descendants().reject(|node| {
+            !node.has_tag_name("text")
+                || !node.text().is_some_and(|text| !text.is_empty())
+                || node
                     .attribute("style")
                     .unwrap_or_default()
                     .contains("display: none")
@@ -2341,8 +2342,8 @@ fn treemap_node_palette_uses_parent_categories_and_does_not_override_source_fill
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let leaves = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("rect") && node.attribute("class") == Some("treemapLeaf")
+            .reject(|node| {
+                !node.has_tag_name("rect") || node.attribute("class") != Some("treemapLeaf")
             })
             .collect::<Vec<_>>();
         assert_eq!(leaves.len(), 3);
@@ -2411,7 +2412,7 @@ fn treemap_escaped_source_paints_keep_spelling_and_independent_property_ownershi
             let source_style_emitted = leaf.attribute("style").unwrap_or_default();
             for declaration in source_style
                 .split(',')
-                .filter(|declaration| !declaration.is_empty())
+                .reject(|declaration| declaration.is_empty())
             {
                 assert!(
                     source_style_emitted.contains(&format!("{declaration} !important")),
@@ -2481,9 +2482,9 @@ fn treemap_node_label_fill_shadows_text_and_unsupported_label_palette() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let terminals = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("text")
-                        && matches!(
+                .reject(|node| {
+                    !node.has_tag_name("text")
+                        || !matches!(
                             node.attribute("class"),
                             Some(
                                 "treemapSectionLabel"
@@ -2492,8 +2493,8 @@ fn treemap_node_label_fill_shadows_text_and_unsupported_label_palette() {
                                     | "treemapValue"
                             )
                         )
-                        && node.text().is_some_and(|text| !text.trim().is_empty())
-                        && !node
+                        || !node.text().is_some_and(|text| !text.trim().is_empty())
+                        || node
                             .attribute("style")
                             .unwrap_or_default()
                             .contains("display: none")

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::OrderNodeRange;
 use crate::graphlib::Graph;
 use console_core_perfect_hash::collections::FixedSet as HashSet;
@@ -13,7 +14,7 @@ where
 
     let simple_nodes: Vec<String> = g
         .nodes()
-        .filter(|v| g.children_iter(v).next().is_none())
+        .reject(|v| g.children_iter(v).next().is_some())
         .map(|v| v.to_string())
         .collect();
 

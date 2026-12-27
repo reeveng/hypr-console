@@ -1,5 +1,6 @@
 //! What a unit names, and what has to be told a file changed.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
@@ -8,15 +9,15 @@ pub fn named_by(unit: &str) -> Result<BTreeSet<String>, Never> {
   Ok(
     unit
       .lines()
-      .filter_map(|line| line.split_once('='))
-      .filter(|(key, _)| {
-        key
+      .flat_map(|line| line.split_once('='))
+      .reject(|(key, _)| {
+        !key
           .strip_prefix("Exec")
           .is_some_and(|rest| rest.chars().all(char::is_alphanumeric))
       })
       .flat_map(|(_, command)| command.split_whitespace())
       .map(|word| word.trim_start_matches(['-', '@', ':', '+', '!']))
-      .filter(|word| word.starts_with('/'))
+      .reject(|word| !word.starts_with('/'))
       .map(str::to_owned)
       .collect(),
   )

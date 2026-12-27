@@ -71,21 +71,21 @@ impl<'a> Eblc<'a> {
 
     pub fn major_version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn minor_version_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.major_version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_sizes_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.minor_version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -96,7 +96,7 @@ impl<'a> Eblc<'a> {
         let Ok(value_2) = transforms::to_u64(num_sizes);
 
         let end =
-            start.saturating_add(value_2.saturating_mul(BitmapSize::RAW_BYTE_LEN));
+            start.within_limits_add(value_2.within_limits_multiply(BitmapSize::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

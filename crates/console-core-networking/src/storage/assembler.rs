@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::storage::BufferRegion;
 use core::fmt;
 
@@ -112,16 +113,16 @@ impl Assembler {
       };
       let slot = slots.next().ok_or(TooManyHolesError)?;
       *slot = Contig {
-        hole_size: begin.saturating_sub(previous),
-        data_size: finish.saturating_sub(begin),
+        hole_size: begin.within_limits_subtract(previous),
+        data_size: finish.within_limits_subtract(begin),
       };
       previous = finish;
     }
 
     let last = slots.next().ok_or(TooManyHolesError)?;
     *last = Contig {
-      hole_size: start.saturating_sub(previous),
-      data_size: end.saturating_sub(start),
+      hole_size: start.within_limits_subtract(previous),
+      data_size: end.within_limits_subtract(start),
     };
     self.contigs = merged;
     Ok(())
@@ -150,7 +151,7 @@ impl Assembler {
 
     match (offset, size.cmp(&first.hole_size)) {
       (0, Ordering::Less) => {
-        first.hole_size = first.hole_size.saturating_sub(size);
+        first.hole_size = first.hole_size.within_limits_subtract(size);
         Ok(size)
       }
       (1.., _) | (0, Ordering::Equal | Ordering::Greater) => {
@@ -163,9 +164,9 @@ impl Assembler {
 
   pub fn iter_data(&self) -> Result<impl Iterator<Item = (u32, u32)> + '_, Never> {
     Ok(self.contigs.iter().scan(0_u32, |offset, segment| {
-      let left = offset.saturating_add(segment.hole_size);
+      let left = offset.within_limits_add(segment.hole_size);
 
-      *offset = left.saturating_add(segment.data_size);
+      *offset = left.within_limits_add(segment.data_size);
       match segment.data_size {
         0 => None,
         1.. => Some((left, *offset)),
@@ -176,6 +177,7 @@ impl Assembler {
 
 #[cfg(test)]
 mod test {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
   use std::vec::Vec;
 
@@ -186,8 +188,8 @@ mod test {
 
     for bit in bits {
       match (bit, count) {
-        (true, _) => count = count.saturating_add(1),
-        (false, 0) => gap = gap.saturating_add(1),
+        (true, _) => count = count.within_limits_add(1),
+        (false, 0) => gap = gap.within_limits_add(1),
         (false, 1..) => {
           runs.push((gap, count));
           gap = 1;
@@ -722,7 +724,7 @@ mod test {
         'operations: for _ in 0..60 {
           let Ok(rand_u32) = random.rand_u32();
           let offset =
-            match rand_u32.checked_rem(MAX_INDEX.saturating_sub(max_size).saturating_sub(1)) {
+            match rand_u32.checked_rem(MAX_INDEX.within_limits_subtract(max_size).within_limits_subtract(1)) {
               Some(at) => at,
               None => continue 'operations,
             };
@@ -737,7 +739,7 @@ mod test {
 
           let mut map2 = map;
           let Ok(bits) =
-            crate::slice_storage::region_mut(&mut map2, offset..offset.saturating_add(size));
+            crate::slice_storage::region_mut(&mut map2, offset..offset.within_limits_add(size));
           bits.fill(true);
 
           let Ok(contigs) = completed_runs(map2);

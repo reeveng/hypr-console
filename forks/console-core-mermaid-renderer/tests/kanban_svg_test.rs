@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::diagram_theme::{
@@ -1345,7 +1346,7 @@ fn kanban_task_radius_handles_duplicate_section_ids_without_replaying_items() {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("g") && node.attribute("id") == Some(id))
+                .reject(|node| !node.has_tag_name("g") || node.attribute("id") != Some(id))
                 .count(),
             2,
             "each upstream model occurrence should be emitted exactly once"

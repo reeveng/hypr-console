@@ -1,6 +1,7 @@
 //! DRM syncobj timelines belong to a render node. They remain valid when
 //! the display master is dropped on a seat change or a connector reprobe.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_operating_system_files::transactions::open_read_write;
 use drm::control::{Device, syncobj};
 use drm::node::{DrmNode, NodeType};
@@ -56,9 +57,9 @@ impl Timeline {
     let now = clock_gettime(ClockId::Monotonic);
     let deadline = now
       .tv_sec
-      .saturating_mul(1_000_000_000)
-      .saturating_add(now.tv_nsec)
-      .saturating_add(100_000_000);
+      .within_limits_multiply(1_000_000_000)
+      .within_limits_add(now.tv_nsec)
+      .within_limits_add(100_000_000);
     let _ready =
       self
         .device

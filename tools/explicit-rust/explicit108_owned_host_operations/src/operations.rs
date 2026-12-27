@@ -25,16 +25,16 @@ impl Boundary {
 
 const FILESYSTEM: Boundary = Boundary::new(
   "the host filesystem",
-  &["console-core-atomic-writes"],
+  &["console-operating-system-atomic-writes"],
   "use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk",
 );
 const FILE_DESCRIPTORS: Boundary = Boundary {
   owners: &[
-    "console-core-atomic-writes",
+    "console-operating-system-atomic-writes",
     "console-core-directory-listing",
     "console-operating-system-files",
     "console-operating-system-linux",
-    "console-operating-system-process-supervision-linux",
+    "console-operating-system-linux-process-supervision",
   ],
   ..FILESYSTEM
 };
@@ -44,7 +44,7 @@ const SOCKETS: Boundary = Boundary::new(
     "console-operating-system-linux",
     "console-operating-system-linux-interprocess-communication",
   ],
-  "use `console_operating_system_linux::unix_stream` or `unix_datagram`, or the client for the service you are connecting to",
+  "use `console_operating_system::unix_stream` or `unix_datagram`, or the client for the service you are connecting to",
 );
 const EXECUTABLE_SELECTION: Boundary = Boundary::new(
   "executable selection",
@@ -61,7 +61,7 @@ const CHILD_PROCESSES: Boundary = Boundary::new(
     "console-program-lifetime",
     "console-operating-system-linux",
     "console-operating-system-processes",
-    "console-operating-system-process-supervision-linux",
+    "console-operating-system-linux-process-supervision",
   ],
   "use `console_core_processes::commands` for bounded capture or status, or `console_program_lifetime` for a managed child",
 );
@@ -87,8 +87,8 @@ const MONOTONIC_CLOCK: Boundary = Boundary::new(
 );
 const WALL_CLOCK: Boundary = Boundary::new(
   "the host wall clock",
-  &["console-operating-system-wall-clock-standard-library"],
-  "request `console_operating_system_wall_clock::wall_time` with a wall clock supplied by the caller. Hosted drivers can use `console_operating_system_wall_clock_local::SystemWallClock`",
+  &["console-operating-system-standard-library-wall-clock"],
+  "request `console_operating_system_wall_clock::wall_time` with a wall clock supplied by the caller. Hosted drivers can use `console_operating_system::wall_clock::SystemWallClock`",
 );
 const WAITING: Boundary = Boundary::new(
   "host thread sleeping",
@@ -201,14 +201,14 @@ fn filesystem(path: &str) -> Option<Boundary> {
     | "std::fs::remove_dir_all"
     | "std::fs::DirBuilder::create" => Some(Boundary {
       owners: &[
-        "console-core-atomic-writes",
+        "console-operating-system-atomic-writes",
         "console-core-temporary-directories",
       ],
       ..FILESYSTEM
     }),
     "std::fs::File::open" | "std::fs::File::metadata" | "std::os::unix::fs::symlink"
     | "std::os::unix::fs::chown" => Some(Boundary {
-      owners: &["console-core-atomic-writes", "console-operating-system-files"],
+      owners: &["console-operating-system-atomic-writes", "console-operating-system-files"],
       ..FILESYSTEM
     }),
     "std::fs::File::create"
@@ -248,7 +248,7 @@ fn filesystem(path: &str) -> Option<Boundary> {
           }),
           "openat" | "openat2" | "fstat" | "statat" | "read_from" => Some(FILE_DESCRIPTORS),
           "fsync" => Some(Boundary {
-            owners: &["console-core-atomic-writes", "console-operating-system-files"],
+            owners: &["console-operating-system-atomic-writes", "console-operating-system-files"],
             ..FILESYSTEM
           }),
           "access" | "accessat" | "chmod" | "chmodat" | "chown" | "chownat"

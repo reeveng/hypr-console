@@ -2,9 +2,8 @@
 //!
 //! The Music tab is a folder read one folder at a time, which is the right way
 //! to walk a library someone knows and the wrong way to find one song in nine
-//! hundred. So the line at the top of it is not a filter on what is in front of
-//! you: it looks at everything under the music folder, and at what each of
-//! those files says about itself as well as at what it is called.
+//! hundred. The search box looks through every file under the music folder,
+//! checking both its name and what it says about itself.
 //!
 //! What it is called is free and what it says is not: reading one file takes an
 //! ffprobe, and reading the library takes minutes. So the two are separate. The
@@ -18,6 +17,7 @@
 //! "nujabes" puts the song called that above the songs by him, and both above
 //! the one that merely mentions him in a description.
 
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -37,7 +37,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::library::{Thing, visible_name};
-use console_music_service::tags::{Album, Tags};
+use console_music_playback::tags::{Album, Tags};
 
 const MAX_RECORDS: u32 = 65_536;
 const MAX_FIELD_BYTES: u32 = 64 * 1024;
@@ -89,8 +89,8 @@ impl FileRevision {
     }
   }
 
-  pub fn file(self) -> Result<console_music_service::loudness::FileId, Never> {
-    Ok(console_music_service::loudness::FileId {
+  pub fn file(self) -> Result<console_music_playback::loudness::FileId, Never> {
+    Ok(console_music_playback::loudness::FileId {
       device: self.device,
       inode: self.inode,
     })
@@ -111,7 +111,7 @@ impl Song {
 
   pub fn record_tags(&mut self, tags: Tags, observed: Option<FileRevision>) -> Result<(), Never> {
     let Ok(expected) = self.revision();
-    let verified = match observed.filter(|revision| Some(*revision) == expected) {
+    let verified = match observed.reject(|revision| Some(*revision) != expected) {
       Some(revision) => TagState::Cached(revision),
       None => match expected {
         Some(revision) => TagState::Unread(revision),
@@ -230,7 +230,7 @@ fn collect_songs<Files: FileSystem>(
     let revision = FileRevision::of(&path).run(files)?;
     let song = match known_2
       .get(path.as_path())
-      .filter(|song| song.revision() == Ok(revision))
+      .reject(|song| song.revision() != Ok(revision))
     {
       Some(song) => (*song).clone(),
       None => {
@@ -255,7 +255,7 @@ pub fn unread(songs: &[Song]) -> Result<u32, Never> {
   let ::core::result::Result::Ok(unread) = ::console_core_number_conversion::fixed_index(
     songs
       .iter()
-      .filter(|song| matches!(song.tag_state, TagState::Unobserved | TagState::Unread(_)))
+      .reject(|song| !matches!(song.tag_state, TagState::Unobserved | TagState::Unread(_)))
       .count(),
   );
 
@@ -310,7 +310,7 @@ pub fn serialize(songs: &[Song]) -> Result<String, Never> {
 pub fn serialize_records<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Result<String, Never> {
   let held: Vec<Value> = songs
     .into_iter()
-    .filter(|song| matches!(song.tag_state, TagState::Cached(_) | TagState::LegacyCache))
+    .reject(|song| !matches!(song.tag_state, TagState::Cached(_) | TagState::LegacyCache))
     .map(|song| {
       let Ok(revision) = song.revision();
       let (path_key, path) = match song.path.to_str() {
@@ -541,7 +541,7 @@ pub fn how(said: &str, wanted: Wanted<'_>) -> Result<Option<How>, Never> {
         let before = said_2
           .get(..at)
           .and_then(|prefix| prefix.chars().next_back())
-          .filter(|letter| !letter.is_alphanumeric());
+          .reject(|letter| letter.is_alphanumeric());
 
         match before {
           Some(_separator) => return Ok(Some(How::Word)),
@@ -570,7 +570,7 @@ pub fn rank(song: &Song, word: &str) -> Result<Option<(MatchedIn, How)>, Never> 
       (MatchedIn::Else, rest),
     ]
     .into_iter()
-    .filter_map(|(what, how)| how.map(|how_2| (what, how_2)))
+    .flat_map(|(what, how)| how.map(|how_2| (what, how_2)))
     .min(),
   )
 }
@@ -595,7 +595,7 @@ pub fn ranked<'a>(songs: &'a [Song], word: &str) -> Result<Vec<&'a Song>, Never>
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_music_service::tags::Tagged;
+  use console_music_playback::tags::Tagged;
 
   fn tree(at: &Path) -> Result<Vec<Thing>, Never> {
     let of = |folders: &[&str], songs: &[&str]| {

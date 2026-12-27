@@ -37,13 +37,94 @@ impl From<console_core_font_database::Stretch> for FontStretch {
       console_core_font_database::Stretch::ExtraCondensed => FontStretch::ExtraCondensed,
       console_core_font_database::Stretch::Condensed => FontStretch::Condensed,
       console_core_font_database::Stretch::SemiCondensed => FontStretch::SemiCondensed,
-      console_core_font_database::Stretch::Normal => FontStretch::Normal,
-      console_core_font_database::Stretch::SemiExpanded => FontStretch::SemiExpanded,
-      console_core_font_database::Stretch::Expanded => FontStretch::Expanded,
-      console_core_font_database::Stretch::ExtraExpanded => FontStretch::ExtraExpanded,
-      console_core_font_database::Stretch::UltraExpanded => FontStretch::UltraExpanded,
+      console_core_font_database::Stretch::Normal
+      | console_core_font_database::Stretch::SemiExpanded
+      | console_core_font_database::Stretch::Expanded
+      | console_core_font_database::Stretch::ExtraExpanded
+      | console_core_font_database::Stretch::UltraExpanded => {
+        let Ok(answer) = font_stretch_from_normal(stretch);
+
+        answer
+      },
     }
   }
+}
+
+#[cfg(feature = "text")]
+fn font_stretch_from_normal(
+  stretch: console_core_font_database::Stretch,
+) -> Result<FontStretch, console_core_never::Never> {
+  match stretch {
+    console_core_font_database::Stretch::Normal => Ok(FontStretch::Normal),
+    console_core_font_database::Stretch::SemiExpanded => Ok(FontStretch::SemiExpanded),
+    console_core_font_database::Stretch::Expanded => Ok(FontStretch::Expanded),
+    console_core_font_database::Stretch::ExtraExpanded => Ok(FontStretch::ExtraExpanded),
+    console_core_font_database::Stretch::UltraExpanded
+    | console_core_font_database::Stretch::UltraCondensed
+    | console_core_font_database::Stretch::ExtraCondensed
+    | console_core_font_database::Stretch::Condensed
+    | console_core_font_database::Stretch::SemiCondensed => font_stretch_from_ultra_expanded(stretch),
+  }
+}
+
+#[cfg(feature = "text")]
+fn font_stretch_from_ultra_expanded(
+  stretch: console_core_font_database::Stretch,
+) -> Result<FontStretch, console_core_never::Never> {
+  use crate::Presence;
+
+  match Presence::from(matches!(
+    stretch,
+    console_core_font_database::Stretch::UltraExpanded
+  )) {
+    Presence::Present => Ok(FontStretch::UltraExpanded),
+    Presence::Absent => font_stretch_from_ultra_condensed(stretch),
+  }
+}
+
+#[cfg(feature = "text")]
+fn font_stretch_from_ultra_condensed(
+  stretch: console_core_font_database::Stretch,
+) -> Result<FontStretch, console_core_never::Never> {
+  use crate::Presence;
+
+  match Presence::from(matches!(
+    stretch,
+    console_core_font_database::Stretch::UltraCondensed
+  )) {
+    Presence::Present => Ok(FontStretch::UltraCondensed),
+    Presence::Absent => font_stretch_from_extra_condensed(stretch),
+  }
+}
+
+#[cfg(feature = "text")]
+fn font_stretch_from_extra_condensed(
+  stretch: console_core_font_database::Stretch,
+) -> Result<FontStretch, console_core_never::Never> {
+  use crate::Presence;
+
+  match Presence::from(matches!(
+    stretch,
+    console_core_font_database::Stretch::ExtraCondensed
+  )) {
+    Presence::Present => Ok(FontStretch::ExtraCondensed),
+    Presence::Absent => font_stretch_from_condensed(stretch),
+  }
+}
+
+#[cfg(feature = "text")]
+fn font_stretch_from_condensed(
+  stretch: console_core_font_database::Stretch,
+) -> Result<FontStretch, console_core_never::Never> {
+  use crate::Presence;
+
+  Ok(match Presence::from(matches!(
+    stretch,
+    console_core_font_database::Stretch::Condensed
+  )) {
+    Presence::Present => FontStretch::Condensed,
+    Presence::Absent => FontStretch::SemiCondensed,
+  })
 }
 
 #[cfg(feature = "text")]
@@ -54,13 +135,82 @@ impl From<FontStretch> for console_core_font_database::Stretch {
       FontStretch::ExtraCondensed => console_core_font_database::Stretch::ExtraCondensed,
       FontStretch::Condensed => console_core_font_database::Stretch::Condensed,
       FontStretch::SemiCondensed => console_core_font_database::Stretch::SemiCondensed,
-      FontStretch::Normal => console_core_font_database::Stretch::Normal,
-      FontStretch::SemiExpanded => console_core_font_database::Stretch::SemiExpanded,
-      FontStretch::Expanded => console_core_font_database::Stretch::Expanded,
-      FontStretch::ExtraExpanded => console_core_font_database::Stretch::ExtraExpanded,
-      FontStretch::UltraExpanded => console_core_font_database::Stretch::UltraExpanded,
+      FontStretch::Normal
+      | FontStretch::SemiExpanded
+      | FontStretch::Expanded
+      | FontStretch::ExtraExpanded
+      | FontStretch::UltraExpanded => {
+        let Ok(answer) = database_stretch_from_normal(stretch);
+
+        answer
+      },
     }
   }
+}
+
+#[cfg(feature = "text")]
+fn database_stretch_from_normal(
+  stretch: FontStretch,
+) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+  match stretch {
+    FontStretch::Normal => Ok(console_core_font_database::Stretch::Normal),
+    FontStretch::SemiExpanded => Ok(console_core_font_database::Stretch::SemiExpanded),
+    FontStretch::Expanded => Ok(console_core_font_database::Stretch::Expanded),
+    FontStretch::ExtraExpanded => Ok(console_core_font_database::Stretch::ExtraExpanded),
+    FontStretch::UltraExpanded
+    | FontStretch::UltraCondensed
+    | FontStretch::ExtraCondensed
+    | FontStretch::Condensed
+    | FontStretch::SemiCondensed => database_stretch_from_ultra_expanded(stretch),
+  }
+}
+
+#[cfg(feature = "text")]
+fn database_stretch_from_ultra_expanded(
+  stretch: FontStretch,
+) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+  use crate::Presence;
+
+  match Presence::from(matches!(stretch, FontStretch::UltraExpanded)) {
+    Presence::Present => Ok(console_core_font_database::Stretch::UltraExpanded),
+    Presence::Absent => database_stretch_from_ultra_condensed(stretch),
+  }
+}
+
+#[cfg(feature = "text")]
+fn database_stretch_from_ultra_condensed(
+  stretch: FontStretch,
+) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+  use crate::Presence;
+
+  match Presence::from(matches!(stretch, FontStretch::UltraCondensed)) {
+    Presence::Present => Ok(console_core_font_database::Stretch::UltraCondensed),
+    Presence::Absent => database_stretch_from_extra_condensed(stretch),
+  }
+}
+
+#[cfg(feature = "text")]
+fn database_stretch_from_extra_condensed(
+  stretch: FontStretch,
+) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+  use crate::Presence;
+
+  match Presence::from(matches!(stretch, FontStretch::ExtraCondensed)) {
+    Presence::Present => Ok(console_core_font_database::Stretch::ExtraCondensed),
+    Presence::Absent => database_stretch_from_condensed(stretch),
+  }
+}
+
+#[cfg(feature = "text")]
+fn database_stretch_from_condensed(
+  stretch: FontStretch,
+) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+  use crate::Presence;
+
+  Ok(match Presence::from(matches!(stretch, FontStretch::Condensed)) {
+    Presence::Present => console_core_font_database::Stretch::Condensed,
+    Presence::Absent => console_core_font_database::Stretch::SemiCondensed,
+  })
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -19,6 +19,7 @@
 //! saying is one nothing holds any more, and the list says what is in the
 //! tree rather than what once was.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -29,9 +30,13 @@ use console_repository::{LocalFiles, RelativePath, root};
 
 const COPYLEFT: [&str; 2] = ["AGPL-3.0-or-later", "AGPL-3.0-only"];
 
-const NOT_OURS: [(&str, &str); 3] = [
+const NOT_OURS: [(&str, &str); 4] = [
   (
-    "crates/console-input-keyboard/Cargo.toml",
+    "crates/console-input-keyboard-client/Cargo.toml",
+    "GPL-3.0-or-later",
+  ),
+  (
+    "crates/console-input-keyboard-service/Cargo.toml",
     "GPL-3.0-or-later",
   ),
   ("crates/console-resume/Cargo.toml", "GPL-3.0"),
@@ -70,8 +75,8 @@ fn manifests(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
   Ok(
     held
       .into_iter()
-      .filter(|path| path.file_name().is_some_and(|named| named == MANIFEST))
-      .filter(|path| path == Path::new(MANIFEST) || HELD.iter().any(|top| path.starts_with(top)))
+      .reject(|path| !path.file_name().is_some_and(|named| named == MANIFEST))
+      .reject(|path| path != Path::new(MANIFEST) && !HELD.iter().any(|top| path.starts_with(top)))
       .collect(),
   )
 }
@@ -95,12 +100,8 @@ fn licence(manifest: &str) -> Result<Licence, Never> {
 }
 
 fn package(manifest: &str) -> Result<Package, Never> {
-  Ok(
-    match Membership::from(manifest.lines().any(|line| line.trim() == PACKAGE)) {
-      Membership::Included => Package::Yes,
-      Membership::Excluded => Package::No,
-    },
-  )
+  Ok(manifest.lines().find(|line| line.trim() == PACKAGE)
+    .map_or(Package::No, |_| Package::Yes))
 }
 
 fn not_ours(path: &Path) -> Result<Option<&'static str>, Never> {
@@ -155,10 +156,10 @@ fn every_crate_in_the_tree_is_offered_under_a_copyleft_licence() -> Result<(), B
         Equality::Unequal => fault(path, &said, ExpectedLicence(kept_2)).map(Some),
       },
       (Licence::Declared(said), _, None) => {
-        match Membership::from(COPYLEFT.contains(&said.as_str())) {
-          Membership::Included => Ok(None),
-          Membership::Excluded => fault(path, &said, ExpectedLicence(&wanted)).map(Some),
-        }
+        COPYLEFT.iter().find(|licence| **licence == said.as_str()).map_or_else(
+          || fault(path, &said, ExpectedLicence(&wanted)).map(Some),
+          |_| Ok(None),
+        )
       }
       (Licence::Unsaid, Package::Yes, _) => {
         fault(path, "no licence", ExpectedLicence(&wanted)).map(Some)
@@ -189,7 +190,7 @@ fn what_is_not_ours_to_relicense_is_still_in_the_tree() -> Result<(), Box<dyn Er
   let gone: Vec<&str> = NOT_OURS
     .iter()
     .map(|(at, _)| *at)
-    .filter(|at| !manifests.iter().any(|path| path == Path::new(at)))
+    .reject(|at| manifests.iter().any(|path| path == Path::new(at)))
     .collect();
 
   assert!(
@@ -212,18 +213,4 @@ fn a_licence_is_read_from_the_line_that_says_it() {
   );
   assert_eq!(licence("[package]\nname = \"a\"\n"), Ok(Licence::Unsaid));
   assert_eq!(package("[workspace]\nmembers = []\n"), Ok(Package::No));
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

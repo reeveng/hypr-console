@@ -1,5 +1,6 @@
 //! The Software Store catalogue, profile location, and application launch policy.
 
+use console_core_iteration::reject::*;
 use std::convert::Infallible;
 use std::ffi::OsStr;
 use std::io;
@@ -16,8 +17,8 @@ use console_core_external_programs::{
 };
 pub use console_core_places::LocalPlaces;
 use console_core_places::{Base, Locations};
-use console_operating_system_linux::gio::Gio;
-use console_operating_system_linux::program_runtime::commands::check_output;
+use console_operating_system::gio::Gio;
+use console_operating_system::program_runtime::commands::check_output;
 use console_package_manager::catalogue::{PackageServices, desktop_fields};
 use console_package_manager::flatpak::Reference;
 use console_package_manager::user::{Activation, Profile, ProfileEntry};
@@ -292,7 +293,7 @@ fn desktop(
   let Ok(candidates) = files_in(outputs, OutputDirectory::DesktopEntries, files);
   let desktop_entries = candidates
     .into_iter()
-    .filter(|path| path.extension() == Some(OsStr::new("desktop")));
+    .reject(|path| path.extension() != Some(OsStr::new("desktop")));
   let mut launchers = Vec::new();
 
   for path in desktop_entries {
@@ -356,7 +357,7 @@ fn files_in(
 ) -> core::result::Result<Vec<PathBuf>, core::convert::Infallible> {
   let mut files = Vec::new();
 
-  for output in outputs.iter().filter(|path| path.is_absolute()) {
+  for output in outputs.iter().reject(|path| !path.is_absolute()) {
     let directory = match subdirectory {
       OutputDirectory::DesktopEntries => output.join("share/applications"),
       OutputDirectory::Executables => output.join("bin"),

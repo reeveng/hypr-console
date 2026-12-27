@@ -2,6 +2,8 @@
 //! See `docs/third-party/nos.txt` for the copyright and license. The cycle bit publishes a
 //! transfer after all of its payload and later entries are available.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
@@ -12,7 +14,10 @@ use console_core_state_machine::portable::Effect;
 use super::regs::*;
 
 pub(super) const RING_LENGTH: u32 = 64;
-const LAST_LINK: u32 = RING_LENGTH.saturating_sub(1);
+const LAST_LINK: u32 = {
+  let Ok(value) = WithinLimits(RING_LENGTH).subtract(1);
+  value
+};
 const TRB_BYTES: u64 = 16;
 
 pub(super) trait ControllerMemory {
@@ -31,7 +36,7 @@ impl LocalControllerMemory {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -87,7 +92,7 @@ impl Ring {
   fn position(&self) -> Result<Mapping, Never> {
     self
       .mapping
-      .at(u64::from(self.index).saturating_mul(TRB_BYTES))
+      .at(u64::from(self.index).within_limits_multiply(TRB_BYTES))
   }
 
   #[must_use]
@@ -123,7 +128,7 @@ impl Ring {
       let register = slot.cpu;
       let control = trb.control | self.cycle;
       let Ok(()) = Quadword(register).write(trb.parameter).run(memory);
-      let Ok(()) = write32(register.saturating_add(8), trb.status).run(memory);
+      let Ok(()) = write32(register.within_limits_add(8), trb.status).run(memory);
 
       match first {
         TransferHead::Empty => {
@@ -133,25 +138,18 @@ impl Ring {
           }
         }
         TransferHead::Queued { .. } => {
-          let Ok(()) = write32(register.saturating_add(12), control).run(memory);
+          let Ok(()) = write32(register.within_limits_add(12), control).run(memory);
         }
       }
 
       *address = slot.bus;
-      self.index = self.index.saturating_add(1);
-
-      match Equality::from(self.index == LAST_LINK) {
-        Equality::Equal => {
-          let Ok(()) = self.link(memory);
-        }
-        Equality::Unequal => {}
-      }
+      let Ok(()) = self.advance(memory);
     }
 
     match first {
       TransferHead::Queued { address, control } => {
         compiler_fence(Ordering::Release);
-        let Ok(()) = write32(address.saturating_add(12), control).run(memory);
+        let Ok(()) = write32(address.within_limits_add(12), control).run(memory);
       }
       TransferHead::Empty => {}
     }
@@ -159,14 +157,23 @@ impl Ring {
     Ok(addresses)
   }
 
+  fn advance(&mut self, memory: &mut impl ControllerMemory) -> Result<(), Never> {
+    self.index = self.index.within_limits_add(1);
+
+    match Equality::from(self.index == LAST_LINK) {
+      Equality::Equal => self.link(memory),
+      Equality::Unequal => Ok(()),
+    }
+  }
+
   fn link(&mut self, memory: &mut impl ControllerMemory) -> Result<(), Never> {
     let Ok(slot) = self.position();
     let register = slot.cpu;
     let Ok(()) = Quadword(register).write(self.mapping.bus).run(memory);
-    let Ok(()) = write32(register.saturating_add(8), 0).run(memory);
+    let Ok(()) = write32(register.within_limits_add(8), 0).run(memory);
     let Ok(link_type) = trb_type_field(TRB_LINK);
     let control = link_type | TRB_TOGGLE_CYCLE | self.cycle;
-    let Ok(()) = write32(register.saturating_add(12), control).run(memory);
+    let Ok(()) = write32(register.within_limits_add(12), control).run(memory);
     self.index = 0;
     self.cycle ^= TRB_CYCLE;
 
@@ -190,7 +197,7 @@ impl Ring {
   fn pop_with(&mut self, memory: &mut impl ControllerMemory) -> Result<Option<Trb>, Never> {
     let Ok(slot) = self.position();
     let register = slot.cpu;
-    let Ok(control) = read32(register.saturating_add(12)).run(memory);
+    let Ok(control) = read32(register.within_limits_add(12)).run(memory);
 
     match Equality::from(control & TRB_CYCLE == self.cycle) {
       Equality::Equal => {}
@@ -199,13 +206,13 @@ impl Ring {
 
     compiler_fence(Ordering::Acquire);
     let Ok(parameter) = read64(register, memory);
-    let Ok(status) = read32(register.saturating_add(8)).run(memory);
+    let Ok(status) = read32(register.within_limits_add(8)).run(memory);
     let event = Trb {
       parameter,
       status,
       control,
     };
-    self.index = self.index.saturating_add(1);
+    self.index = self.index.within_limits_add(1);
 
     match Equality::from(self.index == RING_LENGTH) {
       Equality::Equal => {
@@ -228,8 +235,8 @@ pub(super) struct Mapping {
 impl Mapping {
   pub(super) fn at(self, offset: u64) -> Result<Self, Never> {
     Ok(Self {
-      cpu: self.cpu.saturating_add(offset),
-      bus: self.bus.saturating_add(offset),
+      cpu: self.cpu.within_limits_add(offset),
+      bus: self.bus.within_limits_add(offset),
     })
   }
 }
@@ -329,14 +336,14 @@ impl Quadword {
       let upper = u32::from_le_bytes([fifth, sixth, seventh, highest]);
       let Ok(()) = memory.write_word(self.0, lower);
 
-      memory.write_word(self.0.saturating_add(4), upper)
+      memory.write_word(self.0.within_limits_add(4), upper)
     }
   }
 }
 
 fn read64(address: u64, memory: &mut impl ControllerMemory) -> Result<u64, Never> {
   let Ok(lower) = memory.read_word(address);
-  let Ok(upper) = memory.read_word(address.saturating_add(4));
+  let Ok(upper) = memory.read_word(address.within_limits_add(4));
   let [lowest, second, third, fourth] = lower.to_le_bytes();
   let [fifth, sixth, seventh, highest] = upper.to_le_bytes();
 

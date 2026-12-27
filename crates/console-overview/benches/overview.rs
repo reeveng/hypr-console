@@ -1,5 +1,6 @@
 //! CPU and shared-memory costs at the Legion Go's 2.5x scale. The nested
 //! compositor test measures the independent input-to-output path.
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::hint::black_box;
@@ -32,7 +33,7 @@ fn windows() -> Result<Vec<Window>, Never> {
   Ok(
     (0_i64..12)
       .map(|id| {
-        let workspace = id.saturating_div(3).saturating_add(1);
+        let workspace = id.within_limits_divide(3).within_limits_add(1);
         Window {
           address: id.to_string(),
           title: String::new(),
@@ -44,7 +45,7 @@ fn windows() -> Result<Vec<Window>, Never> {
           floating: Floating::No,
           pinned: Pinned::No,
           filling: Filling::None,
-          at: (id.wrapping_rem(3).saturating_mul(341), 0),
+          at: (id.wrapping_rem(3).within_limits_multiply(341), 0),
           size: (341, 640),
           pid: 1,
         }
@@ -92,7 +93,7 @@ fn painting(
 
   group.bench_function("borrowed_drag_repaint", |b| {
     b.iter_batched_ref(
-      || vec![0; 2560_usize.saturating_mul(1600).saturating_mul(4)],
+      || vec![0; 2560_usize.within_limits_multiply(1600).within_limits_multiply(4)],
       |pixels| {
         let Ok(plan) = compose(black_box(dragging), &cached);
         plan.paint(pixels, HANDHELD, Point::default())
@@ -104,7 +105,7 @@ fn painting(
   for (name, scene) in [("preview_frame", pictured), ("full_drag_repaint", dragging)] {
     group.bench_function(name, |b| {
       b.iter_batched_ref(
-        || vec![0; 2560_usize.saturating_mul(1600).saturating_mul(4)],
+        || vec![0; 2560_usize.within_limits_multiply(1600).within_limits_multiply(4)],
         |pixels| {
           let Ok(shapes) = render(black_box(scene), &TextMetrics);
           onto(black_box(pixels), HANDHELD, &shapes)
@@ -127,7 +128,7 @@ fn previews(open: &[Window]) -> Result<BTreeMap<String, Pixels>, Never> {
             width: 427,
             height: 800,
           },
-          vec![255; 427_usize.saturating_mul(800).saturating_mul(4)],
+          vec![255; 427_usize.within_limits_multiply(800).within_limits_multiply(4)],
         );
         (window.address.clone(), pixels)
       })

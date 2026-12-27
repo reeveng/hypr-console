@@ -1,5 +1,7 @@
 #![allow(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[path = "../benches/native_memory/allocator.rs"]
 mod allocator;
 
@@ -533,7 +535,7 @@ fn measure_render(
         latency_ns,
         svg_bytes,
         output_to_repeated_body_ratio_milli: (svg_bytes as u128)
-            .saturating_mul(1_000)
+            .within_limits_multiply(1_000)
             .checked_div(repeated_body_bytes as u128)
             .unwrap_or_default(),
         allocation: allocation_report(allocation, after_drop),
@@ -550,8 +552,8 @@ fn allocation_report(metrics: AllocationMetrics, after_drop: u64) -> AllocationR
         peak_growth_bytes: metrics.peak_growth_bytes,
         retained_growth_bytes: metrics
             .live_bytes_after
-            .saturating_sub(metrics.snapshot_live_bytes),
-        post_drop_growth_bytes: after_drop.saturating_sub(metrics.snapshot_live_bytes),
+            .within_limits_subtract(metrics.snapshot_live_bytes),
+        post_drop_growth_bytes: after_drop.within_limits_subtract(metrics.snapshot_live_bytes),
         counter_overflowed: metrics.counter_overflowed,
         counter_underflowed: metrics.counter_underflowed,
     }
@@ -644,7 +646,7 @@ fn visit_json(
         Value::Object(object) => {
             *max_depth = (*max_depth).max(depth);
             for (key, value) in object {
-                *members = members.saturating_add(1);
+                *members = members.within_limits_add(1);
                 *max_key_bytes = (*max_key_bytes).max(key.len());
                 visit_json(value, depth + 1, members, max_depth, max_key_bytes);
             }
@@ -652,7 +654,7 @@ fn visit_json(
         Value::Array(values) => {
             *max_depth = (*max_depth).max(depth);
             for value in values {
-                *members = members.saturating_add(1);
+                *members = members.within_limits_add(1);
                 visit_json(value, depth + 1, members, max_depth, max_key_bytes);
             }
         }
@@ -668,7 +670,7 @@ fn xml_statistics(body: &str) -> Result<(usize, usize), Box<dyn Error>> {
     let wrapper = document.root_element();
     let mut elements = 0usize;
     let mut max_depth = 0usize;
-    for node in document.descendants().filter(roxmltree::Node::is_element) {
+    for node in document.descendants().reject(|item| !roxmltree::Node::is_element(item)) {
         if node == wrapper {
             continue;
         }
@@ -680,7 +682,7 @@ fn xml_statistics(body: &str) -> Result<(usize, usize), Box<dyn Error>> {
                 break;
             }
             if element.is_element() {
-                depth = depth.saturating_add(1);
+                depth = depth.within_limits_add(1);
             }
             current = element.parent();
         }
@@ -805,7 +807,7 @@ fn synthetic_body_alias_pack() -> Result<Vec<u8>, Box<dyn Error>> {
         };
         aliases.insert(format!("chain-{index}"), json!({ "parent": parent }));
     }
-    for index in 0..max_alias_fanout.saturating_sub(1) {
+    for index in 0..max_alias_fanout.within_limits_subtract(1) {
         aliases.insert(format!("fanout-{index}"), json!({ "parent": "root" }));
     }
 
@@ -837,7 +839,7 @@ fn synthetic_entry_edge_pack() -> Result<Vec<u8>, Box<dyn Error>> {
     let mut json = String::with_capacity(
         icon_count
             .checked_mul(40)
-            .and_then(|bytes| bytes.checked_add(alias_count.saturating_mul(48)))
+            .and_then(|bytes| bytes.checked_add(alias_count.within_limits_multiply(48)))
             .ok_or("synthetic entry pack capacity overflowed")?,
     );
     json.push_str(r#"{"prefix":"entries","icons":{"#);

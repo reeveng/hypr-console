@@ -11,6 +11,8 @@
 //! reordered, alias reduced, transformed and run through the polyphase
 //! filterbank, which is [`crate::synthesis`].
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::audio::{AudioBuffer, Signal};
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
 use console_core_byte_streams::{BitReaderLtr, BufReader, ReadBitsLtr, ReadBytes};
@@ -59,7 +61,7 @@ impl BitReservoir {
     let Ok(to) = index(self.len);
     let Ok(count) = index(kept);
 
-    self.buf.copy_within(to.saturating_sub(count)..to, 0);
+    self.buf.copy_within(to.within_limits_subtract(count)..to, 0);
 
     for (slot, byte) in self.buf.iter_mut().skip(count).zip(data) {
       *slot = *byte;
@@ -71,7 +73,7 @@ impl BitReservoir {
   fn fill(&mut self, data: &[u8], main_data_begin: u32) -> Result<u32> {
     let Ok(data_len) = fitted::<_, u32>(data.len());
     let Ok(capacity) = fitted::<_, u32>(self.buf.len());
-    let main_data_end = main_data_begin.saturating_add(data_len);
+    let main_data_end = main_data_begin.within_limits_add(data_len);
 
     match ::core::cmp::PartialOrd::partial_cmp(&(main_data_end), &(capacity)) {
       Some(::core::cmp::Ordering::Greater) => {
@@ -80,26 +82,26 @@ impl BitReservoir {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    let unread = self.len.saturating_sub(self.consumed);
+    let unread = self.len.within_limits_subtract(self.consumed);
 
     let (kept, underflow) =
       match ::core::cmp::PartialOrd::partial_cmp(&(main_data_begin), &(unread)) {
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => (main_data_begin, 0),
         Some(::core::cmp::Ordering::Greater) | None => {
-          (unread, main_data_begin.saturating_sub(unread))
+          (unread, main_data_begin.within_limits_subtract(unread))
         }
       };
 
     let Ok(()) = self.keep(kept, data);
 
-    self.len = kept.saturating_add(data_len);
+    self.len = kept.within_limits_add(data_len);
     self.consumed = 0;
 
     Ok(underflow)
   }
 
   fn consume(&mut self, len: u32) -> Infallible<()> {
-    self.consumed = self.len.min(self.consumed.saturating_add(len));
+    self.consumed = self.len.min(self.consumed.within_limits_add(len));
 
     Ok(())
   }
@@ -153,10 +155,10 @@ impl Position {
           let Ok(()) = requantize::zero(spectrum);
           self.skipped = self
             .skipped
-            .saturating_add(u32::from(channel.part2_3_length));
+            .within_limits_add(u32::from(channel.part2_3_length));
         }
 
-        self.begin = self.skipped.saturating_sub(underflow_bits);
+        self.begin = self.skipped.within_limits_subtract(underflow_bits);
       }
       Ordering::Equal | Ordering::Greater => {
         let Ok(intensity) = intensity_coded(header);
@@ -239,7 +241,7 @@ fn read_channel(
   let rest = match sources
     .main_data
     .get(byte_index..)
-    .filter(|rest| !rest.is_empty())
+    .reject(|rest| rest.is_empty())
   {
     Some(rest) => rest,
     None => return decode_error("mpa: invalid main_data offset"),
@@ -268,7 +270,7 @@ fn read_channel(
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
-  let part3_len = part2_3_length.saturating_sub(part2_len);
+  let part3_len = part2_3_length.within_limits_subtract(part2_len);
 
   let huffman = requantize::read_huffman_samples(
     &mut bs,
@@ -288,7 +290,7 @@ fn read_channel(
 
   channel.rzero = rzero_2;
 
-  *begin = begin.saturating_add(part2_3_length);
+  *begin = begin.within_limits_add(part2_3_length);
 
   Ok(())
 }
@@ -361,7 +363,7 @@ impl Layer3 {
       position.advance(&sources, header, granule, samples, underflow_bits)?;
     }
 
-    Ok(position.begin.saturating_add(7).wrapping_shr(3))
+    Ok(position.begin.within_limits_add(7).wrapping_shr(3))
   }
 
   fn render(
@@ -441,7 +443,7 @@ impl Layer3 {
       .reservoir
       .fill(main_data, u32::from(frame.main_data_begin))?;
 
-    match self.read_main_data(header, underflow.saturating_mul(8), &mut frame) {
+    match self.read_main_data(header, underflow.within_limits_multiply(8), &mut frame) {
       Ok(len) => {
         let Ok(()) = self.reservoir.consume(len);
       }
@@ -482,7 +484,7 @@ fn render_granule(
     computed,
   } = filters;
   let Ok(channels) = index(header.channels);
-  let Ok(from) = index(at.saturating_mul(GRANULE_SAMPLES));
+  let Ok(from) = index(at.within_limits_multiply(GRANULE_SAMPLES));
 
   for (channel, spectrum) in granule
     .channels

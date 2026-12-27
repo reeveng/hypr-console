@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -379,8 +381,8 @@ impl ThemeCompatibilityEvidence {
         let consumed_field_count = self
             .mermaid_fields
             .iter()
-            .filter(|field| {
-                field.surviving_assignment_paths().all(|path| {
+            .reject(|field| {
+                !field.surviving_assignment_paths().all(|path| {
                     coverage
                         .get(&(field.opaque_id(), path))
                         .is_some_and(Option::is_some)
@@ -391,7 +393,7 @@ impl ThemeCompatibilityEvidence {
             remaining_field_count: self
                 .mermaid_fields
                 .len()
-                .saturating_sub(consumed_field_count),
+                .within_limits_subtract(consumed_field_count),
             consumed_field_count,
         }
     }

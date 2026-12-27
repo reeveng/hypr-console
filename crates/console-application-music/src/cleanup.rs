@@ -1,5 +1,6 @@
 //! Reconcile generated library records with the files observed on disk.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
@@ -7,11 +8,9 @@ use std::path::Path;
 use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
-use console_music_service::library::{DiskPresence, disk_presence};
-use console_music_service::{
-  loudness::{self, LocalLoudness},
-  selection::Selection,
-};
+use console_music_library::library::{DiskPresence, disk_presence};
+use console_music_library::selection::Selection;
+use console_music_playback::loudness::{self, LocalLoudness};
 
 use crate::{album_art, albums, looking::Song, review, suggestions};
 
@@ -28,7 +27,7 @@ impl<'a> Reconciliation<'a> {
 
     for song in previous
       .iter()
-      .filter(|song| !seen.contains(song.path.as_path()))
+      .reject(|song| seen.contains(song.path.as_path()))
     {
       let Ok(presence) = presence(song);
 
@@ -85,11 +84,11 @@ impl<'a> Reconciliation<'a> {
       let Ok(file) = original_file(song);
       file
     };
-    let removed = self.removed.iter().copied().filter_map(file_id).collect();
+    let removed = self.removed.iter().copied().flat_map(file_id).collect();
     let retained = current
       .iter()
       .chain(self.unavailable.iter().copied())
-      .filter_map(file_id)
+      .flat_map(file_id)
       .collect();
 
     LocalFiles::run(review::forget(cache, &keys))?;

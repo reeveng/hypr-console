@@ -197,8 +197,8 @@ pub(crate) fn whole<const SIDE: usize>(
 
   let lines_2 = lines
     .take(SIDE)
-    .filter_map(|line| line.split_first_chunk_mut::<1>())
-    .filter_map(|([left], rest)| rest.first_chunk_mut::<SIDE>().map(|pixels| (*left, pixels)));
+    .flat_map(|line| line.split_first_chunk_mut::<1>())
+    .flat_map(|([left], rest)| rest.first_chunk_mut::<SIDE>().map(|pixels| (*left, pixels)));
 
   match mode_2 {
     Whole::Vertical => {

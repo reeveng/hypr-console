@@ -8,6 +8,7 @@
 //! vectorises. The decoder this came from spelled the four with a macro over the same text;
 //! here they are one generic function each, and the lane says what its arithmetic is.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index, wrapped};
 use console_core_video_inverse_transforms::inverse_walsh_hadamard4;
@@ -365,7 +366,7 @@ fn added(
   sample: &mut u16,
   AddedArguments { residual, max }: AddedArguments,
 ) -> Result<(), Never> {
-  let Ok(written) = fitted::<i32, u16>(i32::from(*sample).saturating_add(residual).clamp(0, max));
+  let Ok(written) = fitted::<i32, u16>(i32::from(*sample).within_limits_add(residual).clamp(0, max));
 
   *sample = written;
 

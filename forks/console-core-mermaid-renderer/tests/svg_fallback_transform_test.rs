@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -41,7 +42,7 @@ fn mapped_through_ancestors(element: roxmltree::Node<'_, '_>, mut point: (f64, f
         point.0 += coordinate(instance, "x");
         point.1 += coordinate(instance, "y");
     }
-    for ancestor in element.ancestors().filter(|node| node.is_element()) {
+    for ancestor in element.ancestors().reject(|node| !node.is_element()) {
         if let Some(raw) = ancestor.attribute("transform") {
             if let Ok(transform) = raw.parse::<Transform>() {
                 point = mapped(transform, point.0, point.1);
@@ -216,7 +217,7 @@ fn transformed_switch_native_fallback_is_kept_without_a_generated_duplicate() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .count(),
         1
     );
@@ -237,7 +238,7 @@ fn transformed_switch_native_fallback_is_kept_without_a_generated_duplicate() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("id") == Some("native-label"))
+            .reject(|node| node.attribute("id") != Some("native-label"))
             .count(),
         1
     );
@@ -274,7 +275,7 @@ fn swimlane_issue_200_export_keeps_lane_titles_rotated_and_centered() {
                 node.has_tag_name("foreignObject")
                     && node
                         .descendants()
-                        .filter_map(|node| node.text())
+                        .flat_map(|node| node.text())
                         .any(|text| text == title)
             })
             .unwrap();
@@ -384,7 +385,7 @@ A -->|{html}| B
         let definition = content(overlay);
         let lines = definition
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .collect::<Vec<_>>();
         if let Some(expected_lines) = expected_lines {
             assert_eq!(lines.len(), expected_lines, "{html}");
@@ -398,8 +399,8 @@ A -->|{html}| B
             .iter()
             .map(|line| {
                 line.descendants()
-                    .filter(|node| node.is_text())
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.is_text())
+                    .flat_map(|node| node.text())
                     .collect::<String>()
             })
             .collect::<Vec<_>>()
@@ -709,7 +710,7 @@ fn foreign_object_css_transform_wins_over_transform_attribute_without_double_app
         assert_eq!(
             overlay
                 .children()
-                .filter(|node| node.has_tag_name("use"))
+                .reject(|node| !node.has_tag_name("use"))
                 .count(),
             1
         );
@@ -745,7 +746,7 @@ fn fallback_definitions_are_outside_source_node_css_and_generated_ids_do_not_col
     assert!(
         document
             .descendants()
-            .filter_map(|node| node.attribute("id"))
+            .flat_map(|node| node.attribute("id"))
             .all(|id| ids.insert(id))
     );
     assert!(

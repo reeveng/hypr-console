@@ -14,12 +14,10 @@ name = "console-tasks"
 path = "src/main.rs"
 
 [dependencies]
-console-operating-system-process-supervision-local.workspace = true
-console-operating-system-processor-budget-local.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-bounded-reads.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 cargo_metadata = "0.23.1"
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
@@ -37,6 +35,8 @@ console-repository.workspace = true
 console-waiting.workspace = true
 
 [dev-dependencies]
+console-core-effect = { workspace = true, features = ["host"] }
+console-core-arithmetic.workspace = true
 console-core-processes.workspace = true
 console-concurrency.workspace = true
 console-core-number-conversion.workspace = true

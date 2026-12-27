@@ -1,5 +1,6 @@
 //! Timed ring-3 handoffs using the same context and scheduler as channel IPC.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{
   Address, AddressSpace, Cause, Channel, ChannelPath, Completions, Error, Experiment,
   Observations, ReplyRegisters, RequestIdentifier, Reserved, Role, Runtime, Serial, Status, Task,
@@ -90,13 +91,19 @@ enum Mode {
   StalledRing,
 }
 
+fn channel_name(path: ChannelPath) -> Result<&'static str, Never> {
+  Ok(match path {
+    ChannelPath::Queued => "channel-queued",
+    ChannelPath::Direct => "channel-direct",
+  })
+}
+
 impl Mode {
   fn name(self) -> Result<&'static str, Never> {
     Ok(match self {
       Self::Handoff(AddressSpaces::Shared) => "handoff-shared",
       Self::Handoff(AddressSpaces::Private) => "handoff-private",
-      Self::Ipc(ChannelPath::Queued) => "channel-queued",
-      Self::Ipc(ChannelPath::Direct) => "channel-direct",
+      Self::Ipc(path) => return channel_name(path),
       Self::Ring(_) => "shared-rings",
       Self::StalledRing => "shared-rings-stalled",
     })
@@ -135,12 +142,28 @@ fn check_with_memory(
   stack: Address,
   hardware_description: Option<acpi::Root>,
 ) -> Result<(), Cause<Error>> {
-  let mut description_tables =
-    hardware_description.ok_or(Cause::Fail(Error::Benchmark(Failure::Clock)))?;
+  let mut description_tables = hardware_description.ok_or(Cause::Fail(Error::Experiment(
+    super::ExperimentError::Benchmark(Failure::Clock),
+  )))?;
   let clock = Clock::start()
     .run(&mut description_tables)
-    .map_err(|error| Cause::Fail(Error::Benchmark(error)))?;
+    .map_err(|error| Cause::Fail(Error::Experiment(super::ExperimentError::Benchmark(error))))?;
 
+  measure_pair(memory, stack, &clock)?;
+
+  run_trial(memory, stack, Mode::StalledRing, 0, clock.counter)?;
+  let _written = writeln!(
+    Serial,
+    "console-kernel: IPC benchmark completed all trials\r"
+  );
+  Ok(())
+}
+
+fn measure_pair(
+  memory: &mut Reserved,
+  stack: Address,
+  clock: &Clock,
+) -> Result<(), Cause<Error>> {
   for trial in 0..TRIALS {
     let mut order = MODES;
 
@@ -154,11 +177,6 @@ fn check_with_memory(
     }
   }
 
-  run_trial(memory, stack, Mode::StalledRing, 0, clock.counter)?;
-  let _written = writeln!(
-    Serial,
-    "console-kernel: IPC benchmark completed all trials\r"
-  );
   Ok(())
 }
 
@@ -213,8 +231,8 @@ impl DirectCount {
 
   fn since(self, start: Self) -> Result<Self, Never> {
     Ok(Self {
-      requests: self.requests.saturating_sub(start.requests),
-      replies: self.replies.saturating_sub(start.replies),
+      requests: self.requests.within_limits_subtract(start.requests),
+      replies: self.replies.within_limits_subtract(start.replies),
     })
   }
 }
@@ -251,23 +269,15 @@ impl Batch {
 
   pub(super) fn prepare_tasks(
     &self,
-    client: &mut Task,
-    server: &mut Task,
-    client_space: &mut AddressSpace,
-    server_space: &mut AddressSpace,
+    (client, server): (&mut Task, &mut Task),
+    (client_space, server_space): (&mut AddressSpace, &mut AddressSpace),
     ring_frame: u64,
   ) -> Result<(), Error> {
     match self.mode {
       Mode::Ipc(_) => server.context.registers.rsi = 1,
       Mode::Ring(_) | Mode::StalledRing => {
         let Ok(entries) = self.mode.batch();
-        let () = server_space.map_benchmark_page(ring_frame)?;
-        let () = client_space.map_benchmark_page(ring_frame)?;
-        client.context.registers.rsi = 4;
-        server.context.registers.rsi = match self.mode {
-          Mode::StalledRing => 6,
-          Mode::Ring(_) | Mode::Handoff(_) | Mode::Ipc(_) => 5,
-        };
+        self.prepare_ring_pages((client, server), (client_space, server_space), ring_frame)?;
         client.context.registers.r13 = u64::from(entries);
         server.context.registers.r13 = u64::from(entries);
         client.status = Status::WaitingForHandoff;
@@ -277,17 +287,26 @@ impl Batch {
         server.context.registers.rsi = 3;
         client.status = Status::WaitingForHandoff;
 
-        match spaces {
-          AddressSpaces::Shared => {
-            client_space.share_benchmark_stack(server_space)?;
-            server.root = client.root;
-            let Ok(()) = server.context.use_benchmark_stack();
-          }
-          AddressSpaces::Private => {}
-        }
+        prepare_stacks(client, server, client_space, server_space, spaces)?;
       }
     }
 
+    Ok(())
+  }
+
+  fn prepare_ring_pages(
+    &self,
+    (client, server): (&mut Task, &mut Task),
+    (client_space, server_space): (&mut AddressSpace, &mut AddressSpace),
+    ring_frame: u64,
+  ) -> Result<(), Error> {
+    let () = server_space.map_benchmark_page(ring_frame)?;
+    let () = client_space.map_benchmark_page(ring_frame)?;
+    client.context.registers.rsi = 4;
+    server.context.registers.rsi = match self.mode {
+      Mode::StalledRing => 6,
+      Mode::Ring(_) | Mode::Handoff(_) | Mode::Ipc(_) => 5,
+    };
     Ok(())
   }
 
@@ -310,7 +329,7 @@ impl Batch {
   pub(super) fn observe_preemption(&mut self, role: Role, client: Status) -> Result<(), Never> {
     match (self.mode, role, client, &self.turn, self.handoffs) {
       (Mode::StalledRing, Role::Server, Status::WaitingForHandoff, Turn::Server(_), 0) => {
-        self.stalled_preemptions = self.stalled_preemptions.saturating_add(1);
+        self.stalled_preemptions = self.stalled_preemptions.within_limits_add(1);
       }
       _ => {}
     }
@@ -325,10 +344,10 @@ impl Batch {
     client: &mut Task,
     server: &mut Task,
   ) -> Result<(), Failure> {
-    let handoff = self.handoffs.saturating_add(1);
+    let handoff = self.handoffs.within_limits_add(1);
 
     let Ok(batch) = self.mode.batch();
-    let exchanges = handoff.saturating_mul(batch);
+    let exchanges = handoff.within_limits_multiply(batch);
 
     match (
       Equality::from(identifier.0 == u64::from(handoff) && value == identifier.0),
@@ -338,6 +357,16 @@ impl Batch {
       _unexpected => return Err(Failure::IncorrectExchange),
     }
 
+    self.answer_benchmark(role, (identifier, value), (client, server), handoff)
+  }
+
+  fn answer_benchmark(
+    &mut self,
+    role: Role,
+    (identifier, value): (RequestIdentifier, u64),
+    (client, server): (&mut Task, &mut Task),
+    handoff: u32,
+  ) -> Result<(), Failure> {
     match (
       &self.turn,
       role,
@@ -384,10 +413,18 @@ impl Batch {
       Mode::Handoff(_) => self.handoffs,
       Mode::Ring(_) | Mode::StalledRing => {
         let Ok(batch) = self.mode.batch();
-        self.handoffs.saturating_mul(batch)
+        self.handoffs.within_limits_multiply(batch)
       }
     };
 
+    self.start_handoff(observations, completed)
+  }
+
+  fn start_handoff(
+    &mut self,
+    observations: &Observations,
+    completed: u32,
+  ) -> Result<(), Failure> {
     match Equality::from(completed == WARMUP) {
       Equality::Equal => {}
       Equality::Unequal => return Err(Failure::Incomplete),
@@ -411,6 +448,16 @@ impl Batch {
       Timing::Warmup | Timing::Measured { .. } => return Err(Failure::UnexpectedCommand),
     };
 
+    self.finish_handoff(server, observations, (end, start), before)
+  }
+
+  fn finish_handoff(
+    &mut self,
+    server: &mut Task,
+    observations: &Observations,
+    (end, start): (u64, u64),
+    before: DirectCount,
+  ) -> Result<(), Failure> {
     match (&self.mode, &self.turn, server.status) {
       (
         Mode::Handoff(_) | Mode::Ring(_) | Mode::StalledRing,
@@ -447,38 +494,64 @@ impl Batch {
     let (elapsed, direct) = match self.timing {
       Timing::Measured { elapsed_ns, direct } => (elapsed_ns, direct),
       Timing::Warmup | Timing::Running { .. } => {
-        return Err(Error::Benchmark(Failure::Incomplete));
+        return Err(Error::Experiment(super::ExperimentError::Benchmark(
+          Failure::Incomplete,
+        )));
       }
     };
     let Ok(reserved) = channel.reserved();
+    let Ok(batch) = self.mode.batch();
+    self.check_completion(observations, batch)?;
+    self.check_direct(direct)?;
+    self.check_exits(reserved, finished, server)?;
+    self.report_trial((elapsed, batch))
+  }
+
+  fn check_direct(&self, direct: DirectCount) -> Result<(), Error> {
     let expected_direct = match self.mode {
       Mode::Handoff(_) | Mode::Ring(_) | Mode::StalledRing | Mode::Ipc(ChannelPath::Queued) => 0,
       Mode::Ipc(ChannelPath::Direct) => EXCHANGES,
     };
-    let Ok(batch) = self.mode.batch();
+    (direct.requests == expected_direct && direct.replies == expected_direct)
+      .then_some(())
+      .ok_or(Error::Experiment(super::ExperimentError::Benchmark(
+        Failure::Incomplete,
+      )))
+  }
+
+  fn check_exits(
+    &self,
+    reserved: u8,
+    finished: Completions,
+    server: Status,
+  ) -> Result<(), Error> {
+    (reserved == 0 && finished == Completions::Both && server == Status::Exited)
+      .then_some(())
+      .ok_or(Error::Experiment(super::ExperimentError::Benchmark(
+        Failure::Incomplete,
+      )))
+  }
+
+  fn check_completion(&self, observations: &Observations, batch: u32) -> Result<(), Error> {
     let completed = match self.mode {
-      Mode::Handoff(_) => self.handoffs == TOTAL && observations.refunded == 0,
-      Mode::Ipc(_) => observations.refunded == TOTAL && observations.reserved == TOTAL,
+      Mode::Handoff(_) => (self.handoffs, observations.refunded) == (TOTAL, 0),
+      Mode::Ipc(_) => (observations.refunded, observations.reserved) == (TOTAL, TOTAL),
       Mode::Ring(_) | Mode::StalledRing => {
-        self.handoffs.saturating_mul(batch) == TOTAL && observations.refunded == 0
+        self.handoffs.within_limits_multiply(batch) == TOTAL && observations.refunded == 0
       }
     };
 
-    match Equality::from(
-      completed
-        && reserved == 0
-        && finished == Completions::Both
-        && server == Status::Exited
-        && direct.requests == expected_direct
-        && direct.replies == expected_direct,
-    ) {
-      Equality::Equal => {}
-      Equality::Unequal => return Err(Error::Benchmark(Failure::Incomplete)),
-    }
+    completed
+      .then_some(())
+      .ok_or(Error::Experiment(super::ExperimentError::Benchmark(
+        Failure::Incomplete,
+      )))
+  }
 
+  fn report_trial(&self, (elapsed, batch): (u64, u32)) -> Result<(), Error> {
     let Ok(mode) = self.mode.name();
     let (pinned_bytes, batch_payload_bytes) = match self.mode {
-      Mode::Ring(_) | Mode::StalledRing => (BENCHMARK_RING_BYTES, batch.saturating_mul(8)),
+      Mode::Ring(_) | Mode::StalledRing => (BENCHMARK_RING_BYTES, batch.within_limits_multiply(8)),
       Mode::Handoff(_) | Mode::Ipc(_) => (0, 0),
     };
     let trial = self.trial;
@@ -492,6 +565,23 @@ impl Batch {
   }
 }
 
+fn prepare_stacks(
+  client: &mut Task,
+  server: &mut Task,
+  client_space: &mut AddressSpace,
+  server_space: &mut AddressSpace,
+  spaces: AddressSpaces,
+) -> Result<(), Error> {
+  Ok(match spaces {
+    AddressSpaces::Shared => {
+      client_space.share_benchmark_stack(server_space)?;
+      server.root = client.root;
+      let Ok(()) = server.context.use_benchmark_stack();
+    }
+    AddressSpaces::Private => {}
+  })
+}
+
 impl Runtime<'_> {
   pub(super) fn benchmark_syscall(
     &mut self,
@@ -501,19 +591,39 @@ impl Runtime<'_> {
   ) -> Result<(), Error> {
     let batch = match &mut self.experiment {
       Experiment::Benchmark(batch) => batch,
-      Experiment::Smoke => return Err(Error::Benchmark(Failure::UnexpectedCommand)),
+      Experiment::Smoke => {
+        return Err(Error::Experiment(super::ExperimentError::Benchmark(
+          Failure::UnexpectedCommand,
+        )));
+      }
     };
+    Self::measure_handoff(
+      (role, command, echo),
+      batch,
+      &self.observations,
+      &mut self.client,
+      &mut self.server.task,
+    )
+  }
+
+  fn measure_handoff(
+    (role, command, echo): (Role, Command, Echo),
+    batch: &mut Batch,
+    observations: &super::Observations,
+    client: &mut super::Task,
+    server: &mut super::Task,
+  ) -> Result<(), Error> {
     let result = match (role, command) {
-      (Role::Client, Command::Begin) => batch.begin(&self.observations),
-      (Role::Client, Command::End) => batch.end(&mut self.server.task, &self.observations),
-      (Role::Server, Command::Ready) => batch.ready(&mut self.client, &mut self.server.task),
+      (Role::Client, Command::Begin) => batch.begin(observations),
+      (Role::Client, Command::End) => batch.end(server, observations),
+      (Role::Server, Command::Ready) => batch.ready(client, server),
       (Role::Client | Role::Server, Command::Handoff) => {
-        batch.handoff(role, echo, &mut self.client, &mut self.server.task)
+        batch.handoff(role, echo, client, server)
       }
       _ => Err(Failure::UnexpectedCommand),
     };
 
-    result.map_err(Error::Benchmark)
+    result.map_err(|fault| Error::Experiment(super::ExperimentError::Benchmark(fault)))
   }
 }
 
@@ -586,7 +696,7 @@ impl Counter {
   }
 
   fn elapsed_ns(self, ticks: u64) -> Result<u64, Failure> {
-    let elapsed = u128::from(ticks).saturating_mul(u128::from(self.femtoseconds));
+    let elapsed = u128::from(ticks).within_limits_multiply(u128::from(self.femtoseconds));
     u64::try_from(elapsed.div_euclid(1_000_000)).map_err(|_| Failure::Clock)
   }
 }

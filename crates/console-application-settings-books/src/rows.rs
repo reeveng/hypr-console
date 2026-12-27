@@ -1,4 +1,4 @@
-use console_application_books::appearance::{self, Appearance, ColorRole, Paint, TYPEFACES};
+use console_panel_user_interface::reading::appearance::{self, Appearance, ColorRole, Paint, TYPEFACES};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Active, Aside, ButtonPress, Handler, NOW, Row};

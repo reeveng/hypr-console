@@ -16,15 +16,15 @@ impl SystemProcessorBudget {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
 impl ProcessorBudget for SystemProcessorBudget {
   fn worker_limit(&self) -> Result<NonZeroU32, Never> {
     cfg_select! {
-      target_os = "linux" => console_operating_system_processor_budget_linux::LinuxProcessorBudget.worker_limit(),
-      _ => console_operating_system_processor_budget_standard_library::StandardLibraryProcessorBudget.worker_limit(),
+      target_os = "linux" => console_operating_system_linux_processor_budget::LinuxProcessorBudget.worker_limit(),
+      _ => console_operating_system_standard_library_processor_budget::StandardLibraryProcessorBudget.worker_limit(),
     }
   }
 }

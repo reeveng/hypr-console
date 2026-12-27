@@ -1,3 +1,5 @@
+#[cfg(feature = "editor-facts")]
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::ast::*;
 use super::model::*;
 #[cfg(feature = "editor-facts")]
@@ -921,7 +923,7 @@ fn signature_method(signature: &SpannedText) -> (String, SourceSpan) {
     let method = text[..end].trim();
     let leading = text[..end]
         .len()
-        .saturating_sub(text[..end].trim_start().len());
+        .within_limits_subtract(text[..end].trim_start().len());
     (
         method.to_string(),
         SourceSpan::new(
@@ -933,6 +935,7 @@ fn signature_method(signature: &SpannedText) -> (String, SourceSpan) {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[test]
@@ -1125,13 +1128,13 @@ mod tests {
             .editor_facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "Declared")
+            .reject(|symbol| symbol.name != "Declared")
             .collect();
         let implicit: Vec<_> = built
             .editor_facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "Implicit")
+            .reject(|symbol| symbol.name != "Implicit")
             .collect();
         assert_eq!(declared.len(), 3);
         assert_eq!(declared[0].role, EditorSemanticRole::Entity);
@@ -1160,7 +1163,7 @@ mod tests {
             .editor_facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "A")
+            .reject(|symbol| symbol.name != "A")
             .collect();
 
         assert_eq!(occurrences.len(), 2);

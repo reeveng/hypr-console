@@ -10,6 +10,8 @@ name = "console_login_pattern"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-geometry.workspace = true
 console-core-highlight.workspace = true
 console-core-never.workspace = true

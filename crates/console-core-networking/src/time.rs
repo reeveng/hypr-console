@@ -10,6 +10,8 @@ absolute and relative time.
 [Duration]: struct.Duration.html
 */
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsSubtract;
 use core::{fmt, ops};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -18,16 +20,14 @@ pub struct Instant {
 }
 
 impl Instant {
-  pub const fn saturating_sub(self, delay: Duration) -> Result<Self, console_core_never::Never> {
-    Ok(Self {
-      micros: self.micros.saturating_sub_unsigned(delay.micros),
-    })
+  pub const fn within_limits_subtract(self, delay: Duration) -> Result<Self, console_core_never::Never> {
+    let Ok(micros) = WithinLimits(self.micros).subtract_unsigned(delay.micros);
+    Ok(Self { micros })
   }
 
-  pub const fn saturating_add(self, delay: Duration) -> Result<Self, console_core_never::Never> {
-    Ok(Self {
-      micros: self.micros.saturating_add_unsigned(delay.micros),
-    })
+  pub const fn within_limits_add(self, delay: Duration) -> Result<Self, console_core_never::Never> {
+    let Ok(micros) = WithinLimits(self.micros).add_unsigned(delay.micros);
+    Ok(Self { micros })
   }
 
   pub const ZERO: Instant = {
@@ -164,16 +164,14 @@ pub struct Duration {
 }
 
 impl Duration {
-  pub const fn saturating_add(self, delay: Self) -> Result<Self, console_core_never::Never> {
-    Ok(Self {
-      micros: self.micros.saturating_add(delay.micros),
-    })
+  pub const fn within_limits_add(self, delay: Self) -> Result<Self, console_core_never::Never> {
+    let Ok(micros) = WithinLimits(self.micros).add(delay.micros);
+    Ok(Self { micros })
   }
 
-  pub const fn saturating_sub(self, delay: Self) -> Result<Self, console_core_never::Never> {
-    Ok(Self {
-      micros: self.micros.saturating_sub(delay.micros),
-    })
+  pub const fn within_limits_subtract(self, delay: Self) -> Result<Self, console_core_never::Never> {
+    let Ok(micros) = WithinLimits(self.micros).subtract(delay.micros);
+    Ok(Self { micros })
   }
 
   pub const ZERO: Duration = {
@@ -259,7 +257,7 @@ impl ops::Sub<Duration> for Duration {
 
   fn sub(self, rhs: Duration) -> Duration {
     let Ok(total_micros) = rhs.total_micros();
-    let Ok(duration) = Duration::from_micros(self.micros.saturating_sub(total_micros));
+    let Ok(duration) = Duration::from_micros(self.micros.within_limits_subtract(total_micros));
 
     duration
   }
@@ -268,7 +266,7 @@ impl ops::Sub<Duration> for Duration {
 impl ops::SubAssign<Duration> for Duration {
   fn sub_assign(&mut self, rhs: Duration) {
     let Ok(total_micros) = rhs.total_micros();
-    self.micros = self.micros.saturating_sub(total_micros);
+    self.micros = self.micros.within_limits_subtract(total_micros);
   }
 }
 
@@ -360,7 +358,7 @@ mod test {
     let Ok(duration) = Duration::from_millis(6);
     assert_eq!(
       {
-        let Ok(deadline) = instant.saturating_add(duration);
+        let Ok(deadline) = instant.within_limits_add(duration);
         deadline
       },
       {
@@ -375,7 +373,7 @@ mod test {
           let Ok(explicit_value) = Instant::from_millis(7);
           explicit_value
         }
-        .saturating_sub({
+        .within_limits_subtract({
           let Ok(explicit_value) = Duration::from_millis(5);
           explicit_value
         });
@@ -424,7 +422,7 @@ mod test {
     let Ok(duration) = Duration::from_millis(40);
     assert_eq!(
       {
-        let Ok(value) = duration.saturating_add({
+        let Ok(value) = duration.within_limits_add({
           let Ok(explicit_value) = Duration::from_millis(2);
           explicit_value
         });
@@ -442,7 +440,7 @@ mod test {
           let Ok(explicit_value) = Duration::from_millis(555);
           explicit_value
         }
-        .saturating_sub({
+        .within_limits_subtract({
           let Ok(explicit_value) = Duration::from_millis(42);
           explicit_value
         });
@@ -503,7 +501,7 @@ mod test {
   fn test_sub_from_zero_overflow() {
     let Ok(duration) = Duration::from_millis(0);
     let Ok(one) = Duration::from_millis(1);
-    assert_eq!(duration.saturating_sub(one), Ok(duration));
+    assert_eq!(duration.within_limits_subtract(one), Ok(duration));
   }
 
   #[test]

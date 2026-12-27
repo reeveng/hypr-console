@@ -610,112 +610,112 @@ impl<'a> Os2<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_avg_char_width_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn us_weight_class_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_avg_char_width_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn us_width_class_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.us_weight_class_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn fs_type_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.us_width_class_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_subscript_x_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.fs_type_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_subscript_y_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_subscript_x_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_subscript_x_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_subscript_y_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_subscript_y_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_subscript_x_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_superscript_x_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_subscript_y_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_superscript_y_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_superscript_x_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_superscript_x_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_superscript_y_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_superscript_y_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_superscript_x_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_strikeout_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_superscript_y_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_strikeout_position_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_strikeout_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn s_family_class_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_strikeout_position_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -726,100 +726,100 @@ impl<'a> Os2<'a> {
 
         let Ok(value_17) = console_core_number_conversion::fitted::<_, u64>(value_15);
 
-        let Ok(value_16) = console_core_number_conversion::fitted::<_, u64>((10_u64).saturating_mul(value_17));
+        let Ok(value_16) = console_core_number_conversion::fitted::<_, u64>((10_u64).within_limits_multiply(value_17));
 
-        let end = start.saturating_add(value_16);
+        let end = start.within_limits_add(value_16);
         Ok(start..end)
     }
 
     pub fn ul_unicode_range_1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.panose_10_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ul_unicode_range_2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ul_unicode_range_1_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ul_unicode_range_3_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ul_unicode_range_2_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ul_unicode_range_4_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ul_unicode_range_3_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ach_vend_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ul_unicode_range_4_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Tag::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Tag::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn fs_selection_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ach_vend_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(SelectionFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(SelectionFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn us_first_char_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.fs_selection_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn us_last_char_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.us_first_char_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn s_typo_ascender_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.us_last_char_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn s_typo_descender_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.s_typo_ascender_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn s_typo_line_gap_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.s_typo_descender_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn us_win_ascent_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.s_typo_line_gap_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn us_win_descent_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.us_win_ascent_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -831,7 +831,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u32::RAW_BYTE_LEN)
+                start.within_limits_add(u32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -846,7 +846,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u32::RAW_BYTE_LEN)
+                start.within_limits_add(u32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -861,7 +861,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(i16::RAW_BYTE_LEN)
+                start.within_limits_add(i16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -876,7 +876,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(i16::RAW_BYTE_LEN)
+                start.within_limits_add(i16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -891,7 +891,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -906,7 +906,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -921,7 +921,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -936,7 +936,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -951,7 +951,7 @@ impl<'a> Os2<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };

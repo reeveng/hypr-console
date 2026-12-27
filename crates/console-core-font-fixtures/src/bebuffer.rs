@@ -26,11 +26,7 @@ impl core::fmt::Display for BufferError {
 
 impl core::error::Error for BufferError {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
+pub use console_core_iteration::Emptiness;
 
 #[derive(Debug, Clone, Default)]
 pub struct BeBuffer {
@@ -48,10 +44,7 @@ impl BeBuffer {
   }
 
   pub fn emptiness(&self) -> Result<Emptiness, Never> {
-    Ok(match self.data.as_slice() {
-      [] => Emptiness::Empty,
-      [_first, ..] => Emptiness::NonEmpty,
-    })
+    Emptiness::of_slice(&self.data)
   }
 
   pub fn as_slice(&self) -> Result<&[u8], Never> {

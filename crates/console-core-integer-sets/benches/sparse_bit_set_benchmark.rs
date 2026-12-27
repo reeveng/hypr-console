@@ -1,5 +1,7 @@
 //! Sparse-set decoding is measured against every supported branch factor.
 
+use console_core_iteration::reject::*;
+
 mod bench_helper;
 
 use bench_helper::parameters;
@@ -45,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   for factor in [Factor::Two, Factor::Four, Factor::Eight, Factor::ThirtyTwo] {
     let Ok(inputs) = parameters();
 
-    for sample in inputs.filter(|sample| sample.count <= 32_768 && sample.density <= 8) {
+    for sample in inputs.reject(|sample| sample.count > 32_768 || !(sample.density <= 8)) {
       let values = sample.values()?;
       let set: IntSet<u32> = values.collect();
       let encoded = factor.encode(&set)?;

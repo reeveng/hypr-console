@@ -1,3 +1,6 @@
+#[cfg(all(test, feature = "all-diagrams"))]
+use console_core_iteration::Reject;
+
 #[cfg(feature = "compat-json")]
 use crate::Error;
 #[cfg(test)]
@@ -162,7 +165,7 @@ impl DiagramRegistry {
             .chain(
                 self.overlays
                     .keys()
-                    .filter(|id| !self.builtins.contains_key(**id)),
+                    .reject(|id| self.builtins.contains_key(**id)),
             )
             .copied()
     }
@@ -719,7 +722,7 @@ impl RenderDiagramRegistry {
             .chain(
                 self.overlays
                     .keys()
-                    .filter(|id| !self.builtins.contains_key(**id)),
+                    .reject(|id| self.builtins.contains_key(**id)),
             )
             .copied()
     }

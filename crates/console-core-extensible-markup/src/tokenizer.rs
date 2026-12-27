@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::ops::Range;
 use core::str;
 
@@ -861,13 +863,13 @@ fn parse_element_attribute<'input>(
   let (prefix, local) = s.consume_qname()?;
   let Ok(qname_end) = s.pos();
   let Ok(qname_len) =
-    console_core_number_conversion::fitted::<_, u16>(qname_end.saturating_sub(start));
+    console_core_number_conversion::fitted::<_, u16>(qname_end.within_limits_subtract(start));
 
   s.consume_eq()?;
 
   let Ok(after_equal) = s.pos();
   let Ok(eq_len) =
-    console_core_number_conversion::fitted::<_, u8>(after_equal.saturating_sub(qname_end));
+    console_core_number_conversion::fitted::<_, u8>(after_equal.within_limits_subtract(qname_end));
   let quote = s.consume_quote()?;
   let Ok(value_start) = s.pos();
 
@@ -936,7 +938,7 @@ fn walk_content<'input>(
     let explicit_value_4 = content_step(s, events)?;
 
     match explicit_value_4 {
-      DepthChange::Open => depth = depth.saturating_add(1),
+      DepthChange::Open => depth = depth.within_limits_add(1),
       DepthChange::Same => {}
       DepthChange::Close => match (boundary, depth.checked_sub(1)) {
         (_, None) | (Boundary::Element, Some(0)) => return Ok(()),
@@ -1107,7 +1109,7 @@ impl<'input> Stream<'input> {
   pub fn pos(&self) -> core::result::Result<u64, console_core_never::Never> {
     let Ok(remaining) = console_core_number_conversion::fitted::<_, u64>(self.remaining.len());
 
-    Ok(self.end.saturating_sub(remaining))
+    Ok(self.end.within_limits_subtract(remaining))
   }
 
   pub fn at_end(&self) -> core::result::Result<crate::End, console_core_never::Never> {
@@ -1145,7 +1147,7 @@ impl<'input> Stream<'input> {
     match count {
       0 => {}
       other => {
-        let Ok(last) = console_core_number_conversion::index(other.saturating_sub(1));
+        let Ok(last) = console_core_number_conversion::index(other.within_limits_subtract(1));
         let mut bytes = self.remaining.iter();
         let _last_taken = bytes.nth(last);
 
@@ -1663,11 +1665,11 @@ impl<'input> Stream<'input> {
       text
         .bytes()
         .take(limit)
-        .filter(|byte| *byte == b'\n')
+        .reject(|byte| *byte != b'\n')
         .count(),
     );
 
-    Ok(lines.saturating_add(1))
+    Ok(lines.within_limits_add(1))
   }
 
   fn calc_curr_col(text: &str, end: u64) -> core::result::Result<u32, console_core_never::Never> {
@@ -1678,10 +1680,10 @@ impl<'input> Stream<'input> {
         .take(limit)
         .rev()
         .take_while(|byte| *byte != b'\n')
-        .filter(|byte| *byte & 0xc0 != 0x80)
+        .reject(|byte| *byte & 0xc0 == 0x80)
         .count(),
     );
 
-    Ok(columns.saturating_add(1))
+    Ok(columns.within_limits_add(1))
   }
 }

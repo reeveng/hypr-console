@@ -1,4 +1,5 @@
 //! Shared typed numeric passes that register edits against an immutable Plan.
+use console_core_iteration::reject::*;
 use crate::edits::{Outcome, Plan, Span};
 use serde_json::Value;
 use std::{
@@ -138,8 +139,8 @@ fn unsafe_context(
     if !matches!(kind, "Fn" | "AssocFn" | "Closure") {
         return Ok(Some("constant_or_non_function_context"));
     }
-    for function in functions.iter().filter(|function| {
-        function.file == span.file && function.lo <= span.lo && span.hi <= function.hi
+    for function in functions.iter().reject(|function| {
+        function.file != span.file || !(function.lo <= span.lo) || !(span.hi <= function.hi)
     }) {
         if function.constant {
             return Ok(Some("constant_function"));
@@ -189,7 +190,7 @@ pub fn numeric(plan: &mut Plan, records: &[Value], options: &Options) -> Outcome
         passes.insert("arithmetic".to_owned());
     }
     let mut functions = vec![];
-    for record in records.iter().filter(|record| record["kind"] == "fn") {
+    for record in records.iter().reject(|record| record["kind"] != "fn") {
         let span = Span::from_json(&record["span"], &root)?;
         functions.push(Function {
             file: span.file,
@@ -203,7 +204,7 @@ pub fn numeric(plan: &mut Plan, records: &[Value], options: &Options) -> Outcome
     let mut excluded = BTreeSet::new();
     for record in records
         .iter()
-        .filter(|record| numeric_record(record, &passes))
+        .reject(|record| !numeric_record(record, &passes))
     {
         let span = Span::from_json(&record["span"], &root)?;
         if !owned(&span.file, &packages, options.generated) {
@@ -259,7 +260,7 @@ pub fn numeric(plan: &mut Plan, records: &[Value], options: &Options) -> Outcome
     }
     for ((span, _), record) in candidates
         .into_iter()
-        .filter(|(key, _)| !excluded.contains(key))
+        .reject(|(key, _)| excluded.contains(key))
     {
         let node = record["node"].as_str().ok_or("missing expression node")?;
         if node == "cast" {

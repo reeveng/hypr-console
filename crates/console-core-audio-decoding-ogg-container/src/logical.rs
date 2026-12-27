@@ -7,6 +7,7 @@
 //! granule position is where the page ends, and each packet starts where the one after it
 //! stops.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 
@@ -57,7 +58,7 @@ fn page_duration(parser: &mut Parser, page: &Page<'_>) -> Certain<u64> {
   for packet in packets {
     let Ok(playing) = parser.parse_next_packet_dur(packet);
 
-    duration = duration.saturating_add(playing);
+    duration = duration.within_limits_add(playing);
   }
 
   Ok(duration)
@@ -132,7 +133,7 @@ impl LogicalStream {
     }
 
     let Ok(after) = fitted::<_, u32>(self.packets.len());
-    let Ok(()) = self.assign_timestamps(&page.header, after.saturating_sub(before));
+    let Ok(()) = self.assign_timestamps(&page.header, after.within_limits_subtract(before));
 
     Ok(side_data)
   }
@@ -178,7 +179,7 @@ impl LogicalStream {
       Some(ts) => Bound { ts, delay: 0 },
       None => Bound {
         ts: 0,
-        delay: page_dur.saturating_sub(page_end_ts),
+        delay: page_dur.within_limits_subtract(page_end_ts),
       },
     };
 
@@ -224,12 +225,12 @@ impl LogicalStream {
 
     let Ok(start_delay) = self.start_delay();
     let Ok(waited) = self.unless_gapless(start_delay);
-    let page_end_ts = page.header.absgp.saturating_add(waited);
+    let page_end_ts = page.header.absgp.within_limits_add(waited);
     let Ok(page_dur) = page_duration(&mut parser, page);
 
     let end_delay = match (page.header.stream_end, state.bound) {
       (StreamEnd::Final, Some(last)) => {
-        last.ts.saturating_add(page_dur).saturating_sub(page_end_ts)
+        last.ts.within_limits_add(page_dur).within_limits_subtract(page_end_ts)
       }
       (StreamEnd::Final, None) | (StreamEnd::MorePages, _) => 0,
     };
@@ -274,15 +275,15 @@ impl LogicalStream {
     };
 
     let Ok(start_delay) = self.start_delay();
-    let delay = start_delay.saturating_add(end_delay);
-    let page_end_ts = page.header.absgp.saturating_add(delay);
-    let page_start_ts = page_end_ts.saturating_sub(page_dur);
+    let delay = start_delay.within_limits_add(end_delay);
+    let page_end_ts = page.header.absgp.within_limits_add(delay);
+    let page_start_ts = page_end_ts.within_limits_subtract(page_dur);
 
     Ok(match self.gapless {
       GaplessPlayback::Disabled => (page_start_ts, page_end_ts),
       GaplessPlayback::Enabled => (
-        page_start_ts.saturating_sub(delay),
-        page_end_ts.saturating_sub(delay),
+        page_start_ts.within_limits_subtract(delay),
+        page_end_ts.within_limits_subtract(delay),
       ),
     })
   }
@@ -336,13 +337,13 @@ impl LogicalStream {
 
     let page_end_ts = header
       .absgp
-      .saturating_add(start_delay)
-      .saturating_add(ending);
+      .within_limits_add(start_delay)
+      .within_limits_add(ending);
     let mut page_dur = 0u64;
 
     for packet in self.packets.iter_mut().rev().take(newest) {
-      page_dur = page_dur.saturating_add(packet.dur);
-      packet.ts = page_end_ts.saturating_sub(page_dur);
+      page_dur = page_dur.within_limits_add(packet.dur);
+      packet.ts = page_end_ts.within_limits_subtract(page_dur);
     }
 
     match self.gapless {
@@ -362,7 +363,7 @@ impl LogicalStream {
 
   fn finish_end(&mut self, bound: Bound) -> Certain<()> {
     let Ok(waited) = self.unless_gapless(bound.delay);
-    let block_end_ts = bound.ts.saturating_add(waited);
+    let block_end_ts = bound.ts.within_limits_add(waited);
     let Ok(codec_params) = self.mapper.codec_params_mut();
 
     match block_end_ts.checked_sub(codec_params.start_ts) {
@@ -404,7 +405,7 @@ impl LogicalStream {
   fn save_partial_packet(&mut self, buf: &[u8]) -> Result<()> {
     let Ok(kept) = fitted::<_, u64>(self.part_buf.len());
     let Ok(arriving) = fitted::<_, u64>(buf.len());
-    let held = kept.saturating_add(arriving);
+    let held = kept.within_limits_add(arriving);
 
     match held.cmp(&MAX_PACKET_LEN) {
       Ordering::Greater => decode_error("ogg: packet buffer would exceed max size"),

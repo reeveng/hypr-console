@@ -1,6 +1,6 @@
-use console_application_music::player::local;
+use console_music_client::player::local;
 use console_core_atomic_writes::LocalFiles;
-use console_music_service::answers::{Reply, Song, metadata};
+use console_music_client::answers::{Reply, Song, metadata};
 use std::error::Error;
 
 #[test]

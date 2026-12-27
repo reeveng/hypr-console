@@ -25,6 +25,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(test)]
 extern crate alloc;
 
@@ -64,7 +65,7 @@ impl Ring {
   }
 
   pub fn last(&self) -> Result<u32, Never> {
-    Ok(self.0.get().saturating_sub(1))
+    Ok(self.0.get().within_limits_subtract(1))
   }
 
   pub fn at(&self, which: u32) -> Result<u32, Never> {
@@ -76,7 +77,7 @@ impl Ring {
 
     Ok(match step {
       Step::Forward => {
-        let Ok(round) = self.at(here.saturating_add(1));
+        let Ok(round) = self.at(here.within_limits_add(1));
 
         round
       }
@@ -95,11 +96,11 @@ impl Ring {
     let Ok(away) = self.at(by.unsigned_abs());
 
     let forward = match by {
-      ..=-1 => self.0.get().saturating_sub(away),
+      ..=-1 => self.0.get().within_limits_subtract(away),
       0.. => away,
     };
 
-    self.at(from.saturating_add(forward))
+    self.at(from.within_limits_add(forward))
   }
 
   pub fn steps(&self, between: Between) -> Result<u32, Never> {
@@ -108,7 +109,7 @@ impl Ring {
     let Ok(start) = self.at(from);
     let Ok(end) = self.at(to);
 
-    self.at(self.0.get().saturating_add(end).saturating_sub(start))
+    self.at(self.0.get().within_limits_add(end).within_limits_subtract(start))
   }
 }
 

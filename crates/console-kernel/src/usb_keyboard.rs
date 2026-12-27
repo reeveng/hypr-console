@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -29,9 +31,9 @@ impl Endpoint {
     )
   )]
   pub fn from_configuration(bytes: &[u8]) -> Result<Option<Self>, Never> {
-    let (total, configuration) = match bytes {
-      &[9, 2, low, high, _, configuration, ..] => {
-        (u16::from_le_bytes([low, high]), configuration)
+    let (total, configuration, tail) = match bytes {
+      &[9, 2, low, high, _, configuration, _, _, _, ref tail @ ..] => {
+        (u16::from_le_bytes([low, high]), configuration, tail)
       }
       _ => return Ok(None),
     };
@@ -41,50 +43,85 @@ impl Endpoint {
       (Ordering::Equal, 0) | (Ordering::Less | Ordering::Greater, _) => return Ok(None),
     }
 
-    let mut remaining = match bytes.get(9..) {
-      Some(tail) => tail,
-      None => return Ok(None),
-    };
+    Self::scan(tail, configuration, total)
+  }
+
+  fn scan(bytes: &[u8], configuration: u8, total: u16) -> Result<Option<Self>, Never> {
+    let mut remaining = bytes;
     let mut boot_interface = None;
 
     for _descriptor in 0..total.div_euclid(2) {
-      let (length, kind) = match remaining {
-        &[length @ 2..=255, kind, ..] => (length, kind),
-        _ => return Ok(None),
-      };
-      let (descriptor, next) = match remaining.split_at_checked(usize::from(length)) {
+      let Ok(parsed) = descriptor(remaining);
+      let (part, next) = match parsed {
         Some(parts) => parts,
         None => return Ok(None),
       };
       remaining = next;
+      let Ok(found) = Self::inspect(part, configuration, &mut boot_interface);
 
-      match (kind, descriptor) {
-        (4, &[_, _, interface, 0, _, 3, 1, 1, ..]) => boot_interface = Some(interface),
-        (4, _) => boot_interface = None,
-        (5, &[_, _, address, attributes, low, high, interval, ..]) => {
-          let max_packet = u16::from_le_bytes([low, high]);
-          let number = address & 0xf;
-          let interrupt_in = address & 0xf0 == 0x80 && number != 0 && attributes & 3 == 3;
-          let supported = interrupt_in && (8..=64).contains(&max_packet) && interval != 0;
-
-          match (boot_interface, supported) {
-            (Some(interface), true) => {
-              return Ok(Some(Self {
-                configuration,
-                interface,
-                dci: number.wrapping_shl(1) | 1,
-                max_packet,
-                interval,
-              }));
-            }
-            (None, _) | (Some(_), false) => {}
-          }
-        }
-        _ => {}
+      match found {
+        Some(endpoint) => return Ok(Some(endpoint)),
+        None => {}
       }
     }
 
     Ok(None)
+  }
+
+  fn inspect(
+    part: &[u8],
+    configuration: u8,
+    boot: &mut Option<u8>,
+  ) -> Result<Option<Self>, Never> {
+    match part {
+      &[_, 4, interface, 0, _, 3, 1, 1, ..] => *boot = Some(interface),
+      [_, 4, ..] => *boot = None,
+      &[_, 5, address, attributes, low, high, interval, ..] => {
+        return Self::interrupt_endpoint(
+          configuration,
+          *boot,
+          [address, attributes, low, high, interval],
+        );
+      }
+      _ => {}
+    }
+
+    Ok(None)
+  }
+
+  fn interrupt_endpoint(
+    configuration: u8,
+    boot: Option<u8>,
+    [address, attributes, low, high, interval]: [u8; 5],
+  ) -> Result<Option<Self>, Never> {
+    let max_packet = u16::from_le_bytes([low, high]);
+    let number = address & 0xf;
+    let supported = address & 0xf0 == 0x80
+      && number != 0
+      && attributes & 3 == 3
+      && (8..=64).contains(&max_packet)
+      && interval != 0;
+    Ok(boot.reject(|_| !supported).map(|interface| Self {
+      configuration,
+      interface,
+      dci: number.wrapping_shl(1) | 1,
+      max_packet,
+      interval,
+    }))
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "USB descriptor lengths are converted to Rust slice offsets at the bounded lookups"
+  )
+)]
+fn descriptor(remaining: &[u8]) -> Result<Option<(&[u8], &[u8])>, Never> {
+  match remaining {
+    &[length @ 2..=255, ..] => Ok(remaining.split_at_checked(usize::from(length))),
+    _ => Ok(None),
   }
 }
 
@@ -151,7 +188,7 @@ impl BootReport {
     let held = match usage {
       0 => false,
       0xe0..=0xe7 => {
-        self.modifiers & 1_u8.wrapping_shl(u32::from(usage.saturating_sub(0xe0))) != 0
+        self.modifiers & 1_u8.wrapping_shl(u32::from(usage.within_limits_subtract(0xe0))) != 0
       }
       _ => self.keys.contains(&usage),
     };
@@ -174,7 +211,7 @@ impl BootReport {
         .into_iter()
         .chain(next.keys)
         .chain(0xe0..=0xe7)
-        .filter_map(move |usage| {
+        .flat_map(move |usage| {
           let seen = earlier.get_mut(usize::from(usage))?;
 
           match Presence::from(core::mem::replace(seen, true)) {
@@ -182,48 +219,28 @@ impl BootReport {
             Presence::Clear => {}
           }
 
-          let Ok(before) = self.presence(usage);
-          let Ok(after) = next.presence(usage);
-
-          match (before, after) {
-            (Presence::Clear, Presence::Present) => Some((usage, KeyEdge::Press)),
-            (Presence::Present, Presence::Clear) => Some((usage, KeyEdge::Release)),
-            (Presence::Clear, Presence::Clear) | (Presence::Present, Presence::Present) => None,
-          }
+          let Ok(edge) = self.change(next, usage);
+          edge
         }),
     )
   }
+
+  fn change(self, next: Self, usage: u8) -> Result<Option<(u8, KeyEdge)>, Never> {
+    let Ok(before) = self.presence(usage);
+    let Ok(after) = next.presence(usage);
+
+    Ok(match (before, after) {
+      (Presence::Clear, Presence::Present) => Some((usage, KeyEdge::Press)),
+      (Presence::Present, Presence::Clear) => Some((usage, KeyEdge::Release)),
+      (Presence::Clear, Presence::Clear) | (Presence::Present, Presence::Present) => None,
+    })
+  }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the bounded digit number becomes a Rust byte-array index"
-  )
-)]
 pub fn character(usage: u16, shift: Shift) -> Result<Option<char>, Never> {
   Ok(match usage {
-    0x04..=0x1d => {
-      let base = match shift {
-        Shift::Pressed => b'A',
-        Shift::Clear => b'a',
-      };
-      let code = u16::from(base).saturating_add(usage.saturating_sub(0x04));
-
-      char::from_u32(u32::from(code))
-    }
-    0x1e..=0x27 => {
-      let digits = match shift {
-        Shift::Pressed => b"!@#$%^&*()",
-        Shift::Clear => b"1234567890",
-      };
-
-      digits
-        .get(usize::from(usage.saturating_sub(0x1e)))
-        .copied()
-        .map(char::from)
-    }
+    0x04..=0x1d => return letter(usage, shift),
+    0x1e..=0x27 => return digit(usage, shift),
     0x2c => Some(' '),
     _ => None,
   })
@@ -310,4 +327,33 @@ mod tests {
 
     Ok(())
   }
+}
+
+fn letter(usage: u16, shift: Shift) -> Result<Option<char>, Never> {
+  let base = match shift {
+    Shift::Pressed => b'A',
+    Shift::Clear => b'a',
+  };
+  let code = u16::from(base).within_limits_add(usage.within_limits_subtract(0x04));
+  Ok(char::from_u32(u32::from(code)))
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "the bounded digit number becomes a Rust byte-array index"
+  )
+)]
+fn digit(usage: u16, shift: Shift) -> Result<Option<char>, Never> {
+  let digits = match shift {
+    Shift::Pressed => b"!@#$%^&*()",
+    Shift::Clear => b"1234567890",
+  };
+  Ok(
+    digits
+      .get(usize::from(usage.within_limits_subtract(0x1e)))
+      .copied()
+      .map(char::from),
+  )
 }

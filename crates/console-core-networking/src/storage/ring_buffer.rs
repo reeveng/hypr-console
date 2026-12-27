@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::slice_storage::SliceStorage;
 use crate::storage::BufferRegion;
 use core::cmp;
@@ -81,7 +82,7 @@ impl<'a, T: 'a> RingBuffer<'a, T> {
   ) -> core::result::Result<crate::explicit_answers::Emptiness, console_core_never::Never> {
     let Ok(length) = self.len();
 
-    Ok(crate::explicit_answers::Emptiness::from(length == 0))
+    crate::explicit_answers::Emptiness::of_count(u64::from(length))
   }
 
   pub fn is_full(
@@ -551,12 +552,12 @@ impl<'a, T: 'a> RingBuffer<'a, T> {
     let Ok(()) = crate::slice_storage::copy(data, first);
     let Ok(rest) = crate::slice_storage::region_mut(data, copied..);
     let Ok(second) = self.get_allocated(BufferRegion {
-      offset: offset.saturating_add(copied),
-      size: size.saturating_sub(copied),
+      offset: offset.within_limits_add(copied),
+      size: size.within_limits_subtract(copied),
     });
     let Ok(()) = crate::slice_storage::copy(rest, second);
     let Ok(tail) = console_core_number_conversion::fitted::<_, u32>(second.len());
-    Ok(copied.saturating_add(tail))
+    Ok(copied.within_limits_add(tail))
   }
 
   pub fn dequeue_allocated(

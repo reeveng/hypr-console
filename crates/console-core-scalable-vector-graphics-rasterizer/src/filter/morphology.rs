@@ -1,6 +1,7 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{Error, ImageAxis, ImageRefMut};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -77,7 +78,7 @@ struct Neighborhood {
 impl Neighborhood {
   fn new(operator: MorphologyOperator, Radius(radius): Radius, span: u32) -> Result<Self, Never> {
     let Ok(rounded) = toward_zero_u32(f64::from(radius.ceil()));
-    let length = rounded.saturating_mul(2).min(span);
+    let length = rounded.within_limits_multiply(2).min(span);
     let Ok(floating_width) = nearest_f32_from_u64(u64::from(length));
     let Ok(pivot) = toward_zero_u32(f64::from((floating_width / 2.0).floor()));
 
@@ -127,14 +128,14 @@ fn filter_axis(
       ::core::primitive::u64::wrapping_mul(u64::from(line), u64::from(lines.line_step));
 
     for position in 0..span {
-      let start = position.saturating_sub(neighborhood.pivot);
-      let end = (position.saturating_add(neighborhood.length))
-        .saturating_sub(neighborhood.pivot)
+      let start = position.within_limits_subtract(neighborhood.pivot);
+      let end = (position.within_limits_add(neighborhood.length))
+        .within_limits_subtract(neighborhood.pivot)
         .min(span);
       let Ok(mut accumulated) = neighborhood.neutral();
 
       for offset in start..end {
-        let Ok(location) = index(origin.saturating_add(offset.saturating_mul(step)));
+        let Ok(location) = index(origin.within_limits_add(offset.within_limits_multiply(step)));
 
         match input.get(location) {
           Some(sample) => {
@@ -144,7 +145,7 @@ fn filter_axis(
         }
       }
 
-      let Ok(location) = index(origin.saturating_add(position.saturating_mul(step)));
+      let Ok(location) = index(origin.within_limits_add(position.within_limits_multiply(step)));
 
       match output.get_mut(location) {
         Some(target) => *target = accumulated,

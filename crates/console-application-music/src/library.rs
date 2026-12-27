@@ -12,7 +12,7 @@ use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{self, DirectoryEntry, FileSystem};
 use console_core_never::Never;
 
-pub use console_music_service::library::{
+pub use console_music_library::library::{
   KINDS, Playable, config_path, folder, folder_under, playable, said_in,
 };
 
@@ -181,7 +181,7 @@ mod tests {
     let Ok(listed) = console_core_atomic_writes::LocalFiles::run(things(&root));
     let paths: Vec<_> = listed
       .iter()
-      .filter_map(|item| item.path.file_name())
+      .flat_map(|item| item.path.file_name())
       .collect();
 
     assert_eq!(paths, ["albums", "copy.flac", "track.flac"]);

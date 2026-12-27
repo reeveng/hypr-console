@@ -48,7 +48,7 @@ impl InputDirectory {
     Ok(
       directory
         .flatten()
-        .filter_map(|entry| {
+        .flat_map(|entry| {
           let bytes = entry.file_name().to_bytes();
           bytes
             .starts_with(NODE)

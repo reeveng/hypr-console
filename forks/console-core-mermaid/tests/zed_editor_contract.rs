@@ -1,6 +1,7 @@
 #![cfg(feature = "svg")]
 #![recursion_limit = "256"]
 
+use console_core_iteration::reject::*;
 use merman::svg::{
     CssOverridePolicy, CssOverridePostprocessor, ScopedCssPostprocessor, SvgPipeline,
     SvgRenderOptions,
@@ -148,7 +149,7 @@ fn numeric_value_is_finite(value: &str) -> bool {
         .split(|character: char| {
             !character.is_ascii_alphanumeric() && !matches!(character, '.' | '+' | '-')
         })
-        .filter(|token| !token.is_empty())
+        .reject(|token| token.is_empty())
         .all(|token| {
             let number = [
                 "px", "rem", "em", "pt", "pc", "cm", "mm", "in", "ex", "deg", "rad",
@@ -173,7 +174,7 @@ fn visual_attribute_is_finite(name: &str, value: &str) -> bool {
         }
         "style" => value
             .split(';')
-            .filter_map(|declaration| declaration.split_once(':'))
+            .flat_map(|declaration| declaration.split_once(':'))
             .all(|(property, value)| match property.trim() {
                 "transform" => visual_attribute_is_finite("transform", value),
                 "fill" | "stroke" => visual_attribute_is_finite(property.trim(), value),
@@ -319,7 +320,7 @@ fn fallback_content<'a, 'input>(group: roxmltree::Node<'a, 'input>) -> roxmltree
     let mut definitions = group
         .document()
         .descendants()
-        .filter(|node| node.attribute("id") == Some(id));
+        .reject(|node| node.attribute("id") != Some(id));
     let content = definitions.next().expect("fallback href must resolve");
     assert!(
         definitions.next().is_none(),
@@ -337,7 +338,7 @@ fn fallback_text_style(svg: &str, label: &str) -> String {
     let document = roxmltree::Document::parse(svg).expect("valid Zed SVG XML");
     document
         .descendants()
-        .filter(|group| group.attribute("data-merman-foreignobject") == Some("fallback"))
+        .reject(|group| group.attribute("data-merman-foreignobject") != Some("fallback"))
         .flat_map(|group| fallback_content(group).descendants())
         .find(|node| {
             node.has_tag_name("text") && node.text().is_some_and(|text| text.trim() == label)
@@ -620,15 +621,15 @@ fn zed_like_pipeline_decodes_double_escaped_entities_in_fallback_text() {
     let doc = roxmltree::Document::parse(&svg).expect("valid SVG");
     let fallback_labels: Vec<_> = doc
         .descendants()
-        .filter(|node| node.attribute("data-merman-foreignobject") == Some("fallback"))
+        .reject(|node| node.attribute("data-merman-foreignobject") != Some("fallback"))
         .map(|group| {
             let rows: Vec<_> = fallback_content(group)
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .map(|node| {
                     node.descendants()
-                        .filter(|node| node.is_text())
-                        .filter_map(|node| node.text())
+                        .reject(|node| !node.is_text())
+                        .flat_map(|node| node.text())
                         .collect::<String>()
                 })
                 .collect();

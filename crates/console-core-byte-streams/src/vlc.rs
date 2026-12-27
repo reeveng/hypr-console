@@ -6,6 +6,8 @@
 //! first, so a jump is an offset into one flat list, and a sparse codebook is one whose
 //! blocks are allowed to have holes, which read as a value of nothing and no length.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -17,8 +19,14 @@ use console_core_number_conversion::{fitted, index};
 
 use super::finished;
 
-const MOST_BITS_PER_READ: NonZeroU8 = NonZeroU8::MIN.saturating_add(15);
-const DEFAULT_BITS_PER_READ: NonZeroU8 = NonZeroU8::MIN.saturating_add(3);
+const MOST_BITS_PER_READ: NonZeroU8 = {
+  let Ok(value) = WithinLimits(NonZeroU8::MIN).add(15);
+  value
+};
+const DEFAULT_BITS_PER_READ: NonZeroU8 = {
+  let Ok(value) = WithinLimits(NonZeroU8::MIN).add(3);
+  value
+};
 const MAX_BLOCK_ENTRIES: u32 = 1 << MOST_BITS_PER_READ.get();
 
 fn overflowed<T>() -> io::Result<T> {
@@ -267,7 +275,7 @@ impl CodebookBuilder {
 
   pub fn bits_per_read(&mut self, max_bits_per_read: u8) -> Result<&mut Self, Never> {
     self.max_bits_per_block = NonZeroU8::MIN
-      .saturating_add(max_bits_per_read.saturating_sub(1))
+      .within_limits_add(max_bits_per_read.within_limits_subtract(1))
       .min(MOST_BITS_PER_READ);
 
     Ok(self)
@@ -350,12 +358,12 @@ impl CodebookBuilder {
   ) -> io::Result<()> {
     let per = self.max_bits_per_block;
     let mask = !u32::MAX.wrapping_shl(u32::from(per.get()));
-    let descents = word.length.saturating_sub(1) / per;
+    let descents = word.length.within_limits_subtract(1) / per;
     let mut length = word.length;
     let mut parent = 0_u32;
 
     for _descent in 0..descents {
-      length = length.saturating_sub(per.get());
+      length = length.within_limits_subtract(per.get());
 
       let Ok(prefix) = fitted::<u32, u16>(word.code.wrapping_shr(u32::from(length)) & mask);
       let next = child(blocks, parent, prefix, per.get())?;
@@ -364,7 +372,7 @@ impl CodebookBuilder {
     }
 
     let Ok(prefix) = fitted::<u32, u16>(
-      word.code & mask.wrapping_shr(u32::from(per.get().saturating_sub(length))),
+      word.code & mask.wrapping_shr(u32::from(per.get().within_limits_subtract(length))),
     );
     let Ok(at) = index(parent);
 
@@ -393,7 +401,7 @@ impl CodebookBuilder {
   fn lookup_table<E: CodebookEntry>(&self, blocks: &[CodebookBlock<E>]) -> io::Result<Vec<E>> {
     let root = block(blocks, 0)?;
     let first = E::new_jump(1, root.width);
-    let end = 1_u32.saturating_add(1_u32.wrapping_shl(u32::from(root.width)));
+    let end = 1_u32.within_limits_add(1_u32.wrapping_shl(u32::from(root.width)));
     let layout = Layout {
       queue: VecDeque::from([0]),
       table: vec![first],
@@ -422,8 +430,8 @@ impl CodebookBuilder {
     let laying = block(blocks, id)?;
     let Ok(base) = fitted::<_, u32>(layout.table.len());
     let span = 1_u32.wrapping_shl(u32::from(laying.width));
-    let needed = base.saturating_add(span);
-    let bounded = needed.min(E::JUMP_OFFSET_MAX.saturating_add(MAX_BLOCK_ENTRIES));
+    let needed = base.within_limits_add(span);
+    let bounded = needed.min(E::JUMP_OFFSET_MAX.within_limits_add(MAX_BLOCK_ENTRIES));
 
     match needed.cmp(&bounded) {
       Ordering::Equal => {}
@@ -450,7 +458,7 @@ impl CodebookBuilder {
     let Ok(jumps) = fitted::<_, u32>(laying.nodes.len());
     let values = self.values_laid(&mut layout.table, laying, base)?;
 
-    match (self.shape, jumps.saturating_add(values).cmp(&span)) {
+    match (self.shape, jumps.within_limits_add(values).cmp(&span)) {
       (Shape::Sparse, Ordering::Less | Ordering::Equal | Ordering::Greater)
       | (Shape::Complete, Ordering::Equal) => Ok(layout),
       (Shape::Complete, Ordering::Less | Ordering::Greater) => incomplete(),
@@ -471,7 +479,7 @@ impl CodebookBuilder {
       Ordering::Greater => overflowed(),
       Ordering::Less | Ordering::Equal => {
         let Ok(offset) = self.placed(u32::from(jump.prefix), jump.width);
-        let Ok(at) = index(jump.base.saturating_add(offset));
+        let Ok(at) = index(jump.base.within_limits_add(offset));
         let slot = layout
           .table
           .get_mut(at)
@@ -480,7 +488,7 @@ impl CodebookBuilder {
         *slot = E::new_jump(layout.end, beneath.width);
         layout.end = layout
           .end
-          .saturating_add(1_u32.wrapping_shl(u32::from(beneath.width)));
+          .within_limits_add(1_u32.wrapping_shl(u32::from(beneath.width)));
 
         Ok(())
       }
@@ -496,14 +504,14 @@ impl CodebookBuilder {
     let mut laid = 0_u32;
 
     for value in laying.values.iter() {
-      let spare = u32::from(laying.width.saturating_sub(value.width));
+      let spare = u32::from(laying.width.within_limits_subtract(value.width));
       let first = u32::from(value.prefix).wrapping_shl(spare);
       let count = 1_u32.wrapping_shl(spare);
       let entry = E::new_value(value.value, value.width);
 
-      for prefix in first..first.saturating_add(count) {
+      for prefix in first..first.within_limits_add(count) {
         let Ok(offset) = self.placed(prefix, laying.width);
-        let Ok(at) = index(base.saturating_add(offset));
+        let Ok(at) = index(base.within_limits_add(offset));
         let slot = table
           .get_mut(at)
           .ok_or_else(|| io::Error::other("core (io): codebook is incomplete"))?;
@@ -511,7 +519,7 @@ impl CodebookBuilder {
         *slot = entry;
       }
 
-      laid = laid.saturating_add(count);
+      laid = laid.within_limits_add(count);
     }
 
     Ok(laid)

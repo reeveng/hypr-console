@@ -17,6 +17,8 @@
 //! as having them, which is how the upstream reader answered and so how faces
 //! were found before it was read here.
 
+use console_core_iteration::reject::*;
+
 #[cfg(not(feature = "std"))]
 use alloc::{string::String, vec::Vec};
 
@@ -273,12 +275,12 @@ fn collect_families<'a>(
   identifier: NameId,
   names: impl Iterator<Item = FaceName<'a>> + Clone,
 ) -> Result<Vec<(String, Language)>, Never> {
-  let matching = names.filter(|name| name.identifier == identifier);
+  let matching = names.reject(|name| name.identifier != identifier);
   let mut families = Vec::new();
 
   for name in matching
     .clone()
-    .filter(|name| name.encoding == NameEncoding::Unicode)
+    .reject(|name| name.encoding != NameEncoding::Unicode)
   {
     let Ok(decoded) = name_to_unicode(&name);
 
@@ -293,7 +295,7 @@ fn collect_families<'a>(
     None => {
       families.extend(
         matching
-          .filter(|name| name.encoding == NameEncoding::MacintoshRoman)
+          .reject(|name| name.encoding != NameEncoding::MacintoshRoman)
           .find_map(|name| {
             let Ok(decoded) = name_to_unicode(&name);
 

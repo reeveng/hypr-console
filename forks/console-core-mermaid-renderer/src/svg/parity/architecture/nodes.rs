@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::model::Bounds;
 use crate::svg::icon_registry::{IconIdScope, IconIdScopePrefix};
 use crate::text::TextMeasurer;
@@ -105,7 +106,7 @@ pub(super) fn push_architecture_services_and_junctions<O: SvgOutput>(
         for (service_index, svc) in model
             .nodes
             .iter()
-            .filter(|node| node.node_type == ArchitectureNodeKind::Service)
+            .reject(|node| node.node_type != ArchitectureNodeKind::Service)
             .enumerate()
         {
             checkpoints.checkpoint()?;
@@ -139,7 +140,7 @@ pub(super) fn push_architecture_services_and_junctions<O: SvgOutput>(
                 .title
                 .as_deref()
                 .map(str::trim)
-                .filter(|t| !t.is_empty())
+                .reject(|t| t.is_empty())
                 .map(|title| {
 
                     write_architecture_service_title(
@@ -304,7 +305,7 @@ pub(super) fn push_architecture_services_and_junctions<O: SvgOutput>(
         for junction in model
             .nodes
             .iter()
-            .filter(|node| node.node_type == ArchitectureNodeKind::Junction)
+            .reject(|node| node.node_type != ArchitectureNodeKind::Junction)
         {
             checkpoints.checkpoint()?;
             let (x, y) = match node_xy
@@ -403,7 +404,7 @@ pub(super) fn push_architecture_groups<'a, O: SvgOutput>(
             let mut shifted_x1 = x1;
             let mut shifted_y1 = y1;
 
-            match grp.icon.map(str::trim).filter(|t| !t.is_empty()) {
+            match grp.icon.map(str::trim).reject(|t| t.is_empty()) {
                 Some(icon) => {
                     let _ = write!(
                         out,
@@ -448,7 +449,7 @@ pub(super) fn push_architecture_groups<'a, O: SvgOutput>(
                 .as_deref()
                 .and_then(|styles| styles.group_title_style(group_index));
             let (group_title_bounds, group_writer_facts) = if let Some(title) =
-                grp.title.map(str::trim).filter(|t| !t.is_empty())
+                grp.title.map(str::trim).reject(|t| t.is_empty())
             {
                 let lines = wrap_svg_words_to_lines(title, w, text_measurer, &settings.text_style);
                 let title_x = shifted_x1 + settings.half_icon + 4.0;

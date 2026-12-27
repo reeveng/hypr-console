@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
@@ -56,7 +57,7 @@ impl VennTypographyThemePlan {
                     .family_mechanism_routes()
                     .iter()
                     .copied()
-                    .filter_map(|route| match route.mechanism() {
+                    .flat_map(|route| match route.mechanism() {
                         FamilyThemeMechanism::RuleFacet {
                             rule_index,
                             target: ThemeTarget::Text,
@@ -97,7 +98,7 @@ impl VennTypographyThemePlan {
                 let circles = css_binding
                     .areas
                     .iter()
-                    .filter_map(|area| match area {
+                    .flat_map(|area| match area {
                         VennAreaPaintBinding::Circle(circle) => Some(circle),
                         VennAreaPaintBinding::Intersection { .. } => None,
                     })
@@ -128,7 +129,7 @@ impl VennTypographyThemePlan {
                     .collect::<Vec<_>>();
                 let source_label = circles
                     .iter()
-                    .zip(layout.areas.iter().filter(|area| area.sets.len() == 1))
+                    .zip(layout.areas.iter().reject(|area| area.sets.len() != 1))
                     .map(|(circle, area)| {
                         circle.source_text_owned || super::rendered_area_label(area).trim().is_empty()
                     })
@@ -136,8 +137,8 @@ impl VennTypographyThemePlan {
                 let visible_label_sources = source_label
                     .iter()
                     .copied()
-                    .zip(layout.areas.iter().filter(|area| area.sets.len() == 1))
-                    .filter(|(_, area)| !super::rendered_area_label(area).trim().is_empty())
+                    .zip(layout.areas.iter().reject(|area| area.sets.len() != 1))
+                    .reject(|(_, area)| super::rendered_area_label(area).trim().is_empty())
                     .map(|(owned, _)| owned)
                     .collect::<Vec<_>>();
                 let node = StaticSurfacePaint::resolve(
@@ -158,7 +159,7 @@ impl VennTypographyThemePlan {
                 for (index, circle) in css_binding
                     .areas
                     .iter_mut()
-                    .filter_map(|area| match area {
+                    .flat_map(|area| match area {
                         VennAreaPaintBinding::Circle(circle) => Some(circle),
                         VennAreaPaintBinding::Intersection { .. } => None,
                     })
@@ -310,7 +311,7 @@ impl VennTypographyThemePlan {
             let Some(fill) = self
                 .text_fill
                 .as_ref()
-                .filter(|fill| fill.rule_index() == *rule_index)
+                .reject(|fill| fill.rule_index() != *rule_index)
             else {
                 evidence.mark_not_applicable(key_4.clone());
                 continue;

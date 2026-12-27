@@ -1,4 +1,7 @@
 #[cfg(feature = "editor-facts")]
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::WithinLimitsAdd;
+#[cfg(feature = "editor-facts")]
 use crate::SourceSpan;
 #[cfg(feature = "editor-facts")]
 use crate::family::EditorFactsDemand;
@@ -84,7 +87,7 @@ impl SequenceSyntax {
         let mut emitted = 0usize;
         let controlled_events = events.into_iter().take_while(|_| {
             let active = !emitted.is_multiple_of(128) || control.checkpoint().is_ok();
-            emitted = emitted.saturating_add(1);
+            emitted = emitted.within_limits_add(1);
             active
         });
         let mut arena = ActionArena::default();
@@ -750,7 +753,7 @@ fn sequence_box_name_and_selection(
     code: &str,
 ) -> Option<(String, SourceSpan)> {
     let raw = code.get(start..end).unwrap_or(text);
-    let leading = raw.len().saturating_sub(raw.trim_start().len());
+    let leading = raw.len().within_limits_subtract(raw.trim_start().len());
     let trailing = raw.trim_end().len();
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -759,7 +762,7 @@ fn sequence_box_name_and_selection(
 
     let (color, title_candidate) = split_box_color_and_title(trimmed);
     let title_start = if is_css_color_value(color) {
-        trimmed.len().saturating_sub(title_candidate.len())
+        trimmed.len().within_limits_subtract(title_candidate.len())
     } else {
         0
     };
@@ -779,6 +782,8 @@ fn sequence_box_name_and_selection(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
+
     #[cfg(feature = "compat-json")]
     #[cfg(feature = "editor-facts")]
     use super::super::compat::parse_sequence_json_and_editor_facts;
@@ -1085,12 +1090,12 @@ mod tests {
         let alice: Vec<_> = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "Alice")
+            .reject(|symbol| symbol.name != "Alice")
             .collect();
         let bob: Vec<_> = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "Bob")
+            .reject(|symbol| symbol.name != "Bob")
             .collect();
         assert_eq!(alice[0].role, EditorSemanticRole::Entity);
         assert_eq!(alice[0].kind, EditorSemanticKind::Variable);
@@ -1133,7 +1138,7 @@ mod tests {
             let occurrences: Vec<_> = facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == name)
+                .reject(|symbol| symbol.name != name)
                 .collect();
             assert_eq!(occurrences.len(), 2);
             assert_eq!(occurrences[0].role, EditorSemanticRole::Entity);
@@ -1164,7 +1169,7 @@ mod tests {
         let missing: Vec<_> = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "Missing")
+            .reject(|symbol| symbol.name != "Missing")
             .collect();
 
         assert_eq!(missing.len(), 3);

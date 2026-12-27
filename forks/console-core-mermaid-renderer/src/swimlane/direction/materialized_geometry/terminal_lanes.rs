@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use super::common::*;
 use crate::Result;
 use crate::swimlane::direction::LayoutWorkBudget;
@@ -327,7 +328,7 @@ pub(in crate::swimlane::direction) fn separate_shared_rendered_terminal_lanes(
     ];
 
     for _ in 0..MAX_ITERATIONS {
-        work_budget.charge(layout.original_edges.len().saturating_mul(2))?;
+        work_budget.charge(layout.original_edges.len().within_limits_multiply(2))?;
         let lanes: Vec<_> = (0..layout.original_edges.len())
             .flat_map(|edge_index| {
                 [
@@ -403,7 +404,7 @@ pub(in crate::swimlane::direction) fn separate_shared_rendered_terminal_lanes(
                             continue 'over_shift_5;
                         };
 
-                        work_budget.charge(lanes.len().saturating_sub(1))?;
+                        work_budget.charge(lanes.len().within_limits_subtract(1))?;
                         let conflicts = lanes.iter().any(|other| {
                             other.edge_index != lane.edge_index
                                 && (exact_terminal_lane_conflict(&next_lane, other)

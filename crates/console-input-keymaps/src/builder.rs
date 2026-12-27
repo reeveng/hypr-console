@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::GroupType;
 use crate::KeyRepeat;
 use crate::Keycode;
@@ -48,22 +49,36 @@ impl Redirect {
 
     Ok(
       match ::core::cmp::PartialOrd::partial_cmp(&(at), &(groups.get())) {
-        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => match self {
-          Redirect::Wrap => at % groups,
-          Redirect::Clamp => {
-            match ::core::cmp::PartialOrd::partial_cmp(&(at.cast_signed()), &(0)) {
-              Some(::core::cmp::Ordering::Less) => 0,
-              Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-                groups.get().saturating_sub(1)
-              }
-            }
-          }
-          Redirect::Fixed(fixed) => fixed,
-        },
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          let Ok(redirected) = self.beyond(at, groups);
+          redirected
+        }
         Some(::core::cmp::Ordering::Less) | None => at,
       },
     )
   }
+
+  fn beyond(self, at: u32, groups: NonZeroU32) -> Result<u32, Never> {
+    Ok(match self {
+      Redirect::Wrap => at % groups,
+      Redirect::Clamp => {
+        let Ok(clamped) = clamp_group(at, groups);
+        clamped
+      }
+      Redirect::Fixed(fixed) => fixed,
+    })
+  }
+}
+
+fn clamp_group(at: u32, groups: NonZeroU32) -> Result<u32, Never> {
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(&(at.cast_signed()), &(0)) {
+      Some(::core::cmp::Ordering::Less) => 0,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        groups.get().within_limits_subtract(1)
+      }
+    },
+  )
 }
 
 #[derive(Clone, Default, Debug)]

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::network_byte_order::NetworkEndian;
 
 use super::{Error, Result};
@@ -490,7 +491,7 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
           Some(lladdr_2) => {
             let Ok(length) =
               NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_2).buffer_len();
-            offset = u32::saturating_add(offset, length);
+            offset = u32::within_limits_add(offset, length);
           }
           None => {}
         }
@@ -498,7 +499,7 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
         match mtu {
           Some(mtu_2) => {
             let Ok(length) = NeighborDiscoveryOptionRepresentation::Mtu(mtu_2).buffer_len();
-            offset = u32::saturating_add(offset, length);
+            offset = u32::within_limits_add(offset, length);
           }
           None => {}
         }
@@ -523,7 +524,7 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
           Some(lladdr_3) => {
             let Ok(length) =
               NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(lladdr_3).buffer_len();
-            offset = u32::saturating_add(offset, length);
+            offset = u32::within_limits_add(offset, length);
           }
           None => {}
         }
@@ -541,7 +542,7 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
           Some(lladdr_4) => {
             let Ok(length) =
               NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_4).buffer_len();
-            offset = u32::saturating_add(offset, length);
+            offset = u32::within_limits_add(offset, length);
           }
           None => {}
         }

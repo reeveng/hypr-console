@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -39,7 +40,7 @@ impl BlockCssThemeBinding {
         let declarations = |styles: &[String]| {
             styles
                 .iter()
-                .filter_map(|style| crate::mermaid_style::parse_safe_style_decl(style))
+                .flat_map(|style| crate::mermaid_style::parse_safe_style_decl(style))
                 .map(|(key, value)| (key.to_owned(), value.to_owned()))
                 .collect()
         };
@@ -93,7 +94,7 @@ impl BlockCssThemeBinding {
             .unwrap_or(edge_stroke_width_px)
             .trim()
             .parse::<f64>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
-            .filter(|value| value.is_finite());
+            .reject(|value| !value.is_finite());
         let palette_look = match config
             .get("look")
             .and_then(|look| match look {
@@ -101,9 +102,9 @@ impl BlockCssThemeBinding {
                 Value::Number(value) => Some(value.to_string()),
                 _ => None,
             })
-            .filter(|look: &String| {
-                !look.is_empty()
-                    && look
+            .reject(|look: &String| {
+                look.is_empty()
+                    || !look
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
             }) {
@@ -117,7 +118,7 @@ impl BlockCssThemeBinding {
             let backgrounds = config
                 .pointer("/themeVariables/bkgColorArray")
                 .and_then(Value::as_array)
-                .filter(|v| !v.is_empty());
+                .reject(|v| v.is_empty());
 
             match config
                 .pointer("/themeVariables/borderColorArray")

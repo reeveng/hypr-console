@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::xkb::code::Code;
 use crate::xkb::interner::Interned;
 use crate::xkb::interner::Interner;
@@ -69,6 +70,17 @@ enum Cached {
   Unread,
 }
 
+fn push_later_sub_dir(ty: CodeType, directory: &mut PathBuf) -> Result<(), Never> {
+  match ty {
+    CodeType::Geometry => directory.push("geometry"),
+    CodeType::Keymap => directory.push("keymap"),
+    CodeType::Rules => directory.push("rules"),
+    CodeType::Keycodes | CodeType::Types | CodeType::Compat | CodeType::Symbols => {}
+  }
+
+  Ok(())
+}
+
 impl CodeType {
   fn push_sub_dir(self, directory: &mut PathBuf) -> Result<(), Never> {
     match self {
@@ -76,9 +88,9 @@ impl CodeType {
       CodeType::Types => directory.push("types"),
       CodeType::Compat => directory.push("compat"),
       CodeType::Symbols => directory.push("symbols"),
-      CodeType::Geometry => directory.push("geometry"),
-      CodeType::Keymap => directory.push("keymap"),
-      CodeType::Rules => directory.push("rules"),
+      CodeType::Geometry | CodeType::Keymap | CodeType::Rules => {
+        let Ok(()) = push_later_sub_dir(self, directory);
+      }
     }
 
     Ok(())
@@ -115,13 +127,15 @@ impl CodeLoader {
         let Ok(relative) = RelativeName::new(wanted);
 
         match relative {
-          Some(relative_name) => CodeIterTy::Relative(Relative {
-            at: 0,
+          Some(relative_name) => CodeIterTy::Relative {
             directories: self.include_paths.iter(),
-            path: relative_name,
-            ty,
-            full_path: &mut self.full_path,
-          }),
+            search: Relative {
+              at: 0,
+              path: relative_name,
+              ty,
+              full_path: &mut self.full_path,
+            },
+          },
           None => CodeIterTy::Rejected { path: Some(wanted) },
         }
       }
@@ -142,14 +156,20 @@ pub(crate) struct CodeIter<'a> {
 }
 
 enum CodeIterTy<'a> {
-  Absolute { path: Option<&'a Path> },
-  Relative(Relative<'a>),
-  Rejected { path: Option<&'a Path> },
+  Absolute {
+    path: Option<&'a Path>,
+  },
+  Relative {
+    directories: slice::Iter<'a, PathBuf>,
+    search: Relative<'a>,
+  },
+  Rejected {
+    path: Option<&'a Path>,
+  },
 }
 
 struct Relative<'a> {
   at: u32,
-  directories: slice::Iter<'a, PathBuf>,
   path: RelativeName<'a>,
   ty: CodeType,
   full_path: &'a mut PathBuf,
@@ -185,63 +205,96 @@ impl Iterator for CodeIter<'_> {
     match &mut self.ty {
       CodeIterTy::Absolute { path } => {
         let wanted = path.take()?;
-        let Ok(remembered) = cached(self.entry, 0);
-
-        match remembered {
-          Cached::Found(code) => Some(Ok((code.path, code.code))),
-          Cached::Absent => None,
-          Cached::Unread => {
-            let Ok(outcome) = read(self.entry, wanted, self.files);
-            outcome
-          }
-        }
+        let Ok(outcome) = next_absolute(self.entry, wanted, self.files);
+        outcome
       }
-      CodeIterTy::Relative(relative) => {
-        let Ok(found) = relative.next(self.entry, self.files);
+      CodeIterTy::Relative { directories, search } => {
+        let Ok(found) = search.next_in(directories, self.entry, self.files);
         found
       }
       CodeIterTy::Rejected { path } => {
         let wanted = path.take()?;
-        Some(Err(CodeLoaderError {
-          path: wanted.display().to_string(),
-          err: io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "relative include must stay inside its search directory",
-          ),
-        }))
+        Some(rejected_include(wanted))
       }
     }
   }
 }
 
+fn next_absolute(
+  entry: &mut Vec<Option<CodeFromPath>>,
+  wanted: &Path,
+  files: &mut dyn FileSystem,
+) -> Result<Option<Loaded>, Never> {
+  let Ok(remembered) = cached(entry, 0);
+
+  Ok(match remembered {
+    Cached::Found(code) => Some(Ok((code.path, code.code))),
+    Cached::Absent => None,
+    Cached::Unread => {
+      let Ok(outcome) = read(entry, wanted, files);
+      outcome
+    }
+  })
+}
+
+fn rejected_include(wanted: &Path) -> Loaded {
+  Err(CodeLoaderError {
+    path: wanted.display().to_string(),
+    err: io::Error::new(
+      io::ErrorKind::InvalidInput,
+      "relative include must stay inside its search directory",
+    ),
+  })
+}
+
 impl Relative<'_> {
-  fn next(
+  fn next_in(
     &mut self,
+    directories: &mut slice::Iter<'_, PathBuf>,
     entry: &mut Vec<Option<CodeFromPath>>,
     files: &mut dyn FileSystem,
   ) -> Result<Option<Loaded>, Never> {
-    for directory in self.directories.by_ref() {
-      let Ok(remembered) = cached(entry, self.at);
-      self.at = self.at.saturating_add(1);
+    for directory in directories {
+      let Ok(found) = self.step_directory(directory, entry, files);
 
-      match remembered {
-        Cached::Found(code) => return Ok(Some(Ok((code.path, code.code)))),
-        Cached::Absent => {}
-        Cached::Unread => {
-          self.full_path.clone_from(directory);
-          let Ok(()) = self.ty.push_sub_dir(self.full_path);
-          self.full_path.push(&self.path);
-          let Ok(outcome) = read(entry, self.full_path.as_path(), files);
-
-          match outcome {
-            Some(found) => return Ok(Some(found)),
-            None => {}
-          }
-        }
+      match found {
+        Some(loaded) => return Ok(Some(loaded)),
+        None => {}
       }
     }
 
     Ok(None)
+  }
+
+  fn step_directory(
+    &mut self,
+    directory: &PathBuf,
+    entry: &mut Vec<Option<CodeFromPath>>,
+    files: &mut dyn FileSystem,
+  ) -> Result<Option<Loaded>, Never> {
+    let Ok(remembered) = cached(entry, self.at);
+    self.at = self.at.within_limits_add(1);
+
+    Ok(match remembered {
+      Cached::Found(code) => Some(Ok((code.path, code.code))),
+      Cached::Absent => None,
+      Cached::Unread => {
+        let Ok(found) = self.read_unread(directory, entry, files);
+        found
+      }
+    })
+  }
+
+  fn read_unread(
+    &mut self,
+    directory: &PathBuf,
+    entry: &mut Vec<Option<CodeFromPath>>,
+    files: &mut dyn FileSystem,
+  ) -> Result<Option<Loaded>, Never> {
+    self.full_path.clone_from(directory);
+    let Ok(()) = self.ty.push_sub_dir(self.full_path);
+    self.full_path.push(&self.path);
+    read(entry, self.full_path.as_path(), files)
   }
 }
 

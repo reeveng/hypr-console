@@ -1,5 +1,6 @@
 //! Shared helpers for state diagram layout.
 
+use console_core_iteration::reject::*;
 use super::StateNode;
 pub(super) use crate::config::config_f64;
 #[cfg(test)]
@@ -229,7 +230,7 @@ impl<'a> StateConfigView<'a> {
     #[must_use]
     pub(crate) fn html_label_wrapping_width(&self) -> f64 {
         match config_f64_css_px(self.state_config, &["wrappingWidth"])
-            .filter(|width| !::core::matches!(::core::primitive::f64::classify(*width), ::core::num::FpCategory::Zero))
+            .reject(|width| ::core::matches!(::core::primitive::f64::classify(*width), ::core::num::FpCategory::Zero))
             .or_else(|| config_f64_css_px(self.flowchart_config, &["wrappingWidth"])) {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => DEFAULT_HTML_LABEL_WRAPPING_WIDTH,
@@ -270,7 +271,7 @@ impl<'a> StateConfigView<'a> {
     fn layout_spacing(&self, key: &str, default: f64) -> f64 {
         let renderer_spacing = match self
             .state_compat_f64(key)
-            .filter(|value| !::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
+            .reject(|value| ::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => default,
         };

@@ -37,6 +37,8 @@
 //! the way a lint is registered warned: its words are planned and counted, and
 //! `check` holds them only once the heading drops the mark.
 
+use console_core_iteration::reject::*;
+
 mod analyzer;
 mod definitions;
 mod lexing;
@@ -71,7 +73,7 @@ fn tracked(root: &Path, paths: &[String]) -> std::io::Result<Vec<String>> {
 
     Ok(String::from_utf8_lossy(&listed.stdout)
         .lines()
-        .filter(|file| file.ends_with(".rs") && root.join(file).is_file())
+        .reject(|file| !file.ends_with(".rs") || !root.join(file).is_file())
         .map(str::to_string)
         .collect())
 }
@@ -113,7 +115,7 @@ fn plan(root: &Path, paths: &[String]) -> std::io::Result<ExitCode> {
             .get(file.as_str())
             .into_iter()
             .flatten()
-            .filter(|(key, right)| plan::settled(right) && !keys.contains(key))
+            .reject(|(key, right)| !plan::settled(right) || keys.contains(key))
             .collect();
 
         if found.is_empty() && applied.is_empty() {
@@ -158,7 +160,7 @@ fn everywhere(root: &Path, files: &[String], settled: &BTreeMap<String, String>)
         let src = std::fs::read_to_string(&path)?;
         let code = blank(&src);
         let mut new = src.clone();
-        let mut hits: Vec<(usize, &str)> = identifiers(&code).filter(|(_, word)| settled.contains_key(*word)).collect();
+        let mut hits: Vec<(usize, &str)> = identifiers(&code).reject(|(_, word)| !settled.contains_key(*word)).collect();
 
         for (old, _) in settled {
             for (at, _) in src.match_indices(&format!("{{{old}")) {
@@ -183,7 +185,7 @@ fn everywhere(root: &Path, files: &[String], settled: &BTreeMap<String, String>)
             continue;
         }
         let before: std::collections::BTreeSet<&str> = identifiers(&code).map(|(_, word)| word).collect();
-        let clash: Vec<&str> = settled.iter().filter(|(old, new)| before.contains(old.as_str()) && before.contains(new.as_str())).map(|(_, new)| new.as_str()).collect();
+        let clash: Vec<&str> = settled.iter().reject(|(old, new)| !before.contains(old.as_str()) || !before.contains(new.as_str())).map(|(_, new)| new.as_str()).collect();
 
         for (at, word) in hits.into_iter().rev() {
             new.replace_range(at..at + word.len(), &settled[word]);
@@ -200,12 +202,12 @@ fn everywhere(root: &Path, files: &[String], settled: &BTreeMap<String, String>)
 
 fn apply(root: &Path, paths: &[String]) -> std::io::Result<ExitCode> {
     let mut chosen: Plan = plan::read(root)?;
-    let textual: BTreeMap<String, String> = chosen.remove(EVERYWHERE).unwrap_or_default().into_iter().filter(|(_, right)| plan::settled(right)).collect();
+    let textual: BTreeMap<String, String> = chosen.remove(EVERYWHERE).unwrap_or_default().into_iter().reject(|(_, right)| !plan::settled(right)).collect();
     let files = tracked(root, paths)?;
     let mut work: Vec<(String, String, String)> = chosen
         .into_iter()
-        .filter(|(file, _)| files.contains(file))
-        .flat_map(|(file, keys)| keys.into_iter().filter(|(_, right)| plan::settled(right)).map(move |(key, right)| (file.clone(), key, right)))
+        .reject(|(file, _)| !files.contains(file))
+        .flat_map(|(file, keys)| keys.into_iter().reject(|(_, right)| !plan::settled(right)).map(move |(key, right)| (file.clone(), key, right)))
         .collect();
     let mut refused = 0;
 

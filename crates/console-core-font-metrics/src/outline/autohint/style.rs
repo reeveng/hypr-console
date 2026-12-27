@@ -1,5 +1,6 @@
 //! Styles, scripts and glyph style mapping.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
 
@@ -435,7 +436,7 @@ impl GlyphStyleMap {
       reverse_map
         .into_iter()
         .enumerate()
-        .filter_map(
+        .flat_map(
           move |(mapped, style_ix)| match console_core_computer_concepts::Equality::from(
             mapped
               == ({
@@ -638,7 +639,7 @@ impl GlyphStyleMap {
         match Ok::<_, console_core_never::Never>(
           match STYLE_RANGES.binary_search_by(|x| x.first.cmp(&ch)) {
             Ok(i) => i,
-            Err(i) => i.saturating_sub(1),
+            Err(i) => i.within_limits_subtract(1),
           },
         ) {
           ::core::result::Result::Ok(ix) => ix,

@@ -5,6 +5,7 @@
 //! timing line or an old frame cannot satisfy them. Closing follows directly
 //! after Drawn, and Gone confirms the host finished releasing the panel.
 
+use console_core_iteration::reject::*;
 use console_core_geometry::Point;
 use console_core_time::Duration;
 use std::collections::BTreeSet;
@@ -75,38 +76,42 @@ const NOTHING_UP: &str = r#"{"eDP-1":{"levels":{
     "2":[{"namespace":"console-bar","h":40}]}}}"#;
 
 fn without_a_screen(stage: &mut Here) -> CheckResult {
-  stage.set_layers(THE_PANEL_ALONE)?;
+  let () = stood_down(stage)?;
+  let () = under_keyboard(stage)?;
 
+  acting_again(stage)
+}
+
+fn stood_down(stage: &mut Here) -> CheckResult {
+  let () = stage.set_layers(THE_PANEL_ALONE)?;
   let Ok(alone) = stage.input_handling();
 
   same(&alone, &InputHandling::Enabled, || {
     "a panel up and the daemon has stood down, so no button on it does anything".to_string()
-  })?;
+  })
+}
 
-  stage.set_layers(OVER_A_PANEL)?;
-  stage.press("legion-right")?;
-  stage.press("b")?;
-
+fn under_keyboard(stage: &mut Here) -> CheckResult {
+  let () = stage.set_layers(OVER_A_PANEL)?;
+  let () = stage.press("legion-right")?;
+  let () = stage.press("b")?;
   let Ok(()) = stage.settle(TURNS);
   let Ok(under) = stage.commands();
 
   empty(under, || {
     format!("the daemon acted under the keyboard: {under:?}")
-  })?;
+  })
+}
 
-  stage.set_layers(NOTHING_UP)?;
-
+fn acting_again(stage: &mut Here) -> CheckResult {
+  let () = stage.set_layers(NOTHING_UP)?;
   let Ok(after) = stage.input_handling();
-
-  same(&after, &InputHandling::Enabled, || {
+  let () = same(&after, &InputHandling::Enabled, || {
     "the keyboard went and the daemon is still standing down".to_string()
   })?;
-
   let Ok(commands) = stage.commands();
   let Ok(before) = console_core_number_conversion::fitted::<_, u32>(commands.len());
-
-  stage.press("legion-right")?;
-
+  let () = stage.press("legion-right")?;
   let Ok(()) = stage.settle(TURNS);
   let Ok(again) = stage.commands();
   let Ok(after_2) = console_core_number_conversion::fitted::<_, u32>(again.len());
@@ -170,7 +175,7 @@ fn put_away_at_once(stage: &mut Desktop) -> CheckResult {
   let about = |what: &str| {
     timings
       .iter()
-      .filter(|entry| entry.who == HOSTED && entry.what == what)
+      .reject(|entry| entry.who != HOSTED || entry.what != what)
       .collect::<Vec<_>>()
   };
   let closings = about("closing");
@@ -183,10 +188,10 @@ fn put_away_at_once(stage: &mut Desktop) -> CheckResult {
   let stopping: Vec<Duration> = closings
     .iter()
     .flat_map(|closing| closing.marks.iter())
-    .filter(|(name, _)| name == "drawing")
+    .reject(|(name, _)| name != "drawing")
     .map(|(_, took)| *took)
     .collect();
-  let felt: Vec<&Duration> = stopping.iter().filter(|took| **took > FELT).collect();
+  let felt: Vec<&Duration> = stopping.iter().reject(|took| **took <= FELT).collect();
 
   empty(&felt, || {
     format!(
@@ -208,29 +213,31 @@ fn draws(stage: &mut Desktop) -> CheckResult {
 }
 
 fn with_the_keyboard(stage: &mut Device) -> CheckResult {
+  let () = keyboard_over(stage)?;
+
+  panel_again(stage)
+}
+
+fn keyboard_over(stage: &mut Device) -> CheckResult {
   let Ok(()) = stage.press("legion-right");
   let Ok(drawn) = stage.wait_for_menu(PATIENCE);
-
-  happened(drawn, || "the panel did not draw".to_string())?;
-
+  let () = happened(drawn, || "the panel did not draw".to_string())?;
   let Ok(()) = stage.press("x");
   let Ok(over) = stage.until(Device::keyboard, PATIENCE);
-
-  happened(over, || {
+  let () = happened(over, || {
     "the keyboard did not come up over the panel".to_string()
   })?;
-
   let Ok(up) = stage.menus();
-
-  not_empty(&up, || {
+  let () = not_empty(&up, || {
     "the keyboard came up and the panel went".to_string()
   })?;
-
   let Ok(()) = stage.press("b");
   let Ok(closed) = stage.wait_for_close(PATIENCE);
 
-  happened(closed, || "B did not close the panel".to_string())?;
+  happened(closed, || "B did not close the panel".to_string())
+}
 
+fn panel_again(stage: &mut Device) -> CheckResult {
   let Ok(()) = stage.press("x");
   let Ok(went) = stage.until(
     |seen| {
@@ -240,22 +247,16 @@ fn with_the_keyboard(stage: &mut Device) -> CheckResult {
     },
     PATIENCE,
   );
-
-  happened(went, || "the keyboard would not go away".to_string())?;
-
+  let () = happened(went, || "the keyboard would not go away".to_string())?;
   let Ok(held) = stage.profile();
-
-  same(&held, crate::picker::WORN, || {
+  let () = same(&held, crate::picker::WORN, || {
     format!("the keyboard went and the pad was left wearing {held}")
   })?;
-
   let Ok(()) = stage.press("legion-right");
   let Ok(again) = stage.wait_for_menu(PATIENCE);
-
-  happened(again, || {
+  let () = happened(again, || {
     "the settings button stopped drawing anything".to_string()
   })?;
-
   let Ok(()) = stage.press("b");
   let Ok(gone) = stage.wait_for_close(PATIENCE);
 

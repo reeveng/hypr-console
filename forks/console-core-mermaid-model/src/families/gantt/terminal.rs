@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{GanttClickEvent, GanttDiagramModel, GanttTask};
 #[cfg(feature = "presentation-data")]
 use super::{GanttDiagramRenderModel, GanttRenderTask};
@@ -163,7 +164,7 @@ impl<'a> GanttTerminalView<'a> {
                 let mut complexity = ModelComplexity::from_serializable(model);
                 complexity.text_bytes = complexity
                     .text_bytes
-                    .saturating_add(self.display_mode.len());
+                    .within_limits_add(self.display_mode.len());
                 complexity
             }
             #[cfg(feature = "presentation-data")]

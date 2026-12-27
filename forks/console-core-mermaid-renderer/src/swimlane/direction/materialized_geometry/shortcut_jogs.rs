@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::common::*;
 use crate::Result;
 use crate::swimlane::direction::LayoutWorkBudget;
@@ -30,8 +32,8 @@ fn segment_runs_along_rect_border(segment: &OrthogonalSegment, rect: RectBounds)
 fn endpoint_rects_for(layout: &WorkingLayout, edge: &WorkingEdge) -> ::core::result::Result<Vec<RectBounds>, ::core::convert::Infallible> {
     ::core::result::Result::Ok([&edge.from, &edge.to]
         .into_iter()
-        .filter_map(|id| layout.nodes.get(id))
-        .filter_map(rect_of_node_bounds)
+        .flat_map(|id| layout.nodes.get(id))
+        .flat_map(rect_of_node_bounds)
         .collect())
 }
 
@@ -89,10 +91,10 @@ fn shortcut_candidates_at(points: &[LayoutPoint], index: usize) -> Vec<Vec<Layou
     raw_candidates
         .into_iter()
         .map(|candidate| simplify_polyline(&dedupe_consecutive_points(&candidate, EPSILON)))
-        .filter(|candidate| {
-            segments_for(candidate).len() == candidate.len().saturating_sub(1)
-                && candidate.iter().any(|point| same_point(point, p3, EPSILON))
-                && seen.insert(candidate_key(candidate))
+        .reject(|candidate| {
+            segments_for(candidate).len() != candidate.len().within_limits_subtract(1)
+                || !candidate.iter().any(|point| same_point(point, p3, EPSILON))
+                || !seen.insert(candidate_key(candidate))
         })
         .collect()
 }
@@ -111,11 +113,11 @@ fn candidate_is_safe(
     let candidate_segments = segments_for(candidate);
     let excluded = endpoint_id_slices(edge);
     work_budget.charge(
-        candidate_segments.len().saturating_mul(
+        candidate_segments.len().within_limits_multiply(
             real_node_rects
                 .len()
-                .saturating_add(label_rects.len())
-                .saturating_add(endpoint_rects.len()),
+                .within_limits_add(label_rects.len())
+                .within_limits_add(endpoint_rects.len()),
         ),
     )?;
 
@@ -130,7 +132,7 @@ fn candidate_is_safe(
         }
     }
 
-    work_budget.charge(layout.original_edges.len().saturating_sub(1))?;
+    work_budget.charge(layout.original_edges.len().within_limits_subtract(1))?;
 
     for (other_index, other) in layout.original_edges.iter().enumerate() {
         if other_index == edge_index {

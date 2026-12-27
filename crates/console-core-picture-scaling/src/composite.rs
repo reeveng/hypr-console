@@ -1,5 +1,7 @@
 //! Nearest-neighbor sampling of packed pixels into part of a strided image.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use console_core_geometry::{Bounds, Point, Rectangle, Size};
 use console_core_never::Never;
@@ -153,7 +155,7 @@ impl SamplingAxis {
       core::cmp::Ordering::Equal => {
         return Ok(Columns::Consecutive {
           first: self.offset,
-          end: self.offset.saturating_add(visible),
+          end: self.offset.within_limits_add(visible),
         });
       }
       core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
@@ -167,7 +169,7 @@ impl SamplingAxis {
     match exact_stride {
       Some(step @ 2..) => {
         return Ok(Columns::Strided {
-          first: self.offset.saturating_mul(step),
+          first: self.offset.within_limits_multiply(step),
           step,
         });
       }
@@ -193,9 +195,9 @@ impl SamplingAxis {
   }
 
   fn cropped_sample(&self, offset: u64, (start, width): (f64, f64)) -> Result<u64, Never> {
-    let position = self.offset.saturating_add(offset);
+    let position = self.offset.within_limits_add(offset);
     let length = self.length.max(1);
-    let last = self.extent.saturating_sub(1);
+    let last = self.extent.within_limits_subtract(1);
     let Ok(distance) = position.float();
     let Ok(span) = length.float();
     let Ok(sample) = toward_zero_u32(start + width * (distance / span));
@@ -204,17 +206,17 @@ impl SamplingAxis {
   }
 
   fn uncropped_sample(&self, offset: u64) -> Result<u64, Never> {
-    let position = self.offset.saturating_add(offset);
+    let position = self.offset.within_limits_add(offset);
 
     match self.length.cmp(&u64::from(self.extent)) {
       core::cmp::Ordering::Equal => {
-        return Ok(position.min(u64::from(self.extent.saturating_sub(1))));
+        return Ok(position.min(u64::from(self.extent.within_limits_subtract(1))));
       }
       core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
     }
 
     let length = self.length.max(1);
-    let last = self.extent.saturating_sub(1);
+    let last = self.extent.within_limits_subtract(1);
     let numerator = u128::from(position).wrapping_mul(u128::from(self.extent));
 
     match numerator.checked_div(u128::from(length)) {
@@ -243,7 +245,7 @@ fn composite_rows_opaque<'pixels>(
   for (row, pixels) in (0..).zip(destinations) {
     let Ok(source_row) = vertical.source(row);
 
-    match previous.filter(|(sample, _)| *sample == source_row) {
+    match previous.reject(|(sample, _)| *sample != source_row) {
       Some((_, painted)) => {
         #[cfg_attr(
           dylint_lib = "explicit056_no_hidden_panic_api",
@@ -409,7 +411,7 @@ fn over_block(
           .wrapping_add(rounded.wrapping_shr(8))
           .wrapping_shr(8);
         let Ok(back) = fitted::<u16, u8>(contribution);
-        *channel = front.saturating_add(back);
+        *channel = front.within_limits_add(back);
       }
 
       match minimum {
@@ -478,7 +480,7 @@ fn composite_transformed<'pixels>(
         for pixel in back.iter_mut() {
           let sample = sample_at(column, y)?;
           let Ok(()) = write(pixel, sample);
-          column = column.saturating_add(*step);
+          column = column.within_limits_add(*step);
         }
       }
       Columns::Sampled(samples) => {
@@ -516,7 +518,7 @@ fn over(destination: &mut [u8; 4], sample: [u8; 4]) -> Result<(), Never> {
   }
 
   let [back_first, back_second, back_third, _] = *destination;
-  let inverse = u16::from(u8::MAX.saturating_sub(alpha));
+  let inverse = u16::from(u8::MAX.within_limits_subtract(alpha));
   let blend = |back, front| {
     let contribution = u16::from(back)
       .wrapping_mul(inverse)
@@ -524,7 +526,7 @@ fn over(destination: &mut [u8; 4], sample: [u8; 4]) -> Result<(), Never> {
       .wrapping_div(255);
     let Ok(channel) = fitted::<u16, u8>(contribution);
 
-    u8::saturating_add(front, channel)
+    u8::within_limits_add(front, channel)
   };
   *destination = [
     blend(back_first, first),
@@ -538,6 +540,7 @@ fn over(destination: &mut [u8; 4], sample: [u8; 4]) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
   use console_core_screen_orientation::{Reflection, Transform};
 
@@ -587,7 +590,7 @@ mod tests {
       let target = PixelTarget {
         bytes: &mut pixels,
         size: upright,
-        stride: upright.width.saturating_mul(4),
+        stride: upright.width.within_limits_multiply(4),
       };
       let placement = Bounds {
         x0: 0,

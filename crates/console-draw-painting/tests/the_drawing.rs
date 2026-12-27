@@ -5,6 +5,8 @@
 //! out of the slice -- which is the whole claim this crate makes about itself,
 //! that the drawing can be pressed on a machine with nothing to draw on.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::error::Error;
 
 use console_core_color::{Oklch, Rgba};
@@ -45,7 +47,7 @@ fn inked_pixels(pixels: &[u8]) -> Result<u32, Never> {
       .as_chunks::<4>()
       .0
       .iter()
-      .filter(|pixel| **pixel != NOTHING)
+      .reject(|pixel| **pixel == NOTHING)
       .count(),
   )
 }
@@ -58,14 +60,14 @@ fn inked_pixels(pixels: &[u8]) -> Result<u32, Never> {
   )
 )]
 fn slab() -> Result<Vec<u8>, Never> {
-  let long = WIDE.saturating_mul(TALL).saturating_mul(4);
+  let long = WIDE.within_limits_multiply(TALL).within_limits_multiply(4);
   let Ok(long_2) = index(long);
 
   Ok(vec![0; long_2])
 }
 
 fn at(pixels: &[u8], point: Point<u32>) -> Result<Option<[u8; 4]>, Never> {
-  let Ok(position) = index(point.y.saturating_mul(WIDE).saturating_add(point.x));
+  let Ok(position) = index(point.y.within_limits_multiply(WIDE).within_limits_add(point.x));
 
   Ok(pixels.as_chunks::<4>().0.get(position).copied())
 }
@@ -330,7 +332,7 @@ fn a_face_asked_for_in_pixels_is_drawn_that_many_pixels_tall() {
   );
 
   assert!(
-    twice.width.abs_diff(one.width.saturating_mul(2)) <= 2,
+    twice.width.abs_diff(one.width.within_limits_multiply(2)) <= 2,
     "twice the height should be about twice the width: {one:?} against {twice:?}"
   )
 }
@@ -448,7 +450,7 @@ fn a_run_drawn_in_the_width_it_measured_stays_on_one_line() -> Result<(), Box<dy
   );
   let points = Size {
     width: one.width,
-    height: one.height.saturating_mul(3),
+    height: one.height.within_limits_multiply(3),
   };
   let shapes = [Shape::Text(Text {
     at: Point { x: 0, y: 0 },
@@ -461,8 +463,8 @@ fn a_run_drawn_in_the_width_it_measured_stays_on_one_line() -> Result<(), Box<dy
 
   for quarters in [3_u32, 4, 5, 6, 7, 8, 10, 12] {
     let device = Size {
-      width: points.width.saturating_mul(quarters).div_ceil(4),
-      height: points.height.saturating_mul(quarters).div_ceil(4),
+      width: points.width.within_limits_multiply(quarters).div_ceil(4),
+      height: points.height.within_limits_multiply(quarters).div_ceil(4),
     };
     let Ok(pixmap) = Pixmap::new(device.width, device.height);
     let frame = pixmap.ok_or("the test frame dimensions do not fit a pixmap")?;
@@ -470,9 +472,9 @@ fn a_run_drawn_in_the_width_it_measured_stays_on_one_line() -> Result<(), Box<dy
 
     onto(&mut pixels, Frame { device, points }, &shapes)?;
 
-    let stride = device.width.saturating_mul(4);
-    let under = one.height.saturating_mul(quarters).div_ceil(4);
-    let Ok(start) = index(under.saturating_mul(stride));
+    let stride = device.width.within_limits_multiply(4);
+    let under = one.height.within_limits_multiply(quarters).div_ceil(4);
+    let Ok(start) = index(under.within_limits_multiply(stride));
     let below = pixels
       .get(start..)
       .ok_or("the run drew nothing below where it measure_text")?;
@@ -647,7 +649,7 @@ fn a_full_frame_picture_matches_the_rasterizer_before_drawing_the_overlay()
     let pixels = Pixels {
       width: WIDE,
       height: TALL,
-      stride: WIDE.saturating_mul(4),
+      stride: WIDE.within_limits_multiply(4),
       bytes,
     };
     let origin = Point { x: 0, y: 0 };
@@ -714,8 +716,8 @@ fn checkerboard(size: Size<u32>, edge_alpha: u8) -> Result<Pixels, Box<dyn Error
 
   for y in 0..size.height {
     for x in 0..size.width {
-      let Ok(red) = fitted(x.saturating_mul(31));
-      let Ok(green) = fitted(y.saturating_mul(43));
+      let Ok(red) = fitted(x.within_limits_multiply(31));
+      let Ok(green) = fitted(y.within_limits_multiply(43));
       let blue = match x.wrapping_add(y) & 1 {
         0 => 255,
         _ => 0,
@@ -730,7 +732,7 @@ fn checkerboard(size: Size<u32>, edge_alpha: u8) -> Result<Pixels, Box<dyn Error
   Ok(Pixels {
     width: size.width,
     height: size.height,
-    stride: size.width.saturating_mul(4),
+    stride: size.width.within_limits_multiply(4),
     bytes,
   })
 }
@@ -741,7 +743,7 @@ fn compare_scaled_frame(from: Size<u32>, frame: Frame, alpha: u8) -> Result<(), 
 
   let origin = Point { x: 0, y: 0 };
   let source = checkerboard(from, alpha)?;
-  let area = frame.device.width.saturating_mul(frame.device.height);
+  let area = frame.device.width.within_limits_multiply(frame.device.height);
   let Ok(pixels) = index(area);
   let mut actual = [20_u8, 30, 40, 255].repeat(pixels);
   let mut expected = actual.clone();
@@ -1155,7 +1157,7 @@ fn replacing_a_frame_filters_premultiplied_channels_and_ignores_padding()
     let frame = Frame { device, points };
     let Ok(picture) = Picture::rectangular(Point::default(), points, source);
     let Ok(area) = device.area();
-    let Ok(length) = index(area.saturating_mul(4));
+    let Ok(length) = index(area.within_limits_multiply(4));
     let mut actual = vec![0x75; length.min(6468)];
     let mut reference = actual.clone();
     onto(&mut actual, frame, &[Shape::Picture(picture.clone())])?;

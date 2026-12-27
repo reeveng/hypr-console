@@ -36,6 +36,7 @@
 //! something puts one pixel of the file on one pixel of the screen. That step
 //! is the one this panel is for.
 
+use console_core_arithmetic::{SignedValue, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, toward_zero_i32, toward_zero_u32};
@@ -210,7 +211,7 @@ fn along(across: Across, looking: Fraction) -> Result<i32, Never> {
   let furthest = drawn_wide - room_wide;
   let Ok(from_the_left) = toward_zero_i32(wanted.clamp(0.0, furthest));
 
-  Ok(from_the_left.saturating_neg())
+  Ok(from_the_left.within_limits_reverse_sign())
 }
 
 pub fn visible_fraction(of: Size<u32>, room: Size<u32>, zoom: Zoom) -> Result<f64, Never> {
@@ -231,7 +232,7 @@ pub fn percent(scale: Scale) -> Result<u32, Never> {
 pub fn room(card: Size<u32>, taken: u32) -> Result<Size<u32>, Never> {
   Ok(Size {
     width: card.width,
-    height: card.height.saturating_sub(taken).max(1),
+    height: card.height.within_limits_subtract(taken).max(1),
   })
 }
 
@@ -240,7 +241,7 @@ pub fn format_size(of: Size<u32>) -> Result<String, Never> {
 }
 
 pub fn pixels(of: Size<u32>) -> Result<u64, Never> {
-  Ok(u64::from(of.width).saturating_mul(u64::from(of.height)))
+  Ok(u64::from(of.width).within_limits_multiply(u64::from(of.height)))
 }
 
 pub fn megapixels(of: Size<u32>) -> Result<f64, Never> {
@@ -261,6 +262,7 @@ impl From<bool> for Hangs {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use console_core_number_conversion::fitted;
 
   use super::*;
@@ -425,8 +427,8 @@ mod tests {
   fn what_fits_is_drawn_in_the_middle_of_the_room() {
     let Ok((left, top)) = corner(ICON, CARD, Zoom::Whole, Looking::default());
 
-    let Ok(across) = fitted::<u32, i32>(CARD.width.saturating_sub(ICON.width).div_euclid(2));
-    let Ok(down) = fitted::<u32, i32>(CARD.height.saturating_sub(ICON.height).div_euclid(2));
+    let Ok(across) = fitted::<u32, i32>(CARD.width.within_limits_subtract(ICON.width).div_euclid(2));
+    let Ok(down) = fitted::<u32, i32>(CARD.height.within_limits_subtract(ICON.height).div_euclid(2));
 
     assert_eq!(left, across);
     assert_eq!(top, down);
@@ -455,8 +457,8 @@ mod tests {
         let Ok(card_wide) = fitted::<u32, i32>(CARD.width);
         let Ok(card_tall) = fitted::<u32, i32>(CARD.height);
 
-        assert!(left.saturating_add(wide) >= card_wide, "a gap on the right");
-        assert!(top.saturating_add(tall) >= card_tall, "a gap at the bottom");
+        assert!(left.within_limits_add(wide) >= card_wide, "a gap on the right");
+        assert!(top.within_limits_add(tall) >= card_tall, "a gap at the bottom");
       }
     }
   }

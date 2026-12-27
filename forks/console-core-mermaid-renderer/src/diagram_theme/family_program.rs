@@ -139,7 +139,7 @@ impl FamilyThemeProgram {
 
         let rule_facet_dispositions = mechanism_routes
             .iter()
-            .filter_map(|route| match route.mechanism() {
+            .flat_map(|route| match route.mechanism() {
                 FamilyThemeMechanism::RuleFacet {
                     rule_index, facet, ..
                 } => Some(((rule_index, facet), route.disposition())),

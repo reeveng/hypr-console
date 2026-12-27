@@ -9,6 +9,7 @@
 //! front of it instead, in as many bytes as the file's decoder configuration
 //! said, and is walked from one length to the next.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -33,7 +34,7 @@ pub fn unescape_rbsp(escaped: &[u8]) -> Result<Vec<u8>, Never> {
       (RUN_BEFORE_PREVENTION.., EMULATION_PREVENTION) => zeros = 0,
       (_, 0) => {
         payload.push(0);
-        zeros = zeros.saturating_add(1);
+        zeros = zeros.within_limits_add(1);
       }
       (_, payload_byte) => {
         payload.push(payload_byte);
@@ -50,7 +51,7 @@ pub fn annexb_nals(stream: &[u8]) -> Result<Vec<&[u8]>, Never> {
     stream
       .array_windows::<{ START.len() }>()
       .enumerate()
-      .filter_map(|(at, three)| match *three {
+      .flat_map(|(at, three)| match *three {
         START => {
           let Ok(start) = fitted::<_, u64>(at);
 
@@ -66,13 +67,13 @@ pub fn annexb_nals(stream: &[u8]) -> Result<Vec<&[u8]>, Never> {
   Ok(
     starts()
       .zip(ends)
-      .filter_map(|(start, end)| {
-        let Ok(from) = index(start.saturating_add(START_LENGTH));
+      .flat_map(|(start, end)| {
+        let Ok(from) = index(start.within_limits_add(START_LENGTH));
         let Ok(to) = index(end);
 
         stream.get(from..to)
       })
-      .filter_map(|unit| {
+      .flat_map(|unit| {
         let Ok(kept) = without_trailing_zeros(unit);
 
         kept

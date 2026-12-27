@@ -198,25 +198,51 @@ impl<'a, T: FontRead<'a> + VarSize> VarLenArray<'a, T> {
     let Ok(empty) = self.data.is_empty();
 
     match empty {
-      Emptiness::Empty => return Ok(None),
-      Emptiness::NonEmpty => {}
+      Emptiness::Empty => Ok(None),
+      Emptiness::NonEmpty => self.get_from_nonempty(index),
     }
+  }
 
+  fn get_from_nonempty(&self, index: u64) -> Result<Option<T>, ReadError> {
+    let walked = self.position_after_records(index)?;
+
+    match walked {
+      Some(position) => self.record_at(position),
+      None => Ok(None),
+    }
+  }
+
+  fn position_after_records(&self, index: u64) -> Result<Option<u64>, ReadError> {
     let mut position = 0u64;
 
     for _record in 0..index {
-      let length = T::read_len_at(self.data, position)?;
+      let advanced = self.advance_record(position)?;
 
-      match length {
-        0 => return Ok(None),
-        _nonzero => {
-          let end = position.checked_add(length).ok_or(ReadError::OutOfBounds)?;
-
-          position = end;
+      match advanced {
+        Some(next) => {
+          position = next;
         }
+        None => return Ok(None),
       }
     }
 
+    Ok(Some(position))
+  }
+
+  fn advance_record(&self, position: u64) -> Result<Option<u64>, ReadError> {
+    let length = T::read_len_at(self.data, position)?;
+
+    match length {
+      0 => Ok(None),
+      _nonzero => {
+        let end = position.checked_add(length).ok_or(ReadError::OutOfBounds)?;
+
+        Ok(Some(end))
+      }
+    }
+  }
+
+  fn record_at(&self, position: u64) -> Result<Option<T>, ReadError> {
     let Ok(data) = self.data.split_off(position);
 
     match data {
@@ -250,26 +276,34 @@ impl<'a, T: FontRead<'a> + VarSize> Iterator for VariableItems<'a, T> {
     let Ok(empty) = self.rest.is_empty();
 
     match empty {
-      Emptiness::Empty => return None,
-      Emptiness::NonEmpty => {}
+      Emptiness::Empty => None,
+      Emptiness::NonEmpty => self.next_nonempty().transpose(),
     }
+  }
+}
 
+impl<'a, T: FontRead<'a> + VarSize> VariableItems<'a, T> {
+  fn next_nonempty(&mut self) -> Result<Option<T>, ReadError> {
     let current = core::mem::replace(&mut self.rest, FontData::EMPTY);
-    let length = match T::read_len_at(current, 0) {
-      Ok(0) => return None,
-      Ok(length) => length,
-      Err(fault) => return Some(Err(fault)),
-    };
-    let Ok(record) = current.slice(..length);
-    let Ok(rest) = current.split_off(length);
+    let length = T::read_len_at(current, 0)?;
 
-    match (record, rest) {
-      (Some(record_2), Some(rest_2)) => {
-        self.rest = rest_2;
+    match length {
+      0 => Ok(None),
+      _nonzero => self.take_record(current, length).map(Some),
+    }
+  }
 
-        Some(T::read(record_2))
+  fn take_record(&mut self, current: FontData<'a>, length: u64) -> Result<T, ReadError> {
+    let Ok(prefix) = current.slice(..length);
+    let Ok(suffix) = current.split_off(length);
+
+    match (prefix, suffix) {
+      (Some(record), Some(rest)) => {
+        self.rest = rest;
+
+        T::read(record)
       }
-      (None, _) | (_, None) => Some(Err(ReadError::OutOfBounds)),
+      (None, _) | (_, None) => Err(ReadError::OutOfBounds),
     }
   }
 }

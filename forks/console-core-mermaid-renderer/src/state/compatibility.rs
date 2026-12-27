@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -513,7 +514,7 @@ impl StateCompatibilityPlan {
 
         let owned_font_family = ["themeVariables.fontFamily", "fontFamily"]
             .into_iter()
-            .filter(|path| resolver.path_is_owned(path))
+            .reject(|path| !resolver.path_is_owned(path))
             .find_map(|path| {
                 let checked_value = value_at_dotted_path(resolver.value, path)?;
                 let value = checked_value.as_str()?;
@@ -522,7 +523,7 @@ impl StateCompatibilityPlan {
             });
         let owned_font_size = ["themeVariables.fontSize", "fontSize"]
             .into_iter()
-            .filter(|path| resolver.path_is_owned(path))
+            .reject(|path| !resolver.path_is_owned(path))
             .find_map(|path| {
                 value_at_dotted_path(resolver.value, path).and_then(crate::config::json_f64_css_px)
             });
@@ -788,7 +789,7 @@ impl StateCompatibilityPlan {
                 .value
                 .pointer("/themeVariables/bkgColorArray")
                 .and_then(serde_json::Value::as_array)
-                .filter(|values| !values.is_empty());
+                .reject(|values| values.is_empty());
 
             match resolver
                 .value
@@ -820,9 +821,9 @@ impl StateCompatibilityPlan {
                 serde_json::Value::Number(value_4) => Some(value_4.to_string()),
                 _ => None,
             })
-            .filter(|look_2| {
-                !look_2.is_empty()
-                    && look_2
+            .reject(|look_2| {
+                look_2.is_empty()
+                    || !look_2
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
             }) {
@@ -1271,7 +1272,7 @@ impl StateCompatibilityPlan {
             .unwrap_or(self.stroke_width_px.trim())
             .trim()
             .parse::<f64>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
-            .filter(|value| value.is_finite() && *value >= 0.0) {
+            .reject(|value| !value.is_finite() || !(*value >= 0.0)) {
             ::core::option::Option::Some(explicit_present) => explicit_present,
             ::core::option::Option::None => 1.0,
         }
@@ -1286,7 +1287,7 @@ fn state_terminal_stroke_width_value(value: &str, fallback: f64) -> f64 {
         .unwrap_or(value.trim())
         .trim()
         .parse::<f64>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
-        .filter(|value_2| value_2.is_finite()) {
+        .reject(|value_2| !value_2.is_finite()) {
         ::core::option::Option::Some(explicit_present) => explicit_present,
         ::core::option::Option::None => fallback,
     }

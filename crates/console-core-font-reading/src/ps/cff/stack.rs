@@ -1,5 +1,6 @@
 //! Operand stack for CFF/CFF2 parsing.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -193,7 +194,7 @@ impl Stack {
     )
   )]
   pub fn drop(&mut self, n: u64) {
-    self.top = self.top.saturating_sub(n);
+    self.top = self.top.within_limits_subtract(n);
   }
 
   pub fn get_i32(&self, index: u64) -> Result<i32, Error> {

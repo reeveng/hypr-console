@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_model::families::zenuml::ZenumlDiagramModel;
 
 use super::{ZenumlDiagramLayout, resolve_zenuml_title};
@@ -64,7 +65,7 @@ impl ZenumlSourceStyle {
             "subtleTextColor",
         ]
         .into_iter()
-        .filter_map(|key| {
+        .flat_map(|key| {
             let color = configured(key).or_else(|| {
                 let inherited: &[&str] = match key {
                     "actorBackgroundColor"
@@ -564,7 +565,7 @@ impl ZenumlThemePlan {
         evidence.merge_borrowed(&self.evidence);
 
         let receipt = {
-            let optional_receipt = self.terminal.get().filter(|receipt| receipt.stylesheet);
+            let optional_receipt = self.terminal.get().reject(|receipt| !receipt.stylesheet);
 
             match optional_receipt {
                 Some(matched_receipt) => matched_receipt,
@@ -577,8 +578,8 @@ impl ZenumlThemePlan {
                 .source_style
                 .typed_colors
                 .iter()
-                .filter(|(slot, paint)| {
-                    paint.rule_index() == *index && receipt.colors.contains(**slot)
+                .reject(|(slot, paint)| {
+                    paint.rule_index() != *index || !receipt.colors.contains(**slot)
                 })
                 .map(|(_, paint)| paint.capability())
                 .collect::<Vec<_>>();
@@ -699,7 +700,7 @@ fn rendered_participants(
     layout
         .participants
         .iter()
-        .filter(move |participant| !creation_names.contains(participant.name.as_str()))
+        .reject(move |participant| creation_names.contains(participant.name.as_str()))
         .chain(
             layout
                 .creations
@@ -719,14 +720,14 @@ fn terminal_count(
         ThemeTarget::Title => usize::from(resolve_zenuml_title(model, title).is_some()),
         ThemeTarget::Actor => rendered_participants(layout).count(),
         ThemeTarget::ActorLabel => rendered_participants(layout)
-            .filter(|participant| !participant.is_starter)
+            .reject(|participant| participant.is_starter)
             .count(),
         ThemeTarget::Lifeline => layout.lifelines.len(),
         ThemeTarget::Message => {
             layout.messages.len().wrapping_add(layout.self_calls.len()).wrapping_add(layout.creations.len()).wrapping_add(layout
                     .returns
                     .iter()
-                    .filter(|returned| !returned.is_self)
+                    .reject(|returned| returned.is_self)
                     .count())
         }
         ThemeTarget::MessageLabel => {
@@ -752,7 +753,7 @@ fn terminal_count(
                 layout
                     .returns
                     .iter()
-                    .filter(|returned| !returned.is_self)
+                    .reject(|returned| returned.is_self)
                     .map(|returned| returned.number.as_str()),
             )
             .chain(
@@ -761,7 +762,7 @@ fn terminal_count(
                     .iter()
                     .map(|fragment| fragment.number.as_str()),
             )
-            .filter(|number| !number.is_empty())
+            .reject(|number| number.is_empty())
             .count(),
         ThemeTarget::Note | ThemeTarget::NoteLabel => layout.dividers.len(),
         ThemeTarget::Cluster | ThemeTarget::ClusterLabel => layout.groups.len(),

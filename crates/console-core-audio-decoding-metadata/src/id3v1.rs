@@ -10,6 +10,7 @@
 //!
 //! The metadata reader retains seven spellings from its previous genre table.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::io::{Read, Seek};
 
 use console_core_never::Never;
@@ -60,10 +61,10 @@ fn year(bytes: &[u8]) -> Result<Option<String>, Never> {
     (0u8, 0u16),
     |(count, year), digit| {
       (
-        count.saturating_add(1),
+        count.within_limits_add(1),
         year
-          .saturating_mul(10)
-          .saturating_add(u16::from(digit.saturating_sub(b'0'))),
+          .within_limits_multiply(10)
+          .within_limits_add(u16::from(digit.within_limits_subtract(b'0'))),
       )
     },
   );

@@ -1,7 +1,7 @@
 use console_application_settings_controls::rows::turned;
 use console_core_controls::Switch;
 use console_core_never::Never;
-use console_notifications::reading::DoNotDisturb;
+use console_notifications_client::reading::DoNotDisturb;
 use console_panel_user_interface::page::{Aside, Row};
 
 const NOTIFICATIONS: &str = "Notifications";

@@ -26,6 +26,7 @@
 //! When someone chooses a layout in Settings, the screen and all remembered
 //! keyboards use it. The compositor also uses that choice for new keyboards.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -117,7 +118,7 @@ pub fn among(
   let told = every.get(whose).and_then(|key| {
     let Ok(one) = crate::one(key);
 
-    one.filter(|alphabet| walk.iter().any(|kept| kept.key == alphabet.key))
+    one.reject(|alphabet| !walk.iter().any(|kept| kept.key == alphabet.key))
   });
 
   match told {
@@ -237,8 +238,8 @@ fn select_with(
   let devices: Vec<&str> = previous
     .keys()
     .map(String::as_str)
-    .filter(|name| *name != SCREEN && *name != PHYSICAL_LAYOUT)
-    .filter(|name| !name.starts_with("hl-virtual-keyboard"))
+    .reject(|name| *name == SCREEN || *name == PHYSICAL_LAYOUT)
+    .reject(|name| name.starts_with("hl-virtual-keyboard"))
     .collect();
 
   for chosen in selected.values_mut() {

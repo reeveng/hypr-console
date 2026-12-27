@@ -24,7 +24,7 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use console_core_never::Never;
 use console_operating_system_battery::charge;
-use console_operating_system_battery_local::LocalBattery;
+use console_operating_system::battery::LocalBattery;
 use console_program_lifetime::{Effect, wait_for_exit};
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::lock_screen::{LockScreenBarEffect, LockScreenBarEvent, READ};
@@ -46,7 +46,7 @@ pub struct LocalBar;
 
 impl LocalBar {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 

@@ -1,5 +1,7 @@
 #![cfg(feature = "layout-cytoscape")]
 
+use console_core_iteration::reject::*;
+
 type FamilyFixture = (
     merman_model::presentation::PresentationDiagram,
     merman_render::LayoutOptions,
@@ -553,7 +555,7 @@ beta:R -[second]-> L:j2
     let services = group("architecture-services");
     let node_ids = services
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .map(|node| {
             node.attribute("id")
                 .or_else(|| node.descendants().find_map(|child| child.attribute("id")))
@@ -571,8 +573,8 @@ beta:R -[second]-> L:j2
     );
     let edge_ids = group("architecture-edges")
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("class") == Some("edge"))
-        .filter_map(|node| node.attribute("id"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("class") != Some("edge"))
+        .flat_map(|node| node.attribute("id"))
         .collect::<Vec<_>>();
     assert_eq!(
         edge_ids,
@@ -583,8 +585,8 @@ beta:R -[second]-> L:j2
     );
     let group_ids = group("architecture-groups")
         .children()
-        .filter(|node| node.has_tag_name("rect"))
-        .filter_map(|node| node.attribute("id"))
+        .reject(|node| !node.has_tag_name("rect"))
+        .flat_map(|node| node.attribute("id"))
         .collect::<Vec<_>>();
     assert_eq!(
         group_ids,
@@ -789,8 +791,8 @@ fn architecture_stylesheet(svg: &str) -> String {
     let document = roxmltree::Document::parse(svg).expect("valid Architecture SVG");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect()
 }
 
@@ -953,7 +955,7 @@ fn architecture_typed_text_fill_reaches_all_text_terminals_for_unqualified_and_d
         let document = roxmltree::Document::parse(&svg).expect("valid Architecture SVG");
         let text_nodes = document
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .collect::<Vec<_>>();
         assert!(
             !text_nodes.is_empty(),
@@ -962,12 +964,12 @@ fn architecture_typed_text_fill_reaches_all_text_terminals_for_unqualified_and_d
         for label in ["Platform", "API", "DB", "request"] {
             let terminals = text_nodes
                 .iter()
-                .filter(|node| {
+                .reject(|node| {
                     node.descendants()
-                        .filter_map(|child| child.is_text().then(|| child.text()).flatten())
+                        .flat_map(|child| child.is_text().then(|| child.text()).flatten())
                         .collect::<String>()
                         .trim()
-                        == label
+                        != label
                 })
                 .collect::<Vec<_>>();
             assert_eq!(
@@ -1588,13 +1590,13 @@ fn repair_u7_architecture_source_owned_stroke_suppresses_unsupported_stroke_only
             let stylesheet = architecture_stylesheet(rendered.svg());
             let edge_stroke = stylesheet
                 .split('}')
-                .filter_map(|rule| rule.split_once('{'))
+                .flat_map(|rule| rule.split_once('{'))
                 .find(|(selector, _)| selector.trim().ends_with(".edge"))
                 .and_then(|(_, declarations)| {
                     declarations
                         .split(';')
                         .rev()
-                        .filter_map(|declaration| declaration.split_once(':'))
+                        .flat_map(|declaration| declaration.split_once(':'))
                         .find_map(|(property, value)| {
                             (property.trim() == "stroke").then_some(value.trim())
                         })
@@ -1603,7 +1605,7 @@ fn repair_u7_architecture_source_owned_stroke_suppresses_unsupported_stroke_only
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let edges = document
                 .descendants()
-                .filter(|node| node.has_tag_name("path") && node.attribute("class") == Some("edge"))
+                .reject(|node| !node.has_tag_name("path") || node.attribute("class") != Some("edge"))
                 .collect::<Vec<_>>();
             assert!(!edges.is_empty());
             assert!(edges.iter().all(|node| node.attribute("style").is_none()));
@@ -1651,7 +1653,7 @@ fn architecture_without_theme_measures_service_titles_only_for_the_viewport() {
         assert_eq!(
             operations
                 .iter()
-                .filter(|actual| **actual == operation)
+                .reject(|actual| **actual != operation)
                 .count(),
             1,
             "only the retained viewport planning observes {operation:?}: {operations:?}"
@@ -1702,7 +1704,7 @@ fn architecture_requested_text_style_does_not_repeat_viewport_measurements() {
             assert_eq!(
                 operations
                     .iter()
-                    .filter(|actual| **actual == operation)
+                    .reject(|actual| **actual != operation)
                     .count(),
                 1,
                 "the final viewport owns the only {operation:?} measurement: {operations:?}",

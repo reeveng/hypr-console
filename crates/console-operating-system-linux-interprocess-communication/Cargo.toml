@@ -17,6 +17,7 @@ console-core-state-machine = { path = "../console-core-state-machine", default-f
 console-core-time.workspace = true
 console-operating-system-unix.workspace = true
 console-waiting.workspace = true
+console-operating-system-descriptors.workspace = true
 rustix = { workspace = true, features = ["net"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -24,3 +25,5 @@ console-program-lifetime.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]

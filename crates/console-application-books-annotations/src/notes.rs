@@ -34,6 +34,8 @@
 //! to the page; a highlight or a typed note there is kept against the words
 //! `live_text` found on it.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::path::{Path, PathBuf};
 
 use console_core_geometry::Point;
@@ -116,7 +118,7 @@ pub struct Scale {
 
 pub fn scaled(at: Point<i32>, scale: Scale) -> Result<Point<i32>, Never> {
   let times = |along: i32| -> i32 {
-    let grown = i64::from(along).saturating_mul(i64::from(scale.now));
+    let grown = i64::from(along).within_limits_multiply(i64::from(scale.now));
 
     match grown
       .checked_div(i64::from(scale.written))
@@ -165,11 +167,11 @@ pub fn widen(text: &str, run: std::ops::Range<u32>) -> Result<std::ops::Range<u3
   };
 
   let Ok(start_2) = match before.rfind(char::is_whitespace).map(fitted::<_, u32>) {
-    Some(Ok(space)) => Ok::<u32, Never>(space.saturating_add(1)),
+    Some(Ok(space)) => Ok::<u32, Never>(space.within_limits_add(1)),
     None => Ok(0),
   };
   let Ok(end_2) = match after.find(char::is_whitespace).map(fitted::<_, u32>) {
-    Some(Ok(space)) => Ok(end.saturating_add(space)),
+    Some(Ok(space)) => Ok(end.within_limits_add(space)),
     None => fitted::<_, u32>(text.len()),
   };
 
@@ -205,7 +207,7 @@ pub fn highlight_at(notes: &[Note], spot: Spot) -> Result<Option<u32>, Never> {
 }
 
 pub fn text_at(notes: &[Note], spot: Spot, end: u32) -> Result<Option<u32>, Never> {
-  let through = end.max(spot.start.saturating_add(1));
+  let through = end.max(spot.start.within_limits_add(1));
   let found = notes
     .iter()
     .position(|note| match note.mark {
@@ -252,10 +254,10 @@ fn drawn(strokes: &[Stroke]) -> Result<String, Never> {
       (Point::default(), Point::default())
     }
   };
-  let wide = high.x.saturating_sub(low.x).saturating_add(8);
-  let tall = high.y.saturating_sub(low.y).saturating_add(8);
-  let left = low.x.saturating_sub(4);
-  let top = low.y.saturating_sub(4);
+  let wide = high.x.within_limits_subtract(low.x).within_limits_add(8);
+  let tall = high.y.within_limits_subtract(low.y).within_limits_add(8);
+  let left = low.x.within_limits_subtract(4);
+  let top = low.y.within_limits_subtract(4);
 
   let path: String = strokes
     .iter()
@@ -264,7 +266,7 @@ fn drawn(strokes: &[Stroke]) -> Result<String, Never> {
         .0
         .iter()
         .zip(
-          std::iter::once("M").chain(std::iter::repeat_n("L", stroke.0.len().saturating_sub(1))),
+          std::iter::once("M").chain(std::iter::repeat_n("L", stroke.0.len().within_limits_subtract(1))),
         )
         .map(|(point, pen)| format!("{pen}{} {}", point.x, point.y))
         .collect::<String>()
@@ -463,7 +465,7 @@ fn read_anchor(line: AnchorLine<'_>) -> Result<Option<(Spot, Mark)>, Never> {
 fn unescaped(line: &str) -> Result<&str, Never> {
   let escaped = line
     .strip_prefix('\\')
-    .filter(|rest| rest.starts_with(ESCAPED));
+    .reject(|rest| !rest.starts_with(ESCAPED));
 
   Ok(match escaped {
     Some(rest) => rest,

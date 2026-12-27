@@ -38,6 +38,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 extern crate alloc;
 
 use alloc::vec::Vec;
@@ -49,6 +50,8 @@ use console_core_words::Words;
 
 pub mod alert_settings;
 pub mod charge_limit;
+pub mod protection;
+pub mod watch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerSource {
@@ -299,15 +302,6 @@ pub fn charging_state(mains: Mains, status: &str) -> Result<Filling, Never> {
 }
 
 impl Charge {
-  pub fn emergency(self) -> Result<Option<i32>, Never> {
-    let cable = self.filling.cable()?;
-
-    Ok(match cable {
-      Cable::Connected => None,
-      Cable::Disconnected => self.percent.filter(|percent| *percent <= EMERGENCY_PERCENT),
-    })
-  }
-
   pub fn of(said: &str) -> Result<Self, Never> {
     let mut words = said.split_whitespace();
     let percent = match words.next().map(str::parse) {
@@ -394,38 +388,28 @@ pub fn alert(
   filling: Filling,
   told: Option<Action>,
 ) -> Result<Alert, Never> {
-  let Ok(cable) = filling.cable();
+  use protection::Condition;
 
-  match cable {
-    Cable::Connected => {
+  let reading = Charge {
+    percent: Some(charge),
+    filling,
+  };
+  let Ok(condition) = reading.condition();
+  let reached = match condition {
+    Condition::Connected => {
       return Ok(Alert {
         act: None,
         told: None,
       });
     }
-    Cable::Disconnected => {}
-  }
-
-  let held = match told {
-    Some(action) => {
-      let level = match action {
-        Action::Configured(step) => levels.at(step)?,
-        Action::Emergency => EMERGENCY_PERCENT,
-      };
-
-      (charge < level.saturating_add(MARGIN)).then_some(action)
-    }
-    None => None,
-  };
-
-  let reached = match charge.cmp(&EMERGENCY_PERCENT) {
-    Ordering::Less | Ordering::Equal => Some(Action::Emergency),
-    Ordering::Greater => {
+    Condition::Emergency(_) => Some(Action::Emergency),
+    Condition::Unplugged => {
       let Ok(step) = levels.step_at(charge);
-
       step.map(Action::Configured)
     }
   };
+
+  let Ok(held) = held_alert(levels, charge, told);
 
   Ok(match reached.cmp(&held) {
     Ordering::Greater => Alert {
@@ -437,6 +421,22 @@ pub fn alert(
       told: held,
     },
   })
+}
+
+fn held_alert(levels: Levels, charge: i32, told: Option<Action>) -> Result<Option<Action>, Never> {
+  let action = match told {
+    Some(action) => action,
+    None => return Ok(None),
+  };
+  let level = match action {
+    Action::Configured(step) => {
+      let Ok(threshold) = levels.at(step);
+      threshold
+    }
+    Action::Emergency => EMERGENCY_PERCENT,
+  };
+
+  Ok((charge < level.within_limits_add(MARGIN)).then_some(action))
 }
 
 #[cfg(test)]

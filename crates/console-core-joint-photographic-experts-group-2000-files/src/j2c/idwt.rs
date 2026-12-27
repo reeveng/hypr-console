@@ -1,5 +1,6 @@
 //! Performing the inverse discrete wavelet transform, as specified in Annex F.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -47,7 +48,7 @@ pub(crate) fn apply(
     .ok_or(DecodingError::InvalidPrecinct)?;
   let Ok(skipped) = wrapped_index(header.skipped_resolution_levels);
   let retained = decompositions
-    .get(..decompositions.len().saturating_sub(skipped))
+    .get(..decompositions.len().within_limits_subtract(skipped))
     .ok_or(DecodingError::InvalidPrecinct)?;
   let Ok(ll_index) = index(tile.first_ll_sub_band);
   let low_band = storage
@@ -155,7 +156,7 @@ fn interleave(
   let Ok(hl) = fixed_index(bands.hl.len());
   let Ok(lh) = fixed_index(bands.lh.len());
   let Ok(hh) = fixed_index(bands.hh.len());
-  let held = ll.saturating_add(hl).saturating_add(lh).saturating_add(hh);
+  let held = ll.within_limits_add(hl).within_limits_add(lh).within_limits_add(hh);
 
   match length.cmp(&held) {
     core::cmp::Ordering::Equal => {}
@@ -417,7 +418,7 @@ fn filter_row(scanline: &mut [f32], x0: u32, transform: WaveletTransform) -> Res
 #[inline(always)]
 fn lift_row(scanline: &mut [f32], parity: u32, step: WaveletLift) -> Result<()> {
   let Ok(length) = fixed_index(scanline.len());
-  let Ok(reflection_limit) = fixed_index(scanline.len().saturating_sub(2));
+  let Ok(reflection_limit) = fixed_index(scanline.len().within_limits_subtract(2));
 
   for sample_index in (u64::from(parity)..length).step_by(2) {
     let Ok(current) = index(sample_index);

@@ -1,5 +1,6 @@
 //! Resolve EPUB resource links to ZIP entry names.
 
+use console_core_iteration::reject::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -37,7 +38,7 @@ pub fn resolve(link: Relative<'_>) -> Result<String, Never> {
 
   let mut parts: Vec<&str> = match link_5.as_bytes() {
     [b'/', ..] => Vec::new(),
-    _ => folder.split('/').filter(|part| !part.is_empty()).collect(),
+    _ => folder.split('/').reject(|part| part.is_empty()).collect(),
   };
 
   for part in link_5.split('/') {

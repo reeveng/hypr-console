@@ -13,17 +13,21 @@ use console_panel_user_interface::page::{Page, Row};
 fn sound_settings<P: Sound, M: crate::MicrophoneSettings>(
   reading: Reading,
 ) -> Result<Vec<Row>, Never> {
-  let Ok(Playback {
-    freshness,
-    outputs,
-    playing,
-    selected,
-    controls,
-    leveling,
-    night,
-  }) = P::playback(reading);
+  let Ok(playback) = P::playback(reading);
+  let Ok(microphones) = microphone_section::<M>(reading);
+
+  match playback.freshness {
+    Freshness::Unavailable => unavailable_page::<P>(playback, microphones),
+    Freshness::Preview | Freshness::Current => current_page::<P>(reading, playback, microphones),
+  }
+}
+
+fn microphone_section<M: crate::MicrophoneSettings>(
+  reading: Reading,
+) -> Result<Vec<Row>, Never> {
   let Ok(mut provider) = M::microphones(reading);
-  let microphones = match microphone::inputs().run(&mut provider) {
+
+  Ok(match microphone::inputs().run(&mut provider) {
     Ok(inputs) => {
       let Ok(rows) = microphone_rows::<M>(inputs);
       rows
@@ -33,55 +37,79 @@ fn sound_settings<P: Sound, M: crate::MicrophoneSettings>(
       let Ok(row) = Row::placeholder("Microphone settings unavailable");
       vec![row]
     }
-  };
+  })
+}
 
-  match freshness {
-    Freshness::Unavailable => {
-      let Ok(devices) = crate::sound::outputs(&outputs);
-      let Ok(mut previous) = unavailable(
-        "Audio outputs",
-        devices.map(|device| {
-          let Ok(label) = device.output_name();
-          label
-        }),
-      );
-      previous.extend(microphones);
-      let Ok(effects) = P::effects();
-      let Ok(switch) = sound_effects_with::<P>(effects);
-      previous.push(switch);
-
-      return Ok(previous);
-    }
-    Freshness::Preview | Freshness::Current => {}
-  }
-
-  let Ok(mut rows) = sound_rows(&outputs, &playing, &selected, microphones, controls);
-
-  match leveling {
-    Some(now) => {
-      let Ok(row) = playback_switch("Automatic Leveling", now, P::automatic_leveling);
-      rows.push(row);
-
-      match (now, night) {
-        (Switch::On, Some(night_switch)) => {
-          let Ok(night_row) = playback_switch("Night Mode", night_switch, P::night_mode);
-          rows.push(night_row);
-        }
-        (Switch::Off, _) | (Switch::On, None) => {}
-      }
-    }
-    None => {}
-  }
-
-  let Ok(playback_rows) = crate::playback::rows::<P>(reading);
-  rows.extend(playback_rows);
-
+fn unavailable_page<P: Sound>(
+  playback: Playback,
+  microphones: Vec<Row>,
+) -> Result<Vec<Row>, Never> {
+  let Ok(devices) = crate::sound::outputs(&playback.outputs);
+  let Ok(mut previous) = unavailable(
+    "Audio outputs",
+    devices.map(|device| {
+      let Ok(label) = device.output_name();
+      label
+    }),
+  );
+  previous.extend(microphones);
   let Ok(effects) = P::effects();
   let Ok(switch) = sound_effects_with::<P>(effects);
+  previous.push(switch);
 
+  Ok(previous)
+}
+
+fn current_page<P: Sound>(
+  reading: Reading,
+  playback: Playback,
+  microphones: Vec<Row>,
+) -> Result<Vec<Row>, Never> {
+  let Ok(mut rows) = sound_rows(
+    &playback.outputs,
+    &playback.playing,
+    &playback.selected,
+    microphones,
+    playback.controls,
+  );
+  let Ok(()) = add_leveling::<P>(&mut rows, playback.leveling, playback.night);
+  let Ok(playback_rows) = crate::playback::rows::<P>(reading);
+  rows.extend(playback_rows);
+  let Ok(effects) = P::effects();
+  let Ok(switch) = sound_effects_with::<P>(effects);
   rows.push(switch);
 
   Ok(rows)
+}
+
+fn add_leveling<P: Sound>(
+  rows: &mut Vec<Row>,
+  leveling: Option<Switch>,
+  night: Option<Switch>,
+) -> Result<(), Never> {
+  match leveling {
+    Some(now) => push_leveling::<P>(rows, now, night),
+    None => Ok(()),
+  }
+}
+
+fn push_leveling<P: Sound>(
+  rows: &mut Vec<Row>,
+  now: Switch,
+  night: Option<Switch>,
+) -> Result<(), Never> {
+  let Ok(row) = playback_switch("Automatic Leveling", now, P::automatic_leveling);
+  rows.push(row);
+
+  match (now, night) {
+    (Switch::On, Some(night_switch)) => {
+      let Ok(night_row) = playback_switch("Night Mode", night_switch, P::night_mode);
+      rows.push(night_row);
+    }
+    (Switch::Off, _) | (Switch::On, None) => {}
+  }
+
+  Ok(())
 }
 
 pub fn page(title: &str) -> Result<Page, Never> {
@@ -99,7 +127,7 @@ pub fn page_with<P: Sound, M: crate::MicrophoneSettings>(title: &str) -> Result<
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_events::again::Worth;
+  use console_events_client::again::Worth;
 
   #[test]
   fn the_sound_tab_refreshes_for_playback_and_microphone_changes() -> Result<(), &'static str> {

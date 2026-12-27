@@ -8,12 +8,10 @@ use console_bus::messages::{
 };
 use console_core_never::Never;
 use console_lock_screen::idle::policy::{Inhibition, Inhibitor, Request, Session};
+use console_logind_client::{LOGIN, LOGIN_PATH, MANAGER, SleepSignal, sleep_signal};
 
 use super::{Failure, Result};
 
-const LOGIN: &str = "org.freedesktop.login1";
-const LOGIN_PATH: &str = "/org/freedesktop/login1";
-const MANAGER: &str = "org.freedesktop.login1.Manager";
 const SESSION: &str = "org.freedesktop.login1.Session";
 const PROPERTIES: &str = console_bus::properties::INTERFACE;
 const BLOCK_INHIBITED: &str = "BlockInhibited";
@@ -97,6 +95,14 @@ impl Login {
   }
 
   fn request(&self, message: &Message) -> core::result::Result<Option<Request>, Never> {
+    let Ok(sleep) = sleep_signal(message);
+
+    match sleep {
+      Some(SleepSignal::Preparing) => return Ok(Some(Request::PreparingForSleep)),
+      Some(SleepSignal::Resumed) => return Ok(Some(Request::ResumedFromSleep)),
+      None => {}
+    }
+
     Ok(
       match (
         message.kind,
@@ -105,20 +111,6 @@ impl Login {
         message.member.as_deref(),
         message.values.as_slice(),
       ) {
-        (
-          Kind::Signal,
-          Some(LOGIN_PATH),
-          Some(MANAGER),
-          Some("PrepareForSleep"),
-          [Value::Truth(Truth::Yes)],
-        ) => Some(Request::PreparingForSleep),
-        (
-          Kind::Signal,
-          Some(LOGIN_PATH),
-          Some(MANAGER),
-          Some("PrepareForSleep"),
-          [Value::Truth(Truth::No)],
-        ) => Some(Request::ResumedFromSleep),
         (
           Kind::Signal,
           Some(LOGIN_PATH),
@@ -292,9 +284,9 @@ impl Inhibitors {
         [_, Value::Word(owner), Value::Word(replacement)],
         Some(DBUS),
       ) => {
-        match Emptiness::from(replacement.is_empty()) {
-          Emptiness::Empty => self.cookies.retain(|_, client| client != owner),
-          Emptiness::Nonempty => {}
+        match replacement.as_str() {
+          "" => self.cookies.retain(|_, client| client != owner),
+          _ => {}
         }
 
         return Ok(None);
@@ -390,20 +382,6 @@ const INTROSPECTION: &str = r#"<node>
     <signal name="ActiveChanged"><arg type="b"/></signal>
   </interface>
 </node>"#;
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
-}
 
 #[cfg(test)]
 mod tests {

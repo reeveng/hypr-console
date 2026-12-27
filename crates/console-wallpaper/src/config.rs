@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::choose::{Picture, Selection, Set, Wanted};
 use crate::grade::Grade;
-use crate::place::Name;
+use crate::place::{InvalidName, Name};
 use crate::render::Stir;
 
 const TEXT_BYTES: u32 = 16_384;
@@ -58,25 +58,53 @@ impl<'de, T: Deserialize<'de>, const LIMIT: u32> Visitor<'de> for Entries<T, LIM
   }
 
   fn visit_seq<A: SeqAccess<'de>>(self, mut source: A) -> Result<Self::Value, A::Error> {
-    let mut read = Vec::new();
+    let entries = take_entries::<A, T, LIMIT>(&mut source)?;
 
-    for _ in 0..LIMIT {
-      let item = source.next_element()?;
-
-      match item {
-        Some(value) => read.push(value),
-        None => return Ok(read),
-      }
+    match entries {
+      Taken::Done(read) => Ok(read),
+      Taken::Full(read) => reject_extra::<A, T, LIMIT>(&mut source, read),
     }
+  }
+}
 
-    let extra = source.next_element::<IgnoredAny>()?;
+enum Taken<T> {
+  Done(Vec<T>),
+  Full(Vec<T>),
+}
 
-    match extra {
-      Some(_extra) => Err(A::Error::custom(format!(
-        "more than {LIMIT} wallpaper entries"
-      ))),
-      None => Ok(read),
+fn take_entries<'de, A, T, const LIMIT: u32>(source: &mut A) -> Result<Taken<T>, A::Error>
+where
+  A: SeqAccess<'de>,
+  T: Deserialize<'de>,
+{
+  let mut read = Vec::new();
+
+  for _ in 0..LIMIT {
+    let item = source.next_element()?;
+
+    match item {
+      Some(value) => read.push(value),
+      None => return Ok(Taken::Done(read)),
     }
+  }
+
+  Ok(Taken::Full(read))
+}
+
+fn reject_extra<'de, A, T, const LIMIT: u32>(
+  source: &mut A,
+  read: Vec<T>,
+) -> Result<Vec<T>, A::Error>
+where
+  A: SeqAccess<'de>,
+{
+  let extra = source.next_element::<IgnoredAny>()?;
+
+  match extra {
+    Some(_extra) => Err(A::Error::custom(format!(
+      "more than {LIMIT} wallpaper entries"
+    ))),
+    None => Ok(read),
   }
 }
 
@@ -181,26 +209,9 @@ impl From<bool> for SelectionPreference {
 impl<'de> Deserialize<'de> for Wanted {
   fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     let fields = WantedFields::deserialize(deserializer)?;
-
-    match fields.picture.0.as_str() {
-      "" => {}
-      name => {
-        let _checked = Name::new(name).map_err(D::Error::custom)?;
-      }
-    }
-
-    let scene = match fields.scene {
-      Some(Text(name)) => {
-        let _checked = Name::new(&name).map_err(D::Error::custom)?;
-        Some(name)
-      }
-      None => None,
-    };
-    let selection = match (fields.follow, scene) {
-      (SelectionPreference::Follow, _) => Selection::Following,
-      (SelectionPreference::Pin, Some(name)) => Selection::Live(name),
-      (SelectionPreference::Pin, None) => Selection::Still,
-    };
+    check_picture(&fields.picture.0).map_err(D::Error::custom)?;
+    let scene = scene_name(fields.scene).map_err(D::Error::custom)?;
+    let Ok(selection) = selection_of(fields.follow, scene);
 
     Ok(Self {
       selection,
@@ -209,24 +220,70 @@ impl<'de> Deserialize<'de> for Wanted {
   }
 }
 
+fn check_picture(name: &str) -> Result<(), InvalidName> {
+  match name {
+    "" => Ok(()),
+    named => Name::new(named).map(|_| ()),
+  }
+}
+
+fn scene_name(scene: Option<Text>) -> Result<Option<String>, InvalidName> {
+  match scene {
+    Some(Text(name)) => {
+      let _checked = Name::new(&name)?;
+
+      Ok(Some(name))
+    }
+    None => Ok(None),
+  }
+}
+
+fn selection_of(follow: SelectionPreference, scene: Option<String>) -> Result<Selection, Never> {
+  Ok(match (follow, scene) {
+    (SelectionPreference::Follow, _) => Selection::Following,
+    (SelectionPreference::Pin, Some(name)) => Selection::Live(name),
+    (SelectionPreference::Pin, None) => Selection::Still,
+  })
+}
+
 impl Serialize for Wanted {
   fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
     let Ok(scene) = self.scene();
-    let count = match self.selection {
-      Selection::Live(_) => 3_u8,
-      Selection::Following | Selection::Still => 2_u8,
-    };
+    let Ok(count) = field_count(self);
     let Ok(length) = console_core_number_conversion::index(count);
     let mut fields = serializer.serialize_struct("Wanted", length)?;
-    fields.serialize_field("follow", &matches!(self.selection, Selection::Following))?;
-    fields.serialize_field("picture", &self.picture)?;
-
-    match scene {
-      Some(name) => fields.serialize_field("scene", name)?,
-      None => {}
-    }
+    write_wanted::<S>(&mut fields, self, scene)?;
 
     fields.end()
+  }
+}
+
+fn field_count(wanted: &Wanted) -> Result<u8, Never> {
+  Ok(match wanted.selection {
+    Selection::Live(_) => 3,
+    Selection::Following | Selection::Still => 2,
+  })
+}
+
+fn write_wanted<S: serde::Serializer>(
+  fields: &mut <S as serde::Serializer>::SerializeStruct,
+  wanted: &Wanted,
+  scene: Option<&str>,
+) -> Result<(), S::Error> {
+  fields.serialize_field("follow", &matches!(wanted.selection, Selection::Following))?;
+  fields.serialize_field("picture", &wanted.picture)?;
+  write_scene::<S>(fields, scene)?;
+
+  Ok(())
+}
+
+fn write_scene<S: serde::Serializer>(
+  fields: &mut <S as serde::Serializer>::SerializeStruct,
+  scene: Option<&str>,
+) -> Result<(), S::Error> {
+  match scene {
+    Some(name) => fields.serialize_field("scene", name),
+    None => Ok(()),
   }
 }
 

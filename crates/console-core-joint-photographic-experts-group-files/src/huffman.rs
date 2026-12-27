@@ -16,6 +16,7 @@
 //! any other, one sixteen along with nothing to put down and the other past the
 //! end, so reading a block never asks which kind of symbol it was given.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -124,7 +125,7 @@ pub(crate) fn huffman(counts: &[u8; 16], symbols: &[u8]) -> Result<Huffman, Jpeg
 
   for (length, counted) in (1u32..).zip(counts) {
     let counted_2 = u32::from(*counted);
-    let last = code.saturating_add(counted_2).saturating_sub(1);
+    let last = code.within_limits_add(counted_2).within_limits_subtract(1);
     let run = Run {
       first: code,
       last,
@@ -149,8 +150,8 @@ pub(crate) fn huffman(counts: &[u8; 16], symbols: &[u8]) -> Result<Huffman, Jpeg
       }
     }
 
-    at = at.saturating_add(counted_2);
-    code = code.saturating_add(counted_2).wrapping_shl(1);
+    at = at.within_limits_add(counted_2);
+    code = code.within_limits_add(counted_2).wrapping_shl(1);
   }
 
   let Ok(kept) = index(at);
@@ -188,7 +189,7 @@ fn fast(quick: &[Quick; 1024]) -> Result<Box<[Fast; 1024]>, Never> {
 fn stepped(at: u32, code: (u32, u8)) -> Result<Fast, Never> {
   let (length, symbol) = code;
   let size = u32::from(symbol & 0x0F);
-  let whole = length.saturating_add(size);
+  let whole = length.within_limits_add(size);
   let Ok(short) = fitted::<u32, u8>(length);
 
   Ok(match (symbol.wrapping_shr(4), size, whole) {
@@ -204,14 +205,14 @@ fn stepped(at: u32, code: (u32, u8)) -> Result<Fast, Never> {
     },
     (run, 1.., 0..=QUICK) => {
       let bits =
-        at.wrapping_shr(QUICK.saturating_sub(whole)) & 1u32.wrapping_shl(size).wrapping_sub(1);
+        at.wrapping_shr(QUICK.within_limits_subtract(whole)) & 1u32.wrapping_shl(size).wrapping_sub(1);
       let Ok(value) = signed(Extra { bits, count: size });
       let Ok(value_2) = fitted::<i32, i16>(value);
       let Ok(length_2) = fitted::<u32, u8>(whole);
 
       Fast::Known {
         length: length_2,
-        advance: run.saturating_add(1),
+        advance: run.within_limits_add(1),
         value: value_2,
       }
     }
@@ -220,14 +221,14 @@ fn stepped(at: u32, code: (u32, u8)) -> Result<Fast, Never> {
 }
 
 fn quickly(quick: &mut [Quick], run: Run, coded: Coded<'_>) -> Result<(), JpegError> {
-  let spread = QUICK.saturating_sub(coded.length);
+  let spread = QUICK.within_limits_subtract(coded.length);
   let Ok(length) = fitted::<u32, u8>(coded.length);
   let Ok(from) = index(run.at);
   let Ok(past) = index(
     run
       .at
-      .saturating_add(run.last.saturating_sub(run.first))
-      .saturating_add(1),
+      .within_limits_add(run.last.within_limits_subtract(run.first))
+      .within_limits_add(1),
   );
 
   let symbols = match coded.symbols.get(from..past) {
@@ -237,7 +238,7 @@ fn quickly(quick: &mut [Quick], run: Run, coded: Coded<'_>) -> Result<(), JpegEr
 
   for (code, symbol) in (run.first..).zip(symbols) {
     let Ok(start) = index(code.wrapping_shl(spread));
-    let Ok(end) = index(code.saturating_add(1).wrapping_shl(spread));
+    let Ok(end) = index(code.within_limits_add(1).wrapping_shl(spread));
 
     match quick.get_mut(start..end) {
       Some(slots) => slots.fill(Quick::Code {
@@ -255,7 +256,7 @@ impl Huffman {
   #[inline(always)]
   pub(crate) fn ac(&self, bits: &mut Bits<'_>) -> Result<Step, JpegError> {
     let Ok(peeked) = bits.peek();
-    let Ok(at) = index(peeked.wrapping_shr(LONGEST.saturating_sub(QUICK)));
+    let Ok(at) = index(peeked.wrapping_shr(LONGEST.within_limits_subtract(QUICK)));
 
     match self.fast.get(at) {
       Some(Fast::Known {
@@ -300,7 +301,7 @@ impl Huffman {
         let Ok(value) = bits_2.extended(size);
 
         Step {
-          advance: run.saturating_add(1),
+          advance: run.within_limits_add(1),
           value,
         }
       }
@@ -312,7 +313,7 @@ impl Huffman {
   #[inline(always)]
   pub(crate) fn decode(&self, bits: &mut Bits<'_>) -> Result<u8, JpegError> {
     let Ok(peeked) = bits.peek();
-    let Ok(at) = index(peeked.wrapping_shr(LONGEST.saturating_sub(QUICK)));
+    let Ok(at) = index(peeked.wrapping_shr(LONGEST.within_limits_subtract(QUICK)));
 
     match self.quick.get(at) {
       Some(Quick::Code { length, symbol }) => {
@@ -332,11 +333,11 @@ impl Huffman {
   #[inline(never)]
   fn longer(&self, peeked: u32) -> Result<(u32, u8), JpegError> {
     for (length, run) in (0u32..).zip(&self.runs).skip(10) {
-      let code = peeked.wrapping_shr(LONGEST.saturating_sub(length));
+      let code = peeked.wrapping_shr(LONGEST.within_limits_subtract(length));
 
       let found = match run {
         Some(run_2) => match (code.cmp(&run_2.last), code.checked_sub(run_2.first)) {
-          (Ordering::Less | Ordering::Equal, Some(past)) => Some(run_2.at.saturating_add(past)),
+          (Ordering::Less | Ordering::Equal, Some(past)) => Some(run_2.at.within_limits_add(past)),
           (Ordering::Less | Ordering::Equal, None) => return Err(JpegError::Corrupt),
           (Ordering::Greater, _) => None,
         },

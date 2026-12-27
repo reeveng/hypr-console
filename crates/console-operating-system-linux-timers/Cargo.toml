@@ -1,0 +1,19 @@
+[package]
+name = "console-operating-system-linux-timers"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pollable Linux timers for monotonic delays and realtime deadlines."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-core-effect.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-time.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-linux-wall-clock.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

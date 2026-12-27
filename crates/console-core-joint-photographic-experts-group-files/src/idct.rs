@@ -31,6 +31,7 @@
 //! columns hand the rows, are kept in sixteen bits for the same reason, the
 //! way libjpeg-turbo's SIMD keeps them; a photograph never needs more.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -156,7 +157,7 @@ fn rows<'p>(target: Target<'p>) -> Result<impl Iterator<Item = Option<&'p mut [u
     stride,
     target
       .plane
-      .get_mut(top.saturating_mul(stride).saturating_add(left)..),
+      .get_mut(top.within_limits_multiply(stride).within_limits_add(left)..),
   ) {
     (1.., Some(from)) => from,
     (_, _) => return Err(JpegError::Corrupt),
@@ -174,7 +175,7 @@ fn rows<'p>(target: Target<'p>) -> Result<impl Iterator<Item = Option<&'p mut [u
 fn descaled(value: i32, bits: u32) -> Result<i32, Never> {
   Ok(
     value
-      .wrapping_add(1i32.wrapping_shl(bits.saturating_sub(1)))
+      .wrapping_add(1i32.wrapping_shl(bits.within_limits_subtract(1)))
       .wrapping_shr(bits),
   )
 }
@@ -200,8 +201,8 @@ pub(crate) fn filled(level: u8, target: Target<'_>) -> Result<(), JpegError> {
         target
           .at
           .y
-          .saturating_mul(target.stride)
-          .saturating_add(target.at.x),
+          .within_limits_multiply(target.stride)
+          .within_limits_add(target.at.x),
       );
 
       return match target.plane.get_mut(at) {
@@ -352,8 +353,8 @@ fn one(points: [i32; 8]) -> Result<[i32; 8], Never> {
 #[inline(always)]
 fn shed(pass: Pass) -> Result<u32, Never> {
   Ok(match pass {
-    Pass::Columns => CONST_BITS.saturating_sub(PASS_BITS),
-    Pass::Rows => CONST_BITS.saturating_add(PASS_BITS).saturating_add(3),
+    Pass::Columns => CONST_BITS.within_limits_subtract(PASS_BITS),
+    Pass::Rows => CONST_BITS.within_limits_add(PASS_BITS).within_limits_add(3),
   })
 }
 
@@ -596,6 +597,7 @@ fn sized<Wide: Points, Tall: Points>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
 
   use std::f64::consts::{FRAC_1_SQRT_2, PI};
@@ -628,7 +630,7 @@ mod tests {
       };
 
       scale
-        * (f64::from(at.saturating_mul(2).saturating_add(1)) * f64::from(frequency) * PI
+        * (f64::from(at.within_limits_multiply(2).within_limits_add(1)) * f64::from(frequency) * PI
           / (2.0 * points))
           .cos()
     };

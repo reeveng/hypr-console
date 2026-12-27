@@ -97,25 +97,27 @@ pub trait TableProvider<'a> {
     &self,
     format: impl Into<Option<tables::loca::OffsetFormat>>,
   ) -> Result<tables::loca::Loca<'a>, ReadError> {
-    use tables::loca::OffsetFormat;
-
     let format_3 = match <_ as ::core::convert::Into<
       ::core::option::Option<crate::tables::loca::OffsetFormat>,
     >>::into(format)
     {
       Some(format_2) => format_2,
-      None => {
-        let head = self.head()?;
-
-        match head.index_to_loc_format() {
-          Ok(1) => OffsetFormat::Long,
-          Ok(_) => OffsetFormat::Short,
-        }
-      }
+      None => self.loca_format_from_head()?,
     };
     let data = self.expect_data_for_tag(tables::loca::Loca::TAG)?;
 
     tables::loca::Loca::read(data, format_3)
+  }
+
+  fn loca_format_from_head(&self) -> Result<tables::loca::OffsetFormat, ReadError> {
+    use tables::loca::OffsetFormat;
+
+    let head = self.head()?;
+
+    match head.index_to_loc_format() {
+      Ok(1) => Ok(OffsetFormat::Long),
+      Ok(_) => Ok(OffsetFormat::Short),
+    }
   }
 
   fn glyf(&self) -> Result<tables::glyf::Glyf<'a>, ReadError> {

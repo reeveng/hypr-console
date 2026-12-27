@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{config_css_number_or_string, config_string};
 
 #[derive(Debug)]
@@ -154,7 +155,7 @@ impl SequenceCompatBinding {
             .strip_suffix("px")
             .unwrap_or(stroke_width.trim())
             .parse::<f64>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
-            .filter(|width| width.is_finite() && *width >= 0.0);
+            .reject(|width| !width.is_finite() || !(*width >= 0.0));
         let drop_shadow = value("dropShadow", "none");
         let is_neo = crate::config::config_diagram_look(config).is_neo();
         let theme_name = config.get("theme").and_then(serde_json::Value::as_str);
@@ -173,10 +174,10 @@ impl SequenceCompatBinding {
                 .collect()
         };
         let rect_default_fill = match config_string(config, &["themeVariables", "rectBkgColor"])
-            .filter(|fill| !fill.is_empty())
+            .reject(|fill| fill.is_empty())
             .or_else(|| {
                 config_string(config, &["themeVariables", "actorBkg"])
-                    .filter(|fill| !fill.is_empty())
+                    .reject(|fill| fill.is_empty())
             }) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => "rgba(128, 128, 128, 0.5)".to_owned(),
@@ -261,8 +262,8 @@ impl SequenceCompatBinding {
     pub(crate) fn actor_palette(&self, index: usize) -> (Option<&str>, Option<&str>) {
         (
             palette_token(&self.actor_borders, index)
-                .filter(|_| !self.actor_palette_stroke_suppressed),
-            palette_token(&self.actor_fills, index).filter(|_| !self.actor_palette_fill_suppressed),
+                .reject(|_| self.actor_palette_stroke_suppressed),
+            palette_token(&self.actor_fills, index).reject(|_| self.actor_palette_fill_suppressed),
         )
     }
 
@@ -285,8 +286,8 @@ impl SequenceCompatBinding {
         };
         (
             palette_token(&self.actor_borders, index)
-                .filter(|_| !self.activation_palette_stroke_suppressed),
-            fill.filter(|_| !self.activation_palette_fill_suppressed),
+                .reject(|_| self.activation_palette_stroke_suppressed),
+            fill.reject(|_| self.activation_palette_fill_suppressed),
         )
     }
 }

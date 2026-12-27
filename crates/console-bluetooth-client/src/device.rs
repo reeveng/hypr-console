@@ -102,10 +102,7 @@ pub struct Device {
 pub fn category(icon: Option<&str>) -> Result<Category, Never> {
   Ok(match icon {
     Some(KEYBOARD) => Category::Keyboard,
-    Some(named) => match PrefixMatch::from(named.starts_with(AUDIO)) {
-      PrefixMatch::Found => Category::Audio,
-      PrefixMatch::NotFound => Category::Other,
-    },
+    Some(named) => named.strip_prefix(AUDIO).map_or(Category::Other, |_| Category::Audio),
     None => Category::Other,
   })
 }
@@ -224,20 +221,6 @@ pub fn trust(path: ObjectPath<'_>) -> Result<Message, Never> {
     },
     yes,
   )
-}
-
-enum PrefixMatch {
-  Found,
-  NotFound,
-}
-
-impl ::core::convert::From<bool> for PrefixMatch {
-  fn from(prefix_matches: bool) -> Self {
-    match prefix_matches {
-      true => Self::Found,
-      false => Self::NotFound,
-    }
-  }
 }
 
 #[cfg(test)]

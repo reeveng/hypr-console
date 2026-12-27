@@ -78,6 +78,7 @@
 //! that is not the length this crate worked out, because both of those are the
 //! machine rather than the file.
 
+use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsSubtract};
 mod stills;
 pub mod transcode;
 
@@ -169,7 +170,7 @@ pub struct LocalPictureSources;
 
 impl LocalPictureSources {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -347,8 +348,8 @@ fn region(had: Size<u32>, shape: Shape) -> Result<Rectangle<u32>, Never> {
     },
     Shape::Squared(_) => Rectangle {
       origin: Point {
-        x: had.width.saturating_sub(side).saturating_div(2),
-        y: had.height.saturating_sub(side).saturating_div(2),
+        x: had.width.within_limits_subtract(side).within_limits_divide(2),
+        y: had.height.within_limits_subtract(side).within_limits_divide(2),
       },
       size: Size {
         width: side,
@@ -817,6 +818,7 @@ impl From<bool> for HeaderSource {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use std::error::Error;
   use std::io;
@@ -1002,7 +1004,7 @@ mod tests {
   }
 
   fn make_picture(at: &Path, size: Size<u32>, colour: [u8; 4]) -> Result<(), Box<dyn Error>> {
-    let area = u64::from(size.width).saturating_mul(u64::from(size.height));
+    let area = u64::from(size.width).within_limits_multiply(u64::from(size.height));
     let Ok(area_2) = console_core_number_conversion::index(area);
     let rgba = colour.repeat(area_2);
     let written =
@@ -1027,7 +1029,7 @@ mod tests {
   #[test]
   fn what_comes_back_is_the_size_this_crate_said_and_the_colour_that_was_written()
   -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("png")?;
     make_picture(
       &at,
@@ -1074,7 +1076,7 @@ mod tests {
   #[test]
   fn a_film_comes_back_as_its_first_frame_and_not_as_every_frame_in_it()
   -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("mkv")?;
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -1107,7 +1109,7 @@ mod tests {
     assert_eq!((held.width, held.height), (48, 32));
     assert_eq!(
       held.bytes.len(),
-      48_usize.saturating_mul(32).saturating_mul(4)
+      48_usize.within_limits_multiply(32).within_limits_multiply(4)
     );
 
     let [red, _, blue, _] = held
@@ -1126,7 +1128,7 @@ mod tests {
 
   #[test]
   fn a_drawing_comes_back_at_the_size_it_was_drawn_for() -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at_2 = fixture_path("svg")?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
             &at_2,
@@ -1159,7 +1161,7 @@ mod tests {
 
   #[test]
   fn a_tall_drawing_keeps_its_shape_inside_a_square() -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at_2 = fixture_path("svg")?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
             &at_2,
@@ -1187,7 +1189,7 @@ mod tests {
 
   #[test]
   fn the_square_middle_is_the_middle_and_not_a_squashed_whole() -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("png")?;
     make_picture(
       &at,
@@ -1227,7 +1229,7 @@ mod tests {
 
   #[test]
   fn a_photograph_held_on_its_side_is_measured_and_drawn_upright() -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = photograph(include_bytes!(
       "../../console-core-joint-photographic-experts-group-files/tests/pictures/turned.jpg"
     ))?;
@@ -1281,7 +1283,7 @@ mod tests {
   #[test]
   fn a_photograph_comes_back_at_the_size_it_was_fitted_or_squared_to()
   -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = photograph(include_bytes!(
       "../../console-core-joint-photographic-experts-group-files/tests/pictures/subsampled.jpg"
     ))?;
@@ -1335,7 +1337,7 @@ mod tests {
   #[test]
   fn a_png_is_read_here_with_its_alpha_and_measured_from_its_header() -> Result<(), Box<dyn Error>>
   {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("png")?;
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -1395,7 +1397,7 @@ mod tests {
 
   #[test]
   fn a_gif_is_read_here_as_its_first_frame() -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at_2 = fixture_path("gif")?;
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -1441,7 +1443,7 @@ mod tests {
   #[test]
   fn a_lossless_webp_is_read_here_with_its_alpha_and_measured_from_its_header()
   -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("webp")?;
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -1484,7 +1486,7 @@ mod tests {
   #[test]
   fn a_lossy_webp_is_read_here_with_its_alpha_and_measured_from_its_header()
   -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("webp")?;
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -1526,7 +1528,7 @@ mod tests {
 
   #[test]
   fn a_lossy_webp_spread_over_the_cores_is_what_libwebp_draws() -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("webp")?;
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -1577,7 +1579,7 @@ mod tests {
 
   #[test]
   fn a_lossy_webp_squared_is_the_middle_of_what_libwebp_draws() -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("webp")?;
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -1628,7 +1630,7 @@ mod tests {
 
   #[test]
   fn a_jpeg_in_ink_is_read_here_too() -> Result<(), Box<dyn Error>> {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = photograph(include_bytes!(
       "../../console-core-joint-photographic-experts-group-files/tests/pictures/cmyk.jpg"
     ))?;
@@ -1654,7 +1656,7 @@ mod tests {
   #[test]
   fn a_file_that_is_not_a_picture_is_no_picture_rather_than_a_fault() -> Result<(), Box<dyn Error>>
   {
-    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
     let at = fixture_path("png")?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at,

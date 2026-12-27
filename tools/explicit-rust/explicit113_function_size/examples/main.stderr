@@ -1,0 +1,119 @@
+warning: this function takes 6 parameters, past the 5 a call site can keep in order, counting the receiver
+  --> $DIR/main.rs:1:1
+   |
+LL | / fn six_parameters(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8) -> u8 {
+LL | |     a.saturating_add(b)
+LL | |         .saturating_add(c)
+LL | |         .saturating_add(d)
+LL | |         .saturating_add(e)
+LL | |         .saturating_add(f)
+LL | | }
+   | |_^
+   |
+   = help: make the crowd one value with parts -- a struct of the things that travel together -- or split the function into named steps
+   = note: `#[warn(explicit113_function_size)]` on by default
+
+warning: this function takes 6 parameters, past the 5 a call site can keep in order, counting the receiver
+  --> $DIR/main.rs:19:5
+   |
+LL | /     fn six_with_receiver(&self, a: u8, b: u8, c: u8, d: u8, e: u8) -> u8 {
+LL | |         a.saturating_add(b)
+LL | |             .saturating_add(c)
+LL | |             .saturating_add(d)
+LL | |             .saturating_add(e)
+LL | |     }
+   | |_____^
+   |
+   = help: make the crowd one value with parts -- a struct of the things that travel together -- or split the function into named steps
+
+warning: `seven_arms` has cyclomatic complexity 8, past the 6 a function holds
+  --> $DIR/main.rs:31:1
+   |
+LL | / fn seven_arms(held: u8) -> u8 {
+LL | |     match held {
+LL | |         0 => 0,
+LL | |         1 => 1,
+...  |
+LL | | }
+   | |_^
+   |
+   = help: split the function into named steps. Each match arm, loop, `?`, `&&` and `||` is a path a reader follows, and past six those paths are the only thing being held
+
+warning: `asked` has cyclomatic complexity 7, past the 6 a function holds
+  --> $DIR/main.rs:53:1
+   |
+LL | / fn asked(first: Result<u8, ()>) -> Result<u8, ()> {
+LL | |     let a = first?;
+LL | |     let b = Ok::<u8, ()>(a)?;
+LL | |     let c = Ok::<u8, ()>(b)?;
+...  |
+LL | |     Ok(f)
+LL | | }
+   | |_^
+   |
+   = help: split the function into named steps. Each match arm, loop, `?`, `&&` and `||` is a path a reader follows, and past six those paths are the only thing being held
+
+warning: `both` has cyclomatic complexity 7, past the 6 a function holds
+  --> $DIR/main.rs:63:1
+   |
+LL | / fn both(a: bool, b: bool, c: bool, d: bool, e: bool) -> bool {
+LL | |     a && b && c && d && e || a || b
+LL | | }
+   | |_^
+   |
+   = help: split the function into named steps. Each match arm, loop, `?`, `&&` and `||` is a path a reader follows, and past six those paths are the only thing being held
+
+warning: `walked` has cyclomatic complexity 7, past the 6 a function holds
+  --> $DIR/main.rs:67:1
+   |
+LL | / fn walked(rows: &[u8]) -> u8 {
+LL | |     let mut sum = 0u8;
+LL | |
+LL | |     for _ in rows {
+...  |
+LL | |     sum
+LL | | }
+   | |_^
+   |
+   = help: split the function into named steps. Each match arm, loop, `?`, `&&` and `||` is a path a reader follows, and past six those paths are the only thing being held
+
+warning: `inner` has cyclomatic complexity 8, past the 6 a function holds
+  --> $DIR/main.rs:88:5
+   |
+LL | /     fn inner(held: u8) -> u8 {
+LL | |         match held {
+LL | |             0 => 0,
+LL | |             1 => 1,
+...  |
+LL | |     }
+   | |_____^
+   |
+   = help: split the function into named steps. Each match arm, loop, `?`, `&&` and `||` is a path a reader follows, and past six those paths are the only thing being held
+
+warning: `with_closure` has cyclomatic complexity 8, past the 6 a function holds
+  --> $DIR/main.rs:103:1
+   |
+LL | / fn with_closure(held: u8) -> u8 {
+LL | |     let choose = |n: u8| match n {
+LL | |         0 => 0,
+LL | |         1 => 1,
+...  |
+LL | |     choose(held)
+LL | | }
+   | |_^
+   |
+   = help: split the function into named steps. Each match arm, loop, `?`, `&&` and `||` is a path a reader follows, and past six those paths are the only thing being held
+
+warning: `handed` has cyclomatic complexity 7, past the 6 a function holds
+  --> $DIR/main.rs:121:1
+   |
+LL | / fn handed(a: bool, b: bool, c: bool, d: bool, e: bool) -> bool {
+LL | |     assert!(a && b && c && d && e && a && b);
+LL | |     true
+LL | | }
+   | |_^
+   |
+   = help: split the function into named steps. Each match arm, loop, `?`, `&&` and `||` is a path a reader follows, and past six those paths are the only thing being held
+
+warning: 9 warnings emitted
+

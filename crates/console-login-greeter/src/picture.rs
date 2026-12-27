@@ -22,6 +22,7 @@
 //! and the room is the surface. While the pad is on the bar the ring wears no
 //! cursor.
 
+use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 
@@ -143,8 +144,8 @@ impl Placed {
     let Ok(half_tall) = toward_zero_i32(f64::from(scaled.height) / 2.0);
 
     Ok(Point {
-      x: middle.x.saturating_sub(half_wide),
-      y: middle.y.saturating_sub(half_tall),
+      x: middle.x.within_limits_subtract(half_wide),
+      y: middle.y.within_limits_subtract(half_tall),
     })
   }
 }
@@ -190,8 +191,8 @@ pub fn painted(
   canvas: Size<u32>,
 ) -> Result<Result<RenderedFrame, Cannot>, Never> {
   let bytes = u64::from(canvas.width)
-    .saturating_mul(u64::from(canvas.height))
-    .saturating_mul(4);
+    .within_limits_multiply(u64::from(canvas.height))
+    .within_limits_multiply(4);
 
   match bytes {
     0..=MAX_FRAME_BYTES => {}
@@ -213,7 +214,7 @@ pub fn painted(
       reason = "the total frame size is limited to MAX_FRAME_BYTES before it is passed to the allocator"
     )
   )]
-  let reserved = pixels.try_reserve_exact(long.saturating_sub(pixels.len()));
+  let reserved = pixels.try_reserve_exact(long.within_limits_subtract(pixels.len()));
 
   match reserved {
     Ok(()) => {}
@@ -368,7 +369,7 @@ fn trace_pattern(
           from: from_2,
           to: to_2,
           width: wide,
-          color: wearing.coral,
+          color: wearing.pink,
         }));
       }
       (Some(_), None) | (None, _) => {}
@@ -387,7 +388,7 @@ fn trace_pattern(
         from,
         to,
         width: wide,
-        color: wearing.coral,
+        color: wearing.pink,
       }));
     }
     (Some(_), None) | (None, _) => {}
@@ -440,7 +441,7 @@ fn ring(
 
   for (number, dot) in (0..).zip(DOTS.iter()) {
     let fill = match DotFill::from(walked.contains(&number)) {
-      DotFill::Visited => wearing.coral,
+      DotFill::Visited => wearing.pink,
       DotFill::Bare => wearing.panel,
     };
     let Ok(on) = cursor(at, Target::Dot(number));
@@ -451,7 +452,7 @@ fn ring(
     shapes.push(Shape::Panel(Panel {
       at: corner,
       size,
-      round: Round(size.width.min(size.height).saturating_div(2)),
+      round: Round(size.width.min(size.height).within_limits_divide(2)),
       fill,
       edge,
     }));
@@ -496,7 +497,7 @@ fn ring(
 
   match message {
     Some(message_2) => {
-      let Ok(half) = fitted::<u32, i32>(ROOM.width.saturating_div(2));
+      let Ok(half) = fitted::<u32, i32>(ROOM.width.within_limits_divide(2));
       let Ok(above) = placed.point(Point { x: half, y: ABOVE });
       let Ok(wide) = whole_u32(f64::from(canvas.width) * FILLS);
       let Ok(lines) = wrapped(
@@ -519,12 +520,12 @@ fn ring(
           &font,
         );
         let Ok(tall_2) = fitted::<u32, i32>(ink.height);
-        let Ok(half_wide) = fitted::<u32, i32>(ink.width.saturating_div(2));
+        let Ok(half_wide) = fitted::<u32, i32>(ink.width.within_limits_divide(2));
 
-        bottom = bottom.saturating_sub(tall_2);
+        bottom = bottom.within_limits_subtract(tall_2);
         shapes.push(Shape::Text(Text {
           at: Point {
-            x: above.x.saturating_sub(half_wide),
+            x: above.x.within_limits_subtract(half_wide),
             y: bottom,
           },
           width: wide,
@@ -567,8 +568,8 @@ fn action(
     Shape::Panel(Panel {
       at: corner,
       size: size_2,
-      round: Round(size_2.height.saturating_div(2)),
-      fill: wearing.fill,
+      round: Round(size_2.height.within_limits_divide(2)),
+      fill: wearing.pink,
       edge,
     }),
     Shape::Text(Text {
@@ -577,19 +578,19 @@ fn action(
       said: label.to_owned(),
       weight: Weight::Bold,
       font: font.clone(),
-      ink: wearing.text,
+      ink: wearing.night,
     }),
   ])
 }
 
 fn centred(run: Run<'_>, font: &Font, middle: Point<i32>) -> Result<Point<i32>, Never> {
   let Ok(ink) = measure_text(run, font);
-  let Ok(half_wide) = fitted::<u32, i32>(ink.width.saturating_div(2));
-  let Ok(half_tall) = fitted::<u32, i32>(ink.height.saturating_div(2));
+  let Ok(half_wide) = fitted::<u32, i32>(ink.width.within_limits_divide(2));
+  let Ok(half_tall) = fitted::<u32, i32>(ink.height.within_limits_divide(2));
 
   Ok(Point {
-    x: middle.x.saturating_sub(half_wide),
-    y: middle.y.saturating_sub(half_tall),
+    x: middle.x.within_limits_subtract(half_wide),
+    y: middle.y.within_limits_subtract(half_tall),
   })
 }
 
@@ -618,6 +619,8 @@ fn message(status: &Status) -> Result<Option<String>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
   use super::*;
 
   use console_core_color::Oklch;
@@ -696,15 +699,15 @@ mod tests {
     let inside = |panel: &Panel| {
       panel.at.x >= 0
         && panel.at.y >= 0
-        && i64::from(panel.at.x).saturating_add(i64::from(panel.size.width))
+        && i64::from(panel.at.x).within_limits_add(i64::from(panel.size.width))
           <= i64::from(canvas.width)
-        && i64::from(panel.at.y).saturating_add(i64::from(panel.size.height))
+        && i64::from(panel.at.y).within_limits_add(i64::from(panel.size.height))
           <= i64::from(canvas.height)
     };
 
     let Ok(drawn) = console_core_shapes::panels(&shapes);
 
-    assert_eq!(drawn.len(), DOTS.len().saturating_add(2));
+    assert_eq!(drawn.len(), DOTS.len().within_limits_add(2));
     assert!(drawn.iter().all(inside));
   }
 
@@ -718,7 +721,7 @@ mod tests {
       &text.font,
     );
 
-    Ok(i64::from(text.at.x).saturating_add(i64::from(ink.width).div_euclid(2)))
+    Ok(i64::from(text.at.x).within_limits_add(i64::from(ink.width).div_euclid(2)))
   }
 
   #[test]
@@ -748,7 +751,7 @@ mod tests {
       let apart = |text: &Text, from: i64| {
         let Ok(middle) = middle_of(text);
 
-        middle.saturating_sub(from).abs()
+        middle.within_limits_subtract(from).abs()
       };
       let lines: Vec<&Text> = texts.iter().skip(1).collect();
 
@@ -808,7 +811,7 @@ mod tests {
     assert_eq!(
       shapes
         .iter()
-        .filter(|shape| matches!(shape, Shape::Line(_)))
+        .reject(|shape| !matches!(shape, Shape::Line(_)))
         .count(),
       2
     );
@@ -839,7 +842,7 @@ mod tests {
     let Ok(under) = placed.point(finger);
     let lines: Vec<&Line> = shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         Shape::Line(line) => Some(line),
         Shape::Panel(_)
         | Shape::Text(_)
@@ -850,6 +853,15 @@ mod tests {
       .collect();
 
     assert_eq!(lines.len(), 3);
+    assert!(lines.iter().all(|line| line.color == palette.pink));
+    assert_eq!(
+      shapes
+        .iter()
+        .reject(|shape| !matches!(shape, Shape::Panel(panel) if panel.fill == palette.pink))
+        .count(),
+      4,
+      "three visited dots and the primary action use the accent"
+    );
     assert!(lines.last().is_some_and(|line| line.to == under));
   }
 
@@ -899,7 +911,7 @@ mod tests {
     assert_eq!(
       drawn
         .iter()
-        .filter(|panel| match panel.edge {
+        .reject(|panel| !match panel.edge {
           Edge::Of { color, .. } => color == palette.text,
           Edge::None => false,
         })
@@ -923,14 +935,14 @@ mod tests {
         x: first_2
           .centre
           .x
-          .saturating_add(second_2.centre.x)
-          .saturating_div(2)
-          .saturating_add(nudged),
+          .within_limits_add(second_2.centre.x)
+          .within_limits_divide(2)
+          .within_limits_add(nudged),
         y: first_2
           .centre
           .y
-          .saturating_add(second_2.centre.y)
-          .saturating_div(2),
+          .within_limits_add(second_2.centre.y)
+          .within_limits_divide(2),
       };
 
       Greeting {
@@ -968,7 +980,7 @@ mod tests {
     let Rows { from, to } = band.ok_or("moving the finger changed nothing on the screen")?;
 
     assert!(
-      to.saturating_sub(from) <= canvas.height.saturating_div(8),
+      to.within_limits_subtract(from) <= canvas.height.within_limits_divide(8),
       "a move changed rows {from} to {to} of {}",
       canvas.height
     );
@@ -1005,7 +1017,7 @@ mod tests {
 
       drawn
         .iter()
-        .filter(|panel| match panel.edge {
+        .reject(|panel| !match panel.edge {
           Edge::Of { color, .. } => color == palette.text,
           Edge::None => false,
         })

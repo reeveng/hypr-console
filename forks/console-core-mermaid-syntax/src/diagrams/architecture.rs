@@ -904,6 +904,7 @@ pub(crate) fn parse_architecture_model_for_render_controlled(
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::{EditorSemanticCompleteness, ParsedEditorFacts};
@@ -1419,7 +1420,7 @@ service caption(server)[\"title %% kept\"]\n",
             facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.role == crate::EditorSemanticRole::Payload)
+                .reject(|symbol| symbol.role != crate::EditorSemanticRole::Payload)
                 .all(|symbol| !symbol.name.contains("ignored"))
         );
     }
@@ -1680,7 +1681,7 @@ missing:R -- L:api\n";
             facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == "hub")
+                .reject(|symbol| symbol.name != "hub")
                 .map(|symbol| (symbol.role, symbol.kind))
                 .collect::<Vec<_>>(),
             [
@@ -2020,8 +2021,8 @@ group root(cloud)[Root]\n";
         let lexical_symbols = facts
             .symbols
             .iter()
-            .filter(|symbol| {
-                matches!(
+            .reject(|symbol| {
+                !matches!(
                     symbol.role,
                     crate::EditorSemanticRole::Entity | crate::EditorSemanticRole::Reference
                 )
@@ -2114,7 +2115,7 @@ api:R -- L:hub\n";
         let declarations = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.role == crate::EditorSemanticRole::Entity)
+            .reject(|symbol| symbol.role != crate::EditorSemanticRole::Entity)
             .collect::<Vec<_>>();
         assert_eq!(
             declarations
@@ -2131,7 +2132,7 @@ api:R -- L:hub\n";
         let references = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.role == crate::EditorSemanticRole::Reference)
+            .reject(|symbol| symbol.role != crate::EditorSemanticRole::Reference)
             .collect::<Vec<_>>();
         assert_eq!(
             references
@@ -2276,7 +2277,7 @@ api:R -- L:hub\n";
             facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.detail.as_deref() == Some("architecture service"))
+                .reject(|symbol| symbol.detail.as_deref() != Some("architecture service"))
                 .count(),
             2
         );

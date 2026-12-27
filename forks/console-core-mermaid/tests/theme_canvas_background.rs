@@ -1,5 +1,7 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
+
 #[test]
 fn xychart_background_preserves_canvas_and_explicit_config_ownership() {
     check_background_ownership(
@@ -198,7 +200,7 @@ fn public_cyberpunk_canvas_survives_recipe_exchange() {
         assert_eq!(base.attribute("fill"), Some("#051423"), "{family}");
         let layers: Vec<_> = document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("merman-theme-canvas-layer"))
+            .reject(|node| node.attribute("class") != Some("merman-theme-canvas-layer"))
             .collect();
         assert_eq!(layers.len(), 3, "{family}: radial and both grid directions");
         for layer in layers {

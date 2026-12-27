@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::emission::FlowchartNodeShapeEmissionReceipt;
 use crate::diagram_theme::ResolvedStyleProperty;
 use crate::flowchart::bpmn::{BpmnGeometry, BpmnShape, ICON_SIZE};
@@ -35,7 +36,7 @@ impl<'a> BpmnTerminalStyle<'a> {
 
         for declaration in theme_style
             .split(';')
-            .filter_map(crate::mermaid_style::parse_style_declaration)
+            .flat_map(crate::mermaid_style::parse_style_declaration)
         {
             let value = Some(declaration.source_value());
 
@@ -102,7 +103,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_bpmn(
     shape: BpmnShape,
 ) -> crate::Result<FlowchartNodeShapeEmissionReceipt> {
     let options = BpmnOptions {
-        icon: common.node_icon.filter(|icon| !icon.is_empty()),
+        icon: common.node_icon.reject(|icon| icon.is_empty()),
         ..Default::default()
     };
     let metrics = common.label_metrics(ctx, label);
@@ -370,6 +371,7 @@ fn write_shape(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     fn render(shape: BpmnShape, options: BpmnOptions<'_>) -> (String, Vec<(String, f64, usize)>) {
@@ -421,7 +423,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&svg).unwrap();
             let circles: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("circle"))
+                .reject(|node| !node.has_tag_name("circle"))
                 .collect();
             assert_eq!(circles.len(), rings);
             assert_eq!(circles[0].attribute("r"), Some("18"));

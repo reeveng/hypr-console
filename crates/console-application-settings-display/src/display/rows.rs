@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
 use console_compositor::setup::{ModeMatch, Output};
@@ -25,20 +26,50 @@ fn label(output: &Output) -> core::result::Result<String, Never> {
   })
 }
 
+fn shown_name(selected: &Output) -> Result<&str, Never> {
+  Ok(match selected.model.trim() {
+    "" => selected.connector.as_str(),
+    model => model,
+  })
+}
+
+fn chosen_output(outputs: &[Output], selected: &Output) -> Result<u32, Never> {
+  fitted(
+    match outputs
+      .iter()
+      .position(|output| output.id == selected.id)
+    {
+      Some(position) => position,
+      None => 0,
+    },
+  )
+}
+
+fn pick_connector(
+  showing: &dyn Showing,
+  connectors: &[String],
+  at: u32,
+  choose: &impl Fn(&dyn Showing, String),
+) -> Result<(), Never> {
+  let Ok(at_2) = index(at);
+
+  Ok(match connectors.get(at_2) {
+    Some(connector) => choose(showing, connector.clone()),
+    None => {}
+  })
+}
+
 pub(crate) fn selector(
   outputs: &[Output],
   selected: &Output,
   choose: impl Fn(&dyn Showing, String) + Send + Sync + 'static,
 ) -> Result<Row, Never> {
   match outputs {
-    [] | [_] => {
-      let name = match selected.model.trim() {
-        "" => selected.connector.as_str(),
-        model => model,
-      };
+    [] | [_] => return Row::naming({
+      let Ok(returned) = shown_name(selected);
 
-      return Row::naming(name, Aside(""));
-    }
+      returned
+    }, Aside("")),
     [_, _, ..] => {}
   }
 
@@ -54,24 +85,11 @@ pub(crate) fn selector(
     .iter()
     .map(|output| output.connector.clone())
     .collect();
-  let Ok(chosen) = fitted(
-    match outputs.iter().position(|output| output.id == selected.id) {
-      Some(position) => position,
-      None => 0,
-    },
-  );
+  let Ok(chosen) = chosen_output(outputs, selected);
   let Ok(control) = choices(said, chosen, move |showing, at| {
-    let Ok(at_2) = index(at);
-
-    {
-      match connectors.get(at_2) {
-        Some(connector) => {
-          choose(showing, connector.clone());
-        }
-        None => {}
-      };
-    }
+    let Ok(()) = pick_connector(showing, &connectors, at, &choose);
   });
+
   Row::picking(&name, control)
 }
 
@@ -121,7 +139,7 @@ impl Choice {
 
 pub(crate) fn display_task(runs: Command) -> Result<Task, Never> {
   let Ok(task) = Task::of(runs);
-  let Ok(attributed) = task.from_application(console_notifications::Application("Settings"));
+  let Ok(attributed) = task.from_application(console_notifications_client::Application("Settings"));
   attributed.then(|answer| {
     let summary = match answer.status {
       ExitStatus::Success => match answer.output.trim() {
@@ -139,6 +157,29 @@ pub(crate) fn display_task(runs: Command) -> Result<Task, Never> {
   })
 }
 
+fn current_choice(offered: &[Choice]) -> Result<u32, Never> {
+  fitted(
+    match offered
+      .iter()
+      .position(|choice| choice.command.is_none())
+    {
+      Some(position) => position,
+      None => 0,
+    },
+  )
+}
+
+fn run_choice(showing: &dyn Showing, tasks: &[Option<Task>], at: u32) -> Result<(), Never> {
+  let Ok(at_2) = index(at);
+
+  Ok(match tasks.get(at_2) {
+    Some(Some(task)) => {
+      showing.run(task.clone());
+    }
+    None | Some(None) => {}
+  })
+}
+
 fn picker(word: Word, offered: Vec<Choice>) -> Result<Row, Never> {
   let Ok(name) = LocalLocale::run(text(&word));
 
@@ -147,27 +188,13 @@ fn picker(word: Word, offered: Vec<Choice>) -> Result<Row, Never> {
     [] | [_, _, ..] => {}
   }
 
-  let Ok(chosen) = fitted(
-    match offered.iter().position(|choice| choice.command.is_none()) {
-      Some(position) => position,
-      None => 0,
-    },
-  );
+  let Ok(chosen) = current_choice(&offered);
   let (labels, tasks): (Vec<_>, Vec<_>) = offered
     .into_iter()
     .map(|choice| (choice.label, choice.command))
     .unzip();
   let Ok(control) = choices(labels, chosen, move |showing, at| {
-    let Ok(at_2) = index(at);
-
-    {
-      match tasks.get(at_2) {
-        Some(Some(task)) => {
-          showing.run(task.clone());
-        }
-        None | Some(None) => {}
-      };
-    }
+    let Ok(()) = run_choice(showing, &tasks, at);
   });
 
   Row::picking(&name, control)
@@ -179,7 +206,7 @@ fn resolutions(display: &Output) -> Result<Row, Never> {
   sizes.dedup();
   let offered = sizes
     .into_iter()
-    .filter_map(|size| {
+    .flat_map(|size| {
       let (wide, tall) = size;
       let mode = ({
         let Ok(explicit_value) = mode_at_resolution(display, size, &modes);
@@ -205,7 +232,7 @@ fn refresh_rates(display: &Output) -> Result<Row, Never> {
   let Ok(modes) = modes(display);
   let offered = modes
     .into_iter()
-    .filter(|mode| mode.size == current.size)
+    .reject(|mode| mode.size != current.size)
     .map(|mode| {
       let Ok(agreement) = current.matches(mode);
       let value = match mode.refresh.0.fract().classify() {
@@ -231,41 +258,39 @@ fn refresh_rates(display: &Output) -> Result<Row, Never> {
   picker(Word::RefreshRate, offered)
 }
 
-fn position(display: &Output, outputs: &[Output]) -> Result<Row, Never> {
-  let mut offered = Vec::new();
-  let Ok(candidates) = outputs_for_layout(display, outputs);
+fn offered_place(
+  display: &Output,
+  anchor: &Output,
+  side: Side,
+  outputs: &[Output],
+) -> Result<Option<Choice>, Never> {
+  let Ok(at) = placed(display, anchor, side);
+  let Ok(placement) = super::placement(display, at, outputs);
 
-  for anchor in candidates {
-    'over_side_2: for side in Side::ALL {
-      let Ok(at) = placed(display, anchor, side);
-      let Ok(placement) = super::placement(display, at, outputs);
+  match placement {
+    super::Placement::Overlapping => Ok(None),
+    super::Placement::Available => {
+      let Ok(direction) = side.word();
+      let Ok(choice) = Choice::new(
+        format!("{direction} of {}", anchor.connector),
+        Selection::from(display.position == at && display.mirror.is_none()),
+        display,
+        &["place", &anchor.connector, direction],
+      );
 
-      match placement {
-        super::Placement::Overlapping => {
-          continue 'over_side_2;
-        }
-        super::Placement::Available => {}
-      }
-
-      offered.push({
-        let Ok(direction) = side.word();
-        let Ok(explicit_value) = Choice::new(
-          format!("{direction} of {}", anchor.connector),
-          Selection::from(display.position == at && display.mirror.is_none()),
-          display,
-          &["place", &anchor.connector, direction],
-        );
-        explicit_value
-      });
+      Ok(Some(choice))
     }
   }
+}
 
-  match Selection::from(offered.iter().any(|choice| choice.command.is_none())) {
+fn note_current(display: &Output, offered: &mut Vec<Choice>) -> Result<(), Never> {
+  Ok(match Selection::from(offered.iter().any(|choice| choice.command.is_none())) {
     Selection::Available => {
       let label = match display.mirror {
         Some(_source) => "Mirrored",
         None => "Current position",
       };
+
       offered.insert(
         0,
         Choice {
@@ -275,7 +300,25 @@ fn position(display: &Output, outputs: &[Output]) -> Result<Row, Never> {
       );
     }
     Selection::Current => {}
+  })
+}
+
+fn position(display: &Output, outputs: &[Output]) -> Result<Row, Never> {
+  let mut offered = Vec::new();
+  let Ok(candidates) = outputs_for_layout(display, outputs);
+
+  for anchor in candidates {
+    for side in Side::ALL {
+      let Ok(choice) = offered_place(display, anchor, side, outputs);
+
+      match choice {
+        Some(choice_2) => offered.push(choice_2),
+        None => {}
+      }
+    }
   }
+
+  let Ok(()) = note_current(display, &mut offered);
 
   picker(Word::Arrangement, offered)
 }
@@ -391,7 +434,13 @@ mod tests {
 
     assert_eq!(picker.said, ["eDP-1", "DP-2"]);
     assert_eq!(picker.chosen, 1);
+    refresh_resolution_and_place(display, &outputs)
+  }
 
+  fn refresh_resolution_and_place(
+    display: &console_compositor::setup::Output,
+    outputs: &[console_compositor::setup::Output],
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(refresh) = refresh_rates(display);
     let controls = refresh.choices.ok_or("two supported refresh rates")?;
 
@@ -403,7 +452,7 @@ mod tests {
     assert_eq!(controls_2.said, ["2560 × 1440", "1920 × 1080"]);
     assert_eq!(controls_2.chosen, 0);
 
-    let Ok(position) = position(display, &outputs);
+    let Ok(position) = position(display, outputs);
     let controls_3 = position.choices.ok_or("multiple relative positions")?;
     assert_eq!(
       controls_3.said.get(1).map(String::as_str),

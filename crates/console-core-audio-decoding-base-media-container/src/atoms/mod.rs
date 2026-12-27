@@ -4,6 +4,7 @@
 //! short, each module matches the ones it keeps against constants, and anything else is
 //! stepped over by the iterator's next call, which is what makes an atom nobody reads free.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 
 use console_core_base_media_boxes::{BoxHeader, FullBoxHeader};
@@ -199,7 +200,7 @@ impl<B: ReadBytes> AtomIterator<B> {
 
     Ok(match self.len {
       Some(len) => match len.checked_div(minimum_header) {
-        Some(count) => count.saturating_add(1),
+        Some(count) => count.within_limits_add(1),
         None => u64::MAX,
       },
       None => u64::MAX,

@@ -17,7 +17,7 @@ use console_core_places::session::LocalSessions;
 use std::process::ExitCode;
 
 use console_application_media_viewer::card::{COMMAND, Worth};
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use console_panel_user_interface::card::{App, open_app, refusal};
 
 fn main() -> ExitCode {

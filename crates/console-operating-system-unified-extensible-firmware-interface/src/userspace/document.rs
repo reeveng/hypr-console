@@ -1,6 +1,7 @@
 //! The preview retains the requested viewport. Renderer calls and panel updates
 //! run as effects between keyboard polls.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[path = "../../native-browser/wire.rs"]
 pub(super) mod wire;
 
@@ -9,11 +10,11 @@ mod machine;
 use console_core_bitmap_font::legacy::BASIC_LEGACY;
 use console_core_state_machine::portable::Effect;
 use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition};
-use console_kernel::interrupts::{Address, USER_SYSCALL};
 use console_kernel::handles::{
   Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId,
   Right, Rights, Share,
 };
+use console_kernel::interrupts::{Address, USER_SYSCALL};
 
 use super::paging::{FRAME_ADDRESS, Frame, Task};
 use super::{Error, Reserved, Trap, USER_WRITE_PROTECTION, UserExecution};
@@ -131,18 +132,26 @@ impl<'a> Preview<'a> {
     processor: &mut impl UserExecution,
   ) -> Result<Action, Never> {
     match effect {
-      Some(effect_2) => match self.runtime.perform(effect_2, processor) {
-        Ok(Performed::Input(pressed)) => return Ok(pressed),
-        Ok(Performed::Completed(report)) => self.completion = Some(report),
-        Ok(Performed::Finished) => {}
-        Err(error) => {
-          self.runtime.session = None;
-          let Ok(()) = display::FirmwareDisplay::run(display::reset());
-          let Ok(()) = input::line(format_args!("Native browser stopped: {error}"));
-          self.completion = Some(Completion::Failed);
-        }
-      },
-      ::core::option::Option::None => {}
+      Some(next) => self.run_effect(next, processor),
+      None => Ok(Action::Continue),
+    }
+  }
+
+  fn run_effect(
+    &mut self,
+    effect: machine::Effect,
+    processor: &mut impl UserExecution,
+  ) -> Result<Action, Never> {
+    match self.runtime.perform(effect, processor) {
+      Ok(Performed::Input(pressed)) => return Ok(pressed),
+      Ok(Performed::Completed(report)) => self.completion = Some(report),
+      Ok(Performed::Finished) => {}
+      Err(error) => {
+        self.runtime.session = None;
+        let Ok(()) = display::FirmwareDisplay::run(display::reset());
+        let Ok(()) = input::line(format_args!("Native browser stopped: {error}"));
+        self.completion = Some(Completion::Failed);
+      }
     }
 
     Ok(Action::Continue)
@@ -170,24 +179,53 @@ impl Runtime<'_> {
         let Ok(()) = input::line(format_args!("Native browser closed. F2 opens it again."));
         Ok(Performed::Finished)
       }
-      machine::Effect::Restart => {
-        let session = self.session.as_mut().ok_or(HandleError::BadState)?;
-        session.restart_after_fault(self.memory, self.stack, processor)?;
-        Ok(Performed::Completed(Completion::Restarted))
-      }
-      machine::Effect::Render(row) => {
-        let session = self.session.as_mut().ok_or(HandleError::BadState)?;
-        session.render(self.memory, self.stack, row, processor)?;
-        Ok(Performed::Completed(Completion::Rendered {
-          last_row: session.last_row,
-        }))
-      }
-      machine::Effect::Present(first) => {
-        let session = self.session.as_mut().ok_or(HandleError::BadState)?;
-        let Ok(()) = session.present(&self.memory.frame, first);
-        Ok(Performed::Finished)
+      machine::Effect::Restart | machine::Effect::Render(_) | machine::Effect::Present(_) => {
+        self.update_page(effect, processor)
       }
     }
+  }
+
+  fn update_page(
+    &mut self,
+    effect: machine::Effect,
+    processor: &mut impl UserExecution,
+  ) -> Result<Performed, Error> {
+    match effect {
+      machine::Effect::Open | machine::Effect::Keyboard { .. } | machine::Effect::Close => {
+        Err(Error::Handle(HandleError::BadState))
+      }
+      machine::Effect::Restart => self
+        .restart_session(processor)
+        .map(|()| Performed::Completed(Completion::Restarted)),
+      machine::Effect::Render(row) => self.render_session(processor, row).map(|session| {
+        Performed::Completed(Completion::Rendered {
+          last_row: session.last_row,
+        })
+      }),
+      machine::Effect::Present(first) => self.present(first),
+    }
+  }
+
+  fn present(&mut self, first: u16) -> Result<Performed, Error> {
+    let session = self.session.as_mut().ok_or(HandleError::BadState)?;
+    let Ok(()) = session.present(&self.memory.frame, first);
+    Ok(Performed::Finished)
+  }
+
+  fn render_session(
+    &mut self,
+    processor: &mut impl UserExecution,
+    row: u64,
+  ) -> Result<&mut Session, Error> {
+    let session = self.session.as_mut().ok_or(HandleError::BadState)?;
+    session.render(self.memory, self.stack, row, processor)?;
+    Ok(session)
+  }
+
+  fn restart_session(&mut self, processor: &mut impl UserExecution) -> Result<(), Error> {
+    let session = self.session.as_mut().ok_or(HandleError::BadState)?;
+    session.restart_after_fault(self.memory, self.stack, processor)?;
+    Ok(())
   }
 
   fn open(&mut self) -> Result<(), Error> {
@@ -250,8 +288,7 @@ impl Session {
     );
     let entry = task.enter_mapped(
       &mut self.kernel,
-      self.renderer.pixels,
-      MappingAccess::Write,
+      (self.renderer.pixels, MappingAccess::Write),
       RENDERER,
       argument,
     );
@@ -274,12 +311,16 @@ impl Session {
       }
     };
 
+    self.check_visible_rows(scroll, result)
+  }
+
+  fn check_visible_rows(&mut self, scroll: u64, result: Trap) -> Result<(), Error> {
     let last_visible_row = u64::from(wire::HTML_BYTES);
 
     match (result.reason, result.value) {
       (0, rows) => match (rows, rows.cmp(&last_visible_row)) {
         (1.., core::cmp::Ordering::Less | core::cmp::Ordering::Equal) => {
-          self.last_row = rows.saturating_sub(u64::from(wire::ROWS));
+          self.last_row = rows.within_limits_subtract(u64::from(wire::ROWS));
         }
         (0, _) | (_, core::cmp::Ordering::Greater) => return Err(Error::Renderer(0, rows)),
       },
@@ -292,7 +333,7 @@ impl Session {
   }
 
   fn present(&mut self, frame: &Frame, first: u16) -> Result<(), Never> {
-    let end = first.saturating_add(ROWS_PER_TURN).min(wire::HEIGHT);
+    let end = first.within_limits_add(ROWS_PER_TURN).min(wire::HEIGHT);
     let Ok(pixels) = frame.pixels();
     let Ok(_shown) = display::FirmwareDisplay::run(display::draw_bitmap_rows(
       pixels

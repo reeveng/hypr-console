@@ -3,6 +3,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 use core::fmt;
 use core::iter::{FusedIterator, Take};
@@ -129,7 +130,7 @@ impl<T: Clone, const N: usize> FixedVec<T, N> {
       None => return Err(value),
     }
 
-    self.len = self.len.saturating_add(1);
+    self.len = self.len.within_limits_add(1);
     Ok(())
   }
 

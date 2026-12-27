@@ -17,6 +17,8 @@
 //! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 //! THE SOFTWARE.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use core::cell::Cell;
 use std::cmp::{max, min};
 use std::collections::{HashMap, VecDeque};
@@ -353,7 +355,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
 
         self.link_ref_expansion_limit = self
             .link_ref_expansion_limit
-            .saturating_sub(url.len().wrapping_add(title.len()));
+            .within_limits_subtract(url.len().wrapping_add(title.len()));
 
         Some((link_type_2, url, title))
     }
@@ -913,7 +915,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                                                 self.options,
                                             )
                                             .map(|(ix, label)| (label, label_start.wrapping_add(ix)))
-                                            .filter(|(_, end)| *end == label_end)
+                                            .reject(|(_, end)| *end != label_end)
                                         }
                                     };
 
@@ -1716,15 +1718,15 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
     }
 
     fn make_math_span(&mut self, open: TreeIndex, mut close: TreeIndex) {
-        let start_is_display = self.tree[open].next.filter(|&next_ix| {
-            next_ix != close
-                && matches!(
+        let start_is_display = self.tree[open].next.reject(|&next_ix| {
+            next_ix == close
+                || !matches!(
                     self.tree[next_ix].item.body,
                     ItemBody::MaybeMath(_can_open, _can_close, _brace_context)
                 )
         });
-        let end_is_display = self.tree[close].next.filter(|&next_ix| {
-            matches!(
+        let end_is_display = self.tree[close].next.reject(|&next_ix| {
+            !matches!(
                 self.tree[next_ix].item.body,
                 ItemBody::MaybeMath(_can_open, _can_close, _brace_context)
             )
@@ -3353,7 +3355,7 @@ mod test {
         let range =
             Parser::new("# H1\n[testing][Some reference]\n\n[Some reference]: https://github.com")
                 .into_offset_iter()
-                .filter_map(|(ev, range)| match ev {
+                .flat_map(|(ev, range)| match ev {
                     Event::Start(
                         Tag::Link {
                             link_type: LinkType::Reference,
@@ -3372,7 +3374,7 @@ mod test {
     fn footnote_offsets() {
         let range = parser_with_extensions("Testing this[^1] out.\n\n[^1]: Footnote.")
             .into_offset_iter()
-            .filter_map(|(ev, range)| match ev {
+            .flat_map(|(ev, range)| match ev {
                 Event::FootnoteReference(..) => Some(range),
                 _ => None,
             })
@@ -3386,7 +3388,7 @@ mod test {
         let mut immediately_before_footnote = None;
         let range = parser_with_extensions("Testing this![^1] out.\n\n[^1]: Footnote.")
             .into_offset_iter()
-            .filter_map(|(ev, range)| match ev {
+            .flat_map(|(ev, range)| match ev {
                 Event::FootnoteReference(..) => Some(range),
                 _ => {
                     immediately_before_footnote = Some((ev, range));
@@ -3423,7 +3425,7 @@ mod test {
         let markdown = "a|b|c\n--|--|--\na|  |c";
         let event_offset = parser_with_extensions(markdown)
             .into_offset_iter()
-            .filter_map(|(ev, span)| match ev {
+            .flat_map(|(ev, span)| match ev {
                 Event::Start(Tag::TableCell) => Some(span),
                 _ => None,
             })
@@ -3488,7 +3490,7 @@ mod test {
         let parser =
             Parser::new_with_broken_link_callback(test_str, Options::empty(), Some(&mut callback));
         let mut link_tag_count = 0;
-        for (typ, url, title, id) in parser.filter_map(|event| match event {
+        for (typ, url, title, id) in parser.flat_map(|event| match event {
             Event::Start(tag) => match tag {
                 Tag::Link {
                     link_type,

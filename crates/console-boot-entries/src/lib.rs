@@ -42,6 +42,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 extern crate alloc;
 
 use alloc::{
@@ -203,7 +205,7 @@ struct Above {
 
 impl Walk {
   fn met(mut self, heading: &Heading, next: Option<u32>) -> Result<Walk, Never> {
-    let level = heading.depth.saturating_sub(1);
+    let level = heading.depth.within_limits_subtract(1);
     let Ok(held) = index(level);
     let shape = match next.map(|depth| depth.cmp(&heading.depth)) {
       Some(core::cmp::Ordering::Greater) => Shape::Folder,
@@ -255,7 +257,7 @@ impl Walk {
 
   fn segment(&self, title: &str, level: u32) -> Result<String, Never> {
     let Ok(before): Result<u32, Never> = fitted(match self.siblings.get(&level) {
-      Some(siblings) => siblings.iter().filter(|sibling| *sibling == title).count(),
+      Some(siblings) => siblings.iter().reject(|sibling| *sibling != title).count(),
       None => 0,
     });
     let Ok(escaped) = escaped(title);
@@ -276,7 +278,7 @@ impl Walk {
       .join("/");
     let Ok(base) = identifier(&path);
     let Ok(before): Result<u32, Never> =
-      fitted(self.given.iter().filter(|given| **given == base).count());
+      fitted(self.given.iter().reject(|given| **given != base).count());
 
     self.given.push(base.clone());
 
@@ -289,7 +291,7 @@ impl Walk {
         .collect(),
       identifier: match before {
         0 => base,
-        _ => format!("{base}-{}", before.saturating_add(1)),
+        _ => format!("{base}-{}", before.within_limits_add(1)),
       },
     })
   }
@@ -351,7 +353,7 @@ impl Snapshot {
     let applied = self
       .comments
       .iter()
-      .filter_map(|comment| comment.strip_prefix(APPLY))
+      .flat_map(|comment| comment.strip_prefix(APPLY))
       .find(|after| matches!(after.chars().next(), None | Some(' ')));
 
     Ok(
@@ -365,7 +367,7 @@ impl Snapshot {
 pub fn snapshots(entries: &[Entry]) -> Result<Vec<Snapshot>, Never> {
   let mut found: Vec<Snapshot> = entries
     .iter()
-    .filter_map(|entry| {
+    .flat_map(|entry| {
       let Ok(read) = snapshot_of(entry);
 
       read

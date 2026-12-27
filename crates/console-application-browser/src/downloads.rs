@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use console_applications::service::{self, Trash};
 use console_browser_downloads::DownloadServices;
 use console_core_external_programs::LocalPrograms;
+use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_default_applications::opening;
-use console_operating_system_linux::{Effect, gio::Gio};
+use console_operating_system::{Effect, gio::Gio};
 use console_waiting::clock::SystemMonotonicClock;
 
-pub(crate) use console_browser_downloads::{Id, LocalDownloads, Staging, folder, locate, stored};
+#[cfg(test)]
+pub(crate) use console_browser_downloads::Staging;
+pub(crate) use console_browser_downloads::{Id, LocalDownloads, folder, locate, stored};
 
 pub(crate) trait DownloadActions {
   type Downloads: DownloadServices;
@@ -35,11 +38,18 @@ impl LocalDownloadActions {
   pub(crate) fn run<Value, Error>(
     effect: impl Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    effect.run(&mut Self {
-      downloads: LocalDownloads::default(),
-      bus: opening::LocalBus,
-      trash: Gio(LocalPrograms),
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub(crate) fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| {
+      Ok(Self {
+        downloads: LocalDownloads::default(),
+        bus: opening::LocalBus,
+        trash: Gio(LocalPrograms),
+      })
+    }
   }
 }
 
@@ -60,10 +70,16 @@ impl DownloadActions for LocalDownloadActions {
   }
 
   fn open(&mut self, path: &Path) -> io::Result<()> {
-    let Ok(mut command) = opening::command(path.as_os_str());
+    use console_core_atomic_writes::{LocalFiles, filesystem};
+    let target = LocalFiles::run(filesystem::link_metadata(path))?;
+    (target.is_dir() && path.is_absolute())
+      .then_some(())
+      .ok_or(io::ErrorKind::NotADirectory)?;
+    let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Files.command());
+    command.arg(path);
     let child = console_program_lifetime::let_go().run(&mut command)?;
     let Ok(()) =
-      console_operating_system_linux::program_runtime::commands::reap_in_background(child);
+      console_operating_system::program_runtime::commands::reap_in_background(child);
     Ok(())
   }
 }

@@ -12,6 +12,7 @@
 //! whole chunk name is matched, and the upscaling is masked off, as libwebp
 //! does.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Size;
 use console_core_never::Never;
 
@@ -47,8 +48,8 @@ fn extended(head: &[u8]) -> Result<Size<u32>, SizeError> {
   let Ok(height) = console_core_bytes::endian::u24_le([height_low, height_middle, height_high]);
 
   Ok(Size {
-    width: width.saturating_add(1),
-    height: height.saturating_add(1),
+    width: width.within_limits_add(1),
+    height: height.within_limits_add(1),
   })
 }
 
@@ -57,8 +58,8 @@ fn lossless(head: &[u8]) -> Result<Size<u32>, SizeError> {
   let packed = u32::from_le_bytes(said);
 
   Ok(Size {
-    width: (packed & FOURTEEN_BITS).saturating_add(1),
-    height: (packed.wrapping_shr(14) & FOURTEEN_BITS).saturating_add(1),
+    width: (packed & FOURTEEN_BITS).within_limits_add(1),
+    height: (packed.wrapping_shr(14) & FOURTEEN_BITS).within_limits_add(1),
   })
 }
 

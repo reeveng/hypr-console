@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::GroupType;
 use crate::ModifierIndex;
 use crate::builder::Builder;
@@ -38,7 +39,7 @@ fn group_type(ty: &KeyType) -> Result<GroupType, Never> {
     let Ok(_) = builder.map_preserve(
       mapping.modifiers,
       mapping.preserved,
-      number.saturating_sub(1),
+      number.within_limits_subtract(1),
     );
   }
 
@@ -89,7 +90,7 @@ fn group_builder(group: &KeyGroup) -> Result<BuilderGroup, Never> {
 
 fn trim_vacant_tail<T>(slots: &mut Vec<Option<T>>) -> Result<(), Never> {
   match slots.iter().rposition(Option::is_some) {
-    Some(last) => slots.truncate(last.saturating_add(1)),
+    Some(last) => slots.truncate(last.within_limits_add(1)),
     None => slots.clear(),
   }
 

@@ -12,6 +12,8 @@
 //! the one they write. A position past either end of a buffer reads as silence and a write
 //! past it is dropped.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 pub(crate) mod bands;
 pub(crate) mod energy;
 pub(crate) mod mdct;
@@ -226,7 +228,7 @@ impl CeltDecoder {
       _other => return Err(Error::CeltFrameSize),
     };
 
-    match data.filter(|data_2| data_2.len() > 1) {
+    match data.reject(|data_2| data_2.len() <= 1) {
       None => {
         let Ok(()) = self.decode_lost(
           crate::quantities::FrameSize(frame_size),
@@ -715,7 +717,7 @@ impl CeltDecoder {
     let mut freq = std::mem::take(&mut self.freq);
 
     freq.clear();
-    freq.resize(size.saturating_mul(2).min(1920), 0.0);
+    freq.resize(size.within_limits_multiply(2).min(1920), 0.0);
 
     let (f0, f1) = freq.split_at_mut(size);
     let first = Denormal {
@@ -878,7 +880,7 @@ impl CeltDecoder {
             .wrapping_add(low.cast_unsigned().wrapping_shl(lm)),
         );
         let Ok(count) = index(span.cast_unsigned().wrapping_shl(lm));
-        let block = match x.get_mut(from..from.saturating_add(count)) {
+        let block = match x.get_mut(from..from.within_limits_add(count)) {
           Some(block) => block,
           None => &mut [],
         };
@@ -1075,7 +1077,7 @@ fn lap(memory: &mut [f32], ext: &[f32], size: u32, window: &[f32; 120]) -> Resul
     *slot = *value;
   }
 
-  let tail = match ext.get(length..length.saturating_add(overlap)) {
+  let tail = match ext.get(length..length.within_limits_add(overlap)) {
     Some(tail) => tail,
     None => &[],
   };
@@ -1227,7 +1229,7 @@ fn tf_decode(
   let mut changed = 0u32;
   let mut current = 0u32;
   let Ok(from) = index(layout.start);
-  let Ok(count) = index(layout.end.saturating_sub(layout.start));
+  let Ok(count) = index(layout.end.within_limits_subtract(layout.start));
 
   for slot in tf_res.iter_mut().skip(from).take(count) {
     match tell.wrapping_add(logp.cast_signed()).cmp(&budget) {

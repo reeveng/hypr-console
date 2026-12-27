@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::hours::{self, Place};
 
 use crate::named::{self, Allowed};
@@ -118,7 +119,7 @@ pub fn region_rows(
   for (at, region) in regions.iter().enumerate() {
     let Ok(mark) = Selection::from(*region == here).mark();
     let Ok(at_2) = console_core_number_conversion::fitted::<_, u32>(at);
-    let Ok(opens) = opening(at_2.saturating_add(first), region);
+    let Ok(opens) = opening(at_2.within_limits_add(first), region);
     let Ok(row) = Row::new(region, Aside(mark), opens);
     let Ok(row_2) = row.opening();
 
@@ -212,8 +213,8 @@ pub fn called_row_with<P: crate::General>(name: &str) -> Result<Row, Never> {
         }
         Allowed::No => {
           let Ok(()) =
-            console_notifications::LocalNotifications::run(console_notifications::notify(
-              console_notifications::Application("Settings"),
+            console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+              console_notifications_client::Application("Settings"),
               NOT_A_NAME,
               None,
             ));

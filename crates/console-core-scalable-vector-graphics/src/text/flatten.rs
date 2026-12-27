@@ -77,16 +77,16 @@ fn push_outline_paths(
   let Ok(finish) = builder_2.finish();
 
   match finish.and_then(|path| {
-    let Ok(painted) = Path::new(
-      String::new(),
-      crate::Visibility::from(span.visible),
-      span.fill.clone(),
-      span.stroke.clone(),
-      span.paint_order,
+    let Ok(painted) = Path::new(crate::tree::PathParts {
+      id: String::new(),
+      visible: crate::Visibility::from(span.visible),
+      fill: span.fill.clone(),
+      stroke: span.stroke.clone(),
+      paint_order: span.paint_order,
       rendering_mode,
-      Arc::new(path),
+      data: Arc::new(path),
       abs_transform,
-    );
+    });
 
     painted
   }) {

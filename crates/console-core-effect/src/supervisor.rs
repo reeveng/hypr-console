@@ -24,6 +24,34 @@ pub enum StopReason {
   BudgetExhausted,
 }
 
+impl StopReason {
+  pub(crate) fn during_wait<E>(cause: &Cause<E>) -> Result<Self, Never> {
+    Ok(match cause {
+      Cause::Interrupt => Self::Interrupted,
+      Cause::Fail(_) | Cause::Die(_) | Cause::Sequential(_, _) => Self::Fatal,
+    })
+  }
+}
+
+pub trait Worker<E> {
+  fn attempt(&mut self, ready: &dyn Fn() -> Result<(), Never>) -> Exit<(), E>;
+
+  fn wait(&mut self, delay: Duration) -> Result<Wait, E>;
+}
+
+fn before_attempt<E>(worker: &mut impl Worker<E>, delay: Duration) -> Result<(), Cause<E>> {
+  let waited = match (worker.wait(delay), delay.is_zero().then_some(())) {
+    (Ok(Wait::Elapsed), None) => worker.wait(Duration::ZERO),
+    (result, _) => result,
+  };
+
+  match waited {
+    Ok(Wait::Elapsed) => Ok(()),
+    Ok(Wait::Interrupted) => Err(Cause::Interrupt),
+    Err(fault) => Err(Cause::Fail(fault)),
+  }
+}
+
 #[derive(Debug)]
 pub enum WorkerEvent<'a, E> {
   Retrying {
@@ -48,19 +76,10 @@ impl Supervisor {
            `wait` must observe interruption even for a zero delay, which checks for stop before each attempt.\n\
            Calling `ready` reports recovery once. Being ready for `steady_after` replenishes the budget."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Exit retains the terminal cause for the owner of the supervised worker"
-    )
-  )]
-  pub fn run<C, E: Classified>(
+  pub fn run<E: Classified>(
     self,
-    context: &mut C,
+    worker: &mut impl Worker<E>,
     elapsed: impl Fn() -> Result<Duration, Never>,
-    mut attempt: impl FnMut(&mut C, &dyn Fn() -> Result<(), Never>) -> Exit<(), E>,
-    mut wait: impl FnMut(&mut C, Duration) -> Result<Wait, E>,
     observe: impl Fn(WorkerEvent<'_, E>) -> Result<(), Never>,
   ) -> Exit<(), E> {
     let Ok(began) = elapsed();
@@ -75,30 +94,20 @@ impl Supervisor {
       )
     )]
     let (exit, reason) = loop {
-      let waited = match (wait(context, delay), delay.is_zero().then_some(())) {
-        (Ok(Wait::Elapsed), None) => wait(context, Duration::ZERO),
-        (result, _) => result,
-      };
-
-      match waited {
-        Ok(Wait::Elapsed) => {}
-        Ok(Wait::Interrupted) => {
-          break (Exit::Failure(Cause::Interrupt), StopReason::Interrupted);
+      match before_attempt(worker, delay) {
+        Ok(()) => {}
+        Err(cause) => {
+          let Ok(reason) = StopReason::during_wait(&cause);
+          break (Exit::Failure(cause), reason);
         }
-        Err(fault) => break (Exit::Failure(Cause::Fail(fault)), StopReason::Fatal),
       }
 
       let Ok(()) = supervision.begin();
-      let ended = attempt(context, &|| {
+      let ended = worker.attempt(&|| {
         let Ok(now) = elapsed();
         supervision.ready(now, &observe)
       });
-      let now = || {
-        let Ok(at) = elapsed();
-        at
-      };
-
-      let Ok(next) = supervision.ended(&ended, now, &observe);
+      let Ok(next) = supervision.ended(&ended, &elapsed, &observe);
 
       match next {
         Next::Retry(gap) => delay = gap,

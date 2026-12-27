@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimits;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -31,19 +33,22 @@ impl EventModelingTextOccurrences {
             swimlanes: layout
                 .swimlanes
                 .iter()
-                .filter(|swimlane| !swimlane.label.trim().is_empty())
+                .reject(|swimlane| swimlane.label.trim().is_empty())
                 .count(),
             boxes: layout
                 .boxes
                 .iter()
-                .filter(|box_layout| !box_layout.text.trim().is_empty())
+                .reject(|box_layout| box_layout.text.trim().is_empty())
                 .count(),
         }
     }
 
     #[must_use]
     const fn total(self) -> usize {
-        self.swimlanes.saturating_add(self.boxes)
+        {
+            let Ok(value) = WithinLimits(self.swimlanes).add(self.boxes);
+            value
+        }
     }
 }
 
@@ -255,7 +260,7 @@ impl EventModelingTextThemePlan {
             winner_properties.extend(
                 occurrence_style
                     .winner_rule_properties()
-                    .filter(|(property, _)| *property != ResolvedStyleProperty::Fill || !fill_owned)
+                    .reject(|(property, _)| *property == ResolvedStyleProperty::Fill && fill_owned)
                     .map(|(property, origin)| (origin.rule_index(), property)),
             );
         }
@@ -465,7 +470,7 @@ impl EventModelingTextThemePlan {
     pub(crate) fn box_fill<'a>(&'a self, ordinal: usize, baseline: &'a str) -> &'a str {
         self.box_ownership
             .get(ordinal)
-            .filter(|(fill_owned, _)| !*fill_owned)
+            .reject(|(fill_owned, _)| *fill_owned)
             .and(self.core_paints.node.fill.as_ref())
             .map(DirectStaticPaint::css)
             .unwrap_or(baseline)
@@ -475,7 +480,7 @@ impl EventModelingTextThemePlan {
     pub(crate) fn box_stroke<'a>(&'a self, ordinal: usize, baseline: &'a str) -> &'a str {
         self.box_ownership
             .get(ordinal)
-            .filter(|(_, stroke_owned)| !*stroke_owned)
+            .reject(|(_, stroke_owned)| *stroke_owned)
             .and(self.core_paints.node.stroke.as_ref())
             .map(DirectStaticPaint::css)
             .unwrap_or(baseline)

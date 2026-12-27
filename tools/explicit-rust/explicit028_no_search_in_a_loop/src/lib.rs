@@ -24,7 +24,7 @@
 //! A `contains` inside a closure is the same fault, but a closure on its own
 //! has no promise about when it runs and a rule that guessed would be guessing
 //! at the only part that matters. What it is handed to can make that promise:
-//! `wanted.iter().filter(|one| held.contains(one))` is this rule's loop spelled
+//! `wanted.iter().reject(|one| !held.contains(one))` is this rule's loop spelled
 //! as a word, multiplying exactly as much as the `for` does, and for a long
 //! while it was the spelling that got past. So the climb stops at a closure and
 //! then asks what the closure was given to. The iterator words that run a body
@@ -59,7 +59,7 @@
 //!
 //! A list made inside the loop that searches it is the third thing not asked
 //! about, and it is the one worth spelling out. `for job in every { let played
-//! = bound.filter(…).collect(); played.iter().any(…) }` looks exactly like the
+//! = bound.reject(…).collect(); played.iter().any(…) }` looks exactly like the
 //! fault and is not one: the list is built and walked once per turn, so the
 //! two together are a single pass over the same items the build already paid
 //! for. What makes a square is a list that outlives the turn, which is why the
@@ -80,6 +80,7 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate rustc_hir;
 extern crate rustc_middle;
 
@@ -206,7 +207,7 @@ fn made_inside(cx: &LateContext<'_>, made: HirId, loop_at: HirId) -> bool {
     let mut left = 64usize;
 
     while left > 0 {
-        left = left.saturating_sub(1);
+        left = left.within_limits_subtract(1);
 
         match at == loop_at {
             true => return true,
@@ -230,7 +231,7 @@ fn what_is_walked<'tcx>(from: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
     let mut left = 16usize;
 
     while left > 0 {
-        left = left.saturating_sub(1);
+        left = left.within_limits_subtract(1);
 
         let ExprKind::MethodCall(_, taken, ..) = at.kind else {
             return at;
@@ -260,7 +261,7 @@ fn walks_a_list<'tcx>(cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>) -> Opti
     };
 
     let per_item = [
-        "all", "any", "filter", "filter_map", "find", "find_map", "flat_map", "fold", "for_each",
+        "all", "any", "reject", "find", "find_map", "flat_map", "fold", "for_each",
         "inspect", "map", "map_while", "max_by_key", "min_by_key", "partition", "position",
         "retain", "rposition", "scan", "skip_while", "sort_by", "sort_by_key", "sort_unstable_by",
         "sort_unstable_by_key", "take_while", "try_fold", "try_for_each",
@@ -333,7 +334,7 @@ fn a_loop_stands_over_it(cx: &LateContext<'_>, expr: &Expr<'_>, made: Option<Hir
     let mut innermost = true;
 
     while left > 0 {
-        left = left.saturating_sub(1);
+        left = left.within_limits_subtract(1);
 
         let above = cx.tcx.parent_hir_node(at);
 

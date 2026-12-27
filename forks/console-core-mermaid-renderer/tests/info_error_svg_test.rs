@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::diagram_theme::{
     CanvasPaint, DiagramTheme, DiagramThemeCompiler, DiagramThemeSpec, FontStack, OrdinalPalette,
@@ -349,14 +350,14 @@ fn assert_inherited_font_stack_surface(
 
     let terminals = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text")
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.has_tag_name("text")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_ascii_whitespace()
                         .any(|class| class == family.terminal_class())
                 })
-                && node.text().is_some_and(|text| !text.trim().is_empty())
+                || !node.text().is_some_and(|text| !text.trim().is_empty())
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -477,14 +478,14 @@ fn non_empty_text_count_with_class(svg: &str, expected_class: &str) -> usize {
     let document = roxmltree::Document::parse(svg).expect("valid inherited-family SVG");
     document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text")
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.has_tag_name("text")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_ascii_whitespace()
                         .any(|class| class == expected_class)
                 })
-                && node.text().is_some_and(|text| !text.trim().is_empty())
+                || !node.text().is_some_and(|text| !text.trim().is_empty())
         })
         .count()
 }

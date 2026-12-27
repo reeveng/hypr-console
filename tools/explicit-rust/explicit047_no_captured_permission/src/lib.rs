@@ -23,7 +23,7 @@
 //!
 //! Denied, and what let it out was one argument rather than a list of fixes.
 //! Some of what it found was an iterator word standing in for a loop -- a
-//! `try_for_each` over something that writes, a `filter` that inserts as it
+//! `try_for_each` over something that writes, a `reject` that inserts as it
 //! goes, a `map` that asks a machine -- and those became the `for` they always
 //! were, where the writing is a statement the reader can see. The rest were the
 //! functions that take a closure and hand it nothing: a wait, a stretch of an
@@ -38,6 +38,8 @@
 //! asking for.
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
+
+use console_core_iteration::reject::*;
 
 extern crate rustc_hir;
 extern crate rustc_middle;
@@ -69,8 +71,8 @@ impl<'tcx> LateLintPass<'tcx> for Explicit047NoCapturedPermission {
         let written: Vec<String> = cx
             .typeck_results()
             .closure_min_captures_flattened(closure.def_id)
-            .filter(|capture| {
-                matches!(
+            .reject(|capture| {
+                !matches!(
                     capture.info.capture_kind,
                     UpvarCapture::ByRef(rustc_middle::ty::BorrowKind::Mutable)
                 )

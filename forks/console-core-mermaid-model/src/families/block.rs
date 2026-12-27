@@ -1,5 +1,6 @@
 //! Flat Block data, palette facts, and declared compatibility field presence.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "compat-json")]
 pub mod compat;
 
@@ -62,14 +63,14 @@ impl BlockDiagramModel {
                             items: block
                                 .classes
                                 .len()
-                                .saturating_add(block.styles.len())
-                                .saturating_add(block.directions.len())
-                                .saturating_add(block.children.len()),
+                                .within_limits_add(block.styles.len())
+                                .within_limits_add(block.directions.len())
+                                .within_limits_add(block.children.len()),
                             text_bytes: block
                                 .id
                                 .len()
-                                .saturating_add(block.label.len())
-                                .saturating_add(block.block_type.len()),
+                                .within_limits_add(block.label.len())
+                                .within_limits_add(block.block_type.len()),
                             container_depth: 2,
                         };
 
@@ -79,16 +80,16 @@ impl BlockDiagramModel {
                             .chain(&block.styles)
                             .chain(&block.directions)
                         {
-                            value.text_bytes = value.text_bytes.saturating_add(text.len());
+                            value.text_bytes = value.text_bytes.within_limits_add(text.len());
                         }
 
                         for &child in &block.children {
-                            value.items = value.items.saturating_add(metrics[child].items);
+                            value.items = value.items.within_limits_add(metrics[child].items);
                             value.text_bytes =
-                                value.text_bytes.saturating_add(metrics[child].text_bytes);
+                                value.text_bytes.within_limits_add(metrics[child].text_bytes);
                             value.container_depth = value
                                 .container_depth
-                                .max(metrics[child].container_depth.saturating_add(2));
+                                .max(metrics[child].container_depth.within_limits_add(2));
                         }
 
                         metrics[index] = value;
@@ -135,11 +136,11 @@ impl BlockDiagramModel {
         let mut result = ModelComplexity::new(self.blocks_flat.len(), 0, 1);
 
         for value in metrics {
-            result.items = result.items.saturating_add(value.items);
-            result.text_bytes = result.text_bytes.saturating_add(value.text_bytes);
+            result.items = result.items.within_limits_add(value.items);
+            result.text_bytes = result.text_bytes.within_limits_add(value.text_bytes);
             result.nesting_depth = result
                 .nesting_depth
-                .max(value.container_depth.saturating_add(1));
+                .max(value.container_depth.within_limits_add(1));
         }
 
         for (value, empty) in [
@@ -158,14 +159,14 @@ impl BlockDiagramModel {
         ] {
             result.items = result
                 .items
-                .saturating_add(match ::core::primitive::bool::then_some(empty, ()) {
+                .within_limits_add(match ::core::primitive::bool::then_some(empty, ()) {
                     ::core::option::Option::Some(()) => { 0 },
                     ::core::option::Option::None => { value.items },
                 });
-            result.text_bytes = result.text_bytes.saturating_add(value.text_bytes);
+            result.text_bytes = result.text_bytes.within_limits_add(value.text_bytes);
             result.nesting_depth = result
                 .nesting_depth
-                .max(value.nesting_depth.saturating_add(1));
+                .max(value.nesting_depth.within_limits_add(1));
         }
 
         result.items = result.items.max(1);
@@ -401,7 +402,7 @@ pub fn model_complexity_from_block(model: &BlockDiagramModel) -> ModelComplexity
         pending.extend(
             node.children
                 .iter()
-                .map(|child| (*child, depth.saturating_add(1))),
+                .map(|child| (*child, depth.within_limits_add(1))),
         );
     }
 

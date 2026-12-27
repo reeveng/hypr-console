@@ -3,6 +3,8 @@
 //! Source: packages/mermaid/src/rendering-util/layout-algorithms/elk/render.ts,
 //! straightenTerminalJogs, label-aware moved-run projection and pair separation (mermaid@12.2.0).
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::model::{LayoutLabel, LayoutPoint};
 
 pub(crate) trait TerminalRoute {
@@ -175,7 +177,7 @@ pub(crate) fn separate_opposite_edge_labels<'a>(
         charge(1)?;
 
         let label_3 = {
-            let optional_label = label.filter(|label_2| !::core::matches!(::core::primitive::f64::classify(label_2.width), ::core::num::FpCategory::Zero));
+            let optional_label = label.reject(|label_2| ::core::matches!(::core::primitive::f64::classify(label_2.width), ::core::num::FpCategory::Zero));
 
             match optional_label {
                 Some(matched_label) => matched_label,
@@ -416,7 +418,7 @@ fn segment_hits_box(a: &LayoutPoint, b: &LayoutPoint, bounds: &BoxBounds) -> boo
 fn nonempty_label(route: &impl TerminalRoute) -> Option<&LayoutLabel> {
     route
         .main_label()
-        .filter(|label| !::core::matches!(::core::primitive::f64::classify(label.width), ::core::num::FpCategory::Zero) && !::core::matches!(::core::primitive::f64::classify(label.height), ::core::num::FpCategory::Zero))
+        .reject(|label| ::core::matches!(::core::primitive::f64::classify(label.width), ::core::num::FpCategory::Zero) || ::core::matches!(::core::primitive::f64::classify(label.height), ::core::num::FpCategory::Zero))
 }
 
 #[must_use]
@@ -450,7 +452,7 @@ pub(crate) fn straighten_edge_terminals<R: TerminalRoute>(
 ) -> crate::Result<()> {
     for index in 0..routes.len() {
 
-        charge(routes[index].points().len().saturating_add(3))?;
+        charge(routes[index].points().len().within_limits_add(3))?;
 
         let Some(StraightenedCandidate {
             points: candidate,
@@ -490,28 +492,28 @@ pub(crate) fn straighten_edge_terminals<R: TerminalRoute>(
                 original
                     .points()
                     .len()
-                    .saturating_sub(1)
-                    .saturating_add(candidate.len().saturating_sub(1))
-                    .saturating_mul(other.points().len().wrapping_sub(1)),
+                    .within_limits_subtract(1)
+                    .within_limits_add(candidate.len().within_limits_subtract(1))
+                    .within_limits_multiply(other.points().len().wrapping_sub(1)),
             )?;
             before =
-                before.saturating_add(crossing_count(original.points(), other, origin.0, origin.1));
-            after = after.saturating_add(crossing_count(&candidate, other, origin.0, origin.1));
+                before.within_limits_add(crossing_count(original.points(), other, origin.0, origin.1));
+            after = after.within_limits_add(crossing_count(&candidate, other, origin.0, origin.1));
             let other_label = nonempty_label(other);
             let other_origin = other.origin();
             let label_checks = other
                 .points()
                 .len()
-                .saturating_sub(1)
-                .saturating_mul(::core::primitive::usize::wrapping_mul(2, usize::from(label.is_some())));
+                .within_limits_subtract(1)
+                .within_limits_multiply(::core::primitive::usize::wrapping_mul(2, usize::from(label.is_some())));
             let other_label_checks = original
                 .points()
                 .len()
-                .saturating_sub(1)
-                .saturating_add(candidate.len().saturating_sub(1))
-                .saturating_mul(usize::from(other_label.is_some()));
-            charge(label_checks.saturating_add(other_label_checks))?;
-            covered_before = covered_before.saturating_add(
+                .within_limits_subtract(1)
+                .within_limits_add(candidate.len().within_limits_subtract(1))
+                .within_limits_multiply(usize::from(other_label.is_some()));
+            charge(label_checks.within_limits_add(other_label_checks))?;
+            covered_before = covered_before.within_limits_add(
                 ::core::primitive::usize::wrapping_add(usize::from(covers_label(other.points(), other_origin, label, origin)), usize::from(covers_label(
                         original.points(),
                         origin,
@@ -519,7 +521,7 @@ pub(crate) fn straighten_edge_terminals<R: TerminalRoute>(
                         other_origin,
                     ))),
             );
-            covered_after = covered_after.saturating_add(
+            covered_after = covered_after.within_limits_add(
                 ::core::primitive::usize::wrapping_add(usize::from(covers_label(
                     other.points(),
                     other_origin,
@@ -530,7 +532,7 @@ pub(crate) fn straighten_edge_terminals<R: TerminalRoute>(
         }
 
         if after <= before && covered_after <= covered_before {
-            charge(runs.len().saturating_add(1))?;
+            charge(runs.len().within_limits_add(1))?;
             routes[index].replace_terminal_points(candidate, source_changed, target_changed);
             routes[index].reproject_main_label(&runs);
         }

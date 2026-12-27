@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[cfg(feature = "presentation")]
 pub(crate) mod presentation;
 
@@ -115,7 +117,7 @@ pub(crate) fn source_filtered_overrides(
 
     mirror_legacy_font_family_into_theme_variables(&mut filtered);
     remove_secure_keys_recursive(authority.as_value(), filtered.as_value_mut());
-    source_presentation::filter(filtered.as_value_mut(), control)?;
+    source_presentation::reject_invalid_values(filtered.as_value_mut(), control)?;
     Ok(filtered)
 }
 
@@ -123,7 +125,7 @@ fn remove_secure_keys_recursive(site_config: &Value, overrides: &mut Value) {
     let secure_keys = match site_config
         .get("secure")
         .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>()) {
+        .map(|items| items.iter().flat_map(Value::as_str).collect::<Vec<_>>()) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => ::std::vec::Vec::new(),
     };
@@ -212,7 +214,7 @@ pub(crate) fn legacy_font_family_for_mirroring(value: &Value) -> Option<&str> {
         .get("fontFamily")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())?;
+        .reject(|s| s.is_empty())?;
 
     let has_theme_font_family = root
         .get("themeVariables")

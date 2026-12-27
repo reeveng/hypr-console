@@ -6,6 +6,7 @@
 //! file that fails to load takes the session with it. Those four have a pair of
 //! markers in them and only what lies between the markers is ours.
 
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 pub const BEGIN: &str = "console-palette:begin";
@@ -17,7 +18,7 @@ pub struct Body<'a>(pub &'a str);
 pub fn spliced(held: &str, body: Body<'_>) -> Result<Option<String>, Never> {
   let body_2 = body.0;
   let lines: Vec<&str> = held.split_inclusive('\n').collect();
-  let holding = |needle: &str| lines.iter().filter(|line| line.contains(needle)).count();
+  let holding = |needle: &str| lines.iter().reject(|line| !line.contains(needle)).count();
 
   match (holding(BEGIN), holding(END)) {
     (1, 1) => {}
@@ -28,7 +29,7 @@ pub fn spliced(held: &str, body: Body<'_>) -> Result<Option<String>, Never> {
     .iter()
     .copied()
     .take_while(|line| !line.contains(BEGIN))
-    .chain(lines.iter().copied().filter(|line| line.contains(BEGIN)))
+    .chain(lines.iter().copied().reject(|line| !line.contains(BEGIN)))
     .collect();
   let tail: Vec<&str> = lines
     .iter()

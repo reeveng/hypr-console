@@ -23,6 +23,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
@@ -74,7 +75,7 @@ pub fn resize_read_buffer(bytes: &mut Vec<u8>, length: u64) -> Result<(), Source
     .map_err(|_outside_index_range| SourceError::from(SourceErrorKind::OutOfMemory))?;
 
   bytes
-    .try_reserve_exact(count.saturating_sub(bytes.len()))
+    .try_reserve_exact(count.within_limits_subtract(bytes.len()))
     .map_err(|_allocation| SourceError::from(SourceErrorKind::OutOfMemory))?;
   bytes.resize(count, 0);
 

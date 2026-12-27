@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::{Clamper, Interpolation, PdfSample, TupleVec, Values, interpolate};
 use console_core_number_conversion::Float;
 use console_core_portable_document_syntax::bit_reader::BitReader;
@@ -80,7 +81,7 @@ impl Type0 {
       None => sizes
         .iter()
         .map(|s| {
-          let Ok(last) = sample_f32(s.saturating_sub(1));
+          let Ok(last) = sample_f32(s.within_limits_subtract(1));
 
           (0.0, last)
         })

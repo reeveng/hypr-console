@@ -18,6 +18,7 @@
 //! A picture is named by the path the markup gives, which is relative to the
 //! chapter; [`resolved`] turns it into the name the book's zip knows it by.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_markup_tokens::Token;
 use console_core_never::Never;
 
@@ -116,12 +117,12 @@ impl BlockBuilder {
       Element::Heading => {
         let Ok(()) = self.end_block();
 
-        self.heading = self.heading.saturating_add(1);
+        self.heading = self.heading.within_limits_add(1);
       }
       Element::Block => {
         let Ok(()) = self.end_block();
       }
-      Element::Hidden => self.hidden = self.hidden.saturating_add(1),
+      Element::Hidden => self.hidden = self.hidden.within_limits_add(1),
       Element::Break => {
         let Ok(()) = self.line_break();
       }
@@ -151,12 +152,12 @@ impl BlockBuilder {
       Element::Heading => {
         let Ok(()) = self.end_block();
 
-        self.heading = self.heading.saturating_sub(1);
+        self.heading = self.heading.within_limits_subtract(1);
       }
       Element::Block => {
         let Ok(()) = self.end_block();
       }
-      Element::Hidden => self.hidden = self.hidden.saturating_sub(1),
+      Element::Hidden => self.hidden = self.hidden.within_limits_subtract(1),
       Element::Break | Element::Picture | Element::Inline => {}
     }
 

@@ -10,6 +10,7 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [dev-dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
 console-concurrency = { path = "../../crates/console-concurrency" }
 console-core-audio-decoding = { path = "../../crates/console-core-audio-decoding", default-features = false, features = ["metadata"] }
 console-core-cascading-style-sheets = { path = "../../crates/console-core-cascading-style-sheets" }
@@ -41,7 +42,7 @@ console-core-text-encodings = { path = "../../crates/console-core-text-encodings
 console-core-video-decoding = { path = "../../crates/console-core-video-decoding", default-features = false }
 console-core-webp-files = { path = "../../crates/console-core-webp-files" }
 console-core-zip-files = { path = "../../crates/console-core-zip-files" }
-console-operating-system-processor-budget-local = { path = "../../crates/console-operating-system-processor-budget-local" }
+console-operating-system = { path = "../../crates/console-operating-system" }
 flate2 = "=1.1.11"
 libfuzzer-sys = "=0.4.10"
 png = "=0.18.1"

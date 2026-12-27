@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, TryLockError};
 
 use console_core_atomic_writes::{LocalFiles, read_bounded_bytes};
 use console_core_never::Never;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::descriptor_wait::LocalPolling;
-use console_operating_system_linux::latch::{self, LocalWakeups};
-use console_operating_system_linux::mounts::{self, Change};
+use console_operating_system::Effect;
+use console_operating_system::descriptor_wait::LocalPolling;
+use console_operating_system::latch::{self, LocalWakeups};
+use console_operating_system::mounts::{self, Change};
 use console_panel_user_interface::frames::{self, Notice};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 
@@ -97,29 +97,66 @@ fn watch(
     )
   )]
   loop {
-    let observation = match turn.effect {
-      Some(Work::Read) => match LocalFiles::run(read()) {
-        Ok(mounted) => Observation::Read(mounted),
-        Err(fault) => {
-          console_core_logging::warn!("Files: reading the mount table: {fault}");
-          Observation::Failed
-        }
-      },
-      Some(Work::PublishAndWait(mounted)) => {
-        publish(latest, mounted)?;
-        let Ok(()) = frames::tell(Notice::Card);
-        let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
-        Observation::Woke(change)
+    let step = watched(table, stopped, latest, turn.effect)?;
+
+    match step {
+      WatchStep::Done => return Ok(()),
+      WatchStep::Again(observation) => {
+        let Ok(next) = Monitor::handle(turn.state, observation);
+        turn = next;
       }
-      Some(Work::Wait) => {
-        let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
-        Observation::Woke(change)
-      }
-      None => return Ok(()),
-    };
-    let Ok(next) = Monitor::handle(turn.state, observation);
-    turn = next;
+    }
   }
+}
+
+enum WatchStep {
+  Done,
+  Again(Observation),
+}
+
+fn watched(
+  table: &File,
+  stopped: &impl AsFd,
+  latest: &Mutex<Option<Vec<Mount>>>,
+  effect: Option<Work>,
+) -> io::Result<WatchStep> {
+  match effect {
+    Some(Work::Read) => read_table(),
+    Some(Work::PublishAndWait(mounted)) => published(table, stopped, latest, mounted),
+    Some(Work::Wait) => waited(table, stopped),
+    None => Ok(WatchStep::Done),
+  }
+}
+
+fn read_table() -> io::Result<WatchStep> {
+  let observation = match LocalFiles::run(read()) {
+    Ok(mounted) => Observation::Read(mounted),
+    Err(fault) => {
+      console_core_logging::warn!("Files: reading the mount table: {fault}");
+      Observation::Failed
+    }
+  };
+
+  Ok(WatchStep::Again(observation))
+}
+
+fn published(
+  table: &File,
+  stopped: &impl AsFd,
+  latest: &Mutex<Option<Vec<Mount>>>,
+  mounted: Vec<Mount>,
+) -> io::Result<WatchStep> {
+  publish(latest, mounted)?;
+  let Ok(()) = frames::tell(Notice::Card);
+  let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
+
+  Ok(WatchStep::Again(Observation::Woke(change)))
+}
+
+fn waited(table: &File, stopped: &impl AsFd) -> io::Result<WatchStep> {
+  let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
+
+  Ok(WatchStep::Again(Observation::Woke(change)))
 }
 
 #[cfg_attr(

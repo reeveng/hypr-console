@@ -5,6 +5,7 @@
 //! after the capture pattern it matched and scans from there, because the pattern may have been
 //! four bytes of something else, and a real page may start a few bytes on.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
@@ -153,7 +154,7 @@ impl<'a> PagePackets<'a> {
   pub fn partial_packet(self) -> Certain<Option<&'a [u8]>> {
     let discard = self
       .lens
-      .fold(0u16, |total, len| total.saturating_add(*len));
+      .fold(0u16, |total, len| total.within_limits_add(*len));
     let Ok(from) = index(discard);
 
     Ok(match self.data.get(from..) {
@@ -301,8 +302,8 @@ impl PageReader {
     for _ in 0..count {
       let seg_len = reader.read_byte()?;
 
-      body_len = body_len.saturating_add(u32::from(seg_len));
-      packet_len = packet_len.saturating_add(u16::from(seg_len));
+      body_len = body_len.within_limits_add(u32::from(seg_len));
+      packet_len = packet_len.within_limits_add(u16::from(seg_len));
 
       match seg_len {
         255 => {}

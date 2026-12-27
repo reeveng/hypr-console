@@ -18,6 +18,8 @@
 //! order (macros are defined before use, functions reference each other).
 
 #[cfg(target_arch = "x86_64")]
+use console_core_arithmetic::WithinLimits;
+#[cfg(target_arch = "x86_64")]
 use crate::src::{
   error::{Rav1dError, Rav1dResult},
   itx::{CoefficientBounds, Itx1dFn, RectangularScale, TransformDispatch},
@@ -35,15 +37,30 @@ use core::num::NonZeroU32;
 #[cfg(target_arch = "x86_64")]
 const STRIDE_1: NonZeroU32 = NonZeroU32::MIN;
 #[cfg(target_arch = "x86_64")]
-const STRIDE_4: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
+const STRIDE_4: NonZeroU32 = {
+  let Ok(value) = WithinLimits(NonZeroU32::MIN).add(3);
+  value
+};
 #[cfg(target_arch = "x86_64")]
-const STRIDE_8: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
+const STRIDE_8: NonZeroU32 = {
+  let Ok(value) = WithinLimits(NonZeroU32::MIN).add(7);
+  value
+};
 #[cfg(target_arch = "x86_64")]
-const STRIDE_16: NonZeroU32 = NonZeroU32::MIN.saturating_add(15);
+const STRIDE_16: NonZeroU32 = {
+  let Ok(value) = WithinLimits(NonZeroU32::MIN).add(15);
+  value
+};
 #[cfg(target_arch = "x86_64")]
-const STRIDE_32: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
+const STRIDE_32: NonZeroU32 = {
+  let Ok(value) = WithinLimits(NonZeroU32::MIN).add(31);
+  value
+};
 #[cfg(target_arch = "x86_64")]
-const STRIDE_64: NonZeroU32 = NonZeroU32::MIN.saturating_add(63);
+const STRIDE_64: NonZeroU32 = {
+  let Ok(value) = WithinLimits(NonZeroU32::MIN).add(63);
+  value
+};
 
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]

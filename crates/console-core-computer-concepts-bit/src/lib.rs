@@ -7,6 +7,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimits;
 use console_core_computer_concepts_byte::{ByteCount, BytePosition};
 use console_core_never::Never;
 
@@ -27,6 +28,42 @@ impl From<bool> for Bit {
     }
   }
 }
+
+/// Whether a set contains the entire requested subset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Membership {
+  Included,
+  Excluded,
+}
+
+impl From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BitMask<T>(pub T);
+
+// Primitive bit operations remain available in const functions at each width.
+macro_rules! masks {
+  ($($word:ty),+) => {$(
+    impl BitMask<$word> {
+      /// An empty request is always satisfied, even by an empty mask.
+      pub const fn contains(self, requested: Self) -> Result<Membership, Never> {
+        Ok(match requested.0 & !self.0 {
+          0 => Membership::Included,
+          _ => Membership::Excluded,
+        })
+      }
+    }
+  )+};
+}
+
+masks!(u8, u16, u32, u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BitOrder {
@@ -71,10 +108,11 @@ impl BitPosition {
   }
 
   #[inline]
-  pub const fn saturating_align_to_byte(self) -> Result<Self, Never> {
+  pub const fn round_up_to_byte_or_last_position(self) -> Result<Self, Never> {
     let Ok(BytePosition(byte)) = self.byte_position_rounded_up();
 
-    Ok(Self(byte.saturating_mul(BITS_PER_BYTE)))
+    let Ok(position) = WithinLimits(byte).multiply(BITS_PER_BYTE);
+    Ok(Self(position))
   }
 
   #[inline]
@@ -82,5 +120,18 @@ impl BitPosition {
     let Ok(BytePosition(byte)) = self.byte_position_rounded_up();
 
     Ok(Self(byte.wrapping_mul(BITS_PER_BYTE)))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{BitMask, Membership};
+
+  #[test]
+  fn containment_requires_every_requested_bit() {
+    assert_eq!(BitMask(0u8).contains(BitMask(0)), Ok(Membership::Included));
+    assert_eq!(BitMask(0b110u16).contains(BitMask(0b011)), Ok(Membership::Excluded));
+    assert_eq!(BitMask(0b111u32).contains(BitMask(0b101)), Ok(Membership::Included));
+    assert_eq!(BitMask(0u64).contains(BitMask(1 << 63)), Ok(Membership::Excluded));
   }
 }

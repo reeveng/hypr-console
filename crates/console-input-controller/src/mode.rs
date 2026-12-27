@@ -75,16 +75,9 @@ impl Mode {
 
     let Ok(over) = over_the_desktop(screens);
     let Ok(home) = up(screens, HOME);
+    let Ok(mode) = chosen(over, focused, home, awake);
 
-    Ok(match (over, focused) {
-      (Over::Covered, _) => Mode::Tabs,
-      (Over::Clear, Focused::OurApp) => Mode::App,
-      (Over::Clear, Focused::SomethingElse) => match (home, awake) {
-        (Up::OnScreen, WakeState::Yes) => Mode::Standing,
-        (Up::OnScreen, WakeState::No) => Mode::HomeScreen,
-        (Up::NotThere, _) => Mode::Desktop,
-      },
-    })
+    Ok(mode)
   }
 
   pub fn input_handling(self) -> Result<InputHandling, Never> {
@@ -95,6 +88,26 @@ impl Mode {
       }
     })
   }
+}
+
+fn chosen(over: Over, focused: Focused, home: Up, awake: WakeState) -> Result<Mode, Never> {
+  Ok(match (over, focused) {
+    (Over::Covered, _) => Mode::Tabs,
+    (Over::Clear, Focused::OurApp) => Mode::App,
+    (Over::Clear, Focused::SomethingElse) => {
+      let Ok(mode) = standing(home, awake);
+
+      mode
+    }
+  })
+}
+
+fn standing(home: Up, awake: WakeState) -> Result<Mode, Never> {
+  Ok(match (home, awake) {
+    (Up::OnScreen, WakeState::Yes) => Mode::Standing,
+    (Up::OnScreen, WakeState::No) => Mode::HomeScreen,
+    (Up::NotThere, _) => Mode::Desktop,
+  })
 }
 
 pub use console_onscreen::WakeState;

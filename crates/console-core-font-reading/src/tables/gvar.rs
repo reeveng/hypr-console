@@ -203,8 +203,8 @@ impl<'a> Gvar<'a> {
           migrated_value
         };
 
-        match Membership::from(phantom_range.contains(&ix)) {
-          Membership::Included => {
+        match console_core_arithmetic::checked_in(ix, phantom_range.clone()) {
+          Ok(_) => {
             let Ok(value_5) = console_core_number_conversion::index(
               ::core::primitive::u64::wrapping_sub(ix, phantom_range.start),
             );
@@ -214,7 +214,7 @@ impl<'a> Gvar<'a> {
               .ok_or(ReadError::OutOfBounds)?;
             *delta += tuple_delta.apply_scalar(scalar);
           }
-          Membership::Excluded => {}
+          Err(_) => {}
         }
       }
     }
@@ -335,20 +335,6 @@ fn find_glyph_and_point_count(
   Err(ReadError::MalformedData(
     "nesting too deep in composite glyph",
   ))
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! The maxp prefix supplies the glyph count; TrueType limits are checked on access.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontRead, ReadError};
 use console_core_font_types::{BigEndian, Compatible, FixedSize, Tag, Version16Dot16};
@@ -107,7 +108,7 @@ impl<'a> Maxp<'a> {
   fn limit_range(&self, position: u64) -> Result<Range<u64>, Never> {
     Ok(match self.profile {
       Profile::PostScript => 6..6,
-      Profile::TrueType => position..position.saturating_add(2),
+      Profile::TrueType => position..position.within_limits_add(2),
     })
   }
 

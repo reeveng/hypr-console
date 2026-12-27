@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::super::*;
 use super::SequenceEmitCheckpoints;
 use super::math_label::{
@@ -131,7 +133,7 @@ impl SequenceMessagePaintPlan {
             if let Some(effect_2) = &plan.effect {
                 options
                     .work_meter()
-                    .charge(effect_2.stages().len().saturating_mul(3))?;
+                    .charge(effect_2.stages().len().within_limits_multiply(3))?;
 
                 let materialize_user_space = effect_2.materialize_user_space(
                     &options.theme_resource_policy(),
@@ -362,7 +364,7 @@ impl SequenceAutonumberActivationBounds {
                 }
 
                 let depth = self.depths.entry(actor_id.to_string()).or_default();
-                *depth = depth.saturating_add(1);
+                *depth = depth.within_limits_add(1);
                 true
             }
             SequenceMessageKind::ActivationEnd => {
@@ -376,7 +378,7 @@ impl SequenceAutonumberActivationBounds {
                 };
 
                 if let Some(depth) = self.depths.get_mut(actor_id) {
-                    *depth = depth.saturating_sub(1);
+                    *depth = depth.within_limits_subtract(1);
                 }
 
                 true
@@ -549,7 +551,7 @@ pub(super) fn render_sequence_messages(
         .model
         .messages
         .iter()
-        .filter(|msg| msg.semantic_kind() == SequenceMessageKind::CentralDecorationRecord)
+        .reject(|msg| msg.semantic_kind() != SequenceMessageKind::CentralDecorationRecord)
         .enumerate()
     {
         ctx.checkpoints.checkpoint_loop(decoration_index)?;
@@ -1334,6 +1336,7 @@ mod tests {
 
 #[cfg(test)]
 mod cancellation_tests {
+    use console_core_iteration::reject::*;
     use super::{default_sequence_typography, render_sequence_message_text_lines};
     use crate::Error;
     use crate::resources::{OperationWorkMeter, RenderResourcePolicy};
@@ -1471,7 +1474,7 @@ mod cancellation_tests {
             let document = crate::xml_dom::Document::parse(&svg).unwrap();
             let ys: Vec<_> = document
                 .descendants()
-                .filter(|n| n.has_tag_name("text"))
+                .reject(|n| !n.has_tag_name("text"))
                 .map(|n| n.attribute("y").unwrap())
                 .collect();
             assert_eq!(

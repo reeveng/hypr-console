@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::sync::OnceLock;
 
 use merman_model::presentation::PresentationConfig;
@@ -580,7 +581,7 @@ impl<'a> GitGraphTypographyThemeReceipt<'a> {
     }
 
     pub(crate) fn record_title(&mut self, title: Option<&str>) {
-        let title_3 = title.map(str::trim).filter(|title_2| !title_2.is_empty());
+        let title_3 = title.map(str::trim).reject(|title_2| title_2.is_empty());
         let matched = matches!(
             self.next_event,
             ExpectedTextEvent::Title if self.expected_title() == title_3
@@ -628,7 +629,7 @@ impl<'a> GitGraphTypographyThemeReceipt<'a> {
 
     #[must_use]
     fn expected_title(&self) -> Option<&str> {
-        self.title.map(str::trim).filter(|title| !title.is_empty())
+        self.title.map(str::trim).reject(|title| title.is_empty())
     }
 
     #[must_use]

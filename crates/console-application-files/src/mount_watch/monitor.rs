@@ -49,37 +49,77 @@ impl SingleEffectMachine for Monitor {
     state: Self,
     observation: Observation,
   ) -> Result<SingleTransition<Self, Work>, Never> {
-    let (next, effect) = match (state, observation) {
-      (Self::Watching(mut cache @ Snapshot::Reading(_)), Observation::Read(mounted)) => {
-        let Ok(previous) = cache.snapshot();
-        let change = MountChange::from(previous != Some(&mounted));
-        let work = match change {
-          MountChange::Unchanged => Work::Wait,
-          MountChange::Modified => Work::PublishAndWait(mounted.clone()),
-        };
-        cache.resolve(Ok(mounted))?;
-        (Self::Watching(cache), Some(work))
-      }
-      (Self::Watching(mut cache @ Snapshot::Reading(_)), Observation::Failed) => {
-        cache.resolve(Err(()))?;
-        (Self::Watching(cache), Some(Work::Wait))
-      }
-      (
-        Self::Watching(
-          mut cache @ (Snapshot::Ready(_) | Snapshot::Failed { .. } | Snapshot::Empty),
-        ),
-        Observation::Woke(Change::Mounts | Change::Interrupted),
-      ) => {
-        cache.begin()?;
-        (Self::Watching(cache), Some(Work::Read))
-      }
-      (_, Observation::Woke(Change::Stopped)) => (Self::Stopped, None),
-      (current, _) => (current, None),
-    };
+    let Ok((next, effect)) = step(state, observation);
     Ok(SingleTransition {
       state: next,
       effect,
     })
+  }
+}
+
+fn step(state: Monitor, observation: Observation) -> Result<(Monitor, Option<Work>), Never> {
+  match state {
+    Monitor::Stopped => stopped(observation),
+    Monitor::Watching(cache) => watching(cache, observation),
+  }
+}
+
+fn stopped(observation: Observation) -> Result<(Monitor, Option<Work>), Never> {
+  match observation {
+    Observation::Read(_) | Observation::Failed | Observation::Woke(_) => Ok((Monitor::Stopped, None)),
+  }
+}
+
+enum Shape {
+  Reading,
+  Settled,
+}
+
+fn shape(cache: &Snapshot) -> Result<Shape, Never> {
+  Ok(match cache {
+    Snapshot::Reading(_) => Shape::Reading,
+    Snapshot::Ready(_) | Snapshot::Failed { .. } | Snapshot::Empty => Shape::Settled,
+  })
+}
+
+fn watching(cache: Snapshot, observation: Observation) -> Result<(Monitor, Option<Work>), Never> {
+  let Ok(kind) = shape(&cache);
+
+  match (kind, observation) {
+    (Shape::Reading, Observation::Read(mounted)) => accept(cache, mounted),
+    (Shape::Reading, Observation::Failed) => fail(cache),
+    (Shape::Settled, Observation::Woke(change)) => wake(cache, change),
+    (Shape::Reading, Observation::Woke(_))
+    | (Shape::Settled, Observation::Read(_) | Observation::Failed) => Ok((Monitor::Watching(cache), None)),
+  }
+}
+
+fn accept(mut cache: Snapshot, mounted: Vec<Mount>) -> Result<(Monitor, Option<Work>), Never> {
+  let Ok(previous) = cache.snapshot();
+  let change = MountChange::from(previous != Some(&mounted));
+  let work = match change {
+    MountChange::Unchanged => Work::Wait,
+    MountChange::Modified => Work::PublishAndWait(mounted.clone()),
+  };
+  let _resolved = cache.resolve(Ok(mounted))?;
+
+  Ok((Monitor::Watching(cache), Some(work)))
+}
+
+fn fail(mut cache: Snapshot) -> Result<(Monitor, Option<Work>), Never> {
+  let _resolved = cache.resolve(Err(()))?;
+
+  Ok((Monitor::Watching(cache), Some(Work::Wait)))
+}
+
+fn wake(mut cache: Snapshot, change: Change) -> Result<(Monitor, Option<Work>), Never> {
+  match change {
+    Change::Mounts | Change::Interrupted => {
+      let _begun = cache.begin()?;
+
+      Ok((Monitor::Watching(cache), Some(Work::Read)))
+    }
+    Change::Stopped => Ok((Monitor::Stopped, None)),
   }
 }
 

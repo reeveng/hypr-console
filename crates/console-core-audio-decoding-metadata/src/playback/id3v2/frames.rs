@@ -4,6 +4,7 @@
 //! were plain, which is what it always did; the test for it that stood at 0x04
 //! could never be reached, because 0x04 is one of the bits that must be clear.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::id3v2_fields::frame_flags::{
   COMPRESSED, DATA_LENGTH_INDICATOR, ENCRYPTED, GROUPED, UNSYNCHRONISED, normalised, reserved,
 };
@@ -141,7 +142,7 @@ fn skip_prefixes(reader: &mut BufReader<'_>, flags: u16, size: u64) -> Result<u6
     (0, _) | (_, 0) => {}
     _ => {
       reader.read_byte()?;
-      size_2 = size_2.saturating_sub(1);
+      size_2 = size_2.within_limits_subtract(1);
     }
   }
 
@@ -149,7 +150,7 @@ fn skip_prefixes(reader: &mut BufReader<'_>, flags: u16, size: u64) -> Result<u6
     (0..=3, _) | (_, 0) => {}
     _ => {
       read_synchsafe(reader, 28)?;
-      size_2 = size_2.saturating_sub(4);
+      size_2 = size_2.within_limits_subtract(4);
     }
   }
 

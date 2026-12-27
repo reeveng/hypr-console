@@ -12,19 +12,17 @@
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::unix_stream::LocalSocket;
+use console_operating_system::Effect;
+use console_operating_system::unix_stream::LocalSocket;
 use console_panel_service::host::LocalHost;
 
 fn main() -> std::process::ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
 
-  let Ok(code) = console_panel_service::asked_for(&asked).run(&mut (
-    LocalSocket,
-    LocalPlaces,
-    LocalFiles,
-    LocalHost::default(),
-  ));
+  let services = |_: &mut ()| Ok((LocalSocket, LocalPlaces, LocalFiles, LocalHost::default()));
+  let Ok(code) = console_panel_service::asked_for(&asked)
+    .provide_with(services)
+    .run(&mut ());
 
   code
 }

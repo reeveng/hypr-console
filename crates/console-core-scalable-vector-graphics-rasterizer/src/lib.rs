@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use console_core_arithmetic::WithinLimitsMultiply;
 pub use console_core_path_rasterizer;
 pub use console_core_scalable_vector_graphics;
 
@@ -64,7 +65,7 @@ pub fn render_with_compute(
   tree: &Tree,
   transform: Transform,
   pixmap: &mut PixmapMut<'_>,
-  target: console_operating_system_linux::program_runtime::compute::Target<'_>,
+  target: console_operating_system::program_runtime::compute::Target<'_>,
   shader: Option<&std::path::Path>,
 ) -> std::io::Result<()> {
   use std::cell::Cell;
@@ -148,10 +149,10 @@ fn max_filter_bbox(size: IntSize) -> Result<Option<IntRect>, Never> {
   let Ok(signed_width) = fitted::<u32, i32>(width);
   let Ok(signed_height) = fitted::<u32, i32>(height);
   let Ok(bounds) = IntRect::from_xywh(
-    signed_width.saturating_mul(-2),
-    signed_height.saturating_mul(-2),
-    width.saturating_mul(5),
-    height.saturating_mul(5),
+    signed_width.within_limits_multiply(-2),
+    signed_height.within_limits_multiply(-2),
+    width.within_limits_multiply(5),
+    height.within_limits_multiply(5),
   );
 
   match bounds {

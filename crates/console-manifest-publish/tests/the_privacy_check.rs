@@ -10,52 +10,14 @@ const EMAIL: &str = "release-fixture@example.invalid";
 #[test]
 fn an_offline_export_accepts_clean_files_and_refuses_the_local_git_email()
 -> Result<(), Box<dyn std::error::Error>> {
-  let empty = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("publish-local-privacy"),
-  );
-  let fixture = empty?;
-  let source = fixture.join("source");
-  let export = fixture.join("export");
+  let (fixture, source, export) = prepared()?;
   let note = source.join("docs/note.txt");
-  let docs = LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    source.join("docs"),
-  ));
 
-  docs?;
-
-  let manifest = LocalFiles::run(console_core_atomic_writes::whole(
-    &source.join("desktop.conf"),
-    b"[desktop]\n",
-  ));
-  manifest?;
-
-  let clean = LocalFiles::run(console_core_atomic_writes::whole(
-    &note,
-    b"A release note.\n",
-  ));
-  clean?;
-
-  let initialized = git(&source, &["init", "--quiet"]);
-  initialized?;
-
-  let configured = git(&source, &["config", "user.email", EMAIL]);
-  configured?;
-
-  let tracked = git(&source, &["add", "desktop.conf", "docs/note.txt"]);
-  tracked?;
-
-  let offline = publish(&source, &export);
-  let passed = offline?;
+  let passed = publish(&source, &export)?;
   assert!(passed.status.success(), "{passed:?}");
 
-  let text = format!("Personal contact {EMAIL}.\n");
-  let identifiable = LocalFiles::run(console_core_atomic_writes::whole(&note, text.as_bytes()));
-  identifiable?;
-
-  let repeated = publish(&source, &export);
-  let refused = repeated?;
-  let returned = String::from_utf8(refused.stderr);
-  let diagnostics = returned?;
+  let refused = dirty_export(&source, &export, &note)?;
+  let diagnostics = String::from_utf8(refused.stderr)?;
 
   assert!(!refused.status.success());
   assert!(diagnostics.contains("docs/note.txt contains the configured Git email"));
@@ -65,7 +27,63 @@ fn an_offline_export_accepts_clean_files_and_refuses_the_local_git_email()
     fixture,
   ));
   removed?;
+
   Ok(())
+}
+
+fn source_tree(fixture: &Path) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+  let source = fixture.join("source");
+  let docs = LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    source.join("docs"),
+  ));
+  docs?;
+  let manifest = LocalFiles::run(console_core_atomic_writes::whole(
+    &source.join("desktop.conf"),
+    b"[desktop]\n",
+  ));
+  manifest?;
+  let note = source.join("docs/note.txt");
+  let clean = LocalFiles::run(console_core_atomic_writes::whole(
+    &note,
+    b"A release note.\n",
+  ));
+  clean?;
+
+  Ok(source)
+}
+
+fn git_ready(source: &Path) -> Result<(), Box<dyn std::error::Error>> {
+  let initialized = git(source, &["init", "--quiet"]);
+  initialized?;
+  let configured = git(source, &["config", "user.email", EMAIL]);
+  configured?;
+  let tracked = git(source, &["add", "desktop.conf", "docs/note.txt"]);
+  tracked?;
+
+  Ok(())
+}
+
+fn prepared() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), Box<dyn std::error::Error>>
+{
+  let empty = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("publish-local-privacy"),
+  );
+  let fixture = empty?;
+  let source = source_tree(&fixture)?;
+  git_ready(&source)?;
+
+  Ok((fixture.clone(), source, fixture.join("export")))
+}
+
+fn dirty_export(
+  source: &Path,
+  export: &Path,
+  note: &Path,
+) -> Result<Output, Box<dyn std::error::Error>> {
+  let text = format!("Personal contact {EMAIL}.\n");
+  let identifiable = LocalFiles::run(console_core_atomic_writes::whole(note, text.as_bytes()));
+  identifiable?;
+  publish(source, export).map_err(Into::into)
 }
 
 #[cfg(test)]

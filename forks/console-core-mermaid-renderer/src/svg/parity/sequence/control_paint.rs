@@ -1,5 +1,6 @@
 //! Control frames and keyword polygons share lowering, but keep separate terminal evidence.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use super::super::*;
 use crate::diagram_theme::{SvgFilterRegion, SvgShadowEffect, SvgShadowEvidenceRecorder};
 use crate::sequence::SequenceControlThemeReceipt;
@@ -82,7 +83,7 @@ impl<'a> SequenceControlPaint<'a> {
         if let Some(effect) = &self.effect {
             self.options
                 .work_meter()
-                .charge(effect.stages().len().saturating_mul(3))?;
+                .charge(effect.stages().len().within_limits_multiply(3))?;
 
             let materialize_user_space = effect.materialize_user_space(
                 &self.options.theme_resource_policy(),
@@ -182,7 +183,7 @@ impl<'a> SequenceControlPaint<'a> {
                 id,
                 *region,
             );
-            self.emitted.set(self.emitted.get().saturating_add(1));
+            self.emitted.set(self.emitted.get().within_limits_add(1));
             self.receipt.record_effect_emission();
         } else if self.receipt.effect_cleared {
             self.receipt.record_effect_emission();

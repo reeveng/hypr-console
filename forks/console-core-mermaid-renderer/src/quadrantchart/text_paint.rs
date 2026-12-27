@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -54,8 +56,8 @@ impl QuadrantChartPaintPlan {
             .family_mechanism_routes()
             .iter()
             .copied()
-            .filter(|route| {
-                matches!(
+            .reject(|route| {
+                !matches!(
                     route.mechanism(),
                     FamilyThemeMechanism::RuleFacet {
                         target: ThemeTarget::Text | ThemeTarget::Title | ThemeTarget::Axis,
@@ -100,8 +102,8 @@ impl QuadrantChartPaintPlan {
         let terminal_count = layout
             .points
             .len()
-            .saturating_add(layout.axis_labels.len())
-            .saturating_add(usize::from(layout.title.is_some()));
+            .within_limits_add(layout.axis_labels.len())
+            .within_limits_add(usize::from(layout.title.is_some()));
         work_meter.charge(terminal_count)?;
         let mut terminals = Vec::with_capacity(terminal_count);
         let mut palette_targets = BTreeSet::new();
@@ -521,7 +523,7 @@ impl QuadrantChartPaintReceipt {
             .expected_borders
             .get(self.next_border)
             .is_some_and(|expected| expected.matches(line));
-        self.next_border = self.next_border.saturating_add(1);
+        self.next_border = self.next_border.within_limits_add(1);
     }
 
     pub(crate) fn record(&mut self, label: &QuadrantChartTextData) {
@@ -529,7 +531,7 @@ impl QuadrantChartPaintReceipt {
             .expected
             .get(self.next)
             .is_some_and(|(text, fill)| text.as_ref() == label.text && fill.as_ref() == label.fill);
-        self.next = self.next.saturating_add(1);
+        self.next = self.next.within_limits_add(1);
     }
 }
 

@@ -56,7 +56,7 @@ impl GitGraphCssBinding {
             .map(|values| {
                 values
                     .iter()
-                    .filter_map(|value| value.as_str().map(str::to_owned))
+                    .flat_map(|value| value.as_str().map(str::to_owned))
                     .collect()
             }) {
             ::core::option::Option::Some(present) => present,

@@ -18,6 +18,7 @@
 //! pixels nearest above and to the left, so it is a place on the plane, not a
 //! count back; the rest are a count back less a hundred and twenty.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -239,8 +240,8 @@ pub(crate) fn header(bitstream: &[u8]) -> Result<Size<u32>, WebpError> {
   };
 
   let fields = u32::from_le_bytes([b0, b1, b2, b3]);
-  let width = (fields & SIDE).saturating_add(1);
-  let height = (fields.wrapping_shr(14) & SIDE).saturating_add(1);
+  let width = (fields & SIDE).within_limits_add(1);
+  let height = (fields.wrapping_shr(14) & SIDE).within_limits_add(1);
 
   match (signature, fields.wrapping_shr(29)) {
     (SIGNATURE, 0) => Ok(Size { width, height }),
@@ -345,7 +346,7 @@ fn transforms(bits: &mut Bits<'_>, size: Size<u32>) -> Result<(Vec<Transform>, u
 
 fn blocks(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Blocks, WebpError> {
   let shift = bits.take(3)?;
-  let shift_2 = shift.saturating_add(2);
+  let shift_2 = shift.within_limits_add(2);
   let side = 1u32.wrapping_shl(shift_2);
   let columns = size.width.div_ceil(side);
   let data = entropy_coded(
@@ -366,7 +367,7 @@ fn blocks(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Blocks, WebpError> {
 
 fn palette(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Palette, WebpError> {
   let count = bits.take(8)?;
-  let count_2 = count.saturating_add(1);
+  let count_2 = count.within_limits_add(1);
   let mut colours = entropy_coded(
     bits,
     Size {
@@ -436,17 +437,17 @@ fn spatially_coded(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Vec<u32>, Web
   };
 
   let count = match most {
-    Some(most_2) => most_2.saturating_add(1),
+    Some(most_2) => most_2.within_limits_add(1),
     None => 1,
   };
 
   let area = u64::from(size.width)
-    .saturating_mul(u64::from(size.height))
-    .saturating_mul(4);
+    .within_limits_multiply(u64::from(size.height))
+    .within_limits_multiply(4);
 
   let needed = u64::from(count)
-    .saturating_mul(GROUP_MOST)
-    .saturating_add(area);
+    .within_limits_multiply(GROUP_MOST)
+    .within_limits_add(area);
 
   match needed.cmp(&MOST_BYTES) {
     Ordering::Less | Ordering::Equal => {}
@@ -466,7 +467,7 @@ fn spatially_coded(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Vec<u32>, Web
 
 fn chosen(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Chosen, WebpError> {
   let shift = bits.take(3)?;
-  let shift_2 = shift.saturating_add(2);
+  let shift_2 = shift.within_limits_add(2);
   let side = 1u32.wrapping_shl(shift_2);
   let columns = size.width.div_ceil(side);
   let mut groups = entropy_coded(
@@ -501,7 +502,7 @@ fn group(bits: &mut Bits<'_>, cached: u32) -> Result<Group, WebpError> {
     _ => 1u32.wrapping_shl(cached),
   };
 
-  let green = prefix::read(bits, CODES.saturating_add(cache))?;
+  let green = prefix::read(bits, CODES.within_limits_add(cache))?;
   let red = prefix::read(bits, LITERALS)?;
   let blue = prefix::read(bits, LITERALS)?;
   let alpha = prefix::read(bits, LITERALS)?;
@@ -545,7 +546,7 @@ fn pixels(
     None => return Err(WebpError::Corrupt),
   };
 
-  let total = size.width.saturating_mul(size.height);
+  let total = size.width.within_limits_multiply(size.height);
   let entries = u64::from(1u32.wrapping_shl(cached));
 
   let colours = match cached {
@@ -570,7 +571,7 @@ fn pixels(
     mask,
     cache: Cache {
       colours,
-      shift: 32u32.saturating_sub(cached),
+      shift: 32u32.within_limits_subtract(cached),
     },
     groups,
     chosen,
@@ -628,7 +629,7 @@ impl<'b> Decoding<'_, 'b> {
         self.pushed(argb)?;
       }
       (LITERALS..CODES, _) => {
-        let Ok(long) = extra(self.bits, green_2.saturating_sub(LITERALS));
+        let Ok(long) = extra(self.bits, green_2.within_limits_subtract(LITERALS));
         let Ok(()) = self.bits.fill();
         let code = group.distance.decoded(self.bits)?;
         let Ok(code_2) = extra(self.bits, u32::from(code));
@@ -637,7 +638,7 @@ impl<'b> Decoding<'_, 'b> {
         self.copied((back, long))?;
       }
       (CODES.., _) => {
-        let Ok(key) = index(green_2.saturating_sub(CODES));
+        let Ok(key) = index(green_2.within_limits_subtract(CODES));
 
         let argb = match self.cache.colours.get(key) {
           Some(argb) => *argb,
@@ -657,13 +658,13 @@ impl<'b> Decoding<'_, 'b> {
 
     let Ok(()) = self.cache.inserted(argb);
 
-    self.at = self.at.saturating_add(1);
-    self.x = self.x.saturating_add(1);
+    self.at = self.at.within_limits_add(1);
+    self.x = self.x.within_limits_add(1);
 
     match self.x.cmp(&self.width) {
       Ordering::Equal => {
         self.x = 0;
-        self.y = self.y.saturating_add(1);
+        self.y = self.y.within_limits_add(1);
         self.bits.within()?;
       }
       Ordering::Less | Ordering::Greater => {}
@@ -700,7 +701,7 @@ impl<'b> Decoding<'_, 'b> {
     }
 
     let Ok(start) = index(from);
-    let Ok(end) = index(from.saturating_add(long));
+    let Ok(end) = index(from.within_limits_add(long));
     let Ok(here) = index(self.at);
 
     match (back.cmp(&long), back) {
@@ -734,7 +735,7 @@ impl<'b> Decoding<'_, 'b> {
       (None, Some(_)) | (Some(_) | None, None) => {}
     }
 
-    let along = self.x.saturating_add(long);
+    let along = self.x.within_limits_add(long);
 
     let (rows, x) = match (along.checked_div(self.width), along.checked_rem(self.width)) {
       (Some(rows), Some(x)) => (rows, x),
@@ -742,7 +743,7 @@ impl<'b> Decoding<'_, 'b> {
     };
 
     self.at = past;
-    self.y = self.y.saturating_add(rows);
+    self.y = self.y.within_limits_add(rows);
     self.x = x;
 
     match self.at.cmp(&self.total) {
@@ -764,8 +765,8 @@ impl<'b> Decoding<'_, 'b> {
         let row = self
           .y
           .wrapping_shr(chosen.shift)
-          .saturating_mul(chosen.columns);
-        let Ok(at) = index(row.saturating_add(self.x.wrapping_shr(chosen.shift)));
+          .within_limits_multiply(chosen.columns);
+        let Ok(at) = index(row.within_limits_add(self.x.wrapping_shr(chosen.shift)));
 
         match chosen.groups.get(at) {
           Some(named) => *named,
@@ -787,14 +788,14 @@ impl<'b> Decoding<'_, 'b> {
 #[inline(always)]
 fn extra(bits: &mut Bits<'_>, code: u32) -> Result<u32, Never> {
   match code {
-    0..4 => Ok(code.saturating_add(1)),
+    0..4 => Ok(code.within_limits_add(1)),
     4.. => {
-      let more = code.saturating_sub(2).wrapping_shr(1);
-      let offset = (code & 1).saturating_add(2).wrapping_shl(more);
+      let more = code.within_limits_subtract(2).wrapping_shr(1);
+      let offset = (code & 1).within_limits_add(2).wrapping_shl(more);
 
       let Ok(more_2) = bits.held(more);
 
-      Ok(offset.saturating_add(more_2).saturating_add(1))
+      Ok(offset.within_limits_add(more_2).within_limits_add(1))
     }
   }
 }
@@ -802,10 +803,10 @@ fn extra(bits: &mut Bits<'_>, code: u32) -> Result<u32, Never> {
 fn distance(coded: (u32, u32)) -> Result<u32, Never> {
   let (code, width) = coded;
 
-  match code.checked_sub(PLANE_CODES.saturating_add(1)) {
-    Some(beyond) => Ok(beyond.saturating_add(1)),
+  match code.checked_sub(PLANE_CODES.within_limits_add(1)) {
+    Some(beyond) => Ok(beyond.within_limits_add(1)),
     None => {
-      let Ok(at) = index(code.saturating_sub(1));
+      let Ok(at) = index(code.within_limits_subtract(1));
 
       let (sideways, rows) = match PLANE.get(at) {
         Some(place) => *place,
@@ -813,8 +814,8 @@ fn distance(coded: (u32, u32)) -> Result<u32, Never> {
       };
 
       let back = i64::from(rows)
-        .saturating_mul(i64::from(width))
-        .saturating_add(i64::from(sideways));
+        .within_limits_multiply(i64::from(width))
+        .within_limits_add(i64::from(sideways));
       let Ok(back_2) = fitted::<i64, u32>(back.max(1));
 
       Ok(back_2)

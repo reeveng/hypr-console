@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use merman_model::families::usecase::UsecaseNode;
 
@@ -100,7 +101,7 @@ pub(super) fn write_node(
 ) -> Result<()> {
     if let Some(actor) = context
         .source
-        .filter(|node_2| node_2.kind == UsecaseNodeKind::Actor)
+        .reject(|node_2| node_2.kind != UsecaseNodeKind::Actor)
     {
         let _ = write!(
             out,
@@ -158,7 +159,7 @@ pub(super) fn write_node(
         );
         let paint_attr = context
             .typed_style
-            .filter(|style| !style.css(false).is_empty())
+            .reject(|style| style.css(false).is_empty())
             .map(|_| format!(r#" style="{}""#, escape_attr(context.style)))
             .unwrap_or_default();
 
@@ -537,7 +538,7 @@ fn annotate_folded_stereotype(out: &mut String, start: usize) -> Result<()> {
             ::core::option::Option::None => span,
         };
 
-        if let Some(text) = container.first_child().filter(|node| node.is_text()) {
+        if let Some(text) = container.first_child().reject(|node| !node.is_text()) {
             let range = text.range();
             out.insert_str((::core::num::Wrapping(start) + ::core::num::Wrapping(range.end)).0, "</span>");
             out.insert_str((::core::num::Wrapping(start) + ::core::num::Wrapping(range.start)).0, "<span class=\"usecase-stereotype\">");

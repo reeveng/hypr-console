@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::hint::black_box;
 
 use console_core_geometry::{Point, Size};
@@ -49,8 +50,8 @@ fn picture_pixels(format: PictureFormat) -> Result<Pixels, Never> {
     height: VIEWPORT.height,
     stride: VIEWPORT
       .width
-      .saturating_mul(4)
-      .saturating_add(padding_width),
+      .within_limits_multiply(4)
+      .within_limits_add(padding_width),
     bytes,
   })
 }
@@ -110,8 +111,8 @@ fn picture_painting(criterion: &mut Criterion) {
       device,
       points: VIEWPORT,
     };
-    let pixel_count = u64::from(device.width).saturating_mul(u64::from(device.height));
-    let Ok(byte_count) = index(pixel_count.saturating_mul(4));
+    let pixel_count = u64::from(device.width).within_limits_multiply(u64::from(device.height));
+    let Ok(byte_count) = index(pixel_count.within_limits_multiply(4));
     let empty = || vec![0; byte_count.min(25_600_000)];
     let prepared = layers.paint(&mut empty(), frame);
     assert!(

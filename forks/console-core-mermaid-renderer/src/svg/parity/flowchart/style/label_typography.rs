@@ -1,5 +1,6 @@
 //! Property-local ownership and measurement evidence for retained XHTML labels.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::FlowchartCompiledStyles;
 use crate::flowchart::FlowchartSourceFacetStatus;
 use crate::svg::parity::flowchart::render::node::emission::FlowchartNodeLabelEmissionReceipt;
@@ -14,7 +15,7 @@ pub(in crate::svg::parity::flowchart) fn html_label_typography_receipt(
     let facts = VisibleTextStyleFacts::from_xhtml_fragment(html);
     let inherited_stack = facts
         .inherited_font_family_run_count()
-        .saturating_sub(intrinsic_code_family_runs(html));
+        .within_limits_subtract(intrinsic_code_family_runs(html));
     let visible = facts.parse_valid() && facts.has_visible_runs();
     let stack_source = if visible && inherited_stack == 0 {
         if facts.unverified_font_family_run_count() == 0 {

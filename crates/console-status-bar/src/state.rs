@@ -23,6 +23,8 @@
 //! Asking the machine is the program's, because it is the half that needs a
 //! machine.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_compositor::{Workspace, WorkspaceKind};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
@@ -34,7 +36,8 @@ use crate::preferences::BatteryDisplay;
 use crate::preferences::{Item, Placement, Preferences, Visibility};
 use crate::reading::{Reading, StatusItem, Tone};
 use crate::resources::ResourceReadings;
-use crate::settings::SettingsTab;
+use crate::settings::Indicator;
+use console_panel_user_interface::settings::SettingsTab;
 use crate::showing::{BarAction, Face, Filling, Layout, Lit, Slot, Span};
 
 pub const LAUNCHER: &str = "\u{f003b}";
@@ -224,11 +227,11 @@ impl BarState {
       .workspaces
       .iter()
       .map(|workspace| workspace.id)
-      .filter(|id| *id > 0)
+      .reject(|id| *id <= 0)
       .max();
 
     Ok(match last {
-      Some(last_2) => last_2.saturating_add(1),
+      Some(last_2) => last_2.within_limits_add(1),
       None => 1,
     })
   }
@@ -368,7 +371,7 @@ impl BarState {
       Visibility::Hidden => Filling::None,
       Visibility::Shown => filling,
     };
-    let slots = built_in.chain(shortcuts).filter_map(|mut slot| {
+    let slots = built_in.chain(shortcuts).flat_map(|mut slot| {
       let action = slot.action?;
       let Ok(identified) = widget(action);
       let widget = identified?;
@@ -403,9 +406,9 @@ impl BarState {
     Ok(
       SettingsTab::EVERY
         .into_iter()
-        .filter(|tab| {
-          tab.indicator() == Ok(None)
-            && preferences.settings_visibility(*tab) == Ok(Visibility::Shown)
+        .reject(|tab| {
+          tab.indicator() != Ok(None)
+            || preferences.settings_visibility(*tab) != Ok(Visibility::Shown)
         })
         .map(|tab| {
           let Ok(lit) = self.panels.lit(Panel::Settings(tab));
@@ -502,6 +505,7 @@ fn battery_display(spans: &mut Vec<Span>, preferences: &Preferences) -> Result<(
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   fn showing(up: Vec<Panel>) -> Result<Panels, Never> {
@@ -650,7 +654,7 @@ mod tests {
     let named: Vec<_> = layout
       .left
       .iter()
-      .filter_map(|slot| match (slot.action, slot.spans.first()) {
+      .flat_map(|slot| match (slot.action, slot.spans.first()) {
         (Some(BarAction::Workspace(id)), Some(span)) => Some((span.text.as_str(), id)),
         _ => None,
       })
@@ -716,7 +720,7 @@ mod tests {
     let workspaces: Vec<Lit> = layout
       .left
       .iter()
-      .filter(|slot| matches!(slot.action, Some(BarAction::Workspace(_))))
+      .reject(|slot| !matches!(slot.action, Some(BarAction::Workspace(_))))
       .map(|slot| slot.lit)
       .collect();
 
@@ -792,7 +796,7 @@ mod tests {
       layout
         .right
         .iter()
-        .filter_map(|slot| match slot.action {
+        .flat_map(|slot| match slot.action {
           Some(BarAction::Settings(item)) => Some((item, slot.lit)),
           Some(_) | None => None,
         })
@@ -803,7 +807,7 @@ mod tests {
     assert_eq!(
       lit_on(vec![Panel::Settings(SettingsTab::Sound)])
         .into_iter()
-        .filter(|(_, lit_2)| *lit_2 == Lit::Yes)
+        .reject(|(_, lit_2)| *lit_2 != Lit::Yes)
         .map(|(item, _)| item)
         .collect::<Vec<_>>(),
       [SettingsTab::Sound]
@@ -819,7 +823,7 @@ mod tests {
 
     for tab in SettingsTab::EVERY
       .into_iter()
-      .filter(|tab| tab.indicator() == Ok(None))
+      .reject(|tab| tab.indicator() != Ok(None))
     {
       let Ok(()) = preferences.toggle_settings(tab);
       let action = BarAction::Settings(tab);
@@ -870,7 +874,7 @@ mod tests {
     let faces: Vec<Vec<Face>> = layout
       .right
       .iter()
-      .filter(|slot| slot.action == Some(BarAction::Settings(SettingsTab::Battery)))
+      .reject(|slot| slot.action != Some(BarAction::Settings(SettingsTab::Battery)))
       .map(|slot| slot.spans.iter().map(|span| span.face).collect())
       .collect();
 

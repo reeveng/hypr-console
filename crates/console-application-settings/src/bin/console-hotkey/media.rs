@@ -62,6 +62,26 @@ fn playback_status(name: &str) -> io::Result<Status> {
   Ok(status.data)
 }
 
+fn player_name(line: &str) -> Result<Option<&str>, Never> {
+  let name = match line.split_whitespace().next() {
+    Some(name) => name,
+    None => return Ok(None),
+  };
+
+  Ok(name.starts_with(PLAYER_PREFIX).then_some(name))
+}
+
+fn ranked(name: &str) -> Result<Option<(Status, &str)>, Never> {
+  Ok(match playback_status(name) {
+    Ok(status) => Some((status, name)),
+    Err(fault) => {
+      console_core_logging::debug!("console-hotkey: reading playback status from {name}: {fault}");
+
+      None
+    }
+  })
+}
+
 pub fn run(playback: Playback) -> io::Result<()> {
   let running = console_core_external_programs::LocalPrograms::run(cli::capture(&[
     "--user",
@@ -70,20 +90,17 @@ pub fn run(playback: Playback) -> io::Result<()> {
     "--acquired",
     "list",
   ]))?;
-  let players = running.lines().filter_map(|line| {
-    let name = line.split_whitespace().next()?;
+  let selected = running
+    .lines()
+    .flat_map(|line| {
+      let Ok(name) = player_name(line);
 
-    name.starts_with(PLAYER_PREFIX).then_some(name)
-  });
-  let selected = players
-    .filter_map(|name| match playback_status(name) {
-      Ok(status) => Some((status, name)),
-      Err(fault) => {
-        console_core_logging::debug!(
-          "console-hotkey: reading playback status from {name}: {fault}"
-        );
-        None
-      }
+      name
+    })
+    .flat_map(|name| {
+      let Ok(ranked) = ranked(name);
+
+      ranked
     })
     .min();
 

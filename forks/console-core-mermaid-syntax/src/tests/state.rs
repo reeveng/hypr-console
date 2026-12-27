@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::*;
 use futures::executor::block_on;
 use serde_json::json;
@@ -779,7 +780,7 @@ note right of A : right text"#,
     let nodes = res.model["nodes"].as_array().unwrap();
     let groups: Vec<_> = nodes
         .iter()
-        .filter(|node| node["shape"] == json!("noteGroup"))
+        .reject(|node| node["shape"] != json!("noteGroup"))
         .collect();
     assert_eq!(groups.len(), 2, "each note needs its own group node");
     assert_ne!(groups[0]["id"], groups[1]["id"]);
@@ -1393,7 +1394,7 @@ fn state_relations_create_only_the_first_implicit_entity_occurrence() {
         facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == name)
+            .reject(|symbol| symbol.name != name)
             .map(|symbol| symbol.role)
             .collect::<Vec<_>>()
     };

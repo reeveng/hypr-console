@@ -18,22 +18,20 @@ name = "status_bar"
 harness = false
 
 [dependencies]
-console-operating-system-process-supervision-local.workspace = true
+console-core-arithmetic.workspace = true
 console-operating-system-file-watching.workspace = true
-console-operating-system-file-watching-local.workspace = true
 console-battery-alert-settings.workspace = true
-console-operating-system-battery-local.workspace = true
 console-operating-system-battery.workspace = true
 console-operating-system-wall-clock.workspace = true
-console-operating-system-wall-clock-local.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-time.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-operating-system-resource-usage.workspace = true
 console-concurrency.workspace = true
 console-applications.workspace = true
 console-bluetooth-client.workspace = true
 console-bus.workspace = true
+console-logind-client.workspace = true
 console-core-fonts.workspace = true
 console-core-words.workspace = true
 console-core-color.workspace = true
@@ -43,7 +41,7 @@ console-core-shapes.workspace = true
 console-onscreen.workspace = true
 console-draw-surface.workspace = true
 console-draw-painting.workspace = true
-console-application-music.workspace = true
+console-music-client.workspace = true
 console-core-internal-programs.workspace = true
 console-program-lifetime.workspace = true
 console-core-effect = { workspace = true, features = ["host"] }
@@ -59,20 +57,19 @@ console-defaults.workspace = true
 console-core-number-conversion.workspace = true
 console-core-reconnect.workspace = true
 console-default-applications.workspace = true
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-waiting.workspace = true
 console-panel-user-interface.workspace = true
-console-events.workspace = true
+console-events-client.workspace = true
 console-program-contract.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
 console-core-bounded-reads.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
-console-core-localization.workspace = true
 console-core-places.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rustix.workspace = true
+console-operating-system-descriptors.workspace = true
 
 [lints]
 workspace = true
@@ -80,5 +77,4 @@ workspace = true
 [dev-dependencies]
 console-bluetooth-client = { workspace = true, features = ["written"] }
 console-core-temporary-directories.workspace = true
-console-application-settings.workspace = true
 criterion.workspace = true

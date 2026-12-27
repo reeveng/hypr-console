@@ -1,5 +1,6 @@
 //! The power profiles shared by Battery settings and the keyboard shortcut.
 
+use console_core_iteration::reject::*;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_core_words::Words;
@@ -28,10 +29,10 @@ impl Profile {
   }
 
   pub fn next(list: &str) -> Result<Option<Self>, Never> {
-    let mut available = Self::ALL.into_iter().filter(|profile| {
+    let mut available = Self::ALL.into_iter().reject(|profile| {
       let Ok(name) = profile.written();
 
-      list.lines().any(|line| {
+      !list.lines().any(|line| {
         let Ok(parsed) = profile_name(line);
 
         parsed == Some(name)

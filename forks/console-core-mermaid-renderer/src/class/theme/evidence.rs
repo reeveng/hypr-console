@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -78,7 +79,7 @@ impl ClassThemeEvidenceRecorder {
             receipt.and_then(ClassThemeOutcomeSummary::edge_label_background_count);
         let mut background_winners = BTreeSet::new();
 
-        match background_count.filter(|count| *count > 0) {
+        match background_count.reject(|count| !(*count > 0)) {
             Some(count) => {
                 let has_ordinals = theme_2.family_rules().any(|(_, rule)| {
                     rule.target() == ThemeTarget::EdgeLabelBackground && rule.ordinal().is_some()
@@ -91,7 +92,7 @@ impl ClassThemeEvidenceRecorder {
                         has_ordinals.then_some(ordinal),
                         work_meter,
                     )?;
-                    background_winners.extend(style.winner_rule_properties().filter_map(
+                    background_winners.extend(style.winner_rule_properties().flat_map(
                         |(property, origin)| {
                             (!(property == ResolvedStyleProperty::Fill
                                 && plan.mermaid_owns_edge_label_background))

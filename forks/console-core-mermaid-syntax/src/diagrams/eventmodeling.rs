@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::common_db::{LangiumCommonDbFields, sanitize_acc_descr, sanitize_acc_title};
@@ -796,7 +797,7 @@ impl<'a> EventModelingCursor<'a> {
 
     fn recover_to_next_statement(&mut self, statement_start: usize) {
         self.offset = statement_start.min(self.source.len());
-        let mut next_checkpoint = self.offset.saturating_add(4096);
+        let mut next_checkpoint = self.offset.within_limits_add(4096);
 
         while self.offset < self.source.len() {
             let ch = self.source[self.offset..]
@@ -811,7 +812,7 @@ impl<'a> EventModelingCursor<'a> {
                     break;
                 }
 
-                next_checkpoint = self.offset.saturating_add(4096);
+                next_checkpoint = self.offset.within_limits_add(4096);
             }
 
             if ch == '\n' || ch == '\r' {
@@ -826,7 +827,7 @@ impl<'a> EventModelingCursor<'a> {
                 return Ok(());
             }
 
-            let mut next_checkpoint = self.offset.saturating_add(4096);
+            let mut next_checkpoint = self.offset.within_limits_add(4096);
 
             'inner_while_2: while self.offset < self.source.len() {
                 let ch = self.source[self.offset..].chars().next().unwrap();
@@ -842,7 +843,7 @@ impl<'a> EventModelingCursor<'a> {
                         return Ok(());
                     }
 
-                    next_checkpoint = self.offset.saturating_add(4096);
+                    next_checkpoint = self.offset.within_limits_add(4096);
                 }
             }
 
@@ -906,7 +907,7 @@ impl<'a> EventModelingCursor<'a> {
     fn take_token(&mut self, diagram_type: &str, expected: &str) -> Result<EventModelingFieldSpan> {
         self.skip_hidden(diagram_type)?;
         let start = self.offset;
-        let mut next_checkpoint = self.offset.saturating_add(4096);
+        let mut next_checkpoint = self.offset.within_limits_add(4096);
 
         while self.offset < self.source.len() {
             let rest = &self.source[self.offset..];
@@ -928,7 +929,7 @@ impl<'a> EventModelingCursor<'a> {
                     break;
                 }
 
-                next_checkpoint = self.offset.saturating_add(4096);
+                next_checkpoint = self.offset.within_limits_add(4096);
             }
         }
 
@@ -1096,7 +1097,7 @@ fn take_eventmodeling_qualified_name_cursor(
 
         match (first.len_utf8(), &mut cursor.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
-        let mut next_checkpoint = cursor.offset.saturating_add(4096);
+        let mut next_checkpoint = cursor.offset.within_limits_add(4096);
 
         'inner_while_2: while let Some(ch) = cursor.source[cursor.offset..].chars().next() {
             if ch != '_' && !ch.is_ascii_alphanumeric() {
@@ -1110,7 +1111,7 @@ fn take_eventmodeling_qualified_name_cursor(
                     break 'inner_while_2;
                 }
 
-                next_checkpoint = cursor.offset.saturating_add(4096);
+                next_checkpoint = cursor.offset.within_limits_add(4096);
             }
         }
 

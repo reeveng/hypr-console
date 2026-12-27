@@ -34,6 +34,9 @@ impl Themes for Linux {
         "console-home.service",
         "console-input-keyboard.service",
         "console-notify.service",
+        "console-paper.service",
+        "console-bar.service",
+        "console-wallpaper.service",
       ],
     );
     Task::of(restart)
@@ -57,8 +60,8 @@ fn apply_window_borders(note: &str) -> Result<(), Never> {
     Ok(borders) => borders,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: reading theme borders: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
         "Theme saved",
         Some("Could not load the window border colors."),
       ));
@@ -69,16 +72,16 @@ fn apply_window_borders(note: &str) -> Result<(), Never> {
 
   match result {
     DispatchResult::Success => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
         note,
         None,
       ));
     }
     DispatchResult::Failure(fault) => {
       console_core_logging::warn!("settings-panel: applying theme borders: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
         "Theme saved",
         Some("Window borders will update when Console reloads."),
       ));

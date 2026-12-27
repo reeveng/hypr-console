@@ -73,16 +73,10 @@ impl SingleEffectMachine for Reading {
     match request {
       Request::Start(id) => sending(id, Stage::MainFrame, Effect::FindMainFrame),
       Request::Sent(command) => {
-        match state.0.as_mut() {
-          Some(Pending {
-            command: slot @ None,
-            ..
-          }) => *slot = Some(command),
-          Some(Pending {
-            command: Some(_), ..
-          })
-          | None => {}
-        }
+        let _updated = state
+          .0
+          .as_mut()
+          .map(|pending| pending.command.get_or_insert(command));
 
         Ok(SingleTransition {
           state,
@@ -112,34 +106,27 @@ fn replied(
 
   match pending.stage {
     Stage::MainFrame => {
-      match result.and_then(|value| value.pointer("/frameTree/frame/id")) {
-        Some(frame) => {
-          return sending(id, Stage::IsolatedWorld, Effect::CreateWorld(frame.clone()));
-        }
-        ::core::option::Option::None => {}
-      };
+      let main_frame = result.and_then(|value| value.pointer("/frameTree/frame/id"));
+      main_frame.map_or_else(
+        || published(id, String::new()),
+        |frame| sending(id, Stage::IsolatedWorld, Effect::CreateWorld(frame.clone())),
+      )
     }
     Stage::IsolatedWorld => {
-      match result.and_then(|value| value.get("executionContextId")) {
-        Some(context) => {
-          return sending(id, Stage::Text, Effect::ReadText(context.clone()));
-        }
-        ::core::option::Option::None => {}
-      };
+      let isolated_context = result.and_then(|value| value.get("executionContextId"));
+      isolated_context.map_or_else(
+        || published(id, String::new()),
+        |context| sending(id, Stage::Text, Effect::ReadText(context.clone())),
+      )
     }
     Stage::Text => {
-      let text = match result
+      let text = result
         .and_then(|value| value.pointer("/result/value"))
         .and_then(Value::as_str)
-      {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => "",
-      };
-      return published(id, text.to_owned());
+        .map_or_else(String::new, str::to_owned);
+      published(id, text)
     }
   }
-
-  published(id, String::new())
 }
 
 fn sending(

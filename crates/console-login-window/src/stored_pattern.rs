@@ -13,6 +13,7 @@
 //! choosing it is theirs; it is read by root, so a link there is refused rather
 //! than followed.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 use std::ffi::{CStr, CString, c_char, c_int, c_ulong, c_void};
 use std::fs::Permissions;
@@ -122,7 +123,7 @@ impl PatternAttempts {
         Ok(ToGreeter::Welcome)
       }
       Matched::No => {
-        let attempted = failures.saturating_add(1);
+        let attempted = failures.within_limits_add(1);
         self.0 = match attempted.cmp(&ATTEMPTS_BEFORE_DELAY) {
           std::cmp::Ordering::Less => Ready {
             failures: attempted,
@@ -194,16 +195,16 @@ pub fn stored<Dependency: Reader>(
 fn read(home: &Path, files: &mut impl Reader) -> Result<StoredPattern, PatternStoreError> {
   let Ok(path) = at(home);
 
-  use rustix::io::Errno;
+  use console_operating_system_files::transactions::{PathFailure, path_failure};
 
-  let bytes = match read_prefix(&path, MAX_HASH_FILE.saturating_add(1)).run(files) {
+  let bytes = match read_prefix(&path, MAX_HASH_FILE.within_limits_add(1)).run(files) {
     Ok(bytes) => bytes,
-    Err(why) => match Errno::from_io_error(&why) {
-      Some(Errno::NOENT) => return Ok(StoredPattern::Absent),
-      Some(Errno::LOOP | Errno::ISDIR | Errno::INVAL | Errno::NOTDIR) => {
+    Err(why) => match path_failure(&why) {
+      PathFailure::Missing => return Ok(StoredPattern::Absent),
+      PathFailure::NotAFile => {
         return Err(PatternStoreError::NotAFile(path));
       }
-      Some(_) | None => return Err(PatternStoreError::Reading(path, why)),
+      PathFailure::Other => return Err(PatternStoreError::Reading(path, why)),
     },
   };
   let Ok(length) = fitted::<_, u32>(bytes.len());

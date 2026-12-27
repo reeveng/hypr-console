@@ -26,6 +26,7 @@
 //! `send`, and the effects it answers with are carried out in the callback
 //! holding the surface.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
@@ -103,8 +104,8 @@ fn carry(effect: &Effect<DownloadsEffect>, showing: &dyn Showing) -> Result<(), 
     }
     Effect::Custom(DownloadsEffect::Refresh) => showing.refresh(),
     Effect::Custom(DownloadsEffect::Notify(said)) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Downloads"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Downloads"),
         said,
         None,
       ));
@@ -120,7 +121,7 @@ fn carry(effect: &Effect<DownloadsEffect>, showing: &dyn Showing) -> Result<(), 
     Effect::Custom(DownloadsEffect::Background(action)) => {
       let Ok(()) = showing.submit_background_job(Submission {
         action: action.clone(),
-        application: console_notifications::Application("Downloads"),
+        application: console_notifications_client::Application("Downloads"),
         failure: "Could not start download",
       });
     }
@@ -179,7 +180,7 @@ fn folder(kind: Kind) -> Result<String, Never> {
   })
 }
 
-fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Vec<Row>, Never> {
+fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches, jobs: &background_job::Snapshot) -> Result<Vec<Row>, Never> {
   let Ok(Tab {
     typed,
     asking,
@@ -202,8 +203,6 @@ fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Ve
       let Ok(into) = download_folder(kind);
       let Ok(looking_for) = looking_for(held, tab, kind, searches);
 
-      let Ok(jobs) =
-        console_panel_user_interface::background_job::LocalJobs::run(background_job::scheduled());
       let Ok(wanted) = media(kind);
       let Ok(rows) = rows::rows(
         &typed,
@@ -211,14 +210,15 @@ fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Ve
         &looked,
         looking_for,
         &|at, found| {
-          let active = jobs.iter().find(|entry| {
-            matches!(&entry.work,
+          let active = background_job::find(jobs, |work| {
+            matches!(work,
               Work::Download { media, url, .. } if *media == wanted && *url == found.url
             )
           });
           let Ok(thing) = match active {
-            Some(entry) => background_job::job_row(entry),
-            None => thing(held, tab, kind, Line(at), found, &cache_3, &into),
+            Err(background_job::Unavailable) => Row::text(&found.title, Aside("Job status unavailable")),
+            Ok(Some(entry)) => background_job::job_row(entry),
+            Ok(None) => thing(held, tab, kind, Line(at), found, &cache_3, &into),
           };
 
           thing
@@ -364,7 +364,7 @@ fn fetched_together(
   for found in looked
     .found
     .iter()
-    .filter(|found| wanted.contains(&found.id))
+    .reject(|found| !wanted.contains(&found.id))
   {
     let Ok(into) = download_folder(kind);
     let Ok(have) = LocalFiles::run(getting::holds(&into, &found.id));
@@ -463,8 +463,12 @@ fn page(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Page,
   let backing = held.clone();
   let Ok(word) = kind.tab();
   let searches_2 = searches.clone();
+  let Ok(observe) = background_job::observer(
+    background_job::LocalJobs,
+    background_job::Query::Matching(|work| matches!(work, Work::Download { .. })),
+  );
   let Ok(asked) = Rows::computed(move || {
-    let Ok(rows) = rows_of(&reading, tab, kind, &searches_2);
+    let Ok(rows) = rows_of(&reading, tab, kind, &searches_2, &observe());
 
     rows
   });

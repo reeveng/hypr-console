@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::xkb::code::Code;
 use crate::xkb::code::display_text;
 use console_core_never::Never;
@@ -70,8 +71,8 @@ impl<'a> CodeSlice<'a> {
     CodeSlice::new_ref(
       code,
       Range {
-        start: self.range.start.saturating_add(range.start),
-        end: self.range.start.saturating_add(range.end),
+        start: self.range.start.within_limits_add(range.start),
+        end: self.range.start.within_limits_add(range.end),
       },
     )
   }

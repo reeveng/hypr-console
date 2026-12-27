@@ -1,0 +1,27 @@
+[package]
+name = "console-compositor-buffers"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Read Wayland shared-memory buffers."
+
+[dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }
+console-core-pixel-buffers.workspace = true
+console-core-screen-orientation.workspace = true
+console-operating-system-descriptors.workspace = true
+
+[dev-dependencies]
+console-core-time.workspace = true
+criterion.workspace = true
+
+[lints]
+workspace = true

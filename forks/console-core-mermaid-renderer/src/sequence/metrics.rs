@@ -634,6 +634,7 @@ pub(super) fn measure_sequence_label_for_layout_with_prepared(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use crate::math::MathRenderer;
     use crate::resources::{OperationWorkMeter, RenderResourcePolicy};
     use crate::text::{TextMeasurer, TextMetrics, TextStyle};
@@ -1287,14 +1288,14 @@ mod tests {
         assert_eq!(
             direct_calls
                 .iter()
-                .filter(|(operation, _, _)| operation == "raw-width")
+                .reject(|(operation, _, _)| operation != "raw-width")
                 .count(),
             3
         );
         assert_eq!(
             direct_calls
                 .iter()
-                .filter(|(operation, _, _)| operation == "raw-height")
+                .reject(|(operation, _, _)| operation != "raw-height")
                 .count(),
             3
         );

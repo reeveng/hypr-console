@@ -1511,7 +1511,7 @@ mod tests {
     let gids_with_overlap: Vec<_> = glyphs
       .into_iter()
       .enumerate()
-      .filter_map(|(gid, glyph)| match glyph {
+      .flat_map(|(gid, glyph)| match glyph {
         Some(Glyph::Simple(glyph_2)) => match glyph_2.overlap_flag() {
           Presence::Present => Some(gid),
           Presence::Absent => None,
@@ -1530,7 +1530,7 @@ mod tests {
     let gids_components_with_overlap: Vec<_> = glyphs
       .into_iter()
       .enumerate()
-      .filter_map(|(gid, glyph)| match glyph {
+      .flat_map(|(gid, glyph)| match glyph {
         Some(Glyph::Composite(glyph_2)) => Some((gid, glyph_2)),
         ::core::option::Option::None | ::core::option::Option::Some(_) => None,
       })
@@ -1538,7 +1538,7 @@ mod tests {
         glyph
           .components()
           .enumerate()
-          .filter_map(move |(comp_ix, comp)| {
+          .flat_map(move |(comp_ix, comp)| {
             let Ok(overlap) = comp.flags.contains(CompositeGlyphFlags::OVERLAP_COMPOUND);
 
             match overlap {

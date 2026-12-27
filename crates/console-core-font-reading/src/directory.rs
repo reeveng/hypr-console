@@ -1,5 +1,6 @@
 //! SFNT directories and TTC headers validate borrowed records before exposing them.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::font::TableOrder;
 use crate::table_ref::MinByteRange;
 use crate::{FontData, FontRead, Presence, ReadError};
@@ -83,7 +84,7 @@ impl<'a> FontRead<'a> for TableDirectory<'a> {
     let header = data.read_ref_at::<DirectoryHeader>(0)?;
     let header_2 = *header;
     let Ok(count) = header_2.num_tables.get();
-    let records_end = u64::from(count).wrapping_mul(16).saturating_add(12);
+    let records_end = u64::from(count).wrapping_mul(16).within_limits_add(12);
     let records = data.read_array(12..records_end)?;
     let minimum = minimum(data, records_end)?;
 
@@ -234,27 +235,11 @@ impl<'a> FontRead<'a> for TTCHeader<'a> {
     let header = data.read_ref_at::<CollectionHeader>(0)?;
     let header_2 = *header;
     let Ok(count) = header_2.num_fonts.get();
-    let offsets_end = u64::from(count).wrapping_mul(4).saturating_add(12);
+    let offsets_end = u64::from(count).wrapping_mul(4).within_limits_add(12);
     let offsets = data.read_array(12..offsets_end)?;
     let Ok(version) = header_2.version.get();
     let Ok(signature_version) = version.compatibility((2u16, 0u16));
-    let (signature, end) = match signature_version {
-      Compatibility::Compatible => {
-        let tag = data.read_at(offsets_end)?;
-        let length = data.read_at(offsets_end.saturating_add(4))?;
-        let offset = data.read_at(offsets_end.saturating_add(8))?;
-
-        (
-          Some(Signature {
-            tag,
-            length,
-            offset,
-          }),
-          offsets_end.saturating_add(12),
-        )
-      }
-      Compatibility::Incompatible => (None, offsets_end),
-    };
+    let (signature, end) = ttc_signature(data, offsets_end, signature_version)?;
     let minimum = minimum(data, end)?;
 
     Ok(Self {
@@ -338,8 +323,8 @@ impl<'a> TTCHeader<'a> {
   fn signature_byte_range(&self, field_offset: u64) -> Result<Range<u64>, Never> {
     Ok(match Presence::from(self.signature.is_some()) {
       Presence::Present => {
-        let start = self.offsets_end.saturating_add(field_offset);
-        start..start.saturating_add(4)
+        let start = self.offsets_end.within_limits_add(field_offset);
+        start..start.within_limits_add(4)
       }
       Presence::Absent => self.offsets_end..self.offsets_end,
     })
@@ -371,5 +356,29 @@ impl<'a> MinByteRange<'a> for TTCHeader<'a> {
 
   fn min_table_bytes(&self) -> Result<&'a [u8], ReadError> {
     Ok(self.minimum)
+  }
+}
+
+fn ttc_signature(
+  data: FontData<'_>,
+  offsets_end: u64,
+  signature_version: Compatibility,
+) -> Result<(Option<Signature>, u64), ReadError> {
+  match signature_version {
+    Compatibility::Compatible => {
+      let tag = data.read_at(offsets_end)?;
+      let length = data.read_at(offsets_end.within_limits_add(4))?;
+      let offset = data.read_at(offsets_end.within_limits_add(8))?;
+
+      Ok((
+        Some(Signature {
+          tag,
+          length,
+          offset,
+        }),
+        offsets_end.within_limits_add(12),
+      ))
+    }
+    Compatibility::Incompatible => Ok((None, offsets_end)),
   }
 }

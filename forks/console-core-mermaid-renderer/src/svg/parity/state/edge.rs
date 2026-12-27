@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 
 #[derive(Debug, Clone, Copy)]
@@ -491,7 +492,7 @@ fn state_edge_finish_geometry(
 
     let mut points_for_curve = label_path_points
         .iter()
-        .filter(|point| !point.y.is_nan())
+        .reject(|point| point.y.is_nan())
         .cloned()
         .collect::<Vec<_>>();
     points_for_curve = state_edge_fix_corners(&points_for_curve);
@@ -641,7 +642,7 @@ fn write_state_edge_path(
         .style_plan
         .edge(edge_id)
         .map(crate::state::StateEdgeStylePlan::path_style_attr)
-        .filter(|style| !style.is_empty())
+        .reject(|style| style.is_empty())
     {
         original_style.push(';');
         original_style.push_str(style);
@@ -710,7 +711,7 @@ pub(super) fn render_state_edge_path(
             };
             ctx.style_plan
                 .edge(edge.id.as_str())
-                .filter(|style| !style.marker_style_attr().is_empty())
+                .reject(|style| style.marker_style_attr().is_empty())
                 .and_then(crate::state::StateEdgeStylePlan::marker_ordinal)
                 .map(|ordinal| {
                     format!(
@@ -924,7 +925,7 @@ pub(super) fn render_state_edge_label(
     };
     let html_background_style = edge_style
         .map(crate::state::StateEdgeStylePlan::label_background_div_style_prefix)
-        .filter(|style| !style.is_empty())
+        .reject(|style| style.is_empty())
         .unwrap_or_else(|| {
             ctx.style_plan
                 .transition_label_background_div_style_prefix()
@@ -934,7 +935,7 @@ pub(super) fn render_state_edge_label(
         .or_else(|| ctx.style_plan.transition_label_background_fallback_fill());
     let svg_background_style = edge_style
         .map(crate::state::StateEdgeStylePlan::label_background_style_attr)
-        .filter(|style| !style.is_empty())
+        .reject(|style| style.is_empty())
         .unwrap_or_else(|| ctx.style_plan.transition_label_background_style_attr());
     let empty_edge_label_style = edge_label_div_style(0.0, label_div_prefix, html_background_style);
     let empty_fallback_background_metadata_attr =

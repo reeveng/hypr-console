@@ -49,6 +49,37 @@ pub enum Unbound {
   Writing(console_core_atomic_writes::Unwritten),
 }
 
+fn held_fault(error: &Unbound, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  match error {
+    Unbound::AModifier(pressed, binding) => write!(
+      to,
+      "{pressed:?} is a modifier, and a modifier is what is held: {binding}"
+    ),
+    Unbound::AKey(word) => write!(
+      to,
+      "{word:?} is a key, and a key is what is pressed rather than held"
+    ),
+    Unbound::Untabled(fault) => {
+      write!(to, "the button table does not parse: {fault}")
+    }
+    Unbound::UnderAJob(job, fault) => write!(to, "{job}: {fault}"),
+    Unbound::NoSuchKey(word) => write!(to, "no key called {word:?}"),
+    Unbound::NoSuchInput(word, said) => {
+      write!(to, "nothing here is called {word:?}, in {said:?}")
+    }
+    Unbound::ATrigger(pressed, binding) => write!(
+      to,
+      "{pressed:?} is a trigger, and a trigger is what is held: {binding}"
+    ),
+    Unbound::NotOnThisMachine(word) => {
+      write!(to, "nothing on this machine is called {word:?}")
+    }
+    Unbound::Rootless => write!(to, "the remembered input has no directory"),
+    Unbound::Holding(under, fault) => write!(to, "{}: {fault}", under.display()),
+    Unbound::Writing(fault) => write!(to, "{fault}"),
+  }
+}
+
 impl fmt::Display for Unbound {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
@@ -63,21 +94,13 @@ impl fmt::Display for Unbound {
       Unbound::NotOnThisMachine(word) => {
         write!(to, "nothing on this machine is called {word:?}")
       }
-      Unbound::AModifier(pressed, binding) => write!(
-        to,
-        "{pressed:?} is a modifier, and a modifier is what is held: {binding}"
-      ),
-      Unbound::AKey(word) => write!(
-        to,
-        "{word:?} is a key, and a key is what is pressed rather than held"
-      ),
-      Unbound::Untabled(fault) => {
-        write!(to, "the button table does not parse: {fault}")
-      }
-      Unbound::UnderAJob(job, fault) => write!(to, "{job}: {fault}"),
-      Unbound::Rootless => write!(to, "the remembered input has no directory"),
-      Unbound::Holding(under, fault) => write!(to, "{}: {fault}", under.display()),
-      Unbound::Writing(fault) => write!(to, "{fault}"),
+      Unbound::AModifier(_, _)
+      | Unbound::AKey(_)
+      | Unbound::Untabled(_)
+      | Unbound::UnderAJob(_, _)
+      | Unbound::Rootless
+      | Unbound::Holding(_, _)
+      | Unbound::Writing(_) => held_fault(self, to),
     }
   }
 }

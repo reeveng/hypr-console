@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-usecase")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -62,8 +63,8 @@ fn assert_plain_actor_visible_projection(
         .expect("actor label");
     let visible: String = label
         .descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect();
     assert_eq!(visible, expected_visible);
 
@@ -94,7 +95,7 @@ fn assert_plain_actor_visible_projection(
             expected_label_width,
         );
     } else {
-        assert_eq!(label.children().filter(|node| node.is_element()).count(), 1);
+        assert_eq!(label.children().reject(|node| !node.is_element()).count(), 1);
     }
     let requests = requests.lock().unwrap();
     assert!(

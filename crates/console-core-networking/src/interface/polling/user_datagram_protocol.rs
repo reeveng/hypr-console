@@ -23,7 +23,7 @@ impl Context {
     let Ok(items_mut) = sockets.items_mut();
 
     for udp_socket in items_mut
-      .filter_map(|i| crate::socket::user_datagram_protocol::Socket::downcast_mut(&mut i.socket))
+      .flat_map(|i| crate::socket::user_datagram_protocol::Socket::downcast_mut(&mut i.socket))
     {
       {
         let Ok(accepts) = udp_socket.accepts(self, &ip_repr, &udp_repr);

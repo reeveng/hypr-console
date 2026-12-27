@@ -1,5 +1,6 @@
 //! Keep broker device grants tied to the session that opened them.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_operating_system_linux_input::{Device, device};
 use std::cell::{Cell, RefCell};
@@ -125,7 +126,7 @@ impl Session {
     )
   )]
   pub(crate) fn lease(&self, path: &Path) -> io::Result<DeviceLease> {
-    let valid_path = path.to_str().filter(|name| !name.as_bytes().contains(&0));
+    let valid_path = path.to_str().reject(|name| name.as_bytes().contains(&0));
     let path_text = valid_path.ok_or_else(|| {
       io::Error::new(
         io::ErrorKind::InvalidInput,

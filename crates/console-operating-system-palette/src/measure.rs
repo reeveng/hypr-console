@@ -4,8 +4,10 @@ use console_core_color::Short;
 use console_core_color::{Ansi, Ground};
 use console_core_never::Never;
 
-use crate::configuration::{Configuration, LightnessContrast, Ratio};
-use crate::palette::Palette;
+use console_operating_system_palette::configuration::{
+  Configuration, LightnessContrast, Pair, Ratio,
+};
+use console_operating_system_palette::palette::Palette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Contrast {
@@ -164,41 +166,54 @@ pub fn measure(configuration: &Configuration, palette: &Palette) -> Result<Vec<R
       let Ok(each) = pair.front.each();
 
       each.iter().flat_map(move |front| {
-        pair.back.iter().map(move |back| {
-          let Ok(kind) = Kind::parse(&pair.kind);
-
-          let Ok(wants) = kind.wants_lightness_contrast();
-
-          let asked_lightness_contrast = match (wants, pair.lightness_contrast) {
-            (Contrast::Wanted, None) => Err(Short(format!(
-              "{front} on {back} says what it must clear as a ratio \
-                             and not as a lightness contrast"
-            ))),
-            (Contrast::Wanted, Some(lightness_contrast)) => Ok(lightness_contrast),
-            (Contrast::NotAsked, _) => Ok(LightnessContrast(0.0)),
-          }?;
-
-          let ink = palette.must(front)?;
-          let ground = palette.must(back)?;
-
-          let Ok(got) = console_core_color::contrast(Ansi(ink), Ground(ground));
-          let Ok(got_lightness_contrast) =
-            console_core_color::lightness_contrast(Ansi(ink), Ground(ground));
-
-          Ok(Row {
-            front: front.clone(),
-            back: back.clone(),
-            asked: pair.ratio,
-            got: Ratio(got),
-            asked_lightness_contrast,
-            got_lightness_contrast: LightnessContrast(got_lightness_contrast),
-            kind,
-            where_: pair.where_.to_string(),
-          })
-        })
+        pair
+          .back
+          .iter()
+          .map(move |back| measured_row(palette, pair, (front, back)))
       })
     })
     .collect()
+}
+
+fn asked_contrast(
+  wants: Contrast,
+  pair: &Pair,
+  (front, back): (&str, &str),
+) -> Result<LightnessContrast, Short> {
+  match (wants, pair.lightness_contrast) {
+    (Contrast::Wanted, None) => Err(Short(format!(
+      "{front} on {back} says what it must clear as a ratio \
+                             and not as a lightness contrast"
+    ))),
+    (Contrast::Wanted, Some(lightness_contrast)) => Ok(lightness_contrast),
+    (Contrast::NotAsked, _) => Ok(LightnessContrast(0.0)),
+  }
+}
+
+fn measured_row(
+  palette: &Palette,
+  pair: &Pair,
+  (front, back): (&str, &str),
+) -> Result<Row, Short> {
+  let Ok(kind) = Kind::parse(&pair.kind);
+  let Ok(wants) = kind.wants_lightness_contrast();
+  let asked_lightness_contrast = asked_contrast(wants, pair, (front, back))?;
+  let ink = palette.must(front)?;
+  let ground = palette.must(back)?;
+  let Ok(got) = console_core_color::contrast(Ansi(ink), Ground(ground));
+  let Ok(got_lightness_contrast) =
+    console_core_color::lightness_contrast(Ansi(ink), Ground(ground));
+
+  Ok(Row {
+    front: front.to_owned(),
+    back: back.to_owned(),
+    asked: pair.ratio,
+    got: Ratio(got),
+    asked_lightness_contrast,
+    got_lightness_contrast: LightnessContrast(got_lightness_contrast),
+    kind,
+    where_: pair.where_.to_string(),
+  })
 }
 
 #[cfg(test)]

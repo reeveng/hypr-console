@@ -36,6 +36,7 @@
 //! The framebuffer constructor borrows an aligned, writable region the caller
 //! keeps mapped and exclusively owned for the screen's lifetime.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 use core::fmt;
@@ -209,22 +210,10 @@ impl<'a> Screen<'a> {
     let orientation = Orientation::from(mounted);
     let Ok(transform) = mounted.transform();
     let Ok(picture) = transform.picture_size(size);
-    let Size {
-      width: across,
-      height: down,
-    } = picture;
-
-    let wanted = GLYPH
-      .checked_mul(COLUMNS_WANTED)
-      .ok_or(ScreenError::Overflow)?;
-    let scale = across.div_euclid(wanted).max(1);
-    let cell = GLYPH.checked_mul(scale).ok_or(ScreenError::Overflow)?;
-    let columns = across.div_euclid(cell);
-    let rows = down.div_euclid(cell);
-    let needed = panel.pixels()?;
+    let (scale, columns, rows, needed) = text_grid(panel, picture)?;
 
     match (
-      columns == 0 || rows == 0,
+      columns.min(rows) == 0,
       panel.scan_line.0 < panel.width.0,
       pixel_count < needed,
     ) {
@@ -287,6 +276,21 @@ impl<'a> Screen<'a> {
     )
   }
 
+  pub fn draw_monochrome_frame(
+    &mut self,
+    size: Size<u32>,
+    pixels: &[[u8; 4]],
+  ) -> Result<Presentation, Never> {
+    let length = u64::from(size.width).within_limits_multiply(u64::from(size.height));
+
+    match Equality::from(u64::try_from(pixels.len()) == Ok(length)) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(Presentation::Skipped),
+    }
+
+    self.visible_frame_rows(size, pixels)
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit051_no_machine_width",
     expect(
@@ -294,18 +298,11 @@ impl<'a> Screen<'a> {
       reason = "validated frame dimensions are converted at the Rust slice boundary"
     )
   )]
-  pub fn draw_monochrome_frame(
+  fn visible_frame_rows(
     &mut self,
     size: Size<u32>,
     pixels: &[[u8; 4]],
   ) -> Result<Presentation, Never> {
-    let length = u64::from(size.width).saturating_mul(u64::from(size.height));
-
-    match Equality::from(u64::try_from(pixels.len()) == Ok(length)) {
-      Equality::Equal => {}
-      Equality::Unequal => return Ok(Presentation::Skipped),
-    }
-
     let raw_width = match usize::try_from(size.width) {
       Ok(width) => width,
       Err(_wide) => return Ok(Presentation::Skipped),
@@ -350,6 +347,15 @@ impl<'a> Screen<'a> {
       core::cmp::Ordering::Greater => return Ok(Presentation::Skipped),
     }
 
+    self.visible_bitmap_rows(bitmap, rows, height)
+  }
+
+  fn visible_bitmap_rows<const WORDS: usize>(
+    &mut self,
+    bitmap: &[[u32; WORDS]],
+    rows: Range<u64>,
+    height: u64,
+  ) -> Result<Presentation, Never> {
     let first = rows.start;
     let Ok(native_rows) = console_core_number_conversion::indices(rows);
 
@@ -360,7 +366,7 @@ impl<'a> Screen<'a> {
     let Ok(words) = console_core_number_conversion::fixed_index(WORDS);
 
     let size = Size {
-      width: words.saturating_mul(32),
+      width: words.within_limits_multiply(32),
       height,
     };
     self.draw_rows(
@@ -411,18 +417,27 @@ impl<'a> Screen<'a> {
     };
     let scale = fit.div_euclid(size_divisor).max(1);
     let left = wide
-      .saturating_sub(width.saturating_mul(scale))
+      .within_limits_subtract(width.within_limits_multiply(scale))
       .div_euclid(margin_divisor);
     let top = tall
-      .saturating_sub(height.saturating_mul(scale))
+      .within_limits_subtract(height.within_limits_multiply(scale))
       .div_euclid(margin_divisor);
 
+    self.fill_cells(first_row, rows, (scale, left, top))
+  }
+
+  fn fill_cells(
+    &mut self,
+    first_row: u64,
+    rows: impl IntoIterator<Item = impl IntoIterator<Item = u32>>,
+    (scale, left, top): (u64, u64, u64),
+  ) -> Result<Presentation, Never> {
     for (row, y) in rows.into_iter().zip(first_row..) {
       for (colour, x) in row.into_iter().zip(0_u64..) {
         let Ok(()) = self.fill(
           Point {
-            x: left.saturating_add(x.saturating_mul(scale)),
-            y: top.saturating_add(y.saturating_mul(scale)),
+            x: left.within_limits_add(x.within_limits_multiply(scale)),
+            y: top.within_limits_add(y.within_limits_multiply(scale)),
           },
           colour,
           scale,
@@ -446,7 +461,7 @@ impl<'a> Screen<'a> {
   }
 
   fn advance(&mut self) -> Result<(), Never> {
-    self.next.column = self.next.column.saturating_add(1);
+    self.next.column = self.next.column.within_limits_add(1);
 
     Ok(())
   }
@@ -454,7 +469,7 @@ impl<'a> Screen<'a> {
   fn new_line(&mut self) -> Result<(), Never> {
     self.next = Cell {
       column: 0,
-      row: self.next.row.saturating_add(1),
+      row: self.next.row.within_limits_add(1),
     };
 
     Ok(())
@@ -479,7 +494,7 @@ impl<'a> Screen<'a> {
         let Ok(()) = paint_buffer(pixels, index, colour);
       }
       PixelMemory::Framebuffer(base) => {
-        let at = base.saturating_add(index.saturating_mul(PIXEL_BYTES));
+        let at = base.within_limits_add(index.within_limits_multiply(PIXEL_BYTES));
         let Ok(()) = paint_framebuffer(at, colour);
       }
     }
@@ -502,10 +517,14 @@ impl<'a> Screen<'a> {
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
+    self.draw_glyph(character)
+  }
+
+  fn draw_glyph(&mut self, character: char) -> Result<(), Never> {
     let Ok(glyph) = glyph(character);
-    let cell = GLYPH.saturating_mul(self.scale);
-    let left = self.next.column.saturating_mul(cell);
-    let top = self.next.row.saturating_mul(cell);
+    let cell = GLYPH.within_limits_multiply(self.scale);
+    let left = self.next.column.within_limits_multiply(cell);
+    let top = self.next.row.within_limits_multiply(cell);
 
     for (line, down) in glyph.iter().zip(0_u64..) {
       for (dot, across) in DOTS.iter().zip(0_u64..) {
@@ -516,8 +535,8 @@ impl<'a> Screen<'a> {
 
         let Ok(()) = self.fill(
           Point {
-            x: left.saturating_add(across.saturating_mul(self.scale)),
-            y: top.saturating_add(down.saturating_mul(self.scale)),
+            x: left.within_limits_add(across.within_limits_multiply(self.scale)),
+            y: top.within_limits_add(down.within_limits_multiply(self.scale)),
           },
           colour,
           self.scale,
@@ -533,8 +552,8 @@ impl<'a> Screen<'a> {
       for across in 0..scale {
         let Ok(()) = self.set(
           Point {
-            x: origin.x.saturating_add(across),
-            y: origin.y.saturating_add(down),
+            x: origin.x.within_limits_add(across),
+            y: origin.y.within_limits_add(down),
           },
           colour,
         );
@@ -565,6 +584,27 @@ impl<'a> Screen<'a> {
       None => Ok(()),
     }
   }
+}
+
+fn text_grid(panel: Panel, picture: Size<u64>) -> Result<(u64, u64, u64, u64), ScreenError> {
+  let Size {
+    width: across,
+    height: down,
+  } = picture;
+  let (scale, cell) = cell_size(across)?;
+  let columns = across.div_euclid(cell);
+  let rows = down.div_euclid(cell);
+  let needed = panel.pixels()?;
+  Ok((scale, columns, rows, needed))
+}
+
+fn cell_size(across: u64) -> Result<(u64, u64), ScreenError> {
+  let wanted = GLYPH
+    .checked_mul(COLUMNS_WANTED)
+    .ok_or(ScreenError::Overflow)?;
+  let scale = across.div_euclid(wanted).max(1);
+  let cell = GLYPH.checked_mul(scale).ok_or(ScreenError::Overflow)?;
+  Ok((scale, cell))
 }
 
 #[cfg_attr(

@@ -3,7 +3,7 @@
 use std::io;
 
 use console_core_external_programs::{Effect, Installed};
-use console_operating_system_linux::program_runtime::background_job::queue;
+use console_operating_system::program_runtime::background_job::queue;
 use console_package_manager::{
   catalogue::{LocalPackages, PackageServices},
   flatpak::{self, Installation, Reference},

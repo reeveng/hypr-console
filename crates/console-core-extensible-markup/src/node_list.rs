@@ -1,6 +1,7 @@
 //! The document root is held separately so every constructed tree has one.
 //! Remaining nodes keep their document order in a contiguous allocation.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::{Error, NodeData, NodeId};
 use alloc::vec::Vec;
 use console_core_never::Never;
@@ -13,7 +14,7 @@ pub(super) struct NodeList<'input> {
 
 impl<'input> NodeList<'input> {
   pub(super) fn new(root: NodeData<'input>, capacity: u64) -> Result<Self, Never> {
-    let Ok(capacity_index) = index(capacity.saturating_sub(1));
+    let Ok(capacity_index) = index(capacity.within_limits_subtract(1));
 
     Ok(Self {
       root,
@@ -24,7 +25,7 @@ impl<'input> NodeList<'input> {
   pub(super) fn len(&self) -> Result<u64, Never> {
     let Ok(length) = fitted::<_, u64>(self.rest.len());
 
-    Ok(length.saturating_add(1))
+    Ok(length.within_limits_add(1))
   }
 
   pub(super) fn push(&mut self, data: NodeData<'input>) -> Result<NodeId, Error> {
@@ -42,7 +43,7 @@ impl<'input> NodeList<'input> {
     Ok(match position {
       0 => Some(&self.root),
       other => {
-        let Ok(at) = index(other.saturating_sub(1));
+        let Ok(at) = index(other.within_limits_subtract(1));
 
         self.rest.get(at)
       }
@@ -55,7 +56,7 @@ impl<'input> NodeList<'input> {
     Ok(match position {
       0 => Some(&mut self.root),
       other => {
-        let Ok(at) = index(other.saturating_sub(1));
+        let Ok(at) = index(other.within_limits_subtract(1));
 
         self.rest.get_mut(at)
       }

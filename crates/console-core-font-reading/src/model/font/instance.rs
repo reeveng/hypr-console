@@ -6,7 +6,9 @@ use crate::{
   tables::{
     avar::Avar,
     fvar::Fvar,
-    layout::{Condition, FeatureVariations},
+    layout::{
+      Condition, ConditionFormat1, ConditionSet, FeatureVariationRecord, FeatureVariations,
+    },
   },
 };
 use alloc::vec::Vec;
@@ -501,16 +503,17 @@ impl CoordStorage {
   }
 
   fn resize(&mut self, axis_count: u16) -> Result<(), console_core_never::Never> {
-    let Ok(capacity) = console_core_number_conversion::index(axis_count);
-
     match self {
       Self::Heap(heap) => {
+        let Ok(capacity) = console_core_number_conversion::index(axis_count);
         heap.resize(capacity.min(65_535), NormalizedCoord::ZERO);
-        return Ok(());
+        Ok(())
       }
-      Self::None | Self::Inline(_, _) => {}
+      Self::None | Self::Inline(_, _) => self.resize_inline_or_heap(axis_count),
     }
+  }
 
+  fn resize_inline_or_heap(&mut self, axis_count: u16) -> Result<(), console_core_never::Never> {
     let Ok(inline_capacity) =
       console_core_number_conversion::fixed_index(INLINE_COORDINATES.len());
 
@@ -519,17 +522,23 @@ impl CoordStorage {
       &::core::convert::identity(inline_capacity),
     ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-        let Ok(length) = console_core_number_conversion::fitted::<_, u8>(axis_count);
-
-        match self {
-          Self::None => *self = Self::Inline(INLINE_COORDINATES, length),
-          Self::Inline(_, used) => *used = length,
-          Self::Heap(_) => {}
-        }
+        self.resize_inline(axis_count)
       }
       ::core::cmp::Ordering::Greater => {
+        let Ok(capacity) = console_core_number_conversion::index(axis_count);
         *self = Self::Heap(alloc::vec![NormalizedCoord::ZERO; capacity.min(65_535)]);
+        Ok(())
       }
+    }
+  }
+
+  fn resize_inline(&mut self, axis_count: u16) -> Result<(), console_core_never::Never> {
+    let Ok(length) = console_core_number_conversion::fitted::<_, u8>(axis_count);
+
+    match self {
+      Self::None => *self = Self::Inline(INLINE_COORDINATES, length),
+      Self::Inline(_, used) => *used = length,
+      Self::Heap(_) => {}
     }
 
     Ok(())
@@ -539,14 +548,11 @@ impl CoordStorage {
   fn as_slice(&self) -> Result<&[NormalizedCoord], console_core_never::Never> {
     Ok(match self {
       Self::None => &[],
-      Self::Inline(coords, len) => match coords.get(
-        ..match ::console_core_number_conversion::index::<::core::primitive::u8>(*len) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        },
-      ) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => &[],
-      },
+      Self::Inline(coords, len) => {
+        let Ok(answer) = inline_coords(coords, *len);
+
+        answer
+      }
       Self::Heap(heap) => heap.as_slice(),
     })
   }
@@ -554,17 +560,42 @@ impl CoordStorage {
   fn as_mut_slice(&mut self) -> Result<&mut [NormalizedCoord], console_core_never::Never> {
     Ok(match self {
       Self::None => &mut [],
-      Self::Inline(coords, len) => match coords.get_mut(
-        ..match ::console_core_number_conversion::index::<::core::primitive::u8>(*len) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        },
-      ) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => &mut [],
-      },
+      Self::Inline(coords, len) => {
+        let Ok(answer) = inline_coords_mut(coords, *len);
+
+        answer
+      }
       Self::Heap(heap) => heap.as_mut_slice(),
     })
   }
+}
+
+fn inline_coords(
+  coords: &[NormalizedCoord; INLINE_COORDINATES.len()],
+  len: u8,
+) -> Result<&[NormalizedCoord], console_core_never::Never> {
+  Ok(match coords.get(
+    ..match ::console_core_number_conversion::index::<::core::primitive::u8>(len) {
+      ::core::result::Result::Ok(converted_position) => converted_position,
+    },
+  ) {
+    ::core::option::Option::Some(option_value) => option_value,
+    ::core::option::Option::None => &[],
+  })
+}
+
+fn inline_coords_mut(
+  coords: &mut [NormalizedCoord; INLINE_COORDINATES.len()],
+  len: u8,
+) -> Result<&mut [NormalizedCoord], console_core_never::Never> {
+  Ok(match coords.get_mut(
+    ..match ::console_core_number_conversion::index::<::core::primitive::u8>(len) {
+      ::core::result::Result::Ok(converted_position) => converted_position,
+    },
+  ) {
+    ::core::option::Option::Some(option_value) => option_value,
+    ::core::option::Option::None => &mut [],
+  })
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
@@ -630,98 +661,100 @@ impl FeatureVarsStorage {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit069_lock_discipline",
-    expect(
-      explicit069_lock_discipline,
-      reason = "the Release store to status publishes the selected indices before readers pass the Acquire load; concurrent initializers compute identical results for one immutable instance"
-    )
-  )]
   fn load(
     &self,
     font: &Font,
     coords: &[NormalizedCoord],
   ) -> core::result::Result<FontFeatureVariations, console_core_never::Never> {
-    let mut status = self.status.load(atomic::Ordering::Acquire);
+    let mut status = self.status.load(atomic::Ordering::SeqCst);
 
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(status),
       &::core::convert::identity(Self::UNCHECKED),
     ) {
       ::core::cmp::Ordering::Equal => {
-        let tables = font.tables();
-
-        let feature_var_tables = [
-          (match tables.gsub() {
-            Ok(value) => Some(value),
-            Err(_unavailable_substitution_table) => None,
-          })
-          .and_then(|gsub| {
-            match gsub.feature_variations() {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }
-            .flatten()
-          }),
-          (match tables.gpos() {
-            Ok(value) => Some(value),
-            Err(_unavailable_positioning_table) => None,
-          })
-          .and_then(|gpos| {
-            match gpos.feature_variations() {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }
-            .flatten()
-          }),
-        ];
-        let [substitution, positioning] = feature_var_tables;
-
-        for (table, state, shift) in [
-          (substitution, &self.gsub, 0),
-          (positioning, &self.gpos, Self::GPOS_SHIFT),
-        ] {
-          let index = match table {
-            Some(variations) => {
-              let Ok(index) = feature_variation_index(&variations, coords);
-              index
-            }
-            None => None,
-          };
-          let table_status = match index {
-            Some(index_2) => {
-              state.store(index_2, atomic::Ordering::Release);
-              Self::PRESENT
-            }
-            None => Self::ABSENT,
-          };
-          status |= table_status.wrapping_shl(shift);
-        }
-
-        self.status.store(status, atomic::Ordering::Release);
+        let Ok(computed) = self.compute_status(font, coords);
+        status = computed;
       }
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
-    Ok(
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(status),
-        &::core::convert::identity(Self::BOTH_ABSENT),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          let gsub_status = status & 0xFFFF;
-          let gpos_status =
-            ::core::primitive::u32::wrapping_shr(status, Self::GPOS_SHIFT) & 0xFFFF;
-          FontFeatureVariations {
-            gsub: (gsub_status == Self::PRESENT)
-              .then(|| self.gsub.load(atomic::Ordering::Acquire)),
-            gpos: (gpos_status == Self::PRESENT)
-              .then(|| self.gpos.load(atomic::Ordering::Acquire)),
-          }
-        }
-        ::core::cmp::Ordering::Equal => FontFeatureVariations::default(),
+    self.variations_from_status(status)
+  }
+
+  fn compute_status(
+    &self,
+    font: &Font,
+    coords: &[NormalizedCoord],
+  ) -> core::result::Result<u32, console_core_never::Never> {
+    let tables = font.tables();
+    let Ok(substitution) = gsub_feature_variations(tables);
+    let Ok(positioning) = gpos_feature_variations(tables);
+    let mut status = 0u32;
+    let Ok(()) = self.store_table_choice(
+      TableChoice {
+        table: substitution,
+        state: &self.gsub,
+        shift: 0,
       },
-    )
+      coords,
+      &mut status,
+    );
+    let Ok(()) = self.store_table_choice(
+      TableChoice {
+        table: positioning,
+        state: &self.gpos,
+        shift: Self::GPOS_SHIFT,
+      },
+      coords,
+      &mut status,
+    );
+
+    self.status.store(status, atomic::Ordering::SeqCst);
+
+    Ok(status)
+  }
+
+  fn store_table_choice(
+    &self,
+    choice: TableChoice<'_>,
+    coords: &[NormalizedCoord],
+    status: &mut u32,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let index = match choice.table {
+      Some(variations) => {
+        let Ok(index) = feature_variation_index(&variations, coords);
+        index
+      }
+      None => None,
+    };
+    let table_status = match index {
+      Some(index_2) => {
+        choice.state.store(index_2, atomic::Ordering::SeqCst);
+        Self::PRESENT
+      }
+      None => Self::ABSENT,
+    };
+    *status |= table_status.wrapping_shl(choice.shift);
+
+    Ok(())
+  }
+
+  fn variations_from_status(
+    &self,
+    status: u32,
+  ) -> Result<FontFeatureVariations, console_core_never::Never> {
+    Ok(match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(status),
+      &::core::convert::identity(Self::BOTH_ABSENT),
+    ) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        let Ok(answer) = present_feature_variations(self, status);
+
+        answer
+      }
+      ::core::cmp::Ordering::Equal => FontFeatureVariations::default(),
+    })
   }
 }
 
@@ -733,47 +766,7 @@ pub(crate) fn feature_variation_index(
   let Ok(feature_variation_records) = feature_vars.feature_variation_records();
 
   for (index, rec) in (0u32..).zip(feature_variation_records.iter()) {
-    let Ok(condition_set_offset) = rec.condition_set_offset();
-    let Ok(nullness) = condition_set_offset.nullness();
-
-    match nullness {
-      console_core_font_types::Nullness::Null => return Ok(Some(index)),
-      console_core_font_types::Nullness::NonNull => {}
-    }
-
-    let Ok(condition_data) = feature_vars.offset_data();
-    let condition_set = match rec.condition_set(condition_data) {
-      Ok(Some(condition_set)) => condition_set,
-      Ok(None) => continue,
-      Err(_invalid_condition_set) => continue,
-    };
-
-    let Ok(condition_set_conditions) = condition_set.conditions();
-    let Ok(conditions) = condition_set_conditions.iter();
-
-    let matches_axes = conditions.filter_map(Result::ok).all(|cond| match cond {
-      Condition::Format1AxisRange(format1) => {
-        let Ok(axis_index) = format1.axis_index();
-        let Ok(axis) = console_core_number_conversion::index(u64::from(axis_index));
-        let coord = match coords.get(axis) {
-          Some(coordinate) => *coordinate,
-          None => NormalizedCoord::ZERO,
-        };
-        let Ok(filter_range_min_value) = format1.filter_range_min_value();
-
-        coord >= filter_range_min_value
-          && coord
-            <= ({
-              let Ok(explicit_value) = format1.filter_range_max_value();
-              explicit_value
-            })
-      }
-      Condition::Format2VariableValue(_)
-      | Condition::Format3And(_)
-      | Condition::Format4Or(_)
-      | Condition::Format5Negate(_) => false,
-    });
-    let selected = matches_axes.then_some(index);
+    let Ok(selected) = record_matches(feature_vars, rec, coords, index);
 
     match selected {
       Some(record) => return Ok(Some(record)),
@@ -782,6 +775,147 @@ pub(crate) fn feature_variation_index(
   }
 
   Ok(None)
+}
+
+fn record_matches(
+  feature_vars: &FeatureVariations,
+  rec: &FeatureVariationRecord,
+  coords: &[NormalizedCoord],
+  index: u32,
+) -> core::result::Result<Option<u32>, console_core_never::Never> {
+  let Ok(condition_set_offset) = rec.condition_set_offset();
+  let Ok(nullness) = condition_set_offset.nullness();
+
+  match nullness {
+    console_core_font_types::Nullness::Null => Ok(Some(index)),
+    console_core_font_types::Nullness::NonNull => {
+      non_null_record_matches(feature_vars, rec, coords, index)
+    }
+  }
+}
+
+fn non_null_record_matches(
+  feature_vars: &FeatureVariations,
+  rec: &FeatureVariationRecord,
+  coords: &[NormalizedCoord],
+  index: u32,
+) -> core::result::Result<Option<u32>, console_core_never::Never> {
+  let Ok(condition_data) = feature_vars.offset_data();
+
+  match rec.condition_set(condition_data) {
+    Ok(Some(condition_set)) => condition_set_matches(condition_set, coords, index),
+    Ok(None) => Ok(None),
+    Err(_invalid_condition_set) => Ok(None),
+  }
+}
+
+fn condition_set_matches(
+  condition_set: ConditionSet<'_>,
+  coords: &[NormalizedCoord],
+  index: u32,
+) -> core::result::Result<Option<u32>, console_core_never::Never> {
+  let Ok(condition_set_conditions) = condition_set.conditions();
+  let Ok(conditions) = condition_set_conditions.iter();
+
+  for cond in conditions.flat_map(Result::ok) {
+    match condition_matches(cond, coords) {
+      Ok(AxisFit::Inside) => {}
+      Ok(AxisFit::Outside) => return Ok(None),
+    }
+  }
+
+  Ok(Some(index))
+}
+
+fn condition_matches(
+  cond: Condition<'_>,
+  coords: &[NormalizedCoord],
+) -> Result<AxisFit, console_core_never::Never> {
+  match cond {
+    Condition::Format1AxisRange(format1) => axis_range_matches(format1, coords),
+    Condition::Format2VariableValue(_)
+    | Condition::Format3And(_)
+    | Condition::Format4Or(_)
+    | Condition::Format5Negate(_) => Ok(AxisFit::Outside),
+  }
+}
+
+fn axis_range_matches(
+  format1: ConditionFormat1<'_>,
+  coords: &[NormalizedCoord],
+) -> Result<AxisFit, console_core_never::Never> {
+  let Ok(axis_index) = format1.axis_index();
+  let Ok(axis) = console_core_number_conversion::index(u64::from(axis_index));
+  let coord = match coords.get(axis) {
+    Some(coordinate) => *coordinate,
+    None => NormalizedCoord::ZERO,
+  };
+  let Ok(filter_range_min_value) = format1.filter_range_min_value();
+  let Ok(filter_range_max_value) = format1.filter_range_max_value();
+
+  Ok(AxisFit::from(
+    (filter_range_min_value..=filter_range_max_value).contains(&coord),
+  ))
+}
+
+impl From<bool> for AxisFit {
+  fn from(inside: bool) -> Self {
+    match inside {
+      true => Self::Inside,
+      false => Self::Outside,
+    }
+  }
+}
+
+enum AxisFit {
+  Inside,
+  Outside,
+}
+
+struct TableChoice<'a> {
+  table: Option<FeatureVariations<'a>>,
+  state: &'a AtomicU32,
+  shift: u32,
+}
+
+fn gsub_feature_variations(
+  tables: &crate::model::font::tables::FontTables,
+) -> Result<Option<FeatureVariations<'_>>, console_core_never::Never> {
+  Ok(match tables.gsub() {
+    Ok(gsub) => match gsub.feature_variations() {
+      Ok(variations) => variations,
+      Err(_unreadable_font_data) => None,
+    },
+    Err(_unavailable_substitution_table) => None,
+  })
+}
+
+fn gpos_feature_variations(
+  tables: &crate::model::font::tables::FontTables,
+) -> Result<Option<FeatureVariations<'_>>, console_core_never::Never> {
+  Ok(match tables.gpos() {
+    Ok(gpos) => match gpos.feature_variations() {
+      Ok(variations) => variations,
+      Err(_unreadable_font_data) => None,
+    },
+    Err(_unavailable_positioning_table) => None,
+  })
+}
+
+fn present_feature_variations(
+  storage: &FeatureVarsStorage,
+  status: u32,
+) -> Result<FontFeatureVariations, console_core_never::Never> {
+  let gsub_status = status & 0xFFFF;
+  let gpos_status = ::core::primitive::u32::wrapping_shr(status, FeatureVarsStorage::GPOS_SHIFT)
+    & 0xFFFF;
+
+  Ok(FontFeatureVariations {
+    gsub: (gsub_status == FeatureVarsStorage::PRESENT)
+      .then(|| storage.gsub.load(atomic::Ordering::SeqCst)),
+    gpos: (gpos_status == FeatureVarsStorage::PRESENT)
+      .then(|| storage.gpos.load(atomic::Ordering::SeqCst)),
+  })
 }
 
 #[cfg(test)]

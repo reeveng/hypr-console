@@ -1,5 +1,7 @@
 //! Requirement node typography shared by measurement and terminal evidence.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::RequirementMeasurementStyles;
 use crate::Result;
 use crate::mermaid_style::{
@@ -92,12 +94,12 @@ impl RequirementNodeTypography {
     ) -> RequirementNodeMeasurer<'a> {
         RequirementNodeMeasurer {
             inner: measurer,
-            source: self.source.as_deref().filter(|source| {
-                source
+            source: self.source.as_deref().reject(|source| {
+                !source
                     .font_weight
                     .as_deref()
                     .is_some_and(static_font_weight)
-                    || source
+                    && !source
                         .font_style
                         .as_deref()
                         .is_some_and(is_supported_css_font_style_value)
@@ -113,7 +115,7 @@ impl RequirementNodeTypography {
         let mut source = SourceDeclarations::default();
 
         for raw in declarations {
-            work_meter.charge(raw.len().div_ceil(64).saturating_add(1))?;
+            work_meter.charge(raw.len().div_ceil(64).within_limits_add(1))?;
 
             {
                 match parse_style_declaration(raw) {
@@ -233,7 +235,7 @@ impl RequirementNodeTypography {
     pub(crate) fn resolve_text_style(&self, base: &TextStyle) -> TextStyle {
         let source = self.source.as_ref();
         let font_family = source
-            .filter(|source_2| source_2.font_family_ownership == CssFontFamilyOwnership::SourceOwned)
+            .reject(|source_2| source_2.font_family_ownership != CssFontFamilyOwnership::SourceOwned)
             .map_or(&base.font_family, |source_3| &source_3.font_family);
         TextStyle {
             font_family: font_family.clone(),
@@ -242,12 +244,12 @@ impl RequirementNodeTypography {
                 .unwrap_or(base.font_size),
             font_weight: source
                 .and_then(|source_5| source_5.font_weight.as_deref())
-                .filter(|value| static_font_weight(value))
+                .reject(|value| !static_font_weight(value))
                 .map(|value| value.to_ascii_lowercase())
                 .or_else(|| base.font_weight.clone()),
             font_style: source
                 .and_then(|source_6| source_6.font_style.as_deref())
-                .filter(|value| is_supported_css_font_style_value(value))
+                .reject(|value| !is_supported_css_font_style_value(value))
                 .map(|value| value.to_ascii_lowercase())
                 .or_else(|| base.font_style.clone()),
         }
@@ -296,7 +298,7 @@ impl RequirementNodeMeasurer<'_> {
                 match source
                     .font_weight
                     .as_deref()
-                    .filter(|value| static_font_weight(value)) {
+                    .reject(|value| !static_font_weight(value)) {
                     Some(weight) => {
                         style_2.font_weight = Some(weight.to_ascii_lowercase());
                     },
@@ -307,7 +309,7 @@ impl RequirementNodeMeasurer<'_> {
                     match source
                         .font_style
                         .as_deref()
-                        .filter(|value| is_supported_css_font_style_value(value)) {
+                        .reject(|value| !is_supported_css_font_style_value(value)) {
                         Some(face) => {
                             style_2.font_style = Some(face.to_ascii_lowercase());
                         },

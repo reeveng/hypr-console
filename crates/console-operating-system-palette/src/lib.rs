@@ -8,7 +8,19 @@ use console_core_never::Never;
 use console_palette::{Installation, Sources};
 
 #[cfg(unix)]
+pub mod configuration;
+#[cfg(unix)]
 mod installation;
+#[cfg(unix)]
+pub mod palette;
+#[cfg(unix)]
+pub mod region;
+#[cfg(unix)]
+pub mod spend;
+#[cfg(unix)]
+pub mod terminal;
+#[cfg(unix)]
+pub mod wear;
 #[cfg(unix)]
 pub use installation::SPENT;
 #[cfg(not(unix))]
@@ -22,7 +34,7 @@ pub struct LocalPalette;
 
 impl LocalPalette {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -42,8 +54,8 @@ impl Sources for LocalPalette {
   fn desktop(&mut self) -> Result<Appearance, Never> {
     cfg_select! {
       target_os = "linux" => portal::preferred().run(&mut console_bus::connection::LocalBus),
-      target_os = "macos" => console_operating_system_macos::desktop_appearance::local(),
-      windows => console_operating_system_windows::desktop_appearance::local(),
+      target_os = "macos" => console_operating_system::desktop_appearance::local(),
+      windows => console_operating_system::desktop_appearance::local(),
       _ => Ok(Appearance::default()),
     }
   }

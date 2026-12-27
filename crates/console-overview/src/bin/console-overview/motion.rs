@@ -1,5 +1,6 @@
 //! Keep the stationary cards in the parent and the carried tile in a child.
 //! An unchanged drop target needs only a subsurface position commit.
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use console_core_shapes::{Panel, Shape};
 use console_draw_painting::{Frame, over};
@@ -47,7 +48,7 @@ pub(super) fn draw(
 
   match motion
     .as_mut()
-    .filter(|last| last.frame == frame && last.address.as_deref() == address)
+    .reject(|last| last.frame != frame || last.address.as_deref() != address)
   {
     Some(last) => {
       let reposition =

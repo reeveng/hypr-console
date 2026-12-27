@@ -2,6 +2,7 @@
 
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::svg::{
     CanvasPaint, CanvasSpec, DiagramTheme, DiagramThemeCompiler, DiagramThemeSpec, OrdinalSelector,
     Specified, ThemeRule, ThemeRuleSet, ThemeStylePatch, ThemeTarget,
@@ -67,7 +68,7 @@ fn public_xy_series_rules_keep_fill_alpha_separate_from_stroke() {
     };
     let bars: Vec<_> = plot("bar-plot-0")
         .children()
-        .filter(|n| n.has_tag_name("rect"))
+        .reject(|n| !n.has_tag_name("rect"))
         .collect();
     assert_eq!(bars.len(), 2);
     for bar in bars {
@@ -134,7 +135,7 @@ fn native_xy_series_fill_alpha_does_not_dim_the_border_or_other_series() {
             .as_chunks::<4>()
             .0
             .iter()
-            .filter(|p| p[..3] == rgb && p[3] == 255)
+            .reject(|p| p[..3] != rgb || p[3] != 255)
             .count()
     };
     assert!(
@@ -221,7 +222,7 @@ fn imported_xy_series_effects_follow_winners_without_filtering_labels() {
         let document = roxmltree::Document::parse(output.svg()).unwrap();
         let filtered: Vec<_> = document
             .descendants()
-            .filter(|node| node.attribute("filter").is_some())
+            .reject(|node| node.attribute("filter").is_none())
             .collect();
         assert_eq!(
             filtered.len(),
@@ -250,14 +251,14 @@ fn imported_xy_series_effects_follow_winners_without_filtering_labels() {
             assert_eq!(
                 definition
                     .children()
-                    .filter(|child| child.has_tag_name("feGaussianBlur"))
+                    .reject(|child| !child.has_tag_name("feGaussianBlur"))
                     .count(),
                 2
             );
         }
         for text in document
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
         {
             assert!(
                 text.ancestors()
@@ -305,7 +306,7 @@ fn public_cyberpunk_series_recipe_tracks_kind_and_cycles_after_three_series() {
                 .unwrap();
             let marks: Vec<_> = group
                 .children()
-                .filter(|n| n.has_tag_name(if kind == "bar" { "rect" } else { "path" }))
+                .reject(|n| !n.has_tag_name(if kind == "bar" { "rect" } else { "path" }))
                 .collect();
             assert_eq!(marks.len(), if kind == "bar" { 2 } else { 1 });
             for mark in marks {

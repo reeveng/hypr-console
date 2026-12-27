@@ -7,6 +7,8 @@
 //!
 //! The diagnostics are cargo's JSON messages from a run of the rules; every span is checked against
 //! the source text it quotes, so a stale capture is refused rather than applied somewhere else.
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[path = "../bodies.rs"]
 pub mod bodies;
 #[path = "../edits.rs"]
@@ -114,7 +116,7 @@ fn marks(
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|span| span["is_primary"] == true && span["expansion"].is_null())
+                    .reject(|span| span["is_primary"] != true || !span["expansion"].is_null())
                     .cloned(),
             ),
         }
@@ -221,7 +223,7 @@ fn compiler(
                 let unit = span["is_primary"] == true
                     && span["expansion"].is_null()
                     && span["label"].as_str().is_some_and(|label| label.ends_with("found `()`"));
-                let Some(name) = span["file_name"].as_str().filter(|_| unit) else { continue };
+                let Some(name) = span["file_name"].as_str().reject(|_| !unit) else { continue };
                 let path = root.join(name).canonicalize()?;
                 if !owned(root, packages, &path) {
                     continue;
@@ -233,7 +235,7 @@ fn compiler(
                     continue;
                 };
                 let text = fs::read_to_string(&path)?;
-                let bound = text.get(lo..hi) == Some("()") && text.get(lo.saturating_sub(7)..lo) == Some("let Ok(");
+                let bound = text.get(lo..hi) == Some("()") && text.get(lo.within_limits_subtract(7)..lo) == Some("let Ok(");
                 if bound {
                     found.entry(path).or_default().push((lo, hi, "_".to_owned()));
                 }
@@ -300,7 +302,7 @@ fn questions(plan: &mut Plan, file: &Path, text: &str, marks: &[Mark], include_r
     }
     if include_residue {
         let asked = targets.iter().map(|target| target.span).collect::<BTreeSet<_>>();
-        targets.extend(lift::residue(text)?.into_iter().filter(|target| !asked.contains(&target.span)));
+        targets.extend(lift::residue(text)?.into_iter().reject(|target| asked.contains(&target.span)));
     }
     let analysis = lift::analyse(text, &targets)?;
     explained(file, text, &targets, &analysis, report);
@@ -508,7 +510,7 @@ fn must_use(plan: &mut Plan, file: &Path, text: &str, marks: &[Mark], report: &m
             Ok(format!("{before}{said}"))
         })?;
     }
-    let missed = wanted.len().saturating_sub(placed.len());
+    let missed = wanted.len().within_limits_subtract(placed.len());
     if missed > 0 {
         *report.entry("signature_not_found".into()).or_default() += missed as u64;
     }

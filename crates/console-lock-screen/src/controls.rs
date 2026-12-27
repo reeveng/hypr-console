@@ -1,5 +1,6 @@
 //! Shared controls for the lock screen and update approval.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_color::palette::Wearing;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
@@ -160,7 +161,7 @@ pub fn tabs(
     (Some(first), Some(second)) => [Some(first), Some(second)],
     (Some(_) | None, None) | (None, Some(_)) => [None, None],
   };
-  let positions = (0_i32..).map(|slot| 13_i32.saturating_add(TAB_GAP.saturating_mul(slot)));
+  let positions = (0_i32..).map(|slot| 13_i32.within_limits_add(TAB_GAP.within_limits_multiply(slot)));
   Ok(
     starting_tabs
       .into_iter()
@@ -275,13 +276,13 @@ pub fn panel(
     width: end.x.abs_diff(at.x),
     height: end.y.abs_diff(at.y),
   };
-  let fill = match style {
-    Style::Highlighted => wearing.fill,
-    Style::Ordinary => wearing.panel,
+  let Ok((fill, ink)) = match style {
+    Style::Highlighted => strip::Control::Focused.colors(wearing),
+    Style::Ordinary => Ok((wearing.panel, wearing.text)),
   };
   let font = Font {
     family: FONT.to_owned(),
-    height: ::core::primitive::u32::wrapping_div(size.height.saturating_mul(55), 100),
+    height: ::core::primitive::u32::wrapping_div(size.height.within_limits_multiply(55), 100),
   };
   let Ok(measured) = console_draw_painting::measure_text(
     console_draw_painting::Run {
@@ -294,7 +295,7 @@ pub fn panel(
 
   let left = {
     let outcome_left = i32::try_from(::core::primitive::u32::wrapping_div(
-      size.width.saturating_sub(measured.width),
+      size.width.within_limits_subtract(measured.width),
       2,
     ));
 
@@ -306,7 +307,7 @@ pub fn panel(
 
   let top = {
     let outcome_top = i32::try_from(::core::primitive::u32::wrapping_div(
-      size.height.saturating_sub(measured.height),
+      size.height.within_limits_subtract(measured.height),
       2,
     ));
 
@@ -326,14 +327,14 @@ pub fn panel(
     }),
     Shape::Text(Text {
       at: Point {
-        x: at.x.saturating_add(left),
-        y: at.y.saturating_add(top),
+        x: at.x.within_limits_add(left),
+        y: at.y.within_limits_add(top),
       },
       width: size.width,
       said: label.to_owned(),
       weight: Weight::Plain,
       font,
-      ink: wearing.text,
+      ink,
     }),
   ]);
   Ok(())

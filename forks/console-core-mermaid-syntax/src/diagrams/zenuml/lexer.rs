@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::{OperationControl, OperationControlResult, SourceSpan};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
@@ -838,7 +839,7 @@ fn digit_leading_name_end(source: &str, digits_end: usize) -> Option<usize> {
 fn known_unit_end(source: &str, number_end: usize) -> Option<usize> {
     KNOWN_UNITS
         .iter()
-        .filter(|unit| source[number_end..].starts_with(**unit))
+        .reject(|unit| !source[number_end..].starts_with(**unit))
         .max_by_key(|unit| unit.len())
         .map(|unit| (::core::num::Wrapping(number_end) + ::core::num::Wrapping(unit.len())).0)
 }
@@ -890,6 +891,7 @@ fn title_right_edge_is_directive(source: &str, mut offset: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[test]
@@ -940,7 +942,7 @@ mod tests {
         let tokens = lex("1kg 100day 0.5h .5m 10ms 5xx 2FAService 404Page 1_000 .5abc");
         let visible = tokens
             .iter()
-            .filter(|token| !matches!(token.kind, TokenKind::Eof))
+            .reject(|token| matches!(token.kind, TokenKind::Eof))
             .map(|token| &token.kind)
             .collect::<Vec<_>>();
 
@@ -989,7 +991,7 @@ mod tests {
         let tokens = lex("A\u{0345} A١ ʰName ١A AⅫ");
         let visible = tokens
             .iter()
-            .filter(|token| !matches!(token.kind, TokenKind::Eof))
+            .reject(|token| matches!(token.kind, TokenKind::Eof))
             .map(|token| &token.kind)
             .collect::<Vec<_>>();
 

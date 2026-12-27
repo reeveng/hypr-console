@@ -14,11 +14,11 @@ name = "console-check"
 path = "src/bin/console-check.rs"
 
 [dependencies]
-console-operating-system-process-supervision-local.workspace = true
-console-operating-system-processor-budget-local.workspace = true
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-core-arguments.workspace = true
 console-core-temporary-directories.workspace = true
 console-architecture.workspace = true
@@ -38,8 +38,8 @@ console-core-places.workspace = true
 console-compositor.workspace = true
 console-input-bindings.workspace = true
 console-input-controller.workspace = true
-console-music-service.workspace = true
-console-notifications.workspace = true
+console-music-client.workspace = true
+console-notifications-client = { workspace = true, features = ["placement"] }
 console-status-bar.workspace = true
 console-screen.workspace = true
 serde_json = "1"
@@ -51,7 +51,7 @@ console-waiting.workspace = true
 console-wallpaper.workspace = true
 console-onscreen.workspace = true
 console-overview.workspace = true
-console-events.workspace = true
+console-events-client.workspace = true
 console-repository.workspace = true
 console-panel-user-interface.workspace = true
 console-test-stages.workspace = true

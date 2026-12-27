@@ -3,10 +3,10 @@
 use console_core_computer_concepts::Equality;
 use console_core_state_machine::SingleEffectMachine;
 use console_kernel::document_store::OperationIdentifier;
+use console_kernel::handles::{ChannelHandle, DirectPacket, HandleError, Kernel, PacketRoute};
 use console_kernel::interprocess_communication::{
   Call, Effect, Event, Packet, QueueCleanup, Receipt, RequestIdentifier, Slot, State,
 };
-use console_kernel::handles::{ChannelHandle, DirectPacket, HandleError, Kernel, PacketRoute};
 
 use super::Error;
 
@@ -35,6 +35,17 @@ impl Channel {
     state: State::EMPTY,
   };
 
+  #[cfg(feature = "native-session")]
+  pub(super) fn review(
+    &self,
+    packet: Packet,
+  ) -> Result<
+    console_kernel::interprocess_communication::storage::Submission,
+    console_core_never::Never,
+  > {
+    self.state.storage_request(packet)
+  }
+
   pub(super) fn submit(
     &mut self,
     kernel: &mut Kernel,
@@ -52,18 +63,18 @@ impl Channel {
       }
     }
 
-    let path = match waiting {
-      Some(server) => {
-        let admission = kernel.admit_direct_packet(PacketRoute {
-          writer: client,
-          reader: server,
-        })?;
+    let path = admit_submission(kernel, client, waiting)?;
 
-        admission
-      }
-      None => DirectPacket::QueueRequired,
-    };
+    self.deliver_submission(kernel, (client, packet), next, path)
+  }
 
+  fn deliver_submission(
+    &mut self,
+    kernel: &mut Kernel,
+    (client, packet): (ChannelHandle, Packet),
+    next: console_core_state_machine::SingleTransition<State, Effect>,
+    path: DirectPacket,
+  ) -> Result<Option<Delivery>, Error> {
     match path {
       DirectPacket::Admitted => {
         let Ok(delivered) = Call::handle(next.state, Event::Receive(packet));
@@ -93,6 +104,10 @@ impl Channel {
     server: ChannelHandle,
   ) -> Result<Receive, Error> {
     let receive = read(kernel, server)?;
+    self.claim_request(receive)
+  }
+
+  fn claim_request(&mut self, receive: Receive) -> Result<Receive, Error> {
     let packet = match receive {
       Receive::Arrived(packet) => packet,
       Receive::Wait => return Ok(Receive::Wait),
@@ -129,29 +144,9 @@ impl Channel {
       Some(effect) => effect,
       None => return Ok(None),
     };
-    let client = match target {
-      ReplyTarget::Waiting(client) => {
-        let admission = kernel.admit_direct_packet(PacketRoute {
-          writer: server,
-          reader: client,
-        })?;
-
-        match admission {
-          DirectPacket::Admitted => {
-            self.state = next.state;
-            return Ok(Some((effect, Delivery::Direct)));
-          }
-          DirectPacket::QueueRequired => client,
-        }
-      }
-      ReplyTarget::Deferred(client) => client,
-    };
-
-    write(kernel, server, reply)?;
-    check_packet(read(kernel, client), reply)?;
+    let delivery = deliver(kernel, server, target, reply)?;
     self.state = next.state;
-
-    Ok(Some((effect, Delivery::Queued)))
+    Ok(Some((effect, delivery)))
   }
 
   pub(super) fn end(
@@ -204,6 +199,36 @@ impl Channel {
   }
 }
 
+fn admit_submission(
+  kernel: &mut Kernel,
+  client: ChannelHandle,
+  waiting: Option<ChannelHandle>,
+) -> Result<DirectPacket, Error> {
+  let path = match waiting {
+    Some(server) => {
+      let admission = kernel.admit_direct_packet(PacketRoute {
+        writer: client,
+        reader: server,
+      })?;
+
+      admission
+    }
+    None => DirectPacket::QueueRequired,
+  };
+  Ok(path)
+}
+
+fn transfer_packet(
+  kernel: &mut Kernel,
+  server: ChannelHandle,
+  reply: Packet,
+  client: ChannelHandle,
+) -> Result<(), Error> {
+  write(kernel, server, reply)?;
+  check_packet(read(kernel, client), reply)?;
+  Ok(())
+}
+
 fn check_packet(receive: Result<Receive, Error>, expected: Packet) -> Result<(), Error> {
   let arrived = receive?;
 
@@ -241,6 +266,10 @@ fn read(kernel: &mut Kernel, endpoint: ChannelHandle) -> Result<Receive, Error> 
     Err(HandleError::PeerClosed) => return Ok(Receive::Closed),
     Err(error) => return Err(Error::Handle(error)),
   };
+  decode_packet(message)
+}
+
+fn decode_packet(message: [u8; 24]) -> Result<Receive, Error> {
   let (identifier, operation_bytes, value) = match message.as_chunks::<8>() {
     ([identifier, operation, value], []) => (identifier, operation, value),
     _ => return Err(Error::Transport),
@@ -252,4 +281,42 @@ fn read(kernel: &mut Kernel, endpoint: ChannelHandle) -> Result<Receive, Error> 
     operation,
     value: u64::from_le_bytes(*value),
   }))
+}
+
+fn deliver(
+  kernel: &mut Kernel,
+  server: ChannelHandle,
+  target: ReplyTarget,
+  reply: Packet,
+) -> Result<Delivery, Error> {
+  let client = match target {
+    ReplyTarget::Waiting(client) => {
+      let route = PacketRoute {
+        writer: server,
+        reader: client,
+      };
+      return deliver_waiting(kernel, route, reply);
+    }
+    ReplyTarget::Deferred(client) => client,
+  };
+  transfer_packet(kernel, server, reply, client)?;
+  Ok(Delivery::Queued)
+}
+
+fn deliver_waiting(
+  kernel: &mut Kernel,
+  route: PacketRoute,
+  reply: Packet,
+) -> Result<Delivery, Error> {
+  let server = route.writer;
+  let client = route.reader;
+  let admission = kernel.admit_direct_packet(route)?;
+
+  match admission {
+    DirectPacket::Admitted => Ok(Delivery::Direct),
+    DirectPacket::QueueRequired => {
+      transfer_packet(kernel, server, reply, client)?;
+      Ok(Delivery::Queued)
+    }
+  }
 }

@@ -20,8 +20,8 @@ fn main() {
     });
     let Ok(page) = Page::new("Wallpaper", asked);
     let Ok(page_2) = page.on_arriving(|_| {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Console"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Console"),
         "Star Ride is going up",
         None,
       ));

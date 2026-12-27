@@ -3,6 +3,8 @@
 //! compensation, scaling and inverse transforms. In-loop filters and row publication live in
 //! `filter.rs`.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::cabac::{Cabac, ContextTable, Contexts, Initialization};
 use crate::decoder::{ParameterSnapshot, ScalingMatrices};
 use crate::error::{Result, ensure, invalid};
@@ -1093,7 +1095,7 @@ impl<'a> SliceDecoder<'a> {
   #[inline]
   fn bypass_bits(&mut self, bits: u32) -> core::result::Result<u32, Never> {
     let mut value = 0u32;
-    let chunks = bits.saturating_sub(1).wrapping_div(16);
+    let chunks = bits.within_limits_subtract(1).wrapping_div(16);
 
     for _ in 0..chunks {
       let Ok(word) = self.c.decode_bypass_bits(16);
@@ -2714,7 +2716,7 @@ impl<'a> SliceDecoder<'a> {
     let Ok(()) = intra::substitute(&mut self.refs_buf, available, prediction_block);
     let edges = match component {
       Component::Luma => {
-        let Ok(()) = intra::filter(
+        let Ok(()) = intra::smooth_references(
           &mut self.refs_buf,
           mode,
           prediction_block,
@@ -2911,7 +2913,7 @@ impl<'a> SliceDecoder<'a> {
   fn motion_request(&mut self, request: ReferenceRequest) -> Result<ExplicitMotion> {
     let mut reference = 0u64;
 
-    for ordinal in 0..request.count.saturating_sub(1) {
+    for ordinal in 0..request.count.within_limits_subtract(1) {
       let Ok(bit) = match ordinal {
         0 | 1 => self.dd(REF_IDX.wrapping_add(u64::from(ordinal))),
         _ => self.bypass(),
@@ -3018,7 +3020,7 @@ impl<'a> SliceDecoder<'a> {
       SliceType::B => self.pps.weighted_bipred == PredictionWeighting::Weighted,
       SliceType::I => false,
     };
-    let weights = self.sh.pwt.as_ref().filter(|_| weighted);
+    let weights = self.sh.pwt.as_ref().reject(|_| !weighted);
     let Ok(references) = reference_pair(self.refs, vectors);
     let ReferencePair { primary, alternate } = match references {
       Some(references_2) => references_2,

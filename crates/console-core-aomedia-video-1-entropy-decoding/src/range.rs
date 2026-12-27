@@ -847,6 +847,7 @@ pub fn decode_hi_tok(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use std::vec::Vec;
 
@@ -1324,7 +1325,7 @@ mod tests {
         };
 
         'sample: for code in [
-          boundary.saturating_sub(1),
+          boundary.within_limits_subtract(1),
           boundary,
           boundary.wrapping_add(1),
           range.wrapping_sub(1),

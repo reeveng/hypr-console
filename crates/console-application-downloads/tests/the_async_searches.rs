@@ -1,5 +1,6 @@
 //! Search completions interleaved while the real downloads machine is running.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 
@@ -67,7 +68,7 @@ fn search_contract(turn: Observation<'_, Downloads>) -> Result<(), Violation> {
       let Ok(prior) = before.at(*tab);
       let Ok(current) = after.at(*tab);
 
-      match prior.asking.filter(|pending| pending.id == *id) {
+      match prior.asking.reject(|pending| pending.id != *id) {
         Some(query) => {
           current
             .asking

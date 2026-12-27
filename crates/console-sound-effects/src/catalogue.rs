@@ -11,7 +11,7 @@
 //! A cue is written from degree nothing and the caller hands in the root, which
 //! is what lets one cue climb with a row without becoming another.
 
-use console_core_time::Duration;
+use console_core_time::{Duration, WithinLimitsDuration};
 
 use console_core_never::Never;
 use console_core_words::Words;
@@ -19,6 +19,14 @@ use console_core_words::Words;
 use crate::{Cue, Degree, Note, Voice};
 
 const BEAT: Duration = Duration::from_millis(90);
+const TWO_BEATS: Duration = {
+  let Ok(duration) = WithinLimitsDuration(BEAT).multiply(2);
+  duration
+};
+const THREE_BEATS: Duration = {
+  let Ok(duration) = WithinLimitsDuration(BEAT).multiply(3);
+  duration
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Words)]
 pub enum Sound {
@@ -88,7 +96,7 @@ const SUCCESS: &[Note] = &[
     degree: Degree(7),
   },
   Note {
-    at: BEAT.saturating_mul(2),
+    at: TWO_BEATS,
     degree: Degree(9),
   },
 ];
@@ -152,11 +160,11 @@ const CELEBRATE: &[Note] = &[
     degree: Degree(7),
   },
   Note {
-    at: BEAT.saturating_mul(2),
+    at: TWO_BEATS,
     degree: Degree(9),
   },
   Note {
-    at: BEAT.saturating_mul(3),
+    at: THREE_BEATS,
     degree: Degree(10),
   },
 ];
@@ -211,6 +219,7 @@ impl Sound {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::synthesis::render;
 
@@ -242,7 +251,7 @@ mod tests {
   #[test]
   fn no_two_sounds_are_the_same_cue() {
     for (index, sound) in EVERY.iter().enumerate() {
-      for other in EVERY.iter().skip(index.saturating_add(1)) {
+      for other in EVERY.iter().skip(index.within_limits_add(1)) {
         assert_ne!(sound.cue(), other.cue(), "{sound:?} and {other:?}");
       }
     }

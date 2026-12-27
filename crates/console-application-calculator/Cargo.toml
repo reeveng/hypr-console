@@ -24,6 +24,7 @@ desktop = [
 ]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-application-calculator-configuration.workspace = true
 console-core-arguments = { workspace = true, optional = true }
 console-core-finite-numbers.workspace = true

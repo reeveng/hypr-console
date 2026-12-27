@@ -14,6 +14,7 @@
 //! This module reads launch rules from the resume file. The compositor crate
 //! encodes the Lua required to launch the saved command.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 
 use console_compositor::{DispatchResult, LaunchRules};
@@ -46,10 +47,9 @@ pub(crate) fn split_exec_line_on<'a>(
 ) -> Result<Start<'a>, Never> {
   let line_2 = line.trim();
 
-  let inside = match line_2.strip_prefix('[') {
-    Some(rest) => rest.split_once(']'),
-    None => None,
-  };
+  let inside = line_2
+    .strip_prefix('[')
+    .and_then(|rest| rest.split_once(']'));
 
   match inside {
     Some((prefix, command)) => {
@@ -59,16 +59,15 @@ pub(crate) fn split_exec_line_on<'a>(
           let mut rules: Vec<_> = prefix
             .split(';')
             .map(str::trim)
-            .filter(|rule| !rule.starts_with("monitor "))
+            .reject(|rule| rule.starts_with("monitor "))
             .collect();
           let monitor = rules
             .iter()
             .find_map(|rule| rule.strip_prefix("workspace "))
             .and_then(|workspace| {
-              let name = match workspace.strip_suffix(" silent") {
-                Some(verbose) => verbose,
-                None => workspace,
-              };
+              let name = workspace
+                .strip_suffix(" silent")
+                .map_or(workspace, |plain| plain);
               workspace_outputs_2.get(name)
             })
             .map(|monitor| format!("monitor {monitor}"));

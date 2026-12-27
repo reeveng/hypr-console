@@ -31,6 +31,9 @@
 extern crate std;
 
 mod constant;
+pub mod reject;
+
+pub use reject::{Reject, RejectSome};
 
 use console_core_never::Never;
 use core::fmt;
@@ -38,6 +41,39 @@ use core::future::Future;
 use core::ops::ControlFlow;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll};
+
+/// Shared result for collection APIs that report whether they hold any elements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Emptiness {
+  Empty,
+  NonEmpty,
+}
+
+impl Emptiness {
+  pub fn of_slice<T>(items: &[T]) -> Result<Self, Never> {
+    Ok(match items {
+      [] => Self::Empty,
+      [_, ..] => Self::NonEmpty,
+    })
+  }
+
+  pub fn of_count(count: u64) -> Result<Self, Never> {
+    Ok(match count {
+      0 => Self::Empty,
+      1.. => Self::NonEmpty,
+    })
+  }
+}
+
+// Preserve the conversion for callers whose collection exposes only a predicate.
+impl From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::NonEmpty,
+    }
+  }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step<State, Exit> {
@@ -133,6 +169,16 @@ where
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn counts_and_slices_agree_on_empty_collections() {
+    use super::Emptiness;
+
+    assert_eq!(Emptiness::of_slice::<u8>(&[]), Emptiness::of_count(0));
+    assert_eq!(Emptiness::of_slice(&[42]), Emptiness::of_count(1));
+    assert_eq!(Emptiness::of_count(u64::MAX), Ok(Emptiness::NonEmpty));
+  }
+
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
   use std::{vec, vec::Vec};
 
@@ -153,7 +199,7 @@ mod tests {
   #[test]
   fn a_first_step_that_is_done_is_the_only_step() {
     let ended = iterate(0_u32, |steps| {
-      Ok(Step::<u32, u32>::Halt(steps.saturating_add(1)))
+      Ok(Step::<u32, u32>::Halt(steps.within_limits_add(1)))
     });
 
     assert_eq!(ended, Ok(1));
@@ -167,7 +213,7 @@ mod tests {
     let mut work = pin!(iterate_async(2u32, |remaining| {
       ready(Ok::<_, Never>(match remaining {
         0 => Step::Halt("done"),
-        1.. => Step::Again(remaining.saturating_sub(1)),
+        1.. => Step::Again(remaining.within_limits_subtract(1)),
       }))
     }));
     let mut context = Context::from_waker(Waker::noop());

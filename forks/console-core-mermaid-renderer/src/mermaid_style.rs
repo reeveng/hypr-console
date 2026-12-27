@@ -1,5 +1,6 @@
 //! Mermaid CSS/style helpers shared by layout and SVG parity code.
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod typography;
 pub(crate) use typography::{TextStyleCascade, root_dependent_font_size};
 
@@ -373,7 +374,7 @@ pub(crate) fn css_font_family_declaration_ownership<'a>(
     declarations: impl IntoIterator<Item = &'a str>,
 ) -> CssFontFamilyOwnership {
     css_font_family_ownership_from_parsed(
-        declarations.into_iter().filter_map(parse_style_declaration),
+        declarations.into_iter().flat_map(parse_style_declaration),
     )
 }
 
@@ -383,7 +384,7 @@ pub(crate) fn css_font_size_declaration_ownership<'a>(
 ) -> CssFontSizeOwnership {
     let mut winner = None;
 
-    for declaration in declarations.into_iter().filter_map(parse_style_declaration) {
+    for declaration in declarations.into_iter().flat_map(parse_style_declaration) {
         observe_css_font_size_ownership(&mut winner, &declaration);
     }
 
@@ -613,7 +614,7 @@ pub(crate) fn is_static_css_font_family_list(value: &str) -> bool {
                     return false;
                 }
 
-                component_count = component_count.saturating_add(1);
+                component_count = component_count.within_limits_add(1);
             }
 
             match component_count {
@@ -624,7 +625,7 @@ pub(crate) fn is_static_css_font_family_list(value: &str) -> bool {
             }
         }
 
-        family_count = family_count.saturating_add(1);
+        family_count = family_count.within_limits_add(1);
 
         if parser.is_exhausted() {
             break;
@@ -1486,6 +1487,7 @@ fn source_closes_initial_block(raw_block: &str, close: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsAdd;
     use super::*;
 
     #[test]
@@ -1636,7 +1638,7 @@ mod tests {
     fn declaration_boundary_visitor_stops_at_the_requested_boundary() {
         let mut checkpoint_calls = 0usize;
         let mut checkpoint = || {
-            checkpoint_calls = checkpoint_calls.saturating_add(1);
+            checkpoint_calls = checkpoint_calls.within_limits_add(1);
             Ok::<(), &'static str>(())
         };
         let mut properties = Vec::new();
@@ -1661,7 +1663,7 @@ mod tests {
     fn declaration_boundary_visitor_propagates_checkpoint_errors() {
         let mut checkpoint_calls = 0usize;
         let mut checkpoint = || {
-            checkpoint_calls = checkpoint_calls.saturating_add(1);
+            checkpoint_calls = checkpoint_calls.within_limits_add(1);
             (checkpoint_calls < 2).then_some(()).ok_or("cancelled")
         };
         let mut visited = 0usize;
@@ -1670,7 +1672,7 @@ mod tests {
             "fill:red;stroke:blue",
             &mut checkpoint,
             |_| {
-                visited = visited.saturating_add(1);
+                visited = visited.within_limits_add(1);
                 Ok(true)
             },
         )

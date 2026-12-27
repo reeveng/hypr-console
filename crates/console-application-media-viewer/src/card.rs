@@ -68,6 +68,9 @@
 //! a speed, a subtitle track -- and the clock under the picture comes back out
 //! of the player on the same read.
 
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsDivide};
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
@@ -105,7 +108,7 @@ use console_core_state_machine::{Machine, Service, Transition};
 use console_core_subtitle_files::Seconds;
 use console_core_time::MonotonicClock;
 use console_film_decoding::LocalFilmFiles;
-use console_music_service::sounding::{LocalPlayback, PlaybackApp, Progress, Sounding};
+use console_music_playback::sounding::{LocalPlayback, PlaybackApp, Progress, Sounding};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
@@ -222,7 +225,12 @@ impl LocalViewer {
   fn run<Value, Error>(
     effect: impl console_core_atomic_writes::Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    console_core_atomic_writes::Effect::run(effect, &mut Self(LocalFiles))
+    console_core_atomic_writes::Effect::run(effect.provide_with(Self::acquire()), &mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  fn acquire<Error>() -> impl console_core_atomic_writes::Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self(LocalFiles))
   }
 }
 
@@ -307,7 +315,7 @@ impl Looking {
     move |clock: &mut &'clock Dependency| {
       let Ok(now) = clock.now();
 
-      Ok(now.saturating_duration_since(self.began))
+      Ok(now.time_since_or_zero(self.began))
     }
   }
 
@@ -344,7 +352,7 @@ impl Looking {
     let kind = showing.kind;
     let Ok(at) = self.at();
 
-    match self.measured.as_ref().filter(|(was, _)| *was == at) {
+    match self.measured.as_ref().reject(|(was, _)| *was != at) {
       Some((_path, shape)) => return Ok(*shape),
       None => {}
     }
@@ -373,7 +381,7 @@ impl Looking {
   }
 
   fn facts(&mut self, at: &Path) -> Result<Option<Facts>, Never> {
-    match self.facts.as_ref().filter(|(was, _)| was.as_path() == at) {
+    match self.facts.as_ref().reject(|(was, _)| was.as_path() != at) {
       Some((_path, facts)) => return Ok(facts.clone()),
       None => {}
     }
@@ -390,7 +398,7 @@ impl Looking {
         let Ok(beside) = fitted::<_, u32>(tracks.len());
         let Ok(track) = self.watching.captions.track();
 
-        match track.filter(|selected| *selected >= facts_2.words.saturating_add(beside)) {
+        match track.reject(|selected| *selected < facts_2.words.within_limits_add(beside)) {
           Some(_missing_track) => self.watching.captions = playing::Captions::Off,
           None => {}
         }
@@ -398,7 +406,7 @@ impl Looking {
         let ::core::result::Result::Ok(_) =
           self.handle_event(ViewerEvent::Where { at: at_2, whole });
         let ::core::result::Result::Ok(_) =
-          self.handle_event(ViewerEvent::Tracks(facts_2.words.saturating_add(beside)));
+          self.handle_event(ViewerEvent::Tracks(facts_2.words.within_limits_add(beside)));
       }
       None => {}
     }
@@ -680,7 +688,7 @@ impl Looking {
       interval: self.film.as_ref().map_or(1, |_| 5),
       second: self.watching.along.at,
       speed: self.watching.speed,
-      captions: track.map_or(0, |index| index.saturating_add(1)),
+      captions: track.map_or(0, |index| index.within_limits_add(1)),
     };
     let write = self.reported.record(bookmark, |value, sessions| {
       let arguments = [
@@ -744,7 +752,7 @@ impl Looking {
     let Ok(at) = self.at();
     let Ok((wide, tall)) = self.shape();
 
-    let current_frame = framed.filter(|frame| frame.of == at);
+    let current_frame = framed.reject(|frame| frame.of != at);
     let region = match (edit, current_frame) {
       (Edit::Crop, Some(frame)) => {
         let Ok(region) = editing::crop_region(
@@ -1249,15 +1257,15 @@ fn edited(
   match reply {
     Some(Reply::Edited(EditReply::Saved)) => showing.refresh(),
     Some(Reply::Edited(EditReply::ZoomInFirst)) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Media Viewer"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Media Viewer"),
         ZOOM_IN_FIRST,
         None,
       ));
     }
     Some(Reply::Edited(EditReply::Failed(fault))) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Media Viewer"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Media Viewer"),
         &fault,
         None,
       ));
@@ -1327,8 +1335,8 @@ fn transport(held: &Shared, view: &View) -> Result<Row, Never> {
 
   let at = match kind {
     Kind::Film => {
-      let Ok(skip) = fitted::<u64, i32>(playing::SKIP.saturating_div(playing::STEP));
-      let Ok(back) = skipping(held, Icon::Rewind, skip.saturating_neg());
+      let Ok(skip) = fitted::<u64, i32>(playing::SKIP.within_limits_divide(playing::STEP));
+      let Ok(back) = skipping(held, Icon::Rewind, skip.within_limits_reverse_sign());
       let (on, wording) = (held.clone(), held.clone());
       let Ok(icon) = running.icon();
       let Ok(running_2) = ButtonPress::new(icon, Active::No, move |showing_2| {
@@ -1591,7 +1599,7 @@ fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
     let Ok(mime) = thing.media.mime();
     let aside = match (thing.path == standing).then_some(console_panel_user_interface::page::NOW)
     {
-      Some(label) => format!("{mime} · {label}"),
+      Some(label) => format!("{mime} ({label})"),
       None => mime.to_string(),
     };
 
@@ -1669,7 +1677,7 @@ fn by_default() -> Result<Option<PathBuf>, Never> {
   Ok(
     MEDIA
       .into_iter()
-      .filter_map(|folder| {
+      .flat_map(|folder| {
         let Ok(hers) = LocalPlaces::run(folder.user());
 
         hers
@@ -1772,7 +1780,7 @@ fn starting_path(line: &CommandLine<NoSubcommand>) -> Result<Option<PathBuf>, Ne
   let Ok(operands) = line.operands();
   let said = operands
     .first()
-    .filter(|said| !said.is_empty())
+    .reject(|said| said.is_empty())
     .map(PathBuf::from);
 
   match said {

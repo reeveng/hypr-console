@@ -1,5 +1,7 @@
 //! Flowchart-aware text metrics and Markdown measurement helpers.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::html_wrap::html_line_text_with_break;
 use super::line_break::{
     HtmlBreakKind, html_break_spaces_segments,
@@ -155,11 +157,11 @@ fn push_inline_text_char_with_terminal_style(
     code: bool,
     terminal_style: Option<&std::sync::Arc<TextStyle>>,
 ) {
-    if let Some(run) = runs.last_mut().filter(|run| {
-        run.bold == bold
-            && run.italic == italic
-            && run.code == code
-            && unwrapped_xhtml::same_font(
+    if let Some(run) = runs.last_mut().reject(|run| {
+        run.bold != bold
+            || run.italic != italic
+            || run.code != code
+            || !unwrapped_xhtml::same_font(
                 run.terminal_style.as_deref(),
                 terminal_style.map(|s| s.as_ref()),
             )
@@ -249,7 +251,7 @@ fn measure_inline_runs_width_px<M: TextMeasurer + ?Sized>(
     svg_advance: bool,
 ) -> f64 {
     runs.iter()
-        .filter(|run| !run.text.is_empty())
+        .reject(|run| run.text.is_empty())
         .map(|run| {
             let run_style = if let Some(terminal) = &run.terminal_style {
                 std::borrow::Cow::Borrowed(terminal.as_ref())
@@ -334,7 +336,7 @@ impl InlineHtmlPlanningStats {
         {
             self.source_bytes += bytes;
 
-            self.run_visits += runs.saturating_mul(2);
+            self.run_visits += runs.within_limits_multiply(2);
         }
         #[cfg(not(test))]
         let _ = (bytes, runs);
@@ -344,7 +346,7 @@ impl InlineHtmlPlanningStats {
         #[cfg(test)]
         {
             let start = source.as_ptr() as usize;
-            self.source_range = Some((start, start.saturating_add(source.len())));
+            self.source_range = Some((start, start.within_limits_add(source.len())));
         }
         #[cfg(not(test))]
         let _ = source;
@@ -357,7 +359,7 @@ impl InlineHtmlPlanningStats {
                 return;
             }
             let start = text.as_ptr() as usize;
-            let end = start.saturating_add(text.len());
+            let end = start.within_limits_add(text.len());
             let is_borrowed = self.source_range.is_some_and(|(source_start, source_end)| {
                 start >= source_start && end <= source_end
             });
@@ -550,7 +552,7 @@ fn index_inline_run_breaks(
 
     let fragment_capacity = runs
         .len()
-        .saturating_add(break_segments.len().saturating_sub(1));
+        .within_limits_add(break_segments.len().within_limits_subtract(1));
     stats.record_fragment_capacity(fragment_capacity);
     let mut fragments = Vec::with_capacity(fragment_capacity);
     let mut segments = Vec::with_capacity(break_segments.len());
@@ -958,7 +960,7 @@ fn measure_inline_html_line_layout_with_carrier_and_stats<M: TextMeasurer + ?Siz
 ) -> InlineHtmlLineLayout {
     let natural_width = runs
         .iter()
-        .filter(|run| !run.text.is_empty())
+        .reject(|run| run.text.is_empty())
         .map(|run| {
             let run_style = inline_text_style(style, run.bold, run.italic, run.code);
             stats.record_backend_request(run.text.len());
@@ -967,7 +969,7 @@ fn measure_inline_html_line_layout_with_carrier_and_stats<M: TextMeasurer + ?Siz
         .sum();
 
     if carrier.is_builtin() {
-        let active_max_width = max_width.filter(|width| width.is_finite() && *width > 0.0);
+        let active_max_width = max_width.reject(|width| !width.is_finite() || !(*width > 0.0));
 
         if active_max_width.is_none_or(|max_width_2| natural_width <= max_width_2) {
 
@@ -1057,7 +1059,7 @@ fn measure_opaque_inline_html_line_layout<M: TextMeasurer + ?Sized>(
         })
         .fold(0.0_f64, f64::max);
 
-    let Some(max_width_2) = max_width.filter(|width| width.is_finite() && *width > 0.0) else {
+    let Some(max_width_2) = max_width.reject(|width| !width.is_finite() || !(*width > 0.0)) else {
         return InlineHtmlLineLayout {
             natural_width,
             wrapped_width: natural_width,
@@ -1210,7 +1212,7 @@ fn measure_builtin_inline_html_line_layout(
         min_content_width = min_content_width.max(segment_width.width_px());
     }
 
-    let Some(max_width_2) = max_width.filter(|width| width.is_finite() && *width > 0.0) else {
+    let Some(max_width_2) = max_width.reject(|width| !width.is_finite() || !(*width > 0.0)) else {
         return InlineHtmlLineLayout {
             natural_width,
             wrapped_width: natural_width,
@@ -1293,7 +1295,7 @@ fn measure_inline_soft_hyphen_line_layout(
         .map(|segment| measure(InlineLinePlan::from_segment(*segment), segment.end, stats))
         .fold(0.0_f64, f64::max);
 
-    let Some(max_width_2) = max_width.filter(|width| width.is_finite() && *width > 0.0) else {
+    let Some(max_width_2) = max_width.reject(|width| !width.is_finite() || !(*width > 0.0)) else {
         return InlineHtmlLineLayout {
             natural_width,
             wrapped_width: natural_width,
@@ -1402,12 +1404,12 @@ fn explicit_inline_html_line_boxes(
             runs_by_line[..=last_content_line]
                 .iter()
                 .zip(&image_on_line[..=last_content_line])
-                .filter(|(runs, has_image)| !runs.is_empty() || !**has_image)
+                .reject(|(runs, has_image)| runs.is_empty() && **has_image)
                 .count()
         })
 
 
-        .unwrap_or_else(|| runs_by_line.len().saturating_sub(1))
+        .unwrap_or_else(|| runs_by_line.len().within_limits_subtract(1))
 }
 
 #[must_use]
@@ -1421,7 +1423,7 @@ fn finish_inline_html_layout<M: TextMeasurer + ?Sized>(
     explicit_line_boxes: usize,
 ) -> TextMetrics {
     let collapsed = measure_inline_html_layout(measurer, carrier, runs_by_line, style, max_width);
-    let active_max_width = max_width.filter(|width| width.is_finite() && *width > 0.0);
+    let active_max_width = max_width.reject(|width| !width.is_finite() || !(*width > 0.0));
     let break_spaces_active = active_max_width.is_some_and(|max_width_2| {
         collapsed.natural_width >= max_width_2 && collapsed.min_content_width <= max_width_2
     });
@@ -1462,6 +1464,7 @@ fn finish_inline_html_layout<M: TextMeasurer + ?Sized>(
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod inline_planning_tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::environment::{
         HostMeasurementResult, HostTextMeasurement, HostTextMeasurementRequest, HostTextMeasurer,
@@ -1690,7 +1693,7 @@ mod inline_planning_tests {
                 0.0
             };
             TextMetrics {
-                width: text.chars().filter(|ch| *ch != '\u{00ad}').count() as f64 * advance
+                width: text.chars().reject(|ch| *ch == '\u{00ad}').count() as f64 * advance
                     - kerning,
                 height: style.font_size,
                 line_count: 1,
@@ -2943,7 +2946,7 @@ pub fn unsupported_html_label_style(
         let Some(style) = opening
             .html_attributes()
             .with_checks(false)
-            .filter_map(Result::ok)
+            .flat_map(Result::ok)
             .find(|attr| attr.key.as_ref().eq_ignore_ascii_case("style"))
         else {
             continue;
@@ -3301,7 +3304,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
             match name {
                 "strong" | "b" => {
                     if is_closing {
-                        strong_depth = strong_depth.saturating_sub(1);
+                        strong_depth = strong_depth.within_limits_subtract(1);
                     } else {
                         strong_depth = (::core::num::Wrapping(strong_depth) + ::core::num::Wrapping(1)).0;
                     }
@@ -3309,12 +3312,12 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
                 "em" | "i" => {
                     if is_closing {
                         if name == "i" && fa_icon_depth > 0 {
-                            fa_icon_depth = fa_icon_depth.saturating_sub(1);
+                            fa_icon_depth = fa_icon_depth.within_limits_subtract(1);
                         } else {
-                            em_depth = em_depth.saturating_sub(1);
+                            em_depth = em_depth.within_limits_subtract(1);
                         }
                     } else if let Some(icon_w) = fontawesome_icon_width {
-                        let line_idx = icon_width_px_by_line.len().saturating_sub(1);
+                        let line_idx = icon_width_px_by_line.len().within_limits_subtract(1);
                         icon_width_px_by_line[line_idx] += icon_w;
 
                         if let Some(slot) = icon_on_line.get_mut(line_idx) {
@@ -3340,7 +3343,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
                 }
                 "code" => {
                     if is_closing {
-                        code_depth = code_depth.saturating_sub(1);
+                        code_depth = code_depth.within_limits_subtract(1);
                     } else {
                         code_depth = (::core::num::Wrapping(code_depth) + ::core::num::Wrapping(1)).0;
                     }
@@ -3683,7 +3686,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
 
     let icon_start_wrap = if wrap_mode == WrapMode::HtmlLike {
         max_width
-            .filter(|w| w.is_finite() && *w > 0.0)
+            .reject(|w| !w.is_finite() || !(*w > 0.0))
             .and_then(|w| {
                 let mut extra_lines = 0usize;
                 let mut wrapped_width: f64 = 0.0;
@@ -3755,12 +3758,12 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
 
     let inline_style_extra_wrap_lines = if wrap_mode == WrapMode::HtmlLike {
         match max_width
-            .filter(|w| w.is_finite() && *w > 0.0)
+            .reject(|w| !w.is_finite() || !(*w > 0.0))
             .map(|w| {
                 lines
                     .iter()
                     .enumerate()
-                    .filter(|(idx, line)| {
+                    .reject(|(idx, line)| {
                         let text = trim_html_collapsible_ascii_whitespace(line);
 
                         if text.is_empty()
@@ -3770,19 +3773,19 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
                             }
                             || !text.chars().any(is_html_collapsible_ascii_whitespace)
                         {
-                            return false;
+                            return true;
                         }
 
                         let raw_width =
                             measurer.measure_wrapped(text, style, None, wrap_mode).width;
-                        raw_width <= w
+                        !(raw_width <= w
                             && (match styled_text_width_px_by_line
                                 .get(*idx)
                                 .copied() {
                                 ::core::option::Option::Some(explicit_present) => explicit_present,
                                 ::core::option::Option::None => raw_width,
                             })
-                                > w
+                                > w)
                     })
                     .count()
             }) {
@@ -3809,7 +3812,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
     };
 
     if wrap_mode == WrapMode::HtmlLike
-        && let Some(w) = max_width.filter(|w| w.is_finite() && *w > 0.0)
+        && let Some(w) = max_width.reject(|w| !w.is_finite() || !(*w > 0.0))
     {
         let raw_w = max_line_width;
         let needs_wrap = raw_w > w;
@@ -3839,16 +3842,16 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
         lines
             .iter()
             .enumerate()
-            .filter(|(idx, line)| {
-                trim_html_collapsible_ascii_whitespace(line).is_empty()
-                    && match icon_on_line.get(*idx).copied() {
+            .reject(|(idx, line)| {
+                !trim_html_collapsible_ascii_whitespace(line).is_empty()
+                    || !match icon_on_line.get(*idx).copied() {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => false,
                     }
-                    && (match icon_width_px_by_line.get(*idx).copied() {
+                    || !((match icon_width_px_by_line.get(*idx).copied() {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0.0,
-                    }) > 0.0
+                    }) > 0.0)
             })
             .count()
     };
@@ -3997,7 +4000,7 @@ fn wrap_markdown_word_lines(
     break_long_words: bool,
 ) -> Vec<Vec<(String, MermaidMarkdownWordType)>> {
     let max_width_px_2 = {
-        let optional_max_width_px = max_width_px.filter(|w| w.is_finite() && *w > 0.0);
+        let optional_max_width_px = max_width_px.reject(|w| !w.is_finite() || !(*w > 0.0));
 
         match optional_max_width_px {
             Some(matched_max_width_px) => matched_max_width_px,
@@ -4166,15 +4169,15 @@ fn html_markdown_paragraph_gap_lines(markdown: &str) -> usize {
             | console_core_markdown::Options::ENABLE_TASKLISTS,
     );
     let paragraph_count = parser
-        .filter(|ev| {
-            matches!(
+        .reject(|ev| {
+            !matches!(
                 ev,
                 console_core_markdown::Event::Start(console_core_markdown::Tag::Paragraph)
             )
         })
         .count();
 
-    paragraph_count.saturating_sub(1)
+    paragraph_count.within_limits_subtract(1)
 }
 
 #[must_use]
@@ -4409,7 +4412,7 @@ fn measure_markdown_with_inline_styles_impl(
 
     let mut width = round_to_1_64_px(max_line_width);
 
-    if let Some(w) = max_width.filter(|w| w.is_finite() && *w > 0.0) {
+    if let Some(w) = max_width.reject(|w| !w.is_finite() || !(*w > 0.0)) {
         let raw_w = raw_parsed
             .iter()
             .map(|words| {

@@ -17,6 +17,7 @@
 //! and says nothing of how long a tick is. The boot check polls with a TSC
 //! limit so it can report a timer that delivers no interrupts.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::arch::asm;
 use core::arch::x86_64::{__cpuid, _rdtsc};
 use core::fmt;
@@ -59,7 +60,7 @@ impl LocalInterruptTimer {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -217,10 +218,10 @@ fn count_ticks(wanted: u64) -> Result<Counted, TimerError> {
   let Ok(()) = write(controller, Register::Divide, BY_SIXTEEN);
   let Ok(()) = write(controller, Register::TimerEntry, PERIODIC_ON_VECTOR_32);
   let Ok(()) = write(controller, Register::InitialCount, PERIOD);
-  let Ok(()) = wait(before.saturating_add(wanted));
+  let Ok(()) = wait(before.within_limits_add(wanted));
   let Ok(()) = write(controller, Register::TimerEntry, MASKED);
   let Ok(()) = write(controller, Register::InitialCount, STOPPED);
-  let counted = TICKS.load(Ordering::SeqCst).saturating_sub(before);
+  let counted = TICKS.load(Ordering::SeqCst).within_limits_subtract(before);
 
   match counted.cmp(&wanted) {
     core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(Counted {
@@ -369,4 +370,20 @@ impl fmt::Display for TimerError {
       ),
     }
   }
+}
+
+#[cfg(feature = "virtio-block-smoke")]
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "this bounded instruction window delivers pending interrupts"
+  )
+)]
+pub(super) fn allow_delivery() -> Result<(), Never> {
+  // SAFETY: the boot CPU has installed all gates, masked the legacy PIC,
+  // and enabled only the interrupt sources owned by the experiment.
+  unsafe { asm!("sti", "nop", "cli", options(nostack)) };
+
+  Ok(())
 }

@@ -91,23 +91,32 @@ fn name(words: &[String]) -> Result<String, ValidationError> {
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
+  let Ok(code) = run_square(&words);
 
-  let name = match name(&words) {
-    Ok(name) => name,
+  code
+}
+
+fn run_square(words: &[String]) -> Result<ExitCode, Never> {
+  match name(words) {
+    Ok(name) => start_square(name),
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return ExitCode::from(code);
+      Ok(ExitCode::from(code))
     }
-  };
+  }
+}
 
+fn start_square(name: String) -> Result<ExitCode, Never> {
   let Ok(alone) = picker::alone(COMMAND.name, picker::Again::Closes);
 
   match alone {
-    picker::Alone::No => return ExitCode::SUCCESS,
-    picker::Alone::Yes => {}
+    picker::Alone::No => Ok(ExitCode::SUCCESS),
+    picker::Alone::Yes => show_square(name),
   }
+}
 
+fn show_square(name: String) -> Result<ExitCode, Never> {
   let (selection, chosen) = mpsc::sync_channel(1);
 
   let Ok(()) = surface::show(
@@ -121,21 +130,21 @@ fn main() -> ExitCode {
     None,
   );
 
-  let said = match chosen.try_recv() {
-    Ok(said) => said,
-    Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {
-      return ExitCode::SUCCESS;
-    }
-  };
+  match chosen.try_recv() {
+    Ok(said) => send_square(said),
+    Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => Ok(ExitCode::SUCCESS),
+  }
+}
 
+fn send_square(said: PadInput) -> Result<ExitCode, Never> {
   match console_onscreen::send_to_home(said) {
-    Ok(()) => ExitCode::SUCCESS,
+    Ok(()) => Ok(ExitCode::SUCCESS),
     Err(fault) => {
       let Ok(word) = said.word();
 
       eprintln!("home-square: the home screen was not told {word}: {fault}");
 
-      ExitCode::FAILURE
+      Ok(ExitCode::FAILURE)
     }
   }
 }

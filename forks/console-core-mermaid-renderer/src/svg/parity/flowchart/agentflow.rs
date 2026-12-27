@@ -1,5 +1,6 @@
 //! Flowchart container colors and Agentflow's separate kind-first palette.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::*;
 
 const KINDS: [&str; 7] = [
@@ -14,7 +15,7 @@ const KINDS: [&str; 7] = [
 
 #[must_use]
 fn container_slot(ContainerSlotArguments { ordinal, palette_len }: ContainerSlotArguments) -> usize {
-    KINDS.len().wrapping_add(ordinal.wrapping_rem(palette_len.saturating_sub(KINDS.len()).max(1))) % palette_len
+    KINDS.len().wrapping_add(ordinal.wrapping_rem(palette_len.within_limits_subtract(KINDS.len()).max(1))) % palette_len
 }
 
 struct ContainerSlotArguments {
@@ -87,7 +88,7 @@ pub(super) fn write_css(
         );
     }
 
-    for ordinal in 0..borders.len().saturating_sub(KINDS.len()).max(1) {
+    for ordinal in 0..borders.len().within_limits_subtract(KINDS.len()).max(1) {
         out.checkpoint()?;
         let slot = container_slot(self::ContainerSlotArguments { ordinal, palette_len: borders.len() });
         let expanded = format!(

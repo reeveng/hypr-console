@@ -223,26 +223,117 @@ pub enum BlendMode {
 
 impl Display for BlendMode {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    let blend_mode = match self {
-      BlendMode::Normal => "normal",
-      BlendMode::Multiply => "multiply",
-      BlendMode::Screen => "screen",
-      BlendMode::Overlay => "overlay",
-      BlendMode::Darken => "darken",
-      BlendMode::Lighten => "lighten",
-      BlendMode::ColorDodge => "color-dodge",
-      BlendMode::ColorBurn => "color-burn",
-      BlendMode::HardLight => "hard-light",
-      BlendMode::SoftLight => "soft-light",
-      BlendMode::Difference => "difference",
-      BlendMode::Exclusion => "exclusion",
-      BlendMode::Hue => "hue",
-      BlendMode::Saturation => "saturation",
-      BlendMode::Color => "color",
-      BlendMode::Luminosity => "luminosity",
-    };
+    let Ok(blend_mode) = blend_mode_name(self);
+
     write!(f, "{blend_mode}")
   }
+}
+
+fn blend_mode_name(mode: &BlendMode) -> Result<&'static str, console_core_never::Never> {
+  Ok(match mode {
+    BlendMode::Normal => "normal",
+    BlendMode::Multiply => "multiply",
+    BlendMode::Screen => "screen",
+    BlendMode::Overlay => "overlay",
+    BlendMode::Darken
+    | BlendMode::Lighten
+    | BlendMode::ColorDodge
+    | BlendMode::ColorBurn
+    | BlendMode::HardLight
+    | BlendMode::SoftLight
+    | BlendMode::Difference
+    | BlendMode::Exclusion
+    | BlendMode::Hue
+    | BlendMode::Saturation
+    | BlendMode::Color
+    | BlendMode::Luminosity => {
+      let Ok(name) = blend_mode_from_darken(mode);
+
+      name
+    }
+  })
+}
+
+fn blend_mode_from_darken(mode: &BlendMode) -> Result<&'static str, console_core_never::Never> {
+  Ok(match mode {
+    BlendMode::Darken => "darken",
+    BlendMode::Lighten => "lighten",
+    BlendMode::ColorDodge => "color-dodge",
+    BlendMode::ColorBurn => "color-burn",
+    BlendMode::HardLight
+    | BlendMode::SoftLight
+    | BlendMode::Difference
+    | BlendMode::Exclusion
+    | BlendMode::Hue
+    | BlendMode::Saturation
+    | BlendMode::Color
+    | BlendMode::Luminosity
+    | BlendMode::Normal
+    | BlendMode::Multiply
+    | BlendMode::Screen
+    | BlendMode::Overlay => {
+      let Ok(name) = blend_mode_from_hard(mode);
+
+      name
+    }
+  })
+}
+
+fn blend_mode_from_hard(mode: &BlendMode) -> Result<&'static str, console_core_never::Never> {
+  Ok(match mode {
+    BlendMode::HardLight => "hard-light",
+    BlendMode::SoftLight => "soft-light",
+    BlendMode::Difference => "difference",
+    BlendMode::Exclusion => "exclusion",
+    BlendMode::Hue
+    | BlendMode::Saturation
+    | BlendMode::Color
+    | BlendMode::Luminosity
+    | BlendMode::Normal
+    | BlendMode::Multiply
+    | BlendMode::Screen
+    | BlendMode::Overlay
+    | BlendMode::Darken
+    | BlendMode::Lighten
+    | BlendMode::ColorDodge
+    | BlendMode::ColorBurn => {
+      let Ok(name) = blend_mode_from_hue(mode);
+
+      name
+    }
+  })
+}
+
+fn blend_mode_from_hue(mode: &BlendMode) -> Result<&'static str, console_core_never::Never> {
+  Ok(match mode {
+    BlendMode::Hue => "hue",
+    BlendMode::Saturation => "saturation",
+    BlendMode::Color => "color",
+    BlendMode::Luminosity => "luminosity",
+    BlendMode::Normal
+    | BlendMode::Multiply
+    | BlendMode::Screen
+    | BlendMode::Overlay
+    | BlendMode::Darken
+    | BlendMode::Lighten
+    | BlendMode::ColorDodge
+    | BlendMode::ColorBurn
+    | BlendMode::HardLight
+    | BlendMode::SoftLight
+    | BlendMode::Difference
+    | BlendMode::Exclusion => {
+      let Ok(name) = blend_mode_luminosity(mode);
+
+      name
+    }
+  })
+}
+
+fn blend_mode_luminosity(mode: &BlendMode) -> Result<&'static str, console_core_never::Never> {
+  Ok(match crate::Presence::from(matches!(mode, BlendMode::Luminosity)) {
+    crate::Presence::Present => "luminosity",
+    crate::Presence::Absent => "luminosity",
+  })
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -550,24 +641,14 @@ impl Stroke {
   pub fn to_tiny_skia(
     &self,
   ) -> core::result::Result<console_core_paths::Stroke, console_core_never::Never> {
+    let Ok(line_cap) = tiny_line_cap(self.linecap);
+    let Ok(line_join) = tiny_line_join(self.linejoin);
+    let Ok(miter_limit) = self.miterlimit.get();
     let mut stroke = console_core_paths::Stroke {
       width: self.width.get(),
-      miter_limit: ({
-        let Ok(explicit_value) = self.miterlimit.get();
-        explicit_value
-      }),
-      line_cap: match self.linecap {
-        LineCap::Butt => console_core_paths::LineCap::Butt,
-        LineCap::Round => console_core_paths::LineCap::Round,
-        LineCap::Square => console_core_paths::LineCap::Square,
-      },
-      line_join: match self.linejoin {
-        LineJoin::Miter => console_core_paths::LineJoin::Miter,
-        LineJoin::MiterClip => console_core_paths::LineJoin::MiterClip,
-        LineJoin::Round => console_core_paths::LineJoin::Round,
-        LineJoin::Bevel => console_core_paths::LineJoin::Bevel,
-      },
-
+      miter_limit,
+      line_cap,
+      line_join,
       dash: None,
     };
 
@@ -582,6 +663,27 @@ impl Stroke {
 
     Ok(stroke)
   }
+}
+
+fn tiny_line_cap(
+  cap: LineCap,
+) -> core::result::Result<console_core_paths::LineCap, console_core_never::Never> {
+  Ok(match cap {
+    LineCap::Butt => console_core_paths::LineCap::Butt,
+    LineCap::Round => console_core_paths::LineCap::Round,
+    LineCap::Square => console_core_paths::LineCap::Square,
+  })
+}
+
+fn tiny_line_join(
+  join: LineJoin,
+) -> core::result::Result<console_core_paths::LineJoin, console_core_never::Never> {
+  Ok(match join {
+    LineJoin::Miter => console_core_paths::LineJoin::Miter,
+    LineJoin::MiterClip => console_core_paths::LineJoin::MiterClip,
+    LineJoin::Round => console_core_paths::LineJoin::Round,
+    LineJoin::Bevel => console_core_paths::LineJoin::Bevel,
+  })
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -1210,6 +1312,16 @@ impl Group {
     &'a self,
     f: &mut dyn FnMut(&'a Group),
   ) -> core::result::Result<(), console_core_never::Never> {
+    let Ok(()) = self.clip_subroots(f);
+    let Ok(()) = self.mask_subroots(f);
+
+    self.filter_subroots(f)
+  }
+
+  fn clip_subroots<'a>(
+    &'a self,
+    f: &mut dyn FnMut(&'a Group),
+  ) -> core::result::Result<(), console_core_never::Never> {
     match self.clip_path {
       Some(ref clip) => {
         f(&clip.root);
@@ -1224,6 +1336,13 @@ impl Group {
       None => {}
     }
 
+    Ok(())
+  }
+
+  fn mask_subroots<'a>(
+    &'a self,
+    f: &mut dyn FnMut(&'a Group),
+  ) -> core::result::Result<(), console_core_never::Never> {
     match self.mask {
       Some(ref mask) => {
         f(&mask.root);
@@ -1238,35 +1357,60 @@ impl Group {
       None => {}
     }
 
+    Ok(())
+  }
+
+  fn filter_subroots<'a>(
+    &'a self,
+    f: &mut dyn FnMut(&'a Group),
+  ) -> core::result::Result<(), console_core_never::Never> {
     for filter in &self.filters {
-      for primitive in &filter.primitives {
-        match primitive.kind {
-          filter::Kind::Image(ref image) => {
-            let Ok(root) = image.root();
-            f(root);
-          }
-          filter::Kind::Blend(_)
-          | filter::Kind::ColorMatrix(_)
-          | filter::Kind::ComponentTransfer(_)
-          | filter::Kind::Composite(_)
-          | filter::Kind::ConvolveMatrix(_)
-          | filter::Kind::DiffuseLighting(_)
-          | filter::Kind::DisplacementMap(_)
-          | filter::Kind::DropShadow(_)
-          | filter::Kind::Flood(_)
-          | filter::Kind::GaussianBlur(_)
-          | filter::Kind::Merge(_)
-          | filter::Kind::Morphology(_)
-          | filter::Kind::Offset(_)
-          | filter::Kind::SpecularLighting(_)
-          | filter::Kind::Tile(_)
-          | filter::Kind::Turbulence(_) => {}
-        }
-      }
+      let Ok(()) = filter_primitive_roots(filter.as_ref(), f);
     }
 
     Ok(())
   }
+}
+
+fn filter_primitive_roots<'a>(
+  filter: &'a filter::Filter,
+  f: &mut dyn FnMut(&'a Group),
+) -> core::result::Result<(), console_core_never::Never> {
+  for primitive in &filter.primitives {
+    let Ok(()) = image_primitive_root(&primitive.kind, f);
+  }
+
+  Ok(())
+}
+
+fn image_primitive_root<'a>(
+  kind: &'a filter::Kind,
+  f: &mut dyn FnMut(&'a Group),
+) -> core::result::Result<(), console_core_never::Never> {
+  match kind {
+    filter::Kind::Image(image) => {
+      let Ok(root) = image.root();
+      f(root);
+    }
+    filter::Kind::Blend(_)
+    | filter::Kind::ColorMatrix(_)
+    | filter::Kind::ComponentTransfer(_)
+    | filter::Kind::Composite(_)
+    | filter::Kind::ConvolveMatrix(_)
+    | filter::Kind::DiffuseLighting(_)
+    | filter::Kind::DisplacementMap(_)
+    | filter::Kind::DropShadow(_)
+    | filter::Kind::Flood(_)
+    | filter::Kind::GaussianBlur(_)
+    | filter::Kind::Merge(_)
+    | filter::Kind::Morphology(_)
+    | filter::Kind::Offset(_)
+    | filter::Kind::SpecularLighting(_)
+    | filter::Kind::Tile(_)
+    | filter::Kind::Turbulence(_) => {}
+  }
+
+  Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -1299,6 +1443,184 @@ pub struct Path {
   pub(crate) abs_stroke_bounding_box: FloatRectangle,
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "Shape, fill and stroke nodes can keep a single immutable outline alongside separate paint properties"
+  )
+)]
+pub(crate) struct PathParts {
+  pub(crate) id: String,
+  pub(crate) visible: Visibility,
+  pub(crate) fill: Option<Fill>,
+  pub(crate) stroke: Option<Stroke>,
+  pub(crate) paint_order: PaintOrder,
+  pub(crate) rendering_mode: ShapeRendering,
+  pub(crate) data: Arc<console_core_paths::Path>,
+  pub(crate) abs_transform: Transform,
+}
+
+struct LocalPathBounds {
+  bounding_box: FloatRectangle,
+  stroke_bounding_box: FloatRectangle,
+}
+
+struct PathBounds {
+  bounding_box: FloatRectangle,
+  abs_bounding_box: FloatRectangle,
+  stroke_bounding_box: FloatRectangle,
+  abs_stroke_bounding_box: FloatRectangle,
+}
+
+struct SkewedOutline {
+  path: console_core_paths::Path,
+  abs_bounding_box: FloatRectangle,
+}
+
+fn path_bounds(
+  parts: &PathParts,
+) -> core::result::Result<Option<PathBounds>, console_core_never::Never> {
+  let Ok(local) = local_path_bounds(parts);
+
+  match local {
+    Some(local_2) => transformed_path_bounds(parts, local_2),
+    None => Ok(None),
+  }
+}
+
+fn local_path_bounds(
+  parts: &PathParts,
+) -> core::result::Result<Option<LocalPathBounds>, console_core_never::Never> {
+  let Ok(tight) = parts.data.compute_tight_bounds();
+  let bounding_box = match tight {
+    Some(value) => value,
+    None => return Ok(None),
+  };
+  let Ok(stroke) = Path::calculate_stroke_bbox(parts.stroke.as_ref(), &parts.data);
+  let stroke_bounding_box = match stroke {
+    Some(present) => present,
+    None => bounding_box,
+  };
+
+  Ok(Some(LocalPathBounds {
+    bounding_box,
+    stroke_bounding_box,
+  }))
+}
+
+fn transformed_path_bounds(
+  parts: &PathParts,
+  local: LocalPathBounds,
+) -> core::result::Result<Option<PathBounds>, console_core_never::Never> {
+  let Ok(has_skew) = parts.abs_transform.has_skew();
+
+  match has_skew {
+    console_core_paths::HasSkewAnswer::Yes => skewed_path_bounds(parts, local),
+    console_core_paths::HasSkewAnswer::No => aligned_path_bounds(parts, local),
+  }
+}
+
+fn skewed_path_bounds(
+  parts: &PathParts,
+  local: LocalPathBounds,
+) -> core::result::Result<Option<PathBounds>, console_core_never::Never> {
+  let Ok(outline) = skewed_outline(parts);
+
+  match outline {
+    Some(outline_2) => finish_skewed_bounds(parts, local, outline_2),
+    None => Ok(None),
+  }
+}
+
+fn skewed_outline(
+  parts: &PathParts,
+) -> core::result::Result<Option<SkewedOutline>, console_core_never::Never> {
+  let path = parts.data.as_ref().clone();
+  let Ok(transform) = path.transform(parts.abs_transform);
+
+  match transform {
+    Some(path_2) => outline_bounds(path_2),
+    None => Ok(None),
+  }
+}
+
+fn outline_bounds(
+  path: console_core_paths::Path,
+) -> core::result::Result<Option<SkewedOutline>, console_core_never::Never> {
+  let Ok(tight) = path.compute_tight_bounds();
+
+  match tight {
+    Some(abs_bounding_box) => Ok(Some(SkewedOutline {
+      path,
+      abs_bounding_box,
+    })),
+    None => Ok(None),
+  }
+}
+
+fn finish_skewed_bounds(
+  parts: &PathParts,
+  local: LocalPathBounds,
+  outline: SkewedOutline,
+) -> core::result::Result<Option<PathBounds>, console_core_never::Never> {
+  let Ok(stroke) = Path::calculate_stroke_bbox(parts.stroke.as_ref(), &outline.path);
+  let abs_stroke_bounding_box = match stroke {
+    Some(value) => value,
+    None => outline.abs_bounding_box,
+  };
+
+  Ok(Some(PathBounds {
+    bounding_box: local.bounding_box,
+    stroke_bounding_box: local.stroke_bounding_box,
+    abs_bounding_box: outline.abs_bounding_box,
+    abs_stroke_bounding_box,
+  }))
+}
+
+fn aligned_path_bounds(
+  parts: &PathParts,
+  local: LocalPathBounds,
+) -> core::result::Result<Option<PathBounds>, console_core_never::Never> {
+  let Ok(transform) = local.bounding_box.transform(parts.abs_transform);
+  let abs_bounding_box = match transform {
+    Some(value) => value,
+    None => return Ok(None),
+  };
+  let Ok(stroke_transform) = local.stroke_bounding_box.transform(parts.abs_transform);
+  let abs_stroke_bounding_box = match stroke_transform {
+    Some(value) => value,
+    None => return Ok(None),
+  };
+
+  Ok(Some(PathBounds {
+    bounding_box: local.bounding_box,
+    stroke_bounding_box: local.stroke_bounding_box,
+    abs_bounding_box,
+    abs_stroke_bounding_box,
+  }))
+}
+
+fn assemble_path(
+  parts: PathParts,
+  bounds: PathBounds,
+) -> core::result::Result<Path, console_core_never::Never> {
+  Ok(Path {
+    id: parts.id,
+    visible: parts.visible,
+    fill: parts.fill,
+    stroke: parts.stroke,
+    paint_order: parts.paint_order,
+    rendering_mode: parts.rendering_mode,
+    data: parts.data,
+    abs_transform: parts.abs_transform,
+    bounding_box: bounds.bounding_box,
+    abs_bounding_box: bounds.abs_bounding_box,
+    stroke_bounding_box: bounds.stroke_bounding_box,
+    abs_stroke_bounding_box: bounds.abs_stroke_bounding_box,
+  })
+}
+
 impl Path {
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
@@ -1310,105 +1632,33 @@ impl Path {
   pub(crate) fn new_simple(
     data: Arc<console_core_paths::Path>,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let Ok(path) = Self::new(
-      String::new(),
-      Visibility::Visible,
-      None,
-      None,
-      PaintOrder::default(),
-      ShapeRendering::default(),
+    let Ok(path) = Self::new(PathParts {
+      id: String::new(),
+      visible: Visibility::Visible,
+      fill: None,
+      stroke: None,
+      paint_order: PaintOrder::default(),
+      rendering_mode: ShapeRendering::default(),
       data,
-      Transform::default(),
-    );
+      abs_transform: Transform::default(),
+    });
 
     Ok(path)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Shape, fill and stroke nodes can keep a single immutable outline alongside separate paint properties"
-    )
-  )]
-  #[expect(
-    clippy::too_many_arguments,
-    reason = "Path construction requires the outline, paint and placement together to validate bounds"
-  )]
   pub(crate) fn new(
-    id: String,
-    visible: Visibility,
-    fill: Option<Fill>,
-    stroke: Option<Stroke>,
-    paint_order: PaintOrder,
-    rendering_mode: ShapeRendering,
-    data: Arc<console_core_paths::Path>,
-    abs_transform: Transform,
+    parts: PathParts,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let Ok(compute_tight_bounds) = data.compute_tight_bounds();
-    let bounding_box = match compute_tight_bounds {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(calculate_stroke_bbox) = Path::calculate_stroke_bbox(stroke.as_ref(), &data);
-    let stroke_bounding_box = match calculate_stroke_bbox {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => bounding_box,
-    };
+    let Ok(bounds) = path_bounds(&parts);
 
-    let abs_bounding_box: FloatRectangle;
-    let abs_stroke_bounding_box: FloatRectangle;
+    match bounds {
+      Some(bounds_2) => {
+        let Ok(path) = assemble_path(parts, bounds_2);
 
-    let Ok(has_skew) = abs_transform.has_skew();
-
-    match has_skew {
-      console_core_paths::HasSkewAnswer::Yes => {
-        let path2 = data.as_ref().clone();
-        let Ok(transform) = path2.transform(abs_transform);
-        let path2_2 = match transform {
-          Some(value) => value,
-          None => return Ok(None),
-        };
-        let Ok(path2_2_compute_tight_bounds) = path2_2.compute_tight_bounds();
-        abs_bounding_box = match path2_2_compute_tight_bounds {
-          Some(value) => value,
-          None => return Ok(None),
-        };
-        let Ok(path_calculate_stroke_bbox) =
-          Path::calculate_stroke_bbox(stroke.as_ref(), &path2_2);
-        abs_stroke_bounding_box = match path_calculate_stroke_bbox {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => abs_bounding_box,
-        };
+        Ok(Some(path))
       }
-      console_core_paths::HasSkewAnswer::No => {
-        let Ok(transform) = bounding_box.transform(abs_transform);
-        abs_bounding_box = match transform {
-          Some(value) => value,
-          None => return Ok(None),
-        };
-        let Ok(stroke_bounding_box_transform) = stroke_bounding_box.transform(abs_transform);
-        abs_stroke_bounding_box = match stroke_bounding_box_transform {
-          Some(value) => value,
-          None => return Ok(None),
-        };
-      }
+      None => Ok(None),
     }
-
-    Ok(Some(Path {
-      id,
-      visible,
-      fill,
-      stroke,
-      paint_order,
-      rendering_mode,
-      data,
-      abs_transform,
-      bounding_box,
-      abs_bounding_box,
-      stroke_bounding_box,
-      abs_stroke_bounding_box,
-    }))
   }
 
   pub fn id(&self) -> core::result::Result<&str, console_core_never::Never> {
@@ -1868,29 +2118,7 @@ impl Tree {
     let Ok(nodes) = TreeNodes::new(&self.root, TreeWalk::ChildrenThenReferences);
 
     for node in nodes {
-      let path = match node {
-        Node::Path(path) => path,
-        Node::Group(_) | Node::Image(_) | Node::Text(_) => continue,
-      };
-      let paints = [
-        path.fill.as_ref().map(|fill| &fill.paint),
-        path.stroke.as_ref().map(|stroke| &stroke.paint),
-      ];
-
-      for paint in paints.into_iter().flatten() {
-        match paint {
-          Paint::Color(_) => {}
-          Paint::LinearGradient(gradient) => {
-            let Ok(()) = linear.insert(gradient);
-          }
-          Paint::RadialGradient(gradient) => {
-            let Ok(()) = radial.insert(gradient);
-          }
-          Paint::Pattern(pattern) => {
-            let Ok(()) = patterns.insert(pattern);
-          }
-        }
-      }
+      let Ok(()) = collect_node_paints(&mut linear, &mut radial, &mut patterns, node);
     }
 
     Ok(())
@@ -1903,46 +2131,140 @@ impl Tree {
     let Ok(nodes) = TreeNodes::new(&self.root, TreeWalk::ReferencesThenChildren);
 
     for node in nodes {
-      let group = match node {
-        Node::Group(group) => group,
-        Node::Path(_) | Node::Image(_) | Node::Text(_) => continue,
-      };
-
-      match &group.clip_path {
-        Some(clip) => {
-          let Ok(()) = clips.insert(clip);
-
-          match &clip.clip_path {
-            Some(link) => {
-              let Ok(()) = clips.insert(link);
-            }
-            None => {}
-          }
-        }
-        None => {}
-      }
-
-      match &group.mask {
-        Some(mask) => {
-          let Ok(()) = masks.insert(mask);
-
-          match &mask.mask {
-            Some(link) => {
-              let Ok(()) = masks.insert(link);
-            }
-            None => {}
-          }
-        }
-        None => {}
-      }
-
-      for filter in &group.filters {
-        let Ok(()) = filters.insert(filter);
-      }
+      let Ok(()) = collect_node_effects(&mut clips, &mut masks, &mut filters, node);
     }
 
     Ok(())
   }
+}
+
+fn collect_node_paints(
+  linear: &mut Definitions<'_, LinearGradient>,
+  radial: &mut Definitions<'_, RadialGradient>,
+  patterns: &mut Definitions<'_, Pattern>,
+  node: &Node,
+) -> Result<(), console_core_never::Never> {
+  let path = match node {
+    Node::Path(path) => path,
+    Node::Group(_) | Node::Image(_) | Node::Text(_) => return Ok(()),
+  };
+  let paints = [
+    path.fill.as_ref().map(|fill| &fill.paint),
+    path.stroke.as_ref().map(|stroke| &stroke.paint),
+  ];
+
+  for paint in paints.into_iter().flatten() {
+    let Ok(()) = insert_paint(linear, radial, patterns, paint);
+  }
+
+  Ok(())
+}
+
+fn insert_paint(
+  linear: &mut Definitions<'_, LinearGradient>,
+  radial: &mut Definitions<'_, RadialGradient>,
+  patterns: &mut Definitions<'_, Pattern>,
+  paint: &Paint,
+) -> Result<(), console_core_never::Never> {
+  match paint {
+    Paint::Color(_) => {}
+    Paint::LinearGradient(gradient) => {
+      let Ok(()) = linear.insert(gradient);
+    }
+    Paint::RadialGradient(gradient) => {
+      let Ok(()) = radial.insert(gradient);
+    }
+    Paint::Pattern(pattern) => {
+      let Ok(()) = patterns.insert(pattern);
+    }
+  }
+
+  Ok(())
+}
+
+fn collect_node_effects(
+  clips: &mut Definitions<'_, ClipPath>,
+  masks: &mut Definitions<'_, Mask>,
+  filters: &mut Definitions<'_, filter::Filter>,
+  node: &Node,
+) -> Result<(), console_core_never::Never> {
+  let group = match node {
+    Node::Group(group) => group,
+    Node::Path(_) | Node::Image(_) | Node::Text(_) => return Ok(()),
+  };
+  let Ok(()) = collect_clip(clips, group);
+  let Ok(()) = collect_mask(masks, group);
+
+  collect_filters(filters, group)
+}
+
+fn collect_clip(
+  clips: &mut Definitions<'_, ClipPath>,
+  group: &Group,
+) -> Result<(), console_core_never::Never> {
+  match &group.clip_path {
+    Some(clip) => insert_clip_link(clips, clip),
+    None => Ok(()),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "Each immutable definition is placed once in the tree table and remains shared by referencing nodes"
+  )
+)]
+fn insert_clip_link(
+  clips: &mut Definitions<'_, ClipPath>,
+  clip: &Arc<ClipPath>,
+) -> Result<(), console_core_never::Never> {
+  let Ok(()) = clips.insert(clip);
+
+  match &clip.clip_path {
+    Some(link) => clips.insert(link),
+    None => Ok(()),
+  }
+}
+
+fn collect_mask(
+  masks: &mut Definitions<'_, Mask>,
+  group: &Group,
+) -> Result<(), console_core_never::Never> {
+  match &group.mask {
+    Some(mask) => insert_mask_link(masks, mask),
+    None => Ok(()),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "Each immutable definition is placed once in the tree table and remains shared by referencing nodes"
+  )
+)]
+fn insert_mask_link(
+  masks: &mut Definitions<'_, Mask>,
+  mask: &Arc<Mask>,
+) -> Result<(), console_core_never::Never> {
+  let Ok(()) = masks.insert(mask);
+
+  match &mask.mask {
+    Some(link) => masks.insert(link),
+    None => Ok(()),
+  }
+}
+
+fn collect_filters(
+  filters: &mut Definitions<'_, filter::Filter>,
+  group: &Group,
+) -> Result<(), console_core_never::Never> {
+  for filter in &group.filters {
+    let Ok(()) = filters.insert(filter);
+  }
+
+  Ok(())
 }
 
 #[cfg_attr(
@@ -2022,42 +2344,56 @@ impl<'a> TreeNodes<'a> {
   }
 
   fn enqueue(&mut self, node: &'a Node) -> Result<(), console_core_never::Never> {
-    let groups = &mut self.groups;
     let child_group = match node {
       Node::Group(group) => Some(group.as_ref()),
       Node::Path(_) | Node::Image(_) | Node::Text(_) => None,
     };
+    let Ok(()) = enqueue_walk(self.walk, node, child_group, &mut self.groups);
 
-    match self.walk {
-      TreeWalk::Children => groups.extend(child_group),
-      TreeWalk::References => {
-        let sinks = &mut *groups;
-        let Ok(()) = node.subroots(move |group| sinks.push(group));
-      }
-      TreeWalk::ChildrenThenReferences => {
-        groups.extend(child_group);
-        let sinks = &mut *groups;
-        let Ok(()) = node.subroots(move |group| sinks.push(group));
-      }
-      TreeWalk::ReferencesThenChildren => {
-        let sinks = &mut *groups;
-        let Ok(()) = node.subroots(move |group| sinks.push(group));
-        groups.extend(child_group);
-      }
-      #[cfg(feature = "writer")]
-      TreeWalk::TextPathDefinitions => {
-        groups.extend(child_group);
-        let sinks = &mut *groups;
-        let Ok(()) = node.subroots(move |group| sinks.push(group));
-      }
-    }
-
-    for group in groups.drain(..).rev() {
+    for group in self.groups.drain(..).rev() {
       self.pending.push(PendingGroup::Unvisited(group));
     }
 
     Ok(())
   }
+}
+
+fn enqueue_walk<'a>(
+  walk: TreeWalk,
+  node: &'a Node,
+  child_group: Option<&'a Group>,
+  groups: &mut Vec<&'a Group>,
+) -> Result<(), console_core_never::Never> {
+  match walk {
+    TreeWalk::Children => groups.extend(child_group),
+    TreeWalk::References => {
+      let Ok(()) = enqueue_references(node, groups);
+    }
+    TreeWalk::ChildrenThenReferences => {
+      groups.extend(child_group);
+      let Ok(()) = enqueue_references(node, groups);
+    }
+    TreeWalk::ReferencesThenChildren => {
+      let Ok(()) = enqueue_references(node, groups);
+      groups.extend(child_group);
+    }
+    #[cfg(feature = "writer")]
+    TreeWalk::TextPathDefinitions => {
+      groups.extend(child_group);
+      let Ok(()) = enqueue_references(node, groups);
+    }
+  }
+
+  Ok(())
+}
+
+fn enqueue_references<'a>(
+  node: &'a Node,
+  groups: &mut Vec<&'a Group>,
+) -> Result<(), console_core_never::Never> {
+  let sinks = &mut *groups;
+
+  node.subroots(move |group| sinks.push(group))
 }
 
 impl<'a> Iterator for TreeNodes<'a> {
@@ -2072,28 +2408,60 @@ impl<'a> Iterator for TreeNodes<'a> {
   )]
   fn next(&mut self) -> Option<Self::Item> {
     while let Some(frame) = self.pending.pop() {
-      let mut children = match frame {
-        PendingGroup::Children(children) => children,
-        PendingGroup::Unvisited(group) => {
-          match crate::SetInsertion::from(self.visited.insert(std::ptr::from_ref(group))) {
-            crate::SetInsertion::Inserted => group.children.iter(),
-            crate::SetInsertion::AlreadyPresent => continue,
-          }
-        }
-      };
-
-      match children.next() {
-        Some(node) => {
-          self.pending.push(PendingGroup::Children(children));
-          let Ok(()) = self.enqueue(node);
-
-          return Some(node);
-        }
-        None => {}
+      match self.step(frame) {
+        Ok(Some(node)) => return Some(node),
+        Ok(None) => {}
       }
     }
 
     None
+  }
+}
+
+impl<'a> TreeNodes<'a> {
+  fn step(
+    &mut self,
+    frame: PendingGroup<'a>,
+  ) -> Result<Option<&'a Node>, console_core_never::Never> {
+    match self.frame_children(frame) {
+      Ok(Some(children)) => self.take_child(children),
+      Ok(None) => Ok(None),
+    }
+  }
+
+  fn frame_children(
+    &mut self,
+    frame: PendingGroup<'a>,
+  ) -> Result<Option<std::slice::Iter<'a, Node>>, console_core_never::Never> {
+    match frame {
+      PendingGroup::Children(children) => Ok(Some(children)),
+      PendingGroup::Unvisited(group) => self.open_group(group),
+    }
+  }
+
+  fn open_group(
+    &mut self,
+    group: &'a Group,
+  ) -> Result<Option<std::slice::Iter<'a, Node>>, console_core_never::Never> {
+    Ok(match crate::SetInsertion::from(self.visited.insert(std::ptr::from_ref(group))) {
+      crate::SetInsertion::Inserted => Some(group.children.iter()),
+      crate::SetInsertion::AlreadyPresent => None,
+    })
+  }
+
+  fn take_child(
+    &mut self,
+    mut children: std::slice::Iter<'a, Node>,
+  ) -> Result<Option<&'a Node>, console_core_never::Never> {
+    Ok(match children.next() {
+      Some(node) => {
+        self.pending.push(PendingGroup::Children(children));
+        let Ok(()) = self.enqueue(node);
+
+        Some(node)
+      }
+      None => None,
+    })
   }
 }
 
@@ -2145,98 +2513,204 @@ impl Group {
   pub(crate) fn calculate_bounding_boxes(
     &mut self,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    let mut bbox = BBox::default();
-    let mut abs_bbox = BBox::default();
-    let mut stroke_bbox = BBox::default();
-    let mut abs_stroke_bbox = BBox::default();
-    let mut layer_bbox = BBox::default();
+    let Ok(mut bounds) = GroupBounds::new();
 
     for child in &self.children {
-      let Ok(local) = child.bounding_box();
-      let Ok(local_bbox) = child_effect_bounds(child, local);
-      let Ok(expanded) = bbox.expand(local_bbox);
-      bbox = expanded;
-
-      let Ok(abs_bounding_box) = child.abs_bounding_box();
-      let Ok(expand) = abs_bbox.expand(abs_bounding_box);
-      abs_bbox = expand;
-
-      let Ok(stroke) = child.stroke_bounding_box();
-      let Ok(local_stroke) = child_effect_bounds(child, stroke);
-      let Ok(expanded_stroke) = stroke_bbox.expand(local_stroke);
-      stroke_bbox = expanded_stroke;
-
-      let Ok(abs_stroke_bounding_box) = child.abs_stroke_bounding_box();
-      let Ok(abs_stroke_bbox_expand) = abs_stroke_bbox.expand(abs_stroke_bounding_box);
-      abs_stroke_bbox = abs_stroke_bbox_expand;
-
-      match child {
-        Node::Group(group) => {
-          let r = group.layer_bounding_box;
-
-          let Ok(transform) = r.transform(group.transform);
-
-          match transform {
-            Some(r_2) => {
-              let Ok(layer_bbox_expand) = layer_bbox.expand(r_2);
-              layer_bbox = layer_bbox_expand;
-            }
-            None => {}
-          }
-        }
-        Node::Path(_) | Node::Image(_) | Node::Text(_) => {
-          let Ok(stroke_bounding_box) = child.stroke_bounding_box();
-          let Ok(layer_bbox_expand) = layer_bbox.expand(stroke_bounding_box);
-          layer_bbox = layer_bbox_expand;
-        }
-      }
+      let Ok(()) = accumulate_child_bounds(&mut bounds, child);
     }
 
-    let Ok(rect) = bbox.to_rect();
+    let Ok(stored) = self.store_authored_bounds(&bounds);
+
+    match stored {
+      BoundsStatus::Complete => {
+        let Ok(filters_bounding_box) = self.filters_bounding_box();
+
+        self.finish_layer_box(filters_bounding_box, bounds.layer_bbox)
+      }
+      BoundsStatus::Incomplete => Ok(None),
+    }
+  }
+}
+
+enum BoundsStatus {
+  Complete,
+  Incomplete,
+}
+
+struct GroupBounds {
+  bbox: BBox,
+  abs_bbox: BBox,
+  stroke_bbox: BBox,
+  abs_stroke_bbox: BBox,
+  layer_bbox: BBox,
+}
+
+impl GroupBounds {
+  fn new() -> core::result::Result<Self, console_core_never::Never> {
+    Ok(Self {
+      bbox: BBox::default(),
+      abs_bbox: BBox::default(),
+      stroke_bbox: BBox::default(),
+      abs_stroke_bbox: BBox::default(),
+      layer_bbox: BBox::default(),
+    })
+  }
+}
+
+fn accumulate_child_bounds(
+  bounds: &mut GroupBounds,
+  child: &Node,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(local) = child.bounding_box();
+  let Ok(local_bbox) = child_effect_bounds(child, local);
+  let Ok(expanded) = bounds.bbox.expand(local_bbox);
+  bounds.bbox = expanded;
+
+  let Ok(abs_bounding_box) = child.abs_bounding_box();
+  let Ok(expand) = bounds.abs_bbox.expand(abs_bounding_box);
+  bounds.abs_bbox = expand;
+
+  let Ok(stroke) = child.stroke_bounding_box();
+  let Ok(local_stroke) = child_effect_bounds(child, stroke);
+  let Ok(expanded_stroke) = bounds.stroke_bbox.expand(local_stroke);
+  bounds.stroke_bbox = expanded_stroke;
+
+  let Ok(abs_stroke_bounding_box) = child.abs_stroke_bounding_box();
+  let Ok(abs_stroke_bbox_expand) = bounds.abs_stroke_bbox.expand(abs_stroke_bounding_box);
+  bounds.abs_stroke_bbox = abs_stroke_bbox_expand;
+
+  expand_layer_bbox(&mut bounds.layer_bbox, child)
+}
+
+fn expand_layer_bbox(
+  layer_bbox: &mut BBox,
+  child: &Node,
+) -> core::result::Result<(), console_core_never::Never> {
+  match child {
+    Node::Group(group) => expand_group_layer(layer_bbox, group),
+    Node::Path(_) | Node::Image(_) | Node::Text(_) => expand_leaf_layer(layer_bbox, child),
+  }
+}
+
+fn expand_group_layer(
+  layer_bbox: &mut BBox,
+  group: &Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let r = group.layer_bounding_box;
+  let Ok(transform) = r.transform(group.transform);
+
+  match transform {
+    Some(mapped) => {
+      let Ok(layer_bbox_expand) = layer_bbox.expand(mapped);
+      *layer_bbox = layer_bbox_expand;
+
+      Ok(())
+    }
+    None => Ok(()),
+  }
+}
+
+fn expand_leaf_layer(
+  layer_bbox: &mut BBox,
+  child: &Node,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(stroke_bounding_box) = child.stroke_bounding_box();
+  let Ok(layer_bbox_expand) = layer_bbox.expand(stroke_bounding_box);
+  *layer_bbox = layer_bbox_expand;
+
+  Ok(())
+}
+
+impl Group {
+  fn store_authored_bounds(
+    &mut self,
+    bounds: &GroupBounds,
+  ) -> core::result::Result<BoundsStatus, console_core_never::Never> {
+    let Ok(rect) = bounds.bbox.to_rect();
 
     match rect {
-      Some(bbox_2) => {
-        self.bounding_box = bbox_2;
-        let Ok(abs_bbox_rect) = abs_bbox.to_rect();
-        self.abs_bounding_box = match abs_bbox_rect {
-          Some(value) => value,
-          None => return Ok(None),
-        };
-        let Ok(stroke_bbox_rect) = stroke_bbox.to_rect();
-        self.stroke_bounding_box = match stroke_bbox_rect {
-          Some(value) => value,
-          None => return Ok(None),
-        };
-        let Ok(abs_stroke_bbox_rect) = abs_stroke_bbox.to_rect();
-        self.abs_stroke_bounding_box = match abs_stroke_bbox_rect {
-          Some(value) => value,
-          None => return Ok(None),
-        };
+      Some(bbox) => self.assign_authored_rects(bbox, bounds),
+      None => Ok(BoundsStatus::Complete),
+    }
+  }
+
+  fn assign_authored_rects(
+    &mut self,
+    bbox: FloatRectangle,
+    bounds: &GroupBounds,
+  ) -> core::result::Result<BoundsStatus, console_core_never::Never> {
+    self.bounding_box = bbox;
+    let Ok(abs_bbox_rect) = bounds.abs_bbox.to_rect();
+
+    match abs_bbox_rect {
+      Some(value) => {
+        self.abs_bounding_box = value;
       }
-      None => {}
+      None => return Ok(BoundsStatus::Incomplete),
     }
 
-    let Ok(filters_bounding_box) = self.filters_bounding_box();
+    self.assign_stroke_rects(bounds)
+  }
 
-    match filters_bounding_box {
-      Some(filter_bbox) => {
-        self.layer_bounding_box = filter_bbox;
+  fn assign_stroke_rects(
+    &mut self,
+    bounds: &GroupBounds,
+  ) -> core::result::Result<BoundsStatus, console_core_never::Never> {
+    let Ok(stroke_bbox_rect) = bounds.stroke_bbox.to_rect();
+
+    match stroke_bbox_rect {
+      Some(value) => {
+        self.stroke_bounding_box = value;
       }
+      None => return Ok(BoundsStatus::Incomplete),
+    }
+
+    let Ok(abs_stroke_bbox_rect) = bounds.abs_stroke_bbox.to_rect();
+
+    match abs_stroke_bbox_rect {
+      Some(value) => {
+        self.abs_stroke_bounding_box = value;
+
+        Ok(BoundsStatus::Complete)
+      }
+      None => Ok(BoundsStatus::Incomplete),
+    }
+  }
+
+  fn finish_layer_box(
+    &mut self,
+    filters_bounding_box: Option<NonZeroRect>,
+    layer_bbox: BBox,
+  ) -> core::result::Result<Option<()>, console_core_never::Never> {
+    let bounds = match filters_bounding_box {
+      Some(filter_bbox) => Some(filter_bbox),
       None => {
-        let Ok(non_zero_rect) = layer_bbox.to_non_zero_rect();
-        self.layer_bounding_box = match non_zero_rect {
-          Some(value) => value,
-          None => return Ok(None),
-        };
-      }
-    }
+        let Ok(unfiltered) = layer_bbox.to_non_zero_rect();
 
-    let Ok(transform) = self.layer_bounding_box.transform(self.abs_transform);
-    self.abs_layer_bounding_box = match transform {
-      Some(value) => value,
-      None => return Ok(None),
+        unfiltered
+      }
     };
 
-    Ok(Some(()))
+    match bounds {
+      Some(value) => {
+        self.layer_bounding_box = value;
+
+        self.apply_abs_layer()
+      }
+      None => Ok(None),
+    }
+  }
+
+  fn apply_abs_layer(&mut self) -> core::result::Result<Option<()>, console_core_never::Never> {
+    let Ok(transform) = self.layer_bounding_box.transform(self.abs_transform);
+
+    match transform {
+      Some(value) => {
+        self.abs_layer_bounding_box = value;
+
+        Ok(Some(()))
+      }
+      None => Ok(None),
+    }
   }
 }

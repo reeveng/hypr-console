@@ -7,6 +7,8 @@ license.workspace = true
 description = "Descriptions of the content and controls drawn by Console panels."
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true

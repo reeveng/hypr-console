@@ -1,5 +1,7 @@
 //! Pure Mermaid-compatible Mindmap JSON.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{MindmapDiagramRenderEdge, MindmapDiagramRenderModel, MindmapDiagramRenderNode};
 use crate::presentation::compat::{CompatJsonMetadata, CompatProjectionError};
 use crate::{ManagedJson, OperationControl, OperationControlResult};
@@ -328,7 +330,7 @@ pub fn root_node_controlled(
             ::core::option::Option::None => {},
         }
 
-        processed = processed.saturating_add(1);
+        processed = processed.within_limits_add(1);
 
         match ::core::primitive::bool::then_some(expanded, ()) {
             ::core::option::Option::Some(()) => {
@@ -491,7 +493,7 @@ fn mindmap_custom_class(node: &MindmapDiagramRenderNode) -> ::core::result::Resu
     ::core::result::Result::Ok(node.css_classes
         .strip_prefix(&prefix)
         .map(str::trim)
-        .filter(|class| !class.is_empty())
+        .reject(|class| class.is_empty())
         .map(str::to_string))
 }
 

@@ -15,6 +15,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use console_core_geometry_point::Point;
@@ -118,7 +119,7 @@ impl Triangle<f64> {
     };
     let span = vertices
       .into_iter()
-      .filter(|point| point.y.partial_cmp(&edge) == Some(Ordering::Equal))
+      .reject(|point| point.y.partial_cmp(&edge) != Some(Ordering::Equal))
       .map(|point| [point.x; 2])
       .reduce(|[start, end], [first, last]| [start.min(first), end.max(last)]);
     let center = match span {

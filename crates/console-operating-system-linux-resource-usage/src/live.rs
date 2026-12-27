@@ -1,6 +1,7 @@
 //! Linux live usage from the aggregate processor line, available memory, and
 //! the busiest graphics device whose driver reports a utilization percentage.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::path::Path;
 
 use console_core_atomic_writes::{LocalFiles, Reader, filesystem, read_bounded_text};
@@ -68,12 +69,12 @@ impl ProcessorTime {
             Some(Ok(steal)),
           ] => Some(Self {
             busy: user
-              .saturating_add(nice)
-              .saturating_add(system)
-              .saturating_add(irq)
-              .saturating_add(soft_irq)
-              .saturating_add(steal),
-            idle: idle.saturating_add(wait),
+              .within_limits_add(nice)
+              .within_limits_add(system)
+              .within_limits_add(irq)
+              .within_limits_add(soft_irq)
+              .within_limits_add(steal),
+            idle: idle.within_limits_add(wait),
           }),
           [_, _, _, _, _, _, _, _] => None,
         }
@@ -89,7 +90,7 @@ impl ProcessorTime {
     ) {
       (Some(busy), Some(idle)) => Percent::ratio(Portion {
         used: busy,
-        total: busy.saturating_add(idle),
+        total: busy.within_limits_add(idle),
       }),
       (None, _) | (_, None) => Ok(None),
     }
@@ -154,7 +155,7 @@ fn memory_usage(text: &str) -> Result<(Option<Memory>, Option<Memory>), Never> {
 fn used_memory(amounts: Option<(u64, u64)>) -> Result<Option<Memory>, Never> {
   Ok(match amounts {
     Some((total @ 1.., free)) => Some(Memory {
-      used: ByteCount(total.saturating_sub(free)),
+      used: ByteCount(total.within_limits_subtract(free)),
       total: ByteCount(total),
     }),
     Some((0, _)) | None => None,
@@ -169,7 +170,7 @@ fn graphics() -> Result<Option<Percent>, Never> {
 
   let busiest = cards
     .flatten()
-    .filter_map(|card| {
+    .flat_map(|card| {
       let name = card.file_name();
       let text = name.to_str()?;
       let number = text.strip_prefix("card")?;

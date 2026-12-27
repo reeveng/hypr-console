@@ -32,6 +32,7 @@
 //! screenshot taken seconds later still has the pointer standing on whatever
 //! this stood it on.
 
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::process::ExitCode;
 
@@ -45,7 +46,7 @@ use console_input_pointer::{
 };
 use console_waiting::clock::{Clock, LiveClock};
 use console_waiting::{Effect, Schedule, until_some};
-use console_wayland::pointer::{self, Button};
+use console_operating_system::wayland::pointer::{self, Button};
 
 const LOGICAL_PIXELS_PER_NOTCH: u32 = 15;
 
@@ -255,7 +256,7 @@ struct Pointer {
 
 impl Pointer {
   fn new(clock: &impl Clock) -> Result<Pointer, Unpointed> {
-    let device = console_wayland::LocalWayland::run(pointer::Pointer::connect())?;
+    let device = console_operating_system::wayland::LocalWayland::run(pointer::Pointer::connect())?;
     let Ok(logical_size) = device.logical_size();
     let room = match logical_size {
       Some(room) => room,
@@ -277,7 +278,7 @@ impl Pointer {
 
   fn now(&self, clock: &impl Clock) -> Result<u32, Never> {
     let Ok(elapsed) = clock.elapsed();
-    fitted(elapsed.saturating_sub(self.since).as_millis())
+    fitted(elapsed.within_limits_subtract(self.since).as_millis())
   }
 
   fn to(&self, at: Point<u32>, clock: &impl Clock) -> Result<(), Unpointed> {

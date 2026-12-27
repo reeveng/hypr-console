@@ -621,6 +621,7 @@ pub(super) fn lex(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     fn images(source: &str) -> Vec<(TokenKind, &str)> {
@@ -628,7 +629,7 @@ mod tests {
             .expect("operation remains active")
             .expect("valid source")
             .into_iter()
-            .filter(|token| token.kind != TokenKind::Eof)
+            .reject(|token| token.kind == TokenKind::Eof)
             .map(|token| (token.kind, token.text(source)))
             .collect()
     }

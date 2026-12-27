@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use roughr::core::{
     Op, OpSet, OpSetType, OpType, Options, OptionsBuilder, RoughJsSeed, RoughMathRandom,
     RoughRandomness,
@@ -277,7 +278,7 @@ pub(in crate::svg::parity) fn outline_first_paths(
         fill
     } else {
         let mut operations = Vec::new();
-        for set in sets.iter().filter(|set| set.len() > 2) {
+        for set in sets.iter().reject(|set| !(set.len() > 2)) {
             for (index, point) in set.iter().enumerate() {
                 fill_options.random();
                 fill_options.random();

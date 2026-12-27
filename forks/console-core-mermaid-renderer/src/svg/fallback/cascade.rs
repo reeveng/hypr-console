@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::html::HtmlTextFragment;
 use crate::mermaid_style::{
     is_supported_css_color_value, is_supported_css_font_style_value,
@@ -352,7 +354,7 @@ impl SelectorBudget {
             return Ok(false);
         }
 
-        let actual = self.postings.saturating_add(additional);
+        let actual = self.postings.within_limits_add(additional);
 
         if actual > MAX_SELECTOR_POSTINGS {
             self.postings_exhausted = true;
@@ -360,7 +362,7 @@ impl SelectorBudget {
             return Ok(false);
         }
 
-        let universal_actual = current_universal.saturating_add(universal_additional);
+        let universal_actual = current_universal.within_limits_add(universal_additional);
 
         if universal_actual > MAX_UNIVERSAL_POSTINGS {
             self.postings_exhausted = true;
@@ -450,16 +452,16 @@ impl CascadeIndex {
             checkpoint_loop(group_start, checkpoint)?;
 
             let universal_additional = (group_start..group_end)
-                .filter(|rule_index| {
+                .reject(|rule_index| {
                     let target = index.rules[*rule_index]
                         .branch
                         .compounds
                         .last()
                         .expect("admitted selector branches have a rightmost compound");
-                    target.id.is_none()
-                        && target.classes.is_empty()
-                        && target.attributes.is_empty()
-                        && target.local_name.is_none()
+                    target.id.is_some()
+                        || !target.classes.is_empty()
+                        || !target.attributes.is_empty()
+                        || target.local_name.is_some()
                 })
                 .count();
 
@@ -599,7 +601,7 @@ impl CascadeIndex {
 
         while let Some(tag) = scanner.next_with_checkpoints(checkpoint)? {
             checkpoint_loop(style_index, checkpoint)?;
-            style_index = style_index.saturating_add(1);
+            style_index = style_index.within_limits_add(1);
 
             if start_tag_name(tag.raw()) != Some("style") || tag.is_self_closing() {
                 continue;
@@ -778,7 +780,7 @@ impl CascadeIndex {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => usize::MAX,
                 };
-                total.saturating_add(branch_work)
+                total.within_limits_add(branch_work)
             });
 
         let checked_value_3 = self.budget.charge_match_work(match_work, selector_limit)?;
@@ -1165,7 +1167,7 @@ impl CascadeIndex {
                         important: declaration.important,
                         inline: false,
                         specificity: rule.branch.specificity,
-                        source_order: (rule.source_order.saturating_add(1), declaration.order),
+                        source_order: (rule.source_order.within_limits_add(1), declaration.order),
                     },
                     false,
                 );
@@ -1298,7 +1300,7 @@ impl CascadeIndex {
             background_color_specified,
             paint: PAINT_PROPERTIES
                 .iter()
-                .filter_map(|property| {
+                .flat_map(|property| {
                     specified
                         .get(*property)
                         .map(|value| ((*property).to_string(), value.value.clone()))
@@ -1316,7 +1318,7 @@ impl CascadeIndex {
         checkpoint: &mut impl FnMut() -> Result<(), E>,
         selector_limit: &mut impl FnMut(usize, usize) -> Result<(), E>,
     ) -> Result<ResolvedForeignObject, E> {
-        let next_depth = svg_ancestors.len().saturating_add(1);
+        let next_depth = svg_ancestors.len().within_limits_add(1);
         let mut path = Vec::new();
 
         let checked_value = self
@@ -1377,7 +1379,7 @@ impl CascadeIndex {
 
         while let Some(relative) = find_with_checkpoints(&html[cursor..], "<", checkpoint)? {
             checkpoint_loop(iteration, checkpoint)?;
-            iteration = iteration.saturating_add(1);
+            iteration = iteration.within_limits_add(1);
             let start = cursor.wrapping_add(relative);
             let text = &html[cursor..start];
 
@@ -1466,7 +1468,7 @@ impl CascadeIndex {
                     }
 
                     if !self.budget.matching_exhausted {
-                        let next_depth_2 = path.len().saturating_add(1);
+                        let next_depth_2 = path.len().within_limits_add(1);
 
                         let checked_value_3 = self
                             .budget
@@ -1481,7 +1483,7 @@ impl CascadeIndex {
                             {
                                 path.push(element);
                                 node_path.push(next_node_id);
-                                next_node_id = next_node_id.saturating_add(1);
+                                next_node_id = next_node_id.within_limits_add(1);
                                 let style = self.resolve_path(
                                     &path,
                                     computed_styles.last(),
@@ -1638,7 +1640,7 @@ fn parse_tag_attributes<E>(
 
     while cursor < tag.len() {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
 
         let character = {
             let optional_character = tag[cursor..].chars().next();
@@ -1658,7 +1660,7 @@ fn parse_tag_attributes<E>(
 
     while cursor < tag.len() {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
 
         let character = {
             let optional_character = tag[cursor..].chars().next();
@@ -1683,7 +1685,7 @@ fn parse_tag_attributes<E>(
 
         'inner_while_2_: while cursor < tag.len() {
             checkpoint_loop(iteration, checkpoint)?;
-            iteration = iteration.saturating_add(1);
+            iteration = iteration.within_limits_add(1);
 
             let candidate = {
                 let optional_candidate = tag[cursor..].chars().next();
@@ -1714,7 +1716,7 @@ fn parse_tag_attributes<E>(
 
         'inner_while_2_: while cursor < tag.len() {
             checkpoint_loop(iteration, checkpoint)?;
-            iteration = iteration.saturating_add(1);
+            iteration = iteration.within_limits_add(1);
 
             let candidate = {
                 let optional_candidate = tag[cursor..].chars().next();
@@ -1739,7 +1741,7 @@ fn parse_tag_attributes<E>(
 
             'inner_while_2_: while cursor < tag.len() {
                 checkpoint_loop(iteration, checkpoint)?;
-                iteration = iteration.saturating_add(1);
+                iteration = iteration.within_limits_add(1);
 
                 let candidate = {
                     let optional_candidate = tag[cursor..].chars().next();
@@ -1760,7 +1762,7 @@ fn parse_tag_attributes<E>(
             if let Some(quote) = tag[cursor..]
                 .chars()
                 .next()
-                .filter(|character_2| matches!(character_2, '\'' | '"'))
+                .reject(|character_2| !matches!(character_2, '\'' | '"'))
             {
                 match (quote.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
@@ -1768,7 +1770,7 @@ fn parse_tag_attributes<E>(
 
                 'inner_while_2_: while cursor < tag.len() {
                     checkpoint_loop(iteration, checkpoint)?;
-                    iteration = iteration.saturating_add(1);
+                    iteration = iteration.within_limits_add(1);
 
                     let candidate = {
                         let optional_candidate = tag[cursor..].chars().next();
@@ -1794,7 +1796,7 @@ fn parse_tag_attributes<E>(
 
                 'inner_while_2_: while cursor < tag.len() {
                     checkpoint_loop(iteration, checkpoint)?;
-                    iteration = iteration.saturating_add(1);
+                    iteration = iteration.within_limits_add(1);
 
                     let candidate = {
                         let optional_candidate = tag[cursor..].chars().next();
@@ -1852,25 +1854,25 @@ fn source_selector_weight(
     classes: &HashSet<String>,
     attributes: &HashMap<String, Option<String>>,
 ) -> usize {
-    let mut weight = 1usize.saturating_add(local_name.len());
+    let mut weight = 1usize.within_limits_add(local_name.len());
 
     match id {
         Some(id_2) => {
-            weight = weight.saturating_add(1).saturating_add(id_2.len());
+            weight = weight.within_limits_add(1).within_limits_add(id_2.len());
         },
         ::core::option::Option::None => {},
     }
 
     for class in classes {
-        weight = weight.saturating_add(1).saturating_add(class.len());
+        weight = weight.within_limits_add(1).within_limits_add(class.len());
     }
 
     for (name, value) in attributes {
-        weight = weight.saturating_add(1).saturating_add(name.len());
+        weight = weight.within_limits_add(1).within_limits_add(name.len());
 
         match value {
             Some(value_2) => {
-                weight = weight.saturating_add(1).saturating_add(value_2.len());
+                weight = weight.within_limits_add(1).within_limits_add(value_2.len());
             },
             ::core::option::Option::None => {},
         }
@@ -2267,7 +2269,7 @@ fn has_admitted_color_function_shape(value: &str, function: &str, open: usize) -
             rgb_channels_are_percent.get_or_insert(is_percent);
         }
 
-        component_count = component_count.saturating_add(1);
+        component_count = component_count.within_limits_add(1);
     }
 
     matches!(component_count, 3 | 4)
@@ -2378,7 +2380,7 @@ fn parse_stylesheet<E>(
 
     for parsed in StyleSheetParser::new(&mut parser, &mut rule_parser) {
         checkpoint_loop(rule_index, checkpoint)?;
-        rule_index = rule_index.saturating_add(1);
+        rule_index = rule_index.within_limits_add(1);
 
         let parsed_2 = match parsed {
             Ok(Some(matched_parsed)) => matched_parsed,
@@ -2519,10 +2521,10 @@ fn parse_stylesheet<E>(
             let rule_order = *source_order;
             let declaration_match_weight =
                 declarations.iter().fold(0usize, |total, declaration| {
-                    total.saturating_add(
+                    total.within_limits_add(
                         1usize
-                            .saturating_add(declaration.property.len())
-                            .saturating_add(declaration.value.len()),
+                            .within_limits_add(declaration.property.len())
+                            .within_limits_add(declaration.value.len()),
                     )
                 });
             let declarations_2: Arc<[Declaration]> = declarations.into();
@@ -2538,7 +2540,7 @@ fn parse_stylesheet<E>(
                 });
             }
 
-            *source_order = source_order.saturating_add(1);
+            *source_order = source_order.within_limits_add(1);
         }
     }
 
@@ -2558,7 +2560,7 @@ fn strip_css_comments<E>(
 
     while cursor < css.len() {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
         let tail = &css[cursor..];
 
         let character = {
@@ -2639,10 +2641,10 @@ fn split_selector_branches<'a, E>(
         match ch {
             '\'' | '"' if quote == Some(ch) => quote = None,
             '\'' | '"' if quote.is_none() => quote = Some(ch),
-            '[' if quote.is_none() => bracket_depth = bracket_depth.saturating_add(1),
-            ']' if quote.is_none() => bracket_depth = bracket_depth.saturating_sub(1),
-            '(' if quote.is_none() => paren_depth = paren_depth.saturating_add(1),
-            ')' if quote.is_none() => paren_depth = paren_depth.saturating_sub(1),
+            '[' if quote.is_none() => bracket_depth = bracket_depth.within_limits_add(1),
+            ']' if quote.is_none() => bracket_depth = bracket_depth.within_limits_subtract(1),
+            '(' if quote.is_none() => paren_depth = paren_depth.within_limits_add(1),
+            ')' if quote.is_none() => paren_depth = paren_depth.within_limits_subtract(1),
             ',' if quote.is_none() && bracket_depth == 0 && paren_depth == 0 => {
                 let checked_value = budget.charge_branch(selector_limit)?;
 
@@ -2752,7 +2754,7 @@ fn validate_unadmitted_selector(selector: &str) -> bool {
                 match ch {
                     '\'' | '"' => quote = Some(ch),
 
-                    '[' => bracket_depth = bracket_depth.saturating_add(1),
+                    '[' => bracket_depth = bracket_depth.within_limits_add(1),
                     ']' => {
                         match bracket_depth {
                             1 => {
@@ -2779,7 +2781,7 @@ fn validate_unadmitted_selector(selector: &str) -> bool {
             ::core::cmp::Ordering::Greater => {
                 match ch {
                     '\'' | '"' => quote = Some(ch),
-                    '(' => paren_depth = paren_depth.saturating_add(1),
+                    '(' => paren_depth = paren_depth.within_limits_add(1),
                     ')' => paren_depth -= 1,
                     _ => {}
                 }
@@ -3046,7 +3048,7 @@ fn parse_branch<E>(
             }
 
             '[' => {
-                bracket_depth = bracket_depth.saturating_add(1);
+                bracket_depth = bracket_depth.within_limits_add(1);
                 token.push(ch);
             }
             ']' => {
@@ -3061,7 +3063,7 @@ fn parse_branch<E>(
                 token.push(ch);
             }
             '(' => {
-                paren_depth = paren_depth.saturating_add(1);
+                paren_depth = paren_depth.within_limits_add(1);
                 token.push(ch);
             }
             ')' => {
@@ -3178,19 +3180,19 @@ fn parse_branch<E>(
             CompoundParse::Admitted(compound_2) => {
                 specificity.0 = specificity
                     .0
-                    .saturating_add(u32::from(compound_2.id.is_some()));
-                specificity.1 = specificity.1.saturating_add(
+                    .within_limits_add(u32::from(compound_2.id.is_some()));
+                specificity.1 = specificity.1.within_limits_add(
                     u32::try_from(
                         compound_2
                             .classes
                             .len()
-                            .saturating_add(compound_2.attributes.len()),
+                            .within_limits_add(compound_2.attributes.len()),
                     )
                     .unwrap_or(u32::MAX),
                 );
                 specificity.2 = specificity
                     .2
-                    .saturating_add(u32::from(compound_2.local_name.is_some()));
+                    .within_limits_add(u32::from(compound_2.local_name.is_some()));
                 parsed.push(compound_2);
             }
             CompoundParse::ValidButUnadmitted => {
@@ -3342,7 +3344,7 @@ fn flush_selector_token(
         return Err(SelectorTokenError::Invalid);
     }
 
-    let additional = 1usize.saturating_add(usize::from(pending.is_some()));
+    let additional = 1usize.within_limits_add(usize::from(pending.is_some()));
     let actual = match component_floor
         .checked_add(additional) {
         ::core::option::Option::Some(option_value) => option_value,
@@ -3815,7 +3817,7 @@ fn parse_declarations_with_limit<E>(
     let mut limit_exceeded = None;
     visit_style_declaration_boundaries_with_checkpoints(style, checkpoint, |boundary| {
         let current_order = order;
-        order = order.saturating_add(1);
+        order = order.within_limits_add(1);
         let declaration = if let Some(parsed) = parse_style_declaration(boundary.raw()) {
             Declaration {
                 property: parsed.property().to_owned(),
@@ -3832,7 +3834,7 @@ fn parse_declarations_with_limit<E>(
         };
 
         if declarations.len() >= maximum {
-            limit_exceeded = Some((maximum.saturating_add(1), maximum));
+            limit_exceeded = Some((maximum.within_limits_add(1), maximum));
             return Ok(false);
         }
 
@@ -3917,7 +3919,7 @@ fn resolve_inherited_text_value(
     initial: &str,
 ) -> Arc<str> {
     let value_3 = {
-        let optional_value = value.filter(|value_2| !value_2.is_empty());
+        let optional_value = value.reject(|value_2| value_2.is_empty());
 
         match optional_value {
             Some(matched_value) => matched_value,
@@ -3940,7 +3942,7 @@ fn resolve_optional_text_value(
     parent: Option<&Arc<str>>,
 ) -> Option<Arc<str>> {
     let value_3 = {
-        let optional_value = value.filter(|value_2| !value_2.is_empty());
+        let optional_value = value.reject(|value_2| value_2.is_empty());
 
         match optional_value {
             Some(matched_value) => matched_value,
@@ -3977,7 +3979,7 @@ fn resolve_white_space(value: Option<&str>, parent: HtmlWhiteSpace) -> HtmlWhite
 #[must_use]
 fn resolve_optional_color(value: Option<&Arc<str>>, parent: Option<&Arc<str>>) -> Option<Arc<str>> {
     let value_3 = {
-        let optional_value = value.filter(|value_2| !value_2.is_empty());
+        let optional_value = value.reject(|value_2| value_2.is_empty());
 
         match optional_value {
             Some(matched_value) => matched_value,
@@ -4012,7 +4014,7 @@ fn resolve_line_height(
     root: f64,
 ) -> LineHeight {
     let value_3 = {
-        let optional_value = value.map(str::trim).filter(|value_2| !value_2.is_empty());
+        let optional_value = value.map(str::trim).reject(|value_2| value_2.is_empty());
 
         match optional_value {
             Some(matched_value) => matched_value,
@@ -4080,7 +4082,7 @@ fn resolve_line_height(
 
 #[must_use]
 fn resolve_background(value: Option<&Arc<str>>, parent: Option<&Arc<str>>) -> Option<Arc<str>> {
-    let value_3 = value.filter(|value_2| !value_2.is_empty())?;
+    let value_3 = value.reject(|value_2| value_2.is_empty())?;
 
     if value_3.eq_ignore_ascii_case("initial") || value_3.eq_ignore_ascii_case("unset") {
         None
@@ -4101,16 +4103,17 @@ fn finite_positive(value: f64) -> Option<f64> {
     value
         .is_finite()
         .then_some(value)
-        .filter(|value_2| *value_2 > 0.0)
+        .reject(|value_2| !(*value_2 > 0.0))
 }
 
 #[must_use]
 fn bounded_positive(value: f64) -> Option<f64> {
-    finite_positive(value).filter(|value_2| *value_2 <= MAX_CSS_NUMERIC_VALUE)
+    finite_positive(value).reject(|value_2| !(*value_2 <= MAX_CSS_NUMERIC_VALUE))
 }
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use std::convert::Infallible;
 
@@ -4299,7 +4302,7 @@ mod tests {
         let boundaries = resolved
             .fragments
             .iter()
-            .filter_map(|fragment| match fragment {
+            .flat_map(|fragment| match fragment {
                 HtmlTextFragment::Text {
                     white_space,
                     boundary_white_space,
@@ -4350,7 +4353,7 @@ mod tests {
             let families = resolved
                 .fragments
                 .iter()
-                .filter_map(|fragment| match fragment {
+                .flat_map(|fragment| match fragment {
                     HtmlTextFragment::Text { typography, .. } => Some(&typography.font_family),
                     HtmlTextFragment::HardBreak => None,
                 })
@@ -4395,7 +4398,7 @@ mod tests {
             let boundaries = resolved
                 .fragments
                 .iter()
-                .filter_map(|fragment| match fragment {
+                .flat_map(|fragment| match fragment {
                     HtmlTextFragment::Text {
                         boundary_white_space,
                         ..
@@ -4438,7 +4441,7 @@ mod tests {
         let text = resolved
             .fragments
             .iter()
-            .filter_map(|fragment| match fragment {
+            .flat_map(|fragment| match fragment {
                 HtmlTextFragment::Text {
                     text, white_space, ..
                 } => Some((text.as_str(), *white_space)),
@@ -4461,7 +4464,7 @@ mod tests {
             resolved
                 .fragments
                 .iter()
-                .filter(|fragment| matches!(fragment, HtmlTextFragment::HardBreak))
+                .reject(|fragment| !matches!(fragment, HtmlTextFragment::HardBreak))
                 .count(),
             1
         );

@@ -21,6 +21,7 @@ Description=Boot complete
 #
 # Pulled in by the login window's unit rather than enabled, the same way the
 # login window is found: nothing on this machine enables a system unit.
+Requires=display-manager.service
 After=display-manager.service
 
 [Service]

@@ -11,6 +11,7 @@
 //! its value turns into. The module is behind `experimental_traverse`, as it was upstream, and
 //! its shape is not promised.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use core::{fmt::Debug, ops::Deref};
 
 use console_core_font_types::{
@@ -250,7 +251,7 @@ impl<'a> Iterator for FieldIter<'a, '_> {
   fn next(&mut self) -> Option<Self::Item> {
     let this = self.idx;
 
-    self.idx = self.idx.saturating_add(1);
+    self.idx = self.idx.within_limits_add(1);
 
     let Ok(field) = self.table.get_field(this);
 
@@ -315,7 +316,7 @@ impl<'a> Iterator for ArrayIter<'a, '_> {
   fn next(&mut self) -> Option<Self::Item> {
     let this = self.idx;
 
-    self.idx = self.idx.saturating_add(1);
+    self.idx = self.idx.within_limits_add(1);
 
     let Ok(item) = self.array.get(this);
 

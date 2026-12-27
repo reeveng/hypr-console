@@ -1,20 +1,21 @@
 #![forbid(unsafe_code)]
 
 use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_core_iteration::reject::*;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use console_browser_renderer::privacy::Browsing;
 use console_browser_renderer::{Effect, LocalRenderer, Packet, RendererChannel};
 use console_core_never::Never;
 use console_core_web_engine::{Request, encoded_request};
-use console_operating_system_process_supervision_local::{Forked, forked};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::{OFlags, fcntl_setfl};
-use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+use console_operating_system::program_lifetime::{Forked, forked};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
-use crate::downloads::{self, Staging};
+use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+use console_operating_system::{files::access, processes::sandbox::Isolation};
 
 pub(crate) enum PoolConnection {
   Open,
@@ -38,19 +39,11 @@ pub(crate) trait RendererProcesses: RendererChannel {
   fn connection(&mut self, channel: &OwnedFd) -> io::Result<PoolConnection>;
 
   fn temporary_profile(&mut self) -> io::Result<PathBuf>;
-
-  fn download_staging(&mut self) -> Result<Option<Staging>, Never>;
 }
 
 impl RendererProcesses for LocalRenderer {
   fn channel(&mut self) -> io::Result<(OwnedFd, OwnedFd)> {
-    let (channel, peer) = socketpair(
-      AddressFamily::UNIX,
-      SocketType::SEQPACKET,
-      SocketFlags::CLOEXEC,
-      None,
-    )?;
-    fcntl_setfl(&channel, OFlags::NONBLOCK)?;
+    let (channel, peer) = console_operating_system::sockets::packet_channel()?;
     Ok((channel, peer))
   }
 
@@ -59,13 +52,13 @@ impl RendererProcesses for LocalRenderer {
   }
 
   fn connection(&mut self, channel: &OwnedFd) -> io::Result<PoolConnection> {
-    let mut watched = [PollFd::new(channel, PollFlags::RDHUP)];
-    poll(&mut watched, Some(&Timespec::default()))?;
+    let mut watched = [WatchSource::new(channel, Conditions::INPUT_CLOSED)];
+    wait_sources(&mut watched, Some(&console_core_time::Duration::default()))?;
     let [ready] = watched;
 
     let closed = ready
-      .revents()
-      .intersects(PollFlags::HUP | PollFlags::RDHUP | PollFlags::ERR);
+      .observed()
+      .intersects(Conditions::CLOSED | Conditions::INPUT_CLOSED | Conditions::FAILED);
 
     Ok(PoolConnection::from(closed))
   }
@@ -75,19 +68,6 @@ impl RendererProcesses for LocalRenderer {
       console_core_temporary_directories::private("browser-chromium"),
     )
     .map_err(io::Error::other)
-  }
-
-  fn download_staging(&mut self) -> Result<Option<Staging>, Never> {
-    let root = downloads::LocalDownloads::run(downloads::folder());
-    Ok(
-      match root.and_then(|folder| downloads::LocalDownloads::run(Staging::new(&folder))) {
-        Ok(staging) => Some(staging),
-        Err(fault) => {
-          console_core_logging::warn!("browser downloads are unavailable: {fault}");
-          None
-        }
-      },
-    )
   }
 }
 
@@ -100,8 +80,15 @@ pub enum Renderer {
 }
 
 impl Renderer {
-  #[cfg(test)]
-  pub const ALL: [Self; 3] = [Self::WebKit, Self::Chromium, Self::Servo];
+  pub const ALL: [Self; 3] = [Self::Chromium, Self::WebKit, Self::Servo];
+
+  pub(crate) fn worker_name(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Chromium => "console-browser-renderer-chromium",
+      Self::WebKit => "console-browser-renderer-webkit",
+      Self::Servo => "console-browser-renderer-servo",
+    })
+  }
 
   pub fn label(self) -> Result<&'static str, Never> {
     Ok(match self {
@@ -123,7 +110,7 @@ impl std::fmt::Display for Renderer {
 pub struct Worker {
   pub channel: OwnedFd,
   engine: Engine,
-  _downloads: Option<Staging>,
+  selections: TemporaryPath,
 }
 
 enum Engine {
@@ -144,7 +131,7 @@ struct Pool {
   id: PoolId,
   control: OwnedFd,
   _process: Forked,
-  _profile: TemporaryPath,
+  profile: TemporaryPath,
 }
 
 impl Pool {
@@ -157,6 +144,9 @@ impl Pool {
     let Ok(profile) = TemporaryPath::directory(temporary_profile, |_, fault| {
       console_core_logging::warn!("removing temporary Chromium profile: {fault}")
     });
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_private_directory(&profile.join("selected")),
+    )?;
     let (control, peer) = services.channel()?;
     let Ok(mut command) = console_core_external_programs::command_for(executable);
     command
@@ -168,33 +158,19 @@ impl Pool {
       id,
       control,
       _process: process,
-      _profile: profile,
+      profile,
     })
   }
 
-  fn tab(
-    &self,
-    downloads: Option<Staging>,
-    services: &mut impl RendererProcesses,
-  ) -> io::Result<Worker> {
+  fn tab(&self, mode: Browsing, services: &mut impl RendererProcesses) -> io::Result<Worker> {
     let (channel, peer) = services.channel()?;
-    let directory = match downloads
-      .as_ref()
-      .and_then(|staging| staging.as_ref().to_str())
-    {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => "",
-    };
-    console_browser_renderer::send(
-      self.control.as_fd(),
-      &format!("tab {directory}"),
-      Some(&peer),
-    )
-    .run(services)?;
+    let selections = private_directory(&self.profile.join("selected"))?;
+    let Ok(request) = mode.attach("");
+    console_browser_renderer::send(self.control.as_fd(), &request, Some(&peer)).run(services)?;
     Ok(Worker {
       channel,
       engine: Engine::Shared(self.id),
-      _downloads: downloads,
+      selections,
     })
   }
 }
@@ -204,53 +180,55 @@ impl PrivateChromium {
   pub(crate) fn tab<Services: RendererProcesses>(
     &mut self,
     executable: &Path,
+    mode: Browsing,
   ) -> impl Effect<Worker, io::Error, Services> {
-    move |services: &mut Services| self.open_tab(executable, services)
+    move |services: &mut Services| self.open_tab(executable, mode, services)
   }
 
   fn open_tab(
     &mut self,
     executable: &Path,
+    mode: Browsing,
     services: &mut impl RendererProcesses,
   ) -> io::Result<Worker> {
-    let available = match self.pool.as_ref() {
-      Some(pool) => {
-        let connection = services.connection(&pool.control)?;
+    let reusable = self.reuse_tab(mode, services)?;
 
-        match connection {
-          PoolConnection::Open => Some(pool),
-          PoolConnection::Closed => None,
-        }
-      }
-      None => None,
-    };
-
-    match available {
-      Some(pool) => {
-        let Ok(staging) = services.download_staging();
-
-        match pool.tab(staging, services) {
-          Ok(tab) => return Ok(tab),
-          Err(fault) => match HostShutdown::from(matches!(
-            fault.kind(),
-            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-          )) {
-            HostShutdown::AlreadyStopped => {}
-            HostShutdown::Failed => return Err(fault),
-          },
-        }
-      }
-      None => {}
+    match reusable {
+      Some(tab) => Ok(tab),
+      None => self.new_pool(executable, mode, services),
     }
+  }
 
+  fn reuse_tab(
+    &self,
+    mode: Browsing,
+    services: &mut impl RendererProcesses,
+  ) -> io::Result<Option<Worker>> {
+    let pool = match self.pool.as_ref() {
+      Some(pool) => pool,
+      None => return Ok(None),
+    };
+    let connection = services.connection(&pool.control)?;
+
+    match connection {
+      PoolConnection::Closed => Ok(None),
+      PoolConnection::Open => pool.attach(mode, services),
+    }
+  }
+
+  fn new_pool(
+    &mut self,
+    executable: &Path,
+    mode: Browsing,
+    services: &mut impl RendererProcesses,
+  ) -> io::Result<Worker> {
     let id = PoolId(self.next_id);
     let next_id = self
       .next_id
       .checked_add(1)
       .ok_or_else(|| io::Error::other("private Chromium pool numbers exhausted"))?;
     let pool = Pool::start(executable, id, services)?;
-    let Ok(staging) = services.download_staging();
-    let tab = pool.tab(staging, services)?;
+    let tab = pool.tab(mode, services)?;
     self.next_id = next_id;
     self.pool = Some(pool);
     Ok(tab)
@@ -264,9 +242,9 @@ impl PrivateChromium {
       Some(pool) => pool.id,
       None => return Ok(()),
     };
-    let active = workers.find_map(|worker| match worker.engine {
-      Engine::Shared(used) => (used == id).then_some(()),
-      Engine::Dedicated { .. } => None,
+    let active = workers.find_map(|worker| {
+      let Ok(shared) = worker.pool();
+      shared.reject(|used| *used != id)
     });
 
     match LivePool::from(active.is_some()) {
@@ -278,21 +256,111 @@ impl PrivateChromium {
   }
 }
 
+impl Pool {
+  fn attach(
+    &self,
+    mode: Browsing,
+    services: &mut impl RendererProcesses,
+  ) -> io::Result<Option<Worker>> {
+    match self.tab(mode, services) {
+      Ok(tab) => Ok(Some(tab)),
+      Err(fault) => match HostShutdown::from(matches!(
+        fault.kind(),
+        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+      )) {
+        HostShutdown::AlreadyStopped => Ok(None),
+        HostShutdown::Failed => Err(fault),
+      },
+    }
+  }
+}
+
+fn selections_directory(path: PathBuf) -> Result<TemporaryPath, Never> {
+  TemporaryPath::directory(path, |_, fault| {
+    console_core_logging::warn!("cleaning up browser selection: {fault}");
+  })
+}
+
+fn private_directory(parent: &Path) -> io::Result<TemporaryPath> {
+  let directory = LocalTemporaryDirectories::run(private_under(parent, "selection"))
+    .map_err(io::Error::other)?;
+  let Ok(owned) = selections_directory(directory);
+  Ok(owned)
+}
+
+struct SelectionName<'a>(&'a std::ffi::OsStr);
+
+impl<'a> SelectionName<'a> {
+  fn from_path(path: &'a Path) -> io::Result<Self> {
+    path
+      .file_name()
+      .reject(|name| name.as_encoded_bytes().contains(&0))
+      .map(Self)
+      .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+  }
+}
+
+impl AsRef<Path> for SelectionName<'_> {
+  fn as_ref(&self) -> &Path {
+    Path::new(self.0)
+  }
+}
+
+const WEBKIT_SANDBOX_DIRECTORIES: [&str; 5] = [
+  "/sys/block",
+  "/sys/bus",
+  "/sys/class",
+  "/sys/dev",
+  "/sys/devices",
+];
+
 impl Worker {
+  pub(crate) fn share(&self, path: &Path) -> io::Result<String> {
+    let name = SelectionName::from_path(path)?;
+    let directory = private_directory(&self.selections)?;
+    let copy = directory.join(name);
+    access::copy_selection(path, &copy).run(&mut ())?;
+    let Ok(()) = directory.moved();
+    let Ok(url) = console_core_file_uniform_resource_locators::url(&copy);
+    Ok(url)
+  }
+
+  fn pool(&self) -> Result<Option<PoolId>, Never> {
+    Ok(match self.engine {
+      Engine::Shared(id) => Some(id),
+      Engine::Dedicated { .. } => None,
+    })
+  }
+
   #[must_use = "this effect does nothing until it is run"]
   pub fn start<Services: RendererProcesses>(
     executable: &Path,
   ) -> impl Effect<Self, io::Error, Services> {
     move |services: &mut Services| {
       let (channel, peer) = services.channel()?;
-      let Ok(mut command) = console_core_external_programs::command_for(executable);
-      command.env("TZ", "UTC").stdin(Stdio::from(peer));
+      let directory = services.temporary_profile()?;
+      let Ok(selections) = selections_directory(directory);
+      let Ok(mut command) = Isolation::Browser.command();
+
+      for path in WEBKIT_SANDBOX_DIRECTORIES {
+        command.args(["--dir", path]);
+      }
+
+      command
+        .arg("--ro-bind")
+        .arg(&selections)
+        .arg(&selections)
+        .arg("--ro-bind")
+        .arg(executable)
+        .arg("/renderer")
+        .args(["--", "/renderer"])
+        .stdin(Stdio::from(peer));
       let process = services.spawn(&mut command)?;
 
       Ok(Self {
         channel,
         engine: Engine::Dedicated { _process: process },
-        _downloads: None,
+        selections,
       })
     }
   }

@@ -34,7 +34,7 @@ pub struct LocalServiceManager;
 
 impl LocalServiceManager {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 

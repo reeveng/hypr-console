@@ -4,6 +4,8 @@
 //! Boundary IDs cannot be relationship endpoints and boundaries cannot nest, so no general
 //! cluster-anchor rewriting or recursive arena is needed for this native family.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::Error;
 use crate::layout_work::OperationLayoutWorkControl;
@@ -137,7 +139,7 @@ fn margins(config: &Value) -> TitleMargins {
         match config
             .pointer(&format!("/flowchart/subGraphTitleMargin/{key}"))
             .and_then(Value::as_f64)
-            .filter(|value| value.is_finite()) {
+            .reject(|value| !value.is_finite()) {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0.0,
         }
@@ -179,7 +181,7 @@ fn spacing(config: &Value, top: &str, local: &str, flowchart: &str) -> f64 {
     ]
     .into_iter()
     .flatten()
-    .filter_map(Value::as_f64)
+    .flat_map(Value::as_f64)
     .find(|value| value.is_finite() && !::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 50.0,
@@ -355,7 +357,7 @@ pub(super) fn layout(
 
             for mut edge in child.edges.drain(..) {
                 recursive_edges.insert(edge.id.clone());
-                work.charge_adapter(edge.points.len().saturating_add(1))?;
+                work.charge_adapter(edge.points.len().within_limits_add(1))?;
 
                 for point in &mut edge.points {
                     point.x += dx;
@@ -570,7 +572,7 @@ fn painted_bounds(
             .chain(
                 nodes
                     .iter()
-                    .filter_map(|node| {
+                    .flat_map(|node| {
                         let plan = plans.get(node.id.as_str())?;
 
                         if !plan.is_boundary {
@@ -610,7 +612,7 @@ fn painted_bounds(
             .chain(
                 edges
                     .iter()
-                    .filter_map(|edge| edge.label.as_ref())
+                    .flat_map(|edge| edge.label.as_ref())
                     .flat_map(|label| {
                         [
                             (label.x - label.width / 2.0, label.y - label.height / 2.0),

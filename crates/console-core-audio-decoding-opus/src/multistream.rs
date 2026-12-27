@@ -9,6 +9,8 @@
 //! [`Decoder::trim_pre_skip`] was asked, because a container usually says it
 //! once for the whole track rather than for the stream.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cmp::Ordering;
 
 use console_core_never::Never;
@@ -42,7 +44,7 @@ fn reframe(packet: &Packet<'_>) -> Result<Vec<u8>, Error> {
     Channels::Mono => 0,
   };
   let Ok(held) = fitted::<_, u32>(packet.frames.len());
-  let Ok(apart) = index(held.saturating_sub(1));
+  let Ok(apart) = index(held.within_limits_subtract(1));
   let toc = byte(u32::from(packet.toc.config).wrapping_shl(3) | stereo | 3)?;
   let count = byte(0x80 | held)?;
   let mut regular = vec![toc, count];
@@ -174,7 +176,7 @@ impl Decoder {
       lane.clear();
     }
 
-    let samples = match packet.filter(|data| !data.is_empty()) {
+    let samples = match packet.reject(|data| data.is_empty()) {
       Some(data) => self.decode_streams(data)?,
       None => self.conceal()?,
     };

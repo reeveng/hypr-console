@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -24,7 +26,7 @@ const MERMAID_BASE_FONT_SIZE_PX: f64 = 16.0;
 
 #[must_use]
 fn positive_font_size(value: Option<f64>) -> Option<f64> {
-    value.filter(|value_2| value_2.is_finite() && *value_2 > 0.0)
+    value.reject(|value_2| !value_2.is_finite() || !(*value_2 > 0.0))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,19 +213,19 @@ impl KanbanTypographyFacts {
     fn record_terminal(&mut self, facts: KanbanTypographyTerminalFacts) {
         self.visible_run_count = self
             .visible_run_count
-            .saturating_add(facts.visible_run_count);
+            .within_limits_add(facts.visible_run_count);
         self.inherited_font_family_run_count = self
             .inherited_font_family_run_count
-            .saturating_add(facts.inherited_font_family_run_count);
+            .within_limits_add(facts.inherited_font_family_run_count);
         self.unverified_font_family_run_count = self
             .unverified_font_family_run_count
-            .saturating_add(facts.unverified_font_family_run_count);
+            .within_limits_add(facts.unverified_font_family_run_count);
         self.inherited_font_size_run_count = self
             .inherited_font_size_run_count
-            .saturating_add(facts.inherited_font_size_run_count);
+            .within_limits_add(facts.inherited_font_size_run_count);
         self.unverified_font_size_run_count = self
             .unverified_font_size_run_count
-            .saturating_add(facts.unverified_font_size_run_count);
+            .within_limits_add(facts.unverified_font_size_run_count);
         self.parse_valid &= facts.parse_valid;
     }
 }

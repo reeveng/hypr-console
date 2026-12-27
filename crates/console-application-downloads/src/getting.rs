@@ -21,6 +21,7 @@
 //! its title and its number the way a song is named by its title and its id,
 //! so the same question answers whether it is already there.
 
+use console_core_iteration::reject::*;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -52,7 +53,7 @@ pub fn into<Places: Locations, Files: FileSystem>(
   kind: Kind,
 ) -> impl Effect<PathBuf, Never, (Places, Files)> {
   move |services: &mut (Places, Files)| match kind {
-    Kind::Sound => console_music_service::library::folder().run(services),
+    Kind::Sound => console_music_library::library::folder().run(services),
     Kind::Film => {
       let Ok(films) = Folder::Videos.user().run(&mut services.0);
 
@@ -300,7 +301,7 @@ pub fn matches_id(name: &OsStr, id: &str) -> Result<Have, Never> {
   let marked = bytes
     .iter()
     .enumerate()
-    .filter(|(_, byte)| **byte == b'[')
+    .reject(|(_, byte)| **byte != b'[')
     .any(|(offset, _)| {
       bytes
         .get(offset..)
@@ -344,12 +345,12 @@ pub fn copies(
   Ok(
     names
       .into_iter()
-      .filter(|name| {
+      .reject(|name| {
         let Ok(litter) = leftover(name);
         let stem = name.rsplit_once(" [").map(|(stem, _)| stem);
         let same = name.contains(&mark) || stem == Some(called.as_str()) || *name == untagged;
 
-        litter == Litter::No && name.ends_with(&format!(".{BOOK}")) && same
+        litter != Litter::No || !name.ends_with(&format!(".{BOOK}")) || !same
       })
       .collect(),
   )

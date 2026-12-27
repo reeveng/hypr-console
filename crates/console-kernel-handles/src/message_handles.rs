@@ -1,5 +1,6 @@
 //! Received handle values are stored inline up to the channel protocol limit.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use core::{array, fmt, iter, ops::Deref, slice};
 
 use console_core_number_conversion::index;
@@ -52,7 +53,7 @@ impl MessageHandles {
       .ok_or(HandleError::MessageTooLarge)?;
 
     *slot = handle;
-    self.len = self.len.saturating_add(1);
+    self.len = self.len.within_limits_add(1);
 
     Ok(())
   }

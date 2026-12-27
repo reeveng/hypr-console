@@ -8,8 +8,12 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["logging"]
+logging = ["dep:console-core-logging"]
+
 [dependencies]
 console-core-time.workspace = true
-console-core-logging = { workspace = true, features = ["std"] }
+console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never.workspace = true
 console-waiting.workspace = true

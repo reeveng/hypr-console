@@ -4,6 +4,7 @@
 //! mutation, while directed node adjacency is maintained incrementally to preserve Graphlib's
 //! counted JavaScript object-key semantics.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, btree_map};
 
 use console_core_perfect_hash::collections::FixedBuildHasher;
@@ -167,7 +168,7 @@ impl DirectedNodeAdjacency {
                     .expect("directed link index referenced a removed link");
                 debug_assert_eq!(link.v_array_index, v_array_index);
                 debug_assert_eq!(link.w_array_index, w_array_index);
-                link.count = link.count.saturating_add(1);
+                link.count = link.count.within_limits_add(1);
                 return;
             },
             ::core::option::Option::None => {},

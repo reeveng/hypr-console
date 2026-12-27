@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 
 use merman_model::families::pie::PieDiagramModel;
@@ -125,7 +127,7 @@ impl PiePreparedText {
             Some(inherited_font_stack.font_family_css()),
         );
 
-        match theme.filter(|_| base_size_active) {
+        match theme.reject(|_| !base_size_active) {
             Some(theme_3) => {
                 css.bind_base_font_size(config.as_value(), theme_3.typography().font_size_px());
             },
@@ -209,7 +211,7 @@ impl PiePreparedText {
             let occurrences = self.expected[role.index()]
                 .iter()
                 .enumerate()
-                .filter(|(_, text)| has_visible_pie_text(text))
+                .reject(|(_, text)| !has_visible_pie_text(text))
                 .map(|(index, _)| (::core::primitive::usize::wrapping_add(index, 1), ThemeVariant::Default))
                 .collect::<Vec<_>>();
             meter.charge(theme.family_mechanism_routes().len())?;
@@ -558,7 +560,7 @@ impl PieTextReceipt {
             self.validation = ReceiptValidation::TextMismatch;
         }
 
-        self.next[role_index] = self.next[role_index].saturating_add(1);
+        self.next[role_index] = self.next[role_index].within_limits_add(1);
 
         match (usize::from(text.is_some_and(has_visible_pie_text)), &mut self.visible[role_index]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }

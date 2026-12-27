@@ -1,5 +1,6 @@
 //! Context shared by operation records and their presentation feedback.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -8,7 +9,7 @@ use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::Duration;
-use rustix::time::{ClockId, clock_gettime};
+use console_operating_system_wall_clock_local::measurements;
 
 use crate::{
   Effect, TimingSources, lasted,
@@ -100,7 +101,7 @@ pub fn build<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, 
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn cpu_time() -> impl Effect<Option<Duration>, Never, crate::LocalTiming> {
-  |_: &mut crate::LocalTiming| lasted(clock_gettime(ClockId::ProcessCPUTime), "process CPU time")
+  |_: &mut crate::LocalTiming| lasted(measurements::process_time(), "process CPU time")
 }
 
 pub struct PresentedSearch<'a> {
@@ -145,7 +146,7 @@ fn process(entry: &Entry) -> Result<Option<(&str, u64)>, Never> {
 
 pub fn presented_searches(entries: &[Entry]) -> Result<Vec<PresentedSearch<'_>>, Never> {
   let mut frames: BTreeMap<_, Vec<_>> = BTreeMap::new();
-  let files = || entries.iter().filter(|entry| entry.who == "files");
+  let files = || entries.iter().reject(|entry| entry.who != "files");
 
   for entry in files() {
     let Ok(started) = match entry.what.as_str() {
@@ -177,7 +178,7 @@ pub fn presented_searches(entries: &[Entry]) -> Result<Vec<PresentedSearch<'_>>,
 
   Ok(
     files()
-      .filter(|entry| entry.what == "search")
+      .reject(|entry| entry.what != "search")
       .map(|search| {
         let presentation = (|| {
           let Ok(start) = number(search, "monotonic_ns");
@@ -222,7 +223,7 @@ mod tests {
     ];
     let entries: Vec<_> = records
       .iter()
-      .filter_map(|record| {
+      .flat_map(|record| {
         let Ok(entry) = crate::line::read(record);
 
         entry

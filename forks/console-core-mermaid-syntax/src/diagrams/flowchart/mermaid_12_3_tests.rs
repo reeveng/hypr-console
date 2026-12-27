@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use merman_model::families::flowchart::FlowDroppedSubgraphMember;
 
@@ -30,7 +31,7 @@ fn unclosed_label_recovery_reuses_quote_frames_without_losing_later_valid_labels
             .unwrap();
         let labels = tokens
             .iter()
-            .filter_map(|(_, token, _)| match token {
+            .flat_map(|(_, token, _)| match token {
                 Tok::NodeLabel(label) => Some(label),
                 _ => None,
             })
@@ -712,7 +713,7 @@ fn attached_edge_ids_preserve_editor_spans_references_and_rename_during_recovery
         let occurrences = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "A")
+            .reject(|symbol| symbol.name != "A")
             .collect::<Vec<_>>();
         assert_eq!(occurrences.len(), 2);
         assert_eq!(occurrences[0].role, EditorSemanticRole::Entity);

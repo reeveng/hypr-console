@@ -42,6 +42,7 @@
 //! again for every element, which is the whole of what would otherwise be a
 //! type.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use std::fmt;
 
@@ -486,7 +487,7 @@ fn past(shape: &mut Walk, open: &mut Vec<Opening>) -> Result<Finished, Error> {
       }
 
       open.truncate(
-        open.len().saturating_sub(
+        open.len().within_limits_subtract(
           open
             .iter()
             .rev()
@@ -1435,7 +1436,7 @@ impl Message {
     let Ok(limit) = index(MAX_MESSAGE_BYTES);
 
     match ::core::cmp::PartialOrd::partial_cmp(
-      &(whole.bytes.len().saturating_add(body.bytes.len())),
+      &(whole.bytes.len().within_limits_add(body.bytes.len())),
       &(limit),
     ) {
       Some(::core::cmp::Ordering::Greater) => return Err(Error::MessageTooLarge),
@@ -1638,6 +1639,7 @@ fn apply_header_field(message: &mut Message, one: &Value) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   type Failure = Box<dyn std::error::Error>;
@@ -1722,7 +1724,7 @@ mod tests {
       .get(12..16)
       .and_then(|four| four.first_chunk::<4>())
       .ok_or("a head")?;
-    let body = HEAD.saturating_add(u32::from_le_bytes(*fields));
+    let body = HEAD.within_limits_add(u32::from_le_bytes(*fields));
     let whole = u32::try_from(bytes.len())?;
     let Ok(mut counting) = Writing::new();
 

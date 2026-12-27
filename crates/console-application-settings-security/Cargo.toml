@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-operating-system.workspace = true
 console-core-computer-concepts.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-core-controls.workspace = true
@@ -21,7 +22,7 @@ console-lock-screen.workspace = true
 console-login-greeter.workspace = true
 console-login-pattern.workspace = true
 console-login-window.workspace = true
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 console-response-times.workspace = true

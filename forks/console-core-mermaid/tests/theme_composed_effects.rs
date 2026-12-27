@@ -1,5 +1,6 @@
 //! Classic/default composed-effect paint witnesses, plus public-preset markers.
 
+use console_core_iteration::reject::*;
 use merman::svg::{
     CanvasPaint, CanvasSpec, DiagramEffectSet, DiagramThemeCompiler, DiagramThemeSpec,
     EffectBinding, EffectColorSpace, EffectComposition, EffectGraph, EffectInput, EffectPrimitive,
@@ -165,9 +166,9 @@ fn independent_red_and_blue_shadows_reach_svg_png_and_localized_pdf() {
             let xml = roxmltree::Document::parse(document.svg()).unwrap();
             let filters: Vec<_> = xml
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("filter")
-                        && node
+                .reject(|node| {
+                    !node.has_tag_name("filter")
+                        || !node
                             .attribute("id")
                             .is_some_and(|id| id.contains("-theme-effect-"))
                 })
@@ -180,12 +181,12 @@ fn independent_red_and_blue_shadows_reach_svg_png_and_localized_pdf() {
             for filter in filters {
                 let merges: Vec<_> = filter
                     .children()
-                    .filter(|node| node.has_tag_name("feMerge"))
+                    .reject(|node| !node.has_tag_name("feMerge"))
                     .collect();
                 assert_eq!(merges.len(), 1);
                 let inputs: Vec<_> = merges[0]
                     .children()
-                    .filter(|node| node.has_tag_name("feMergeNode"))
+                    .reject(|node| !node.has_tag_name("feMergeNode"))
                     .map(|node| node.attribute("in").unwrap())
                     .collect();
                 assert_eq!(
@@ -199,8 +200,8 @@ fn independent_red_and_blue_shadows_reach_svg_png_and_localized_pdf() {
                 assert_eq!(
                     filter
                         .children()
-                        .filter(|node| node.has_tag_name("feGaussianBlur")
-                            && node.attribute("in") == Some("SourceAlpha"))
+                        .reject(|node| !node.has_tag_name("feGaussianBlur")
+                            || node.attribute("in") != Some("SourceAlpha"))
                         .count(),
                     2
                 );
@@ -381,11 +382,11 @@ fn shadow_writer_elides_only_srgb_identity_translations() {
             let xml = roxmltree::Document::parse(document.svg()).unwrap();
             let translated = offsets
                 .iter()
-                .filter(|[x, y]| *x != 0.0 || *y != 0.0)
+                .reject(|[x, y]| *x == 0.0 && *y == 0.0)
                 .count();
             assert_eq!(
                 xml.descendants()
-                    .filter(|node| node.has_tag_name("feOffset"))
+                    .reject(|node| !node.has_tag_name("feOffset"))
                     .count(),
                 if color_space == EffectColorSpace::Srgb {
                     translated * 2
@@ -611,11 +612,11 @@ fn sequence_native_message_width_and_glow_preserve_markers_at_zero_margin() {
                         let scale = f64::from(info.width) / view_box[2];
                         let x = ((midpoint - view_box[0]) * scale).round() as usize;
                         let cyan_rows = (0..info.height as usize)
-                            .filter(|y| {
+                            .reject(|y| {
                                 let pixel = &pixels[(y * info.width as usize + x) * 4..][..4];
-                                u16::from(pixel[1]) > u16::from(pixel[0]) + 50
-                                    && u16::from(pixel[2]) > u16::from(pixel[0]) + 50
-                                    && pixel[3] > 128
+                                !(u16::from(pixel[1]) > u16::from(pixel[0]) + 50)
+                                    || !(u16::from(pixel[2]) > u16::from(pixel[0]) + 50)
+                                    || !(pixel[3] > 128)
                             })
                             .count();
                         assert!(
@@ -728,7 +729,7 @@ fn assert_sequence_marker_pixels(document: &merman::RenderedDocument, visible: b
         });
         for attribute in node
             .attributes()
-            .filter(|attribute| matches!(attribute.name(), "marker-start" | "marker-end"))
+            .reject(|attribute| !matches!(attribute.name(), "marker-start" | "marker-end"))
         {
             if is_message {
                 markers.push(attribute.range());
@@ -756,15 +757,15 @@ fn assert_sequence_marker_pixels(document: &merman::RenderedDocument, visible: b
         let xml = roxmltree::Document::parse(svg).unwrap();
         let mut ranges: Vec<_> = xml
             .descendants()
-            .filter(|node| {
-                matches!(
+            .reject(|node| {
+                !matches!(
                     node.attribute("class"),
                     Some("messageLine0" | "messageLine1")
                 )
             })
             .flat_map(|node| {
                 node.attributes()
-                    .filter(|a| a.name() == "filter")
+                    .reject(|a| a.name() != "filter")
                     .map(|a| a.range())
             })
             .collect();
@@ -805,7 +806,7 @@ fn assert_sequence_marker_pixels(document: &merman::RenderedDocument, visible: b
                 .0
                 .iter()
                 .zip(control.as_chunks::<4>().0.iter())
-                .filter(|(a, b)| a != b)
+                .reject(|(a, b)| a == b)
                 .count()
                 > 5,
             "missing filtered {marker_name} pixels: {case}"

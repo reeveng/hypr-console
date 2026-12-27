@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use crate::zenuml::{
     ZENUML_FRAME_TITLE_CLASS, ZenumlArrowStyle, ZenumlCommentLayout, ZenumlCreationLayout,
@@ -160,7 +161,7 @@ pub(super) fn render_zenuml_diagram_svg_model(
     for participant in layout
         .participants
         .iter()
-        .filter(|participant| !creation_names.contains(participant.name.as_str()))
+        .reject(|participant| creation_names.contains(participant.name.as_str()))
     {
         render_participant(&mut out, participant, theme)?;
         theme_receipt.record_colors(&["actorBorderColor"]);

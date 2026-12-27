@@ -108,28 +108,28 @@ impl<'a> Gpos<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn script_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feature_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.script_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lookup_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.feature_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -141,7 +141,7 @@ impl<'a> Gpos<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -807,21 +807,21 @@ impl<'a> AnchorFormat1<'a> {
 
     pub fn anchor_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.anchor_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_coordinate_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -933,28 +933,28 @@ impl<'a> AnchorFormat2<'a> {
 
     pub fn anchor_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.anchor_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_coordinate_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn anchor_point_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_coordinate_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1078,35 +1078,35 @@ impl<'a> AnchorFormat3<'a> {
 
     pub fn anchor_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.anchor_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_coordinate_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_device_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_coordinate_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_device_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_device_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1191,7 +1191,7 @@ impl<'a> MarkArray<'a> {
 
     pub fn mark_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1202,7 +1202,7 @@ impl<'a> MarkArray<'a> {
         let Ok(value_15) = transforms::to_u64(mark_count);
 
         let end =
-            start.saturating_add(value_15.saturating_mul(MarkRecord::RAW_BYTE_LEN));
+            start.within_limits_add(value_15.within_limits_multiply(MarkRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1487,21 +1487,21 @@ impl<'a> SinglePosFormat1<'a> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(ValueFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(ValueFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1511,7 +1511,7 @@ impl<'a> SinglePosFormat1<'a> {
         let Ok(value_format) = self.value_format();
         let Ok(size_or_zero) = transforms::size_or_zero(<ValueRecord as ComputeSize>::compute_size(&value_format));
         let end =
-            start.saturating_add(size_or_zero);
+            start.within_limits_add(size_or_zero);
         Ok(start..end)
     }
 }
@@ -1649,28 +1649,28 @@ impl<'a> SinglePosFormat2<'a> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(ValueFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(ValueFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1682,7 +1682,7 @@ impl<'a> SinglePosFormat2<'a> {
 
         let Ok(value_format) = self.value_format();
         let Ok(size_or_zero) = transforms::size_or_zero(<ValueRecord as ComputeSize>::compute_size(&value_format));
-        let end = start.saturating_add(value_26.saturating_mul(
+        let end = start.within_limits_add(value_26.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -1944,35 +1944,35 @@ impl<'a> PairPosFormat1<'a> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_format1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(ValueFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(ValueFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_format2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_format1_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(ValueFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(ValueFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn pair_set_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_format2_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1983,7 +1983,7 @@ impl<'a> PairPosFormat1<'a> {
         let Ok(value_31) = transforms::to_u64(pair_set_count);
 
         let end =
-            start.saturating_add(value_31.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_31.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2115,7 +2115,7 @@ impl<'a> PairSet<'a> {
 
     pub fn pair_value_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2131,7 +2131,7 @@ impl<'a> PairSet<'a> {
             value_format1,
             value_format2,
         )));
-        let end = start.saturating_add(value_34.saturating_mul(
+        let end = start.within_limits_add(value_34.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -2428,56 +2428,56 @@ impl<'a> PairPosFormat2<'a> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_format1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(ValueFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(ValueFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn value_format2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_format1_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(ValueFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(ValueFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class_def1_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_format2_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class_def2_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.class_def1_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class1_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.class_def2_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class2_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.class1_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2495,7 +2495,7 @@ impl<'a> PairPosFormat2<'a> {
             value_format1,
             value_format2,
         )));
-        let end = start.saturating_add(value_40.saturating_mul(
+        let end = start.within_limits_add(value_40.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -2562,7 +2562,7 @@ impl ComputeSize for Class1Record<'_> {
         let (class2_count, value_format1, value_format2) = *args;
         let Ok(value_42) = transforms::to_u64(class2_count);
 
-        Ok(value_42.saturating_mul(
+        Ok(value_42.within_limits_multiply(
             match <Class2Record as ComputeSize>::compute_size(&(value_format1, value_format2)) {
                 Ok(width) => width,
                 Err(_invalid_class_record_width) => 0,
@@ -2803,21 +2803,21 @@ impl<'a> CursivePosFormat1<'a> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_exit_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2827,8 +2827,8 @@ impl<'a> CursivePosFormat1<'a> {
         let start = previous.end;
         let Ok(value_47) = transforms::to_u64(entry_exit_count);
 
-        let end = start.saturating_add(value_47
-                .saturating_mul(EntryExitRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_47
+                .within_limits_multiply(EntryExitRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3057,42 +3057,42 @@ impl<'a> MarkBasePosFormat1<'a> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn base_coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark_coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_class_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.base_coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark_class_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn base_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark_array_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -3213,7 +3213,7 @@ impl<'a> BaseArray<'a> {
 
     pub fn base_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3225,7 +3225,7 @@ impl<'a> BaseArray<'a> {
 
         let Ok(mark_class_count) = self.mark_class_count();
         let Ok(size_or_zero) = transforms::size_or_zero(<BaseRecord as ComputeSize>::compute_size(&mark_class_count));
-        let end = start.saturating_add(value_55.saturating_mul(
+        let end = start.within_limits_add(value_55.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -3306,7 +3306,7 @@ impl ComputeSize for BaseRecord<'_> {
         let mark_class_count = *args;
         let Ok(value_58) = transforms::to_u64(mark_class_count);
 
-        Ok(value_58.saturating_mul(Offset16::RAW_BYTE_LEN))
+        Ok(value_58.within_limits_multiply(Offset16::RAW_BYTE_LEN))
     }
 }
 
@@ -3467,42 +3467,42 @@ impl<'a> MarkLigPosFormat1<'a> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ligature_coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark_coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_class_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ligature_coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark_class_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ligature_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark_array_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -3630,7 +3630,7 @@ impl<'a> LigatureArray<'a> {
 
     pub fn ligature_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3641,7 +3641,7 @@ impl<'a> LigatureArray<'a> {
         let Ok(value_64) = transforms::to_u64(ligature_count);
 
         let end =
-            start.saturating_add(value_64.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_64.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3757,7 +3757,7 @@ impl<'a> LigatureAttach<'a> {
 
     pub fn component_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3769,7 +3769,7 @@ impl<'a> LigatureAttach<'a> {
 
         let Ok(mark_class_count) = self.mark_class_count();
         let Ok(size_or_zero) = transforms::size_or_zero(<ComponentRecord as ComputeSize>::compute_size(&mark_class_count));
-        let end = start.saturating_add(value_67.saturating_mul(
+        let end = start.within_limits_add(value_67.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -3850,7 +3850,7 @@ impl ComputeSize for ComponentRecord<'_> {
         let mark_class_count = *args;
         let Ok(value_70) = transforms::to_u64(mark_class_count);
 
-        Ok(value_70.saturating_mul(Offset16::RAW_BYTE_LEN))
+        Ok(value_70.within_limits_multiply(Offset16::RAW_BYTE_LEN))
     }
 }
 
@@ -4011,42 +4011,42 @@ impl<'a> MarkMarkPosFormat1<'a> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark1_coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark2_coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark1_coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_class_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark2_coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark1_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark_class_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark2_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.mark1_array_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -4167,7 +4167,7 @@ impl<'a> Mark2Array<'a> {
 
     pub fn mark2_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -4179,7 +4179,7 @@ impl<'a> Mark2Array<'a> {
 
         let Ok(mark_class_count) = self.mark_class_count();
         let Ok(size_or_zero) = transforms::size_or_zero(<Mark2Record as ComputeSize>::compute_size(&mark_class_count));
-        let end = start.saturating_add(value_76.saturating_mul(
+        let end = start.within_limits_add(value_76.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -4260,7 +4260,7 @@ impl ComputeSize for Mark2Record<'_> {
         let mark_class_count = *args;
         let Ok(value_79) = transforms::to_u64(mark_class_count);
 
-        Ok(value_79.saturating_mul(Offset16::RAW_BYTE_LEN))
+        Ok(value_79.within_limits_multiply(Offset16::RAW_BYTE_LEN))
     }
 }
 
@@ -4393,21 +4393,21 @@ impl<'a, T> ExtensionPosFormat1<'a, T> {
 
     pub fn pos_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn extension_lookup_type_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.pos_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn extension_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.extension_lookup_type_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }

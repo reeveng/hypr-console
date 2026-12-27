@@ -3,7 +3,7 @@
 use console_application_settings_controls::{Freshness, Reading, rows::unavailable};
 use console_bluetooth_client::device::Device;
 use console_core_never::Never;
-use console_events::again::always;
+use console_events_client::again::always;
 use console_panel_user_interface::page::{ActionOutcome, Page, Showing};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::{Effect, Event, EventGroup};
@@ -92,23 +92,39 @@ fn bluetooth_at<P: crate::BluetoothSettings>(
   looking: &Navigation,
   reading: Reading,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(Devices {
-    freshness,
-    shown,
-    power,
-    discovery,
-  }) = P::bluetooth(reading);
+  let Ok(devices) = P::bluetooth(reading);
 
-  match freshness {
+  match devices.freshness {
     Freshness::Unavailable => {
-      return unavailable("Bluetooth", shown.into_iter().map(|device| device.alias));
+      unavailable("Bluetooth", devices.shown.into_iter().map(|device| device.alias))
     }
-    Freshness::Preview | Freshness::Current => {}
+    Freshness::Preview | Freshness::Current => shown_bluetooth::<P>(looking, devices),
   }
+}
 
+fn shown_bluetooth<P: crate::BluetoothSettings>(
+  looking: &Navigation,
+  devices: Devices,
+) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let Ok(onto) = looking_at(looking);
+  let Ok(standing) = meeting_device(&onto, &devices.shown);
 
-  let standing = match onto {
+  match standing {
+    Some(device) => {
+      let Ok(back) = back_up(looking);
+
+      meeting_rows_with::<P>(&device, back)
+    }
+    None => {
+      let Ok(opens) = meeting(looking);
+
+      bluetooth_rows_with::<P>(devices.power, devices.discovery, devices.shown, opens)
+    }
+  }
+}
+
+fn meeting_device(onto: &Destination, shown: &[Device]) -> Result<Option<Device>, Never> {
+  Ok(match onto {
     Destination::Meeting(meeting) => shown
       .iter()
       .find(|device| device.address == meeting.address)
@@ -126,20 +142,7 @@ fn bluetooth_at<P: crate::BluetoothSettings>(
     | Destination::Wallpaper(_)
     | Destination::QuickWorkspace
     | Destination::QuickWorkspaceApps(_) => None,
-  };
-
-  match standing {
-    Some(device) => {
-      let Ok(back) = back_up(looking);
-
-      meeting_rows_with::<P>(&device, back)
-    }
-    None => {
-      let Ok(opens) = meeting(looking);
-
-      bluetooth_rows_with::<P>(power, discovery, shown, opens)
-    }
-  }
+  })
 }
 
 pub fn bluetooth_page(title: &str, looking: &Navigation) -> Result<Page, Never> {

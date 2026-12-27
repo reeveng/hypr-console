@@ -10,6 +10,7 @@ name = "console_core_audio_decoding_uncompressed"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
 console-core-audio-samples.workspace = true
 console-core-byte-streams.workspace = true

@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 mod common;
 
 use std::num::TryFromIntError;
@@ -101,12 +102,12 @@ fn rate_bytes(rate: &Rate) -> Result<Vec<u8>, TryFromIntError> {
     Rate::Whole(0) => (0, 0, 0),
     Rate::Whole(value) => {
       let shift = value.leading_zeros();
-      let exponent = u16::try_from(16414u32.saturating_sub(shift))?;
+      let exponent = u16::try_from(16414u32.within_limits_subtract(shift))?;
 
       (
         0,
         exponent,
-        u64::from(*value).wrapping_shl(32u32.saturating_add(shift)),
+        u64::from(*value).wrapping_shl(32u32.within_limits_add(shift)),
       )
     }
   };
@@ -200,7 +201,7 @@ fn file_bytes(case: &Case) -> Result<Vec<u8>, TryFromIntError> {
   }
 
   let body_len = length(&body)?;
-  let declared = body_len.saturating_add(4);
+  let declared = body_len.within_limits_add(4);
   let mut file = b"FORM".to_vec();
 
   file.extend(declared.to_be_bytes());

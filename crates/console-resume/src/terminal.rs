@@ -2,6 +2,8 @@
 //! terminal's PTY, scrollback, history and running jobs. Never turn foreground
 //! argv or an old terminal launch command into work to be performed again.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -12,7 +14,7 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_external_programs::shell::recognize;
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_operating_system_linux::processes::{CommandLine, ProcessId};
+use console_operating_system::processes::{CommandLine, ProcessId};
 
 const SEARCH_LIMIT: u32 = 64;
 const PROMPT: &str = r#"cd -- "$1" && exec "$0" -i"#;
@@ -29,89 +31,116 @@ enum Value {
   Separate,
 }
 
+#[derive(Clone, Copy)]
 enum Command {
   Flag(&'static str),
   Trailing,
 }
 
+#[derive(Clone, Copy)]
 struct Configuration {
   subcommand: Option<&'static str>,
   directory: Option<(&'static str, Value)>,
   command: Command,
 }
 
-fn configuration(binary: &str) -> Result<Option<Configuration>, Never> {
-  let attached = |flag| Some((flag, Value::Attached));
-  let separate = |flag| Some((flag, Value::Separate));
-
-  Ok(Some(match binary {
-    "alacritty" => Configuration {
+const TERMINALS: &[(&[&str], Configuration)] = &[
+  (
+    &["alacritty"],
+    Configuration {
       subcommand: None,
-      directory: separate("--working-directory"),
+      directory: Some(("--working-directory", Value::Separate)),
       command: Command::Flag("-e"),
     },
-    "foot" => Configuration {
+  ),
+  (
+    &["foot", "ghostty", "tilix"],
+    Configuration {
       subcommand: None,
-      directory: attached("--working-directory"),
+      directory: Some(("--working-directory", Value::Attached)),
       command: Command::Flag("-e"),
     },
-    "footclient" => Configuration {
+  ),
+  (
+    &["footclient"],
+    Configuration {
       subcommand: None,
-      directory: attached("--working-directory"),
+      directory: Some(("--working-directory", Value::Attached)),
       command: Command::Trailing,
     },
-    "ghostty" => Configuration {
+  ),
+  (
+    &["gnome-terminal"],
+    Configuration {
       subcommand: None,
-      directory: attached("--working-directory"),
-      command: Command::Flag("-e"),
-    },
-    "gnome-terminal" => Configuration {
-      subcommand: None,
-      directory: attached("--working-directory"),
+      directory: Some(("--working-directory", Value::Attached)),
       command: Command::Flag("--"),
     },
-    "kitty" => Configuration {
+  ),
+  (
+    &["kitty"],
+    Configuration {
       subcommand: None,
-      directory: separate("--directory"),
+      directory: Some(("--directory", Value::Separate)),
       command: Command::Trailing,
     },
-    "konsole" => Configuration {
+  ),
+  (
+    &["konsole"],
+    Configuration {
       subcommand: None,
-      directory: separate("--workdir"),
+      directory: Some(("--workdir", Value::Separate)),
       command: Command::Flag("-e"),
     },
-    "rio" => Configuration {
+  ),
+  (
+    &["rio"],
+    Configuration {
       subcommand: None,
-      directory: separate("--working-dir"),
+      directory: Some(("--working-dir", Value::Separate)),
       command: Command::Flag("-e"),
     },
-    "st" | "xterm" | "x-terminal-emulator" => Configuration {
+  ),
+  (
+    &["st", "xterm", "x-terminal-emulator"],
+    Configuration {
       subcommand: None,
       directory: None,
       command: Command::Flag("-e"),
     },
-    "terminator" | "xfce4-terminal" => Configuration {
+  ),
+  (
+    &["terminator", "xfce4-terminal"],
+    Configuration {
       subcommand: None,
-      directory: attached("--working-directory"),
+      directory: Some(("--working-directory", Value::Attached)),
       command: Command::Flag("-x"),
     },
-    "tilix" => Configuration {
+  ),
+  (
+    &["rxvt", "urxvt", "urxvtc"],
+    Configuration {
       subcommand: None,
-      directory: attached("--working-directory"),
+      directory: Some(("-cd", Value::Separate)),
       command: Command::Flag("-e"),
     },
-    "rxvt" | "urxvt" | "urxvtc" => Configuration {
-      subcommand: None,
-      directory: separate("-cd"),
-      command: Command::Flag("-e"),
-    },
-    "wezterm" | "wezterm-gui" => Configuration {
+  ),
+  (
+    &["wezterm", "wezterm-gui"],
+    Configuration {
       subcommand: Some("start"),
-      directory: separate("--cwd"),
+      directory: Some(("--cwd", Value::Separate)),
       command: Command::Flag("--"),
     },
-    _something_this_does_not_know => return Ok(None),
-  }))
+  ),
+];
+
+fn configuration(binary: &str) -> Result<Option<Configuration>, Never> {
+  Ok(
+    TERMINALS
+      .iter()
+      .find_map(|(names, terminal)| names.contains(&binary).then_some(*terminal)),
+  )
 }
 
 pub fn restore_command(arguments: &[String], pid: i32) -> Result<Option<Vec<String>>, Never> {
@@ -165,22 +194,11 @@ pub fn shell_directory(window: &Window, terminal: &Terminal) -> Result<Option<Pa
     Ok(pid) => pid,
     Err(_outside_linux_pid_range) => return Ok(None),
   };
-  let executable = match LocalFiles::run(ProcessId::from(pid).executable()) {
-    Ok(executable) => executable,
-    Err(_unavailable_process) => return Ok(None),
-  };
-  let name = match executable.file_name().and_then(std::ffi::OsStr::to_str) {
-    Some(name) => name,
-    None => return Ok(None),
-  };
-  let Ok(binary) = binary(name);
+  let Ok(recognized) = matches_terminal(pid, terminal, &window.first_class);
 
-  let Ok(configuration) = configuration(binary);
-  let Ok(selected) = terminal.matches(Path::new(binary), &window.first_class);
-
-  match (configuration, selected) {
-    (Some(_), _) | (None, Matches::Yes) => {}
-    (None, Matches::No) => return Ok(None),
+  match recognized {
+    Matches::Yes => {}
+    Matches::No => return Ok(None),
   }
 
   let Ok(shell) = shell_within(pid, ShellSelection::Unique);
@@ -190,6 +208,27 @@ pub fn shell_directory(window: &Window, terminal: &Terminal) -> Result<Option<Pa
 
     at
   }))
+}
+
+fn matches_terminal(pid: i32, terminal: &Terminal, class: &str) -> Result<Matches, Never> {
+  let executable = match LocalFiles::run(ProcessId::from(pid).executable()) {
+    Ok(executable) => executable,
+    Err(_unavailable_process) => return Ok(Matches::No),
+  };
+  let name = match executable.file_name().and_then(std::ffi::OsStr::to_str) {
+    Some(name) => name,
+    None => return Ok(Matches::No),
+  };
+  let Ok(binary) = binary(name);
+  let Ok(configuration) = configuration(binary);
+
+  Ok(configuration.map_or_else(
+    || {
+      let Ok(selected) = terminal.matches(Path::new(binary), class);
+      selected
+    },
+    |_known| Matches::Yes,
+  ))
 }
 
 struct OptionWord<'a> {
@@ -231,75 +270,97 @@ fn prompt(words: &[String]) -> Result<Occupant, Never> {
   })
 }
 
-fn options(
-  name: &str,
-  configuration: &Configuration,
-  arguments: &[String],
-  line: &mut Vec<String>,
-) -> Result<Occupant, Never> {
-  let mut saved = Occupant::default();
-  let mut remaining = arguments.iter();
-  let directory_flag = configuration.directory.map(|(flag, _)| flag);
+enum Parsed {
+  Next,
+  Finished,
+}
 
-  for _ in arguments {
-    let current = match remaining.next() {
-      Some(word) => word,
-      None => break,
-    };
+struct Options<'a> {
+  name: &'a str,
+  configuration: &'a Configuration,
+  remaining: std::slice::Iter<'a, String>,
+  line: &'a mut Vec<String>,
+  saved: Occupant,
+}
 
-    let subcommand = configuration
-      .subcommand
-      .filter(|command| *command == current);
-    let separate = directory_flag.filter(|flag| *flag == current);
-    let attached = current
-      .split_once('=')
-      .filter(|(key, _)| Some(*key) == directory_flag);
+impl<'a> Options<'a> {
+  fn read(mut self) -> Result<Occupant, Never> {
+    for _ in self.remaining.clone() {
+      let current = match self.remaining.next() {
+        Some(word) => word,
+        None => break,
+      };
+      let Ok(parsed) = self.accept(current);
 
-    match (subcommand, separate, attached) {
-      (Some(_), _, _) => continue,
-      (None, Some(_), _) => {
-        saved.directory = remaining.next().cloned();
-        continue;
+      match parsed {
+        Parsed::Next => {}
+        Parsed::Finished => break,
       }
-      (None, None, Some((_, at))) => {
-        saved.directory = Some(at.to_owned());
-        continue;
-      }
-      (None, None, None) => {}
     }
 
+    Ok(self.saved)
+  }
+
+  fn accept(&mut self, current: &'a String) -> Result<Parsed, Never> {
+    let directory_flag = self.configuration.directory.map(|(flag, _)| flag);
+    let subcommand = self
+      .configuration
+      .subcommand
+      .reject(|command| *command != current);
+    let separate = directory_flag.reject(|flag| *flag != current);
+    let attached = current
+      .split_once('=')
+      .reject(|(key, _)| Some(*key) != directory_flag);
+
+    match (subcommand, separate, attached) {
+      (Some(_), _, _) => {}
+      (None, Some(_), _) => self.saved.directory = self.remaining.next().cloned(),
+      (None, None, Some((_, at))) => self.saved.directory = Some(at.to_owned()),
+      (None, None, None) => return self.appearance(current),
+    }
+
+    Ok(Parsed::Next)
+  }
+
+  fn appearance(&mut self, current: &'a String) -> Result<Parsed, Never> {
     let Ok(value) = presentation(OptionWord {
-      terminal: name,
+      terminal: self.name,
       flag: current,
     });
 
     match value {
-      Some(Value::Attached) => line.push(current.clone()),
+      Some(Value::Attached) => self.line.push(current.clone()),
       Some(Value::Separate) => {
-        let argument = match remaining.next() {
+        let argument = match self.remaining.next() {
           Some(word) => word,
-          None => break,
+          None => return Ok(Parsed::Finished),
         };
-        line.extend([current.clone(), argument.clone()]);
+        self.line.extend([current.clone(), argument.clone()]);
       }
-      None => {
-        let rest = remaining.as_slice();
-        let candidate = match configuration.command {
-          Command::Flag(flag) => (current == flag).then_some(rest),
-          Command::Trailing => rest.is_empty().then_some(core::slice::from_ref(current)),
-        };
-        let Ok(found) = match candidate {
-          Some(words) => prompt(words),
-          None => break,
-        };
-        saved.directory = saved.directory.or(found.directory);
-        saved.shell = found.shell;
-        break;
-      }
+      None => return self.command(current),
     }
+
+    Ok(Parsed::Next)
   }
 
-  Ok(saved)
+  fn command(&mut self, current: &'a String) -> Result<Parsed, Never> {
+    let rest = self.remaining.as_slice();
+    let candidate = match self.configuration.command {
+      Command::Flag(flag) => (current == flag).then_some(rest),
+      Command::Trailing => rest.is_empty().then_some(core::slice::from_ref(current)),
+    };
+
+    match candidate {
+      Some(words) => {
+        let Ok(found) = prompt(words);
+        self.saved.directory = self.saved.directory.take().or(found.directory);
+        self.saved.shell = found.shell;
+      }
+      None => {}
+    }
+
+    Ok(Parsed::Finished)
+  }
 }
 
 pub(crate) fn restore(
@@ -318,12 +379,30 @@ pub(crate) fn restore(
   };
   let mut line = vec![first.clone()];
   line.extend(configuration.subcommand.map(str::to_owned));
-  let Ok(saved) = options(name, &configuration, rest, &mut line);
+  let Ok(saved) = Options {
+    name,
+    configuration: &configuration,
+    remaining: rest.iter(),
+    line: &mut line,
+    saved: Occupant::default(),
+  }
+  .read();
+  let Ok(()) = append_prompt(&mut line, configuration, occupant, &saved);
+
+  Ok(Some(line))
+}
+
+fn append_prompt(
+  line: &mut Vec<String>,
+  configuration: Configuration,
+  occupant: &Occupant,
+  saved: &Occupant,
+) -> Result<(), Never> {
   let directory = occupant
     .directory
     .as_ref()
     .or(saved.directory.as_ref())
-    .filter(|at| Path::new(at).is_absolute());
+    .reject(|at| !Path::new(at).is_absolute());
   let shell = occupant
     .shell
     .as_ref()
@@ -337,17 +416,22 @@ pub(crate) fn restore(
     (Some((flag, Value::Attached)), Some(at)) => line.push(format!("{flag}={at}")),
     (Some((flag, Value::Separate)), Some(at)) => line.extend([flag.to_owned(), at.clone()]),
     (None, Some(at)) => {
-      let prompt = match shell {
-        Some(executable) => executable,
-        None => "sh",
-      };
+      let prompt = shell.map_or("sh", |executable| executable);
       line.extend(["-e", "sh", "-c", PROMPT, prompt, at.as_str()].map(str::to_owned));
-      return Ok(Some(line));
+      return Ok(());
     }
     (_, None) => {}
   }
 
-  match (shell, configuration.command) {
+  append_shell(line, shell, configuration.command)
+}
+
+fn append_shell(
+  line: &mut Vec<String>,
+  shell: Option<&str>,
+  command: Command,
+) -> Result<(), Never> {
+  match (shell, command) {
     (Some(executable), Command::Flag(flag)) => {
       line.extend([flag.to_owned(), executable.to_owned()])
     }
@@ -355,7 +439,7 @@ pub(crate) fn restore(
     (None, _) => {}
   }
 
-  Ok(Some(line))
+  Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -364,53 +448,62 @@ enum ShellSelection {
   Unique,
 }
 
+struct ShellSearch {
+  select: ShellSelection,
+  queue: VecDeque<i32>,
+  examined: u32,
+  found: Option<i32>,
+}
+
+impl ShellSearch {
+  fn next(mut self) -> Result<Step<Self, Option<i32>>, Never> {
+    let candidate = match self.queue.pop_front() {
+      Some(candidate) => candidate,
+      None => return Ok(Step::Halt(self.found)),
+    };
+
+    self.examined = self.examined.within_limits_add(1);
+
+    match self.examined.cmp(&SEARCH_LIMIT) {
+      Ordering::Greater => Ok(Step::Halt(None)),
+      Ordering::Less | Ordering::Equal => self.examine(candidate),
+    }
+  }
+
+  fn examine(mut self, candidate: i32) -> Result<Step<Self, Option<i32>>, Never> {
+    let Ok(words) = argv_of(candidate);
+    let shell = words
+      .as_ref()
+      .and_then(|arguments| arguments.first())
+      .and_then(|word| {
+        let Ok(dialect) = recognize(word);
+
+        dialect
+      });
+
+    match (shell, self.select, self.found) {
+      (Some(_), ShellSelection::First, _) => return Ok(Step::Halt(Some(candidate))),
+      (Some(_), ShellSelection::Unique, Some(_)) => return Ok(Step::Halt(None)),
+      (Some(_), ShellSelection::Unique, None) => self.found = Some(candidate),
+      (None, _, _) => {
+        let Ok(more) = children(candidate);
+        self.queue.extend(more);
+      }
+    }
+
+    Ok(Step::Again(self))
+  }
+}
+
 fn shell_within(pid: i32, select: ShellSelection) -> Result<Option<i32>, Never> {
   let Ok(first) = children(pid);
-
-  let searched = console_core_iteration::iterate(
-    (VecDeque::from(first), 0_u32, None),
-    |(mut queue, examined, found)| {
-      let candidate = match queue.pop_front() {
-        Some(candidate) => candidate,
-        None => return Ok(Step::Halt(found)),
-      };
-
-      let examined_2 = examined.saturating_add(1);
-
-      match examined_2.cmp(&SEARCH_LIMIT) {
-        Ordering::Greater => return Ok(Step::Halt(None)),
-        Ordering::Less | Ordering::Equal => {}
-      }
-
-      let Ok(words) = argv_of(candidate);
-
-      let shell = words
-        .as_ref()
-        .and_then(|words_2| words_2.first())
-        .and_then(|word| {
-          let Ok(dialect) = recognize(word);
-
-          dialect
-        });
-
-      match shell {
-        Some(_known_shell) => {
-          return Ok(match (select, found) {
-            (ShellSelection::First, _) => Step::Halt(Some(candidate)),
-            (ShellSelection::Unique, Some(_)) => Step::Halt(None),
-            (ShellSelection::Unique, None) => Step::Again((queue, examined_2, Some(candidate))),
-          });
-        }
-        None => {}
-      }
-
-      let Ok(more) = children(candidate);
-
-      queue.extend(more);
-
-      Ok(Step::Again((queue, examined_2, found)))
-    },
-  );
+  let search = ShellSearch {
+    select,
+    queue: VecDeque::from(first),
+    examined: 0,
+    found: None,
+  };
+  let searched = console_core_iteration::iterate(search, ShellSearch::next);
 
   Ok(match searched {
     Ok(found) => found,

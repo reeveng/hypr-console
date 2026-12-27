@@ -1,5 +1,6 @@
 //! A configuration names the enum and every signature that shares a decision.
 
+use console_core_iteration::reject::*;
 use super::bool_enum_conversion;
 use clippy_utils::visitors::for_each_expr_without_closures;
 use rustc_abi::ExternAbi;
@@ -68,7 +69,7 @@ impl Decisions {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|value| {
+            .flat_map(|value| {
                 let table = value.as_table()?;
                 let field = |name| table.get(name)?.as_str().map(str::to_owned);
                 let members = table
@@ -163,7 +164,7 @@ fn identifier(text: &str) -> bool {
 
 fn identifiers(source: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut offset = 0;
-    tokenize(source, FrontmatterAllowed::No).filter_map(move |token| {
+    tokenize(source, FrontmatterAllowed::No).flat_map(move |token| {
         let start = offset;
         offset += token.len as usize;
         matches!(token.kind, TokenKind::Ident | TokenKind::RawIdent)
@@ -173,7 +174,7 @@ fn identifiers(source: &str) -> impl Iterator<Item = (usize, &str)> {
 
 fn significant_tokens(source: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut offset = 0;
-    tokenize(source, FrontmatterAllowed::No).filter_map(move |token| {
+    tokenize(source, FrontmatterAllowed::No).flat_map(move |token| {
         let start = offset;
         offset += token.len as usize;
         (!matches!(
@@ -191,7 +192,7 @@ fn method_names(source: &str) -> Vec<(usize, &str)> {
     tokens
         .iter()
         .enumerate()
-        .filter_map(|(index, &(offset, name))| {
+        .flat_map(|(index, &(offset, name))| {
             let previous = index.checked_sub(1).map(|prev| tokens[prev].1)?;
             let next = tokens.get(index + 1).map(|next| next.1);
             let qualified = previous == ":" && index >= 2 && tokens[index - 2].1 == ":";
@@ -285,7 +286,7 @@ fn single_macro_rule(source: &str, argument: &str) -> bool {
             .any(|tokens| tokens == ["$", argument, ":", "expr"])
         && words
             .windows(2)
-            .filter(|tokens| *tokens == ["$", argument])
+            .reject(|tokens| *tokens != ["$", argument])
             .count()
             == 2
 }
@@ -575,14 +576,14 @@ impl Family {
         let members = cx
             .tcx
             .hir_body_owners()
-            .filter_map(|id| self.member(cx, id).map(|member| (id, member)))
+            .flat_map(|id| self.member(cx, id).map(|member| (id, member)))
             .collect::<HashMap<_, _>>();
         // An Archmage wrapper and its implementation share one written signature.
-        let authored_members = members.values().filter(|member| !member.generated);
+        let authored_members = members.values().reject(|member| member.generated);
         if authored_members.clone().count() != self.members.len()
             || members
                 .values()
-                .filter(|member| member.generated)
+                .reject(|member| !member.generated)
                 .any(|generated| {
                     !authored_members.clone().any(|member| {
                         member.ident.source_equal(generated.ident)
@@ -912,7 +913,7 @@ impl Family {
         let map = cx.sess().source_map();
         let mut expected = self.sources.clone();
         let mut sites = HashSet::new();
-        for file in map.files().iter().filter(|file| file.cnum == LOCAL_CRATE) {
+        for file in map.files().iter().reject(|file| file.cnum != LOCAL_CRATE) {
             let Some(source) = file.src.as_ref() else {
                 continue;
             };

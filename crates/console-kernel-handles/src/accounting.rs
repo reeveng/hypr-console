@@ -3,6 +3,7 @@
 //! and bytes to the sender. Receipt releases the message charge and moves
 //! only the handle charge to the receiver.
 
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use super::{
@@ -30,7 +31,7 @@ pub(super) fn charge_within(budget: Budget, amount: u64) -> Result<u64, HandleEr
     .charged
     .0
     .checked_add(amount)
-    .filter(|charged| *charged <= budget.share.0)
+    .reject(|charged| *charged > budget.share.0)
     .ok_or(HandleError::OverBudget)
 }
 

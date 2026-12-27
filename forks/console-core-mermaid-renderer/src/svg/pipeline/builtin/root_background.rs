@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::Result;
 use cssparser::{Delimiter, Parser};
 use std::borrow::Cow;
@@ -20,7 +21,7 @@ impl RootBackgroundEdit {
 
     #[must_use]
     pub(crate) fn additional_len(&self) -> usize {
-        self.replacement.len().saturating_sub(self.range.len())
+        self.replacement.len().within_limits_subtract(self.range.len())
     }
 
     #[must_use]
@@ -114,7 +115,7 @@ pub(crate) fn set_root_background_color(
         ::core::option::Option::None => {},
     }
 
-    let insert_at = if svg.as_bytes().get(svg_end.saturating_sub(1)) == Some(&b'/') {
+    let insert_at = if svg.as_bytes().get(svg_end.within_limits_subtract(1)) == Some(&b'/') {
         ::core::primitive::usize::wrapping_sub(svg_end, 1)
     } else {
         svg_end

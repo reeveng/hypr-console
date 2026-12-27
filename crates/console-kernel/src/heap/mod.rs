@@ -19,6 +19,7 @@
 //! page mappings, interrupts and synchronization belong to the caller. The
 //! same allocator therefore runs over an ordinary borrowed buffer in tests.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 mod blocks;
 
 use core::alloc::Layout;
@@ -94,13 +95,6 @@ impl<'memory> Heap<'memory> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "the exclusive slice and checked alignment reserve space for the region header within the provided buffer"
-    )
-  )]
   pub fn add(&mut self, memory: &'memory mut [MaybeUninit<u8>]) -> Result<(), HeapError> {
     let length = u64::try_from(memory.len()).map_err(|_too_wide| HeapError::Overflow)?;
     let address =
@@ -109,6 +103,14 @@ impl<'memory> Heap<'memory> {
       .checked_next_multiple_of(UNIT)
       .ok_or(HeapError::Overflow)?;
     let limit = address.checked_add(length).ok_or(HeapError::Overflow)?;
+    self.align_region(memory, (address, start, limit))
+  }
+
+  fn align_region(
+    &mut self,
+    memory: &'memory mut [MaybeUninit<u8>],
+    (address, start, limit): (u64, u64, u64),
+  ) -> Result<(), HeapError> {
     let end = limit
       .checked_sub(limit.rem_euclid(UNIT))
       .ok_or(HeapError::Overflow)?;
@@ -128,6 +130,22 @@ impl<'memory> Heap<'memory> {
       .0
       .checked_add(bytes)
       .ok_or(HeapError::Overflow)?;
+    self.install_region(memory, (address, start, end), (bytes, capacity))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the exclusive slice and checked alignment reserve space for the region header within the provided buffer"
+    )
+  )]
+  fn install_region(
+    &mut self,
+    memory: &'memory mut [MaybeUninit<u8>],
+    (address, start, end): (u64, u64, u64),
+    (bytes, capacity): (u64, u64),
+  ) -> Result<(), HeapError> {
     let free = self
       .statistics
       .free
@@ -163,7 +181,7 @@ impl<'memory> Heap<'memory> {
       .bytes
       .0
       .checked_add(request.alignment.0)
-      .and_then(|bytes| bytes.checked_add(UNIT.saturating_mul(2)))
+      .and_then(|bytes| bytes.checked_add(UNIT.within_limits_multiply(2)))
       .ok_or(HeapError::Overflow)?;
 
     Ok(ByteCount(bytes))
@@ -175,6 +193,14 @@ impl<'memory> Heap<'memory> {
   }
 
   #[must_use]
+  pub fn owns(&self, at: NonNull<u8>) -> Result<Ownership, Never> {
+    let address = match u64::try_from(at.as_ptr().addr()) {
+      Ok(address) => address,
+      Err(_too_wide) => return Ok(Ownership::Elsewhere),
+    };
+    self.find_region(address)
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
@@ -182,11 +208,7 @@ impl<'memory> Heap<'memory> {
       reason = "the region list contains only initialized headers reserved by the heap, whose immutable borrow holds them live"
     )
   )]
-  pub fn owns(&self, at: NonNull<u8>) -> Result<Ownership, Never> {
-    let address = match u64::try_from(at.as_ptr().addr()) {
-      Ok(address) => address,
-      Err(_too_wide) => return Ok(Ownership::Elsewhere),
-    };
+  fn find_region(&self, address: u64) -> Result<Ownership, Never> {
     let mut region = self.regions;
 
     for _ in 0..self.statistics.capacity.0.div_euclid(UNIT) {
@@ -197,11 +219,7 @@ impl<'memory> Heap<'memory> {
 
       // SAFETY: region headers remain initialized and reserved for the entire lifetime of the heap.
       let held = unsafe { pointer.as_ref() };
-      let origin = match u64::try_from(pointer.as_ptr().addr()) {
-        Ok(origin) => origin,
-        Err(_too_wide) => return Ok(Ownership::Elsewhere),
-      };
-      let start = origin.saturating_add(UNIT);
+      let Ok(start) = region_start(pointer);
 
       match (address.cmp(&start), address.cmp(&held.end)) {
         (Ordering::Equal | Ordering::Greater, Ordering::Less) => return Ok(Ownership::Here),
@@ -212,6 +230,13 @@ impl<'memory> Heap<'memory> {
     Ok(Ownership::Elsewhere)
   }
 
+  pub fn allocate(&mut self, layout: Layout) -> Result<NonNull<u8>, HeapError> {
+    let request = Request::new(layout)?;
+    let (previous, pointer, block, fit) = self.first_fit(request)?;
+    self.take(previous, pointer, block, fit)?;
+    Ok(fit.at)
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
@@ -219,16 +244,15 @@ impl<'memory> Heap<'memory> {
       reason = "free-list links refer to initialized headers kept in the unavailable portion of the caller's borrowed storage"
     )
   )]
-  pub fn allocate(&mut self, layout: Layout) -> Result<NonNull<u8>, HeapError> {
-    let request = Request::new(layout)?;
+  fn first_fit(
+    &self,
+    request: Request,
+  ) -> Result<(Option<NonNull<Free>>, NonNull<Free>, Free, blocks::Fit), HeapError> {
     let mut current = self.free;
     let mut previous = None;
 
     for _ in 0..self.statistics.capacity.0.div_euclid(UNIT) {
-      let pointer = match current {
-        Some(pointer) => pointer,
-        None => break,
-      };
+      let pointer = current.ok_or(HeapError::Exhausted)?;
 
       // SAFETY: every free-list link names an initialized header in exclusively borrowed, unallocated memory.
       let block = unsafe { *pointer.as_ref() };
@@ -236,9 +260,7 @@ impl<'memory> Heap<'memory> {
 
       match found {
         Some(fit) => {
-          self.take(previous, pointer, block, fit)?;
-
-          return Ok(fit.at);
+          return Ok((previous, pointer, block, fit));
         }
         None => {
           previous = current;
@@ -263,6 +285,10 @@ impl<'memory> Heap<'memory> {
       Ownership::Elsewhere => return Err(HeapError::Foreign),
     }
 
+    self.return_allocation(at, request)
+  }
+
+  fn return_allocation(&mut self, at: NonNull<u8>, request: Request) -> Result<(), HeapError> {
     let free = self
       .statistics
       .free
@@ -282,13 +308,6 @@ impl<'memory> Heap<'memory> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "fit verifies the split and the heap owns the aligned prefix and suffix where it leaves free-list headers"
-    )
-  )]
   fn take(
     &mut self,
     previous: Option<NonNull<Free>>,
@@ -309,38 +328,7 @@ impl<'memory> Heap<'memory> {
       .ok_or(HeapError::Overflow)?;
     let mut next = block.next;
 
-    match fit.after.0 {
-      0 => {}
-      _remaining => {
-        let tail = blocks::advance(fit.at, fit.bytes)?;
-        let suffix = tail.cast::<Free>();
-
-        // SAFETY: the aligned suffix is at least a header long, lies within this free block, and does not overlap the allocation.
-        unsafe {
-          suffix.as_ptr().write(Free {
-            bytes: fit.after,
-            next,
-          })
-        };
-
-        next = Some(suffix);
-      }
-    }
-
-    match fit.before.0 {
-      0 => {}
-      _remaining => {
-        // SAFETY: the prefix is an aligned free block at least a header long, and the allocation starts after it.
-        unsafe {
-          pointer.as_ptr().write(Free {
-            bytes: fit.before,
-            next,
-          })
-        };
-
-        next = Some(pointer);
-      }
-    }
+    split_free_block(pointer, fit, &mut next)?;
 
     let Ok(()) = self.link(previous, next);
     self.statistics.free = ByteCount(free);
@@ -399,11 +387,36 @@ impl<'memory> Heap<'memory> {
       }
     }
 
+    self.insert_between(at, bytes, previous, next)
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the heap owns initialized free-list links and merge checks the bounds of the free block that receives the new header"
+    )
+  )]
+  fn insert_between(
+    &mut self,
+    at: NonNull<Free>,
+    bytes: ByteCount,
+    previous: Option<NonNull<Free>>,
+    next: Option<NonNull<Free>>,
+  ) -> Result<(), HeapError> {
     let (merged, block) = blocks::merge(at, Free { bytes, next }, previous)?;
 
     // SAFETY: add supplies exclusive borrowed memory and deallocate requires a live allocation; merge retains only unallocated neighboring blocks.
     unsafe { merged.as_ptr().write(block) };
 
+    self.link_merged(previous, merged)
+  }
+
+  fn link_merged(
+    &mut self,
+    previous: Option<NonNull<Free>>,
+    merged: NonNull<Free>,
+  ) -> Result<(), HeapError> {
     match previous.cmp(&Some(merged)) {
       Ordering::Equal => {}
       Ordering::Less | Ordering::Greater => {
@@ -413,6 +426,52 @@ impl<'memory> Heap<'memory> {
 
     Ok(())
   }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "fit verifies the split and the heap owns the aligned prefix and suffix where it leaves free-list headers"
+  )
+)]
+fn split_free_block(
+  pointer: NonNull<Free>,
+  fit: blocks::Fit,
+  next: &mut Option<NonNull<Free>>,
+) -> Result<(), HeapError> {
+  match fit.after.0 {
+    0 => {}
+    _remaining => {
+      let tail = blocks::advance(fit.at, fit.bytes)?;
+      let suffix = tail.cast::<Free>();
+
+      // SAFETY: the aligned suffix is at least a header long, lies within this free block, and does not overlap the allocation.
+      unsafe {
+        suffix.as_ptr().write(Free {
+          bytes: fit.after,
+          next: *next,
+        })
+      };
+
+      *next = Some(suffix);
+    }
+  }
+
+  Ok(match fit.before.0 {
+    0 => {}
+    _remaining => {
+      // SAFETY: the prefix is an aligned free block at least a header long, and the allocation starts after it.
+      unsafe {
+        pointer.as_ptr().write(Free {
+          bytes: fit.before,
+          next: *next,
+        })
+      };
+
+      *next = Some(pointer);
+    }
+  })
 }
 
 impl fmt::Display for HeapError {
@@ -428,3 +487,9 @@ impl fmt::Display for HeapError {
 }
 
 impl core::error::Error for HeapError {}
+
+fn region_start(pointer: NonNull<Region>) -> Result<u64, Never> {
+  let start =
+    u64::try_from(pointer.as_ptr().addr()).map_or(u64::MAX, |origin| origin.within_limits_add(UNIT));
+  Ok(start)
+}

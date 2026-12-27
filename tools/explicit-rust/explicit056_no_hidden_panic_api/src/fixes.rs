@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use clippy_utils::eq_expr_value;
 use clippy_utils::source::indent_of;
 use clippy_utils::sym;
@@ -41,7 +42,7 @@ fn fresh_name(source: &str, base: &str) -> String {
 fn slice_method(cx: &LateContext<'_>, call: &Expr<'_>) -> bool {
     let method = cx.typeck_results().type_dependent_def_id(call.hir_id);
     method
-        .filter(|id| cx.tcx.crate_name(id.krate).as_str() == "core")
+        .reject(|id| cx.tcx.crate_name(id.krate).as_str() != "core")
         .and_then(|id| cx.tcx.inherent_impl_of_assoc(id))
         .is_some_and(|id| {
             cx.tcx

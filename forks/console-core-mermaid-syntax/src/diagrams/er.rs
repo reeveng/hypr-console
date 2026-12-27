@@ -1,3 +1,8 @@
+use console_core_iteration::reject::*;
+
+#[cfg(feature = "editor-facts")]
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::diagrams::scan::{consume_line_ending, is_ecmascript_whitespace};
 #[cfg(feature = "editor-facts")]
 use crate::family::EditorFactsDemand;
@@ -421,7 +426,7 @@ impl ErDb {
         } else {
             raw_id.trim().to_string()
         };
-        self.subgraph_counter = self.subgraph_counter.saturating_add(1);
+        self.subgraph_counter = self.subgraph_counter.within_limits_add(1);
         let subgraph = ErSubgraph {
             classes: Vec::new(),
             css_styles: Vec::new(),
@@ -457,7 +462,7 @@ impl ErDb {
                 control.checkpoint()?;
             }
 
-            replayed = replayed.saturating_add(1);
+            replayed = replayed.within_limits_add(1);
 
             let Some(index) = frame.next else {
                 let frame_2 = frames.pop().expect("the current replay frame exists");
@@ -613,11 +618,11 @@ pub(crate) fn render_model_to_compat_json(
 
 #[must_use]
 fn split_styles(raw: &str) -> Vec<String> {
-    let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    let compact: String = raw.chars().reject(|c| c.is_whitespace()).collect();
     compact
         .split(',')
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .map(|s| s.to_string())
         .collect()
 }
@@ -687,7 +692,7 @@ impl ErSyntax {
         let mut emitted = 0usize;
         let controlled_events = self.events.into_iter().take_while(|_| {
             let active = !emitted.is_multiple_of(128) || control.checkpoint().is_ok();
-            emitted = emitted.saturating_add(1);
+            emitted = emitted.within_limits_add(1);
             active
         });
         let mut arena = ErActionArena::default();
@@ -1122,7 +1127,7 @@ impl ErEditorFactCollector {
                     self.in_relationship_role = false;
                     return;
                 }
-                let span = if end.saturating_sub(start) == name.len().saturating_add(2) {
+                let span = if end.within_limits_subtract(start) == name.len().within_limits_add(2) {
                     SourceSpan::new(start + 1, end - 1)
                 } else {
                     SourceSpan::new(start, end)
@@ -1210,7 +1215,7 @@ impl ErEditorFactCollector {
             Tok::Comment(comment) => {
                 if self.in_attribute_block {
                     let span = SourceSpan::new(start, end);
-                    let selection = if end.saturating_sub(start) >= 2 {
+                    let selection = if end.within_limits_subtract(start) >= 2 {
                         SourceSpan::new(start + 1, end - 1)
                     } else {
                         span
@@ -1512,7 +1517,7 @@ impl ErEditorFactCollector {
         end: usize,
     ) {
         let span = SourceSpan::new(start, end);
-        let selection = if end.saturating_sub(start) == name.len().saturating_add(2) {
+        let selection = if end.within_limits_subtract(start) == name.len().within_limits_add(2) {
             SourceSpan::new(start + 1, end - 1)
         } else {
             span
@@ -2380,7 +2385,7 @@ impl<'input> Lexer<'input> {
 
         self.pos = end;
         let raw = &self.input[start_word..end];
-        let tilde_count = raw.chars().filter(|&c| c == '~').count();
+        let tilde_count = raw.chars().reject(|&c| c != '~').count();
 
         if tilde_count >= 2 {
             return Some(Ok((start, Tok::AttrWord(raw.to_string()), self.pos)));

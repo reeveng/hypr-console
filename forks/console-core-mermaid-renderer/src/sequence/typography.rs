@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use merman_model::presentation::PresentationConfig;
@@ -266,8 +267,8 @@ impl SequenceResolvedTypography {
         base_typography: &SequenceBaseTypography,
     ) -> Result<Self, OperationWorkError> {
         let resolved_style = resolved_theme
-            .filter(|theme| {
-                theme.family_mechanism_routes().iter().any(|route| {
+            .reject(|theme| {
+                !theme.family_mechanism_routes().iter().any(|route| {
                     matches!(
                         route.mechanism(),
                         FamilyThemeMechanism::RuleFacet { target, .. } if target == role.target()
@@ -280,13 +281,13 @@ impl SequenceResolvedTypography {
             .transpose()?;
         let direct_typed_properties = DIRECT_SEQUENCE_TYPOGRAPHY_PROPERTIES
             .into_iter()
-            .filter(|property| {
+            .reject(|property| {
                 let (theme, style) = {
                     let optional_theme = resolved_theme.zip(resolved_style.as_ref());
 
                     match optional_theme {
                         Some((matched_theme, matched_style)) => (matched_theme, matched_style),
-                        ::core::option::Option::None => return false,
+                        ::core::option::Option::None => return true,
                     }
                 };
 
@@ -295,14 +296,14 @@ impl SequenceResolvedTypography {
 
                     match optional_origin {
                         Some(matched_origin) => matched_origin,
-                        ::core::option::Option::None => return false,
+                        ::core::option::Option::None => return true,
                     }
                 };
 
                 theme.rule_facet_disposition(
                     origin.rule_index(),
                     FamilyThemeRuleFacet::Typography(*property),
-                ) == Some(FamilyThemeDisposition::TypedAdapter)
+                ) != Some(FamilyThemeDisposition::TypedAdapter)
             })
             .collect::<BTreeSet<_>>();
         let mut typed_theme_properties = base_typography.typed_properties.clone();
@@ -314,13 +315,13 @@ impl SequenceResolvedTypography {
             );
         let config_overrides = DIRECT_SEQUENCE_TYPOGRAPHY_PROPERTIES
             .into_iter()
-            .filter(|property| role_config.config_owns(*property))
+            .reject(|property| !role_config.config_owns(*property))
             .collect::<BTreeSet<_>>();
         let fill_overrides = SequenceTextSurface::ALL
             .into_iter()
-            .filter(|surface| surface.role() == role)
-            .filter(|surface| {
-                effective_config
+            .reject(|surface| surface.role() != role)
+            .reject(|surface| {
+                !effective_config
                     .config_paint_overrides_typed_default(surface.mermaid_fill_owner_path())
             })
             .collect::<BTreeSet<_>>();

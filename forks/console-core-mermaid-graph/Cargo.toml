@@ -13,6 +13,8 @@ keywords = ["graph", "dagre", "graphlib"]
 categories = ["data-structures"]
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 hashbrown = { version = "0.17.1", default-features = false, features = ["equivalent"] }
 console-core-perfect-hash = { path = "../../crates/console-core-perfect-hash", features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }

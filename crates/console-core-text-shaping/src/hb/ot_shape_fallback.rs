@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::explicit_answers::{Flag, Flow, MarkClass, MarkOffsets, Orientation, Requirements};
 use crate::hb::buffer::GlyphSlice;
 use console_core_computer_concepts::Equality;
@@ -219,8 +221,8 @@ fn position_mark(
     {
       pos.x_offset = pos
         .x_offset
-        .saturating_add(base_extents.x_bearing)
-        .saturating_add({
+        .within_limits_add(base_extents.x_bearing)
+        .within_limits_add({
           let Ok(explicit_value) = direction.is_forward();
 
           match explicit_value {
@@ -228,8 +230,8 @@ fn position_mark(
             Flow::Backward => 0,
           }
         })
-        .saturating_sub(i32::wrapping_div(mark_extents.width, 2))
-        .saturating_sub(mark_extents.x_bearing);
+        .within_limits_subtract(i32::wrapping_div(mark_extents.width, 2))
+        .within_limits_subtract(mark_extents.x_bearing);
     }
 
     combining_class::AttachedBelowLeft
@@ -237,8 +239,8 @@ fn position_mark(
     | combining_class::AboveLeft => {
       pos.x_offset = pos
         .x_offset
-        .saturating_add(base_extents.x_bearing)
-        .saturating_sub(mark_extents.x_bearing);
+        .within_limits_add(base_extents.x_bearing)
+        .within_limits_subtract(mark_extents.x_bearing);
     }
 
     combining_class::AttachedAboveRight
@@ -246,21 +248,21 @@ fn position_mark(
     | combining_class::AboveRight => {
       pos.x_offset = pos
         .x_offset
-        .saturating_add(base_extents.x_bearing)
-        .saturating_add(base_extents.width)
-        .saturating_sub(mark_extents.width)
-        .saturating_sub(mark_extents.x_bearing);
+        .within_limits_add(base_extents.x_bearing)
+        .within_limits_add(base_extents.width)
+        .within_limits_subtract(mark_extents.width)
+        .within_limits_subtract(mark_extents.x_bearing);
     }
 
     _ => {
       pos.x_offset = pos
         .x_offset
-        .saturating_add(base_extents.x_bearing)
-        .saturating_add(i32::wrapping_div(
-          base_extents.width.saturating_sub(mark_extents.width),
+        .within_limits_add(base_extents.x_bearing)
+        .within_limits_add(i32::wrapping_div(
+          base_extents.width.within_limits_subtract(mark_extents.width),
           2,
         ))
-        .saturating_sub(mark_extents.x_bearing);
+        .within_limits_subtract(mark_extents.x_bearing);
     }
   }
 
@@ -281,25 +283,25 @@ fn position_mark(
     | combining_class::AttachedBelow => {
       match Flag::from(is_attached) {
         Flag::Clear => {
-          base_extents.height = base_extents.height.saturating_sub(y_gap);
+          base_extents.height = base_extents.height.within_limits_subtract(y_gap);
         }
         Flag::Set => {}
       }
 
       pos.y_offset = base_extents
         .y_bearing
-        .saturating_add(base_extents.height)
-        .saturating_sub(mark_extents.y_bearing);
+        .within_limits_add(base_extents.height)
+        .within_limits_subtract(mark_extents.y_bearing);
 
       match Equality::from((y_gap > 0) == (pos.y_offset > 0)) {
         Equality::Equal => {
-          base_extents.height = base_extents.height.saturating_sub(pos.y_offset);
+          base_extents.height = base_extents.height.within_limits_subtract(pos.y_offset);
           pos.y_offset = 0;
         }
         Equality::Unequal => {}
       }
 
-      base_extents.height = base_extents.height.saturating_add(mark_extents.height);
+      base_extents.height = base_extents.height.within_limits_add(mark_extents.height);
     }
 
     combining_class::DoubleAbove
@@ -310,28 +312,28 @@ fn position_mark(
     | combining_class::AttachedAboveRight => {
       match Flag::from(is_attached) {
         Flag::Clear => {
-          base_extents.y_bearing = base_extents.y_bearing.saturating_add(y_gap);
-          base_extents.height = base_extents.height.saturating_sub(y_gap);
+          base_extents.y_bearing = base_extents.y_bearing.within_limits_add(y_gap);
+          base_extents.height = base_extents.height.within_limits_subtract(y_gap);
         }
         Flag::Set => {}
       }
 
       pos.y_offset = base_extents
         .y_bearing
-        .saturating_sub(mark_extents.y_bearing.saturating_add(mark_extents.height));
+        .within_limits_subtract(mark_extents.y_bearing.within_limits_add(mark_extents.height));
 
       match Equality::from((y_gap > 0) == (pos.y_offset > 0)) {
         Equality::Unequal => {
           let correction = i32::wrapping_div((pos.y_offset).wrapping_neg(), 2);
-          base_extents.y_bearing = base_extents.y_bearing.saturating_add(correction);
-          base_extents.height = base_extents.height.saturating_sub(correction);
-          pos.y_offset = pos.y_offset.saturating_add(correction);
+          base_extents.y_bearing = base_extents.y_bearing.within_limits_add(correction);
+          base_extents.height = base_extents.height.within_limits_subtract(correction);
+          pos.y_offset = pos.y_offset.within_limits_add(correction);
         }
         Equality::Equal => {}
       }
 
-      base_extents.y_bearing = base_extents.y_bearing.saturating_sub(mark_extents.height);
-      base_extents.height = base_extents.height.saturating_add(mark_extents.height);
+      base_extents.y_bearing = base_extents.y_bearing.within_limits_subtract(mark_extents.height);
+      base_extents.height = base_extents.height.within_limits_add(mark_extents.height);
     }
 
     _ => {}
@@ -443,7 +445,7 @@ fn position_around_base_checked(
       Equality::Unequal => {
         let Ok(located) = ligature_component(info, lig_id, num_lig_components);
 
-        match located.filter(|number| *number != last_lig_component) {
+        match located.reject(|number| *number == last_lig_component) {
           Some(number) => {
             last_lig_component = number;
             last_combining_class = 255;

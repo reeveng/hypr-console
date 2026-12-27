@@ -3,6 +3,8 @@
 //! bounds_errors ROOT FACTS SOURCE ERROR_TYPE HELPER... [--write BACKUP_DIRECTORY]
 //! Run the existing EXPLICIT014 bounds policy on the promoted helpers afterwards.
 
+use console_core_iteration::reject::*;
+
 #[path = "../edits.rs"]
 #[expect(dead_code, reason = "this binary uses the edit planner without the application helpers used by the other migration commands")]
 mod edits;
@@ -156,15 +158,15 @@ fn plan_calls(
   let functions: BTreeMap<_, _> = ast
     .items
     .iter()
-    .filter_map(|item| match item {
+    .flat_map(|item| match item {
       Item::Fn(f) => Some((f.sig.ident.to_string(), f)),
       _ => None,
     })
     .collect();
   let typed: BTreeMap<_, _> = rows
     .iter()
-    .filter(|r| r["kind"] == "fn")
-    .filter_map(|r| Some((location(&r["ret"], file)?, r)))
+    .reject(|r| r["kind"] != "fn")
+    .flat_map(|r| Some((location(&r["ret"], file)?, r)))
     .collect();
   let mut helpers = BTreeSet::new();
   let mut callers = BTreeMap::new();
@@ -239,7 +241,7 @@ fn plan_calls(
     {
       infallible.insert(range);
     }
-    let Some(def) = row["def"].as_str().filter(|d| helpers.contains(*d)) else {
+    let Some(def) = row["def"].as_str().reject(|d| !helpers.contains(*d)) else {
       continue;
     };
     let range = location(&row["span"], file)

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::super::*;
 use merman_model::families::packet::PacketDiagramModel;
 
@@ -66,10 +68,10 @@ pub(crate) fn render_packet_diagram_svg_model(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty());
+        .reject(|title| title.is_empty());
     let title_from_meta = diagram_title
         .map(str::trim)
-        .filter(|title| !title.is_empty());
+        .reject(|title| title.is_empty());
     let terminal_title = title_from_semantic.or(title_from_meta);
     let label_role = crate::packet::PacketTextRole::Label;
     let byte_start_role = crate::packet::PacketTextRole::ByteStart;
@@ -151,7 +153,7 @@ pub(crate) fn render_packet_diagram_svg_model(
         out.checkpoint()?;
 
         'over_b_2: for b in &word.blocks {
-            emitted_blocks = emitted_blocks.saturating_add(1);
+            emitted_blocks = emitted_blocks.within_limits_add(1);
             let _ = write!(
                 &mut out,
                 r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" class="packetBlock"/>"#,

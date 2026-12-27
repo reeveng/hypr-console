@@ -4,6 +4,7 @@
 //! from upstream, before any of it was rewritten, so a change that moves one
 //! sample is a change that fails here.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::error::Error;
 use std::io::Cursor;
 
@@ -90,7 +91,7 @@ fn decode(file: &[u8]) -> Result<Decoded, Failure> {
       | AudioBufferRef::F64(_) => return Err(Failure::from("not f32")),
     }
 
-    packets = packets.saturating_add(1);
+    packets = packets.within_limits_add(1);
   }
 
   Ok(Decoded {

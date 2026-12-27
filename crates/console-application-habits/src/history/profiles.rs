@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
-use console_operating_system_linux::Effect;
+use console_operating_system::Effect;
 
 #[derive(Clone, Copy)]
 pub(super) enum Family {
@@ -188,7 +188,7 @@ fn registered(root: &Path, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, 
 
   for profile in ini
     .split("\n[")
-    .filter_map(|block| block.trim_start_matches('[').strip_prefix("Profile"))
+    .flat_map(|block| block.trim_start_matches('[').strip_prefix("Profile"))
   {
     let path = profile
       .lines()

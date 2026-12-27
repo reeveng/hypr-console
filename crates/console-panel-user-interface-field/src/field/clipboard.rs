@@ -18,7 +18,7 @@ use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
 use console_draw_surface::{KeyPress, KeyPressKind, Keysym};
-use console_operating_system_linux::latch::{self, Latch, LocalWakeups};
+use console_operating_system::latch::{self, Latch, LocalWakeups};
 
 const CAPACITY: u32 = 4;
 const COMMAND_MODIFIERS: u32 = 1 | KeyPress::CONTROL | (1 << 3) | (1 << 6);
@@ -176,7 +176,7 @@ impl Clipboard {
 
     match heard {
       Ok(_) => {}
-      Err(rustix::io::Errno::AGAIN) => return Ok(None),
+      Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => return Ok(None),
       Err(fault) => {
         console_core_logging::warn!("reading clipboard results: {fault}");
         return Ok(None);
@@ -199,9 +199,7 @@ impl Clipboard {
   }
 
   fn request(&mut self, request: Request) -> Result<Option<Effect>, Never> {
-    let Ok(turn) = Pending::handle(std::mem::take(&mut self.pending), request);
-    self.pending = turn.state;
-    Ok(turn.effect)
+    Pending::apply_to(&mut self.pending, request)
   }
 
   fn submit(&mut self, request: Request) -> Result<(), Never> {
@@ -337,7 +335,7 @@ fn perform(
       Ok(()) => match LocalPipes::run(|pipes: &mut LocalPipes| pipes.write(notify.as_fd(), &[1]))
       {
         Ok(_) => {}
-        Err(rustix::io::Errno::AGAIN | rustix::io::Errno::PIPE) => return Ok(()),
+        Err(fault) if matches!(fault.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe) => return Ok(()),
         Err(fault) => console_core_logging::warn!("waking clipboard editor: {fault}"),
       },
       Err(_editor_closed) => return Ok(()),

@@ -1,5 +1,6 @@
 //! Terminal fonts for Block's sanitized, unwrapped XHTML labels.
 
+use console_core_iteration::reject::*;
 use std::sync::Arc;
 
 use super::{InlineTextRun, TextMeasurer, TextMetrics, TextStyle, WrapMode};
@@ -88,7 +89,7 @@ impl TerminalFonts {
         match opening
             .attributes()
             .with_checks(false)
-            .filter_map(Result::ok)
+            .flat_map(Result::ok)
             .find(|attribute| attribute.key.as_ref().eq_ignore_ascii_case("style")) {
             Some(attribute) => {
                 let declarations =
@@ -152,7 +153,7 @@ impl TerminalFonts {
                     .get(index)
                     .into_iter()
                     .flatten()
-                    .filter(|run| !run.text.is_empty())
+                    .reject(|run| run.text.is_empty())
                     .map(|run| {
                         let style = run.terminal_style.as_deref().unwrap_or(base);
 

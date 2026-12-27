@@ -10,7 +10,6 @@
 //! anything -- so the figure is said at the moment it changes, where someone
 //! is already looking.
 
-use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::io;
 
@@ -19,12 +18,11 @@ pub use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Effect, Program, Programs};
 use console_core_never::Never;
 use console_core_words::Words;
-use console_sound_effects::SoundEffects;
 pub use console_sound_effects::preview::LocalPreview;
-use console_sound_effects::preview::PreviewServices;
 
+pub use crate::preview::preview;
 use crate::sound::{VolumeStep, volume_argument};
-use console_application_settings_controls::level::{Muted, Step, apply_step};
+use console_application_settings_controls::level::{Muted, Step};
 
 const NOTHING_HEARD: &str = "?";
 
@@ -55,34 +53,46 @@ impl Subcommand for ButtonPress {
 }
 
 pub fn asks(press: ButtonPress, device: &str, current: i32) -> Result<Vec<Vec<String>>, Never> {
-  let words = |arguments: &[&str]| arguments.iter().map(|word| (*word).to_string()).collect();
-  let step = match press {
-    ButtonPress::Up => Step(1),
-    ButtonPress::Down => Step(-1),
-    ButtonPress::Mute => return Ok(vec![words(&["set-sink-mute", device, "toggle"])]),
-    ButtonPress::MicMute => return Ok(vec![words(&["set-source-mute", device, "toggle"])]),
-  };
-
-  let Ok(next) = apply_step(current, step);
-  let mut requests = Vec::new();
-
-  match next.cmp(&current) {
-    Ordering::Less | Ordering::Greater => {
-      let Ok(volume) = volume_argument(VolumeStep {
-        from: current,
-        to: next,
-      });
-      requests.push(words(&["set-sink-volume", device, &volume]));
-    }
-    Ordering::Equal => {}
-  }
-
   match press {
-    ButtonPress::Up => requests.push(words(&["set-sink-mute", device, "0"])),
-    ButtonPress::Down | ButtonPress::Mute | ButtonPress::MicMute => {}
-  }
+    ButtonPress::Mute => mute_words(&["set-sink-mute", device, "toggle"]),
+    ButtonPress::MicMute => mute_words(&["set-source-mute", device, "toggle"]),
+    ButtonPress::Up => {
+      let Ok(mut requests) = stepped_volume(device, current, Step(1));
+      let Ok(unmute) = command_words(&["set-sink-mute", device, "0"]);
+      requests.push(unmute);
 
-  Ok(requests)
+      Ok(requests)
+    }
+    ButtonPress::Down => stepped_volume(device, current, Step(-1)),
+  }
+}
+
+fn mute_words(arguments: &[&str]) -> Result<Vec<Vec<String>>, Never> {
+  let Ok(words) = command_words(arguments);
+
+  Ok(vec![words])
+}
+
+fn command_words(arguments: &[&str]) -> Result<Vec<String>, Never> {
+  Ok(arguments.iter().map(|word| (*word).to_string()).collect())
+}
+
+fn stepped_volume(
+  device: &str,
+  current: i32,
+  step: Step,
+) -> Result<Vec<Vec<String>>, Never> {
+  let Ok(change) = VolumeStep::adjust(current, step);
+
+  match change {
+    Some(write) => {
+      let Ok(volume) = volume_argument(write);
+      let Ok(words) = command_words(&["set-sink-volume", device, &volume]);
+
+      Ok(vec![words])
+    }
+    None => Ok(Vec::new()),
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -104,30 +114,6 @@ pub fn sound_server<Dependency: Programs>(
   }
 }
 
-#[must_use = "this effect does nothing until it is run"]
-pub fn preview<Dependency: PreviewServices>(
-  sink: &str,
-  muted: Muted,
-  level: Option<i64>,
-) -> impl Effect<(), Never, Dependency> {
-  move |services: &mut Dependency| {
-    let Ok(effects) = SoundEffects::current().run(services.settings());
-
-    match (effects, muted, level, sink) {
-      (SoundEffects::On, Muted::No, Some(1..), "") => {}
-      (SoundEffects::On, Muted::No, Some(1..), output) => {
-        match console_sound_effects::play_volume(output).run(services) {
-          Ok(()) => {}
-          Err(fault) => console_core_logging::warn!("could not play the volume preview: {fault}"),
-        }
-      }
-      _silent => {}
-    }
-
-    Ok(())
-  }
-}
-
 pub fn volume_label(level: Option<&str>, muted: Muted) -> Result<String, Never> {
   match muted {
     Muted::Yes => Ok("Silent".to_string()),
@@ -145,7 +131,7 @@ pub fn level(said: &str) -> Result<Option<&str>, Never> {
   Ok(
     said
       .split_whitespace()
-      .filter_map(|word| {
+      .flat_map(|word| {
         let percent = word.trim_end_matches(',');
         let checked_value = percent.strip_suffix('%')?;
         let number = match checked_value.parse::<u32>() {
@@ -160,11 +146,36 @@ pub fn level(said: &str) -> Result<Option<&str>, Never> {
   )
 }
 
-pub fn muted(said: &str) -> Result<Muted, Never> {
-  match SuffixMatch::from(said.trim().ends_with("yes")) {
-    SuffixMatch::Found => Ok(Muted::Yes),
-    SuffixMatch::NotFound => Ok(Muted::No),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MuteReport {
+  Live,
+  Muted,
+  Unknown,
+}
+
+impl MuteReport {
+  pub fn read(said: &str) -> Result<Self, Never> {
+    let reply = said.trim();
+
+    Ok(match (reply, Muted::from(reply.ends_with("yes"))) {
+      ("Mute: no", _) => Self::Live,
+      (_, Muted::Yes) => Self::Muted,
+      (_, Muted::No) => Self::Unknown,
+    })
   }
+
+  pub fn for_display(self) -> Result<Muted, Never> {
+    Ok(match self {
+      Self::Muted => Muted::Yes,
+      Self::Live | Self::Unknown => Muted::No,
+    })
+  }
+}
+
+pub fn muted(said: &str) -> Result<Muted, Never> {
+  let Ok(report) = MuteReport::read(said);
+
+  report.for_display()
 }
 
 pub fn value(level: Option<&str>) -> Result<Option<i64>, Never> {
@@ -179,20 +190,6 @@ pub fn value(level: Option<&str>) -> Result<Option<i64>, Never> {
   };
 
   Ok(Some(value))
-}
-
-enum SuffixMatch {
-  Found,
-  NotFound,
-}
-
-impl ::core::convert::From<bool> for SuffixMatch {
-  fn from(suffix_matches: bool) -> Self {
-    match suffix_matches {
-      true => Self::Found,
-      false => Self::NotFound,
-    }
-  }
 }
 
 #[cfg(test)]
@@ -314,7 +311,10 @@ mod tests {
   #[test]
   fn what_mute_says_is_read_off_the_end_of_the_line() {
     assert_eq!(muted("Mute: yes"), Ok(Muted::Yes));
+    assert_eq!(muted("yes\n"), Ok(Muted::Yes));
     assert_eq!(muted("Mute: no"), Ok(Muted::No));
     assert_eq!(muted(""), Ok(Muted::No));
+    assert_eq!(MuteReport::read(""), Ok(MuteReport::Unknown));
+    assert_eq!(MuteReport::read("Mute: no"), Ok(MuteReport::Live));
   }
 }

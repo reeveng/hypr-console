@@ -1,5 +1,6 @@
 //! Model accounting independent of source construction and output execution.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(any(
     feature = "diagram-flowchart",
     feature = "diagram-swimlane",
@@ -164,11 +165,11 @@ pub fn model_complexity_from_radar(model: &RadarDiagramModel) -> ModelComplexity
     ]
     .into_iter()
     .flatten()
-    .fold(0usize, |total, value| total.saturating_add(value.len()));
+    .fold(0usize, |total, value| total.within_limits_add(value.len()));
     let axis_text_bytes = model.axes.iter().fold(0usize, |total, axis| {
         total
-            .saturating_add(axis.name.len())
-            .saturating_add(axis.label.len())
+            .within_limits_add(axis.name.len())
+            .within_limits_add(axis.label.len())
     });
     let (curve_items, curve_text_bytes) =
         model
@@ -176,21 +177,21 @@ pub fn model_complexity_from_radar(model: &RadarDiagramModel) -> ModelComplexity
             .iter()
             .fold((0usize, 0usize), |(items, text_bytes), curve| {
                 (
-                    items.saturating_add(curve.entries.len()),
+                    items.within_limits_add(curve.entries.len()),
                     text_bytes
-                        .saturating_add(curve.name.len())
-                        .saturating_add(curve.label.len()),
+                        .within_limits_add(curve.name.len())
+                        .within_limits_add(curve.label.len()),
                 )
             });
     ModelComplexity::new(
         model
             .axes
             .len()
-            .saturating_add(model.curves.len())
-            .saturating_add(curve_items),
+            .within_limits_add(model.curves.len())
+            .within_limits_add(curve_items),
         common_text_bytes
-            .saturating_add(axis_text_bytes)
-            .saturating_add(curve_text_bytes),
+            .within_limits_add(axis_text_bytes)
+            .within_limits_add(curve_text_bytes),
         0,
     )
 }
@@ -216,7 +217,7 @@ impl IshikawaComplexity {
             ]
             .into_iter()
             .flatten()
-            .fold(0usize, |total, value| total.saturating_add(value.len())),
+            .fold(0usize, |total, value| total.within_limits_add(value.len())),
             nesting_depth: 0,
         };
 
@@ -240,8 +241,8 @@ impl IshikawaComplexity {
         }
 
         while let Some((node, depth)) = pending.pop() {
-            complexity.nodes = complexity.nodes.saturating_add(1);
-            complexity.label_bytes = complexity.label_bytes.saturating_add(node.text.len());
+            complexity.nodes = complexity.nodes.within_limits_add(1);
+            complexity.label_bytes = complexity.label_bytes.within_limits_add(node.text.len());
             complexity.nesting_depth = complexity.nesting_depth.max(depth);
 
             for child in node.children.iter().rev() {
@@ -249,7 +250,7 @@ impl IshikawaComplexity {
                     && !visited[*child]
                 {
                     visited[*child] = true;
-                    pending.push((record, depth.saturating_add(1)));
+                    pending.push((record, depth.within_limits_add(1)));
                 }
             }
         }

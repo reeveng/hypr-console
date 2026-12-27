@@ -11,6 +11,7 @@
 //! test says so and stops. That is a machine without a desktop rather than a
 //! fault: the wire is still held by everything above.
 
+use console_core_iteration::reject::*;
 use std::error::Error;
 use std::io;
 use std::net::Shutdown;
@@ -22,7 +23,7 @@ use console_bus::messages::{Kind, Message, Value};
 use console_core_external_programs::Program;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_operating_system_linux::{run_shared, unix_stream};
+use console_operating_system::{run_shared, unix_stream};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 
 const PATH: &str = "/console/Bus";
@@ -63,7 +64,7 @@ fn answering<Reply: Send + 'static>(
       Ok(
         match (
           request.kind,
-          request.member.as_deref().filter(|name| *name == member),
+          request.member.as_deref().reject(|name| *name != member),
         ) {
           (Kind::Call, Some(_)) => {
             let Ok((answer, value)) = respond(request);

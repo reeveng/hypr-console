@@ -26,10 +26,10 @@ name = "console-screenshot"
 path = "src/bin/console-screenshot.rs"
 
 [dependencies]
-console-operating-system-processor-budget-local.workspace = true
+console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-core-internal-programs.workspace = true
 console-core-file-names.workspace = true
 console-core-file-uniform-resource-locators.workspace = true
@@ -56,7 +56,7 @@ console-program-lifetime.workspace = true
 console-core-number-conversion.workspace = true
 console-panel-user-interface.workspace = true
 console-response-times.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-core-state-machine.workspace = true
 console-actor.workspace = true
 

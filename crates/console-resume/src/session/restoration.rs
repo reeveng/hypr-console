@@ -1,6 +1,8 @@
 //! Match windows by their launch tag. Older sessions and windows managed by
 //! a shared process still have class, title and workspace as a fallback.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -98,18 +100,20 @@ impl<'a> Machine for Restoration<'a> {
       }
     }
 
-    match claims.placed.len().cmp(&claims.targets.windows.len()) {
-      Ordering::Less => {
-        let Ok(()) = effects.offer(Effect::Observe);
-      }
-      Ordering::Equal | Ordering::Greater => {}
-    }
+    let Ok(()) = claims.await_missing(effects);
 
     Ok(claims)
   }
 }
 
 impl<'a> Claims<'a> {
+  fn await_missing(&self, effects: &mut Queue<Effect<'a>>) -> Result<(), Never> {
+    match self.placed.len().cmp(&self.targets.windows.len()) {
+      Ordering::Less => effects.offer(Effect::Observe),
+      Ordering::Equal | Ordering::Greater => Ok(()),
+    }
+  }
+
   fn find(&self, client: &SessionClient) -> Result<Option<&'a Window>, Never> {
     let tags: BTreeSet<_> = client
       .tags
@@ -125,9 +129,9 @@ impl<'a> Claims<'a> {
       .targets
       .windows
       .iter()
-      .filter(|window| !self.placed.contains_key(&window.address));
+      .reject(|window| self.placed.contains_key(&window.address));
     let best = unclaimed
-      .filter_map(|saved| {
+      .flat_map(|saved| {
         match self.targets.tags.get(&saved.address) {
           Some(tag) => return tags.contains(tag.as_str()).then_some((4, saved)),
           None => {}
@@ -143,8 +147,8 @@ impl<'a> Claims<'a> {
         let in_workspace = saved.workspace_named == client.window.workspace_named;
         let titled = saved.title == client.window.title;
         let score = u8::from(in_workspace)
-          .saturating_mul(2)
-          .saturating_add(u8::from(titled));
+          .within_limits_multiply(2)
+          .within_limits_add(u8::from(titled));
         Some((score, saved))
       })
       .max_by_key(|(score, _)| *score)

@@ -9,6 +9,7 @@
 //! out to the channels afterwards. A packet may end part-way through; what
 //! was read stays and the rest is left at zero.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error};
@@ -146,7 +147,7 @@ fn decode_classes(
   let Ok(word) = index(u32::from(per_word));
   let mut value = code;
 
-  for _ in 0..word.saturating_sub(out.len()) {
+  for _ in 0..word.within_limits_subtract(out.len()) {
     let (quotient, _dropped) = split_digit(value, classifications)?;
 
     value = quotient;
@@ -224,9 +225,9 @@ impl Residue {
     let begin = bs.read_bits_leq32(24)?;
     let end = bs.read_bits_leq32(24)?;
     let partition_size_raw = bs.read_bits_leq32(24)?;
-    let partition_size = partition_size_raw.saturating_add(1);
+    let partition_size = partition_size_raw.within_limits_add(1);
     let classifications_raw = bs.bits_u8(6)?;
-    let classifications = classifications_raw.saturating_add(1);
+    let classifications = classifications_raw.within_limits_add(1);
     let classbook = bs.bits_u8(8)?;
 
     match end.cmp(&begin) {
@@ -282,7 +283,7 @@ impl Residue {
 
     let begin = self.begin.min(full_length);
     let end = self.end.min(full_length);
-    let parts = match end.saturating_sub(begin).checked_div(self.partition_size) {
+    let parts = match end.within_limits_subtract(begin).checked_div(self.partition_size) {
       Some(parts) => parts,
       None => return decode_error("vorbis: residue partitions have no size"),
     };
@@ -351,7 +352,7 @@ impl Residue {
   ) -> Result<(), Error> {
     let class_book = book(codebooks, u16::from(self.classbook))?;
     let Ok(count) = fitted::<_, u32>(members.len());
-    let full_length = half.min(MAX_HALF_BLOCK_SAMPLES).saturating_mul(count);
+    let full_length = half.min(MAX_HALF_BLOCK_SAMPLES).within_limits_multiply(count);
     let plan = self.plan(class_book, full_length)?;
 
     self.part_classes = vec![(0..plan.parts).map(|_| 0).collect()];
@@ -390,7 +391,7 @@ impl Residue {
 
     let last = plan
       .parts
-      .min(pass.first.saturating_add(u32::from(plan.per_word)));
+      .min(pass.first.within_limits_add(u32::from(plan.per_word)));
 
     for part in pass.first..last {
       let class = self.class_of(Place { channel: 0, part })?;
@@ -400,7 +401,7 @@ impl Residue {
         Some(vq_book) => {
           let start = plan
             .begin
-            .saturating_add(self.partition_size.saturating_mul(part));
+            .within_limits_add(self.partition_size.within_limits_multiply(part));
           let out = span_mut(
             &mut self.joined,
             Stretch {
@@ -489,7 +490,7 @@ impl Residue {
 
     let last = plan
       .parts
-      .min(pass.first.saturating_add(u32::from(plan.per_word)));
+      .min(pass.first.within_limits_add(u32::from(plan.per_word)));
 
     for part in pass.first..last {
       for (slot, member) in (0u32..).zip(members.iter_mut()) {
@@ -530,7 +531,7 @@ impl Residue {
       Some(vq_book) => {
         let start = plan
           .begin
-          .saturating_add(self.partition_size.saturating_mul(part));
+          .within_limits_add(self.partition_size.within_limits_multiply(part));
         let out = member.residue_span(Stretch {
           start,
           length: self.partition_size,
@@ -553,7 +554,7 @@ impl Residue {
       let samples = self
         .joined
         .chunks_exact(stride.max(1))
-        .filter_map(|group| group.get(slot));
+        .flat_map(|group| group.get(slot));
 
       for (out, sample) in member.residue.iter_mut().zip(samples) {
         *out = *sample;

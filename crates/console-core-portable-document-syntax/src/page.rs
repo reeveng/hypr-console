@@ -1,5 +1,6 @@
 //! Reading the pages of a PDF document.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::content::{TypedIter, UntypedIter};
 use crate::object::Array;
 use crate::object::Dict;
@@ -211,7 +212,7 @@ fn resolve_pages<'a>(
             ctx.clone(),
             resources_2.clone(),
             visited,
-            depth.saturating_add(1),
+            depth.within_limits_add(1),
           );
           explicit_value_9
         });

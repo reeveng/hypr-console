@@ -14,7 +14,7 @@ pub(crate) const PREFERENCE: [Renderer; 3] =
 
 pub(crate) struct Launch {
   pub(crate) first: Renderer,
-  pub(crate) retry_with: &'static [Renderer],
+  pub(crate) retry_with: Vec<Renderer>,
 }
 
 pub(crate) struct Start {
@@ -63,7 +63,7 @@ impl SingleEffectMachine for EngineStart {
   type Effect = Start;
 
   fn initialize(input: &Launch, _previous: Option<State>) -> Result<Turn, Never> {
-    starting(input.first, input.retry_with, None)
+    starting(input.first, input.retry_with.clone(), None)
   }
 
   fn handle(state: State, reply: io::Result<()>) -> Result<Turn, Never> {
@@ -97,7 +97,7 @@ impl SingleEffectMachine for EngineStart {
 
 fn starting(
   renderer: Renderer,
-  retry_with: &'static [Renderer],
+  retry_with: Vec<Renderer>,
   previous_failure: Option<(Renderer, io::Error)>,
 ) -> Result<Turn, Never> {
   Ok(Turn {
@@ -120,7 +120,7 @@ mod tests {
   fn failed_automatic_choices_start_the_next_available_engine() {
     let input = Launch {
       first: Renderer::Servo,
-      retry_with: &PREFERENCE,
+      retry_with: PREFERENCE.to_vec(),
     };
     let Ok(first) = EngineStart::initialize(&input, None);
     let started = EngineStart::run_effects(first, 3, &mut Vec::new(), |attempts, effect| {
@@ -145,7 +145,7 @@ mod tests {
   fn an_explicit_choice_reports_its_start_error() {
     let input = Launch {
       first: Renderer::WebKit,
-      retry_with: &[],
+      retry_with: Vec::new(),
     };
     let Ok(start) = EngineStart::initialize(&input, None);
     let started = EngineStart::run_effects(start, 1, &mut (), |(), effect| {

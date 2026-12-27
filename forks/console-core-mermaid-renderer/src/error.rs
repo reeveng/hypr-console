@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::sync::OnceLock;
 
 use merman_model::presentation::PresentationConfig;
@@ -121,13 +122,13 @@ impl ErrorSurfaceReceipt {
 
         match role {
             ErrorTextRole::Message => {
-                self.message_text_count = self.message_text_count.saturating_add(1);
+                self.message_text_count = self.message_text_count.within_limits_add(1);
             }
             ErrorTextRole::Version => {
-                self.version_text_count = self.version_text_count.saturating_add(1);
+                self.version_text_count = self.version_text_count.within_limits_add(1);
             }
             ErrorTextRole::Detail(index) => {
-                self.detail_text_counts[index] = self.detail_text_counts[index].saturating_add(1);
+                self.detail_text_counts[index] = self.detail_text_counts[index].within_limits_add(1);
             }
         }
     }
@@ -333,7 +334,7 @@ fn error_unsupported_routes(theme: Option<&ResolvedDiagramTheme>) -> Box<[ErrorU
         .family_mechanism_routes()
         .iter()
         .copied()
-        .filter_map(|route| {
+        .flat_map(|route| {
             if route.disposition() != FamilyThemeDisposition::Unsupported {
                 return None;
             }

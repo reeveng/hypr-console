@@ -65,21 +65,21 @@ impl<'a> Kerx<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn padding_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_tables_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.padding_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -87,7 +87,7 @@ impl<'a> Kerx<'a> {
         let Ok(n_tables) = self.n_tables();
         let Ok(previous) = self.n_tables_byte_range();
         let start = previous.end;
-        let end = start.saturating_add({ let Ok(explicit_value) = transforms::total_len_for_count::<Subtable, _>(self.data, start, n_tables); explicit_value });
+        let end = start.within_limits_add({ let Ok(explicit_value) = transforms::total_len_for_count::<Subtable, _>(self.data, start, n_tables); explicit_value });
         Ok(start..end)
     }
 }
@@ -200,21 +200,21 @@ impl<'a> Subtable<'a> {
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn tuple_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -224,7 +224,7 @@ impl<'a> Subtable<'a> {
         let Ok(value_14) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_14.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_14.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -339,28 +339,28 @@ impl<'a> Subtable0<'a> {
 
     pub fn n_pairs_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn search_range_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.n_pairs_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_selector_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.search_range_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_shift_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_selector_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -371,7 +371,7 @@ impl<'a> Subtable0<'a> {
         let Ok(value_8) = transforms::to_u64(n_pairs);
 
         let end =
-            start.saturating_add(value_8.saturating_mul(Subtable0Pair::RAW_BYTE_LEN));
+            start.within_limits_add(value_8.within_limits_multiply(Subtable0Pair::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

@@ -3,6 +3,7 @@
 //! block followed by a `None` block and evaluates the condition once.
 //! Unsigned integer matches accept u32 literals and a final wildcard block.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 use std::fmt::{self, Write};
 use std::io;
@@ -23,7 +24,7 @@ int console_not(int x) { return ~x; }
 uint console_not(uint x) { return ~x; }
 uint console_add(uint a, uint b) { return a + b; }
 uint console_sub(uint a, uint b) { return a - b; }
-uint console_saturating_sub(uint a, uint b) { return a - min(a, b); }
+uint console_within_limits_subtract(uint a, uint b) { return a - min(a, b); }
 uint console_abs_diff(uint a, uint b) { return max(a, b) - min(a, b); }
 uint console_mul(uint a, uint b) { return a * b; }
 uint console_div(uint a, uint b) { return a / b; }
@@ -807,7 +808,7 @@ impl<'a> Parser<'a> {
           operator,
         });
         pending.push(Expression::Read {
-          minimum: priority.saturating_add(1),
+          minimum: priority.within_limits_add(1),
         });
       }
     }
@@ -922,7 +923,7 @@ impl<'a> Parser<'a> {
         match operation {
           "wrapping_add" => Ok(Some("console_add")),
           "wrapping_sub" => Ok(Some("console_sub")),
-          "saturating_sub" => Ok(Some("console_saturating_sub")),
+          "within_limits_subtract" | "saturating_sub" => Ok(Some("console_within_limits_subtract")),
           "abs_diff" => Ok(Some("console_abs_diff")),
           "wrapping_mul" => Ok(Some("console_mul")),
           "wrapping_div" => Ok(Some("console_div")),
@@ -1014,5 +1015,21 @@ fn literal(number: &str) -> Result<String, ShaderError> {
       Ok(format!("{value}{suffix}"))
     }
     (None, None) => Ok(format!("{digits}{suffix}")),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{Dialect, Source, glsl};
+  use std::io;
+
+  #[test]
+  fn both_subtraction_names_produce_the_same_shader() -> io::Result<()> {
+    let translate = |body| glsl([1, 1, 1], Source { binding: "item", body }, Dialect::Map);
+    let current = translate("{ u32::within_limits_subtract(3u32, 5u32) }")?;
+    let original = translate("{ u32::saturating_sub(3u32, 5u32) }")?;
+    assert_eq!(current, original);
+    assert!(current.contains("return console_within_limits_subtract(3u, 5u);"));
+    Ok(())
   }
 }

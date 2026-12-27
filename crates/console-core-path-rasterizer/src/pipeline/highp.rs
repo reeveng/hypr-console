@@ -12,6 +12,7 @@ For some reason, we are almost 2x slower. Maybe because Skia uses clang's vector
 and we're using a manual implementation.
 */
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::TileCtx;
 use crate::{PixmapRef, PremultipliedColorU8, SpreadMode};
 use console_core_computer_concepts::Equality;
@@ -187,8 +188,8 @@ pub fn start(
   let Ok(bottom) = rect.bottom();
   let Ok(left) = rect.left();
   let Ok(right) = rect.right();
-  let tail = right.saturating_sub(left).wrapping_rem(STAGE_WIDTH);
-  let last_full = right.saturating_sub(tail);
+  let tail = right.within_limits_subtract(left).wrapping_rem(STAGE_WIDTH);
+  let last_full = right.within_limits_subtract(tail);
 
   for y in top..bottom {
     p.tail = STAGE_WIDTH;

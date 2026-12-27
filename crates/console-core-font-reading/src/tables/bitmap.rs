@@ -30,9 +30,11 @@ impl BitmapSize {
       let Ok(first_glyph_index) = record.first_glyph_index();
       let Ok(last_glyph_index) = record.last_glyph_index();
 
-      match RangeMembership::from((first_glyph_index..=last_glyph_index).contains(&glyph_id)) {
-        RangeMembership::Within => {}
-        RangeMembership::Outside => continue,
+      let glyphs = GlyphId::from(first_glyph_index)..=GlyphId::from(last_glyph_index);
+
+      match console_core_arithmetic::checked_in(glyph_id, glyphs) {
+        Ok(_) => {}
+        Err(_) => continue,
       }
 
       let Ok(value_2) = glyph_id.to_u32();
@@ -882,19 +884,5 @@ impl<'a> SomeTable<'a> for IndexSubtable<'a> {
     let Ok(explicit_value) = dyn_inner.get_field(idx);
 
     Ok(explicit_value)
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

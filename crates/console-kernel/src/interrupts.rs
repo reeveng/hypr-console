@@ -376,19 +376,23 @@ impl Gate {
       .checked_add(offset)
       .ok_or(TableError::Overflow)?;
 
-    let stack = match Equality::from(vector == DOUBLE_FAULT) {
-      Equality::Equal => Stack::DoubleFault,
-      Equality::Unequal => Stack::Interrupted,
-    };
-
-    let privilege = match Equality::from(vector == USER_SYSCALL) {
-      Equality::Equal => USER_PRIVILEGE,
-      Equality::Unequal => 0,
-    };
-    let Ok(gate) = Gate::with_privilege(Address(handler), stack, privilege);
-
-    Ok(gate)
+    interrupt_gate(vector, handler)
   }
+}
+
+fn interrupt_gate(vector: Vector, handler: u64) -> Result<Gate, TableError> {
+  let stack = match Equality::from(vector == DOUBLE_FAULT) {
+    Equality::Equal => Stack::DoubleFault,
+    Equality::Unequal => Stack::Interrupted,
+  };
+
+  let privilege = match Equality::from(vector == USER_SYSCALL) {
+    Equality::Equal => USER_PRIVILEGE,
+    Equality::Unequal => 0,
+  };
+  let Ok(gate) = Gate::with_privilege(Address(handler), stack, privilege);
+
+  Ok(gate)
 }
 
 pub fn table_pointer(base: Address, length: ByteCount) -> Result<[u8; 10], TableError> {
@@ -420,31 +424,22 @@ impl Arrival {
   #[must_use]
   pub fn of(vector: Vector) -> Result<Self, Never> {
     Ok(match vector.0 {
-      0 => Arrival::Exception(Exception::DivideError),
-      1 => Arrival::Exception(Exception::Debug),
-      2 => Arrival::Exception(Exception::NonMaskableInterrupt),
       3 => Arrival::Breakpoint,
-      4 => Arrival::Exception(Exception::Overflow),
-      5 => Arrival::Exception(Exception::BoundRangeExceeded),
-      6 => Arrival::Exception(Exception::InvalidOpcode),
-      7 => Arrival::Exception(Exception::DeviceNotAvailable),
-      8 => Arrival::Exception(Exception::DoubleFault),
-      10 => Arrival::Exception(Exception::InvalidTaskState),
-      11 => Arrival::Exception(Exception::SegmentNotPresent),
-      12 => Arrival::Exception(Exception::StackSegmentFault),
-      13 => Arrival::Exception(Exception::GeneralProtection),
-      14 => Arrival::Exception(Exception::PageFault),
-      16 => Arrival::Exception(Exception::FloatingPoint),
-      17 => Arrival::Exception(Exception::AlignmentCheck),
-      18 => Arrival::Exception(Exception::MachineCheck),
-      19 => Arrival::Exception(Exception::SimdFloatingPoint),
-      20 => Arrival::Exception(Exception::Virtualization),
-      21 => Arrival::Exception(Exception::ControlProtection),
-      9 | 15 | 22..=31 => Arrival::Exception(Exception::Reserved),
       32 => Arrival::Tick,
       255 => Arrival::Spurious,
+      0..=31 => return Self::exception(vector),
       _nobody_asked_for => Arrival::Unexpected,
     })
+  }
+
+  fn exception(vector: Vector) -> Result<Self, Never> {
+    let exception = EXCEPTIONS
+      .iter()
+      .find_map(|(number, kind, _)| (*number == vector.0).then_some(*kind));
+    Ok(Arrival::Exception(match exception {
+      Some(known) => known,
+      None => Exception::Reserved,
+    }))
   }
 
   pub fn action(self) -> Result<InterruptAction, Never> {
@@ -473,29 +468,48 @@ impl LocalController {
   }
 }
 
+const EXCEPTIONS: [(u64, Exception, &str); 19] = [
+  (0, Exception::DivideError, "divide error"),
+  (1, Exception::Debug, "debug exception"),
+  (2, Exception::NonMaskableInterrupt, "non-maskable interrupt"),
+  (4, Exception::Overflow, "overflow"),
+  (5, Exception::BoundRangeExceeded, "bound range exceeded"),
+  (6, Exception::InvalidOpcode, "invalid opcode"),
+  (7, Exception::DeviceNotAvailable, "device not available"),
+  (8, Exception::DoubleFault, "double fault"),
+  (
+    10,
+    Exception::InvalidTaskState,
+    "invalid task state segment",
+  ),
+  (11, Exception::SegmentNotPresent, "segment not present"),
+  (12, Exception::StackSegmentFault, "stack-segment fault"),
+  (13, Exception::GeneralProtection, "general protection fault"),
+  (14, Exception::PageFault, "page fault"),
+  (16, Exception::FloatingPoint, "x87 floating-point error"),
+  (17, Exception::AlignmentCheck, "alignment check"),
+  (18, Exception::MachineCheck, "machine check"),
+  (
+    19,
+    Exception::SimdFloatingPoint,
+    "SIMD floating-point exception",
+  ),
+  (20, Exception::Virtualization, "virtualization exception"),
+  (
+    21,
+    Exception::ControlProtection,
+    "control protection exception",
+  ),
+];
+
 impl fmt::Display for Exception {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    to.write_str(match self {
-      Exception::DivideError => "divide error",
-      Exception::Debug => "debug exception",
-      Exception::NonMaskableInterrupt => "non-maskable interrupt",
-      Exception::Overflow => "overflow",
-      Exception::BoundRangeExceeded => "bound range exceeded",
-      Exception::InvalidOpcode => "invalid opcode",
-      Exception::DeviceNotAvailable => "device not available",
-      Exception::DoubleFault => "double fault",
-      Exception::InvalidTaskState => "invalid task state segment",
-      Exception::SegmentNotPresent => "segment not present",
-      Exception::StackSegmentFault => "stack-segment fault",
-      Exception::GeneralProtection => "general protection fault",
-      Exception::PageFault => "page fault",
-      Exception::FloatingPoint => "x87 floating-point error",
-      Exception::AlignmentCheck => "alignment check",
-      Exception::MachineCheck => "machine check",
-      Exception::SimdFloatingPoint => "SIMD floating-point exception",
-      Exception::Virtualization => "virtualization exception",
-      Exception::ControlProtection => "control protection exception",
-      Exception::Reserved => "an exception the processor reserves",
+    let message = EXCEPTIONS
+      .iter()
+      .find_map(|(_, kind, text)| (self == kind).then_some(*text));
+    to.write_str(match message {
+      Some(description) => description,
+      None => "an exception the processor reserves",
     })
   }
 }
@@ -552,6 +566,7 @@ impl fmt::Display for TableError {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use alloc::format;
   use alloc::vec::Vec;
 
@@ -635,7 +650,7 @@ mod tests {
       Some(HANDLER.0.to_le_bytes().as_slice())
     );
     assert_eq!(written.get(102..104), Some([0x68, 0x00].as_slice()));
-    assert_eq!(written.iter().filter(|byte| **byte != 0).count(), 17);
+    assert_eq!(written.iter().reject(|byte| **byte == 0).count(), 17);
 
     Ok(())
   }

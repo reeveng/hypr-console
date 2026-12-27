@@ -3,27 +3,23 @@
 
 #![forbid(unsafe_code)]
 
+pub mod keys;
+pub mod privacy;
+pub mod tracking;
+
 use std::cmp::Ordering;
 use std::fs::File;
-use std::io::{self, IoSlice, IoSliceMut, Write};
-use std::mem::MaybeUninit;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::io::{self, Write};
+use std::os::fd::{BorrowedFd, OwnedFd};
 
 pub use console_core_state_machine::portable::Effect;
-use console_core_web_engine::FrameLayout;
+use console_core_web_engine::{FrameLayout, Page, Request, decoded_request};
 use console_operating_system_files::transactions::descriptor_metadata;
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, memfd_create};
-use rustix::net::{
-  RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
-  SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
-};
+use console_operating_system_descriptors::{memory, packets};
 
 type PacketBytes = [u8; 65_536];
 
 pub const MAX_SIDE: u32 = 2048;
-const SEALED: SealFlags = SealFlags::WRITE
-  .union(SealFlags::GROW)
-  .union(SealFlags::SHRINK);
 pub const RELEASED: &str = "frame-released";
 
 pub fn worker_exit(
@@ -55,6 +51,61 @@ pub trait RendererChannel {
   fn receive(&mut self, socket: BorrowedFd<'_>) -> io::Result<Packet>;
 }
 
+pub enum Instruction {
+  Release,
+  Command(Request),
+}
+
+impl Instruction {
+  fn read(packet: Packet) -> io::Result<Option<Self>> {
+    match packet.frame {
+      Some(_unexpected) => return Err(invalid("a renderer request carried frame memory")),
+      None => {}
+    }
+
+    match packet.line.as_str() {
+      RELEASED => Ok(Some(Self::Release)),
+      line => {
+        let Ok(request) = decoded_request(line);
+        Ok(request.map(Self::Command))
+      }
+    }
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn instruction<Channel: RendererChannel>(
+  socket: BorrowedFd<'_>,
+) -> impl Effect<Option<Instruction>, io::Error, Channel> {
+  move |channel: &mut Channel| channel.receive(socket).and_then(Instruction::read)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn opening_page<Channel: RendererChannel>(
+  socket: BorrowedFd<'_>,
+) -> impl Effect<Page, io::Error, Channel> {
+  move |channel: &mut Channel| {
+    let first = instruction(socket).run(channel)?;
+    let viewport = match first {
+      Some(Instruction::Command(Request::Resize(size))) => size,
+      Some(_) | None => return Err(invalid("the first renderer request must set the viewport")),
+    };
+
+    let second = instruction(socket).run(channel)?;
+    page_at(viewport, second)
+  }
+}
+
+fn page_at(
+  viewport: console_core_geometry::Size<u32>,
+  request: Option<Instruction>,
+) -> io::Result<Page> {
+  match request {
+    Some(Instruction::Command(Request::Open(address))) => Ok(Page { viewport, address }),
+    Some(_) | None => Err(invalid("the second renderer request must open the page")),
+  }
+}
+
 pub trait FrameStorage {
   fn seal(&mut self, pixels: &[u8]) -> io::Result<OwnedFd>;
 
@@ -67,7 +118,7 @@ impl LocalRenderer {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -125,117 +176,25 @@ pub fn validate<Storage: FrameStorage>(
   move |storage: &mut Storage| storage.validate(frame, layout)
 }
 
-enum Attachment {
-  Ready,
-  Failed,
-}
+fn outgoing(line: &str) -> io::Result<&[u8]> {
+  let payload = line.as_bytes();
 
-impl From<bool> for Attachment {
-  fn from(attached: bool) -> Self {
-    match attached {
-      true => Self::Ready,
-      false => Self::Failed,
-    }
-  }
-}
-
-enum PacketExtent {
-  Complete,
-  Truncated,
-}
-
-impl From<bool> for PacketExtent {
-  fn from(truncated: bool) -> Self {
-    match truncated {
-      true => Self::Truncated,
-      false => Self::Complete,
-    }
+  match (payload, payload.len().cmp(&size_of::<PacketBytes>())) {
+    ([_, ..], Ordering::Less | Ordering::Equal) => Ok(payload),
+    ([], _) | (_, Ordering::Greater) => Err(invalid("invalid engine message length")),
   }
 }
 
 fn send_packet(socket: BorrowedFd<'_>, line: &str, frame: Option<&OwnedFd>) -> io::Result<()> {
-  let payload = line.as_bytes();
-
-  match (payload, payload.len().cmp(&size_of::<PacketBytes>())) {
-    ([_, ..], Ordering::Less | Ordering::Equal) => {}
-    ([], _) | (_, Ordering::Greater) => return Err(invalid("invalid engine message length")),
-  }
-
-  let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-  let mut control = SendAncillaryBuffer::new(&mut space);
-  let rights = frame.map(|frame_2| [frame_2.as_fd()]);
-
-  let attachment = match &rights {
-    None => Attachment::Ready,
-    Some(rights_2) => Attachment::from(control.push(SendAncillaryMessage::ScmRights(rights_2))),
-  };
-
-  match attachment {
-    Attachment::Ready => {}
-    Attachment::Failed => return Err(invalid("could not attach the frame descriptor")),
-  }
-
-  sendmsg(
-    socket,
-    &[IoSlice::new(payload)],
-    &mut control,
-    SendFlags::NOSIGNAL,
-  )?;
-
-  Ok(())
+  let payload = outgoing(line)?;
+  packets::send(socket, payload, frame)
 }
 
 fn receive_packet(socket: BorrowedFd<'_>) -> io::Result<Packet> {
   let mut bytes: PacketBytes = [0; _];
-  let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
-  let mut control = RecvAncillaryBuffer::new(&mut space);
-  let read = recvmsg(
-    socket,
-    &mut [IoSliceMut::new(&mut bytes)],
-    &mut control,
-    RecvFlags::CMSG_CLOEXEC,
-  )?;
-
-  match (
-    read.bytes,
-    PacketExtent::from(
-      read
-        .flags
-        .intersects(ReturnFlags::TRUNC | ReturnFlags::CTRUNC),
-    ),
-  ) {
-    (0, PacketExtent::Complete | PacketExtent::Truncated) => {
-      return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
-    }
-    (1.., PacketExtent::Truncated) => return Err(invalid("truncated engine message")),
-    (1.., PacketExtent::Complete) => {}
-  }
-
-  let mut frame = None;
-
-  for message in control.drain() {
-    #[cfg_attr(
-      dylint_lib = "explicit016_no_wildcard_arm",
-      expect(
-        explicit016_no_wildcard_arm,
-        reason = "rustix exposes a non-exhaustive enum and the frame channel rejects every ancillary message except SCM_RIGHTS"
-      )
-    )]
-    let rights = match message {
-      RecvAncillaryMessage::ScmRights(rights) => rights,
-      _unsupported => return Err(invalid("unexpected ancillary engine data")),
-    };
-
-    for descriptor in rights {
-      match frame.replace(descriptor) {
-        None => {}
-        Some(_previous) => return Err(invalid("engine message carried more than one frame")),
-      }
-    }
-  }
-
+  let (length, frame) = packets::receive(socket, &mut bytes)?;
   let payload = bytes
-    .get(..read.bytes)
+    .get(..length)
     .ok_or_else(|| invalid("invalid engine message length"))?;
   let line = std::str::from_utf8(payload).map_err(io::Error::other)?;
 
@@ -246,50 +205,21 @@ fn receive_packet(socket: BorrowedFd<'_>) -> io::Result<Packet> {
 }
 
 fn seal_pixels(pixels: &[u8]) -> io::Result<OwnedFd> {
-  let fd = memfd_create(
-    "console-browser-frame",
-    MemfdFlags::ALLOW_SEALING | MemfdFlags::CLOEXEC,
-  )?;
+  let fd = memory::sealable("console-browser-frame")?;
   let mut file = File::from(fd);
   file.write_all(pixels)?;
-  fcntl_add_seals(&file, SEALED | SealFlags::SEAL)?;
-
-  Ok(<_ as ::core::convert::Into<::rustix::fd::OwnedFd>>::into(
-    file,
-  ))
-}
-
-enum FrameValidity {
-  Valid,
-  Invalid,
-}
-
-impl From<bool> for FrameValidity {
-  fn from(valid: bool) -> Self {
-    match valid {
-      true => Self::Valid,
-      false => Self::Invalid,
-    }
-  }
+  memory::freeze(&file)?;
+  Ok(file.into())
 }
 
 fn validate_frame(frame: &OwnedFd, layout: FrameLayout) -> io::Result<()> {
-  let seals = fcntl_get_seals(frame)?;
-  let validity = match FrameValidity::from(seals.contains(SEALED)) {
-    FrameValidity::Invalid => FrameValidity::Invalid,
-    FrameValidity::Valid => {
-      let stat = descriptor_metadata(frame)?;
-
-      FrameValidity::from(u64::try_from(stat.st_size) == Ok(layout.bytes))
-    }
-  };
-
-  match validity {
-    FrameValidity::Valid => Ok(()),
-    FrameValidity::Invalid => Err(invalid(
-      "frame memory must be immutable and match its dimensions",
-    )),
-  }
+  let () = memory::immutable(frame)?
+    .then_some(())
+    .ok_or_else(|| invalid("frame memory must be immutable"))?;
+  let stat = descriptor_metadata(frame)?;
+  (u64::try_from(stat.st_size) == Ok(layout.bytes))
+    .then_some(())
+    .ok_or_else(|| invalid("frame memory must match its dimensions"))
 }
 
 #[must_use]
@@ -326,12 +256,11 @@ mod tests {
       LocalRenderer::run(validate(&wrong_size, layout)).map_err(|fault| fault.kind()),
       Err(io::ErrorKind::InvalidData)
     );
-    let writable = memfd_create(
-      "unsealed-frame",
-      MemfdFlags::ALLOW_SEALING | MemfdFlags::CLOEXEC,
-    )?;
+    reject_writable(layout)
+  }
 
-    rustix::fs::ftruncate(&writable, layout.bytes)?;
+  fn reject_writable(layout: FrameLayout) -> io::Result<()> {
+    let writable = memory::fixed_size("unsealed-frame", layout.bytes)?;
     assert_eq!(
       LocalRenderer::run(validate(&writable, layout)).map_err(|fault| fault.kind()),
       Err(io::ErrorKind::InvalidData)

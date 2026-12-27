@@ -1,5 +1,6 @@
 //! Helpers for selecting a font size and location in variation space.
 
+use console_core_iteration::reject::*;
 use crate::explicit_answers::DefaultClass;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -89,7 +90,7 @@ impl Size {
   #[doc = " Returns 1.0 for an unscaled size or when `units_per_em` is 0."]
   #[must_use]
   pub fn linear_scale(self, units_per_em: u16) -> Result<f32, Never> {
-    Ok(match self.0.filter(|_| units_per_em != 0) {
+    Ok(match self.0.reject(|_| units_per_em == 0) {
       Some(ppem) => ppem / f32::from(units_per_em),
       None => 1.0,
     })
@@ -98,7 +99,7 @@ impl Size {
   #[doc = " Computes a fixed point linear scale factor that matches FreeType."]
   #[must_use]
   pub(crate) fn fixed_linear_scale(self, units_per_em: u16) -> Result<Fixed, Never> {
-    Ok(match self.0.filter(|_| units_per_em > 0) {
+    Ok(match self.0.reject(|_| units_per_em == 0) {
       Some(ppem) => {
         ({
           let Ok(value) = Fixed::from_bits({

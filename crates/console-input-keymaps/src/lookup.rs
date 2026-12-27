@@ -81,18 +81,8 @@ impl KeyGroups {
 
     Ok(match typed {
       Some((key_group, ty)) => {
-        let Ok(mapping) = ty.map(mods);
-        let Ok(offset) = index(mapping.level);
-
-        let symbols: &[Keysym] = match key_group.levels.get(offset) {
-          Some(level) => &level.symbols,
-          None => &[],
-        };
-
-        Found {
-          symbols,
-          consumed: mapping.consumed,
-        }
+        let Ok(found) = found_level(key_group, ty, mods);
+        found
       }
       None => Found {
         symbols: &[],
@@ -100,6 +90,25 @@ impl KeyGroups {
       },
     })
   }
+}
+
+fn found_level<'a>(
+  key_group: &'a KeyGroup,
+  ty: &GroupType,
+  mods: ModifierMask,
+) -> Result<Found<'a>, Never> {
+  let Ok(mapping) = ty.map(mods);
+  let Ok(offset) = index(mapping.level);
+
+  let symbols: &[Keysym] = match key_group.levels.get(offset) {
+    Some(level) => &level.symbols,
+    None => &[],
+  };
+
+  Ok(Found {
+    symbols,
+    consumed: mapping.consumed,
+  })
 }
 
 impl LookupTable {
@@ -132,24 +141,27 @@ impl LookupTable {
     };
 
     let remaining = mods & !found.consumed;
-
-    let case = match self.caps {
-      Some(mask) => {
-        let Ok(presence) = remaining.contains(mask);
-
-        match presence {
-          Presence::Present => Case::Upper,
-          Presence::Absent => Case::AsWritten,
-        }
-      }
-      None => Case::AsWritten,
-    };
+    let Ok(case) = lookup_case(self.caps, remaining);
 
     Ok(Lookup {
       syms: found.symbols.iter(),
       case,
     })
   }
+}
+
+fn lookup_case(caps: Option<ModifierMask>, remaining: ModifierMask) -> Result<Case, Never> {
+  Ok(match caps {
+    Some(mask) => {
+      let Ok(presence) = remaining.contains(mask);
+
+      match presence {
+        Presence::Present => Case::Upper,
+        Presence::Absent => Case::AsWritten,
+      }
+    }
+    None => Case::AsWritten,
+  })
 }
 
 impl Iterator for Lookup<'_> {

@@ -1,5 +1,7 @@
 //! OpenType Layout common table formats
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(feature = "std")]
 mod closure;
 
@@ -486,19 +488,19 @@ impl CoverageFormat1<'_> {
         Some(::core::cmp::Ordering::Greater) => {
           let Ok(value_5) = glyphs.iter();
 
-          value_5.filter_map(|g| self.get(g).map(|_| g)).collect()
+          value_5.flat_map(|g| self.get(g).map(|_| g)).collect()
         }
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
           let Ok(glyph_array) = self.glyph_array();
 
           glyph_array
             .iter()
-            .filter(|g| {
+            .reject(|g| {
               let Ok(value_49) = g.get();
 
               let Ok(value_79) = glyphs.contains(GlyphId::from(value_49));
 
-              value_79 == console_core_integer_sets::Presence::Present
+              value_79 != console_core_integer_sets::Presence::Present
             })
             .map(|g| {
               let Ok(value_72) = g.get();
@@ -661,7 +663,7 @@ impl CoverageFormat2<'_> {
         Some(::core::cmp::Ordering::Greater) => {
           let Ok(value_9) = glyphs.iter();
 
-          value_9.filter_map(|g| self.get(g).map(|_| g)).collect()
+          value_9.flat_map(|g| self.get(g).map(|_| g)).collect()
         }
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
           let Ok(mut out) = IntSet::empty();
@@ -828,7 +830,7 @@ impl DeltaFormat {
     let (start_size, end_size) = sizes.into_inner();
     let range_len = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        end_size.saturating_add(1).saturating_sub(start_size),
+        end_size.within_limits_add(1).within_limits_subtract(start_size),
       );
       migrated_value
     };
@@ -912,7 +914,7 @@ impl<'a> ClassDefFormat1<'a> {
     class_value_array.iter().enumerate().map(move |(i, val)| {
       let Ok(value_18) = start.to_u16();
 
-      let gid = value_18.saturating_add({
+      let gid = value_18.within_limits_add({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(i);
         migrated_value
       });
@@ -1163,7 +1165,7 @@ impl<'a> ClassDefFormat2<'a> {
         value_23.cmp(&gid_2)
       }) {
         Ok(ix) => ix,
-        Err(ix) => ix.saturating_sub(1),
+        Err(ix) => ix.within_limits_subtract(1),
       },
     );
 
@@ -1178,12 +1180,12 @@ impl<'a> ClassDefFormat2<'a> {
 
         let value_24 = value_56..=value_57;
 
-        match Membership::from(value_24.contains(&gid_2)) {
-          Membership::Included => {
+        match console_core_arithmetic::checked_in(gid_2, value_24) {
+          Ok(_) => {
             let Ok(class) = record.class();
             return class;
           }
-          Membership::Excluded => {}
+          Err(_) => {}
         }
       }
       None => {}
@@ -1735,7 +1737,7 @@ impl<'a> Device<'a> {
       let Ok(value_35) = val.get();
 
       let Ok(iter) = iter_packed_values(value_35, format, n);
-      n = n.saturating_sub(deltas_per_word);
+      n = n.within_limits_subtract(deltas_per_word);
       iter
     })
   }
@@ -1813,20 +1815,6 @@ impl<T> core::ops::Deref for TaggedElement<T> {
 
   fn deref(&self) -> &Self::Target {
     &self.element
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }
 

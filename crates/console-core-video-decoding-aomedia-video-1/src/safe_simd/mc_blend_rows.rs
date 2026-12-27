@@ -1,6 +1,7 @@
 //! Motion-compensation blends check their rectangle before writing. Each row
 //! then lends complete SIMD blocks, followed by its remaining scalar pixels.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use core::num::NonZeroU32;
 
 use console_core_geometry::Size;
@@ -73,7 +74,7 @@ impl BlendSize {
     let samples = available
       .checked_div(pixel_bytes)
       .ok_or(BlendLayoutError::Destination)?;
-    let Ok(range) = indices_to(..samples.saturating_mul(pixel_bytes));
+    let Ok(range) = indices_to(..samples.within_limits_multiply(pixel_bytes));
     let visible = bytes.get_mut(range).ok_or(BlendLayoutError::Destination)?;
     let pixels: &mut [Pixel] =
       FromBytes::mut_from_bytes(visible).map_err(|_alignment| BlendLayoutError::Destination)?;

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::environment::{BuiltinTextMeasurementOperationCarrier, TextMeasurementOperation};
 use crate::layout_work::OperationLayoutWorkControl;
 use crate::model::{
@@ -42,22 +44,22 @@ fn requirement_layout_work_units(model: &RequirementDiagramModel) -> usize {
     let source_node_count = model
         .requirements
         .len()
-        .saturating_add(model.elements.len());
+        .within_limits_add(model.elements.len());
     let source_edge_count = model.relationships.len();
     let self_loop_count = model
         .relationships
         .iter()
-        .filter(|relationship| relationship.src == relationship.dst)
+        .reject(|relationship| relationship.src != relationship.dst)
         .count();
 
-    let node_count = source_node_count.saturating_add(self_loop_count.saturating_mul(2));
-    let edge_count = source_edge_count.saturating_add(self_loop_count.saturating_mul(2));
+    let node_count = source_node_count.within_limits_add(self_loop_count.within_limits_multiply(2));
+    let edge_count = source_edge_count.within_limits_add(self_loop_count.within_limits_multiply(2));
 
 
 
     node_count
-        .saturating_add(edge_count)
-        .saturating_add(node_count.saturating_mul(edge_count))
+        .within_limits_add(edge_count)
+        .within_limits_add(node_count.within_limits_multiply(edge_count))
 }
 
 #[must_use]
@@ -389,7 +391,7 @@ fn measure_requirement_svg_word_lines(
             .flat_map(|(row_index, row)| {
                 row.iter()
                     .enumerate()
-                    .filter_map(move |(word_index, (word, kind))| {
+                    .flat_map(move |(word_index, (word, kind))| {
                         let visible = crate::entities::decode_svg_text_content_entities(word);
 
                         if crate::text::trim_html_collapsible_ascii_whitespace(&visible).is_empty()
@@ -586,7 +588,7 @@ fn requirement_box_layout(
     let measured_lines = lines
         .into_iter()
         .enumerate()
-        .filter_map(|(idx, line)| {
+        .flat_map(|(idx, line)| {
             let metrics = measure_requirement_label_metrics(
                 measurer,
                 typography,

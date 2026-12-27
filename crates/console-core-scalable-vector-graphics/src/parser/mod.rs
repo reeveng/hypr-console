@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cell::Cell;
 
 use console_core_never::Never;
@@ -64,15 +65,115 @@ impl std::fmt::Display for Error {
       Error::SvgzLimitReached => {
         write!(f, "decompressed SVG exceeds its byte limit")
       }
-      Error::ElementsLimitReached => {
-        write!(f, "the maximum number of SVG elements has been reached")
+      Error::ElementsLimitReached | Error::InvalidSize | Error::ParsingFailed(_) => {
+        write_error_limit(self, f)
       }
-      Error::InvalidSize => {
-        write!(f, "SVG has an invalid size")
-      }
-      Error::ParsingFailed(ref e) => {
-        write!(f, "SVG data parsing failed cause {}", e)
-      }
+    }
+  }
+}
+
+fn write_error_limit(error: &Error, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+  match *error {
+    Error::ElementsLimitReached => {
+      write!(f, "the maximum number of SVG elements has been reached")
+    }
+    Error::InvalidSize => {
+      write!(f, "SVG has an invalid size")
+    }
+    Error::ParsingFailed(ref e) => {
+      write!(f, "SVG data parsing failed cause {}", e)
+    }
+    Error::NotAnUtf8Str => {
+      write!(f, "provided data has not an UTF-8 encoding")
+    }
+    Error::SvgzFeatureNotEnabled | Error::MalformedGZip | Error::SvgzLimitReached => {
+      write_error_encoding(error, f)
+    }
+  }
+}
+
+fn write_error_encoding(error: &Error, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+  match *error {
+    Error::SvgzFeatureNotEnabled => {
+      write!(f, "enable svgz cargo feature to decode SVGZ data")
+    }
+    Error::MalformedGZip => {
+      write!(f, "provided data has a malformed GZip content")
+    }
+    Error::SvgzLimitReached => {
+      write!(f, "decompressed SVG exceeds its byte limit")
+    }
+    Error::NotAnUtf8Str => {
+      write!(f, "provided data has not an UTF-8 encoding")
+    }
+    Error::ElementsLimitReached | Error::InvalidSize | Error::ParsingFailed(_) => {
+      write_error_bounds(error, f)
+    }
+  }
+}
+
+fn write_error_bounds(error: &Error, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+  use crate::Presence;
+
+  match Presence::from(matches!(*error, Error::ElementsLimitReached)) {
+    Presence::Present => {
+      write!(f, "the maximum number of SVG elements has been reached")
+    }
+    Presence::Absent => write_error_invalid_size(error, f),
+  }
+}
+
+fn write_error_invalid_size(error: &Error, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+  use crate::Presence;
+
+  match Presence::from(matches!(*error, Error::InvalidSize)) {
+    Presence::Present => {
+      write!(f, "SVG has an invalid size")
+    }
+    Presence::Absent => write_error_parsing(error, f),
+  }
+}
+
+fn write_error_parsing(error: &Error, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+  match error {
+    Error::ParsingFailed(e) => {
+      write!(f, "SVG data parsing failed cause {}", e)
+    }
+    Error::ElementsLimitReached => {
+      write!(f, "the maximum number of SVG elements has been reached")
+    }
+    Error::InvalidSize => {
+      write!(f, "SVG has an invalid size")
+    }
+    Error::NotAnUtf8Str => {
+      write!(f, "provided data has not an UTF-8 encoding")
+    }
+    Error::SvgzFeatureNotEnabled | Error::MalformedGZip | Error::SvgzLimitReached => {
+      write_error_transport(error, f)
+    }
+  }
+}
+
+fn write_error_transport(error: &Error, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+  use crate::Presence;
+
+  match Presence::from(matches!(*error, Error::SvgzFeatureNotEnabled)) {
+    Presence::Present => {
+      write!(f, "enable svgz cargo feature to decode SVGZ data")
+    }
+    Presence::Absent => write_error_gzip(error, f),
+  }
+}
+
+fn write_error_gzip(error: &Error, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+  use crate::Presence;
+
+  match Presence::from(matches!(*error, Error::MalformedGZip)) {
+    Presence::Present => {
+      write!(f, "provided data has a malformed GZip content")
+    }
+    Presence::Absent => {
+      write!(f, "decompressed SVG exceeds its byte limit")
     }
   }
 }
@@ -116,7 +217,7 @@ impl ConversionDepth {
       &::core::convert::identity(MAX_CONVERSION_DEPTH),
     ) {
       ::core::cmp::Ordering::Less => {
-        CONVERSION_DEPTH.set(depth.saturating_add(1));
+        CONVERSION_DEPTH.set(depth.within_limits_add(1));
         Ok(Self)
       }
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Err(ConversionLimit),
@@ -126,7 +227,7 @@ impl ConversionDepth {
 
 impl Drop for ConversionDepth {
   fn drop(&mut self) {
-    CONVERSION_DEPTH.set(CONVERSION_DEPTH.get().saturating_sub(1));
+    CONVERSION_DEPTH.set(CONVERSION_DEPTH.get().within_limits_subtract(1));
   }
 }
 
@@ -141,7 +242,7 @@ impl DocumentDepth {
           &::core::convert::identity(MAX_NESTED_DOCUMENTS),
         ) {
           ::core::cmp::Ordering::Less => {
-            depth.set(current.saturating_add(1));
+            depth.set(current.within_limits_add(1));
             Ok(Self)
           }
           ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
@@ -155,7 +256,7 @@ impl DocumentDepth {
 
 impl Drop for DocumentDepth {
   fn drop(&mut self) {
-    match DOCUMENT_DEPTH.try_with(|depth| depth.set(depth.get().saturating_sub(1))) {
+    match DOCUMENT_DEPTH.try_with(|depth| depth.set(depth.get().within_limits_subtract(1))) {
       Ok(()) => {}
       Err(closed_thread_context) => {
         console_core_logging::debug!(
@@ -316,4 +417,21 @@ pub(crate) fn f32_bound(
     (false, true) => value,
     (false, false) => lower,
   })
+}
+
+#[test]
+fn nested_elements_share_the_conversion_limit_and_release_it_on_failure() -> Result<(), Error> {
+  let options = Options::default();
+  let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g><rect width="1" height="1"/></g></svg>"#;
+  let guards = (1..MAX_CONVERSION_DEPTH)
+    .map(|_| ConversionDepth::enter())
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|ConversionLimit| Error::ElementsLimitReached)?;
+  assert!(matches!(
+    crate::Tree::from_str(svg, &options),
+    Err(Error::ElementsLimitReached)
+  ));
+  drop(guards);
+
+  crate::Tree::from_str(svg, &options).map(|_| ())
 }

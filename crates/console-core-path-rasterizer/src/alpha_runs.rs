@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -26,7 +27,7 @@ pub struct Coverage {
 
 impl AlphaRuns {
   pub fn new(width: NonZeroU16) -> Result<Self, Never> {
-    let Ok(needed) = index(u32::from(width.get()).saturating_add(1));
+    let Ok(needed) = index(u32::from(width.get()).within_limits_add(1));
     let mut line = Self {
       runs: vec![None; needed.min(65_536)],
       alpha: vec![0; needed.min(65_536)],
@@ -84,10 +85,10 @@ impl AlphaRuns {
     };
     let first_count = u32::from(coverage.first != 0);
     let last_count = u32::from(coverage.last != 0);
-    let interior_from = x.saturating_add(first_count);
-    let interior_to = interior_from.saturating_add(coverage.interior);
+    let interior_from = x.within_limits_add(first_count);
+    let interior_to = interior_from.within_limits_add(coverage.interior);
 
-    match interior_to.saturating_add(last_count).cmp(&width) {
+    match interior_to.within_limits_add(last_count).cmp(&width) {
       Ordering::Less | Ordering::Equal => {}
       Ordering::Greater => return Ok(offset),
     }
@@ -106,7 +107,7 @@ impl AlphaRuns {
         let Ok(first_index) = index(x);
 
         match row.alpha.get_mut(first_index) {
-          Some(alpha) => *alpha = alpha.saturating_add(first),
+          Some(alpha) => *alpha = alpha.within_limits_add(first),
           None => return Ok(offset),
         }
       }
@@ -126,7 +127,7 @@ impl AlphaRuns {
     match coverage.last {
       0 => {}
       alpha => {
-        let Ok(()) = row.split(interior_to..interior_to.saturating_add(1), Cut::AtRun);
+        let Ok(()) = row.split(interior_to..interior_to.within_limits_add(1), Cut::AtRun);
         let Ok(stop) = index(interior_to);
 
         match row.alpha.get_mut(stop) {
@@ -190,7 +191,7 @@ impl RunLine<'_> {
         Some(run) => run,
         None => return Ok(None),
       };
-      let end = start.saturating_add(u32::from(run.length.get()));
+      let end = start.within_limits_add(u32::from(run.length.get()));
 
       match cut.end.cmp(&end) {
         Ordering::Less => return Ok(Some(run)),
@@ -208,7 +209,7 @@ impl RunLine<'_> {
       Some(run) => run,
       None => return Ok(()),
     };
-    let before = destination.saturating_sub(run.start);
+    let before = destination.within_limits_subtract(run.start);
 
     match before {
       0 => return Ok(()),
@@ -216,7 +217,7 @@ impl RunLine<'_> {
     }
 
     let Ok(before_2) = console_core_number_conversion::fitted::<u32, u16>(before);
-    let after = run.length.get().saturating_sub(before_2);
+    let after = run.length.get().within_limits_subtract(before_2);
     let Ok(source) = index(run.start);
     let Ok(write_at) = index(destination);
     let Ok(split_start) = index(match cut {
@@ -264,11 +265,11 @@ impl RunLine<'_> {
       let Ok(position) = index(start);
 
       match self.alpha.get_mut(position) {
-        Some(alpha) => *alpha = alpha.saturating_add(coverage),
+        Some(alpha) => *alpha = alpha.within_limits_add(coverage),
         None => break,
       }
 
-      start = start.saturating_add(u32::from(run.length.get()));
+      start = start.within_limits_add(u32::from(run.length.get()));
     }
 
     Ok(())

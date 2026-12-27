@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::SequenceLayoutCheckpoints;
 use super::constants::{
     sequence_actor_lifeline_start_y, sequence_actor_prepared_math_layout_height,
@@ -547,7 +548,7 @@ fn measure_boxes(
 
         'over_actor_key_2: for actor_key in &b.actor_keys {
             ctx.checkpoints.checkpoint_loop(membership_index)?;
-            membership_index = membership_index.saturating_add(1);
+            membership_index = membership_index.within_limits_add(1);
 
             let i = {
                 let optional_i = actor_index.get(actor_key.as_str());
@@ -627,7 +628,7 @@ fn actor_box(
 
         'over_actor_key_2: for actor_key in &b.actor_keys {
             ctx.checkpoints.checkpoint_loop(membership_index)?;
-            membership_index = membership_index.saturating_add(1);
+            membership_index = membership_index.within_limits_add(1);
 
             let i = {
                 let optional_i = actor_index.get(actor_key.as_str());

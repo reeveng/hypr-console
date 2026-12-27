@@ -21,6 +21,8 @@
 //! The file size and decoded field lengths are limited because YAML aliases
 //! can repeat the same input.
 
+use console_core_iteration::reject::*;
+
 #[cfg(feature = "read")]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -219,7 +221,7 @@ impl Profile {
       self
         .mappings
         .iter()
-        .filter(|mapping| matches!(&mapping.source, Source::Button(said) if said == name))
+        .reject(|mapping| !matches!(&mapping.source, Source::Button(said) if said == name))
         .collect(),
     )
   }
@@ -287,11 +289,11 @@ fn read_profiles(
     .run(files)
     .map_err(|fault| GamepadError::Read(holding.clone(), fault))?;
   let mut found: Vec<PathBuf> = listed
-    .filter_map(|entry| match entry {
+    .flat_map(|entry| match entry {
       Ok(entry_2) => Some(entry_2.path()),
       Err(_unreadable_entry) => None,
     })
-    .filter(|path| path.extension().is_some_and(|kind| kind == "yaml"))
+    .reject(|path| !path.extension().is_some_and(|kind| kind == "yaml"))
     .collect();
   found.sort();
   let mut profiles = BTreeMap::new();
@@ -531,6 +533,7 @@ fn read_target(raw: &RawTargetEvent) -> Result<Option<Target>, Never> {
 mod tests {
   use super::*;
 
+  #[cfg(feature = "read")]
   const SAID: &str = "
 name: Desktop
 description: >
@@ -566,10 +569,12 @@ mapping:
       - keyboard: KeyPageDown
 ";
 
+  #[cfg(feature = "read")]
   fn read() -> Result<Profile, GamepadError> {
     Profile::read(Path::new("desktop.yaml"), SAID)
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn a_button_says_what_it_turns_into() -> Result<(), GamepadError> {
     let profile = read()?;
@@ -588,6 +593,7 @@ mapping:
     Ok(())
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn a_profile_can_mix_gamepad_mappings_with_other_v1_events() -> Result<(), GamepadError> {
     let yaml = "
@@ -635,6 +641,7 @@ mapping:
     Ok(())
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn a_profile_name_can_fall_back_only_to_a_utf8_stem() -> Result<(), GamepadError> {
     use std::os::unix::ffi::OsStrExt;
@@ -655,6 +662,7 @@ mapping:
     Ok(())
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn a_mapping_says_what_it_does_in_words() -> Result<(), GamepadError> {
     let profile = read()?;
@@ -684,6 +692,7 @@ mapping:
     assert_eq!(mapping.does(), Ok(""));
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn what_the_profile_does_not_publish_cannot_be_reached() -> Result<(), GamepadError> {
     let profile = read()?;
@@ -694,6 +703,7 @@ mapping:
     Ok(())
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn a_stick_and_a_trigger_are_read_as_what_they_are() -> Result<(), GamepadError> {
     let profile = read()?;
@@ -726,6 +736,7 @@ mapping:
     Ok(())
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn a_folded_description_arrives_as_one_line() -> Result<(), GamepadError> {
     let profile = read()?;

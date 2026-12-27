@@ -2,6 +2,8 @@
 //!
 //! The sparse-encoding digest was recorded with unmodified `read-fonts` 0.41.0 before the rewrite.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
@@ -88,14 +90,14 @@ impl Seeded {
     let Ok(start) = self.u16();
     let Ok(width) = self.u16_below(widest);
 
-    Ok(start..=start.saturating_add(width))
+    Ok(start..=start.within_limits_add(width))
   }
 
   fn u32_span(&mut self, widest: u64) -> Result<RangeInclusive<u32>, Never> {
     let Ok(start) = self.u32();
     let Ok(width) = self.u32_below(widest);
 
-    Ok(start..=start.saturating_add(width))
+    Ok(start..=start.within_limits_add(width))
   }
 
   fn u16(&mut self) -> Result<u16, Never> {
@@ -106,7 +108,7 @@ impl Seeded {
       1 => {
         let Ok(offset) = self.u16_below(1200);
 
-        Ok(u16::MAX.saturating_sub(offset))
+        Ok(u16::MAX.within_limits_subtract(offset))
       }
       _anywhere => self.u16_below(65536),
     }
@@ -118,11 +120,11 @@ impl Seeded {
       0 => 0u64,
       1 => 1_000_000,
       2 => 4_000_000_000,
-      _top => u64::from(u32::MAX).saturating_sub(2600),
+      _top => u64::from(u32::MAX).within_limits_subtract(2600),
     };
     let Ok(offset) = self.below(2600);
 
-    fitted(near.saturating_add(offset))
+    fitted(near.within_limits_add(offset))
   }
 }
 
@@ -171,7 +173,7 @@ fn ranges_of<I: Iterator<Item = u32>>(values: I) -> Result<Vec<RangeInclusive<u3
   for value in values {
     match out
       .last_mut()
-      .filter(|last| last.end().checked_add(1) == Some(value))
+      .reject(|last| last.end().checked_add(1) != Some(value))
     {
       Some(adjacent) => *adjacent = *adjacent.start()..=value,
       None => out.push(value..=value),
@@ -200,7 +202,7 @@ fn u16_ranges(model: &BTreeSet<u16>) -> Result<Vec<RangeInclusive<u16>>, Never> 
 fn complement16(model: &BTreeSet<u16>) -> Result<BTreeSet<u16>, Never> {
   Ok(
     (0..=u16::MAX)
-      .filter(|value| !model.contains(value))
+      .reject(|value| model.contains(value))
       .collect(),
   )
 }
@@ -299,7 +301,7 @@ fn random_u16_set(seeded: &mut Seeded) -> Result<(IntSet<u16>, BTreeSet<u16>), N
   for _range in 0..ranges {
     let Ok(start) = seeded.u16();
     let Ok(width) = seeded.u16_below(700);
-    let end = start.saturating_add(width);
+    let end = start.within_limits_add(width);
     let Ok(()) = set.insert_range(start..=end);
 
     model.extend(start..=end);
@@ -382,7 +384,7 @@ fn check_u16_ranges(
 ) -> Result<(), CheckFailed> {
   let Ok(start) = seeded.u16();
   let Ok(width) = seeded.u16_below(3000);
-  let end = start.saturating_add(width);
+  let end = start.within_limits_add(width);
   let expected: Vec<u16> = model.range(start..=end).copied().collect();
   let Ok(within) = set.range(start..=end);
   let Ok(before_end) = set.range(start..end);
@@ -653,7 +655,7 @@ fn random_u32_set(seeded: &mut Seeded) -> Result<(U32Set, BTreeSet<u32>), CheckF
   for _range in 0..ranges {
     let Ok(start) = seeded.u32();
     let Ok(width) = seeded.u32_below(1400);
-    let end = start.saturating_add(width);
+    let end = start.within_limits_add(width);
     let Ok(()) = set.insert_range(start..=end);
 
     model.extend(start..=end);
@@ -833,7 +835,7 @@ fn excluded_ranges(exceptions: &BTreeSet<u32>) -> Result<Vec<RangeInclusive<u32>
   for value in exceptions {
     match next {
       Some(start) => match start.cmp(value) {
-        Ordering::Less => out.push(start..=value.saturating_sub(1)),
+        Ordering::Less => out.push(start..=value.within_limits_subtract(1)),
         Ordering::Equal | Ordering::Greater => {}
       },
       None => {}
@@ -883,7 +885,7 @@ impl Exceptions {
       2 => {
         let Ok(start) = self.seeded.u32();
         let Ok(width) = self.seeded.u32_below(1500);
-        let end = start.saturating_add(width);
+        let end = start.within_limits_add(width);
         let Ok(()) = self.set.remove_range(start..=end);
 
         self.excepted.extend(start..=end);
@@ -891,7 +893,7 @@ impl Exceptions {
       _inclusion => {
         let Ok(start) = self.seeded.u32();
         let Ok(width) = self.seeded.u32_below(1500);
-        let end = start.saturating_add(width);
+        let end = start.within_limits_add(width);
         let Ok(()) = self.set.insert_range(start..=end);
 
         self.excepted.retain(|value| !(start..=end).contains(value));
@@ -902,11 +904,11 @@ impl Exceptions {
   }
 
   fn check_whole(&self) -> Result<(), CheckFailed> {
-    let members = || (0..=u32::MAX).filter(|value| !self.excepted.contains(value));
+    let members = || (0..=u32::MAX).reject(|value| self.excepted.contains(value));
     let members_back = || {
       (0..=u32::MAX)
         .rev()
-        .filter(|value| !self.excepted.contains(value))
+        .reject(|value| self.excepted.contains(value))
     };
     let Ok(excepted) = count_of(&self.excepted);
     let Ok(values) = self.set.iter();
@@ -917,7 +919,7 @@ impl Exceptions {
     compare((&self.set.membership(), &Ok(Membership::Exclusive)))?;
     compare((
       &self.set.len(),
-      &Ok(4_294_967_296u64.saturating_sub(excepted)),
+      &Ok(4_294_967_296u64.within_limits_subtract(excepted)),
     ))?;
     compare((&self.set.first(), &Ok(members().next())))?;
     compare((&self.set.last(), &Ok(members_back().next())))?;
@@ -938,15 +940,15 @@ impl Exceptions {
   fn check_ranges(&mut self) -> Result<(), CheckFailed> {
     let Ok(start) = self.seeded.u32();
     let Ok(width) = self.seeded.u32_below(3000);
-    let end = start.saturating_add(width);
+    let end = start.within_limits_add(width);
     let expected: Vec<u32> = (start..=end)
-      .filter(|value| !self.excepted.contains(value))
+      .reject(|value| self.excepted.contains(value))
       .collect();
     let Ok(within) = self.set.range(start..=end);
     let Ok(after) = self.set.iter_after(start);
     let later = (start..=u32::MAX)
       .skip(1)
-      .filter(|value| !self.excepted.contains(value));
+      .reject(|value| self.excepted.contains(value));
 
     compare((&within.collect::<Vec<_>>(), &expected))?;
     compare((
@@ -1042,7 +1044,7 @@ impl Domain for Even {
     let Ok(end) = range.end().to_u32();
     let Ok(values) = Self::ordered_values();
 
-    Ok(values.filter(move |value| (start..=end).contains(value)))
+    Ok(values.reject(move |value| !(start..=end).contains(value)))
   }
 
   fn count() -> Result<u64, Never> {
@@ -1056,7 +1058,7 @@ fn even_ranges(model: &BTreeSet<u16>) -> Result<Vec<RangeInclusive<Even>>, Never
   for value in model {
     match out
       .last_mut()
-      .filter(|last| last.end().0.checked_add(2) == Some(*value))
+      .reject(|last| last.end().0.checked_add(2) != Some(*value))
     {
       Some(adjacent) => *adjacent = *adjacent.start()..=Even(*value),
       None => out.push(Even(*value)..=Even(*value)),
@@ -1084,7 +1086,7 @@ impl EvenWalk {
     let Ok(start) = even(&mut self.seeded);
     let Ok(width) = self.seeded.u16_below(900);
 
-    Ok(start..=(start.saturating_add(width) & !1))
+    Ok(start..=(start.within_limits_add(width) & !1))
   }
 
   fn step(&mut self) -> Result<(), CheckFailed> {
@@ -1136,7 +1138,7 @@ impl EvenWalk {
   fn check_ranges(&mut self) -> Result<(), CheckFailed> {
     let Ok(start) = even(&mut self.seeded);
     let Ok(width) = self.seeded.u16_below(3000);
-    let end = start.saturating_add(width) & !1;
+    let end = start.within_limits_add(width) & !1;
     let expected: Vec<Even> = self
       .model
       .range(start..=end)
@@ -1235,7 +1237,7 @@ fn random_encoded_set(seeded: &mut Seeded) -> Result<(IntSet<u32>, BTreeSet<u32>
   for _range in 0..ranges {
     let Ok(start) = seeded.u32();
     let Ok(width) = seeded.u32_below(900);
-    let end = start.saturating_add(width);
+    let end = start.within_limits_add(width);
     let Ok(()) = set.insert_range(start..=end);
 
     model.extend(start..=end);
@@ -1301,8 +1303,8 @@ fn a_set_written_as_a_sparse_bit_set_reads_back_and_writes_the_bytes_it_always_w
     let Ok(bounds) = random_bounds(&mut seeded);
     let expected: IntSet<u32> = model
       .iter()
-      .filter_map(|value| value.checked_add(bounds.bias))
-      .filter(|value| *value <= bounds.maximum)
+      .flat_map(|value| value.checked_add(bounds.bias))
+      .reject(|value| *value > bounds.maximum)
       .collect();
 
     for bytes in [&chosen].into_iter().chain(&encodings) {

@@ -7,12 +7,13 @@
 //! others, and a value that never changes after it is written cannot be read
 //! at the wrong moment.
 
+use console_core_iteration::reject::*;
 use console_core_color::{Floor, Short};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use indexmap::IndexMap;
 
-use crate::configuration::{Color, LightnessContrast, Ratio};
+use crate::configuration::{Color, Least, LightnessContrast, Ratio};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Palette(IndexMap<String, String>);
@@ -26,6 +27,16 @@ pub struct Spent<'a> {
 impl Palette {
   pub fn get(&self, name: &str) -> Result<Option<&str>, Never> {
     Ok(self.0.get(name).map(String::as_str))
+  }
+
+  pub fn held(&self) -> Result<Vec<(String, String)>, Never> {
+    Ok(
+      self
+        .0
+        .iter()
+        .map(|(name, color)| (name.clone(), color.clone()))
+        .collect(),
+    )
   }
 
   pub fn must(&self, name: &str) -> Result<&str, Short> {
@@ -72,19 +83,27 @@ fn settle<'a>(
   all: Vec<&'a String>,
 ) -> Result<Palette, Short> {
   let settled = console_core_iteration::iterate((first, all), |(done, pending)| {
-    Ok(match pending.len() {
-      0 => Step::Halt(Ok(done)),
-      1.. => match settled_round(declared, done, pending) {
-        Ok(next) => Step::Again(next),
-        Err(fault) => Step::Halt(Err(fault)),
-      },
-    })
+    settled_step(declared, done, pending)
   });
 
   match settled {
     Ok(settled_2) => settled_2,
     Err(endless) => Err(Short(endless.to_string())),
   }
+}
+
+fn settled_step<'a>(
+  declared: &'a IndexMap<String, Color>,
+  done: Palette,
+  pending: Vec<&'a String>,
+) -> Result<Step<(Palette, Vec<&'a String>), Result<Palette, Short>>, Never> {
+  Ok(match pending.len() {
+    0 => Step::Halt(Ok(done)),
+    1.. => match settled_round(declared, done, pending) {
+      Ok(next) => Step::Again(next),
+      Err(fault) => Step::Halt(Err(fault)),
+    },
+  })
 }
 
 fn settled_round<'a>(
@@ -112,25 +131,32 @@ fn settled_round<'a>(
     0 => {
       let mut names: Vec<&str> = waiting.iter().map(|name| name.as_str()).collect();
       names.sort_unstable();
-      return Err(Short(format!("these colors wait on each other: {names:?}")));
+
+      Err(Short(format!("these colors wait on each other: {names:?}")))
     }
-    1.. => {}
+    1.. => {
+      let settled = ready
+        .into_iter()
+        .try_fold(done, |done_2, name| solve_named(declared, done_2, name))?;
+
+      Ok((settled, waiting))
+    }
   }
+}
 
-  let settled = ready.into_iter().try_fold(done, |done_2, name| {
-    let color = match declared.get(name) {
-      Some(color) => color,
-      None => return Err(Short(format!("no color called {name} is declared"))),
-    };
+fn solve_named(
+  declared: &IndexMap<String, Color>,
+  done: Palette,
+  name: &str,
+) -> Result<Palette, Short> {
+  let color = match declared.get(name) {
+    Some(color) => color,
+    None => return Err(Short(format!("no color called {name} is declared"))),
+  };
+  let code = solve(color, &done)?;
+  let Ok(done_2) = done.with(name, code);
 
-    let code = solve(color, &done_2)?;
-
-    let Ok(done_3) = done_2.with(name, code);
-
-    Ok::<_, Short>(done_3)
-  })?;
-
-  Ok((settled, waiting))
+  Ok(done_2)
 }
 
 fn waits_on(color: &Color) -> Result<impl Iterator<Item = &str>, Never> {
@@ -152,49 +178,84 @@ fn solve(color: &Color, known: &Palette) -> Result<String, Short> {
 
   let least = match &color.least {
     Some(least) => least,
-    None => {
-      let Ok(code) = console_core_color::hexcode(asked);
-
-      return Ok(code);
-    }
+    None => return plain(asked),
   };
-
-  let grounds: Vec<String> = least
-    .on
-    .iter()
-    .map(|name| known.must(name).map(str::to_owned))
-    .collect::<Result<_, Short>>()?;
-  let read_against = match grounds.len() {
-    0 => color.lightness,
-    1.. => {
-      let floor = both(least.ratio, least.lightness_contrast, "it is read on")?;
-      let Ok(from) = asked.at(0.0);
-      let clearing = console_core_color::lightest_clearing(from, &grounds, floor)?;
-
-      color.lightness.max(clearing)
-    }
-  };
-
-  let carrying = least
-    .carries
-    .iter()
-    .try_fold(read_against, |lightness, name| {
-      let floor = both(
-        least.carries_ratio,
-        least.carries_lightness_contrast,
-        "it carries",
-      )?;
-      let over = known.must(name)?;
-
-      let Ok(at) = asked.at(lightness);
-
-      settle_until_it_carries(at, over, floor)
-    })?;
-
-  let Ok(shade) = asked.at(carrying);
+  let read_against = read_against(color, known, least, asked)?;
+  let Ok(start) = asked.at(read_against);
+  let shade = carry_all(least, known, start)?;
   let Ok(code) = console_core_color::hexcode(shade);
 
   Ok(code)
+}
+
+fn plain(asked: console_core_color::Oklch) -> Result<String, Short> {
+  let Ok(code) = console_core_color::hexcode(asked);
+
+  Ok(code)
+}
+
+fn grounds_of(least: &Least, known: &Palette) -> Result<Vec<String>, Short> {
+  least
+    .on
+    .iter()
+    .map(|name| known.must(name).map(str::to_owned))
+    .collect()
+}
+
+fn read_against(
+  color: &Color,
+  known: &Palette,
+  least: &Least,
+  asked: console_core_color::Oklch,
+) -> Result<f64, Short> {
+  let grounds = grounds_of(least, known)?;
+
+  match grounds.len() {
+    0 => Ok(color.lightness),
+    1.. => lifted(color, least, asked, &grounds),
+  }
+}
+
+fn lifted(
+  color: &Color,
+  least: &Least,
+  asked: console_core_color::Oklch,
+  grounds: &[String],
+) -> Result<f64, Short> {
+  let floor = both(least.ratio, least.lightness_contrast, "it is read on")?;
+  let Ok(from) = asked.at(0.0);
+  let clearing = console_core_color::lightest_clearing(from, grounds, floor)?;
+
+  Ok(color.lightness.max(clearing))
+}
+
+fn carry_all(
+  least: &Least,
+  known: &Palette,
+  start: console_core_color::Oklch,
+) -> Result<console_core_color::Oklch, Short> {
+  least.carries.iter().try_fold(start, |shade, name| {
+    let lightness = carry_one(least, known, shade, name)?;
+    let Ok(next) = shade.at(lightness);
+
+    Ok(next)
+  })
+}
+
+fn carry_one(
+  least: &Least,
+  known: &Palette,
+  shade: console_core_color::Oklch,
+  name: &str,
+) -> Result<f64, Short> {
+  let floor = both(
+    least.carries_ratio,
+    least.carries_lightness_contrast,
+    "it carries",
+  )?;
+  let over = known.must(name)?;
+
+  settle_until_it_carries(shade, over, floor)
 }
 
 fn both(
@@ -258,7 +319,7 @@ fn settle_until_it_carries(
     })
     .take_while(|step| from + step <= 1.0 || from - step >= 0.0)
     .flat_map(|step| [from + step, from - step])
-    .filter(|lightness| (0.0..=1.0).contains(lightness))
+    .reject(|lightness| !(0.0..=1.0).contains(lightness))
     .find(|lightness| clears(*lightness) == console_core_color::Clears::Yes)
     .ok_or_else(|| Short(format!("no shade at hue {hue} carries #{ink} at {floor}")))
 }
@@ -274,6 +335,21 @@ mod tests {
 
   const NIGHT: &str = "[night]\nhue = 318\nchroma = 0.018\nlightness = 0.16\n";
   const NIGHT_CODE: &str = "110b12";
+
+  fn contrasted_pinks() -> Result<(Palette, Palette), Box<dyn Error>> {
+    let ratio_only = declared(&format!(
+      "{NIGHT}[pink]\nhue = 342\nchroma = 0.105\nlightness = 0.72\n\
+             least = {{ on = [\"night\"], ratio = 7.0, lightness_contrast = 0.0 }}\n"
+    ))?;
+    let lifted = declared(&format!(
+      "{NIGHT}[pink]\nhue = 342\nchroma = 0.105\nlightness = 0.72\n\
+             least = {{ on = [\"night\"], ratio = 7.0, lightness_contrast = 75.0 }}\n"
+    ))?;
+    let loose = resolve(&ratio_only)?;
+    let tight = resolve(&lifted)?;
+
+    Ok((loose, tight))
+  }
 
   #[test]
   fn a_color_with_no_floor_sits_where_it_asked_to() -> Result<(), Box<dyn Error>> {
@@ -431,16 +507,7 @@ mod tests {
   #[test]
   fn the_lightness_contrast_lifts_a_color_the_ratio_alone_would_have_left_where_it_was()
   -> Result<(), Box<dyn Error>> {
-    let ratio_only = declared(&format!(
-      "{NIGHT}[pink]\nhue = 342\nchroma = 0.105\nlightness = 0.72\n\
-             least = {{ on = [\"night\"], ratio = 7.0, lightness_contrast = 0.0 }}\n"
-    ))?;
-    let both = declared(&format!(
-      "{NIGHT}[pink]\nhue = 342\nchroma = 0.105\nlightness = 0.72\n\
-             least = {{ on = [\"night\"], ratio = 7.0, lightness_contrast = 75.0 }}\n"
-    ))?;
-    let loose = resolve(&ratio_only)?;
-    let tight = resolve(&both)?;
+    let (loose, tight) = contrasted_pinks()?;
     let loose_2 = loose.must("pink")?;
     let tight_2 = tight.must("pink")?;
     let Ok(loose_ratio) = console_core_color::contrast(

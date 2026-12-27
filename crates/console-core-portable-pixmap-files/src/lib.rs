@@ -3,6 +3,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsMultiply;
 extern crate alloc;
 #[cfg(feature = "stream")]
 extern crate std;
@@ -69,8 +70,8 @@ pub fn from_portable_pixmap(bytes: &[u8]) -> Result<Option<StridedPixels>, Never
     None => return Ok(None),
   };
   let wanted = u64::from(size.width)
-    .saturating_mul(3)
-    .saturating_mul(u64::from(size.height));
+    .within_limits_multiply(3)
+    .within_limits_multiply(u64::from(size.height));
   let Ok(got) = console_core_number_conversion::fixed_index(pixels.len());
 
   match ::core::cmp::PartialOrd::partial_cmp(&(got), &(wanted)) {
@@ -132,7 +133,7 @@ pub fn read_portable_pixmap(
     )
   })?;
 
-  let pixel_count = u64::from(width).saturating_mul(u64::from(height));
+  let pixel_count = u64::from(width).within_limits_multiply(u64::from(height));
   let bytes = pixel_count
     .checked_mul(3)
     .ok_or(io::ErrorKind::InvalidData)?;

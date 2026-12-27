@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -93,7 +95,7 @@ impl RadarTextPaintPlan {
         title_plan: &super::RadarTitleThemePlan,
         work_meter: &OperationWorkMeter,
     ) -> crate::Result<Self> {
-        work_meter.charge(layout.axes.len().saturating_add(layout.legend_items.len()))?;
+        work_meter.charge(layout.axes.len().within_limits_add(layout.legend_items.len()))?;
         let mut plan = Self::baseline_with_binding(binding, layout, model, title);
 
         let theme_2 = match theme {
@@ -150,7 +152,7 @@ impl RadarTextPaintPlan {
         let mut text_owners = plan
             .axis_visible
             .iter()
-            .filter(|visible| **visible)
+            .reject(|visible| !**visible)
             .map(|_| owns_text)
             .collect::<Vec<_>>();
 
@@ -192,7 +194,7 @@ impl RadarTextPaintPlan {
 
         plan.legend_rules = legend_rules.finish(&mut plan.evidence);
         let base_count = text_owners.len();
-        let visible_count = base_count.saturating_add(usize::from(plan.title_visible));
+        let visible_count = base_count.within_limits_add(usize::from(plan.title_visible));
 
         if plan.title_visible {
             text_owners.push(owns_title);
@@ -202,8 +204,8 @@ impl RadarTextPaintPlan {
             .family_mechanism_routes()
             .iter()
             .copied()
-            .filter(|route| {
-                matches!(
+            .reject(|route| {
+                !matches!(
                     route.mechanism(),
                     FamilyThemeMechanism::RuleFacet {
                         target: ThemeTarget::Text,

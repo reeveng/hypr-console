@@ -38,6 +38,7 @@ pub enum Unnested {
   Undeclared(console_screen::Undeclared),
   Staging(&'static str, std::io::Error),
   Unwritten(&'static str, console_core_atomic_writes::Unwritten),
+  Wearing(console_operating_system_palette::wear::WearError),
   NoExecStart(PathBuf),
   NoCompositor,
   NoScreen,
@@ -49,11 +50,12 @@ pub enum Unnested {
 impl fmt::Display for Unnested {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      Unnested::Machine(fault) => write!(to, "{fault}"),
-      Unnested::Read(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Unnested::Undeclared(fault) => write!(to, "{fault}"),
-      Unnested::Staging(what, fault) => write!(to, "{what}: {fault}"),
-      Unnested::Unwritten(what, fault) => write!(to, "{what}: {fault}"),
+      Unnested::Machine(cause) => write!(to, "{cause}"),
+      Unnested::Read(at, cause) => write!(to, "{}: {cause}", at.display()),
+      Unnested::Undeclared(cause) => write!(to, "{cause}"),
+      Unnested::Staging(what, cause) => write!(to, "{what}: {cause}"),
+      Unnested::Unwritten(what, cause) => write!(to, "{what}: {cause}"),
+      Unnested::Wearing(cause) => write!(to, "wearing the theme: {cause}"),
       Unnested::NoExecStart(at) => write!(
         to,
         "{} names no absolute ExecStart, so the stage would start a keyboard \
@@ -67,9 +69,7 @@ impl fmt::Display for Unnested {
         "CONSOLE_STAGE must name one directory under .stage: {}",
         at.display()
       ),
-      Unnested::NowhereToWrite => {
-        write!(to, "a picture wants somewhere to be written")
-      }
+      Unnested::NowhereToWrite => write!(to, "a picture wants somewhere to be written"),
       Unnested::NothingToPress => write!(
         to,
         "a press wants the file the panel writes its draws to and a --then to press"
@@ -175,9 +175,9 @@ pub(crate) enum Process {
   Gone,
 }
 
-pub(crate) fn process_presence(pid: rustix::process::Pid) -> Result<Process, Never> {
-  Ok(match rustix::process::test_kill_process(pid) {
-    Err(rustix::io::Errno::SRCH) => Process::Gone,
+pub(crate) fn process_presence(pid: std::num::NonZeroI32) -> Result<Process, Never> {
+  Ok(match console_operating_system::processes::require_live(pid) {
+    Err(fault) if console_operating_system::processes::process_gone(&fault) => Process::Gone,
     Ok(()) => Process::Present,
     Err(fault) => {
       console_core_logging::debug!("console-desktop: cannot check process {pid:?}: {fault}");
@@ -189,7 +189,7 @@ pub(crate) fn process_presence(pid: rustix::process::Pid) -> Result<Process, Nev
 
 pub(crate) fn open_regular(at: &Path) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
   use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
-  use console_operating_system_linux::files::LocalFileDescriptors;
+  use console_operating_system::files::LocalFileDescriptors;
 
   let file = LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::Follow))?;
   let metadata = console_core_atomic_writes::run_shared(
@@ -221,7 +221,7 @@ pub fn runtime() -> Result<PathBuf, Never> {
   Ok(match told {
     Some(told_2) => told_2,
     None => {
-      let uid = rustix::process::getuid().as_raw();
+      let uid = { let Ok(user) = console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces); user };
 
       PathBuf::from(format!("/run/user/{uid}"))
     }

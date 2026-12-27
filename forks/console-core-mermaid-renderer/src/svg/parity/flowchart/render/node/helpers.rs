@@ -1,5 +1,6 @@
 //! Node-level helpers (link sanitization, class building, placeholders).
 
+use console_core_iteration::reject::*;
 use crate::svg::icon_registry::mermaid_unknown_icon_svg;
 use crate::svg::parity::flowchart::document_ids::FlowchartDocumentId;
 use crate::svg::parity::flowchart::types::{FlowchartRenderCtx, FlowchartRenderDetails};
@@ -374,7 +375,7 @@ pub(super) fn hand_drawn_path_pair(
         prepare_node_path(common, path_data, super::roughjs::RoughGeometryTarget::Svg)
             .and_then(|paths| paths.into_svg_paths(common.work_meter))
     })
-    .filter(|(fill, stroke)| !fill.is_empty() && !stroke.is_empty())
+    .reject(|(fill, stroke)| fill.is_empty() || stroke.is_empty())
 }
 
 #[allow(
@@ -404,7 +405,7 @@ pub(super) fn hand_drawn_path_pair_with_stroke(
             hand_drawn_seed,
         )
     })
-    .filter(|(fill_d, stroke_d)| !fill_d.is_empty() && !stroke_d.is_empty())
+    .reject(|(fill_d, stroke_d)| fill_d.is_empty() || stroke_d.is_empty())
 }
 
 pub(super) fn write_hand_drawn_path_pair(
@@ -569,7 +570,7 @@ pub(in crate::svg::parity::flowchart) fn resolve_node_render_info<'a>(
             "node default"
         };
 
-        let link = node.link.as_deref().filter(|u| !u.is_empty());
+        let link = node.link.as_deref().reject(|u| u.is_empty());
         let link_present = link.is_some();
 
 
@@ -588,7 +589,7 @@ pub(in crate::svg::parity::flowchart) fn resolve_node_render_info<'a>(
             .then_some(node.link_target.as_deref())
             .flatten()
             .map(str::trim)
-            .filter(|target| !target.is_empty());
+            .reject(|target| target.is_empty());
 
         let (label_text, label_text_is_node_id) =
             if let Some(v) = ctx.model.node_label_for_render(node) {
@@ -696,7 +697,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn compute_node_label_metric
     label_type: &str,
     node_text_style: &crate::text::TextStyle,
 ) -> crate::text::TextMetrics {
-    let layout_node_2 = layout_node.filter(|_| !label_text.is_empty());
+    let layout_node_2 = layout_node.reject(|_| label_text.is_empty());
     let wrapping_width = node_wrapping_width(ctx, layout_node_2.map(|node| node.id.as_str()));
     let prepared_metrics =
         || prepared_node_label_metrics(ctx, layout_node_2?.id.as_str(), label_text, node_text_style);
@@ -744,7 +745,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn compute_node_label_metric
 
 
     let min_width = layout_node_2
-        .filter(|node| !ctx.subgraphs_by_id.contains_key(node.id.as_str()))
+        .reject(|node| ctx.subgraphs_by_id.contains_key(node.id.as_str()))
         .and_then(|node| ctx.nodes_by_id.get(node.id.as_str()))
         .map_or(0.0, |node| {
             crate::flowchart::flowchart_node_label_min_width(
@@ -777,7 +778,7 @@ fn prepared_node_label_metrics(
     let min_width = ctx
         .nodes_by_id
         .get(node_id)
-        .filter(|_| !ctx.subgraphs_by_id.contains_key(node_id))
+        .reject(|_| ctx.subgraphs_by_id.contains_key(node_id))
         .map_or(0.0, |node| {
             crate::flowchart::flowchart_node_label_min_width(
                 label_text,

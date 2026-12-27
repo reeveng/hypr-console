@@ -1,11 +1,14 @@
 // Hyprland's inline globals must resolve to the compositor's instances.
 #pragma GCC visibility push(default)
 #include <hyprland/src/Compositor.hpp>
+#include <hyprland/src/desktop/view/LayerSurface.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/managers/SeatManager.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/pointer/PointerManager.hpp>
+#include <hyprland/src/protocols/LayerShell.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #pragma GCC visibility pop
@@ -40,6 +43,28 @@ struct Motion {
 };
 
 static_assert(sizeof(Motion) == 3 * sizeof(double));
+
+// Hyprland can give a newly mapped panel pointer focus along with keyboard
+// focus even when the pointer is still over the bar's reserved space.
+void refreshBarHover(const PHLLS& opened) {
+    if (!opened || opened->m_interactivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND)
+        return;
+    if (g_pSeatManager->m_state.pointerFocus.lock() != opened->resource())
+        return;
+    const auto monitor = opened->m_monitor.lock();
+    const auto position = Pointer::mgr()->position();
+    if (!monitor || opened->m_geometry.containsPoint(position))
+        return;
+
+    for (const auto& reference : monitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_TOP]) {
+        const auto bar = reference.lock();
+        if (bar && bar->m_mapped && bar->m_namespace == "console-bar" &&
+            bar->m_geometry.containsPoint(position)) {
+            g_pInputManager->simulateMouseMovement();
+            return;
+        }
+    }
+}
 
 // The Rust worker owns the gesture and animation policy. A local socketpair
 // keeps its request/reply channel private to the session and avoids blocking
@@ -90,6 +115,7 @@ public:
             throw std::runtime_error("console-cursor could not watch its worker socket");
         }
         try {
+            layerOpened = Event::bus()->m_events.layer.opened.listen(refreshBarHover);
             motion = Event::bus()->m_events.input.mouse.move.listen([this](const Vector2D&, Event::SCallbackInfo&) {
                 const auto current = Pointer::mgr()->position();
                 const auto delta = current - lastPosition;
@@ -210,6 +236,7 @@ private:
     }
 
     wl_event_source* source = nullptr;
+    CHyprSignalListener layerOpened;
     CHyprSignalListener motion;
     Vector2D lastPosition;
     std::vector<PHLMONITORREF> lockedMonitors;

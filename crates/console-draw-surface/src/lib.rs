@@ -1,16 +1,18 @@
 //! Console's drawing-surface API.
 
-pub use console_wayland::memory;
-pub use console_wayland::surface::{
+use console_core_iteration::reject::*;
+
+pub use console_operating_system::Effect;
+pub use console_operating_system::wayland::memory;
+pub use console_operating_system::wayland::surface::{
   Activation, Anchor, Closed, Composition, Damage, DmaBufView, Drawing, Hover, InputContent,
-  KeyPress, KeyPressKind, Keyboard, KeyboardEvent, KeyboardFocus, Keysym, LayerSupport, Lock,
-  Margin, Part, PhysicalKeyPress, PointerCursor, PointerEvent, RepaintHover, Room, Scale,
-  ShortcutPress, Surface, SurfaceError, Surrounding, TextInputChange, TextInputState, Under,
-  Unlocked, Visible, Wanted, Window, WindowCloseRequest, fingers, layer_focus, on_the_device,
-  retained, scale, standing,
+  KeyPress, KeyPressKind, Keyboard, KeyboardEvent, KeyboardFocus, Keysym, LayerSupport,
+  LocalSurfaces, Lock, Margin, Part, PhysicalKeyPress, PointerCursor, PointerEvent, RepaintHover,
+  Room, Scale, ShortcutPress, Surface, SurfaceError, SurfaceProvider, Surrounding,
+  TextInputChange, TextInputState, Under, Unlocked, Visible, Wanted, Window, WindowCloseRequest,
+  fingers, layer_focus, on_the_device, retained, scale, standing,
 };
-pub use console_wayland::waiting::Activity;
-pub use console_wayland::{Connections, Effect, LocalWayland};
+pub use console_operating_system::wayland::waiting::Activity;
 
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -36,8 +38,8 @@ impl<Key: PartialEq> CachedFrame<Key> {
       };
       let Ok(scale) = surface.scale();
       let Ok(device) = scale.device(logical);
-      let matching = cache.as_ref().filter(|saved| {
-        saved.logical == logical && saved.key == key && saved.pixels.size() == Ok(device)
+      let matching = cache.as_ref().reject(|saved| {
+        saved.logical != logical || saved.key != key || saved.pixels.size() != Ok(device)
       });
       let saved = match matching {
         Some(saved) => saved,
@@ -62,5 +64,24 @@ impl<Key: PartialEq> CachedFrame<Key> {
         })),
       }
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{Effect, Surface, SurfaceError, SurfaceProvider};
+
+  struct Unavailable;
+
+  impl SurfaceProvider for Unavailable {
+    fn open_surface(&mut self) -> Result<Surface, SurfaceError> {
+      Err(SurfaceError::Hung)
+    }
+  }
+
+  #[test]
+  fn opening_uses_the_supplied_surface_provider() {
+    let opened = Surface::connect().run(&mut Unavailable);
+    assert!(matches!(opened, Err(SurfaceError::Hung)));
   }
 }

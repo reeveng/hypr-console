@@ -7,8 +7,12 @@ license.workspace = true
 description = "Transforms sample blocks between time and frequency representations."
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+console-core-iteration.workspace = true

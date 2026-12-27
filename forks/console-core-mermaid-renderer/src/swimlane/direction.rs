@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::bounds::recompute_nested_group_bounds;
 use super::config::LR_TITLE_BAND_SIZE;
 use super::geometry::Rect;
@@ -26,7 +28,7 @@ fn layout_content_ids(layout: &WorkingLayout) -> Vec<String> {
     layout
         .nodes
         .values()
-        .filter(|node| !node.is_group() && node.kind != WorkingNodeKind::Dummy)
+        .reject(|node| node.is_group() || node.kind == WorkingNodeKind::Dummy)
         .map(|node| node.id.clone())
         .collect()
 }
@@ -35,7 +37,7 @@ fn mirror_axis(layout: &mut WorkingLayout, horizontal: bool) {
     let content_ids = layout_content_ids(layout);
     let values: Vec<f64> = content_ids
         .iter()
-        .filter_map(|id| layout.nodes.get(id))
+        .flat_map(|id| layout.nodes.get(id))
         .map(|node| if horizontal { node.x } else { node.y })
         .collect();
 
@@ -62,7 +64,7 @@ fn mirror_axis(layout: &mut WorkingLayout, horizontal: bool) {
     for node in layout
         .nodes
         .values_mut()
-        .filter(|node| node.kind != WorkingNodeKind::Dummy)
+        .reject(|node| node.kind == WorkingNodeKind::Dummy)
     {
         if horizontal {
             node.x = mirror(node.x);
@@ -107,7 +109,7 @@ pub(super) fn flow_axis_stretch(layout: &WorkingLayout) -> f64 {
     let (width, height) = layout
         .nodes
         .values()
-        .filter(|node| node.kind == WorkingNodeKind::Content)
+        .reject(|node| node.kind != WorkingNodeKind::Content)
         .fold((0.0, 0.0), |(width, height), node| {
             (width + node.width, height + node.height)
         });
@@ -167,7 +169,7 @@ fn transform_lr(layout: &mut WorkingLayout) {
     let top_lane_ids: Vec<String> = layout
         .nodes
         .values()
-        .filter(|node| lane_model.is_lane(&node.id))
+        .reject(|node| !lane_model.is_lane(&node.id))
         .map(|node| node.id.clone())
         .collect();
     let mut children_by_lane: HashMap<String, Vec<String>> = HashMap::new();
@@ -359,14 +361,14 @@ fn post_process_snapshot_ticks(layout: &WorkingLayout) -> usize {
         .iter()
         .chain(&layout.original_edges)
         .map(|edge| edge.points.len())
-        .fold(0usize, usize::saturating_add);
+        .fold(0usize, usize::within_limits_add);
     layout
         .nodes
         .len()
-        .saturating_add(layout.graph_edges.len())
-        .saturating_add(layout.original_edges.len())
-        .saturating_add(layout.top_lane_order.len())
-        .saturating_add(edge_points)
+        .within_limits_add(layout.graph_edges.len())
+        .within_limits_add(layout.original_edges.len())
+        .within_limits_add(layout.top_lane_order.len())
+        .within_limits_add(edge_points)
 }
 
 pub(super) fn post_process(

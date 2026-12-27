@@ -1,6 +1,7 @@
 //! Mermaid 12.1 compound feedback-edge orientation around an immutable provider invocation.
 //! Source: elk/subgraphFeedbackEdges.ts and elk/render.ts at 21f72f07ea22c0af48a3149c550654e80d8e40cb.
 
+use console_core_iteration::reject::*;
 use crate::Result;
 use crate::elk_hierarchy::{
     HierarchyIndex, charge_adapter_work, checked_adapter_add, checked_adapter_mul,
@@ -245,7 +246,7 @@ fn find_subgraph_feedback_edges(
         let mut state = vec![0u8; successors.len()];
         let mut stack = Vec::with_capacity(successors.len());
         for root in (0..successors.len())
-            .filter(|&node| indegree[node] == 0)
+            .reject(|&node| indegree[node] != 0)
             .chain(0..successors.len())
         {
             charge_adapter_work(work, 1)?;
@@ -276,7 +277,7 @@ fn find_subgraph_feedback_edges(
     Ok(flags
         .into_iter()
         .enumerate()
-        .filter_map(|(index, reversed)| reversed.then_some(index))
+        .flat_map(|(index, reversed)| reversed.then_some(index))
         .collect())
 }
 

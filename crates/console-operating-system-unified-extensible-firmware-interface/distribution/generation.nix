@@ -6,6 +6,7 @@
 }:
 let
   inherit (pkgs) lib;
+  reject = import ../../../nix/reject.nix;
   programs = import ./configuration.nix { inherit lib configuration; };
   source = lib.cleanSourceWith {
     inherit src;
@@ -34,8 +35,8 @@ let
   crossRustc = pkgs.pkgsCross.x86_64-unknown-uefi.buildPackages.rustc;
   uefiSysroot = crossRustc.unwrapped.overrideAttrs (old: {
     # The cross package adds the UEFI sysroot. Rust's host package carries the manuals.
-    installPhase = lib.concatStringsSep "\n" (lib.filter
-      (line: !(lib.hasPrefix "lndir " (lib.trim line)))
+    installPhase = lib.concatStringsSep "\n" (reject
+      (line: lib.hasPrefix "lndir " (lib.trim line))
       (lib.splitString "\n" old.installPhase));
   });
   rustPlatform = pkgs.makeRustPlatform {

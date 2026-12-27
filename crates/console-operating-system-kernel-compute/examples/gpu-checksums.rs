@@ -11,10 +11,10 @@ use console_kernel::compute::{BLOCK_BYTES, Block, MAX_BLOCKS, checksum_sum, chec
 use console_operating_system_kernel_compute::{
   CHECKSUM_KERNEL, Checksummed, Output, checksums_effect,
 };
-use console_operating_system_linux::program_runtime::compute::effect::{
+use console_operating_system::program_runtime::compute::effect::{
   Compute, ComputeError, VulkanMode,
 };
-use console_operating_system_linux::program_runtime::compute::{
+use console_operating_system::program_runtime::compute::{
   MapKernel, RoutingPolicy, WRAPPING_SUM,
 };
 

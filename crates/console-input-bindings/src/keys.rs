@@ -20,11 +20,12 @@
 //! of arithmetic in this file.
 //!
 //! What is *not* here is what a key types. That is xkb's, and asking it is
-//! `console_input_keyboard::keymap` -- a crate this one may not link, because
+//! `console_input_keyboard_service::keymap` -- a crate this one may not link, because
 //! it is a port of wvkbd and carries wvkbd's license. Nothing here needs it:
 //! a binding names a key, and naming a key is not the same question as what
 //! comes out when it is pressed.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::str::FromStr;
 
 use console_core_never::Never;
@@ -221,13 +222,7 @@ pub fn key_named(word: &str) -> Result<KeyCode, Unbound> {
   found.ok_or_else(|| Unbound::NoSuchKey(word.to_string()))
 }
 
-pub fn bind(held: &[String], pressed: &str) -> Result<Option<String>, Never> {
-  let Ok(decoded) = code(pressed);
-
-  let code = match decoded {
-    Some(key) => key,
-    None => return Ok(None),
-  };
+fn bound_words(held: &[String]) -> Result<Option<Vec<&str>>, Never> {
   let mut words: Vec<&str> = Vec::new();
 
   for word in held {
@@ -239,6 +234,10 @@ pub fn bind(held: &[String], pressed: &str) -> Result<Option<String>, Never> {
     }
   }
 
+  Ok(Some(words))
+}
+
+fn join_code(words: &[&str], code: KeyCode) -> Result<String, Never> {
   let mut said = words.join(JOINED);
 
   match said.len() {
@@ -246,7 +245,26 @@ pub fn bind(held: &[String], pressed: &str) -> Result<Option<String>, Never> {
     1.. => said.push_str(JOINED),
   }
 
-  Ok(Some(format!("{said}code:{}", code.0.saturating_add(X11))))
+  Ok(format!("{said}code:{}", code.0.within_limits_add(X11)))
+}
+
+pub fn bind(held: &[String], pressed: &str) -> Result<Option<String>, Never> {
+  let Ok(decoded) = code(pressed);
+
+  let key = match decoded {
+    Some(key) => key,
+    None => return Ok(None),
+  };
+  let Ok(words) = bound_words(held);
+
+  match words {
+    Some(words_2) => Ok(Some({
+      let Ok(returned) = join_code(&words_2, key);
+
+      returned
+    })),
+    None => Ok(None),
+  }
 }
 
 pub fn mask(held: &[String]) -> Result<Option<u64>, Never> {
@@ -268,6 +286,7 @@ pub fn mask(held: &[String]) -> Result<Option<u64>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   use std::error::Error;
@@ -354,7 +373,7 @@ mod tests {
       bind(&held, "i"),
       Ok(Some(format!(
         "SUPER+code:{}",
-        KeyCode::KEY_I.0.saturating_add(X11)
+        KeyCode::KEY_I.0.within_limits_add(X11)
       )))
     );
   }
@@ -365,7 +384,7 @@ mod tests {
       bind(&[], "f5"),
       Ok(Some(format!(
         "code:{}",
-        KeyCode::KEY_F5.0.saturating_add(X11)
+        KeyCode::KEY_F5.0.within_limits_add(X11)
       )))
     );
   }

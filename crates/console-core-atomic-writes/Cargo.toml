@@ -10,18 +10,10 @@ name = "console_core_atomic_writes"
 path = "src/lib.rs"
 
 [dependencies]
-console-core-never.workspace = true
-console-core-number-conversion.workspace = true
-console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
-console-operating-system-files = { workspace = true, features = ["transactions"] }
-rustix.workspace = true
+console-operating-system-atomic-writes = { path = "../console-operating-system-atomic-writes" }
 
-[dev-dependencies]
-console-core-external-programs.workspace = true
-console-core-processes.workspace = true
-console-application-calculator-configuration.workspace = true
-console-core-temporary-directories.workspace = true
-console-program-runtime = { path = "../console-program-runtime", default-features = false }
+[features]
+fault-injection = ["console-operating-system-atomic-writes/fault-injection"]
 
 [lints]
 workspace = true

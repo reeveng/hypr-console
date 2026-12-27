@@ -260,61 +260,88 @@ impl FontTables {
       <_ as ::core::convert::Into<crate::model::font::source::FontSource>>::into(source);
 
     match source_2 {
-      FontSource::Blob(blob) => {
-        let font_ref = crate::FontRef::from_index(&blob, index)?;
-        let mut tables = PerTableData::default();
-        let Ok(table_records) = ({
-          let Ok(explicit_value) = font_ref.table_directory();
-          explicit_value
-        })
-        .table_records();
-        let Ok(()) = tables.init_all(|tag, entry: &mut BlobTableEntry| {
-          entry.start = u32::MAX;
-          let ::core::result::Result::Ok(index_3) = ::console_core_number_conversion::fixed_index(
-            match table_records.binary_search_by_key(&tag, |record| {
-              let Ok(table_tag) = record.tag();
-              table_tag
-            }) {
-              Ok(index_2) => index_2,
-              Err(_insertion_position) => return,
-            },
-          );
-          let record =
-            match table_records.get(match ::console_core_number_conversion::index(index_3) {
-              ::core::result::Result::Ok(native_position) => native_position,
-            }) {
-              Some(record) => record,
-              None => return,
-            };
-          let Ok(start) = record.offset();
-          let Ok(length) = record.length();
-          let end = match start.checked_add(length) {
-            Some(end) => end,
-            None => {
-              return;
-            }
-          };
-          let Ok(end_index) = console_core_number_conversion::index(end);
-
-          match end_index.cmp(&blob.len()) {
-            core::cmp::Ordering::Greater => return,
-            core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
-          }
-
-          *entry = BlobTableEntry {
-            flag: AtomicU8::new(0),
-            start,
-            end,
-          };
-        });
-        Ok(Self(TableSource::Blob(BlobTables {
-          blob,
-          tables: Box::new(tables),
-        })))
-      }
+      FontSource::Blob(blob) => blob_tables(blob, index),
       FontSource::TableFunction(func) => Ok(Self(TableSource::Function(func))),
     }
   }
+}
+
+fn blob_tables(blob: FontBlob, index: u32) -> Result<FontTables, ReadError> {
+  let font_ref = crate::FontRef::from_index(&blob, index)?;
+  let mut tables = PerTableData::default();
+  let Ok(table_records) = ({
+    let Ok(explicit_value) = font_ref.table_directory();
+    explicit_value
+  })
+  .table_records();
+  let Ok(blob_len) = console_core_number_conversion::fixed_index(blob.len());
+  let Ok(()) = tables.init_all(|tag, entry: &mut BlobTableEntry| {
+    let Ok(()) = fill_blob_entry(tag, entry, table_records, blob_len);
+  });
+
+  Ok(FontTables(TableSource::Blob(BlobTables {
+    blob,
+    tables: Box::new(tables),
+  })))
+}
+
+fn fill_blob_entry(
+  tag: Tag,
+  entry: &mut BlobTableEntry,
+  table_records: &[crate::TableRecord],
+  blob_len: u64,
+) -> Result<(), Never> {
+  entry.start = u32::MAX;
+  let Ok(found) = find_table_record(tag, table_records);
+
+  match found {
+    Some(record) => write_blob_entry(entry, record, blob_len),
+    None => Ok(()),
+  }
+}
+
+fn find_table_record<'a>(
+  tag: Tag,
+  table_records: &'a [crate::TableRecord],
+) -> Result<Option<&'a crate::TableRecord>, Never> {
+  match table_records.binary_search_by_key(&tag, |record| {
+    let Ok(table_tag) = record.tag();
+    table_tag
+  }) {
+    Ok(index_2) => {
+      let Ok(index_3) = console_core_number_conversion::fixed_index(index_2);
+      let Ok(native_position) = console_core_number_conversion::index(index_3);
+
+      Ok(table_records.get(native_position))
+    }
+    Err(_insertion_position) => Ok(None),
+  }
+}
+
+fn write_blob_entry(
+  entry: &mut BlobTableEntry,
+  record: &crate::TableRecord,
+  blob_len: u64,
+) -> Result<(), Never> {
+  let Ok(start) = record.offset();
+  let Ok(length) = record.length();
+  let end = match start.checked_add(length) {
+    Some(end) => end,
+    None => return Ok(()),
+  };
+
+  match u64::from(end).cmp(&blob_len) {
+    core::cmp::Ordering::Greater => {}
+    core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
+      *entry = BlobTableEntry {
+        flag: AtomicU8::new(0),
+        start,
+        end,
+      };
+    }
+  }
+
+  Ok(())
 }
 
 impl FontTables {

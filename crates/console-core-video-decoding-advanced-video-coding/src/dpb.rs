@@ -1,5 +1,6 @@
 //! Decoded picture buffer: reference marking (8.2.5), reference lists (8.2.4) and output (C.4).
 
+use console_core_iteration::reject::*;
 use crate::error::{Error, Result, ensure};
 use crate::params::SyntaxField;
 use crate::picture::{FrameRef, RefPic, ReferenceLifetime, retain_frame};
@@ -113,7 +114,7 @@ impl Dpb {
     let candidate = self
       .entries
       .iter_mut()
-      .filter(|entry| entry.output == PictureOutput::Waiting)
+      .reject(|entry| entry.output != PictureOutput::Waiting)
       .min_by_key(|entry| entry.poc);
     let entry = match candidate {
       Some(entry) => entry,
@@ -177,7 +178,7 @@ impl Dpb {
       let selected = self
         .entries
         .iter()
-        .filter(|entry| entry.mark != RefMark::Unused);
+        .reject(|entry| entry.mark == RefMark::Unused);
       let Ok(references) = fixed_index(selected.count());
 
       match references.cmp(&limit) {
@@ -188,7 +189,7 @@ impl Dpb {
       let oldest = self
         .entries
         .iter_mut()
-        .filter(|entry| entry.mark == RefMark::Short)
+        .reject(|entry| entry.mark != RefMark::Short)
         .min_by_key(|entry| {
           let Ok(number) = numbers.wrapped(entry.frame_num);
           number
@@ -237,12 +238,12 @@ impl Dpb {
       short: self
         .entries
         .iter()
-        .filter(|entry| entry.mark == RefMark::Short)
+        .reject(|entry| entry.mark != RefMark::Short)
         .collect(),
       long: self
         .entries
         .iter()
-        .filter(|entry| matches!(entry.mark, RefMark::Long(_)))
+        .reject(|entry| !matches!(entry.mark, RefMark::Long(_)))
         .collect(),
       numbers: FrameNumbers {
         current: header.frame_num,
@@ -329,8 +330,8 @@ impl Dpb {
     target: i32,
     mark: RefMark,
   ) -> core::result::Result<(), Never> {
-    for entry in self.entries.iter_mut().filter(|entry| {
-      entry.mark == RefMark::Short && numbers.wrapped(entry.frame_num) == Ok(target)
+    for entry in self.entries.iter_mut().reject(|entry| {
+      entry.mark != RefMark::Short || numbers.wrapped(entry.frame_num) != Ok(target)
     }) {
       entry.mark = mark;
     }
@@ -428,7 +429,7 @@ impl Dpb {
           let min_poc = self
             .entries
             .iter()
-            .filter(|entry| entry.output == PictureOutput::Waiting)
+            .reject(|entry| entry.output != PictureOutput::Waiting)
             .map(|entry| entry.poc)
             .min();
 
@@ -462,7 +463,7 @@ impl Dpb {
       let waiting = self
         .entries
         .iter()
-        .filter(|entry| entry.output == PictureOutput::Waiting);
+        .reject(|entry| entry.output != PictureOutput::Waiting);
       let Ok(count) = fixed_index(waiting.count());
 
       match ::core::cmp::PartialOrd::partial_cmp(&(count), &(u64::from(self.max_reorder))) {
@@ -525,13 +526,13 @@ impl<'a> ReferencePictures<'a> {
           .short
           .iter()
           .copied()
-          .filter(|entry| entry.poc < poc)
+          .reject(|entry| entry.poc >= poc)
           .collect();
         let mut after: Vec<_> = self
           .short
           .iter()
           .copied()
-          .filter(|entry| entry.poc > poc)
+          .reject(|entry| entry.poc <= poc)
           .collect();
         before.sort_by_key(|entry| Reverse(entry.poc));
         after.sort_by_key(|entry| entry.poc);
@@ -570,7 +571,7 @@ impl<'a> ReferencePictures<'a> {
     Ok(
       list
         .into_iter()
-        .filter_map(|entry| entry.or(fallback))
+        .flat_map(|entry| entry.or(fallback))
         .map(|entry| {
           let Ok(frame) = retain_frame(&entry.frame);
           RefPic {
@@ -640,7 +641,7 @@ impl<'a> ReferencePictures<'a> {
       let kept: Vec<_> = remainder
         .iter()
         .copied()
-        .filter(|entry| match (target.mark, entry) {
+        .reject(|entry| !match (target.mark, entry) {
           (_, None) => true,
           (RefMark::Long(index), Some(candidate)) => candidate.mark != RefMark::Long(index),
           (RefMark::Short | RefMark::Unused, Some(candidate)) => {

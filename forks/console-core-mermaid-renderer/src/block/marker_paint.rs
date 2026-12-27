@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagram_theme::{
@@ -204,7 +206,7 @@ impl BlockMarkerPaintPlan {
             };
 
             for raw in &class.styles {
-                work.charge(1usize.saturating_add(raw.len().div_ceil(64)))?;
+                work.charge(1usize.within_limits_add(raw.len().div_ceil(64)))?;
 
                 {
                     match crate::mermaid_style::parse_style_declaration(raw) {
@@ -289,7 +291,7 @@ impl BlockMarkerPaintPlan {
                 winners.extend(
                     style
                         .winner_rule_properties()
-                        .filter_map(|(property, origin)| {
+                        .flat_map(|(property, origin)| {
                             (!(reference_owned
                                 || fill_owned && property == ResolvedStyleProperty::Fill
                                 || stroke_owned && property == ResolvedStyleProperty::Stroke))
@@ -426,7 +428,7 @@ impl BlockMarkerPaintPlan {
             let mut signatures = self
                 .references
                 .iter()
-                .filter(|reference| reference.kind == kind)
+                .reject(|reference| reference.kind != kind)
                 .map(MarkerReferenceBinding::signature)
                 .collect::<BTreeSet<_>>();
 
@@ -455,7 +457,7 @@ impl BlockMarkerPaintPlan {
             for reference in self
                 .references
                 .iter_mut()
-                .filter(|reference| reference.kind == kind)
+                .reject(|reference| reference.kind != kind)
             {
                 reference.definition = assignments[&reference.signature()];
             }

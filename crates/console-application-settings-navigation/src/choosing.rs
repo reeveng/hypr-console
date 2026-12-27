@@ -38,6 +38,7 @@
 //! up in is written by the binary, because where someone's home is is not
 //! something this may look up.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
@@ -309,7 +310,7 @@ fn grid(
 pub fn row_of(onto: &Destination) -> Result<u32, Never> {
   match onto {
     Destination::Dictation => Ok(DICTATION),
-    Destination::Kind(at) => Ok(FIRST_KIND.saturating_add(*at)),
+    Destination::Kind(at) => Ok(FIRST_KIND.within_limits_add(*at)),
     Destination::QuickWorkspace => Ok(QUICK_WORKSPACE),
     Destination::QuickWorkspaceApps(workspace) => Ok(workspace.at),
     Destination::Meeting(meeting) => Ok(meeting.at),
@@ -383,13 +384,14 @@ pub fn under(onto: &Destination) -> Result<Under, Never> {
 
 fn step_index(now: u32, step: i32) -> Result<u32, Never> {
   match step {
-    1.. => Ok(now.saturating_add(1)),
-    ..=0 => Ok(now.saturating_sub(1)),
+    1.. => Ok(now.within_limits_add(1)),
+    ..=0 => Ok(now.within_limits_subtract(1)),
   }
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use console_core_state_machine::run;
 
   use super::*;
@@ -447,7 +449,7 @@ mod tests {
     assert_eq!(
       effects.last(),
       Some(&Effect::Custom(SettingsEffect::Replace(
-        FIRST_KIND.saturating_add(3)
+        FIRST_KIND.within_limits_add(3)
       )))
     );
 
@@ -600,9 +602,9 @@ mod tests {
   fn the_grid_steps_one_at_a_time_whichever_way_it_is_pushed() {
     let usual = Shape::USUAL;
 
-    let Ok(wider) = usual.with_columns(usual.columns.saturating_add(1));
+    let Ok(wider) = usual.with_columns(usual.columns.within_limits_add(1));
 
-    let Ok(shallower) = usual.with_rows(usual.rows.saturating_sub(1));
+    let Ok(shallower) = usual.with_rows(usual.rows.within_limits_subtract(1));
     let Ok((_state, across)) = ran(&[SettingsEvent::Across {
       shape: usual,
       step: 1,

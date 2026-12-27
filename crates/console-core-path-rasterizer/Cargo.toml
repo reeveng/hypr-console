@@ -51,6 +51,8 @@ name = "console_core_path_rasterizer"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 

@@ -1,5 +1,8 @@
 //! Polylines are shared by hit testing and painting. No pixel or toolkit types cross the boundary.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_geometry::{Containment, LineSegment, Point};
 use console_core_number_conversion::whole_i32;
 use console_core_state_machine::Never;
@@ -96,18 +99,18 @@ impl Path {
     let Ok(rows) = console_core_number_conversion::fitted::<_, i32>(text.split('\n').count());
     let Ok(size) = console_core_number_conversion::fitted::<_, i32>(self.font_size);
     let far = Point {
-      x: at.x.saturating_add(
+      x: at.x.within_limits_add(
         columns
           .max(1)
-          .saturating_mul(size)
-          .saturating_mul(3)
-          .saturating_div(5),
+          .within_limits_multiply(size)
+          .within_limits_multiply(3)
+          .within_limits_divide(5),
       ),
-      y: at.y.saturating_add(
+      y: at.y.within_limits_add(
         rows
-          .saturating_mul(size)
-          .saturating_mul(5)
-          .saturating_div(4),
+          .within_limits_multiply(size)
+          .within_limits_multiply(5)
+          .within_limits_divide(4),
       ),
     };
     let Ok(points) = outline(Kind::Text, [at, far]);
@@ -167,8 +170,8 @@ impl Path {
 
   pub(crate) fn translate(&mut self, [from, to]: [Point<i32>; 2]) -> Result<(), Never> {
     for point in &mut self.points {
-      point.x = point.x.saturating_add(to.x.saturating_sub(from.x));
-      point.y = point.y.saturating_add(to.y.saturating_sub(from.y));
+      point.x = point.x.within_limits_add(to.x.within_limits_subtract(from.x));
+      point.y = point.y.within_limits_add(to.y.within_limits_subtract(from.y));
     }
 
     Ok(())

@@ -159,6 +159,7 @@ pub(super) fn validate_swimlanes_layout(layout: &WorkingLayout) -> Vec<Validatio
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::super::super::working::{WorkingEdge, WorkingNode, WorkingNodeKind};
     use super::*;
     use crate::model::{LayoutPoint, SwimlaneDirection};
@@ -433,7 +434,7 @@ mod tests {
         assert_eq!(
             issues
                 .iter()
-                .filter(|issue| issue.kind == ValidationIssueKind::EdgeEdgeCrossing)
+                .reject(|issue| issue.kind != ValidationIssueKind::EdgeEdgeCrossing)
                 .count(),
             1
         );

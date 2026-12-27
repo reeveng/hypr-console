@@ -6,6 +6,7 @@
 //! its own includes are finished, so the embedder only ever has one level left
 //! to do.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::xkb::code_loader::CodeLoader;
 use crate::xkb::code_loader::CodeType;
 use crate::xkb::code_map::CodeMap;
@@ -141,7 +142,7 @@ impl Iterator for Walk<'_, '_, '_> {
 
   fn next(&mut self) -> Option<()> {
     let Ok(above) = fitted::<_, u64>(self.loaded.len());
-    let depth = above.saturating_add(1);
+    let depth = above.within_limits_add(1);
     let (item, resolving) = match self.loaded.last_mut() {
       Some(top) => (&mut top.item.val, &mut top.resolving),
       None => (&mut *self.root, &mut self.resolving),
@@ -299,7 +300,7 @@ impl Includer<'_, '_, '_> {
         return Ok(Stepped::Went);
       }
     };
-    self.num_includes = self.num_includes.saturating_add(1);
+    self.num_includes = self.num_includes.within_limits_add(1);
 
     match ::core::cmp::PartialOrd::partial_cmp(&(self.num_includes), &(self.max_includes)) {
       Some(::core::cmp::Ordering::Greater) => {
@@ -321,7 +322,7 @@ impl Includer<'_, '_, '_> {
 
     match wanted.map {
       Some(map) => {
-        span.hi = map.span.hi.saturating_add(1);
+        span.hi = map.span.hi.within_limits_add(1);
       }
       None => {}
     }

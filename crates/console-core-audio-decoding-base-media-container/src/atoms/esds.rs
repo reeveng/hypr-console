@@ -1,6 +1,7 @@
 //! The elementary stream descriptor of an `mp4a` entry: the object type that says which codec
 //! the samples are in and the decoder-specific bytes that codec is configured with.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_audio_decoding_interfaces::codecs::{
   CODEC_TYPE_AAC, CODEC_TYPE_MP3, CODEC_TYPE_NULL, CodecParameters, CodecType,
 };
@@ -33,7 +34,7 @@ const MISSING_DECODER_CONFIG: Error =
 const MISSING_SL_CONFIG: Error = Error::DecodeError("isomp4: missing sl config descriptor");
 
 fn descriptors_at_most(available: u64) -> std::result::Result<u64, Never> {
-  Ok(available.div_ceil(MIN_DESCRIPTOR_SIZE).saturating_add(1))
+  Ok(available.div_ceil(MIN_DESCRIPTOR_SIZE).within_limits_add(1))
 }
 
 fn read_descriptor_header<B: ReadBytes>(reader: &mut B) -> Result<(u8, u32)> {

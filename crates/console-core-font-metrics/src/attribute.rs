@@ -43,13 +43,20 @@ impl Attributes {
         );
         explicit_value
       }
-      Err(_missing_os2_table) => match font.head() {
-        Ok(head) => {
-          let Ok(explicit_value) = Self::from_head(head);
-          explicit_value
-        }
-        Err(_missing_head_table) => Self::default(),
+      Err(_missing_os2_table) => {
+        let Ok(explicit_value) = Self::new_step(font);
+        explicit_value
       },
+    })
+  }
+
+  fn new_step(font: &FontRef) -> core::result::Result<Self, console_core_never::Never> {
+    Ok(match font.head() {
+      Ok(head) => {
+        let Ok(explicit_value) = Self::from_head(head);
+        explicit_value
+      }
+      Err(_missing_head_table) => Self::default(),
     })
   }
 
@@ -187,6 +194,17 @@ impl Stretch {
       2 => Stretch::EXTRA_CONDENSED,
       3 => Stretch::CONDENSED,
       4 => Stretch::SEMI_CONDENSED,
+      width_class_2 => {
+        let Ok(explicit_value) = Self::from_width_class_rest(width_class_2);
+        explicit_value
+      }
+    })
+  }
+
+  fn from_width_class_rest(
+    width_class: u16,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    Ok(match width_class {
       5 => Stretch::NORMAL,
       6 => Stretch::SEMI_EXPANDED,
       7 => Stretch::EXPANDED,

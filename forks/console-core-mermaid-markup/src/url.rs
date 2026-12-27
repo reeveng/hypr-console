@@ -3,6 +3,7 @@
 //! URL normalization preserves the pinned sanitize-url behavior; SVG DOM URI admission remains
 //! a separate representation-aware contract in the HTML sanitizer.
 
+use console_core_iteration::reject::*;
 use ::url::Url;
 use merman_model::config::MermaidConfig;
 
@@ -187,7 +188,7 @@ fn is_ctrl_character_like(ch: char) -> bool {
 fn strip_ctrl_characters_like(input: &str) -> String {
     input
         .chars()
-        .filter(|&ch| !is_ctrl_character_like(ch))
+        .reject(|&ch| is_ctrl_character_like(ch))
         .collect()
 }
 

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::text::{TextMetrics, TextStyle};
 use indexmap::IndexMap;
 use std::borrow::Cow;
@@ -809,7 +810,7 @@ fn apply_html_span_box_decl(
                 .collect::<Option<Vec<_>>>();
 
             {
-                match values.filter(|values_2| (1..=4).contains(&values_2.len())) {
+                match values.reject(|values_2| !(1..=4).contains(&values_2.len())) {
                     Some(values_3) => {
                         style.border_width.set_shorthand(&values_3);
                     },
@@ -824,7 +825,7 @@ fn apply_html_span_box_decl(
                 .collect::<Option<Vec<_>>>();
 
             {
-                match values.filter(|values_4| (1..=4).contains(&values_4.len())) {
+                match values.reject(|values_4| !(1..=4).contains(&values_4.len())) {
                     Some(values_5) => {
                         let mut expanded = CssBoxEdges::default();
                         expanded.set_shorthand(
@@ -908,7 +909,7 @@ fn apply_html_span_box_decl(
             };
 
             {
-                match parsed.filter(|line_height| *line_height > 0.0) {
+                match parsed.reject(|line_height| !(*line_height > 0.0)) {
                     Some(line_height) => {
                         style.line_height = line_height;
                     },

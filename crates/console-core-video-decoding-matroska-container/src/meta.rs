@@ -8,6 +8,8 @@
 //! together from the deepest up. A level is strictly inside the one above it, so the levels end
 //! where the file's nesting does.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{string::String, vec::Vec};
 
@@ -216,7 +218,7 @@ fn nested<'a, T>(
     })
     .max();
   let max_levels = match largest_root {
-    Some(bytes) => bytes.saturating_add(1),
+    Some(bytes) => bytes.within_limits_add(1),
     None => 0,
   };
   let mut level: Depth<'a, T> = roots
@@ -311,7 +313,7 @@ pub(crate) fn parse_info(data: &[u8]) -> Result<SegmentInfo, Never> {
       DURATION => {
         let Ok(duration) = float(child.data);
 
-        info.duration = Some(duration).filter(|ticks| ticks.is_finite() && *ticks >= 0.0);
+        info.duration = Some(duration).reject(|ticks| !ticks.is_finite() || !(*ticks >= 0.0));
       }
       TITLE => {
         let Ok(title) = string(child.data);
@@ -350,7 +352,7 @@ pub(crate) fn parse_seekhead(data: &[u8]) -> Result<Vec<SeekEntry>, Never> {
 
   Ok(
     entries
-      .filter_map(|entry| match entry {
+      .flat_map(|entry| match entry {
         Ok(entry_2) => {
           let Ok(identifier) = wrapped::<u64, u32>(entry_2.identifier);
 
@@ -410,7 +412,7 @@ fn parse_cue_point(data: &[u8]) -> Result<Option<CuePoint>, Never> {
 }
 
 pub(crate) fn parse_cues(data: &[u8], out: &mut Vec<CuePoint>) -> Result<(), Never> {
-  for point in Children::from(data).filter(|child| child.id == CUE_POINT) {
+  for point in Children::from(data).reject(|child| child.id != CUE_POINT) {
     let Ok(read) = parse_cue_point(point.data);
 
     out.extend(read);
@@ -513,7 +515,7 @@ fn parse_edition(data: &[u8]) -> Result<Edition, Never> {
 }
 
 pub(crate) fn parse_chapters(data: &[u8], out: &mut Vec<Edition>) -> Result<(), Never> {
-  for entry in Children::from(data).filter(|child| child.id == EDITION_ENTRY) {
+  for entry in Children::from(data).reject(|child| child.id != EDITION_ENTRY) {
     let Ok(edition) = parse_edition(entry.data);
 
     out.push(edition);
@@ -608,7 +610,7 @@ fn parse_tag(data: &[u8]) -> Result<Tag, Never> {
 }
 
 pub(crate) fn parse_tags(data: &[u8], out: &mut Vec<Tag>) -> Result<(), Never> {
-  for read in Children::from(data).filter(|child| child.id == TAG) {
+  for read in Children::from(data).reject(|child| child.id != TAG) {
     let Ok(tag) = parse_tag(read.data);
 
     out.push(tag);
@@ -802,7 +804,7 @@ fn parse_encoding(data: &[u8]) -> Result<(u64, ContentEncoding), Never> {
 
 fn parse_encodings(data: &[u8]) -> Result<Vec<ContentEncoding>, Never> {
   let mut ordered: Vec<(u64, ContentEncoding)> = Children::from(data)
-    .filter(|child| child.id == CONTENT_ENCODING)
+    .reject(|child| child.id != CONTENT_ENCODING)
     .map(|child| {
       let Ok(read) = parse_encoding(child.data);
 
@@ -862,7 +864,7 @@ fn read_track_child(track: &mut Track, id: u32, data: &[u8]) -> Result<(), Never
     FLAG_HEARING_IMPAIRED => track.hearing_impaired = value != 0,
     FLAG_LACING => track.lacing = value != 0,
     DEFAULT_DURATION => {
-      track.default_duration_ns = Some(value).filter(|nanoseconds| *nanoseconds > 0)
+      track.default_duration_ns = Some(value).reject(|nanoseconds| *nanoseconds == 0)
     }
     NAME => track.name = said,
     LANGUAGE => track.language = said,
@@ -897,7 +899,7 @@ fn restore_private(track: &mut Track) -> Result<(), Never> {
   let stripped: Vec<u8> = track
     .encodings
     .iter()
-    .filter_map(|encoding| match encoding {
+    .flat_map(|encoding| match encoding {
       ContentEncoding::HeaderStripping { bytes, scope } => match scope & PRIVATE_SCOPE {
         0 => None,
         _private => Some(bytes.as_slice()),
@@ -953,8 +955,8 @@ pub(crate) fn parse_tracks(data: &[u8], timestamp_scale: u64) -> Result<Vec<Trac
 
   Ok(
     Children::from(data)
-      .filter(|child| child.id == TRACK_ENTRY)
-      .filter_map(|entry| {
+      .reject(|child| child.id != TRACK_ENTRY)
+      .flat_map(|entry| {
         let Ok(track) = parse_track(entry.data, timebase);
 
         track

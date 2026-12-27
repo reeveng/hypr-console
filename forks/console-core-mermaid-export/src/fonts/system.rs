@@ -1,5 +1,7 @@
 //! Bounded metadata discovery and operation-local binary snapshots.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::registry::{read_bounded, snapshot_cmap};
 use super::resolver::{ExpectedFace, FontCandidate};
 use super::*;
@@ -180,7 +182,7 @@ impl Discovery<'_> {
         for entry in fs::read_dir(path).map_err(|error| source_error(path, error))? {
             self.control
                 .terminal_checkpoint_at(OperationPhase::Admission)?;
-            self.entries = self.entries.saturating_add(1);
+            self.entries = self.entries.within_limits_add(1);
             check_limit(
                 "system-directory-entries",
                 self.entries,
@@ -198,7 +200,7 @@ impl Discovery<'_> {
                 continue;
             }
             if kind.is_dir() {
-                self.directory(&path, depth.saturating_add(1))?;
+                self.directory(&path, depth.within_limits_add(1))?;
             } else if kind.is_file() && is_font_path(&path) {
                 self.file(&path)?;
             }
@@ -207,11 +209,11 @@ impl Discovery<'_> {
     }
 
     fn file(&mut self, path: &Path) -> Result<(), NativeFontError> {
-        self.files = self.files.saturating_add(1);
+        self.files = self.files.within_limits_add(1);
         check_limit("system-files", self.files, self.limits.max_system_files)?;
-        let remaining = self.limits.max_system_scan_bytes.saturating_sub(self.bytes);
+        let remaining = self.limits.max_system_scan_bytes.within_limits_subtract(self.bytes);
         let bytes = read_bounded(path, remaining, self.control, OperationPhase::Admission)?;
-        self.bytes = self.bytes.saturating_add(bytes.len());
+        self.bytes = self.bytes.within_limits_add(bytes.len());
         let Ok(digest) = sha256::of(&bytes);
         let digest = digest.to_vec();
         if !self.hashes.insert(digest.clone()) {
@@ -220,7 +222,7 @@ impl Discovery<'_> {
         let count = rustybuzz::ttf_parser::fonts_in_collection(&bytes).unwrap_or(1) as usize;
         check_limit(
             "system-font-faces",
-            self.catalog.database.faces().count().saturating_add(count),
+            self.catalog.database.faces().count().within_limits_add(count),
             self.limits.max_system_faces,
         )?;
         let mut candidate = Database::new();
@@ -291,7 +293,7 @@ fn cmap_supports(
     for subtable in table
         .subtables
         .into_iter()
-        .filter(|table| table.is_unicode())
+        .reject(|table| !table.is_unicode())
     {
         control.terminal_checkpoint_at(OperationPhase::Layout)?;
         if subtable
@@ -1141,7 +1143,7 @@ mod tests {
             .root()
             .children()
             .iter()
-            .filter_map(|node| match node {
+            .flat_map(|node| match node {
                 usvg::Node::Text(text) => Some(text),
                 _ => None,
             })
@@ -1186,7 +1188,7 @@ mod tests {
             .root()
             .children()
             .iter()
-            .filter_map(|node| match node {
+            .flat_map(|node| match node {
                 usvg::Node::Text(text) => Some(text),
                 _ => None,
             })

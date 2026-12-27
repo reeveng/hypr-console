@@ -1,5 +1,7 @@
 //! Mermaid HTML/XHTML label fragment helpers.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
     is_ecmascript_whitespace, is_html_collapsible_ascii_whitespace,
     trim_html_collapsible_ascii_whitespace,
@@ -108,7 +110,7 @@ fn mermaid_markdown_top_level_blocks(markdown: &str) -> Vec<MermaidMarkdownBlock
 
                 depth = depth.wrapping_add(1);
             }
-            Event::End(_) => depth = depth.saturating_sub(1),
+            Event::End(_) => depth = depth.within_limits_subtract(1),
             Event::Rule if depth == 0 => blocks.push(MermaidMarkdownBlock {
                 kind: MermaidMarkdownBlockKind::Unsupported,
                 range,
@@ -712,7 +714,7 @@ pub(crate) fn mermaid_xhtml_label_plain_text(fragment: &str) -> Option<String> {
     Some(
         paragraph
             .children()
-            .filter_map(|child| child.text())
+            .flat_map(|child| child.text())
             .collect(),
     )
 }
@@ -725,7 +727,7 @@ pub(crate) fn mermaid_xhtml_label_text_content(fragment: &str) -> Option<String>
         document
             .root_element()
             .descendants()
-            .filter_map(|node| node.text().filter(|_| node.is_text()))
+            .flat_map(|node| node.text().reject(|_| !node.is_text()))
             .collect(),
     )
 }
@@ -740,6 +742,7 @@ pub(crate) fn mermaid_markdown_wants_paragraph_wrap(markdown: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[test]
@@ -928,7 +931,7 @@ mod tests {
         assert!(!document.descendants().any(|node| node.has_tag_name("span")));
         let text = document
             .descendants()
-            .filter(|node| node.is_text())
+            .reject(|node| !node.is_text())
             .map(|node| node.text().unwrap_or_default())
             .collect::<String>();
         assert!(text.contains("`<img src=x>`"), "{fragment}");
@@ -1165,7 +1168,7 @@ mod tests {
         let html_document = crate::xml_dom::Document::parse(&html).unwrap();
         let html_spans: Vec<_> = html_document
             .descendants()
-            .filter(|node| node.has_tag_name("span"))
+            .reject(|node| !node.has_tag_name("span"))
             .collect();
         assert_eq!(html_spans.len(), 3, "{html}");
         assert_eq!(html_spans[0].text(), Some("code"));
@@ -1182,7 +1185,7 @@ mod tests {
         let document = crate::xml_dom::Document::parse(&fragment).unwrap();
         let spans: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("span"))
+            .reject(|node| !node.has_tag_name("span"))
             .collect();
         assert_eq!(spans.len(), 1, "{fragment}");
         assert_eq!(spans[0].text(), Some("raw"));

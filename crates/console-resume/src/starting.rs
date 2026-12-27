@@ -8,6 +8,9 @@
 //! process can be gone, or wrapped, or have rewritten its own command line into
 //! something no shell would take back.
 //!
+//! A browser can be starting or have failed to publish a checkpoint. Only
+//! its own session report has checked which addresses can be saved.
+//!
 //! ## Nothing is asked of `which`
 //!
 //! The fork this came from ran `which` once per candidate per window, which is a
@@ -30,12 +33,13 @@
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::session::LocalSessions;
-use console_operating_system_linux::processes::{CommandLine, ProcessId};
+use console_operating_system::processes::{CommandLine, ProcessId};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
 use console_compositor::Window;
 
+use crate::ProcessFailure;
 use crate::Unresumed;
 use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Effect, Installed, Programs, installed};
@@ -72,10 +76,7 @@ fn renamed_command(command: &str) -> Result<Option<(&'static str, &str)>, Never>
   Ok(renamed.map(|program| (program, arguments)))
 }
 
-pub(crate) fn launch_command<'command>(
-  command: &'command str,
-  programs: &mut impl Programs,
-) -> Result<Cow<'command, str>, Never> {
+fn terminal_command(command: &str) -> Result<Option<Vec<String>>, Never> {
   let Ok(words) = console_applications::words::split(command);
   let parsed_words = match words {
     Some(parsed) => parsed,
@@ -88,8 +89,14 @@ pub(crate) fn launch_command<'command>(
       first.collect()
     }
   };
-  let Ok(terminal) =
-    crate::terminal::restore(&parsed_words, &crate::terminal::Occupant::default());
+  crate::terminal::restore(&parsed_words, &crate::terminal::Occupant::default())
+}
+
+pub(crate) fn launch_command<'command>(
+  command: &'command str,
+  programs: &mut impl Programs,
+) -> Result<Cow<'command, str>, Never> {
+  let Ok(terminal) = terminal_command(command);
 
   match terminal {
     Some(prompt) => {
@@ -99,6 +106,13 @@ pub(crate) fn launch_command<'command>(
     None => {}
   }
 
+  launch_renamed(command, programs)
+}
+
+fn launch_renamed<'command>(
+  command: &'command str,
+  programs: &mut impl Programs,
+) -> Result<Cow<'command, str>, Never> {
   let Ok(renamed) = renamed_command(command);
 
   Ok(match renamed {
@@ -146,39 +160,71 @@ fn command_from_argv(arguments: &[String]) -> Result<String, Never> {
   )
 }
 
+fn unreported(arguments: Vec<String>) -> Result<Vec<String>, Never> {
+  let executable = match arguments.first().and_then(|first| first.rsplit('/').next()) {
+    Some(name) => name,
+    None => return Ok(arguments),
+  };
+  let Ok(application) = console_core_places::session::application(executable);
+
+  match application {
+    Some("console-browser-window") => {
+      let private = arguments
+        .iter()
+        .skip(1)
+        .take_while(|word| *word != "--")
+        .find(|word| *word == "--private");
+      Ok(
+        std::iter::once(executable.to_owned())
+          .chain(private.cloned())
+          .collect(),
+      )
+    }
+    Some(_) | None => Ok(arguments),
+  }
+}
+
+fn reported(arguments: &[String], pid: i32) -> Result<Option<Vec<String>>, Never> {
+  let executable = match arguments.first().and_then(|first| first.rsplit('/').next()) {
+    Some(executable) => executable,
+    None => return Ok(None),
+  };
+  let Ok(known) = console_core_places::session::application(executable);
+
+  match (known, u32::try_from(pid)) {
+    (Some(application), Ok(process)) => {
+      let Ok(saved) = LocalSessions::run(console_core_places::session::arguments(
+        process,
+        application,
+      ));
+
+      Ok(saved.map(|rest| std::iter::once(executable.to_owned()).chain(rest).collect()))
+    }
+    (None, _) => Ok(None),
+    (Some(_), Err(_outside_integer_range)) => Ok(None),
+  }
+}
+
 fn from_its_command_line(window: &Window) -> Result<String, Unresumed> {
   let source = format!("process {} command line", window.pid);
   let said = LocalFiles::run(ProcessId::from(window.pid).command_line())
-    .map_err(|fault| Unresumed::Unsaid(source.clone(), fault))?;
+    .map_err(|fault| Unresumed::Process(ProcessFailure::Unsaid(source.clone(), fault)))?;
   let arguments = match said {
     CommandLine::Arguments(words) => words,
-    CommandLine::Empty => return Err(Unresumed::SaidNothing(source)),
+    CommandLine::Empty => return Err(Unresumed::Process(ProcessFailure::SaidNothing(source))),
   };
 
   let Ok(pid) = console_core_number_conversion::fitted::<i64, i32>(window.pid);
   let Ok(restored) = crate::terminal::restore_command(&arguments, pid);
-  let reported = || {
-    let first_argument = arguments.first()?;
-    let executable = first_argument.rsplit('/').next()?;
-    let Ok(known) = console_core_places::session::application(executable);
-    let application = known?;
-    let pid_2 = match u32::try_from(pid) {
-      ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    }?;
-    let Ok(arguments_3) =
-      LocalSessions::run(console_core_places::session::arguments(pid_2, application));
-    let remaining_arguments = arguments_3?;
-    Some(
-      std::iter::once(executable.to_owned())
-        .chain(remaining_arguments)
-        .collect(),
-    )
-  };
-
-  let arguments_2 = match restored.or_else(reported) {
+  let arguments_2 = match restored.or_else(|| {
+    let Ok(report) = reported(&arguments, pid);
+    report
+  }) {
     Some(restored_2) => restored_2,
-    None => arguments,
+    None => {
+      let Ok(fallback) = unreported(arguments);
+      fallback
+    }
   };
 
   let Ok(command) = command_from_argv(&arguments_2);
@@ -189,20 +235,20 @@ fn from_its_command_line(window: &Window) -> Result<String, Unresumed> {
 fn from_its_executable(window: &Window) -> Result<String, Unresumed> {
   let at = format!("process {} executable", window.pid);
   let target = LocalFiles::run(ProcessId::from(window.pid).executable())
-    .map_err(|fault| Unresumed::Unsaid(at.clone(), fault))?;
+    .map_err(|fault| Unresumed::Process(ProcessFailure::Unsaid(at.clone(), fault)))?;
 
   match target.file_name() {
     Some(named) => match named.to_str() {
       Some(text) => Ok(text.to_string()),
-      None => Err(Unresumed::Unsaid(
+      None => Err(Unresumed::Process(ProcessFailure::Unsaid(
         at,
         std::io::Error::new(
           std::io::ErrorKind::InvalidData,
           "the executable name is not UTF-8",
         ),
-      )),
+      ))),
     },
-    None => Err(Unresumed::Untitled(at)),
+    None => Err(Unresumed::Process(ProcessFailure::Untitled(at))),
   }
 }
 
@@ -236,6 +282,18 @@ pub fn from_desktop_files() -> Result<HashMap<String, String>, Never> {
   )
 }
 
+fn installed_command(
+  command: String,
+  known: &HashMap<String, String>,
+) -> Result<Option<String>, Never> {
+  let Ok(available) = on_path(&command);
+
+  Ok(match available {
+    Installed::Yes => Some(command),
+    Installed::No => known.get(&command).cloned(),
+  })
+}
+
 pub fn what_starts_it(
   window: &Window,
   known: &HashMap<String, String>,
@@ -246,15 +304,10 @@ pub fn what_starts_it(
       Err(_that_one_could_not_say) => continue,
     };
 
-    let Ok(on_path) = on_path(&command);
+    let Ok(installed) = installed_command(command, known);
 
-    match on_path {
-      Installed::Yes => return Ok(command),
-      Installed::No => {}
-    }
-
-    match known.get(&command) {
-      Some(said) => return Ok(said.clone()),
+    match installed {
+      Some(said) => return Ok(said),
       None => {}
     }
   }
@@ -265,6 +318,30 @@ pub fn what_starts_it(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_unreported_browser_keeps_no_launch_address() {
+    for (binary, flag) in [
+      ("/usr/bin/console-application-browser", "--private"),
+      ("console-browser-window", "--resume-window"),
+    ] {
+      let input = vec![
+        binary.to_owned(),
+        flag.to_owned(),
+        "https://local/?token=secret".to_owned(),
+      ];
+      let Ok(words) = unreported(input);
+      let Ok(command) = command_from_argv(&words);
+      let expected = match flag {
+        "--private" => "console-application-browser --private",
+        _ => "console-browser-window",
+      };
+      assert_eq!(command, expected);
+    }
+
+    let other = vec!["/usr/bin/editor".to_owned(), "file.txt".to_owned()];
+    assert_eq!(unreported(other.clone()), Ok(other));
+  }
 
   fn command(words: &[&str]) -> Result<String, Never> {
     let arguments: Vec<String> = words.iter().map(|word| (*word).to_string()).collect();

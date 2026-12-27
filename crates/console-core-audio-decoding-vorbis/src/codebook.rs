@@ -14,6 +14,8 @@
 //! codeword table that ran out of room was an index past the end; it is the
 //! fault "codebook overspecified" now.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::iter::repeat_n;
@@ -69,7 +71,7 @@ struct Shape {
 }
 
 pub(crate) fn ilog(x: u32) -> Result<u32, Never> {
-  Ok(u32::BITS.saturating_sub(x.leading_zeros()))
+  Ok(u32::BITS.within_limits_subtract(x.leading_zeros()))
 }
 
 fn float32_unpack(x: u32) -> Result<f32, Never> {
@@ -77,7 +79,7 @@ fn float32_unpack(x: u32) -> Result<f32, Never> {
   let exponent = (x & 0x7fe0_0000).wrapping_shr(21);
   let Ok(biased) = fitted::<u32, i32>(exponent);
   let Ok(wide) = narrow_f32(f64::from(mantissa));
-  let value = wide * 2.0f32.powi(biased.saturating_sub(788));
+  let value = wide * 2.0f32.powi(biased.within_limits_subtract(788));
 
   Ok(match x & 0x8000_0000 {
     0 => value,
@@ -88,13 +90,13 @@ fn float32_unpack(x: u32) -> Result<f32, Never> {
 fn lookup1_values(entries: u32, dimensions: u16) -> Result<u32, Never> {
   let power = u32::from(dimensions);
   let Ok(guess) = toward_zero_u32(f64::from(entries).powf(1.0 / f64::from(dimensions)));
-  let candidates = [guess.saturating_sub(1), guess, guess.saturating_add(1)];
+  let candidates = [guess.within_limits_subtract(1), guess, guess.within_limits_add(1)];
 
   Ok(
     candidates
       .into_iter()
-      .filter(|value| {
-        value
+      .reject(|value| {
+        !value
           .checked_pow(power)
           .is_some_and(|reached| reached <= entries)
       })
@@ -151,7 +153,7 @@ impl ImplicitVectors {
     let expanded = shape
       .entries
       .checked_mul(u32::from(shape.dimensions))
-      .filter(|count| *count <= MAX_EXPANDED_COEFFICIENTS);
+      .reject(|count| *count > MAX_EXPANDED_COEFFICIENTS);
 
     match expanded {
       Some(_count) => {
@@ -203,9 +205,9 @@ fn synthesize_codewords(code_lens: &[u8]) -> Result<Vec<u32>, Error> {
   let unused = (1u32..)
     .zip(next_codeword.iter().skip(1))
     .find(|(length, next)| {
-      **next & u32::MAX.wrapping_shr(LONGEST_CODE.saturating_sub(*length)) != 0
+      **next & u32::MAX.wrapping_shr(LONGEST_CODE.within_limits_subtract(*length)) != 0
     });
-  let mut listed = code_lens.iter().filter(|len| **len != 0);
+  let mut listed = code_lens.iter().reject(|len| **len == 0);
 
   match (unused, listed.next(), listed.next()) {
     (None, _, _) | (Some(_), Some(_), None) => Ok(codewords),
@@ -247,7 +249,7 @@ struct Redirect {
 }
 
 fn advance_through(next_codeword: &mut [u32], width: u32) -> Result<(), Error> {
-  let Ok(through_width) = index(width.saturating_add(1));
+  let Ok(through_width) = index(width.within_limits_add(1));
 
   match next_codeword.split_at_mut_checked(through_width) {
     Some((through, _above)) => advance(through),
@@ -329,7 +331,7 @@ fn read_listed_lengths<B: ReadBitsRtl>(bs: &mut B, entries: u32) -> Result<Vec<u
       Bit::One => {
         let encoded_length = bs.bits_u8(5)?;
 
-        encoded_length.saturating_add(1)
+        encoded_length.within_limits_add(1)
       }
       Bit::Zero => 0,
     };
@@ -342,7 +344,7 @@ fn read_listed_lengths<B: ReadBitsRtl>(bs: &mut B, entries: u32) -> Result<Vec<u
 
 fn read_ordered_lengths<B: ReadBitsRtl>(bs: &mut B, entries: u32) -> Result<Vec<u8>, Error> {
   let first_raw = bs.read_bits_leq32(5)?;
-  let first = first_raw.saturating_add(1);
+  let first = first_raw.within_limits_add(1);
   let mut code_lens = Vec::new();
   let mut remaining = entries;
 
@@ -398,7 +400,7 @@ fn read_quantizer<B: ReadBitsRtl>(bs: &mut B) -> Result<(Quantizer, u32), Error>
   let raw_minimum = bs.read_bits_leq32(32)?;
   let raw_delta = bs.read_bits_leq32(32)?;
   let value_bits_raw = bs.read_bits_leq32(4)?;
-  let value_bits = value_bits_raw.saturating_add(1);
+  let value_bits = value_bits_raw.within_limits_add(1);
   let sequence = bs.read_flag()?;
   let Ok(minimum) = float32_unpack(raw_minimum);
   let Ok(delta) = float32_unpack(raw_delta);
@@ -432,7 +434,7 @@ fn read_quantized<B: ReadBitsRtl>(
   let Ok(per_dimension) = lookup1_values(shape.entries, shape.dimensions);
   let lookup_values = match kind {
     Population::Implicit => per_dimension,
-    Population::Explicit => shape.entries.saturating_mul(u32::from(shape.dimensions)),
+    Population::Explicit => shape.entries.within_limits_multiply(u32::from(shape.dimensions)),
   };
   let mut multiplicands = Vec::new();
 
@@ -502,9 +504,9 @@ impl VorbisCodebook {
     match &self.vectors {
       Some(Vectors::Expanded(vectors)) => {
         let width = u32::from(self.dimensions);
-        let start = width.saturating_mul(row);
+        let start = width.within_limits_multiply(row);
         let Ok(from) = index(start);
-        let Ok(to) = index(start.saturating_add(width));
+        let Ok(to) = index(start.within_limits_add(width));
 
         match vectors.get(from..to) {
           Some(vector) => Ok(Cow::Borrowed(vector)),

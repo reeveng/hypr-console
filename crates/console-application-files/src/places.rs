@@ -1,5 +1,6 @@
 //! Which tabs there are, and the order the shoulders walk them in.
 
+use console_core_iteration::reject::*;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -37,23 +38,35 @@ pub fn wanted_at(home: &Path, said: &[(&str, Option<PathBuf>)]) -> Result<Vec<Pl
   let mut places: Vec<Place> = Vec::new();
 
   for (title, path) in said {
-    let path_3 = match path.clone() {
-      Some(path_2) => path_2,
-      None => {
-        let child = match ChildName::new(title) {
-          Ok(child) => child,
-          Err(InvalidName) => continue,
-        };
+    let Ok(resolved) = resolved_path(home, title, path);
 
-        home.join(child)
+    match resolved {
+      Some(path_2) => {
+        let place = Place::new(title, path_2)?;
+
+        places.push(place);
       }
-    };
-    let place = Place::new(title, path_3)?;
-
-    places.push(place);
+      None => {}
+    }
   }
 
   Ok(places)
+}
+
+fn resolved_path(home: &Path, title: &str, path: &Option<PathBuf>) -> Result<Option<PathBuf>, Never> {
+  match path.clone() {
+    Some(given) => Ok(Some(given)),
+    None => named_under(home, title),
+  }
+}
+
+fn named_under(home: &Path, title: &str) -> Result<Option<PathBuf>, Never> {
+  let child = match ChildName::new(title) {
+    Ok(child) => child,
+    Err(InvalidName) => return Ok(None),
+  };
+
+  Ok(Some(home.join(child)))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,55 +92,72 @@ impl From<bool> for Is {
 }
 
 pub fn leading_to(places: &[Place], path: &Path, folder: Is) -> Result<Option<Leading>, Never> {
-  let (into, stand_on) = match folder {
-    Is::AFolder => (path.to_path_buf(), None),
-    Is::AFile => {
-      let holding = match path.parent() {
-        Some(holding) => holding,
-        None => return Ok(None),
-      };
-
-      let named = match path.file_name().and_then(OsStr::to_str) {
-        Some(named) => named.to_owned(),
-        None => return Ok(None),
-      };
-
-      (holding.to_path_buf(), Some(named))
-    }
+  let Ok(opened) = destination(path, folder);
+  let (into, stand_on) = match opened {
+    Some(pair) => pair,
+    None => return Ok(None),
   };
-
   let under = (0_u32..)
     .zip(places)
-    .filter_map(|(at, place)| {
-      let within = match into.strip_prefix(&place.path) {
-        Ok(within) => within,
-        Err(_outside_the_folder) => return None,
-      };
+    .flat_map(|(at, place)| {
+      let Ok(found) = placed(&into, at, place);
 
-      Some((at, place, within))
+      found
     })
     .max_by_key(|(_, place, _)| place.path.components().count());
-
   let (place, within) = match under {
     Some((place, _, within)) => (place, within),
     None => return Ok(None),
   };
+  let Ok(steps) = hops(within);
 
+  Ok(steps.map(|taken| Leading {
+    place,
+    steps: taken,
+    stand_on,
+  }))
+}
+
+fn destination(path: &Path, folder: Is) -> Result<Option<(PathBuf, Option<String>)>, Never> {
+  match folder {
+    Is::AFolder => Ok(Some((path.to_path_buf(), None))),
+    Is::AFile => file_target(path),
+  }
+}
+
+fn file_target(path: &Path) -> Result<Option<(PathBuf, Option<String>)>, Never> {
+  let holding = match path.parent() {
+    Some(holding) => holding,
+    None => return Ok(None),
+  };
+  let named = match path.file_name().and_then(OsStr::to_str) {
+    Some(named) => named.to_owned(),
+    None => return Ok(None),
+  };
+
+  Ok(Some((holding.to_path_buf(), Some(named))))
+}
+
+fn placed<'a>(into: &'a Path, at: u32, place: &'a Place) -> Result<Option<(u32, &'a Place, &'a Path)>, Never> {
+  Ok(match into.strip_prefix(&place.path) {
+    Ok(within) => Some((at, place, within)),
+    Err(_outside_the_folder) => None,
+  })
+}
+
+fn hops(within: &Path) -> Result<Option<Vec<String>>, Never> {
   let relative = match RelativePath::new(within) {
     Ok(relative) => relative,
     Err(InvalidName) => return Ok(None),
   };
-  let steps = relative
-    .as_ref()
-    .components()
-    .map(|step| step.as_os_str().to_str().map(str::to_owned))
-    .collect::<Option<Vec<_>>>();
 
-  Ok(steps.map(|hops| Leading {
-    place,
-    steps: hops,
-    stand_on,
-  }))
+  Ok(
+    relative
+      .as_ref()
+      .components()
+      .map(|step| step.as_os_str().to_str().map(str::to_owned))
+      .collect(),
+  )
 }
 
 pub const PLUGGED_IN: [&str; 3] = ["/run/media", "/media", "/mnt"];
@@ -159,34 +189,18 @@ pub(crate) fn mounted(said: &[u8]) -> Result<Vec<Mount>, Never> {
 
   for (line_index, line) in said.split(|byte| *byte == b'\n').enumerate() {
     let Ok(position) = console_core_number_conversion::fixed_index(line_index);
-    let mut fields = line.split(|byte| *byte == b' ');
-    let first = match fields.next() {
-      Some([]) | None => continue,
-      Some(field) => field,
-    };
-    let written = match std::str::from_utf8(first) {
-      Ok(value) => value,
-      Err(fault) => {
-        console_core_logging::warn!("Files: invalid mount table ID encoding: {fault}");
-        continue;
-      }
-    };
-    let id = match written.parse() {
-      Ok(value) => value,
-      Err(fault) => {
-        console_core_logging::warn!("Files: invalid mount table ID: {fault}");
-        continue;
-      }
-    };
-    let location = match fields.nth(3) {
-      Some(path) => path,
-      None => continue,
-    };
-    let Ok(removable_mount) = removable(location);
+    let Ok(parsed) = mount_fields(line);
 
-    match removable_mount {
-      Some(place) => {
-        let _ = paths.insert(place.path.clone(), (position, Mount { id, place }));
+    match parsed {
+      Some((id, location)) => {
+        let Ok(removable_mount) = removable(location);
+
+        match removable_mount {
+          Some(place) => {
+            let _ = paths.insert(place.path.clone(), (position, Mount { id, place }));
+          }
+          None => {}
+        }
       }
       None => {}
     }
@@ -196,6 +210,43 @@ pub(crate) fn mounted(said: &[u8]) -> Result<Vec<Mount>, Never> {
   mounted.sort_by_key(|(position, _)| *position);
 
   Ok(mounted.into_iter().map(|(_, mount)| mount).collect())
+}
+
+fn mount_fields(line: &[u8]) -> Result<Option<(u64, &[u8])>, Never> {
+  let mut fields = line.split(|byte| *byte == b' ');
+  let first = match fields.next() {
+    Some([]) | None => return Ok(None),
+    Some(field) => field,
+  };
+  let Ok(id) = mount_id(first);
+
+  located(id, fields.nth(3))
+}
+
+fn mount_id(first: &[u8]) -> Result<Option<u64>, Never> {
+  let written = match std::str::from_utf8(first) {
+    Ok(value) => value,
+    Err(fault) => {
+      console_core_logging::warn!("Files: invalid mount table ID encoding: {fault}");
+
+      return Ok(None);
+    }
+  };
+
+  Ok(match written.parse() {
+    Ok(value) => Some(value),
+    Err(fault) => {
+      console_core_logging::warn!("Files: invalid mount table ID: {fault}");
+      None
+    }
+  })
+}
+
+fn located(id: Option<u64>, location: Option<&[u8]>) -> Result<Option<(u64, &[u8])>, Never> {
+  Ok(match (id, location) {
+    (Some(id_2), Some(location_2)) => Some((id_2, location_2)),
+    (Some(_), None) | (None, Some(_)) | (None, None) => None,
+  })
 }
 
 fn removable(location: &[u8]) -> Result<Option<Place>, Never> {
@@ -213,53 +264,82 @@ fn removable(location: &[u8]) -> Result<Option<Place>, Never> {
 }
 
 fn unescaped(said: &[u8]) -> Result<OsString, Never> {
-  let unescaped = iterate((said, Vec::new()), |(rest, mut written)| {
-    let (before, after) = match rest
+  let unescaped = iterate((said, Vec::new()), |(rest, written)| unescape_step(rest, written));
+
+  Ok(match unescaped {
+    Ok(decoded) => OsString::from_vec(decoded),
+    Err(Endless) => OsString::from_vec(said.to_vec()),
+  })
+}
+
+fn unescape_step<'a>(
+  rest: &'a [u8],
+  mut written: Vec<u8>,
+) -> Result<Step<(&'a [u8], Vec<u8>), Vec<u8>>, Never> {
+  let Ok(split) = escape_at(rest);
+  let (before, after) = match split {
+    Some(pair) => pair,
+    None => {
+      written.extend_from_slice(rest);
+
+      return Ok(Step::Halt(written));
+    }
+  };
+
+  written.extend_from_slice(before);
+  let Ok(read) = escaped_byte(after);
+  let rest_3 = match read {
+    Some(byte) => {
+      let Ok(rest_2) = advanced(after, byte, &mut written);
+
+      rest_2
+    }
+    None => {
+      written.push(b'\\');
+
+      after
+    }
+  };
+
+  Ok(Step::Again((rest_3, written)))
+}
+
+fn escape_at(rest: &[u8]) -> Result<Option<(&[u8], &[u8])>, Never> {
+  Ok(
+    match rest
       .iter()
       .position(|byte| *byte == b'\\')
       .and_then(|at| rest.split_at_checked(at))
     {
-      Some((before, [b'\\', after @ ..])) => (before, after),
-      Some(_) | None => {
-        written.extend_from_slice(rest);
+      Some((before, [b'\\', after @ ..])) => Some((before, after)),
+      Some(_) | None => None,
+    },
+  )
+}
 
-        return Ok(Step::Halt(written));
-      }
-    };
+fn escaped_byte(after: &[u8]) -> Result<Option<u8>, Never> {
+  match after.get(..3) {
+    Some(bytes) => known_escape(bytes),
+    None => Ok(None),
+  }
+}
 
-    written.extend_from_slice(before);
+fn known_escape(bytes: &[u8]) -> Result<Option<u8>, Never> {
+  Ok(match bytes {
+    [b'0', b'4', b'0'] => Some(b' '),
+    [b'0', b'1', b'1'] => Some(b'\t'),
+    [b'0', b'1', b'2'] => Some(b'\n'),
+    [b'1', b'3', b'4'] => Some(b'\\'),
+    [_, ..] | [] => None,
+  })
+}
 
-    let read = match after.get(..3) {
-      Some([b'0', b'4', b'0']) => Some(b' '),
-      Some([b'0', b'1', b'1']) => Some(b'\t'),
-      Some([b'0', b'1', b'2']) => Some(b'\n'),
-      Some([b'1', b'3', b'4']) => Some(b'\\'),
-      Some(_) => None,
-      None => None,
-    };
+fn advanced<'a>(after: &'a [u8], byte: u8, written: &mut Vec<u8>) -> Result<&'a [u8], Never> {
+  written.push(byte);
 
-    let rest_3 = match read {
-      Some(byte) => {
-        written.push(byte);
-
-        match after.get(3..) {
-          Some(rest_2) => rest_2,
-          None => &[],
-        }
-      }
-      None => {
-        written.push(b'\\');
-
-        after
-      }
-    };
-
-    Ok(Step::Again((rest_3, written)))
-  });
-
-  Ok(match unescaped {
-    Ok(unescaped_2) => OsString::from_vec(unescaped_2),
-    Err(Endless) => OsString::from_vec(said.to_vec()),
+  Ok(match after.get(3..) {
+    Some(rest) => rest,
+    None => &[],
   })
 }
 
@@ -267,7 +347,7 @@ pub fn existing(places: Vec<Place>, there: impl Fn(&Path) -> bool) -> Result<Vec
   Ok(
     places
       .into_iter()
-      .filter(|place| there(&place.path))
+      .reject(|place| !there(&place.path))
       .collect(),
   )
 }

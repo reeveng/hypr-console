@@ -9,6 +9,7 @@
 //! is the size this crate already said it would be and a short one is a fault.
 //! It goes when a HEIF item reader and a TIFF reader are written here.
 
+use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::path::Path;
 use std::process::Stdio;
@@ -119,8 +120,8 @@ pub(crate) fn squared(
   };
 
   let side = had.width.min(had.height);
-  let left = had.width.saturating_sub(side).saturating_div(2);
-  let top = had.height.saturating_sub(side).saturating_div(2);
+  let left = had.width.within_limits_subtract(side).within_limits_divide(2);
+  let top = had.height.within_limits_subtract(side).within_limits_divide(2);
   let Size {
     width: wide,
     height: tall,
@@ -163,8 +164,8 @@ fn drawn(
 fn pixels(at: &Path, drawn: (Size<u32>, Vec<u8>)) -> Result<Option<Pixels>, PictureError> {
   let (made, bytes) = drawn;
   let wanted = u64::from(made.width)
-    .saturating_mul(u64::from(BYTES_PER_PIXEL))
-    .saturating_mul(u64::from(made.height));
+    .within_limits_multiply(u64::from(BYTES_PER_PIXEL))
+    .within_limits_multiply(u64::from(made.height));
   let Ok(got) = console_core_number_conversion::fitted::<_, u64>(bytes.len());
 
   match got.cmp(&wanted) {

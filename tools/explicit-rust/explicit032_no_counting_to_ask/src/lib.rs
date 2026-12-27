@@ -1,6 +1,6 @@
 //! EXPLICIT032: nothing is counted to find out whether there is anything.
 //!
-//! `held.filter(wanted).count() > 0` walks every element of the list to learn
+//! `held.reject(unwanted).count() > 0` walks every element of the list to learn
 //! one bit, and it had the answer at the first element that matched. `.any(…)`
 //! stops there. On a list of six this is nothing; on an iterator that reads a
 //! directory, decodes a file or asks another process it is the whole cost of
@@ -15,7 +15,7 @@
 //!
 //! What is asked for is a comparison of a `count` against nothing or one, which
 //! is a question about emptiness wearing a number. `> 0` and `!= 0` are
-//! `.next().is_some()`, or `.any(…)` where a `filter` stands in front of the
+//! `.next().is_some()`, or `.any(…)` where a `reject` stands in front of the
 //! count; `== 0` is `.next().is_none()`, or `.all(…)` with the test turned
 //! around; `< 1` and `>= 1` are the same two written the other way about.
 //!
@@ -49,7 +49,7 @@ dylint_linting::declare_late_lint! {
     "an iterator walked to its end to answer whether it holds anything"
 }
 
-// A count of an iterator, and whether a `filter` stands in front of it -- which
+// A count of an iterator, and whether a `reject` stands in front of it -- which
 // decides whether the answer is `any` or `next`.
 fn counts_a_walk<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<&'static str> {
     let ExprKind::MethodCall(asked, walked, taken, _) = expr.kind else {
@@ -72,12 +72,12 @@ fn counts_a_walk<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option
         return None;
     }
 
-    let filtered = matches!(
+    let has_predicate = matches!(
         walked.kind,
-        ExprKind::MethodCall(sifted, ..) if matches!(sifted.ident.name.as_str(), "filter" | "filter_map")
+        ExprKind::MethodCall(sifted, ..) if sifted.ident.name.as_str() == "reject"
     );
 
-    match filtered {
+    match has_predicate {
         true => Some("`.any(…)` asks the same thing and stops at the first element that answers it"),
         false => Some("`.next().is_some()` and `.next().is_none()` answer this at the first element"),
     }

@@ -4,7 +4,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL |     count + 1
    |     ^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
    = note: `#[deny(explicit015_no_bare_arithmetic)]` on by default
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
@@ -13,7 +13,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL |     total / ways
    |     ^^^^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/main.rs:18:5
@@ -21,7 +21,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL |     *sum += next;
    |     ^^^^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/main.rs:56:5
@@ -29,7 +29,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL |     over / whole
    |     ^^^^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: aborting due to 4 previous errors
 

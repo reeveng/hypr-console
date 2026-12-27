@@ -9,6 +9,7 @@
 //! included, so renumbering a page changes its number and its CRC and nothing
 //! else.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::io::{Read, Seek};
 
 use console_core_never::Never;
@@ -107,7 +108,7 @@ impl PageHeader {
 
   pub(crate) fn content_size(&self) -> Result<u64, Never> {
     Ok(self.segments.iter().fold(0u64, |total, segment| {
-      total.saturating_add(u64::from(*segment))
+      total.within_limits_add(u64::from(*segment))
     }))
   }
 }

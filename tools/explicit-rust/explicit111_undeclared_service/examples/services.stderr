@@ -153,5 +153,47 @@ note: service used here
 LL |       let _ = std::fs::OpenOptions::new().read(true).open("report");
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 8 previous errors
+error: service limit excludes `Service::FileSystem`
+  --> $DIR/services.rs:129:5
+   |
+LL |     save();
+   |     ^^^^^^
+   |
+   = note: required by trait method `console_core_state_machine::Machine::initialize`
+note: through this call
+  --> $DIR/services.rs:129:5
+   |
+LL |     save();
+   |     ^^^^^^
+note: through this call
+  --> $DIR/services.rs:24:3
+   |
+LL |   write_file();
+   |   ^^^^^^^^^^^^
+note: service used here
+  --> $DIR/services.rs:28:11
+   |
+LL |   let _ = std::fs::write("state", []);
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: service limit excludes `Service::Clock`
+  --> $DIR/services.rs:135:13
+   |
+LL |     let _ = std::time::Instant::now();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: required by trait method `console_core_state_machine::Machine::handle`
+
+error: service limit excludes `Service::FileSystem`
+  --> $DIR/services.rs:157:13
+   |
+LL |       let _ = console_core_atomic_writes::LocalFiles::run(
+   |  _____________^
+LL | |       |_: &mut console_core_atomic_writes::LocalFiles| Ok::<(), ()>(()),
+LL | |     );
+   | |_____^
+   |
+   = note: required by trait method `console_core_state_machine::SingleEffectMachine::handle`
+
+error: aborting due to 11 previous errors
 

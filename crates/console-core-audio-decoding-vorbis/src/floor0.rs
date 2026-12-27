@@ -6,6 +6,7 @@
 //! the map share one value, so the curve is worked out once for each run of
 //! equal map entries.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::f32::consts::PI;
 
@@ -54,7 +55,7 @@ fn bark_scale(Hertz(x): Hertz) -> Result<f64, Never> {
 }
 
 fn bark_map(n: u32, bark: Bark) -> Result<Vec<u16>, Never> {
-  let highest = i32::from(bark.size).saturating_sub(1);
+  let highest = i32::from(bark.size).within_limits_subtract(1);
   let rate = f64::from(bark.rate);
   let rate_by_2n = rate / (2.0 * f64::from(n));
   let Ok(top) = bark_scale(Hertz(0.5 * rate));
@@ -103,7 +104,7 @@ fn linear_floor0_value(products: Products, floor: &Floor0) -> Result<f32, Never>
   let scaled = floor.amplitude.wrapping_mul(u64::from(amplitude_offset));
   let largest = 1u64
     .wrapping_shl(u32::from(floor.amplitude_bits))
-    .saturating_sub(1);
+    .within_limits_subtract(1);
   let Ok(wide_scaled) = scaled.float();
   let Ok(wide_largest) = largest.float();
   let Ok(a) = narrow_f32(wide_scaled);
@@ -125,7 +126,7 @@ impl Floor0 {
     let amplitude_bits = bs.bits_u8(6)?;
     let amplitude_offset = bs.bits_u8(8)?;
     let number_of_books_raw = bs.bits_u8(4)?;
-    let number_of_books = number_of_books_raw.saturating_add(1);
+    let number_of_books = number_of_books_raw.within_limits_add(1);
     let mut book_list = [0u8; 16];
     let Ok(listed) = index(u32::from(number_of_books));
 
@@ -224,7 +225,7 @@ impl Floor0 {
 
       let vector = codebook.read_vector(bs)?;
       let Ok(width_2) = fitted::<_, u32>(vector.len());
-      let count = order.saturating_sub(filled).min(width_2);
+      let count = order.within_limits_subtract(filled).min(width_2);
       let Ok(skipped) = index(filled);
       let Ok(taken) = index(count);
 
@@ -238,8 +239,8 @@ impl Floor0 {
         *coeff = last + *scalar;
       }
 
-      filled = filled.saturating_add(count);
-      let latest = entry(&self.coeffs, filled.saturating_sub(1))?;
+      filled = filled.within_limits_add(count);
+      let latest = entry(&self.coeffs, filled.within_limits_subtract(1))?;
 
       last = *latest;
     }

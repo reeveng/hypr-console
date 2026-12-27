@@ -13,6 +13,8 @@ name = "console_core_text_direction"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 

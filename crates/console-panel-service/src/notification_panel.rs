@@ -14,7 +14,7 @@
 //! the history, and the two answers were two moments -- a tab opened between
 //! them showed a notification in neither list or in both. What each tab holds
 //! once it has been read is `crate::notification_rows`; where a press
-//! leaves you is `console_notifications::notifications`, which is a
+//! leaves you is `console_notifications_client::notifications`, which is a
 //! `console_core_state_machine::Machine` and holds the whole of what this panel
 //! decides. The actor is what makes that state reachable from a closure on
 //! the drawing thread; a press is handed to it with `send`, and the effects it answers
@@ -26,24 +26,24 @@ use crate::notification_rows::{
 use console_actor::Actor;
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
-use console_notifications::notifications::{
+use console_notifications_client::notifications::{
   Closes, Destination, Notifications, NotificationsEffect, NotificationsEvent, closes,
 };
-use console_notifications::reading::Notification;
-use console_notifications::serving;
+use console_notifications_client::reading::Notification;
+use console_notifications_client::requests;
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{ActionOutcome, Handler, Page, Row, Rows, Showing};
 use console_panel_user_interface::running::run_output;
 use console_program_contract::{Effect, Event, EventGroup, Executable};
 
 fn waiting() -> Result<Vec<Notification>, Never> {
-  let Ok(held) = console_notifications::LocalNotifications::run(serving::load_inbox());
+  let Ok(held) = console_notifications_client::LocalNotifications::run(requests::load_inbox());
 
   Ok(held.waiting)
 }
 
 fn earlier() -> Result<Vec<Notification>, Never> {
-  let Ok(held) = console_notifications::LocalNotifications::run(serving::load_inbox());
+  let Ok(held) = console_notifications_client::LocalNotifications::run(requests::load_inbox());
 
   Ok(held.earlier)
 }
@@ -227,7 +227,7 @@ fn pages(looking: &ActorAddress) -> Result<Vec<Page>, Never> {
   let Ok(waiting) = Page::new(first, asked);
   let Ok(watching) = waiting.with_subscription(
     EventGroup::Notifications,
-    console_events::again::notifications,
+    console_events_client::again::notifications,
   );
   let Ok(waiting_2) = watching.on_back(move |showing| {
     let Ok(onto) = looking_at(&backing);

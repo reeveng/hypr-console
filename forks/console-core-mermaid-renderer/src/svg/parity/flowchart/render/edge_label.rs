@@ -1,5 +1,6 @@
 //! Flowchart edge label renderer.
 
+use console_core_iteration::reject::*;
 use super::super::*;
 use crate::diagram_theme::ThemeTarget;
 use crate::svg::parity::flowchart::util::HTML_LABEL_FOREIGN_OBJECT_OVERFLOW_ATTR;
@@ -61,7 +62,7 @@ fn record_edge_label_emission(
         .svg_label_sidecar
         .is_some_and(|sidecar| sidecar.label_typography().has_fonts(ThemeTarget::EdgeLabel));
     let receipt_2 = if let Some((styles, html)) =
-        compiled_styles.zip(sanitized_xhtml).filter(|_| local_fonts)
+        compiled_styles.zip(sanitized_xhtml).reject(|_| !local_fonts)
     {
         super::super::style::html_label_typography_receipt(receipt, styles, html)
     } else {
@@ -361,8 +362,8 @@ pub(in crate::svg::parity::flowchart) fn resolve_flowchart_edge_label_position(
 
     if let Some(geom) = edge_cache
         .get(&key)
-        .filter(|entry| {
-            (entry.origin_x - origin_x).abs() <= 1e-9 && (entry.origin_y - origin_y).abs() <= 1e-9
+        .reject(|entry| {
+            !((entry.origin_x - origin_x).abs() <= 1e-9) || !((entry.origin_y - origin_y).abs() <= 1e-9)
         })
         .map(|entry| &entry.geom)
     {
@@ -888,8 +889,8 @@ pub(in crate::svg::parity) fn render_flowchart_edge_label(
                 .and_then(|html| html.strip_suffix("</p>"));
             let effect = label_effect
                 .zip(label_effect_id.as_deref())
-                .filter(|(effect, _)| {
-                    paragraph.is_some() && effect.matches_translation((content.x, content.y))
+                .reject(|(effect, _)| {
+                    paragraph.is_none() || !effect.matches_translation((content.x, content.y))
                 });
 
             if let Some((effect_2, id)) = effect {

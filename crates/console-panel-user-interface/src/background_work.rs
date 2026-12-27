@@ -63,11 +63,19 @@ impl Pool {
   pub(crate) fn run<Value, Fault>(
     effect: impl Effect<Value, Fault, Self>,
   ) -> Result<Value, Fault> {
-    let Ok(clock) = LiveClock::started();
-    effect.run(&mut Self {
-      clock,
-      workers: HostWorkers,
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub(crate) fn acquire<Fault>() -> impl Effect<Self, Fault, ()> {
+    |_: &mut ()| {
+      let Ok(clock) = LiveClock::started();
+
+      Ok(Self {
+        clock,
+        workers: HostWorkers,
+      })
+    }
   }
 }
 

@@ -15,7 +15,6 @@ console-core-initialization-files.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-never.workspace = true
 console-core-places.workspace = true
-rustix.workspace = true
 
 [lints]
 workspace = true

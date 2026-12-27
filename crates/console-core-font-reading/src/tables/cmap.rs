@@ -1,5 +1,7 @@
 //! The [cmap](https://docs.microsoft.com/en-us/typography/opentype/spec/cmap) table
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 include!("../../../../generated/console-core-font-reading/generated_cmap.rs");
 
 #[cfg(feature = "std")]
@@ -578,7 +580,7 @@ impl<'a> Cmap4<'a> {
       range_offsets.len().wrapping_sub(value_37),
     );
 
-    offset = offset.saturating_sub(value_47);
+    offset = offset.within_limits_subtract(value_47);
     let Ok(value_38) = console_core_number_conversion::index(offset);
 
     let Ok(own_glyph_id_array) = self.glyph_id_array();
@@ -1112,12 +1114,12 @@ fn cmap1213_iter_group<T: AnyMapGroup>(
           console_core_number_conversion::wrapped::<_, u64>(limits_2.glyph_count);
         migrated_value
       })
-      .saturating_sub({
+      .within_limits_subtract({
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(start_glyph_id);
         migrated_value
       })
-      .saturating_add({
+      .within_limits_add({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(start_code);
         migrated_value
       })
@@ -1385,9 +1387,9 @@ fn default_range_contains(
       let start = u32::from(unicode_value);
       let end = start.wrapping_add(u32::from(additional));
 
-      match RangeMembership::from((start..=end).contains(&codepoint)) {
-        RangeMembership::Within => Ordering::Equal,
-        RangeMembership::Outside => start.cmp(&codepoint),
+      match console_core_arithmetic::checked_in(codepoint, start..=end) {
+        Ok(_) => Ordering::Equal,
+        Err(_) => start.cmp(&codepoint),
       }
     }) {
       Ok(_containing_range) => crate::Presence::Present,
@@ -1542,13 +1544,13 @@ impl<'a> Cmap14<'a> {
           glyph_set.extend(
             uvs_mapping
               .iter()
-              .filter(|m| {
+              .reject(|m| {
                 let Ok(unicode_value) = m.unicode_value();
                 let Ok(value_22) = unicode_value.to_u32();
 
                 let Ok(value_25) = unicodes.contains(value_22);
 
-                value_25 == console_core_integer_sets::Presence::Present
+                value_25 != console_core_integer_sets::Presence::Present
               })
               .map(|m| {
                 let Ok(glyph_id) = m.glyph_id();
@@ -1733,22 +1735,9 @@ impl Iterator for NonDefaultUvsIter<'_> {
   }
 }
 
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use console_core_font_fixtures::{be_buffer, bebuffer::BeBuffer};
 
   use super::*;
@@ -2345,7 +2334,7 @@ mod tests {
                 console_core_number_conversion::wrapped::<_, u64>(glyph_count);
               migrated_value
             })
-            .saturating_sub(1),
+            .within_limits_subtract(1),
           );
           explicit_index
         })
@@ -2559,7 +2548,7 @@ mod tests {
     Ok(
       encoding_records
         .iter()
-        .filter_map(|record| {
+        .flat_map(|record| {
           match record.subtable({
             let Ok(explicit_value) = cmap.offset_data();
             explicit_value
@@ -2591,7 +2580,7 @@ mod tests {
     Ok(
       encoding_records
         .iter()
-        .filter_map(|record| {
+        .flat_map(|record| {
           match record.subtable({
             let Ok(explicit_value) = cmap.offset_data();
             explicit_value
@@ -2623,7 +2612,7 @@ mod tests {
     Ok(
       encoding_records
         .iter()
-        .filter_map(|record| {
+        .flat_map(|record| {
           match record.subtable({
             let Ok(explicit_value) = cmap.offset_data();
             explicit_value

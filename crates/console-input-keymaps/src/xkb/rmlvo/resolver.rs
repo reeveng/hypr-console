@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::code_loader::CodeLoader;
 use crate::xkb::code_loader::CodeType;
@@ -378,7 +379,7 @@ fn create_includes(
     None => {}
   }
 
-  let stints = names.max_includes.saturating_mul(2).saturating_add(2);
+  let stints = names.max_includes.within_limits_multiply(2).within_limits_add(2);
 
   for _ in 0..stints {
     let (name, mut lexer) = match lexers.pop() {
@@ -471,7 +472,7 @@ impl Walk<'_> {
         _ => {}
       }
 
-      *tables.remaining_runtime = tables.remaining_runtime.saturating_sub(1);
+      *tables.remaining_runtime = tables.remaining_runtime.within_limits_subtract(1);
       let Ok(path) = lexer.path();
       let Ok(next) = self.line(tables, path, line);
 
@@ -512,7 +513,7 @@ impl Walk<'_> {
     tables: &mut Tables<'_, '_, '_>,
     include: Spanned<Interned>,
   ) -> Result<Next, Never> {
-    self.num_includes_processed = self.num_includes_processed.saturating_add(1);
+    self.num_includes_processed = self.num_includes_processed.within_limits_add(1);
 
     match ::core::cmp::PartialOrd::partial_cmp(
       &(self.num_includes_processed),
@@ -529,8 +530,8 @@ impl Walk<'_> {
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    match Membership::from(self.active_includes.contains(&include.val)) {
-      Membership::Included => {
+    match Availability::from(self.active_includes.insert(include.val)) {
+      Availability::Claimed => {
         let Ok(()) = tables.diagnostics.push(
           tables.map,
           DiagnosticKind::RecursiveInclude,
@@ -538,24 +539,24 @@ impl Walk<'_> {
         );
         return Ok(Next::Line);
       }
-      Membership::Excluded => {}
+      Availability::Open => {}
     }
 
     let Ok(lexer) = create_lexer(tables, include);
 
     Ok(match lexer {
-      Some(opened) => {
-        self.active_includes.insert(include.val);
-        Next::Opened((include.val, opened))
+      Some(opened) => Next::Opened((include.val, opened)),
+      None => {
+        self.active_includes.remove(&include.val);
+        Next::Line
       }
-      None => Next::Line,
     })
   }
 
   fn mapping(&mut self, keys: &[MappingKey], values: &[MappingValue]) -> Result<(), Never> {
-    let options = match Membership::from(keys.contains(&MappingKey::Option)) {
-      Membership::Included => OptionKey::Present,
-      Membership::Excluded => OptionKey::Absent,
+    let options = match keys.iter().find(|key| matches!(key, MappingKey::Option)) {
+      Some(MappingKey::Option) => OptionKey::Present,
+      _ => OptionKey::Absent,
     };
     let Ok(groups) = group_keys(keys);
     self.mapping = Mapping::Reading { options, groups };
@@ -843,8 +844,8 @@ fn groups_hold(
     (MappingKeyIndex::Any, _) => 0..count,
     (MappingKeyIndex::Value(group), false) => {
       let Ok(raw) = group.raw();
-      let from = raw.saturating_sub(1);
-      from..from.saturating_add(1)
+      let from = raw.within_limits_subtract(1);
+      from..from.within_limits_add(1)
     }
     (MappingKeyIndex::Single, false) | (MappingKeyIndex::Value(_), true) => {
       return Ok(Verdict::Fails);
@@ -941,16 +942,16 @@ impl Expansions<'_, '_, '_> {
       let (next, flushed) = match (mode, b) {
         (Some(merge_mode), _) => {
           let Ok(flushed) = self.merge_mode(&mut expansion, merge_mode, offset);
-          (offset.saturating_add(1), flushed)
+          (offset.within_limits_add(1), flushed)
         }
         (None, b'%') => {
-          let Ok(rest) = after(bytes, offset.saturating_add(1));
+          let Ok(rest) = after(bytes, offset.within_limits_add(1));
           let Ok(stepped) = self.percent(&mut expansion, rest, offset, after_colon);
           stepped
         }
         (None, _) => {
           self.stash.push(b);
-          (offset.saturating_add(1), Flushed::Retained)
+          (offset.within_limits_add(1), Flushed::Retained)
         }
       };
 
@@ -977,10 +978,10 @@ impl Expansions<'_, '_, '_> {
       Flushed::Abandoned => return Ok(Flushed::Abandoned),
     }
 
-    let lo = expansion.value.span.lo.saturating_add(at);
+    let lo = expansion.value.span.lo.within_limits_add(at);
     expansion.segment = Segment {
-      merge_mode: Some(mode.spanned(lo, lo.saturating_add(1))),
-      start: at.saturating_add(1),
+      merge_mode: Some(mode.spanned(lo, lo.within_limits_add(1))),
+      start: at.within_limits_add(1),
     };
     Ok(Flushed::Retained)
   }
@@ -998,7 +999,7 @@ impl Expansions<'_, '_, '_> {
       Measured::Found(consumed) => (consumed, Some(consumed)),
       Measured::Broken(consumed) => (consumed, None),
     };
-    let end = at.saturating_add(1).saturating_add(consumed);
+    let end = at.within_limits_add(1).within_limits_add(consumed);
     let lo = expansion.value.span.lo;
 
     let decoded = match found {
@@ -1008,15 +1009,15 @@ impl Expansions<'_, '_, '_> {
           Some(encoding) => encoding,
           None => rest,
         };
-        let Ok(decoded) = decode(encoding, colon, lo.saturating_add(end));
+        let Ok(decoded) = decode(encoding, colon, lo.within_limits_add(end));
         decoded
       }
       None => None,
     };
 
     let invalid = Span {
-      lo: lo.saturating_add(at),
-      hi: lo.saturating_add(end),
+      lo: lo.within_limits_add(at),
+      hi: lo.within_limits_add(end),
     };
 
     let (encoding, piece) = match decoded {
@@ -1120,8 +1121,8 @@ impl Expansions<'_, '_, '_> {
 
     let span_lo = expansion.value.span.lo;
     let span = Span {
-      lo: span_lo.saturating_add(segment.start),
-      hi: span_lo.saturating_add(end),
+      lo: span_lo.within_limits_add(segment.start),
+      hi: span_lo.within_limits_add(end),
     };
 
     match SuffixMatch::from(self.stash.ends_with(b":all")) {
@@ -1143,7 +1144,7 @@ impl Expansions<'_, '_, '_> {
     span: Span,
   ) -> Result<(), Never> {
     let Ok(length) = fitted::<_, u32>(self.stash.len());
-    let kept = length.saturating_sub(3);
+    let kept = length.within_limits_subtract(3);
     let Ok(keep) = index(kept);
     let mut merge_mode = expansion.segment.merge_mode;
 
@@ -1153,9 +1154,9 @@ impl Expansions<'_, '_, '_> {
       let Ok(()) = self.flush_once(expansion, merge_mode, span);
 
       merge_mode = merge_mode.or_else(|| {
-        let lo = span.lo.saturating_add(kept);
+        let lo = span.lo.within_limits_add(kept);
 
-        Some(MergeMode::Override.spanned(lo, lo.saturating_add(3)))
+        Some(MergeMode::Override.spanned(lo, lo.within_limits_add(3)))
       });
     }
 
@@ -1229,7 +1230,7 @@ fn measure(rest: &[u8]) -> Result<Measured, Never> {
       let Ok(close) = closing(after_lead, b')');
 
       return Ok(match close {
-        Some(at) => Measured::Found(at.saturating_add(2)),
+        Some(at) => Measured::Found(at.within_limits_add(2)),
         None => Measured::Broken(length),
       });
     }
@@ -1247,7 +1248,7 @@ fn measure(rest: &[u8]) -> Result<Measured, Never> {
         let Ok(close) = closing(inside, b']');
 
         match close {
-          Some(at) => Measured::Found(consumed.saturating_add(at).saturating_add(2)),
+          Some(at) => Measured::Found(consumed.within_limits_add(at).within_limits_add(2)),
           None => Measured::Broken(length),
         }
       }
@@ -1267,7 +1268,7 @@ fn decode(encoding: &[u8], colon: Colon, hi: SpanUnit) -> Result<Option<PercentE
     Some((first, after_first)) => (*first, after_first),
     None => return Ok(None),
   };
-  let merge_mode_at = |mode: MergeMode| Lead::MergeMode(mode.spanned(hi.saturating_sub(1), hi));
+  let merge_mode_at = |mode: MergeMode| Lead::MergeMode(mode.spanned(hi.within_limits_subtract(1), hi));
   let (lead, rest) = match first {
     b'|' => (merge_mode_at(MergeMode::Augment), after_first),
     b'+' => (merge_mode_at(MergeMode::Override), after_first),
@@ -1335,7 +1336,7 @@ fn resolve(
   let (group, validity) = match encoding.indexed {
     Indexed::At(wanted) => {
       let Ok(raw) = wanted.raw();
-      let Ok(position) = index(raw.saturating_sub(1));
+      let Ok(position) = index(raw.within_limits_subtract(1));
 
       match names.groups.get(position) {
         Some(found) => (Some(found), Validity::Valid),
@@ -1349,7 +1350,7 @@ fn resolve(
     },
   };
   let piece = match (encoding.component, expanding) {
-    (Component::Index, Some(at)) => Piece::Number(at.saturating_add(1)),
+    (Component::Index, Some(at)) => Piece::Number(at.within_limits_add(1)),
     (Component::Index, None) => Piece::Invalid,
     (Component::Model, _) => match names.model {
       Some(model) => Piece::Name(model),
@@ -1411,20 +1412,6 @@ fn create_lexer(
   let Ok(span) = tables.map.add(Some(&real_path), Some(path.span), &code);
   let Ok(lexer) = Lexer::new(real_path, code, span.lo);
   Ok(Some(lexer))
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 enum SuffixMatch {

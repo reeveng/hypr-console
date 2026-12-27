@@ -1,5 +1,6 @@
 //! Applications and shortcuts for workspaces that open over the current one.
 
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -9,10 +10,11 @@ use console_applications::{DesktopFiles, LocalDesktopFiles};
 pub use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 pub use console_core_places::LocalPlaces;
 use console_core_places::{Base, Locations};
-use console_operating_system_linux::run_shared;
+use console_operating_system::run_shared;
 
 use crate::socket::Connection;
 use crate::{
@@ -54,7 +56,12 @@ pub struct LocalWorkspace {
 
 impl LocalWorkspace {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -130,7 +137,7 @@ fn read_workspaces(at: &Path, files: &mut impl Reader) -> io::Result<Workspaces>
 
   let mut workspaces = Workspaces::new();
 
-  for (workspace, id, classes) in saved.lines().filter_map(|line| {
+  for (workspace, id, classes) in saved.lines().flat_map(|line| {
     let Ok(app) = record(line);
 
     app
@@ -151,34 +158,52 @@ fn token(word: &str) -> Result<Option<&str>, Never> {
 
 #[must_use]
 fn record(line: &str) -> Result<Option<WorkspaceRecord<'_>>, Never> {
-  let (workspace, entry) = match line.split_once('\t') {
-    Some((WORKSPACE_RECORD, rest)) => match rest.split_once('\t') {
-      Some(named) => named,
-      None => return Ok(None),
-    },
-    Some(_) => (NAME, line),
+  let Ok(named) = recorded_line(line);
+  let named_3 = match named {
+    Some(named_2) => named_2,
     None => return Ok(None),
   };
+  let Ok(parsed) = recorded_apps(named_3);
+
+  Ok(parsed)
+}
+
+fn recorded_line(line: &str) -> Result<Option<(&str, &str)>, Never> {
+  Ok(match line.split_once('\t') {
+    Some((WORKSPACE_RECORD, rest)) => rest.split_once('\t'),
+    Some(_) => Some((NAME, line)),
+    None => None,
+  })
+}
+
+fn recorded_apps<'a>(named: (&'a str, &'a str)) -> Result<Option<WorkspaceRecord<'a>>, Never> {
+  let (workspace, entry) = named;
   let (id, classes) = match entry.split_once('\t') {
     Some(app) => app,
     None => return Ok(None),
   };
   let Ok(name) = token(workspace);
   let Ok(desktop_id) = token(id);
-  let parsed: Vec<_> = classes
-    .split('\t')
-    .filter_map(|part| {
-      let Ok(valid) = token(part);
-
-      valid.map(str::to_owned)
-    })
-    .collect();
+  let Ok(parsed) = recorded_classes(classes);
 
   Ok(
     name
       .zip(desktop_id)
-      .filter(|_| !parsed.is_empty())
+      .reject(|_| parsed.is_empty())
       .map(|(workspace_name, desktop)| (workspace_name, desktop, parsed)),
+  )
+}
+
+fn recorded_classes(classes: &str) -> Result<Vec<String>, Never> {
+  Ok(
+    classes
+      .split('\t')
+      .flat_map(|part| {
+        let Ok(valid) = token(part);
+
+        valid.map(str::to_owned)
+      })
+      .collect(),
   )
 }
 
@@ -209,29 +234,44 @@ fn write_assignment(
   assignment: &Assignment,
   files: &mut (impl Reader + Writer + FileSystem),
 ) -> io::Result<()> {
-  let Assignment {
-    workspace,
-    id,
-    classes,
-    selection,
-  } = assignment;
-  let filtered: Vec<_> = classes
-    .iter()
-    .filter_map(|part| {
-      let Ok(valid) = token(part);
+  let Ok(valid_classes) = recorded_owned(&assignment.classes);
+  let named = assigned_app(assignment, &valid_classes)?;
+  let _lock = prepared_assignment(at, files)?;
 
-      valid.map(str::to_owned)
-    })
-    .collect();
-  let Ok(name) = token(workspace);
-  let Ok(desktop_id) = token(id);
+  written_workspaces(at, files, named, valid_classes, assignment.selection)
+}
 
-  let (workspace_name, app_id) = name
+fn recorded_owned(classes: &[String]) -> Result<Vec<String>, Never> {
+  Ok(
+    classes
+      .iter()
+      .flat_map(|part| {
+        let Ok(valid) = token(part);
+
+        valid.map(str::to_owned)
+      })
+      .collect(),
+  )
+}
+
+fn assigned_app<'a>(
+  assignment: &'a Assignment,
+  valid_classes: &[String],
+) -> io::Result<(&'a str, &'a str)> {
+  let Ok(name) = token(&assignment.workspace);
+  let Ok(desktop_id) = token(&assignment.id);
+
+  name
     .zip(desktop_id)
-    .filter(|(_, desktop)| *desktop != WORKSPACE_RECORD)
-    .filter(|_| *selection == AppSelection::Remove || !filtered.is_empty())
-    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid workspace app"))?;
+    .reject(|(_, desktop)| *desktop == WORKSPACE_RECORD)
+    .reject(|_| assignment.selection != AppSelection::Remove && valid_classes.is_empty())
+    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid workspace app"))
+}
 
+fn prepared_assignment(
+  at: &Path,
+  files: &mut (impl Reader + Writer + FileSystem),
+) -> io::Result<std::fs::File> {
   match at.parent() {
     Some(folder) => filesystem::create_folders(folder).run(files)?,
     None => {}
@@ -240,8 +280,30 @@ fn write_assignment(
   let lock = console_core_atomic_writes::open_lock_file(&at.with_extension("lock")).run(files)?;
   run_shared(filesystem::try_lock(), &lock).map_err(io::Error::from)?;
 
-  let mut workspaces = load_workspaces(at).run(files)?;
+  Ok(lock)
+}
 
+fn written_workspaces(
+  at: &Path,
+  files: &mut (impl Reader + Writer + FileSystem),
+  named: (&str, &str),
+  valid_classes: Vec<String>,
+  selection: AppSelection,
+) -> io::Result<()> {
+  let mut workspaces = load_workspaces(at).run(files)?;
+  let Ok(()) = applied_assignment(&mut workspaces, named, valid_classes, selection);
+  let Ok(saved) = serialize(&workspaces);
+  console_core_atomic_writes::whole(at, saved.as_bytes())
+    .run(files)
+    .map_err(io::Error::other)
+}
+
+fn applied_assignment(
+  workspaces: &mut Workspaces,
+  (workspace_name, app_id): (&str, &str),
+  valid_classes: Vec<String>,
+  selection: AppSelection,
+) -> Result<(), Never> {
   match selection {
     AppSelection::Include => {
       for existing in workspaces.values_mut() {
@@ -251,7 +313,7 @@ fn write_assignment(
       workspaces
         .entry(workspace_name.to_owned())
         .or_default()
-        .insert(app_id.to_owned(), filtered);
+        .insert(app_id.to_owned(), valid_classes);
     }
     AppSelection::Remove => {
       workspaces
@@ -261,10 +323,7 @@ fn write_assignment(
     }
   }
 
-  let Ok(saved) = serialize(&workspaces);
-  console_core_atomic_writes::whole(at, saved.as_bytes())
-    .run(files)
-    .map_err(io::Error::other)
+  Ok(())
 }
 
 fn serialize(workspaces: &Workspaces) -> Result<String, Never> {
@@ -357,43 +416,79 @@ fn toggle_workspace(
   let Ok(endpoint) = services.compositor().native_control();
 
   match endpoint {
-    Some(at) => return native_toggle(name, workspaces.get(name), services, &at),
-    None => {}
+    Some(at) => native_toggle(name, workspaces.get(name), services, &at),
+    None => lua_toggle(name, &mut workspaces, services),
   }
+}
 
-  let Ok(dispatcher) = toggle_action(name);
+fn lua_toggle(
+  name: &str,
+  workspaces: &mut Workspaces,
+  services: &mut impl WorkspaceServices,
+) -> Result<DispatchResult, Never> {
   let selected = match workspaces.remove(name) {
     Some(apps) => apps,
-    None => {
-      return match name {
-        NAME => request(
-          Request::Script,
-          &format!("if hl.get_workspace('special:{NAME}') then hl.dispatch({dispatcher}) end"),
-        )
-        .run(services.compositor()),
-        _named => request(Request::Dispatch, &dispatcher).run(services.compositor()),
-      };
-    }
+    None => return missing_toggle(name, services),
   };
+
+  shown_toggle(name, &selected, services)
+}
+
+fn missing_toggle(
+  name: &str,
+  services: &mut impl WorkspaceServices,
+) -> Result<DispatchResult, Never> {
+  let Ok(dispatcher) = toggle_action(name);
+
+  match name {
+    NAME => request(
+      Request::Script,
+      &format!("if hl.get_workspace('special:{NAME}') then hl.dispatch({dispatcher}) end"),
+    )
+    .run(services.compositor()),
+    _named => request(Request::Dispatch, &dispatcher).run(services.compositor()),
+  }
+}
+
+fn shown_toggle(
+  name: &str,
+  selected: &Applications,
+  services: &mut impl WorkspaceServices,
+) -> Result<DispatchResult, Never> {
   let snapshot = ask_together(FocusedSpecialWorkspace, Clients).run(services.compositor());
-  let (visible, windows) = match snapshot {
+  let observed = match snapshot {
     Ok(observed) => observed,
     Err(fault) => return Ok(DispatchResult::Failure(fault.to_string())),
   };
+  let (visible, windows) = observed;
   let target = format!("special:{name}");
 
   match visible
     .as_deref()
     .map(|current| current.cmp(target.as_str()))
   {
-    Some(Ordering::Equal) => request(Request::Dispatch, &dispatcher).run(services.compositor()),
+    Some(Ordering::Equal) => {
+      let Ok(dispatcher) = toggle_action(name);
+
+      request(Request::Dispatch, &dispatcher).run(services.compositor())
+    }
     Some(Ordering::Less | Ordering::Greater) | None => {
-      let Ok(roots) = console_core_places::applications().run(services.places());
-      let Ok(effects) = opening_apps(&target, &selected, &windows, &roots, services.desktop());
-      let Ok(script) = opening_script(name, &effects);
-      request(Request::Script, &script).run(services.compositor())
+      opened_toggle((name, &target), selected, &windows, services)
     }
   }
+}
+
+fn opened_toggle(
+  (name, target): (&str, &str),
+  selected: &Applications,
+  windows: &[Window],
+  services: &mut impl WorkspaceServices,
+) -> Result<DispatchResult, Never> {
+  let Ok(roots) = console_core_places::applications().run(services.places());
+  let Ok(effects) = opening_apps(target, selected, windows, &roots, services.desktop());
+  let Ok(script) = opening_script(name, &effects);
+
+  request(Request::Script, &script).run(services.compositor())
 }
 
 fn native_toggle(
@@ -402,14 +497,39 @@ fn native_toggle(
   services: &mut impl WorkspaceServices,
   at: &Path,
 ) -> Result<DispatchResult, Never> {
-  use crate::native::{self, Step};
+  use crate::native::{self};
   let (shell, _) = match native::snapshot(at) {
     Ok(value) => value,
     Err(fault) => return native::result(Err(fault)),
   };
+  native_toggled(name, apps, services, at, &shell)
+}
+
+enum Closing {
+  Closing,
+  Opening,
+}
+
+impl From<bool> for Closing {
+  fn from(closing: bool) -> Self {
+    match closing {
+      true => Self::Closing,
+      false => Self::Opening,
+    }
+  }
+}
+
+fn native_toggled(
+  name: &str,
+  apps: Option<&Applications>,
+  services: &mut impl WorkspaceServices,
+  at: &Path,
+  shell: &crate::native::Shell,
+) -> Result<DispatchResult, Never> {
+  use crate::native::{self, Step};
   let target = format!("special:{name}");
   let Ok(current) = shell.special();
-  let closing = current.as_deref() == Some(&target);
+  let closing = Closing::from(current.as_deref() == Some(&target));
   let windows = match shell.clients() {
     Ok(windows) => windows,
     Err(fault) => return native::result(Err(fault)),
@@ -420,35 +540,87 @@ fn native_toggle(
     Err(fault) => return native::result(Err(fault)),
   }
 
-  let selected = match apps.filter(|_| !closing) {
-    Some(apps_2) => apps_2,
-    None => return Ok(DispatchResult::Success),
+  native_opened(
+    NativeOpen {
+      apps,
+      closing,
+      windows: &windows,
+      at,
+      target: &target,
+    },
+    services,
+  )
+}
+
+struct NativeOpen<'a> {
+  apps: Option<&'a Applications>,
+  closing: Closing,
+  windows: &'a [Window],
+  at: &'a Path,
+  target: &'a str,
+}
+
+fn native_opened(
+  open: NativeOpen<'_>,
+  services: &mut impl WorkspaceServices,
+) -> Result<DispatchResult, Never> {
+  let selected = match (open.apps, open.closing) {
+    (Some(apps_2), Closing::Opening) => apps_2,
+    (Some(_), Closing::Closing) | (None, _) => return Ok(DispatchResult::Success),
   };
+  let windows = open.windows;
+  let target = open.target;
+  let at = open.at;
   let Ok(roots) = console_core_places::applications().run(services.places());
-  let Ok(effects) = opening_apps(&target, selected, &windows, &roots, services.desktop());
+  let Ok(effects) = opening_apps(target, selected, windows, &roots, services.desktop());
+
+  native_effects(effects, at, target)
+}
+
+fn native_effects(
+  effects: Vec<AppEffect>,
+  at: &Path,
+  target: &str,
+) -> Result<DispatchResult, Never> {
+  use crate::native::Step;
 
   for effect in effects {
-    match effect {
-      AppEffect::Move(address) => {
-        match native::run_steps(at, &[Step::Move(address, target.clone())]) {
-          Ok(()) => {}
-          Err(fault) => return native::result(Err(fault)),
-        }
-      }
-      AppEffect::Launch(entry) => {
-        use console_applications::service::Launcher;
-        use console_operating_system_linux::gio::Gio;
-        let mut launcher = Gio(console_core_external_programs::LocalPrograms);
-
-        match launcher.launch(&entry, None) {
-          Ok(()) => {}
-          Err(fault) => return Ok(DispatchResult::Failure(fault.to_string())),
-        }
-      }
+    match native_effect(effect, at, target, Step::Move) {
+      Ok(DispatchResult::Success) => {}
+      Ok(DispatchResult::Failure(why)) => return Ok(DispatchResult::Failure(why)),
+      Err(fault) => return Ok(DispatchResult::Failure(fault.to_string())),
     }
   }
 
   Ok(DispatchResult::Success)
+}
+
+fn native_effect(
+  effect: AppEffect,
+  at: &Path,
+  target: &str,
+  moved: fn(String, String) -> crate::native::Step,
+) -> Result<DispatchResult, Never> {
+  match effect {
+    AppEffect::Move(address) => {
+      match crate::native::run_steps(at, &[moved(address, target.to_owned())]) {
+        Ok(()) => Ok(DispatchResult::Success),
+        Err(fault) => crate::native::result(Err(fault)),
+      }
+    }
+    AppEffect::Launch(entry) => launched_app(entry),
+  }
+}
+
+fn launched_app(entry: PathBuf) -> Result<DispatchResult, Never> {
+  use console_applications::service::Launcher;
+  use console_operating_system::gio::Gio;
+  let mut launcher = Gio(console_core_external_programs::LocalPrograms);
+
+  Ok(match launcher.launch(&entry, None) {
+    Ok(()) => DispatchResult::Success,
+    Err(fault) => DispatchResult::Failure(fault.to_string()),
+  })
 }
 
 fn toggle_action(name: &str) -> Result<String, Never> {
@@ -489,13 +661,6 @@ enum AppEffect {
   Launch(PathBuf),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit028_no_search_in_a_loop",
-  expect(
-    explicit028_no_search_in_a_loop,
-    reason = "matches each of the selected desktop entries against windows in one bounded compositor reply"
-  )
-)]
 fn opening_apps(
   target: &str,
   apps: &Applications,
@@ -507,31 +672,123 @@ fn opening_apps(
   let mut effects = Vec::new();
 
   for entry in entries {
-    let id = match entry.file_name().and_then(std::ffi::OsStr::to_str) {
-      Some(id) => id,
-      None => continue,
-    };
-    let classes = match apps.get(id) {
-      Some(matches) => matches,
-      None => continue,
-    };
-    let mut matching = windows
-      .iter()
-      .filter(|window| classes.contains(&window.first_class));
+    let Ok(opened) = opened_entry(target, apps, windows, entry);
 
-    let in_place = matching
-      .clone()
-      .any(|window| window.workspace_named == target || window.pinned == Pinned::Yes);
-
-    effects.extend((!in_place).then(move || {
-      match matching.find(|window| window.workspace != crate::NO_WORKSPACE) {
-        Some(window) => AppEffect::Move(window.address.clone()),
-        None => AppEffect::Launch(entry),
-      }
-    }));
+    match opened {
+      Some(effect) => effects.push(effect),
+      None => {}
+    }
   }
 
   Ok(effects)
+}
+
+fn opened_entry(
+  target: &str,
+  apps: &Applications,
+  windows: &[Window],
+  entry: PathBuf,
+) -> Result<Option<AppEffect>, Never> {
+  let id = match entry.file_name().and_then(std::ffi::OsStr::to_str) {
+    Some(id) => id,
+    None => return Ok(None),
+  };
+  let classes = match apps.get(id) {
+    Some(matches) => matches,
+    None => return Ok(None),
+  };
+  let Ok(wanted) = wanted_classes(classes);
+  let Ok(matching) = matching_windows(windows, &wanted);
+  let Ok(in_place) = already_there(target, &matching);
+
+  placed_effect(in_place, &matching, entry)
+}
+
+fn wanted_classes(classes: &[String]) -> Result<BTreeSet<&str>, Never> {
+  let mut wanted = BTreeSet::new();
+
+  for class in classes {
+    wanted.insert(class.as_str());
+  }
+
+  Ok(wanted)
+}
+
+fn matching_windows<'a>(
+  windows: &'a [Window],
+  wanted: &BTreeSet<&str>,
+) -> Result<Vec<&'a Window>, Never> {
+  let mut matching = Vec::new();
+
+  for window in windows {
+    match Equality::from(wanted.contains(window.first_class.as_str())) {
+      Equality::Equal => matching.push(window),
+      Equality::Unequal => {}
+    }
+  }
+
+  Ok(matching)
+}
+
+fn already_there(target: &str, matching: &[&Window]) -> Result<Presence, Never> {
+  let mut in_place = Presence::Absent;
+
+  for window in matching {
+    match (
+      Equality::from(window.workspace_named == target),
+      window.pinned,
+    ) {
+      (Equality::Equal, _) | (_, Pinned::Yes) => in_place = Presence::Present,
+      (Equality::Unequal, Pinned::No) => {}
+    }
+  }
+
+  Ok(in_place)
+}
+
+fn placed_effect(
+  in_place: Presence,
+  matching: &[&Window],
+  entry: PathBuf,
+) -> Result<Option<AppEffect>, Never> {
+  Ok(match in_place {
+    Presence::Present => None,
+    Presence::Absent => {
+      let Ok(effect) = missing_app(matching, entry);
+
+      Some(effect)
+    }
+  })
+}
+
+fn missing_app(matching: &[&Window], entry: PathBuf) -> Result<AppEffect, Never> {
+  let Ok(moved) = moved_window(matching);
+
+  Ok(match moved {
+    Some(window) => AppEffect::Move(window.address.clone()),
+    None => AppEffect::Launch(entry),
+  })
+}
+
+fn moved_window<'a>(matching: &[&'a Window]) -> Result<Option<&'a Window>, Never> {
+  let mut moved = None;
+
+  for window in matching {
+    match (
+      moved,
+      Equality::from(window.workspace == crate::NO_WORKSPACE),
+    ) {
+      (None, Equality::Unequal) => moved = Some(*window),
+      (None, Equality::Equal) | (Some(_), _) => {}
+    }
+  }
+
+  Ok(moved)
+}
+
+enum Presence {
+  Present,
+  Absent,
 }
 
 fn opening_script(name: &str, effects: &[AppEffect]) -> Result<String, Never> {
@@ -553,7 +810,7 @@ fn opening_script(name: &str, effects: &[AppEffect]) -> Result<String, Never> {
         ));
       }
       AppEffect::Launch(entry) => {
-        let Ok(launch) = console_operating_system_linux::gio::launch_command(entry);
+        let Ok(launch) = console_operating_system::gio::launch_command(entry);
         let words: Option<Vec<_>> = std::iter::once(launch.get_program())
           .chain(launch.get_args())
           .map(std::ffi::OsStr::to_str)
@@ -691,43 +948,123 @@ hl.dispatch(hl.dsp.focus({{ window = music }}))
 }
 
 fn native_music(at: &Path, command: &str) -> Result<DispatchResult, Never> {
-  use crate::native::{self, Step};
+  use crate::native::{self};
   let (shell, _) = match native::snapshot(at) {
     Ok(value) => value,
     Err(fault) => return native::result(Err(fault)),
   };
   let target = format!("special:{NAME}");
   let Ok(current) = shell.special();
-  let visible = current.as_deref() == Some(&target);
+  let seen = MusicSeen::from(current.as_deref() == Some(&target));
   let music = shell.windows.iter().find(|window| window.app_id == "music");
   let mut steps = Vec::new();
 
   match music {
-    Some(window) => {
-      match (visible, shell.focused == Some(window.id)) {
-        (true, true) => steps.push(Step::Special(NAME.to_owned())),
-        _ => {
-          steps.push(Step::Move(window.identifier.clone(), target));
-          steps.extend((!visible).then(|| Step::Special(NAME.to_owned())));
-          steps.push(Step::Window(
-            window.identifier.clone(),
-            crate::WindowAction::Focus,
-          ));
-        }
-      }
+    Some(window) => music_present(
+      MusicPresent {
+        at,
+        identifier: &window.identifier,
+        id: window.id,
+        seen,
+        focused: shell.focused,
+        target,
+      },
+    ),
+    None => music_missing(at, command, seen, &mut steps),
+  }
+}
 
-      native::result(native::run_steps(at, &steps))
+struct MusicPresent<'a> {
+  at: &'a Path,
+  identifier: &'a str,
+  id: u64,
+  seen: MusicSeen,
+  focused: Option<u64>,
+  target: String,
+}
+
+fn music_present(present: MusicPresent<'_>) -> Result<DispatchResult, Never> {
+  use crate::native::{self, Step};
+  let mut steps = Vec::new();
+  let seen = present.seen;
+  let Ok(hiding) = hiding_music(seen, present.focused, present.id);
+
+  match hiding {
+    MusicHide::Hide => steps.push(Step::Special(NAME.to_owned())),
+    MusicHide::Show => {
+      steps.push(Step::Move(present.identifier.to_owned(), present.target));
+      let Ok(()) = shown_music(&mut steps, seen, present.identifier);
     }
-    None => {
-      steps.extend((!visible).then(|| Step::Special(NAME.to_owned())));
+  }
 
-      match native::run_steps(at, &steps) {
-        Err(fault) => native::result(Err(fault)),
-        Ok(()) => {
-          let Ok(program) = console_core_external_programs::command_for(Path::new(command));
-          native::start(program)
-        }
-      }
+  native::result(native::run_steps(present.at, &steps))
+}
+
+#[derive(Clone, Copy)]
+enum MusicSeen {
+  Visible,
+  Hidden,
+}
+
+impl From<bool> for MusicSeen {
+  fn from(visible: bool) -> Self {
+    match visible {
+      true => Self::Visible,
+      false => Self::Hidden,
+    }
+  }
+}
+
+enum MusicHide {
+  Hide,
+  Show,
+}
+
+fn hiding_music(seen: MusicSeen, focused: Option<u64>, id: u64) -> Result<MusicHide, Never> {
+  Ok(match (seen, Equality::from(focused == Some(id))) {
+    (MusicSeen::Visible, Equality::Equal) => MusicHide::Hide,
+    (MusicSeen::Hidden, _) | (_, Equality::Unequal) => MusicHide::Show,
+  })
+}
+
+fn shown_music(
+  steps: &mut Vec<crate::native::Step>,
+  seen: MusicSeen,
+  identifier: &str,
+) -> Result<(), Never> {
+  use crate::native::Step;
+
+  match seen {
+    MusicSeen::Hidden => steps.push(Step::Special(NAME.to_owned())),
+    MusicSeen::Visible => {}
+  }
+
+  steps.push(Step::Window(
+    identifier.to_owned(),
+    crate::WindowAction::Focus,
+  ));
+
+  Ok(())
+}
+
+fn music_missing(
+  at: &Path,
+  command: &str,
+  seen: MusicSeen,
+  steps: &mut Vec<crate::native::Step>,
+) -> Result<DispatchResult, Never> {
+  use crate::native::{self, Step};
+
+  match seen {
+    MusicSeen::Hidden => steps.push(Step::Special(NAME.to_owned())),
+    MusicSeen::Visible => {}
+  }
+
+  match native::run_steps(at, steps) {
+    Err(fault) => native::result(Err(fault)),
+    Ok(()) => {
+      let Ok(program) = console_core_external_programs::command_for(Path::new(command));
+      native::start(program)
     }
   }
 }
@@ -853,6 +1190,17 @@ mod tests {
   #[test]
   fn named_workspaces_keep_separate_apps_and_preserve_the_original_configuration()
   -> Result<(), Box<dyn std::error::Error>> {
+    let (_folder, at, mut notes, browser) = prepared_named_workspaces()?;
+    let (loaded, original) = included_named_workspaces(&at, &notes, &browser)?;
+    held_named_workspaces(&at, &mut notes, &loaded)?;
+    renamed_named_workspaces(&at, &mut notes, &browser)?;
+    removed_named_workspaces(&at, &mut notes, &original)?;
+
+    Ok(())
+  }
+
+  fn prepared_named_workspaces()
+  -> Result<(PathBuf, PathBuf, Assignment, Assignment), Box<dyn std::error::Error>> {
     let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("quick-workspaces"),
     )?;
@@ -861,7 +1209,7 @@ mod tests {
       &at,
       b"console-music.desktop\tmusic\n",
     ))?;
-    let mut notes = Assignment {
+    let notes = Assignment {
       workspace: "Research notes".to_owned(),
       id: "notes.desktop".to_owned(),
       classes: vec!["notes".to_owned(), "Console Notes".to_owned()],
@@ -872,11 +1220,19 @@ mod tests {
       classes: vec!["browser".to_owned()],
       ..notes.clone()
     };
-    LocalFiles::run(save_assignment(&at, &notes))?;
-    LocalFiles::run(save_assignment(&at, &browser))?;
-    LocalFiles::run(save_assignment(&at, &browser))?;
 
-    let loaded = LocalFiles::run(load_workspaces(&at))?;
+    Ok((folder, at, notes, browser))
+  }
+
+  fn included_named_workspaces(
+    at: &Path,
+    notes: &Assignment,
+    browser: &Assignment,
+  ) -> Result<(Workspaces, Applications), Box<dyn std::error::Error>> {
+    LocalFiles::run(save_assignment(at, notes))?;
+    LocalFiles::run(save_assignment(at, browser))?;
+    LocalFiles::run(save_assignment(at, browser))?;
+    let loaded = LocalFiles::run(load_workspaces(at))?;
     assert_eq!(
       loaded.get("Research notes"),
       Some(&Applications::from([
@@ -884,28 +1240,47 @@ mod tests {
         (browser.id.clone(), browser.classes.clone()),
       ]))
     );
-    let original = LocalFiles::run(load(&at))?;
+    let original = LocalFiles::run(load(at))?;
     assert_eq!(
       original,
       Applications::from([(MUSIC.to_owned(), vec!["music".to_owned()])])
     );
 
+    Ok((loaded, original))
+  }
+
+  fn held_named_workspaces(
+    at: &Path,
+    notes: &mut Assignment,
+    loaded: &Workspaces,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let lock = LocalFiles::run(console_core_atomic_writes::open_lock_file(
       &at.with_extension("lock"),
     ))?;
     lock.try_lock()?;
     notes.workspace = "Writing".to_owned();
-    let busy = LocalFiles::run(save_assignment(&at, &notes));
+    let busy = LocalFiles::run(save_assignment(at, notes));
     assert!(matches!(busy, Err(fault) if fault.kind() == io::ErrorKind::WouldBlock));
-    let unchanged = LocalFiles::run(load_workspaces(&at))?;
-    assert_eq!(unchanged, loaded);
+    let unchanged = LocalFiles::run(load_workspaces(at))?;
+    assert_eq!(unchanged, *loaded);
     drop(lock);
 
-    LocalFiles::run(save_assignment(&at, &notes))?;
-    let changed = LocalFiles::run(load_workspaces(&at))?;
+    Ok(())
+  }
+
+  fn renamed_named_workspaces(
+    at: &Path,
+    notes: &Assignment,
+    browser: &Assignment,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    LocalFiles::run(save_assignment(at, notes))?;
+    let changed = LocalFiles::run(load_workspaces(at))?;
     assert_eq!(
       changed.get("Research notes"),
-      Some(&Applications::from([(browser.id, browser.classes)]))
+      Some(&Applications::from([(
+        browser.id.clone(),
+        browser.classes.clone()
+      )]))
     );
     assert_eq!(
       changed.get("Writing"),
@@ -914,12 +1289,22 @@ mod tests {
         notes.classes.clone()
       )]))
     );
+
+    Ok(())
+  }
+
+  fn removed_named_workspaces(
+    at: &Path,
+    notes: &mut Assignment,
+    original: &Applications,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     notes.selection = AppSelection::Remove;
-    LocalFiles::run(save_assignment(&at, &notes))?;
-    let remaining = LocalFiles::run(load_workspaces(&at))?;
+    LocalFiles::run(save_assignment(at, notes))?;
+    let remaining = LocalFiles::run(load_workspaces(at))?;
     assert!(!remaining.contains_key("Writing"));
-    let legacy = LocalFiles::run(load(&at))?;
-    assert_eq!(legacy, original);
+    let legacy = LocalFiles::run(load(at))?;
+    assert_eq!(legacy, *original);
+
     Ok(())
   }
 

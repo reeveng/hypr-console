@@ -1,5 +1,6 @@
 //! Fixed Mindmap visual inputs prepared before layout and consumed by SVG emission.
 
+use console_core_iteration::reject::*;
 use merman_model::presentation::PresentationConfig;
 
 use super::theme::{
@@ -213,7 +214,7 @@ impl MindmapCssBinding {
             } else {
                 node.css_classes
                     .split_whitespace()
-                    .filter_map(|class| {
+                    .flat_map(|class| {
                         let checked_value = class.strip_prefix("section-")?;
                         let section = match checked_value.parse::<i32>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }?;
                         let section_2 = if section >= super::theme::MINDMAP_SECTION_COUNT as i32 {
@@ -222,7 +223,7 @@ impl MindmapCssBinding {
                             section
                         };
                         match usize::try_from(::core::primitive::i32::wrapping_add(section_2, 1)) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }
-                            .filter(|slot| *slot < self.sections.len())
+                            .reject(|slot| !(*slot < self.sections.len()))
                     })
                     .max()
             };

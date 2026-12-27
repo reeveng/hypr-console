@@ -63,7 +63,7 @@ impl HostWorkers {
   pub fn run<Value, Failure>(
     effect: impl crate::Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    crate::Effect::run(effect.provide_service(Self), &mut ())
   }
 }
 
@@ -261,6 +261,7 @@ where
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use console_core_time::Duration;
   use console_waiting::{Outcome, Ready, Schedule, until};
@@ -298,15 +299,15 @@ mod tests {
   #[test]
   fn the_answers_come_back_in_the_order_the_items_went_in() -> Result<(), Failure> {
     let items: Vec<u32> = (0..500).collect();
-    let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
 
-    let answered = map(cores, &items, |item| item.saturating_mul(2))?;
+    let answered = map(cores, &items, |item| item.within_limits_multiply(2))?;
 
     assert_eq!(
       answered,
       items
         .iter()
-        .map(|item| item.saturating_mul(2))
+        .map(|item| item.within_limits_multiply(2))
         .collect::<Vec<u32>>()
     );
 
@@ -316,7 +317,7 @@ mod tests {
   #[test]
   fn nothing_to_do_is_nothing_done() {
     let items: Vec<u32> = Vec::new();
-    let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
 
     assert_eq!(map(cores, &items, |item| *item), Ok(Vec::new()));
   }
@@ -340,7 +341,7 @@ mod tests {
   #[test]
   fn the_pieces_run_on_more_than_one_thread_where_there_is_more_than_one_core()
   -> Result<(), Failure> {
-    let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
     let used = threads_used(cores)?;
 
     assert_eq!(
@@ -356,7 +357,7 @@ mod tests {
   fn the_width_is_the_count_it_was_handed_rather_than_one_it_takes_again() -> Result<(), Failure>
   {
     let two = threads_used(Cores {
-      counted: NonZeroU32::MIN.saturating_add(1),
+      counted: NonZeroU32::MIN.within_limits_add(1),
     })?;
     let one = threads_used(Cores {
       counted: NonZeroU32::MIN,
@@ -388,7 +389,7 @@ mod tests {
   #[test]
   fn a_piece_that_panics_is_a_defect_rather_than_a_short_answer() {
     let items: Vec<u32> = (0..16).collect();
-    let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+    let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
 
     assert_eq!(map(cores, &items, seventh_panics), Err(Error::Defect));
     assert_eq!(

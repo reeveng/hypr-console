@@ -540,6 +540,7 @@ fn message(status: Status) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use console_core_state_machine::run;
 
@@ -610,7 +611,7 @@ protocol: linux
     Ok(
       effects
         .into_iter()
-        .filter(|effect| !matches!(effect, Effect::Custom(Screen::Show(_))))
+        .reject(|effect| matches!(effect, Effect::Custom(Screen::Show(_))))
         .collect(),
     )
   }
@@ -623,7 +624,7 @@ protocol: linux
     Ok(
       effects
         .into_iter()
-        .filter_map(|effect| match effect {
+        .flat_map(|effect| match effect {
           Effect::Custom(Screen::Show(menu)) => Some(menu),
           Effect::Run(_)
           | Effect::Stream(_)

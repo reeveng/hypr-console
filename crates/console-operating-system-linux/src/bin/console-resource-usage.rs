@@ -19,7 +19,7 @@ use console_core_arguments::{Command, Flag, Operands, Subcommand, Takes, read_wi
 use console_core_never::Never;
 use console_core_words::Words;
 use console_operating_system_linux::resource_usage::{
-  LocalResources, append, read_log, sample, where_,
+  LocalResources, read_log, record, where_,
 };
 use console_operating_system_linux::wall_clock::LinuxWallClock;
 use console_operating_system_wall_clock::{Effect, UnixTime, wall_time};
@@ -98,7 +98,7 @@ fn main() -> ExitCode {
         Measuring::Off => return ExitCode::SUCCESS,
       }
 
-      let Ok(observed) = wall_time().run(&mut &LinuxWallClock);
+      let Ok(observed) = wall_time().provide_service(&LinuxWallClock).run(&mut ());
       let now = match observed {
         UnixTime::SinceEpoch(elapsed) => elapsed.as_secs(),
         UnixTime::BeforeEpoch(distance) => {
@@ -107,9 +107,8 @@ fn main() -> ExitCode {
           return ExitCode::FAILURE;
         }
       };
-      let Ok(moment) = LocalResources::run(sample(now));
 
-      match LocalResources::run(append(&at_3, &moment)) {
+      match LocalResources::run(record(&at_3, now)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(fault) => {
           eprintln!("console-resource-usage: {fault}");

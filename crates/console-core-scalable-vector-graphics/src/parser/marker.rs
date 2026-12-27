@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_paths::StrictNum;
 use std::sync::Arc;
 
@@ -68,30 +69,96 @@ pub(crate) fn convert(
   ];
 
   for (attribute, kind) in list {
-    let Ok(authored) = node.find_attribute::<SvgNode>(attribute);
-    let target = match authored {
-      Some(link) => link,
-      None => continue,
-    };
-    let Ok(tag) = target.tag_name();
-
-    match tag {
-      Some(EId::Marker) => {}
-      Some(_) | None => continue,
-    }
-
-    match Membership::from(state.parent_markers.contains(&target)) {
-      Membership::Included => {
-        let Ok(id) = target.element_id();
-        console_core_logging::warn!("Recursive SVG marker: {id}");
-      }
-      Membership::Excluded => {
-        let Ok(_) = resolve(node, path, target, kind, state, cache, parent);
-      }
-    }
+    let Ok(()) = convert_marker_link(
+      MarkerRequest { node, path, kind },
+      attribute,
+      state,
+      cache,
+      parent,
+    );
   }
 
   Ok(())
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Marker resolution tracks ancestor markers and child nodes enter the conversion depth guard"
+  )
+)]
+fn convert_marker_link(
+  request: MarkerRequest,
+  attribute: AId,
+  state: &converter::State,
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  let MarkerRequest { node, path, kind } = request;
+  let Ok(authored) = node.find_attribute::<SvgNode>(attribute);
+  let target = match authored {
+    Some(link) => link,
+    None => return Ok(()),
+  };
+  let Ok(tag) = target.tag_name();
+
+  match tag {
+    Some(EId::Marker) => {}
+    Some(_) | None => return Ok(()),
+  }
+
+  follow_marker(
+    MarkerCall {
+      shape_node: node,
+      marker_node: target,
+      kind,
+    },
+    path,
+    state,
+    cache,
+    parent,
+  )
+}
+
+struct MarkerRequest<'path, 'a, 'input> {
+  node: SvgNode<'a, 'input>,
+  path: &'path console_core_paths::Path,
+  kind: MarkerKind,
+}
+
+struct MarkerCall<'a, 'input> {
+  shape_node: SvgNode<'a, 'input>,
+  marker_node: SvgNode<'a, 'input>,
+  kind: MarkerKind,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Marker resolution tracks ancestor markers and child nodes enter the conversion depth guard"
+  )
+)]
+fn follow_marker(
+  call: MarkerCall,
+  path: &console_core_paths::Path,
+  state: &converter::State,
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+) -> core::result::Result<(), console_core_never::Never> {
+  match state.parent_markers.iter().find(|ancestor| **ancestor == call.marker_node) {
+    Some(ancestor) => {
+      let Ok(id) = ancestor.element_id();
+      console_core_logging::warn!("Recursive SVG marker: {id}");
+      Ok(())
+    }
+    None => {
+      let Ok(_) = resolve(call, path, state, cache, parent);
+
+      Ok(())
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -115,148 +182,33 @@ enum MarkerOrientation {
     reason = "The marker keeps its ancestry while each converted child consumes a level of the shared conversion budget"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A marker's published clip and its path outline are immutable and reused by marker instances"
-  )
-)]
 fn resolve(
-  shape_node: SvgNode,
+  call: MarkerCall,
   path: &console_core_paths::Path,
-  marker_node: SvgNode,
-  marker_kind: MarkerKind,
   state: &converter::State,
   cache: &mut converter::Cache,
   parent: &mut Group,
 ) -> core::result::Result<Option<()>, console_core_never::Never> {
-  let stroke_scale = {
-    let Ok(explicit_value) = stroke_scale(shape_node, marker_node, state);
-
-    match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    }
-  }
-  .get();
-
-  let r = {
-    let Ok(explicit_value) = convert_rect(marker_node, state);
-
-    match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    }
+  let MarkerCall {
+    shape_node,
+    marker_node,
+    kind: marker_kind,
+  } = call;
+  let region = match marker_region(shape_node, marker_node, state) {
+    Ok(None) => return Ok(None),
+    Ok(Some(region)) => region,
   };
-
   let Ok(viewbox) = marker_node.parse_viewbox();
-  let view_box = viewbox.map(|vb| {
-    let Ok(attribute) = marker_node.attribute(AId::PreserveAspectRatio);
-
-    ViewBox {
-      rect: vb,
-      aspect: match attribute {
-        Some(ratio) => ratio,
-        None => console_core_scalable_vector_graphics_values::AspectRatio::default(),
-      },
-    }
-  });
-
-  let Ok(overflow) = marker_node.attribute(AId::Overflow);
-
-  let clip_path = match overflow {
-    None | Some("hidden" | "scroll") => {
-      let clip_rect = match view_box {
-        Some(vbox) => vbox.rect,
-        None => {
-          let Ok(r_size) = r.size();
-          let Ok(bounds) = r_size.to_non_zero_rect(0.0, 0.0);
-
-          match bounds {
-            Some(bounds_2) => bounds_2,
-            None => return Ok(None),
-          }
-        }
-      };
-
-      let Ok(gen_clip_path_id) = cache.gen_clip_path_id();
-      let Ok(mut clip_path) = ClipPath::empty(gen_clip_path_id);
-
-      let Ok(rect) = clip_rect.to_rect();
-      let Ok(path_builder) = console_core_paths::PathBuilder::from_rect(rect);
-      let mut path_2 = {
-        let Ok(explicit_value) = Path::new_simple(Arc::new(path_builder));
-
-        match explicit_value {
-          Some(value) => value,
-          None => return Ok(None),
-        }
-      };
-      path_2.fill = Some(Fill::default());
-
-      clip_path.root.children.push(Node::Path(Box::new(path_2)));
-
-      Some(Arc::new(clip_path))
-    }
-    Some(_) => None,
-  };
-
-  let mut segments = Vec::new();
-  let Ok(mut prev) = Point::zero();
-  let Ok(mut prev_move) = Point::zero();
-
-  let Ok(path_segments) = path.segments();
-
-  for seg in path_segments {
-    match seg {
-      console_core_paths::PathSegment::MoveTo(p) => {
-        segments.push(Segment::MoveTo(p));
-        prev = p;
-        prev_move = p;
-      }
-      console_core_paths::PathSegment::LineTo(p) => {
-        segments.push(Segment::LineTo(p));
-        prev = p;
-      }
-      console_core_paths::PathSegment::QuadTo(p1, p) => {
-        let Ok((p1_2, p2, p_2)) = quad_to_curve(prev, p1, p);
-        segments.push(Segment::CubicTo(p1_2, p2, p_2));
-        prev = p_2;
-      }
-      console_core_paths::PathSegment::CubicTo(p1, p2, p) => {
-        segments.push(Segment::CubicTo(p1, p2, p));
-        prev = p;
-      }
-      console_core_paths::PathSegment::Close => {
-        segments.push(Segment::Close);
-        prev = prev_move;
-      }
-    }
-  }
-
+  let Ok(view_box) = marker_view_box(marker_node, viewbox);
+  let Ok(clip_path) = marker_clip(marker_node, region.rect, view_box, cache);
+  let Ok(segments) = marker_segments(path);
   let Ok(orientation) = convert_orientation(marker_node);
-  let scale = match view_box {
-    Some(viewport) => {
-      let Ok(width) = r.width();
-      let Ok(height) = r.height();
-      let Ok(scaled_size) = Size::from_wh(width * stroke_scale, height * stroke_scale);
-      let size = match scaled_size {
-        Some(size) => size,
-        None => return Ok(None),
-      };
-      let Ok(transform) = viewport.to_transform(size);
-      let Ok((x, y)) = transform.get_scale();
-
-      console_core_paths::ScaleFactors { x, y }
-    }
-    None => console_core_paths::ScaleFactors {
-      x: stroke_scale,
-      y: stroke_scale,
-    },
+  let scale = match marker_scale(view_box, region.rect, region.stroke_scale) {
+    Ok(None) => return Ok(None),
+    Ok(Some(scale)) => scale,
   };
-  let Ok(reference_x) = r.x();
-  let Ok(reference_y) = r.y();
+  let Ok(reference_x) = region.rect.x();
+  let Ok(reference_y) = region.rect.y();
   let reference = Point {
     x: -reference_x,
     y: -reference_y,
@@ -276,6 +228,209 @@ fn resolve(
   let Ok(()) = draw_markers(&drawing, marker_kind, cache, parent);
 
   Ok(Some(()))
+}
+
+fn marker_view_box(
+  marker_node: SvgNode,
+  viewbox: Option<NonZeroRect>,
+) -> core::result::Result<Option<ViewBox>, console_core_never::Never> {
+  let rect = match viewbox {
+    Some(rect) => rect,
+    None => return Ok(None),
+  };
+  let Ok(attribute) = marker_node.attribute(AId::PreserveAspectRatio);
+  let aspect = match attribute {
+    Some(ratio) => ratio,
+    None => console_core_scalable_vector_graphics_values::AspectRatio::default(),
+  };
+
+  Ok(Some(ViewBox { rect, aspect }))
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "A marker's published clip and its path outline are immutable and reused by marker instances"
+  )
+)]
+fn marker_clip(
+  marker_node: SvgNode,
+  region: NonZeroRect,
+  view_box: Option<ViewBox>,
+  cache: &mut converter::Cache,
+) -> core::result::Result<Option<Arc<ClipPath>>, console_core_never::Never> {
+  let Ok(overflow) = marker_node.attribute(AId::Overflow);
+
+  match overflow {
+    None | Some("hidden" | "scroll") => hidden_marker_clip(region, view_box, cache),
+    Some(_) => Ok(None),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "A marker's published clip and its path outline are immutable and reused by marker instances"
+  )
+)]
+fn hidden_marker_clip(
+  region: NonZeroRect,
+  view_box: Option<ViewBox>,
+  cache: &mut converter::Cache,
+) -> core::result::Result<Option<Arc<ClipPath>>, console_core_never::Never> {
+  let clip_rect = match marker_clip_bounds(region, view_box) {
+    Ok(None) => return Ok(None),
+    Ok(Some(clip_rect)) => clip_rect,
+  };
+  let Ok(gen_clip_path_id) = cache.gen_clip_path_id();
+  let Ok(mut clip_path) = ClipPath::empty(gen_clip_path_id);
+  let Ok(rect) = clip_rect.to_rect();
+  let Ok(path_builder) = console_core_paths::PathBuilder::from_rect(rect);
+  let mut path_2 = {
+    let Ok(explicit_value) = Path::new_simple(Arc::new(path_builder));
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
+  };
+  path_2.fill = Some(Fill::default());
+  clip_path.root.children.push(Node::Path(Box::new(path_2)));
+
+  Ok(Some(Arc::new(clip_path)))
+}
+
+fn marker_clip_bounds(
+  region: NonZeroRect,
+  view_box: Option<ViewBox>,
+) -> core::result::Result<Option<NonZeroRect>, console_core_never::Never> {
+  match view_box {
+    Some(vbox) => Ok(Some(vbox.rect)),
+    None => {
+      let Ok(r_size) = region.size();
+      let Ok(bounds) = r_size.to_non_zero_rect(0.0, 0.0);
+
+      Ok(bounds)
+    }
+  }
+}
+
+fn marker_segments(
+  path: &console_core_paths::Path,
+) -> core::result::Result<Vec<Segment>, console_core_never::Never> {
+  let mut segments = Vec::new();
+  let Ok(mut prev) = Point::zero();
+  let Ok(mut prev_move) = Point::zero();
+  let Ok(path_segments) = path.segments();
+
+  for seg in path_segments {
+    let Ok(()) = push_marker_segment(&mut segments, &mut prev, &mut prev_move, seg);
+  }
+
+  Ok(segments)
+}
+
+fn push_marker_segment(
+  segments: &mut Vec<Segment>,
+  prev: &mut Point,
+  prev_move: &mut Point,
+  seg: console_core_paths::PathSegment,
+) -> core::result::Result<(), console_core_never::Never> {
+  match seg {
+    console_core_paths::PathSegment::MoveTo(p) => {
+      segments.push(Segment::MoveTo(p));
+      *prev = p;
+      *prev_move = p;
+    }
+    console_core_paths::PathSegment::LineTo(p) => {
+      segments.push(Segment::LineTo(p));
+      *prev = p;
+    }
+    console_core_paths::PathSegment::QuadTo(p1, p) => {
+      let Ok((p1_2, p2, p_2)) = quad_to_curve(*prev, p1, p);
+      segments.push(Segment::CubicTo(p1_2, p2, p_2));
+      *prev = p_2;
+    }
+    console_core_paths::PathSegment::CubicTo(p1, p2, p) => {
+      segments.push(Segment::CubicTo(p1, p2, p));
+      *prev = p;
+    }
+    console_core_paths::PathSegment::Close => {
+      segments.push(Segment::Close);
+      *prev = *prev_move;
+    }
+  }
+
+  Ok(())
+}
+
+struct MarkerRegion {
+  stroke_scale: NonZeroPositiveF32,
+  rect: NonZeroRect,
+}
+
+fn marker_region(
+  shape_node: SvgNode,
+  marker_node: SvgNode,
+  state: &converter::State,
+) -> core::result::Result<Option<MarkerRegion>, console_core_never::Never> {
+  let stroke_scale = {
+    let Ok(explicit_value) = stroke_scale(shape_node, marker_node, state);
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
+  };
+  let rect = {
+    let Ok(explicit_value) = convert_rect(marker_node, state);
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
+  };
+
+  Ok(Some(MarkerRegion { stroke_scale, rect }))
+}
+
+fn marker_scale(
+  view_box: Option<ViewBox>,
+  region: NonZeroRect,
+  stroke_scale: NonZeroPositiveF32,
+) -> core::result::Result<Option<console_core_paths::ScaleFactors>, console_core_never::Never> {
+  match view_box {
+    Some(viewport) => scaled_marker_view(viewport, region, stroke_scale),
+    None => {
+      let stroke = stroke_scale.get();
+
+      Ok(Some(console_core_paths::ScaleFactors {
+        x: stroke,
+        y: stroke,
+      }))
+    }
+  }
+}
+
+fn scaled_marker_view(
+  viewport: ViewBox,
+  region: NonZeroRect,
+  stroke_scale: NonZeroPositiveF32,
+) -> core::result::Result<Option<console_core_paths::ScaleFactors>, console_core_never::Never> {
+  let stroke = stroke_scale.get();
+  let Ok(width) = region.width();
+  let Ok(height) = region.height();
+  let Ok(scaled_size) = Size::from_wh(width * stroke, height * stroke);
+  let size = match scaled_size {
+    Some(size) => size,
+    None => return Ok(None),
+  };
+  let Ok(transform) = viewport.to_transform(size);
+  let Ok((x, y)) = transform.get_scale();
+
+  Ok(Some(console_core_paths::ScaleFactors { x, y }))
 }
 
 #[cfg_attr(
@@ -310,29 +465,10 @@ impl MarkerDrawing<'_, '_> {
     cache: &mut converter::Cache,
     parent: &mut Group,
   ) -> Result<(), Never> {
-    let Ok(angle) = match self.orientation {
-      MarkerOrientation::Auto => vertex_angle(self.path, index),
-      MarkerOrientation::AutoStartReverse => {
-        let Ok(MarkerAngle(degrees)) = vertex_angle(self.path, index);
-
-        Ok(MarkerAngle(match index {
-          0 => (degrees + 180.0) % 360.0,
-          _ => degrees,
-        }))
-      }
-      MarkerOrientation::Angle(angle) => Ok(angle),
-    };
-    let Ok(mut transform) = Transform::from_translation(point);
-
-    match angle.0.zero_proximity(4) {
-      crate::ZeroProximity::Nonzero => {
-        let Ok(rotated) = transform.pre_rotate(angle.0);
-        transform = rotated;
-      }
-      crate::ZeroProximity::NearZero => {}
-    }
-
-    let Ok(scaled) = transform.pre_scale_by(self.scale);
+    let Ok(angle) = oriented_angle(self.path, self.orientation, index);
+    let Ok(transform) = Transform::from_translation(point);
+    let Ok(turned) = rotate_marker(transform, angle);
+    let Ok(scaled) = turned.pre_scale_by(self.scale);
     let Ok(transform_2) = scaled.pre_translate_by(self.reference);
     let Ok(abs_transform) = parent.abs_transform.pre_concat(transform_2);
     let Ok(empty) = Group::empty();
@@ -390,43 +526,115 @@ fn draw_markers(
   let path = drawing.path;
 
   match kind {
-    MarkerKind::Start => match path.first() {
-      Some(Segment::MoveTo(point)) => drawing.draw(*point, 0, cache, parent),
-      Some(Segment::LineTo(_) | Segment::CubicTo(..) | Segment::Close) | None => Ok(()),
-    },
-    MarkerKind::Middle => {
-      let interior = match path {
-        [_, interior @ .., _] => interior,
-        [] | [_] => return Ok(()),
-      };
+    MarkerKind::Start => draw_start_marker(drawing, path, cache, parent),
+    MarkerKind::Middle => draw_middle_markers(drawing, path, cache, parent),
+    MarkerKind::End => draw_end_marker(drawing, path, cache, parent),
+  }
+}
 
-      for (segment, index) in interior.iter().zip(1u64..) {
-        match *segment {
-          Segment::MoveTo(point) | Segment::LineTo(point) | Segment::CubicTo(_, _, point) => {
-            let Ok(()) = drawing.draw(point, index, cache, parent);
-          }
-          Segment::Close => {}
-        }
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each marker instance reenters guarded element conversion"
+  )
+)]
+fn draw_start_marker(
+  drawing: &MarkerDrawing,
+  path: &[Segment],
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+) -> Result<(), Never> {
+  match path.first() {
+    Some(Segment::MoveTo(point)) => drawing.draw(*point, 0, cache, parent),
+    Some(Segment::LineTo(_) | Segment::CubicTo(..) | Segment::Close) | None => Ok(()),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each marker instance reenters guarded element conversion"
+  )
+)]
+fn draw_middle_markers(
+  drawing: &MarkerDrawing,
+  path: &[Segment],
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+) -> Result<(), Never> {
+  let interior = match path {
+    [_, interior @ .., _] => interior,
+    [] | [_] => return Ok(()),
+  };
+
+  for (segment, index) in interior.iter().zip(1u64..) {
+    match *segment {
+      Segment::MoveTo(point) | Segment::LineTo(point) | Segment::CubicTo(_, _, point) => {
+        let Ok(()) = drawing.draw(point, index, cache, parent);
       }
-
-      Ok(())
+      Segment::Close => {}
     }
-    MarkerKind::End => {
-      let Ok(count) = console_core_number_conversion::fixed_index(path.len());
-      let index = count.saturating_sub(1);
+  }
 
-      match path.last() {
-        Some(Segment::LineTo(point) | Segment::CubicTo(_, _, point)) => {
-          drawing.draw(*point, index, cache, parent)
-        }
-        Some(Segment::Close) => {
-          let Ok(point) = subpath_start(path);
+  Ok(())
+}
 
-          drawing.draw(point, index, cache, parent)
-        }
-        Some(Segment::MoveTo(_)) | None => Ok(()),
-      }
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each marker instance reenters guarded element conversion"
+  )
+)]
+fn draw_end_marker(
+  drawing: &MarkerDrawing,
+  path: &[Segment],
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+) -> Result<(), Never> {
+  let Ok(count) = console_core_number_conversion::fixed_index(path.len());
+  let index = count.within_limits_subtract(1);
+
+  match path.last() {
+    Some(Segment::LineTo(point) | Segment::CubicTo(_, _, point)) => {
+      drawing.draw(*point, index, cache, parent)
     }
+    Some(Segment::Close) => {
+      let Ok(point) = subpath_start(path);
+
+      drawing.draw(point, index, cache, parent)
+    }
+    Some(Segment::MoveTo(_)) | None => Ok(()),
+  }
+}
+
+fn oriented_angle(
+  path: &[Segment],
+  orientation: MarkerOrientation,
+  index: u64,
+) -> Result<MarkerAngle, Never> {
+  match orientation {
+    MarkerOrientation::Auto => vertex_angle(path, index),
+    MarkerOrientation::AutoStartReverse => reversed_marker_angle(path, index),
+    MarkerOrientation::Angle(angle) => Ok(angle),
+  }
+}
+
+fn reversed_marker_angle(path: &[Segment], index: u64) -> Result<MarkerAngle, Never> {
+  let Ok(MarkerAngle(degrees)) = vertex_angle(path, index);
+
+  Ok(MarkerAngle(match index {
+    0 => (degrees + 180.0) % 360.0,
+    _ => degrees,
+  }))
+}
+
+fn rotate_marker(transform: Transform, angle: MarkerAngle) -> Result<Transform, Never> {
+  match angle.0.zero_proximity(4) {
+    crate::ZeroProximity::Nonzero => transform.pre_rotate(angle.0),
+    crate::ZeroProximity::NearZero => Ok(transform),
   }
 }
 
@@ -455,10 +663,18 @@ fn vertex_angle(path: &[Segment], index: u64) -> Result<MarkerAngle, Never> {
     None => return Ok(MarkerAngle::ZERO),
   };
 
+  vertex_span(before, *current, after)
+}
+
+fn vertex_span(
+  before: &[Segment],
+  current: Segment,
+  after: &[Segment],
+) -> Result<MarkerAngle, Never> {
   match (before.last(), after.first()) {
-    (None, Some(next)) => first_vertex(*current, *next),
-    (Some(_), None) => last_vertex(before, *current),
-    (Some(_), Some(next)) => middle_vertex(before, *current, *next),
+    (None, Some(next)) => first_vertex(current, *next),
+    (Some(_), None) => last_vertex(before, current),
+    (Some(_), Some(next)) => middle_vertex(before, current, *next),
     (None, None) => Ok(MarkerAngle::ZERO),
   }
 }
@@ -487,21 +703,23 @@ fn last_vertex(before: &[Segment], current: Segment) -> Result<MarkerAngle, Neve
       let Ok(start) = choose_direction(end, control2, control1);
       line_angle(Tangent { start, end })
     }
-    Segment::Close => {
-      let Ok(end) = subpath_start(before);
+    Segment::Close => closed_marker_angle(before, previous),
+  }
+}
 
-      match before.last() {
-        Some(Segment::LineTo(start)) => line_angle(Tangent { start: *start, end }),
-        Some(Segment::CubicTo(_, control, point)) => curve_join_angle(CurveJoin {
-          previous,
-          incoming: *control,
-          point: *point,
-          outgoing: end,
-          next: end,
-        }),
-        Some(Segment::MoveTo(_) | Segment::Close) | None => Ok(MarkerAngle::ZERO),
-      }
-    }
+fn closed_marker_angle(before: &[Segment], previous: Point) -> Result<MarkerAngle, Never> {
+  let Ok(end) = subpath_start(before);
+
+  match before.last() {
+    Some(Segment::LineTo(start)) => line_angle(Tangent { start: *start, end }),
+    Some(Segment::CubicTo(_, control, point)) => curve_join_angle(CurveJoin {
+      previous,
+      incoming: *control,
+      point: *point,
+      outgoing: end,
+      next: end,
+    }),
+    Some(Segment::MoveTo(_) | Segment::Close) | None => Ok(MarkerAngle::ZERO),
   }
 }
 
@@ -542,23 +760,23 @@ fn middle_vertex(
         next: next_3,
       })
     }
-    (Segment::CubicTo(_, incoming, point), Segment::LineTo(next_4)) => {
-      curve_join_angle(CurveJoin {
-        previous,
-        incoming,
-        point,
-        outgoing: next_4,
-        next: next_4,
-      })
-    }
-    (Segment::LineTo(end), Segment::MoveTo(_)) => line_angle(Tangent {
-      start: previous,
-      end,
-    }),
-    (Segment::CubicTo(_, control, end), Segment::MoveTo(_)) => {
-      let Ok(start) = choose_direction(end, control, previous);
-      line_angle(Tangent { start, end })
-    }
+    (Segment::CubicTo(_, _, _), Segment::LineTo(_))
+    | (Segment::LineTo(_), Segment::MoveTo(_))
+    | (Segment::CubicTo(_, _, _), Segment::MoveTo(_))
+    | (Segment::LineTo(_), Segment::Close)
+    | (_, Segment::Close)
+    | (_, Segment::MoveTo(_))
+    | (Segment::Close, _) => middle_vertex_joined(before, current, next, previous),
+  }
+}
+
+fn middle_vertex_joined(
+  before: &[Segment],
+  current: Segment,
+  next: Segment,
+  previous: Point,
+) -> Result<MarkerAngle, Never> {
+  match (current, next) {
     (Segment::LineTo(point), Segment::Close) => {
       let Ok(end) = subpath_start(before);
       Tangents {
@@ -577,7 +795,73 @@ fn middle_vertex(
         end,
       })
     }
-    (_, Segment::MoveTo(_)) | (Segment::Close, _) => Ok(MarkerAngle::ZERO),
+    (Segment::LineTo(end), Segment::MoveTo(_)) => line_angle(Tangent {
+      start: previous,
+      end,
+    }),
+    (Segment::CubicTo(_, control, end), Segment::MoveTo(_)) => {
+      let Ok(start) = choose_direction(end, control, previous);
+      line_angle(Tangent { start, end })
+    }
+    (_, _) => middle_vertex_open(current, next, previous),
+  }
+}
+
+fn middle_vertex_open(
+  current: Segment,
+  next: Segment,
+  previous: Point,
+) -> Result<MarkerAngle, Never> {
+  match (current, next) {
+    (Segment::MoveTo(start), Segment::LineTo(end) | Segment::CubicTo(end, _, _)) => {
+      line_angle(Tangent { start, end })
+    }
+    (Segment::LineTo(point), Segment::LineTo(end)) => Tangents {
+      incoming: Tangent {
+        start: previous,
+        end: point,
+      },
+      outgoing: Tangent { start: point, end },
+    }
+    .average(),
+    (Segment::CubicTo(_, control, point), Segment::CubicTo(outgoing, _, next_2)) => {
+      curve_join_angle(CurveJoin {
+        previous,
+        incoming: control,
+        point,
+        outgoing,
+        next: next_2,
+      })
+    }
+    (Segment::LineTo(point), Segment::CubicTo(outgoing, _, next_3)) => {
+      curve_join_angle(CurveJoin {
+        previous,
+        incoming: previous,
+        point,
+        outgoing,
+        next: next_3,
+      })
+    }
+    (_, _) => middle_vertex_tail(current, next, previous),
+  }
+}
+
+fn middle_vertex_tail(
+  current: Segment,
+  next: Segment,
+  previous: Point,
+) -> Result<MarkerAngle, Never> {
+  match (current, next) {
+    (Segment::CubicTo(_, incoming, point), Segment::LineTo(next_4)) => {
+      curve_join_angle(CurveJoin {
+        previous,
+        incoming,
+        point,
+        outgoing: next_4,
+        next: next_4,
+      })
+    }
+    (_, _) => Ok(MarkerAngle::ZERO),
   }
 }
 
@@ -805,18 +1089,4 @@ fn quad_to_curve(
     },
     end,
   ))
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

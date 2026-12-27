@@ -6,6 +6,7 @@
 //! one's window is only partly overlapped, so the stretch of it outside the
 //! overlap is passed through as it is.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error};
@@ -246,7 +247,7 @@ impl DspChannel {
   ) -> Result<(), Error> {
     let Ok(short) = self.blocks.half(Block::Short);
     let Ok(long) = self.blocks.half(Block::Long);
-    let start = long.saturating_sub(short).wrapping_shr(1);
+    let start = long.within_limits_subtract(short).wrapping_shr(1);
 
     match (previous, block) {
       (Block::Short, Block::Short) => {
@@ -311,7 +312,7 @@ impl DspChannel {
       }
       (Block::Short, Block::Long) => {
         let (overlapped, unity) = split(buf, short)?;
-        let end = start.saturating_add(short);
+        let end = start.within_limits_add(short);
         let left = span(
           &self.overlap,
           Stretch {
@@ -330,7 +331,7 @@ impl DspChannel {
           &self.imdct,
           Stretch {
             start: end,
-            length: long.saturating_sub(end),
+            length: long.within_limits_subtract(end),
           },
         )?;
         let Ok(()) = overlap_add(overlapped, left, right, &windows.short);

@@ -3,9 +3,11 @@
 //! Window capture must succeed before a requested exit. Display and music
 //! captures have their own results and can leave their previous state in place.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{LocalFiles, Writer};
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::File;
@@ -15,13 +17,13 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use console_core_external_programs::Program;
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
-use console_notifications::{
+use console_notifications_client::{
   Application, LocalNotifications,
   saying::{Delivery, LiveNotification},
 };
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_operating_system_wall_clock::{UnixTime, WallClock};
-use console_operating_system_wall_clock_local::{SystemWallClock, from_system_time};
+use console_operating_system::wall_clock::{SystemWallClock, from_system_time};
 use console_program_lifetime::LocalChildren;
 use console_waiting::{
   Outcome, Ready, Schedule,
@@ -29,6 +31,7 @@ use console_waiting::{
   until_handed,
 };
 
+use crate::{FileFailure, ProcessFailure, WindowsFailure};
 use crate::{
   Unresumed, already,
   session::{Duplicates, Really, Sessions, SnapshotServices, under},
@@ -109,7 +112,7 @@ impl Services for LocalEnding {
   }
 
   fn spawn_capture(&mut self, command: &mut Command) -> io::Result<BoundToParent> {
-    console_operating_system_linux::Effect::run(alongside(), command)
+    console_operating_system::Effect::run(alongside(), command)
   }
 
   fn capture_status(&mut self, child: &mut BoundToParent) -> io::Result<Option<ExitStatus>> {
@@ -117,7 +120,7 @@ impl Services for LocalEnding {
   }
 
   fn stop_capture(&mut self, child: &mut BoundToParent, patience: Duration) -> io::Result<()> {
-    LiveClock::run(child.terminate_within(patience)).map(drop)
+    LiveClock::run(child.kill_and_wait(patience)).map(drop)
   }
 
   fn compositor(&mut self) -> &mut Self::Compositor {
@@ -169,14 +172,20 @@ enum Effect {
   ReportWindowFailure,
 }
 
+impl Capture {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Displays => &[Service::Compositor, Service::Display, Service::FileSystem],
+      Self::Windows => &[Service::Compositor, Service::FileSystem],
+      Self::Music => &[Service::MediaPlayer],
+    })
+  }
+}
+
 impl EffectDependencies for Effect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Capture(Capture::Displays) => {
-        &[Service::Compositor, Service::Display, Service::FileSystem]
-      }
-      Self::Capture(Capture::Windows) => &[Service::Compositor, Service::FileSystem],
-      Self::Capture(Capture::Music) => &[Service::MediaPlayer],
+      Self::Capture(capture) => return capture.services(),
       Self::End(Action::Logout) => &[Service::Compositor],
       Self::End(Action::Reboot | Action::Poweroff) => &[Service::Power],
       Self::End(Action::Checkpoint) | Self::ReportWindowFailure => &[],
@@ -239,14 +248,25 @@ impl Machine for Ending {
     completed: Completion,
     effects: &mut Queue<Effect>,
   ) -> Result<State, Never> {
-    let mut capturing = match state {
-      State::Capturing(capturing) => capturing,
-      State::Finished => return Ok(State::Finished),
-    };
+    match state {
+      State::Capturing(mut capturing) => {
+        let Ok(()) = capturing.record(completed);
 
-    match capturing.pending.take(&completed.which) {
+        match capturing.pending.len() {
+          0 => capturing.finish(effects),
+          1.. => Ok(State::Capturing(capturing)),
+        }
+      }
+      State::Finished => Ok(State::Finished),
+    }
+  }
+}
+
+impl Capturing {
+  fn record(&mut self, completed: Completion) -> Result<(), Never> {
+    match self.pending.take(&completed.which) {
       Some(Capture::Windows) => {
-        capturing.windows = match completed.result {
+        self.windows = match completed.result {
           Captured::Saved => WindowCapture::Saved,
           Captured::Failed => WindowCapture::Failed,
         };
@@ -254,12 +274,11 @@ impl Machine for Ending {
       Some(Capture::Displays | Capture::Music) | None => {}
     }
 
-    match capturing.pending.len() {
-      0 => {}
-      1.. => return Ok(State::Capturing(capturing)),
-    }
+    Ok(())
+  }
 
-    let effect = match (capturing.windows, capturing.action) {
+  fn finish(self, effects: &mut Queue<Effect>) -> Result<State, Never> {
+    let effect = match (self.windows, self.action) {
       (WindowCapture::Saved, Action::Checkpoint) => return Ok(State::Finished),
       (WindowCapture::Saved, action) => Effect::End(action),
       (WindowCapture::Failed | WindowCapture::Pending, _) => Effect::ReportWindowFailure,
@@ -282,19 +301,25 @@ fn capture_with(
   services: &mut impl SnapshotServices,
 ) -> Result<(), Unresumed> {
   match arguments {
-    [part, at] => match part.to_str() {
-      Some(DISPLAYS) => Sessions::save_setup(Path::new(at), services),
-      Some(WINDOWS_BY_PROGRAM) => {
-        Sessions::save_windows(Path::new(at), Duplicates::OnePerProgram, services)
-      }
-      Some(WINDOWS_BY_INSTANCE) => {
-        Sessions::save_windows(Path::new(at), Duplicates::OnePerWindow, services)
-      }
-      Some(_) | None => Err(Unresumed::Ending("unknown checkpoint capture".to_owned())),
-    },
-    _ => Err(Unresumed::Ending(
+    [part, at] => capture_part(part, Path::new(at), services),
+    _ => Err(Unresumed::Windows(WindowsFailure::Ending(
       "checkpoint worker needs a capture and a path".to_owned(),
-    )),
+    ))),
+  }
+}
+
+fn capture_part(
+  part: &OsString,
+  at: &Path,
+  services: &mut impl SnapshotServices,
+) -> Result<(), Unresumed> {
+  match part.to_str() {
+    Some(DISPLAYS) => Sessions::save_setup(at, services),
+    Some(WINDOWS_BY_PROGRAM) => Sessions::save_windows(at, Duplicates::OnePerProgram, services),
+    Some(WINDOWS_BY_INSTANCE) => Sessions::save_windows(at, Duplicates::OnePerWindow, services),
+    Some(_) | None => Err(Unresumed::Windows(WindowsFailure::Ending(
+      "unknown checkpoint capture".to_owned(),
+    ))),
   }
 }
 
@@ -316,6 +341,28 @@ fn music_command() -> Result<Command, Never> {
 }
 
 impl Capture {
+  fn part(self, duplicates: Duplicates) -> Result<Option<&'static str>, Never> {
+    Ok(match (self, duplicates) {
+      (Self::Music, _) => None,
+      (Self::Displays, _) => Some(DISPLAYS),
+      (Self::Windows, Duplicates::OnePerProgram) => Some(WINDOWS_BY_PROGRAM),
+      (Self::Windows, Duplicates::OnePerWindow) => Some(WINDOWS_BY_INSTANCE),
+    })
+  }
+
+  fn result(self, status: ExitStatus) -> Result<Captured, Never> {
+    Ok(match (self, status.success().then_some(())) {
+      (_, Some(())) => Captured::Saved,
+      (Self::Music, None) => Captured::Failed,
+      (which, None) => {
+        console_core_logging::warn!(
+          "console-resume: {which:?} checkpoint worker exited with {status}"
+        );
+        Captured::Failed
+      }
+    })
+  }
+
   fn start<Dependency: Services>(
     self,
     executable: &io::Result<PathBuf>,
@@ -323,12 +370,7 @@ impl Capture {
     duplicates: Duplicates,
     services: &mut Dependency,
   ) -> Result<Dependency::Task, Unresumed> {
-    let part = match (self, duplicates) {
-      (Self::Music, _) => None,
-      (Self::Displays, _) => Some(DISPLAYS),
-      (Self::Windows, Duplicates::OnePerProgram) => Some(WINDOWS_BY_PROGRAM),
-      (Self::Windows, Duplicates::OnePerWindow) => Some(WINDOWS_BY_INSTANCE),
-    };
+    let Ok(part) = self.part(duplicates);
     let mut command = match part {
       None => {
         let Ok(command) = music_command();
@@ -336,7 +378,9 @@ impl Capture {
       }
       Some(file_part) => {
         let executable_path = executable.as_ref().map_err(|fault| {
-          Unresumed::Ending(format!("finding the checkpoint executable: {fault}"))
+          Unresumed::Windows(WindowsFailure::Ending(format!(
+            "finding the checkpoint executable: {fault}"
+          )))
         })?;
         let Ok(mut command) = console_core_external_programs::command_for(executable_path);
         command.arg(CAPTURE_WORKER).arg(file_part).arg(at);
@@ -345,9 +389,12 @@ impl Capture {
     };
 
     command.stdin(Stdio::null());
-    services
-      .spawn_capture(&mut command)
-      .map_err(|fault| Unresumed::Unsaid(format!("{self:?} checkpoint"), fault))
+    services.spawn_capture(&mut command).map_err(|fault| {
+      Unresumed::Process(ProcessFailure::Unsaid(
+        format!("{self:?} checkpoint"),
+        fault,
+      ))
+    })
   }
 }
 
@@ -374,16 +421,7 @@ impl<Job> Worker<Job> {
     }
 
     match services.capture_status(&mut self.child) {
-      Ok(Some(status)) => Ok(Some(match (self.which, status.success().then_some(())) {
-        (_, Some(())) => Captured::Saved,
-        (Capture::Music, None) => Captured::Failed,
-        (which, None) => {
-          console_core_logging::warn!(
-            "console-resume: {which:?} checkpoint worker exited with {status}"
-          );
-          Captured::Failed
-        }
-      })),
+      Ok(Some(status)) => self.which.result(status).map(Some),
       Ok(None) => Ok(None),
       Err(fault) => {
         let which = self.which;
@@ -461,7 +499,10 @@ fn wait_for_captures<Dependency: Services>(
     match services.stop_capture(&mut child, REAP_FOR) {
       Ok(()) => {}
       Err(fault) => {
-        let pending = Unresumed::Unsaid(format!("stopping {which:?} checkpoint"), fault);
+        let pending = Unresumed::Process(ProcessFailure::Unsaid(
+          format!("stopping {which:?} checkpoint"),
+          fault,
+        ));
         console_core_logging::warn!("console-resume: {pending}");
         stopped = Err(pending);
       }
@@ -471,28 +512,25 @@ fn wait_for_captures<Dependency: Services>(
   stopped
 }
 
-fn take_snapshots(
-  sessions: &Sessions,
-  name: &str,
-  action: Action,
-  services: &mut impl Services,
-) -> Result<Vec<Effect>, Unresumed> {
-  let Ok(initial) = Ending::initial_transition(&action, None);
-  let at = under(&sessions.at, name)?;
-  let Ok(clock) = services.waiting_clock();
+fn start_captures<Dependency: Services>(
+  effects: impl IntoIterator<Item = Effect>,
+  at: &Path,
+  duplicates: Duplicates,
+  services: &mut Dependency,
+) -> Result<Captures<Dependency::Task>, Never> {
   let executable = services.executable();
   let mut captures = Captures {
     workers: Vec::new(),
     completed: Vec::new(),
   };
 
-  for effect in initial.effects {
+  for effect in effects {
     let which = match effect {
       Effect::Capture(which) => which,
       Effect::End(_) | Effect::ReportWindowFailure => continue,
     };
 
-    match which.start(&executable, &at, sessions.duplicates, services) {
+    match which.start(&executable, at, duplicates, services) {
       Ok(child) => captures.workers.push(Worker {
         which,
         child,
@@ -508,8 +546,22 @@ fn take_snapshots(
     }
   }
 
+  Ok(captures)
+}
+
+fn take_snapshots(
+  sessions: &Sessions,
+  name: &str,
+  action: Action,
+  services: &mut impl Services,
+) -> Result<Vec<Effect>, Unresumed> {
+  let Ok(initial) = Ending::initial_transition(&action, None);
+  let at = under(&sessions.at, name)?;
+  let Ok(clock) = services.waiting_clock();
+  let Ok(mut captures) = start_captures(initial.effects, &at, sessions.duplicates, services);
+
   let Ok(elapsed) = clock.elapsed();
-  let remaining = CAPTURE_FOR.saturating_sub(elapsed);
+  let remaining = CAPTURE_FOR.within_limits_subtract(elapsed);
   let Ok(patience) = Schedule::asking_every(remaining, Duration::from_millis(10));
   wait_for_captures(&mut captures, patience, services)?;
 
@@ -550,19 +602,40 @@ fn run_with(
     Really::Truly => {}
   }
 
-  let coordination =
-    match console_core_time::Effect::run(Coordination::lock(), services.coordination()) {
+  let Ok(coordination) = coordinate(services.coordination());
+  begin_shutdown(sessions, name, (action, progress), coordination, services)
+}
+
+fn status(
+  coordination: &Option<Coordination>,
+  services: &mut impl Services,
+) -> Result<ShutdownStatus, Never> {
+  match coordination {
+    Some(guard) => console_core_time::Effect::run(guard.status(), services.coordination()),
+    None => Ok(ShutdownStatus::Available),
+  }
+}
+
+fn coordinate(services: &mut impl CoordinationServices) -> Result<Option<Coordination>, Never> {
+  Ok(
+    match console_core_time::Effect::run(Coordination::lock(), services) {
       Ok(coordination) => coordination,
       Err(fault) => {
         console_core_logging::warn!("console-resume: {fault}");
         None
       }
-    };
+    },
+  )
+}
 
-  let Ok(shutdown) = match &coordination {
-    Some(guard) => console_core_time::Effect::run(guard.status(), services.coordination()),
-    None => Ok(ShutdownStatus::Available),
-  };
+fn begin_shutdown(
+  sessions: &Sessions,
+  name: &str,
+  (action, progress): (Action, Progress),
+  coordination: Option<Coordination>,
+  services: &mut impl Services,
+) -> Result<(), Unresumed> {
+  let Ok(shutdown) = status(&coordination, services);
 
   match shutdown {
     ShutdownStatus::Ending => return Ok(()),
@@ -582,46 +655,70 @@ fn run_with(
   let Ok(()) = announce(&mut notice, preparing);
   let effects = take_snapshots(sessions, name, action, services)?;
 
+  complete_snapshots(effects, coordination, notice, services)
+}
+
+fn complete_snapshots<S: Services>(
+  effects: Vec<Effect>,
+  coordination: Option<Coordination>,
+  notice: Option<LiveNotification<S::Notifications>>,
+  services: &mut S,
+) -> Result<(), Unresumed> {
   for effect in effects {
     match effect {
-      Effect::End(action_2) => {
-        let marked = match &coordination {
-          Some(guard) => console_core_time::Effect::run(guard.mark(), services.coordination()),
-          None => Ok(()),
-        };
+      Effect::End(action) => {
+        let Ok(()) = release(coordination, services.coordination());
 
-        match marked {
-          Ok(()) => {}
-          Err(fault) => {
-            console_core_logging::warn!("console-resume: {fault}");
-          }
-        }
-
-        drop(coordination);
-        let Ok(finishing) = action_2.finishing();
-        let Ok(()) = announce(&mut notice, finishing);
-        return match end(action_2, services) {
-          Ok(()) => {
-            let Ok(()) = notice.map_or(Ok(()), LiveNotification::leave_until_expiry);
-
-            Ok(())
-          }
-          Err(fault) => {
-            let Ok(()) = console_core_time::Effect::run(
-              Coordination::clear_stamp(),
-              services.coordination(),
-            );
-
-            Err(fault)
-          }
-        };
+        return finish(action, notice, services);
       }
-      Effect::ReportWindowFailure => return Err(Unresumed::WindowCheckpoint),
+      Effect::ReportWindowFailure => {
+        return Err(Unresumed::Windows(WindowsFailure::WindowCheckpoint));
+      }
       Effect::Capture(_) => {}
     }
   }
 
   Ok(())
+}
+
+fn release(
+  coordination: Option<Coordination>,
+  services: &mut impl CoordinationServices,
+) -> Result<(), Never> {
+  let marked = match coordination {
+    Some(guard) => console_core_time::Effect::run(guard.mark(), services),
+    None => Ok(()),
+  };
+
+  match marked {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::warn!("console-resume: {fault}"),
+  }
+
+  Ok(())
+}
+
+fn finish<S: Services>(
+  action: Action,
+  mut notice: Option<LiveNotification<S::Notifications>>,
+  services: &mut S,
+) -> Result<(), Unresumed> {
+  let Ok(finishing) = action.finishing();
+  let Ok(()) = announce(&mut notice, finishing);
+
+  match end(action, services) {
+    Ok(()) => {
+      let Ok(()) = notice.map_or(Ok(()), LiveNotification::leave_until_expiry);
+
+      Ok(())
+    }
+    Err(fault) => {
+      let Ok(()) =
+        console_core_time::Effect::run(Coordination::clear_stamp(), services.coordination());
+
+      Err(fault)
+    }
+  }
 }
 
 fn announce(
@@ -630,36 +727,42 @@ fn announce(
 ) -> Result<(), Never> {
   match notice.as_mut() {
     Some(shown) => {
-      console_notifications::saying::Effect::run(LiveNotification::update(summary), shown)
+      console_notifications_client::saying::Effect::run(LiveNotification::update(summary), shown)
     }
     None => Ok(()),
   }
 }
 
 fn end(action: Action, services: &mut impl Services) -> Result<(), Unresumed> {
-  let word = match action {
-    Action::Checkpoint => return Ok(()),
-    Action::Logout => {
-      return match console_core_time::Effect::run(
-        console_compositor::exit(),
-        services.compositor(),
-      ) {
-        Ok(console_compositor::DispatchResult::Success) => Ok(()),
-        Ok(console_compositor::DispatchResult::Failure(why)) => Err(Unresumed::Ending(why)),
-      };
+  match action {
+    Action::Checkpoint => Ok(()),
+    Action::Logout => logout(services),
+    Action::Reboot => power("reboot", services),
+    Action::Poweroff => power("poweroff", services),
+  }
+}
+
+fn logout(services: &mut impl Services) -> Result<(), Unresumed> {
+  match console_core_time::Effect::run(console_compositor::exit(), services.compositor()) {
+    Ok(console_compositor::DispatchResult::Success) => Ok(()),
+    Ok(console_compositor::DispatchResult::Failure(why)) => {
+      Err(Unresumed::Windows(WindowsFailure::Ending(why)))
     }
-    Action::Reboot => "reboot",
-    Action::Poweroff => "poweroff",
-  };
+  }
+}
+
+fn power(word: &str, services: &mut impl Services) -> Result<(), Unresumed> {
   let Ok(mut command) = Program::Systemctl.command();
   command.arg(word);
   let status = services
     .wait_for_exit(&mut command)
-    .map_err(|fault| Unresumed::Unsaid("systemctl".to_owned(), fault))?;
+    .map_err(|fault| Unresumed::Process(ProcessFailure::Unsaid("systemctl".to_owned(), fault)))?;
 
   match status.code() {
     Some(0) => Ok(()),
-    Some(_) | None => Err(Unresumed::Ending(format!("systemctl {word}: {status}"))),
+    Some(_) | None => Err(Unresumed::Windows(WindowsFailure::Ending(format!(
+      "systemctl {word}: {status}"
+    )))),
   }
 }
 
@@ -722,28 +825,33 @@ impl Coordination {
       ::core::option::Option::None => return Ok(None),
     };
 
-    let at = instance_2.with_extension("ending.lock");
+    Self::open_lock(&instance_2.with_extension("ending.lock"), services).map(Some)
+  }
 
+  fn open_lock(at: &Path, services: &mut impl CoordinationServices) -> Result<Self, Unresumed> {
     match at.parent() {
       Some(parent) => {
         console_core_time::Effect::run(filesystem::create_folders(parent), services.files())
-          .map_err(|fault| Unresumed::Making(parent.to_owned(), fault))?;
+          .map_err(|fault| Unresumed::File(FileFailure::Making(parent.to_owned(), fault)))?;
       }
       ::core::option::Option::None => {}
     }
 
     let lock = console_core_time::Effect::run(
-      console_core_atomic_writes::open_lock_file(&at),
+      console_core_atomic_writes::open_lock_file(at),
       services.files(),
     )
-    .map_err(|fault| Unresumed::Unsaid(at.display().to_string(), fault))?;
-    console_core_time::Effect::run(filesystem::lock(), &mut &lock)
-      .map_err(|fault| Unresumed::Unsaid(at.display().to_string(), fault))?;
+    .map_err(|fault| {
+      Unresumed::Process(ProcessFailure::Unsaid(at.display().to_string(), fault))
+    })?;
+    console_core_time::Effect::run(filesystem::lock(), &mut &lock).map_err(|fault| {
+      Unresumed::Process(ProcessFailure::Unsaid(at.display().to_string(), fault))
+    })?;
 
-    Ok(Some(Self {
+    Ok(Self {
       _lock: lock,
       mark: at.with_extension("stamp"),
-    }))
+    })
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -766,20 +874,10 @@ impl Coordination {
     };
     let Ok(changed_2) = from_system_time(changed);
     let Ok(now) = services.now();
-    let age = match (now, changed_2) {
-      (UnixTime::SinceEpoch(later), UnixTime::SinceEpoch(earlier))
-      | (UnixTime::BeforeEpoch(earlier), UnixTime::BeforeEpoch(later)) => {
-        later.checked_sub(earlier)
-      }
-      (UnixTime::SinceEpoch(after), UnixTime::BeforeEpoch(before)) => after.checked_add(before),
-      (UnixTime::BeforeEpoch(_), UnixTime::SinceEpoch(_)) => None,
-    };
+    let Ok(age) = now.elapsed_since(changed_2);
 
-    Ok(match age {
-      Some(age_2) => match age_2.cmp(&ENDING_FOR) {
-        std::cmp::Ordering::Less => ShutdownStatus::Ending,
-        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => ShutdownStatus::Available,
-      },
+    Ok(match age.reject(|elapsed| *elapsed >= ENDING_FOR) {
+      Some(_recent) => ShutdownStatus::Ending,
       None => ShutdownStatus::Available,
     })
   }
@@ -793,7 +891,7 @@ impl Coordination {
         console_core_atomic_writes::whole(&self.mark, b""),
         services.files(),
       )
-      .map_err(Unresumed::Unwritten)
+      .map_err(|fault| Unresumed::File(FileFailure::Unwritten(fault)))
     }
   }
 
@@ -805,20 +903,23 @@ impl Coordination {
 
   fn clear_with(services: &mut impl CoordinationServices) -> Result<(), Never> {
     match console_core_time::Effect::run(Self::lock(), services) {
-      Ok(Some(guard)) => match console_core_time::Effect::run(
-        filesystem::remove_file(&guard.mark),
-        services.files(),
-      ) {
-        Ok(()) => {}
-        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          std::cmp::Ordering::Equal => {}
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-            console_core_logging::debug!("clearing the shutdown stamp: {fault}");
-          }
-        },
-      },
+      Ok(Some(guard)) => return guard.delete_stamp(services),
       Ok(None) => {}
       Err(fault) => console_core_logging::debug!("reopening the shutdown lock: {fault}"),
+    }
+
+    Ok(())
+  }
+
+  fn delete_stamp(&self, services: &mut impl CoordinationServices) -> Result<(), Never> {
+    match console_core_time::Effect::run(filesystem::remove_file(&self.mark), services.files()) {
+      Ok(()) => {}
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          console_core_logging::debug!("clearing the shutdown stamp: {fault}");
+        }
+      },
     }
 
     Ok(())

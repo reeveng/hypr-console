@@ -20,6 +20,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 use alloc::string::{String, ToString};
@@ -106,9 +108,9 @@ pub fn unescape(text: &str) -> Result<String, Never> {
 
     unescaped.push_str(before);
 
-    let named = after.split_once(';').filter(|(named, _)| {
+    let named = after.split_once(';').reject(|(named, _)| {
       let Ok(limit) = index(LONGEST_ENTITY);
-      named.len() <= limit
+      !(named.len() <= limit)
     });
 
     let letter = match named {

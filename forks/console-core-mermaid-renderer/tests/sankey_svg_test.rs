@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::DiagramFamilyId;
 use merman_render::LayoutOptions;
@@ -94,7 +95,7 @@ fn sankey_node_fills(svg: &str) -> Vec<String> {
     let document = roxmltree::Document::parse(svg).expect("valid Sankey SVG");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("node"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("node"))
         .map(|node| {
             node.children()
                 .find(|child| child.has_tag_name("rect"))
@@ -342,8 +343,8 @@ fn sankey_node_palette_reaches_terminal_rects_and_gradient_stops() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid themed Sankey SVG");
     let gradient_stops = document
         .descendants()
-        .filter(|node| node.has_tag_name("stop"))
-        .filter_map(|node| node.attribute("stop-color"))
+        .reject(|node| !node.has_tag_name("stop"))
+        .flat_map(|node| node.attribute("stop-color"))
         .collect::<Vec<_>>();
     assert_eq!(gradient_stops, vec!["#123456", "#abcdef"]);
 
@@ -431,7 +432,7 @@ fn sankey_typed_font_stack_reaches_every_inherited_css_surface_and_terminal_labe
     assert_eq!(
         label_group
             .children()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .count(),
         3
     );
@@ -469,8 +470,8 @@ fn sankey_typed_font_stack_covers_both_outlined_label_passes() {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("text") && node.attribute("class") == Some(class_name)
+                .reject(|node| {
+                    !node.has_tag_name("text") || node.attribute("class") != Some(class_name)
                 })
                 .count(),
             2,
@@ -802,8 +803,8 @@ fn sankey_text_evidence_accounts_for_each_winning_facet() {
                         assert_eq!(
                             document
                                 .descendants()
-                                .filter(|node| node.has_tag_name("text")
-                                    && node.attribute("class") == Some(class))
+                                .reject(|node| !node.has_tag_name("text")
+                                    || node.attribute("class") != Some(class))
                                 .count(),
                             if outlined { 2 } else { 0 },
                             "outlined={outlined}, terminal pass {class}"
@@ -879,7 +880,7 @@ fn sankey_explicit_node_color_does_not_consume_the_default_palette_domain() {
         if link_color == "gradient" {
             let colors = document
                 .descendants()
-                .filter(|node| node.has_tag_name("stop"))
+                .reject(|node| !node.has_tag_name("stop"))
                 .map(|node| node.attribute("stop-color").unwrap())
                 .collect::<Vec<_>>();
             assert_eq!(colors, ["#112233", "#4e79a7"]);
@@ -965,7 +966,7 @@ fn sankey_scalar_node_rules_respect_selectors_and_fill_only_source_ownership() {
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         for rect in document
             .descendants()
-            .filter(|node| node.has_tag_name("rect"))
+            .reject(|node| !node.has_tag_name("rect"))
         {
             assert_eq!(rect.attribute("stroke"), Some("#654321"));
         }
@@ -1055,7 +1056,7 @@ fn sankey_static_node_stroke_supports_default_solid_transparent_and_clear() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let strokes = document
                 .descendants()
-                .filter(|node| node.has_tag_name("rect"))
+                .reject(|node| !node.has_tag_name("rect"))
                 .map(|node| node.attribute("stroke").unwrap())
                 .collect::<Vec<_>>();
             assert_eq!(strokes, [expected, expected]);
@@ -1165,8 +1166,8 @@ fn sankey_mixed_node_rule_retains_stroke_under_source_owned_fill() {
         assert_eq!(
             document
                 .descendants()
-                .filter(
-                    |node| node.has_tag_name("rect") && node.attribute("stroke") == Some("#abcdef")
+                .reject(
+                    |node| !node.has_tag_name("rect") || node.attribute("stroke") != Some("#abcdef")
                 )
                 .count(),
             2
@@ -1223,7 +1224,7 @@ fn sankey_static_node_fill_preserves_source_and_drives_final_link_colors() {
                 if mode == "gradient" {
                     let stops = document
                         .descendants()
-                        .filter(|node| node.has_tag_name("stop"))
+                        .reject(|node| !node.has_tag_name("stop"))
                         .map(|node| node.attribute("stop-color").unwrap())
                         .collect::<Vec<_>>();
                     assert_eq!(stops, ["#112233", expected]);
@@ -1394,7 +1395,7 @@ fn sankey_text_ordinals_use_visible_labels_without_renumbering_nodes() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let visible = document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .map(|node| node.text().is_some_and(|text| !text.trim().is_empty()))
                 .collect::<Vec<_>>();
             assert_eq!(

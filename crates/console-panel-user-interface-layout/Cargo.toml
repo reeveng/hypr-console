@@ -10,6 +10,7 @@ description = "Panel dimensions, visible rows, scrolling and picture placement."
 portable = true
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true

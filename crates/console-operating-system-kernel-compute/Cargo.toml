@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-hosted-compute = ["dep:console-core-effect", "dep:console-operating-system-linux"]
+hosted-compute = ["dep:console-core-effect", "dep:console-operating-system"]
 
 [[example]]
 name = "gpu-checksums"
@@ -21,7 +21,7 @@ console-core-effect = { workspace = true, features = ["host"], optional = true }
 console-core-never.workspace = true
 console-core-state-machine.workspace = true
 console-kernel = { path = "../console-kernel" }
-console-operating-system-linux = { workspace = true, optional = true }
+console-operating-system = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 console-core-computer-concepts.workspace = true
@@ -33,3 +33,6 @@ console-waiting.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+console-core-arithmetic.workspace = true

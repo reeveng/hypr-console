@@ -96,7 +96,7 @@ fn grows_without_end(item: &Item) -> Vec<(Span, String)> {
 
     data.fields()
         .iter()
-        .filter_map(|field| {
+        .flat_map(|field| {
             let name = match &field.ty.kind {
                 rustc_ast::ast::TyKind::Path(_, path) => path
                     .segments

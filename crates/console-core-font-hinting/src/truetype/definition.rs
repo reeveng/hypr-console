@@ -1,5 +1,6 @@
 //! Management of function and instruction definitions.
 
+use console_core_iteration::reject::*;
 use super::{error::HintErrorKind, program::Program};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
@@ -126,7 +127,7 @@ impl DefinitionMap<'_> {
       definition.status == DefinitionStatus::Active && definition.key == key
     };
     direct
-      .filter(matches_key)
+      .reject(|item| !matches_key(item))
       .or_else(|| defs.iter().rev().find(matches_key))
       .ok_or(HintErrorKind::InvalidDefinition(key))
   }

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use console_core_atomic_writes::filesystem::{FileSystem, open_read_only};
 use console_core_number_conversion::index;
-use console_operating_system_linux::Effect;
+use console_operating_system::Effect;
 use serde::{Deserialize, Deserializer, de};
 
 use crate::Failure;

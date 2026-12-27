@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::super::working::{WorkingEdge, WorkingLayout};
 use super::LayoutWorkBudget;
 use super::geometry::{
@@ -90,7 +92,7 @@ fn has_crowded_parallel_track(first: &Segment, second: &Segment) -> bool {
 fn endpoint_ids(edge: &WorkingEdge) -> Vec<&str> {
     [&edge.from, &edge.to]
         .into_iter()
-        .filter_map(|id| (!id.is_empty()).then_some(id.as_str()))
+        .flat_map(|id| (!id.is_empty()).then_some(id.as_str()))
         .collect()
 }
 
@@ -104,7 +106,7 @@ fn candidate_is_safe(
 ) -> Result<bool> {
     let candidate_segments = segments_for(edge_index, candidate);
 
-    if candidate_segments.len() != candidate.len().saturating_sub(1) {
+    if candidate_segments.len() != candidate.len().within_limits_subtract(1) {
         return Ok(false);
     }
 
@@ -142,7 +144,7 @@ fn candidate_is_safe(
         }
     }
 
-    work_budget.charge(layout.original_edges.len().saturating_sub(1))?;
+    work_budget.charge(layout.original_edges.len().within_limits_subtract(1))?;
 
     for (other_index, other) in layout.original_edges.iter().enumerate() {
         if other_index == edge_index || other.points.len() < 2 {
@@ -371,7 +373,7 @@ fn first_safe_rewrite(
 
             for segment in [first, second]
                 .into_iter()
-                .filter(|segment| segment.interior)
+                .reject(|segment| !segment.interior)
             {
                 for shift in SHIFTS {
                     work_budget.charge(layout.original_edges[segment.edge_index].points.len())?;
@@ -433,7 +435,7 @@ pub(super) fn nudge_shared_interior_subpaths(
     for _ in 0..MAXIMUM_ITERATIONS {
         work_budget.charge(layout.original_edges.len())?;
         let edge_point_work = layout.original_edges.iter().fold(0usize, |total, edge| {
-            total.saturating_add(edge.points.len())
+            total.within_limits_add(edge.points.len())
         });
         work_budget.charge(edge_point_work)?;
         let segments = all_segments(layout);

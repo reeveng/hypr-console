@@ -2,6 +2,7 @@
 //! arrivals with IF clear so testing the snapshot and entering HLT cannot lose
 //! a wake.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use core::arch::asm;
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -69,21 +70,6 @@ impl Wake {
     dylint_lib = "explicit058_contain_unsafe",
     expect(
       explicit058_contain_unsafe,
-      reason = "this bounded instruction window delivers pending interrupts"
-    )
-  )]
-  pub(super) fn allow_delivery() -> Result<(), Never> {
-    // SAFETY: the boot CPU has installed all gates, masked the legacy PIC,
-    // and enabled only the interrupt sources owned by the experiment.
-    unsafe { asm!("sti", "nop", "cli", options(nostack)) };
-
-    Ok(())
-  }
-
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
       reason = "this instruction window atomically enables interrupts and halts"
     )
   )]
@@ -132,7 +118,7 @@ impl Route {
       offset,
       header,
     };
-    let Ok(table) = LocalConfiguration::run(function.read(offset.saturating_add(4)));
+    let Ok(table) = LocalConfiguration::run(function.read(offset.within_limits_add(4)));
     let Ok(mapped_base) = LocalConfiguration::run(function.memory_bar(table & 7));
     let base = mapped_base.ok_or(Error::Interrupt)?;
     let address = base
@@ -145,9 +131,9 @@ impl Route {
     }));
     let Ok(()) = program_entry(address);
 
-    let Ok(()) = super::LocalDeviceAccess::run(ports.write(Register::ConfigVector, UNASSIGNED));
-    let Ok(()) = super::LocalDeviceAccess::run(ports.write(Register::QueueVector, 0));
-    let Ok(selected) = super::LocalDeviceAccess::run(ports.read(Register::QueueVector));
+    let Ok(()) = super::LocalDeviceAccess::run(ports.write(Register::CONFIG_VECTOR, UNASSIGNED));
+    let Ok(()) = super::LocalDeviceAccess::run(ports.write(Register::QUEUE_VECTOR, 0));
+    let Ok(selected) = super::LocalDeviceAccess::run(ports.read(Register::QUEUE_VECTOR));
 
     match selected {
       0 => {
@@ -179,6 +165,10 @@ fn capability(function: Function) -> Result<(u32, u32), Error> {
     _ => {}
   }
 
+  read_capability(function)
+}
+
+fn read_capability(function: Function) -> Result<(u32, u32), Error> {
   let Ok(pointer) = LocalConfiguration::run(function.read(0x34));
   let [mut next, ..] = pointer.to_le_bytes();
 

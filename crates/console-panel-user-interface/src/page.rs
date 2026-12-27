@@ -39,6 +39,9 @@
 //! before it draws: digits first, then letters, then everything that begins
 //! with neither.
 
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 pub use crate::frame::{Active, Alignment, ButtonStyle, Placed};
 
 use crate::icons::Icon;
@@ -48,7 +51,7 @@ use console_core_controls::{Slider, Switch};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_state_machine::{EffectDependencies, Service};
-use console_events::again::Worthwhile;
+use console_events_client::again::Worthwhile;
 use console_program_contract::{Command, EventGroup};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -95,6 +98,15 @@ pub trait Showing {
   fn turn_to(&self, tab: u32);
 
   fn run(&self, task: Task);
+
+  fn notify(
+    &self,
+    _application: console_notifications_client::Application,
+    _summary: &str,
+    _body: Option<&str>,
+  ) -> Result<(), Never> {
+    Ok(())
+  }
 
   fn submit_background_job(
     &self,
@@ -272,7 +284,7 @@ const THOUSANDTHS: NonZeroU32 = match NonZeroU32::new(1000) {
 
 impl Bar {
   pub fn slider(self) -> Result<Slider, Never> {
-    let whole = u128::from(self.at.min(self.of)).saturating_mul(u128::from(THOUSANDTHS.get()));
+    let whole = u128::from(self.at.min(self.of)).within_limits_multiply(u128::from(THOUSANDTHS.get()));
     let share = match whole.checked_div(u128::from(self.of)) {
       Some(share) => share,
       None => 0,
@@ -714,7 +726,7 @@ impl Row {
   }
 
   pub fn pressing(presses: Vec<ButtonPress>, at: u32) -> Result<Self, Never> {
-    let Ok(last) = fitted::<_, u32>(presses.len().saturating_sub(1));
+    let Ok(last) = fitted::<_, u32>(presses.len().within_limits_subtract(1));
     let at_2 = at.min(last);
     let taken = presses.clone();
     let Ok(standing) = index(at_2);
@@ -1051,7 +1063,7 @@ pub fn walked(rows: &[Row], at: i32, step: Step) -> Result<i32, Never> {
   let remaining = step.0.unsigned_abs();
   let offset = match step.0.cmp(&0) {
     std::cmp::Ordering::Greater => {
-      let next_row = at.saturating_add(1);
+      let next_row = at.within_limits_add(1);
 
       match next_row {
         i32::MIN..=-1 => return Ok(at),
@@ -1068,12 +1080,12 @@ pub fn walked(rows: &[Row], at: i32, step: Step) -> Result<i32, Never> {
       let Ok(distance) =
         selectable_distance(rows.get(..before).into_iter().flatten().rev(), remaining);
 
-      distance.saturating_neg()
+      distance.within_limits_reverse_sign()
     }
     std::cmp::Ordering::Equal => 0,
   };
 
-  Ok(at.saturating_add(offset))
+  Ok(at.within_limits_add(offset))
 }
 
 fn selectable_distance<'a>(
@@ -1087,9 +1099,9 @@ fn selectable_distance<'a>(
 
     match interaction {
       Action::Yes => {
-        let Ok(offset) = fitted::<_, i32>(index.saturating_add(1));
+        let Ok(offset) = fitted::<_, i32>(index.within_limits_add(1));
         distance = offset;
-        remaining = remaining.saturating_sub(1);
+        remaining = remaining.within_limits_subtract(1);
 
         match remaining {
           0 => break,
@@ -1419,7 +1431,7 @@ impl Page {
       };
 
       let then: Confirmation = Box::new(move |showing_2, _| {
-        let Ok(trashing) = console_operating_system_linux::gio::trash_command(&keys_2);
+        let Ok(trashing) = console_operating_system::gio::trash_command(&keys_2);
         let Ok(task) = Task::of(trashing);
 
         showing_2.run(task);

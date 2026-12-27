@@ -79,6 +79,7 @@
 //! a minute of one core for each of them -- and are given a small weight on the
 //! same argument.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 
 use console_core_never::Never;
@@ -91,7 +92,7 @@ struct Reachability {
   weight: u16,
 }
 
-use console_notifications::updating;
+use console_notifications_client::updating;
 
 use crate::confirmation::{self, LocalConfirmation};
 
@@ -191,7 +192,7 @@ pub enum Audience {
 
 fn tell(permille: u16, label: &str) -> Result<(), Never> {
   let Ok(()) =
-    console_notifications::LocalNotifications::run(updating::wrote(&updating::Progress {
+    console_notifications_client::LocalNotifications::run(updating::wrote(&updating::Progress {
       permille,
       label: label.to_string(),
     }));
@@ -351,7 +352,7 @@ impl Going {
     let far_2 = far.0.clamp(0.0, 1.0);
     let Ok(into) = console_terminal_progress::percent(far_2);
     let Ok(inside) = toward_zero_u16(f64::from(reach.weight) * far_2);
-    let reached = reach.start.saturating_add(inside).min(WHOLE);
+    let reached = reach.start.within_limits_add(inside).min(WHOLE);
 
     let Ok(()) = self.bar.set_progress(into, now.0);
 
@@ -379,7 +380,7 @@ impl Going {
   pub fn arrived(&mut self, label: &'static str) -> Result<(), Never> {
     let Ok(weight) = weight_of(label);
 
-    self.done = self.done.saturating_add(weight).min(WHOLE);
+    self.done = self.done.within_limits_add(weight).min(WHOLE);
 
     let Ok(()) = self.bar.stays(label);
     let Ok(far) = self.far();
@@ -410,7 +411,7 @@ impl Going {
 
     match self.told {
       Audience::Bar => {
-        let Ok(()) = console_notifications::LocalNotifications::run(updating::clear());
+        let Ok(()) = console_notifications_client::LocalNotifications::run(updating::clear());
       }
       #[cfg(test)]
       Audience::NoOne => {}
@@ -431,6 +432,8 @@ fn weight_of(label: &str) -> Result<u16, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use std::cell::Cell;
   use std::collections::BTreeSet;
@@ -460,7 +463,7 @@ mod tests {
     let Ok(weight) = weight_of(BUILDING);
 
     assert_eq!(seen.len(), 3);
-    assert_eq!(going.far(), Ok(before.saturating_add(weight)));
+    assert_eq!(going.far(), Ok(before.within_limits_add(weight)));
   }
 
   #[test]
@@ -557,7 +560,7 @@ mod tests {
     let filled: Vec<u32> = seen
       .iter()
       .map(|line| {
-        let Ok(filled) = fitted::<_, u32>(line.chars().filter(|one| *one == '#').count());
+        let Ok(filled) = fitted::<_, u32>(line.chars().reject(|one| *one != '#').count());
 
         filled
       })
@@ -652,7 +655,7 @@ mod tests {
   fn a_skipped_stage_still_ends_at_the_end() {
     let Ok(mut going) = Going::quiet();
 
-    for stage in STAGES.iter().filter(|stage| stage.label != PACKAGES) {
+    for stage in STAGES.iter().reject(|stage| stage.label == PACKAGES) {
       let Ok(()) = going.through(stage.label, || ());
     }
 
@@ -673,7 +676,7 @@ mod tests {
     assert_eq!(said, Err("would not".to_string()));
 
     let ran = Cell::new(0_u32);
-    let Ok(()) = going.through(SERVICES, || ran.set(ran.get().saturating_add(1)));
+    let Ok(()) = going.through(SERVICES, || ran.set(ran.get().within_limits_add(1)));
 
     assert_eq!(ran.get(), 1, "the work did not run exactly once");
   }

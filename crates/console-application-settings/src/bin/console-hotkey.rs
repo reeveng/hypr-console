@@ -3,7 +3,7 @@
 use std::{io, process::ExitCode};
 
 use console_application_settings::power_profile::Profile;
-use console_core_arguments::{Operands, Subcommand, read_with};
+use console_core_arguments::{Operands, Subcommand};
 use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_core_never::Never;
 use console_core_words::Words;
@@ -49,33 +49,33 @@ const COMMAND: console_core_arguments::Command = console_core_arguments::Command
 };
 
 fn main() -> ExitCode {
-  let words: Vec<String> = std::env::args().skip(1).collect();
-  let read =
-    read_with::<Action, String>(&COMMAND, &words).and_then(|line| line.require_subcommand());
-  let action = match read {
-    Ok(action) => action,
-    Err(refusal) => {
-      let Ok(code) = refusal.print();
+  let Ok(words) = console_application_settings::command::arguments(std::env::args());
+  let Ok(code) = console_application_settings::command::run_action(&COMMAND, &words, |action| {
+    finish(run_action(action))
+  });
 
-      return ExitCode::from(code);
-    }
-  };
-  let result = match action {
+  code
+}
+
+fn run_action(action: Action) -> io::Result<()> {
+  match action {
     Action::PowerProfile => cycle_profile(),
     Action::PlayPause => media::run(media::Playback::PlayPause),
     Action::Next => media::run(media::Playback::Next),
     Action::Previous => media::run(media::Playback::Previous),
     Action::Touchpad => touchpad::toggle(),
-  };
+  }
+}
 
-  match result {
+fn finish(result: io::Result<()>) -> Result<ExitCode, Never> {
+  Ok(match result {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       console_core_logging::warn!("console-hotkey: {fault}");
 
       ExitCode::FAILURE
     }
-  }
+  })
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -116,8 +116,8 @@ fn cycle_profile() -> io::Result<()> {
   let Ok(name) = profile.written();
   let _reply = LocalPrograms::run(called(Program::Powerprofilesctl, &["set", name]))?;
   let Ok(label) = profile.label();
-  let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-    console_notifications::Application("Power"),
+  let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+    console_notifications_client::Application("Power"),
     &label,
     None,
   ));

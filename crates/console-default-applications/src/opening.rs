@@ -70,6 +70,10 @@ fn show_item_with(
     .run(&mut bus)
     .map_err(io::Error::other)?;
 
+  file_manager_reply(reply)
+}
+
+fn file_manager_reply(reply: Message) -> io::Result<()> {
   match reply.kind {
     Kind::Answer => Ok(()),
     Kind::Call | Kind::ErrorReply | Kind::Signal => Err(io::Error::other(match reply.fault {

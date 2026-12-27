@@ -53,7 +53,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit003NoNeverError {
         let types: Vec<_> = args
             .args
             .iter()
-            .filter_map(|a| match a {
+            .flat_map(|a| match a {
                 GenericArg::Type(t) => Some(t),
                 _ => None,
             })

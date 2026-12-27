@@ -10,6 +10,8 @@ name = "console_bus"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-places.workspace = true
+console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
 console-waiting.workspace = true
@@ -19,9 +21,9 @@ console-core-never.workspace = true
 console-core-iteration.workspace = true
 console-core-number-conversion.workspace = true
 console-core-synchronization.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-program-contract.workspace = true
-rustix = { workspace = true, features = ["net"] }
+console-operating-system-descriptors.workspace = true
 
 [lints]
 workspace = true

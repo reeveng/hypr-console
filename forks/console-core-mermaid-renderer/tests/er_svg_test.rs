@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 type FamilyFixture = (
     merman_model::presentation::PresentationDiagram,
     merman_render::LayoutOptions,
@@ -136,7 +138,7 @@ fn er_visible_text_theme() -> DiagramTheme {
 fn er_inline_style_property<'a>(style: &'a str, property: &str) -> Option<&'a str> {
     style
         .split(';')
-        .filter_map(|part| part.split_once(':'))
+        .flat_map(|part| part.split_once(':'))
         .find_map(|(name, value)| {
             (name.trim() == property)
                 .then(|| value.trim().trim_end_matches("!important").trim_end())
@@ -626,7 +628,7 @@ fn er_relationship_label_background_size(svg: &str, label_text: &str) -> (f64, f
                 && node.attribute("class") == Some("edgeLabel")
                 && node
                     .descendants()
-                    .filter_map(|descendant| descendant.text())
+                    .flat_map(|descendant| descendant.text())
                     .any(|text| text == label_text)
         })
         .unwrap_or_else(|| panic!("missing ER relationship label {label_text}: {svg}"));
@@ -976,7 +978,7 @@ fn er_svg_flowchart_htmllabels_only_changes_relationship_labels() {
 
     let relationship_labels = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("edgeLabel"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("edgeLabel"))
         .collect::<Vec<_>>();
     assert_eq!(relationship_labels.len(), 5);
     assert!(relationship_labels.iter().all(|label| {
@@ -992,9 +994,9 @@ fn er_svg_flowchart_htmllabels_only_changes_relationship_labels() {
 
     let entities = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("g")
+                || !node
                     .attribute("id")
                     .is_some_and(|id| id.starts_with("merman-entity-"))
         })
@@ -1080,7 +1082,7 @@ CUSTOMER ||--|| ORDER : owns
         );
         label
             .descendants()
-            .filter_map(|node| node.text())
+            .flat_map(|node| node.text())
             .find(|text| !text.is_empty())
             .unwrap_or_default()
             .to_owned()
@@ -1129,7 +1131,7 @@ CUSTOMER ||--|| ORDER : owns
     assert!(
         cluster_label
             .descendants()
-            .filter_map(|node| node.text())
+            .flat_map(|node| node.text())
             .collect::<String>()
             .contains("Order Domain"),
         "ER cluster title must be emitted as SVG text: {svg}"
@@ -1219,15 +1221,15 @@ fn er_entity_source_depth_and_authored_breaks_reach_public_svg_consumers() {
                         .unwrap_or_else(|| panic!("missing {class}: {label}"));
                     let visible = terminal
                         .descendants()
-                        .filter(|node| node.is_text())
-                        .filter_map(|node| node.text())
+                        .reject(|node| !node.is_text())
+                        .flat_map(|node| node.text())
                         .collect::<String>();
                     assert_eq!(visible, expected_rows.concat(), "{class}/{label}");
                     if html_labels {
                         assert_eq!(
                             terminal
                                 .descendants()
-                                .filter(|node| node.has_tag_name("br"))
+                                .reject(|node| !node.has_tag_name("br"))
                                 .count(),
                             expected_rows.len() - 1,
                             "{class}/{label}"
@@ -1235,16 +1237,16 @@ fn er_entity_source_depth_and_authored_breaks_reach_public_svg_consumers() {
                     } else {
                         let rows = terminal
                             .descendants()
-                            .filter(|node| {
-                                node.has_tag_name("tspan")
-                                    && node
+                            .reject(|node| {
+                                !node.has_tag_name("tspan")
+                                    || !node
                                         .parent()
                                         .is_some_and(|parent| parent.has_tag_name("text"))
                             })
                             .map(|row| {
                                 row.descendants()
-                                    .filter(|node| node.is_text())
-                                    .filter_map(|node| node.text())
+                                    .reject(|node| !node.is_text())
+                                    .flat_map(|node| node.text())
                                     .collect::<String>()
                             })
                             .collect::<Vec<_>>();
@@ -1303,8 +1305,8 @@ fn er_generic_html_entity_depth_follows_text_content_restoration() {
                 .expect("HTML entity name terminal");
             let visible = terminal
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<String>();
             assert_eq!(visible, expected, "{label}");
             assert!(
@@ -1389,8 +1391,8 @@ erDiagram
             node.has_tag_name("foreignObject")
                 && node
                     .descendants()
-                    .filter(|node| node.is_text())
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.is_text())
+                    .flat_map(|node| node.text())
                     .collect::<String>()
                     == "A<br>B"
         })
@@ -1463,7 +1465,7 @@ fn er_subgraph_text_fill_yields_only_to_explicit_label_color_owners() {
             assert!(
                 label
                     .descendants()
-                    .filter_map(|node| node.text())
+                    .flat_map(|node| node.text())
                     .collect::<String>()
                     .contains("Order Domain")
             );
@@ -1706,7 +1708,7 @@ fn er_visible_text_and_relation_label_have_direct_terminal_receipts() {
             node.has_tag_name("text")
                 && node
                     .descendants()
-                    .filter_map(|descendant| descendant.text())
+                    .flat_map(|descendant| descendant.text())
                     .any(|text| text.contains("owns"))
         })
         .unwrap_or_else(|| panic!("native ER relationship label: {native_svg}"));
@@ -2518,7 +2520,7 @@ fn er_table_odd_even_fill_reaches_each_matching_row() {
                     ] {
                         let rows = document
                             .descendants()
-                            .filter(|node| node.attribute("class") == Some(class))
+                            .reject(|node| node.attribute("class") != Some(class))
                             .collect::<Vec<_>>();
                         assert_eq!(rows.len(), count);
                         for row in rows {
@@ -3830,8 +3832,8 @@ fn er_selected_forest_palette_owns_html_fallback_text_under_editor_presets() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let attributes = document
                 .descendants()
-                .filter(|node| {
-                    node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.attribute("class").is_some_and(|classes| {
                         classes
                             .split_whitespace()
                             .any(|class| class == "attribute-name")
@@ -4061,7 +4063,7 @@ erDiagram
                     .expect("BOOK entity");
                 for path in entity
                     .descendants()
-                    .filter(|node| node.has_tag_name("path"))
+                    .reject(|node| !node.has_tag_name("path"))
                 {
                     let style = path.attribute("style").unwrap_or_default();
                     assert!(
@@ -4103,13 +4105,13 @@ erDiagram
 "#;
     let svg = render_er_svg_from_text(source, &SvgRenderOptions::default());
     let document = roxmltree::Document::parse(&svg).unwrap();
-    for group in document.descendants().filter(|node| {
-        matches!(
+    for group in document.descendants().reject(|node| {
+        !matches!(
             node.attribute("class"),
             Some("outer-path" | "row-rect-odd" | "row-rect-even" | "divider")
         )
     }) {
-        for path in group.children().filter(|node| node.has_tag_name("path")) {
+        for path in group.children().reject(|node| !node.has_tag_name("path")) {
             let style = path.attribute("style").unwrap_or_default();
             assert!(
                 style.contains("stroke:#333 !important"),
@@ -4158,7 +4160,7 @@ B ||--|| D : crosses_roots
         .expect("clusters group");
     let ids: Vec<_> = clusters
         .children()
-        .filter_map(|node| node.attribute("id"))
+        .flat_map(|node| node.attribute("id"))
         .collect();
     assert_eq!(
         ids,
@@ -4176,7 +4178,7 @@ B ||--|| D : crosses_roots
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .count(),
         2
     );
@@ -4213,7 +4215,7 @@ style ZOuter color:#123456
             let document = roxmltree::Document::parse(&svg).expect("valid SVG");
             let foreign_objects = document
                 .descendants()
-                .filter(|node| node.has_tag_name("foreignObject"))
+                .reject(|node| !node.has_tag_name("foreignObject"))
                 .count();
             assert_eq!(
                 foreign_objects > 0,
@@ -4245,8 +4247,8 @@ style ZOuter color:#123456
             }
             let visible: String = document
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect();
             for text in [
                 "Outer Namespace",
@@ -4341,7 +4343,7 @@ C ||--|| Z : links
         let document = roxmltree::Document::parse(svg).expect("valid SVG");
         document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .map(|node| {
                 (
                     node.attribute("id").unwrap().to_string(),
@@ -4412,7 +4414,7 @@ fn er_elk_neo_hops_update_solid_and_dashed_masks_from_final_path_length() {
         let original = roxmltree::Document::parse(&without).expect("original SVG");
         let original_edges: BTreeMap<_, _> = original
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .map(|node| (node.attribute("id").unwrap(), node))
             .collect();
 
@@ -4423,7 +4425,7 @@ fn er_elk_neo_hops_update_solid_and_dashed_masks_from_final_path_length() {
             let mut unchanged = 0;
             for edge in document
                 .descendants()
-                .filter(|node| node.attribute("data-edge") == Some("true"))
+                .reject(|node| node.attribute("data-edge") != Some("true"))
             {
                 let id = edge.attribute("id").unwrap();
                 let before = original_edges[id];
@@ -4503,7 +4505,7 @@ fn er_svg_nested_relationships_and_empty_groups_keep_dom_order() {
         .expect("entity nodes");
     let ids = nodes
         .children()
-        .filter_map(|node| node.attribute("id"))
+        .flat_map(|node| node.attribute("id"))
         .collect::<Vec<_>>();
     assert_eq!(
         ids,
@@ -4523,7 +4525,7 @@ fn er_svg_nested_relationships_and_empty_groups_keep_dom_order() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .count(),
         3
     );
@@ -4554,7 +4556,7 @@ fn er_redux_source_fill_owns_odd_and_even_table_rows() {
                 .expect("visible Redux table row");
             let paths: Vec<_> = row
                 .children()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .collect();
             assert!(!paths.is_empty(), "{theme_name}: {class}");
             for path in paths {
@@ -4664,9 +4666,9 @@ fn er_svg_source_color_is_lowered_for_entity_and_attribute_text() {
         ] {
             let labels: Vec<_> = document
                 .descendants()
-                .filter(|n| {
-                    n.attribute("class") == Some(class)
-                        && n.descendants().any(|n| n.has_tag_name("text"))
+                .reject(|n| {
+                    n.attribute("class") != Some(class)
+                        || !n.descendants().any(|n| n.has_tag_name("text"))
                 })
                 .collect();
             assert!(!labels.is_empty(), "missing {class}");

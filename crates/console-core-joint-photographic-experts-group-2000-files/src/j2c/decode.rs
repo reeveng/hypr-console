@@ -4,6 +4,7 @@
 //! stages in such a way that a given codestream is decoded into its
 //! component channels.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
@@ -537,10 +538,10 @@ fn copy_tile(
   let Ok(input_width) = index(width);
   let Ok(output_width) = index(image.width);
   let Ok(input_height) = index(height);
-  let Ok(skip_source_rows) = index(image.y.saturating_sub(input.rect.y0));
-  let Ok(skip_source_cols) = index(image.x.saturating_sub(input.rect.x0));
-  let Ok(skip_dest_rows) = index(tile.y0.saturating_sub(image.y));
-  let Ok(skip_dest_cols) = index(tile.x0.saturating_sub(image.x));
+  let Ok(skip_source_rows) = index(image.y.within_limits_subtract(input.rect.y0));
+  let Ok(skip_source_cols) = index(image.x.within_limits_subtract(input.rect.x0));
+  let Ok(skip_dest_rows) = index(tile.y0.within_limits_subtract(image.y));
+  let Ok(skip_dest_cols) = index(tile.x0.within_limits_subtract(image.x));
   let source = input
     .coefficients
     .chunks_exact(input_width.max(1))

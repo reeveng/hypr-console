@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use std::sync::Arc;
@@ -486,7 +488,7 @@ xychart horizontal
     assert_eq!(view_box.len(), 4);
     assert!(view_box.iter().all(|value| value.is_finite()));
     assert_eq!(view_box[3], 1e308);
-    for node in document.descendants().filter(roxmltree::Node::is_element) {
+    for node in document.descendants().reject(|item| !roxmltree::Node::is_element(item)) {
         for attribute in node.attributes() {
             if matches!(
                 attribute.name(),
@@ -654,8 +656,8 @@ xychart
     assert_eq!(
         legend_labels
             .children()
-            .filter(|node| node.has_tag_name("text"))
-            .filter_map(|node| node.text())
+            .reject(|node| !node.has_tag_name("text"))
+            .flat_map(|node| node.text())
             .collect::<Vec<_>>(),
         ["Bars", "Trend"]
     );
@@ -1136,7 +1138,7 @@ fn xychart_text_and_axis_paint_are_portable_on_every_existing_consumer() {
                         let axis = xychart_plot_group(&doc, group);
                         let texts = axis
                             .descendants()
-                            .filter(|node| node.has_tag_name("text"))
+                            .reject(|node| !node.has_tag_name("text"))
                             .collect::<Vec<_>>();
                         assert!(texts.len() > 2);
                         assert!(
@@ -1148,7 +1150,7 @@ fn xychart_text_and_axis_paint_are_portable_on_every_existing_consumer() {
                         if target == ThemeTarget::Axis {
                             let lines = axis
                                 .descendants()
-                                .filter(|node| node.has_tag_name("path"))
+                                .reject(|node| !node.has_tag_name("path"))
                                 .collect::<Vec<_>>();
                             assert!(lines.len() > 2);
                             assert!(
@@ -1162,7 +1164,7 @@ fn xychart_text_and_axis_paint_are_portable_on_every_existing_consumer() {
                         for group in ["chart-title", "bar-plot-0"] {
                             let texts = xychart_plot_group(&doc, group)
                                 .descendants()
-                                .filter(|node| node.has_tag_name("text"))
+                                .reject(|node| !node.has_tag_name("text"))
                                 .collect::<Vec<_>>();
                             assert!(!texts.is_empty());
                             assert!(
@@ -1180,7 +1182,7 @@ fn xychart_text_and_axis_paint_are_portable_on_every_existing_consumer() {
                         assert!(
                             legend_labels
                                 .children()
-                                .filter(|node| node.has_tag_name("text"))
+                                .reject(|node| !node.has_tag_name("text"))
                                 .all(|node| node.attribute("fill") == Some(expected))
                         );
                         let markers = legend
@@ -1189,7 +1191,7 @@ fn xychart_text_and_axis_paint_are_portable_on_every_existing_consumer() {
                             .unwrap();
                         let data_labels = markers
                             .children()
-                            .filter(|node| node.has_tag_name("text"))
+                            .reject(|node| !node.has_tag_name("text"))
                             .collect::<Vec<_>>();
                         assert!(!data_labels.is_empty());
                         assert!(
@@ -1200,7 +1202,7 @@ fn xychart_text_and_axis_paint_are_portable_on_every_existing_consumer() {
                         assert!(
                             xychart_plot_group(&doc, "line-plot-1")
                                 .descendants()
-                                .filter(|node| node.has_tag_name("text"))
+                                .reject(|node| !node.has_tag_name("text"))
                                 .all(|node| node.attribute("fill") != Some(expected))
                         );
                     }
@@ -1279,7 +1281,7 @@ fn xychart_axis_config_colors_follow_logical_axes_in_both_orientations() {
                     .unwrap();
                 let terminals = subgroup
                     .children()
-                    .filter(|node| node.has_tag_name(tag))
+                    .reject(|node| !node.has_tag_name(tag))
                     .collect::<Vec<_>>();
                 assert!(!terminals.is_empty(), "{group}/{class}");
                 assert!(
@@ -1298,7 +1300,7 @@ fn xychart_axis_config_colors_follow_logical_axes_in_both_orientations() {
             assert!(
                 xychart_plot_group(&doc, group)
                     .children()
-                    .filter(|node| node.has_tag_name("text"))
+                    .reject(|node| !node.has_tag_name("text"))
                     .all(|node| node.attribute("fill") == Some(color))
             );
         }
@@ -1337,12 +1339,12 @@ fn xychart_axis_mixed_fill_and_stroke_consume_both_facets() {
                 let axis = xychart_plot_group(&doc, group);
                 assert!(
                     axis.descendants()
-                        .filter(|node| node.has_tag_name("text"))
+                        .reject(|node| !node.has_tag_name("text"))
                         .all(|node| node.attribute("fill") == Some("#c12345"))
                 );
                 assert!(
                     axis.descendants()
-                        .filter(|node| node.has_tag_name("path"))
+                        .reject(|node| !node.has_tag_name("path"))
                         .all(|node| node.attribute("stroke")
                             == Some(if transparent {
                                 "transparent"
@@ -1406,7 +1408,7 @@ fn xychart_text_fill_reaches_legend_without_promoting_point_labels() {
     let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
     let texts = doc
         .descendants()
-        .filter(|node| node.has_tag_name("text"))
+        .reject(|node| !node.has_tag_name("text"))
         .collect::<Vec<_>>();
     assert!(!texts.is_empty());
     for text in texts {
@@ -1446,7 +1448,7 @@ fn xychart_zero_sized_title_and_axis_text_cannot_certify_paint() {
         let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
         let texts = doc
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .collect::<Vec<_>>();
         assert!(
             !texts.is_empty(),
@@ -1586,7 +1588,7 @@ fn xychart_series_rules_follow_global_plot_ordinals_and_visible_legend_indices()
                 assert_eq!(mark.attribute("opacity"), Some("0.5"));
                 assert_eq!(mark.attribute("stroke-opacity"), Some("0.75"));
             }
-            for label in group.descendants().filter(|node| node.has_tag_name("text")) {
+            for label in group.descendants().reject(|node| !node.has_tag_name("text")) {
                 assert_eq!(label.attribute("opacity"), None);
                 assert_eq!(label.attribute("fill-opacity"), None);
                 assert_ne!(label.attribute("fill"), Some("#ff0000"));
@@ -2033,7 +2035,7 @@ fn xychart_composed_shadows_cover_vertical_and_horizontal_flat_lines_without_rel
         assert!(bounds[0] < 0.0 && bounds[1] < 0.0);
         let filters: Vec<_> = xml
             .descendants()
-            .filter(|node| node.has_tag_name("filter"))
+            .reject(|node| !node.has_tag_name("filter"))
             .collect();
         assert_eq!(filters.len(), 3);
         for filter in filters {
@@ -2041,7 +2043,7 @@ fn xychart_composed_shadows_cover_vertical_and_horizontal_flat_lines_without_rel
             assert_eq!(
                 filter
                     .children()
-                    .filter(|node| node.has_tag_name("feDropShadow"))
+                    .reject(|node| !node.has_tag_name("feDropShadow"))
                     .count(),
                 2
             );
@@ -2053,7 +2055,7 @@ fn xychart_composed_shadows_cover_vertical_and_horizontal_flat_lines_without_rel
         }
         assert!(
             xml.descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .all(|node| node
                     .ancestors()
                     .all(|ancestor| ancestor.attribute("filter").is_none()))
@@ -2079,13 +2081,13 @@ fn xychart_shadow_clear_wins_and_unsupported_graph_is_not_certified() {
     let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
     assert_eq!(
         xml.descendants()
-            .filter(|node| node.attribute("filter").is_some())
+            .reject(|node| node.attribute("filter").is_none())
             .count(),
         2
     );
     assert!(
         xml.descendants()
-            .filter(|node| node.attribute("filter").is_some())
+            .reject(|node| node.attribute("filter").is_none())
             .all(|node| node.has_tag_name("rect"))
     );
     let strict = RenderEnvironment::deterministic()
@@ -2437,13 +2439,13 @@ fn xychart_series_kind_shadow_clear_and_unsupported_siblings_keep_evidence() {
     let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
     assert_eq!(
         xml.descendants()
-            .filter(|node| node.attribute("filter").is_some())
+            .reject(|node| node.attribute("filter").is_none())
             .count(),
         2
     );
     assert!(
         xml.descendants()
-            .filter(|node| node.attribute("filter").is_some())
+            .reject(|node| node.attribute("filter").is_none())
             .all(|node| node.has_tag_name("rect"))
     );
     let evidence = merman_render::__private::family_evidence(rendered.into_completion().report());
@@ -2743,7 +2745,7 @@ fn xychart_text_roles_keep_size_weight_and_paint_separate_from_axis_geometry() {
         }
         assert!(
             xml.descendants()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .all(|node| {
                     ![Some("#00ff00"), Some("#0000ff")].contains(&node.attribute("stroke"))
                         && node.attribute("font-weight").is_none()
@@ -3101,10 +3103,10 @@ fn xychart_text_glow_binds_real_roles_without_changing_layout() {
         let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
         let filters: Vec<_> = xml
             .descendants()
-            .filter(|n| n.has_tag_name("filter"))
+            .reject(|n| !n.has_tag_name("filter"))
             .collect();
         assert_eq!(filters.len(), 4);
-        for text in xml.descendants().filter(|n| n.has_tag_name("text")) {
+        for text in xml.descendants().reject(|n| !n.has_tag_name("text")) {
             let expected = matches!(
                 text.text(),
                 Some("TitleProbe" | "Month" | "Count" | "Sales")
@@ -3147,7 +3149,7 @@ fn xychart_text_glow_preserves_clear_missing_roles_and_property_ownership() {
     let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
     assert_eq!(
         xml.descendants()
-            .filter(|n| n.has_tag_name("filter"))
+            .reject(|n| !n.has_tag_name("filter"))
             .count(),
         3
     );
@@ -3232,7 +3234,7 @@ fn xychart_text_glow_cannot_certify_unsupported_siblings_or_inherited_targets() 
         roxmltree::Document::parse(rendered.svg())
             .unwrap()
             .descendants()
-            .filter(|n| n.has_tag_name("filter"))
+            .reject(|n| !n.has_tag_name("filter"))
             .count(),
         4,
         "best effort must retain the supported winning facet"
@@ -3350,7 +3352,7 @@ fn xychart_axis_tick_style_is_independent_of_axis_lines_and_text() {
         let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
         let mut ticks = 0;
         let mut axes = 0;
-        for path in xml.descendants().filter(|n| n.has_tag_name("path")) {
+        for path in xml.descendants().reject(|n| !n.has_tag_name("path")) {
             let tick = path
                 .ancestors()
                 .any(|n| n.attribute("class") == Some("ticks"));
@@ -3370,7 +3372,7 @@ fn xychart_axis_tick_style_is_independent_of_axis_lines_and_text() {
             }
         }
         assert!(ticks > 0 && axes > 0);
-        for text in xml.descendants().filter(|n| n.has_tag_name("text")) {
+        for text in xml.descendants().reject(|n| !n.has_tag_name("text")) {
             assert_eq!(text.attribute("fill"), Some("#010203"));
             assert!(text.attribute("opacity").is_none());
         }
@@ -3411,8 +3413,8 @@ fn xychart_axis_tick_rules_preserve_order_clear_source_and_absence() {
             try_render_xychart_with_theme(source, &theme, MermaidEngine::new(), &strict, "ticks")
                 .unwrap();
         let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
-        for node in xml.descendants().filter(|n| {
-            n.has_tag_name("path") && n.ancestors().any(|a| a.attribute("class") == Some("ticks"))
+        for node in xml.descendants().reject(|n| {
+            !n.has_tag_name("path") || !n.ancestors().any(|a| a.attribute("class") == Some("ticks"))
         }) {
             assert_eq!(node.attribute("stroke"), Some(color));
             assert_eq!(node.attribute("opacity"), Some("0.3"));
@@ -3423,8 +3425,8 @@ fn xychart_axis_tick_rules_preserve_order_clear_source_and_absence() {
     let (_, rendered) =
         try_render_xychart_with_theme(source, &theme, engine, &strict, "ticks").unwrap();
     let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
-    for node in xml.descendants().filter(|n| {
-        n.has_tag_name("path") && n.ancestors().any(|a| a.attribute("class") == Some("ticks"))
+    for node in xml.descendants().reject(|n| {
+        !n.has_tag_name("path") || !n.ancestors().any(|a| a.attribute("class") == Some("ticks"))
     }) {
         assert_eq!(node.attribute("stroke"), Some("#123456"));
         assert_eq!(
@@ -3436,9 +3438,9 @@ fn xychart_axis_tick_rules_preserve_order_clear_source_and_absence() {
     let collect_ticks = |svg: &str| {
         let xml = roxmltree::Document::parse(svg).unwrap();
         xml.descendants()
-            .filter(|n| {
-                n.has_tag_name("path")
-                    && n.ancestors().any(|a| a.attribute("class") == Some("ticks"))
+            .reject(|n| {
+                !n.has_tag_name("path")
+                    || !n.ancestors().any(|a| a.attribute("class") == Some("ticks"))
             })
             .map(|n| {
                 (
@@ -3564,9 +3566,9 @@ fn xychart_axis_tick_keeps_the_combined_axis_geometry_ordinal_sequence() {
     let xml = roxmltree::Document::parse(baseline.svg()).unwrap();
     let count = xml
         .descendants()
-        .filter(|n| {
-            n.has_tag_name("path")
-                && n.ancestors().any(|a| {
+        .reject(|n| {
+            !n.has_tag_name("path")
+                || !n.ancestors().any(|a| {
                     matches!(
                         a.attribute("class"),
                         Some("ticks" | "axis-line" | "axisl-line")
@@ -3641,7 +3643,7 @@ fn xychart_axis_label_glow_keeps_source_style_and_clear_semantics() {
                 let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
                 let labels = xml
                     .descendants()
-                    .filter(|n| n.has_tag_name("text"))
+                    .reject(|n| !n.has_tag_name("text"))
                     .collect::<Vec<_>>();
                 assert!(labels.len() > 2);
                 for label in labels {
@@ -3735,7 +3737,7 @@ xychart
             .descendants()
             .find(|node| node.attribute("class") == Some("bar-plot-0"))
             .unwrap();
-        for bar in bars.children().filter(|node| node.has_tag_name("rect")) {
+        for bar in bars.children().reject(|node| !node.has_tag_name("rect")) {
             let y: f64 = bar.attribute("y").unwrap().parse().unwrap();
             let bar_height: f64 = bar.attribute("height").unwrap().parse().unwrap();
             assert!(y + bar_height <= height as f64 + 0.001);
@@ -3776,7 +3778,7 @@ fn repair_u7_xychart_zero_size_text_does_not_certify_typography() {
         assert!(
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .all(|node| node.attribute("font-size") == Some("0"))
         );
         let evidence =

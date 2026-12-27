@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use console_core_iteration::Reject;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::dav1d::headers::DAV1D_RESTORATION_SGRPROJ;
 use crate::include::dav1d::headers::Rav1dPixelLayout;
@@ -493,12 +494,10 @@ pub(crate) fn rav1d_lr_sbrow<BD: BitDepth>(
   let layout = f.sr_cur.p.p.layout;
   let planes = [LrRestorePlanes::Y, LrRestorePlanes::U, LrRestorePlanes::V];
 
-  'planes: for ((plane, flag), picture) in (0_i32..).zip(planes).zip(dst) {
-    match Membership::from(f.lf.restore_planes.contains(flag)) {
-      Membership::Included => {}
-      Membership::Excluded => continue 'planes,
-    }
+  let selected = (0_i32..).zip(planes).zip(dst)
+    .reject(|((_, flag), _)| !f.lf.restore_planes.contains(*flag));
 
+  for ((plane, _), picture) in selected {
     let sampling = Point {
       x: u32::from(plane != 0 && layout != Rav1dPixelLayout::I444),
       y: u32::from(plane != 0 && layout == Rav1dPixelLayout::I420),
@@ -536,18 +535,4 @@ pub(crate) fn rav1d_lr_sbrow<BD: BitDepth>(
   }
 
   Ok(())
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

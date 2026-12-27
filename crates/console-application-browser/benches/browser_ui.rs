@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimits;
 use console_core_time::Duration;
 use std::cell::OnceCell;
 use std::error::Error;
@@ -9,8 +10,16 @@ use console_core_geometry::Size;
 use criterion::Criterion;
 
 const SCALED: Size<u32> = Size {
-  width: POINTS.width.saturating_mul(3).wrapping_div(2),
-  height: POINTS.height.saturating_mul(3).wrapping_div(2),
+  width: {
+    let Ok(value) = WithinLimits(POINTS.width).multiply(3);
+    value
+  }
+  .wrapping_div(2),
+  height: {
+    let Ok(value) = WithinLimits(POINTS.height).multiply(3);
+    value
+  }
+  .wrapping_div(2),
 };
 const TITLES: [&str; 6] = [
   "Browsing guide",
@@ -47,6 +56,40 @@ fn measure(
     let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
     elapsed
   })
+}
+
+fn timed_sample(
+  scenario: &Scenario<'_>,
+  colors: Wearing,
+  iterations: u64,
+  first_fault: &OnceCell<BenchFault>,
+) -> Result<Duration, console_core_never::Never> {
+  let failed_duration = Duration::from_millis(iterations);
+
+  match first_fault.get() {
+    Some(_recorded) => return Ok(failed_duration),
+    None => {}
+  }
+
+  Ok(match measure(scenario, colors, iterations) {
+    Ok(duration) => duration,
+    Err(fault) => {
+      let Ok(()) = record_fault(first_fault, fault);
+      failed_duration
+    }
+  })
+}
+
+fn record_fault(
+  first_fault: &OnceCell<BenchFault>,
+  fault: BenchFault,
+) -> Result<(), console_core_never::Never> {
+  match first_fault.set(fault) {
+    Ok(()) => {}
+    Err(additional_fault) => eprintln!("toolbar benchmark also failed: {additional_fault}"),
+  }
+
+  Ok(())
 }
 
 fn register(criterion: &mut Criterion) -> Result<(), BenchFault> {
@@ -87,26 +130,8 @@ fn register(criterion: &mut Criterion) -> Result<(), BenchFault> {
     let first_fault = OnceCell::new();
     group.bench_function(scenario.name, |bencher| {
       bencher.iter_custom(|iterations| {
-        let failed_duration = Duration::from_millis(iterations);
-
-        match first_fault.get() {
-          Some(_recorded) => return failed_duration,
-          None => {}
-        }
-
-        match measure(&scenario, colors, iterations) {
-          Ok(duration) => duration,
-          Err(fault) => {
-            match first_fault.set(fault) {
-              Ok(()) => {}
-              Err(additional_fault) => {
-                eprintln!("toolbar benchmark also failed: {additional_fault}")
-              }
-            }
-
-            failed_duration
-          }
-        }
+        let Ok(duration) = timed_sample(&scenario, colors, iterations, &first_fault);
+        duration
       });
     });
 

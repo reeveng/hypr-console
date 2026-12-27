@@ -1,3 +1,6 @@
+#[cfg(not(feature = "unsafe"))]
+use console_core_iteration::RejectSome;
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use console_core_never::Never;
@@ -63,7 +66,7 @@ pub(crate) fn find_needle(haystack: &[u8], needle: &[u8]) -> Result<Option<u64>,
   Ok(haystack.iter().enumerate().find_map(|(position, _)| {
     let _prefix = haystack
       .get(position..)
-      .filter(|tail| tail.starts_with(needle))?;
+      .reject(|tail| !tail.starts_with(needle))?;
     let Ok(offset) = fixed_index(position);
 
     Some(offset)
@@ -80,7 +83,7 @@ pub(crate) fn findr_needle(haystack: &[u8], needle: &[u8]) -> Result<Option<u64>
   Ok(haystack.iter().enumerate().rev().find_map(|(position, _)| {
     let _prefix = haystack
       .get(position..)
-      .filter(|tail| tail.starts_with(needle))?;
+      .reject(|tail| !tail.starts_with(needle))?;
     let Ok(offset) = fixed_index(position);
 
     Some(offset)
@@ -111,7 +114,7 @@ impl SegmentPosition {
 
     Ok(Some(Self {
       segment,
-      index: one_based.saturating_sub(length),
+      index: one_based.within_limits_subtract(length),
       length,
     }))
   }

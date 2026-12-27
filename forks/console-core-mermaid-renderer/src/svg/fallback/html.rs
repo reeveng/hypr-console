@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[cfg(test)]
 use crate::text::html_wrap::plan_html_lines;
 use crate::text::html_wrap::{NormalizedHtmlText, PlannedHtmlLine, plan_html_lines_with_ranges};
@@ -83,7 +85,7 @@ impl NormalizedFallbackText {
         self.runs[first..]
             .iter()
             .take_while(move |run| run.range.start < source_end)
-            .filter_map(move |run| {
+            .flat_map(move |run| {
                 let start = ::core::primitive::usize::wrapping_sub(run.range.start.max(source_start), source_start);
                 let end = if selected_hyphen && run.range.end >= source_end {
                     text.len()
@@ -415,7 +417,7 @@ pub(super) fn foreign_object_html_wrapping<E>(
         (Some(width), Some(maximum)) => Some(width.min(maximum)),
         _ => css_width.or(max_width).or(attr_width),
     }
-    .filter(|width| width.is_finite() && *width > 0.0);
+    .reject(|width| !width.is_finite() || !(*width > 0.0));
     checkpoint()?;
     Ok(width)
 }

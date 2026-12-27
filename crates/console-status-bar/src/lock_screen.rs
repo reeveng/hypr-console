@@ -36,6 +36,7 @@
 //! Nothing here reads the machine or runs anything. What the machine said
 //! arrives as a request, and what a press wants done leaves as an effect.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -533,7 +534,7 @@ impl LockScreenBar {
       shapes,
       room: Size {
         width: drawn.width,
-        height: drawn.height.saturating_add(under.room.height),
+        height: drawn.height.within_limits_add(under.room.height),
       },
       touching,
     })
@@ -646,7 +647,7 @@ mod tests {
     let said: Vec<&str> = layout
       .right
       .iter()
-      .filter_map(|slot| slot.spans.get(1))
+      .flat_map(|slot| slot.spans.get(1))
       .map(|span| span.text.as_str())
       .collect();
 

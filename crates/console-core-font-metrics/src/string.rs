@@ -24,6 +24,7 @@
 //! }
 //! ```
 
+use console_core_iteration::reject::*;
 use console_core_font_reading::array::FontSlice;
 
 use console_core_font_reading::{
@@ -101,35 +102,60 @@ impl<'a> LocalizedStrings<'a> {
   pub fn english_or_first(
     self,
   ) -> core::result::Result<Option<LocalizedString<'a>>, console_core_never::Never> {
-    let mut best_rank = -1;
-    let mut best_string = None;
+    let mut best = None;
 
     for (i, string) in self.enumerate() {
-      let rank = match (
-        i,
-        ({
-          let Ok(explicit_value) = string.language();
-          explicit_value
-        }),
-      ) {
-        (_, Some("en-US")) => return Ok(Some(string)),
-        (_, Some("en")) => 2,
-        (_, None) => 1,
-        (0, _) => 0,
-        _ => continue,
-      };
+      let Ok(index) = console_core_number_conversion::fixed_index(i);
+      let Ok(step) = english_step(index, string);
 
-      match crate::explicit_answers::UpperBound::from(rank > best_rank) {
-        crate::explicit_answers::UpperBound::Above => {
-          best_rank = rank;
-          best_string = Some(string);
+      match step {
+        EnglishStep::Found(string_2) => return Ok(Some(string_2)),
+        EnglishStep::Rank(rank, string_3) => {
+          let Ok(chosen) = consider_english(best, rank, string_3);
+          best = Some(chosen);
         }
-        crate::explicit_answers::UpperBound::NotAbove => {}
+        EnglishStep::Skip => {}
       }
     }
 
-    Ok(best_string)
+    Ok(best.map(|(_, string)| string))
   }
+}
+
+enum EnglishStep<'a> {
+  Found(LocalizedString<'a>),
+  Rank(i32, LocalizedString<'a>),
+  Skip,
+}
+
+fn english_step<'a>(
+  index: u64,
+  string: LocalizedString<'a>,
+) -> core::result::Result<EnglishStep<'a>, console_core_never::Never> {
+  Ok(match (
+    index,
+    ({
+      let Ok(explicit_value) = string.language();
+      explicit_value
+    }),
+  ) {
+    (_, Some("en-US")) => EnglishStep::Found(string),
+    (_, Some("en")) => EnglishStep::Rank(2, string),
+    (_, None) => EnglishStep::Rank(1, string),
+    (0, _) => EnglishStep::Rank(0, string),
+    _ => EnglishStep::Skip,
+  })
+}
+
+fn consider_english<'a>(
+  best: Option<(i32, LocalizedString<'a>)>,
+  rank: i32,
+  string: LocalizedString<'a>,
+) -> Result<(i32, LocalizedString<'a>), console_core_never::Never> {
+  Ok(match best.reject(|(previous, _)| *previous < rank) {
+    Some(previous) => previous,
+    None => (rank, string),
+  })
 }
 
 impl<'a> Iterator for LocalizedStrings<'a> {
@@ -232,6 +258,96 @@ enum Language {
   Static(&'static str),
 }
 
+fn language_from_tag(
+  name: &Name,
+  language_id: u16,
+) -> core::result::Result<Option<Language>, console_core_never::Never> {
+  const BASE_LANGUAGE_TAG_ID: u16 = 0x8000;
+  let index = {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
+      u16::wrapping_sub(language_id, BASE_LANGUAGE_TAG_ID),
+    );
+    migrated_value
+  };
+  let Ok(lang_tag_record) = name.lang_tag_record();
+  let checked_value = match lang_tag_record {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+  let record = checked_value.font_record(index);
+  let Ok(language_string) = language_string_at(name, record);
+  let language_string_2 = match language_string {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+
+  Language::from_name_string(&language_string_2)
+}
+
+fn language_string_at<'a>(
+  name: &Name<'a>,
+  record: Result<
+    &'a console_core_font_reading::tables::name::LangTagRecord,
+    console_core_font_reading::ReadError,
+  >,
+) -> core::result::Result<Option<NameString<'a>>, console_core_never::Never> {
+  let record_2 = match record {
+    Ok(explicit_value) => explicit_value,
+    Err(_out_of_bounds) => return Ok(None),
+  };
+  let language_string = match record_2.lang_tag(name.string_data()) {
+    Ok(value) => Some(value),
+    Err(_invalid_language_tag) => None,
+  };
+
+  Ok(language_string)
+}
+
+fn language_from_platform(
+  record: &NameRecord,
+  language_id: u16,
+) -> core::result::Result<Option<Language>, console_core_never::Never> {
+  let Ok(platform_id) = record.platform_id();
+
+  Ok(match platform_id {
+    1 | 3 => {
+      let Ok(explicit_value) = Language::from_language_id(language_id);
+      explicit_value
+    }
+    _ => None,
+  })
+}
+
+enum LanguagePush {
+  Wrote(u64),
+  Reject,
+}
+
+fn language_char_rejected(
+  ch: char,
+  len: u64,
+) -> core::result::Result<crate::explicit_answers::Alternatives, console_core_never::Never> {
+  Ok(crate::explicit_answers::Alternatives::from(
+    !ch.is_ascii() || len == u64::from(MAX_INLINE_LANGUAGE_LEN),
+  ))
+}
+
+fn write_language_char(
+  buf: &mut [u8],
+  len: u64,
+  ch: char,
+) -> core::result::Result<LanguagePush, console_core_never::Never> {
+  *match buf.font_record_mut(len) {
+    Ok(element) => element,
+    Err(_out_of_bounds) => return Ok(LanguagePush::Reject),
+  } = match u8::try_from(ch) {
+    Ok(byte) => byte,
+    Err(_non_ascii) => return Ok(LanguagePush::Reject),
+  };
+
+  Ok(LanguagePush::Wrote(u64::wrapping_add(len, 1)))
+}
+
 impl Language {
   #[must_use]
   fn new(
@@ -243,55 +359,12 @@ impl Language {
     const BASE_LANGUAGE_TAG_ID: u16 = 0x8000;
     let Ok(version) = name.version();
 
-    Ok(
-      match crate::explicit_answers::Requirements::from(
-        version == 1 && language_id >= BASE_LANGUAGE_TAG_ID,
-      ) {
-        crate::explicit_answers::Requirements::Met => {
-          let index = {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-              u16::wrapping_sub(language_id, BASE_LANGUAGE_TAG_ID),
-            );
-            migrated_value
-          };
-          let Ok(lang_tag_record) = name.lang_tag_record();
-          let checked_value = match lang_tag_record {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          };
-          let language_string = match match (match checked_value.font_record(index) {
-            Ok(explicit_value) => explicit_value,
-            Err(_out_of_bounds) => return Ok(None),
-          })
-          .lang_tag({
-            let value = name.string_data();
-            value
-          }) {
-            Ok(value) => Some(value),
-            Err(_invalid_language_tag) => None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          };
-
-          {
-            let Ok(explicit_value) = Self::from_name_string(&language_string);
-            explicit_value
-          }
-        }
-        crate::explicit_answers::Requirements::Unmet => {
-          let Ok(platform_id) = record.platform_id();
-
-          match platform_id {
-            1 | 3 => {
-              let Ok(explicit_value) = Self::from_language_id(language_id);
-              explicit_value
-            }
-            _ => None,
-          }
-        }
-      },
-    )
+    match crate::explicit_answers::Requirements::from(
+      version == 1 && language_id >= BASE_LANGUAGE_TAG_ID,
+    ) {
+      crate::explicit_answers::Requirements::Met => language_from_tag(name, language_id),
+      crate::explicit_answers::Requirements::Unmet => language_from_platform(record, language_id),
+    }
   }
 
   #[doc = " Decodes a language tag string into an inline ASCII byte sequence."]
@@ -306,21 +379,12 @@ impl Language {
     let mut len = 0;
 
     for ch in s.chars() {
-      match crate::explicit_answers::Alternatives::from(
-        !ch.is_ascii() || len == u64::from(MAX_INLINE_LANGUAGE_LEN),
-      ) {
-        crate::explicit_answers::Alternatives::Any => return Ok(None),
-        crate::explicit_answers::Alternatives::None => {}
-      }
+      let Ok(pushed) = Self::push_language_char(&mut buf, len, ch);
 
-      *match buf.font_record_mut(len) {
-        Ok(element) => element,
-        Err(_out_of_bounds) => return Ok(None),
-      } = match u8::try_from(ch) {
-        Ok(byte) => byte,
-        Err(_non_ascii) => return Ok(None),
-      };
-      len = u64::wrapping_add(len, 1);
+      match pushed {
+        LanguagePush::Wrote(next) => len = next,
+        LanguagePush::Reject => return Ok(None),
+      }
     }
 
     Ok(Some(Self::Inline {
@@ -333,6 +397,19 @@ impl Language {
   }
 
   #[must_use]
+  fn push_language_char(
+    buf: &mut [u8],
+    len: u64,
+    ch: char,
+  ) -> core::result::Result<LanguagePush, console_core_never::Never> {
+    let Ok(rejected) = language_char_rejected(ch, len);
+
+    match rejected {
+      crate::explicit_answers::Alternatives::Any => Ok(LanguagePush::Reject),
+      crate::explicit_answers::Alternatives::None => write_language_char(buf, len, ch),
+    }
+  }
+
   fn from_language_id(
     language_id: u16,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
@@ -350,25 +427,30 @@ impl Language {
 
   #[must_use]
   fn as_str(&self) -> core::result::Result<&str, console_core_never::Never> {
-    Ok(match self {
-      Self::Inline { buf: data, len } => {
-        let Ok(indices_to) = console_core_number_conversion::indices_to(
-          ..({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(*len);
-            migrated_value
-          }),
-        );
-        let data_2 = match data.get(indices_to) {
-          Some(item) => item,
-          None => return Ok(""),
-        };
+    match self {
+      Self::Inline { buf: data, len } => Self::inline_str(data, *len),
+      Self::Static(str) => Ok(str),
+    }
+  }
 
-        match core::str::from_utf8(data_2) {
-          Ok(value) => value,
-          Err(_invalid_utf8) => Default::default(),
-        }
-      }
-      Self::Static(str) => str,
+  fn inline_str(
+    data: &[u8],
+    len: u8,
+  ) -> core::result::Result<&str, console_core_never::Never> {
+    let Ok(indices_to) = console_core_number_conversion::indices_to(
+      ..({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(len);
+        migrated_value
+      }),
+    );
+    let data_2 = match data.get(indices_to) {
+      Some(item) => item,
+      None => return Ok(""),
+    };
+
+    Ok(match core::str::from_utf8(data_2) {
+      Ok(value) => value,
+      Err(_invalid_utf8) => "",
     })
   }
 }

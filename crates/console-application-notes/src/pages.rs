@@ -10,6 +10,7 @@
 //! The rows' heights are handed in, because how tall a row is depends on the
 //! face it is set in, and nothing here has heard of one.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::ops::Range;
 
 use console_core_never::Never;
@@ -20,7 +21,7 @@ pub fn pages(heights: &[u32], room: u32) -> Result<Vec<Range<u32>>, Never> {
   let mut used = 0_u32;
 
   for (at, tall) in (0_u32..).zip(heights.iter().copied()) {
-    let past = used.saturating_add(tall);
+    let past = used.within_limits_add(tall);
 
     match (past > room, at > from) {
       (true, true) => {
@@ -47,7 +48,7 @@ pub fn holding(pages: &[Range<u32>], row: u32) -> Result<u32, Never> {
     None => {
       let Ok(count) = console_core_number_conversion::fitted::<_, u32>(pages.len());
 
-      count.saturating_sub(1)
+      count.within_limits_subtract(1)
     }
   })
 }

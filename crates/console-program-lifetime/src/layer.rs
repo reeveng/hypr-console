@@ -64,13 +64,6 @@ impl<Acquire, Release> Layer<Acquire, Release> {
 
   #[doc = "Acquire the service, run the program with it, and release it before returning."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Exit records the scoped program outcome and any acquisition or release failure"
-    )
-  )]
   pub fn provide<Requirements, Service, A, E>(
     self,
     requirements: &mut Requirements,
@@ -91,13 +84,6 @@ impl<Acquire, Release, AcquireNext, ReleaseNext>
 {
   #[doc = "Run with both services and retain acquisition, body, and cleanup failures in order."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Exit carries the program's outcome and the failures from either layer"
-    )
-  )]
   pub fn provide<Requirements, Service, Next, A, E>(
     self,
     requirements: &mut Requirements,

@@ -14,8 +14,10 @@ name = "console-response-times"
 path = "src/bin/console-response-times.rs"
 
 [dependencies]
-console-operating-system-wall-clock.workspace = true
 console-operating-system-wall-clock-local.workspace = true
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
+console-operating-system-wall-clock.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-bounded-reads.workspace = true
 console-concurrency.workspace = true
@@ -32,7 +34,6 @@ console-repository.workspace = true
 console-core-time.workspace = true
 console-signals = { path = "../console-signals" }
 console-waiting.workspace = true
-rustix.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

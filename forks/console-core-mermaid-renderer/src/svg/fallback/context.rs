@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::transform::{Affine, nested_viewport, root_mapping, root_viewport};
 use crate::svg::pipeline::{
     checkpoint_loop, escape_xml_attr_with_checkpoints, next_svg_quoted_attr_with_checkpoints,
@@ -119,7 +120,7 @@ fn push_unique_token<E>(
     for existing in tokens.iter() {
         checkpoint_loop(*iteration, checkpoint)?;
 
-        *iteration = iteration.saturating_add(1);
+        *iteration = iteration.within_limits_add(1);
         if existing == token {
             return Ok(());
         }

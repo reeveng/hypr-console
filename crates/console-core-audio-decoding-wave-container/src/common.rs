@@ -7,6 +7,9 @@
 //! not. A chunk's length is untrusted input and is compared with what is left
 //! of its parent rather than added to anything.
 
+use console_core_arithmetic::{
+  WithinLimits, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::cmp::Ordering;
 use std::io::{Seek, SeekFrom};
 use std::num::NonZeroU64;
@@ -98,12 +101,12 @@ impl Chunks {
     match self.consumed & 1 {
       1 => {
         reader.read_u8()?;
-        self.consumed = self.consumed.saturating_add(1);
+        self.consumed = self.consumed.within_limits_add(1);
       }
       _ => (),
     }
 
-    match self.consumed.saturating_add(8).cmp(&self.len) {
+    match self.consumed.within_limits_add(8).cmp(&self.len) {
       Ordering::Greater => return Ok(None),
       Ordering::Less | Ordering::Equal => (),
     }
@@ -114,9 +117,9 @@ impl Chunks {
       ByteOrder::Big => reader.read_be_u32()?,
     };
 
-    self.consumed = self.consumed.saturating_add(8);
+    self.consumed = self.consumed.within_limits_add(8);
 
-    let remaining = self.len.saturating_sub(self.consumed);
+    let remaining = self.len.within_limits_subtract(self.consumed);
 
     match (remaining.cmp(&len), (self.len, len)) {
       (Ordering::Less, (u32::MAX, u32::MAX)) | (Ordering::Equal | Ordering::Greater, _) => (),
@@ -125,7 +128,7 @@ impl Chunks {
       }
     }
 
-    self.consumed = self.consumed.saturating_add(len);
+    self.consumed = self.consumed.within_limits_add(len);
 
     Ok(Some((tag, len)))
   }
@@ -165,9 +168,9 @@ pub fn fix_channel_mask(
   match (channels, wanted.cmp(&held)) {
     (33.., _) => decode_error("riff: too many channels for a channel mask"),
     (_, Ordering::Greater) => {
-      let missing = wanted.saturating_sub(held);
-      let above = 32u32.saturating_sub(mask.leading_zeros());
-      let ones = u32::MAX.checked_shr(32u32.saturating_sub(missing));
+      let missing = wanted.within_limits_subtract(held);
+      let above = 32u32.within_limits_subtract(mask.leading_zeros());
+      let ones = u32::MAX.checked_shr(32u32.within_limits_subtract(missing));
       let added = match ones.and_then(|bits| bits.checked_shl(above)) {
         Some(bits) => bits,
         None => 0,
@@ -224,21 +227,17 @@ impl PacketInfo {
   }
 
   pub fn max_frames_per_packet(&self) -> Result<NonZeroU64, Never> {
-    Ok(
-      self
-        .max_blocks_per_packet
-        .saturating_mul(self.frames_per_block),
-    )
+    WithinLimits(self.max_blocks_per_packet).multiply(self.frames_per_block)
   }
 
   fn frames(&self, data_len: u64) -> Result<u64, Never> {
-    Ok((data_len / self.block_size).saturating_mul(self.frames_per_block.get()))
+    Ok((data_len / self.block_size).within_limits_multiply(self.frames_per_block.get()))
   }
 
   fn actual_ts(&self, ts: u64) -> Result<u64, Never> {
     let Ok(packet) = self.max_frames_per_packet();
 
-    Ok((ts / packet).saturating_mul(packet.get()))
+    Ok((ts / packet).within_limits_multiply(packet.get()))
   }
 }
 
@@ -318,7 +317,7 @@ impl Stream {
       metadata,
       packet_info,
       data_start_pos,
-      data_end_pos: data_start_pos.saturating_add(u64::from(data_len)),
+      data_end_pos: data_start_pos.within_limits_add(u64::from(data_len)),
     })
   }
 
@@ -340,8 +339,8 @@ impl Stream {
     }
 
     let blocks = blocks_left.min(info.max_blocks_per_packet.get());
-    let dur = blocks.saturating_mul(info.frames_per_block.get());
-    let packet_len = blocks.saturating_mul(info.block_size.get());
+    let dur = blocks.within_limits_multiply(info.frames_per_block.get());
+    let packet_len = blocks.within_limits_multiply(info.block_size.get());
     let buf = self.reader.read_prefix(packet_len)?;
 
     match buf.as_slice() {
@@ -349,7 +348,7 @@ impl Stream {
       [_, ..] => (),
     }
 
-    let Ok(pts) = info.frames(pos.saturating_sub(self.data_start_pos));
+    let Ok(pts) = info.frames(pos.within_limits_subtract(self.data_start_pos));
 
     let Ok(value_2) = Packet::new_from_boxed_slice(0, pts, dur, buf.into_boxed_slice());
 
@@ -391,7 +390,7 @@ impl Stream {
     let Ok(actual_ts) = info.actual_ts(ts);
     let seek_pos = self
       .data_start_pos
-      .saturating_add(actual_ts.saturating_mul(info.block_size.get()));
+      .within_limits_add(actual_ts.within_limits_multiply(info.block_size.get()));
 
     match self.reader.seeking() {
       Seeking::Anywhere => {

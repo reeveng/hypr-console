@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::timing::RenderTiming;
 use super::ClassSvgRelation;
 use super::bounds::{
@@ -941,7 +942,7 @@ fn render_class_edge_terminals(
 
         match label
             .as_ref()
-            .filter(|label_2| !text_2.is_empty() && label_2.width > 0.0 && label_2.height > 0.0) {
+            .reject(|label_2| text_2.is_empty() || !(label_2.width > 0.0) || !(label_2.height > 0.0)) {
             Some(label_3) => {
 
 
@@ -1024,7 +1025,7 @@ fn render_class_edge_terminal_group<O: SvgOutput>(
         emitted_style = ctx
             .text_paint
             .map(|paint| paint.style())
-            .filter(|style| !style.is_empty());
+            .reject(|style| style.is_empty());
 
         match emitted_style {
             Some(style) => {

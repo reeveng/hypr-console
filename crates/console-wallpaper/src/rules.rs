@@ -1,5 +1,7 @@
 //! Per-picture overrides for the automatic wallpaper rotation.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -102,6 +104,51 @@ impl<'de> serde::Deserialize<'de> for Tags {
   }
 }
 
+enum Taken {
+  Done(Vec<String>),
+  Full(Vec<String>),
+}
+
+fn take_tags<'de, S: serde::de::SeqAccess<'de>>(reader: &mut S) -> Result<Taken, S::Error> {
+  let mut tags = Vec::new();
+
+  for _ in 0..64 {
+    let next = reader.next_element::<String>()?;
+
+    match next {
+      Some(tag) => accept_tag(&mut tags, tag)?,
+      None => return Ok(Taken::Done(tags)),
+    }
+  }
+
+  Ok(Taken::Full(tags))
+}
+
+fn accept_tag<E: serde::de::Error>(tags: &mut Vec<String>, tag: String) -> Result<(), E> {
+  match tag.len().cmp(&256) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+      tags.push(tag);
+
+      Ok(())
+    }
+    std::cmp::Ordering::Greater => Err(E::custom("wallpaper condition exceeds 256 bytes")),
+  }
+}
+
+fn reject_extra_tag<'de, S: serde::de::SeqAccess<'de>>(
+  reader: &mut S,
+  tags: Vec<String>,
+) -> Result<Tags, S::Error> {
+  let excess = reader.next_element::<serde::de::IgnoredAny>()?;
+
+  match ConditionsLimit::from(excess.is_some()) {
+    ConditionsLimit::Exceeded => Err(serde::de::Error::custom(
+      "wallpaper rule has more than 64 conditions in a category",
+    )),
+    ConditionsLimit::WithinLimit => Ok(Tags(tags)),
+  }
+}
+
 struct ReadTags;
 
 impl<'de> serde::de::Visitor<'de> for ReadTags {
@@ -112,31 +159,11 @@ impl<'de> serde::de::Visitor<'de> for ReadTags {
   }
 
   fn visit_seq<S: serde::de::SeqAccess<'de>>(self, mut reader: S) -> Result<Tags, S::Error> {
-    let mut tags = Vec::new();
+    let taken = take_tags(&mut reader)?;
 
-    for _ in 0..64 {
-      let next = reader.next_element::<String>()?;
-
-      match next {
-        Some(tag) => match tag.len().cmp(&256) {
-          std::cmp::Ordering::Less | std::cmp::Ordering::Equal => tags.push(tag),
-          std::cmp::Ordering::Greater => {
-            return Err(serde::de::Error::custom(
-              "wallpaper condition exceeds 256 bytes",
-            ));
-          }
-        },
-        None => return Ok(Tags(tags)),
-      }
-    }
-
-    let excess = reader.next_element::<serde::de::IgnoredAny>()?;
-
-    match ConditionsLimit::from(excess.is_some()) {
-      ConditionsLimit::Exceeded => Err(serde::de::Error::custom(
-        "wallpaper rule has more than 64 conditions in a category",
-      )),
-      ConditionsLimit::WithinLimit => Ok(Tags(tags)),
+    match taken {
+      Taken::Done(tags) => Ok(Tags(tags)),
+      Taken::Full(tags) => reject_extra_tag(&mut reader, tags),
     }
   }
 }
@@ -162,24 +189,13 @@ impl Rule {
   }
 
   pub fn toggle(&mut self, category: Category, tag: &str) -> Result<(), Never> {
-    let tags = match category {
-      Category::Time => &mut self.sky.0,
-      Category::Weather => &mut self.weather.0,
-      Category::Season => &mut self.season.0,
-      Category::Moon => &mut self.moon.0,
-    };
+    let tags = tags_for(self, category)?;
     let ::core::result::Result::Ok(prior) =
       ::console_core_number_conversion::fixed_index(tags.len());
     tags.retain(|entry| !entry.trim().eq_ignore_ascii_case(tag));
-
-    let Ok(remaining) = ::console_core_number_conversion::fixed_index(tags.len());
-
-    match remaining.cmp(&prior) {
-      std::cmp::Ordering::Equal => tags.push(tag.to_string()),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-    }
-
+    let Ok(()) = restore_if_same(tags, tag, prior);
     self.automatic = true;
+
     Ok(())
   }
 
@@ -210,6 +226,26 @@ impl Rule {
   }
 }
 
+fn tags_for(rule: &mut Rule, category: Category) -> Result<&mut Vec<String>, Never> {
+  Ok(match category {
+    Category::Time => &mut rule.sky.0,
+    Category::Weather => &mut rule.weather.0,
+    Category::Season => &mut rule.season.0,
+    Category::Moon => &mut rule.moon.0,
+  })
+}
+
+fn restore_if_same(tags: &mut Vec<String>, tag: &str, prior: u64) -> Result<(), Never> {
+  let Ok(remaining) = ::console_core_number_conversion::fixed_index(tags.len());
+
+  match remaining.cmp(&prior) {
+    std::cmp::Ordering::Equal => tags.push(tag.to_string()),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
+  }
+
+  Ok(())
+}
+
 pub type Rules = BTreeMap<String, Rule>;
 
 #[must_use = "this effect does nothing until it is run"]
@@ -235,7 +271,7 @@ const MAX_RULE_BYTES: u32 = 16 * 1024;
 
 fn parse(at: &Path, files: &mut impl Reader) -> io::Result<Rule> {
   let bytes =
-    console_core_atomic_writes::read_prefix(at, MAX_RULE_BYTES.saturating_add(1)).run(files)?;
+    console_core_atomic_writes::read_prefix(at, MAX_RULE_BYTES.within_limits_add(1)).run(files)?;
   let Ok(length) = console_core_number_conversion::fitted::<_, u32>(bytes.len());
 
   match length.cmp(&MAX_RULE_BYTES) {
@@ -315,66 +351,118 @@ pub fn installed<Dependency: WallpaperFiles>() -> impl Effect<Rules, Never, Depe
   |wallpapers: &mut Dependency| list_rules(wallpapers)
 }
 
+fn rules_in(
+  here: &std::path::Path,
+  wallpapers: &mut impl WallpaperFiles,
+  rules: &mut Rules,
+) -> Result<(), Never> {
+  match filesystem::read_directory(here).run(wallpapers.files()) {
+    Ok(entries) => keep_rules(here, entries, wallpapers, rules),
+    Err(fault) => {
+      let Ok(()) = unread_rules(here, &fault);
+
+      Ok(())
+    }
+  }
+}
+
+fn unread_rules(here: &std::path::Path, fault: &io::Error) -> Result<(), Never> {
+  match fault.kind().cmp(&io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => Ok(()),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      console_core_logging::warn!("reading {}: {fault}", here.display());
+
+      Ok(())
+    }
+  }
+}
+
+fn keep_rules(
+  here: &std::path::Path,
+  entries: filesystem::ReadDir,
+  wallpapers: &mut impl WallpaperFiles,
+  rules: &mut Rules,
+) -> Result<(), Never> {
+  for entry in entries {
+    let Ok(()) = keep_rule(here, entry, wallpapers, rules);
+  }
+
+  Ok(())
+}
+
+fn keep_rule(
+  here: &std::path::Path,
+  found: io::Result<filesystem::DirectoryEntry>,
+  wallpapers: &mut impl WallpaperFiles,
+  rules: &mut Rules,
+) -> Result<(), Never> {
+  let entry = match found {
+    Ok(entry_2) => entry_2,
+    Err(fault) => {
+      console_core_logging::warn!("reading {}: {fault}", here.display());
+
+      return Ok(());
+    }
+  };
+
+  store_rule(&entry, wallpapers, rules)
+}
+
+fn store_rule(
+  entry: &filesystem::DirectoryEntry,
+  wallpapers: &mut impl WallpaperFiles,
+  rules: &mut Rules,
+) -> Result<(), Never> {
+  let Ok(candidate) = rule_name(entry);
+  let name = match candidate {
+    Some(name) => name,
+    None => return Ok(()),
+  };
+  let Ok(picture) = place::picture(&name).run(wallpapers);
+
+  match place::FileStatus::from(picture.is_some()) {
+    place::FileStatus::File => insert_rule(entry, &name, wallpapers, rules),
+    place::FileStatus::Other => Ok(()),
+  }
+}
+
+fn rule_name(entry: &filesystem::DirectoryEntry) -> Result<Option<String>, Never> {
+  let file = entry.file_name();
+
+  Ok(
+    file
+      .to_str()
+      .and_then(|file_2| file_2.strip_suffix(".toml"))
+      .map(str::to_string),
+  )
+}
+
+fn insert_rule(
+  entry: &filesystem::DirectoryEntry,
+  name: &str,
+  wallpapers: &mut impl WallpaperFiles,
+  rules: &mut Rules,
+) -> Result<(), Never> {
+  let Ok(rule) = read(&entry.path(), wallpapers.files());
+
+  match rule {
+    Some(rule_2) => {
+      rules.insert(name.to_string(), rule_2);
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
 fn list_rules(wallpapers: &mut impl WallpaperFiles) -> Result<Rules, Never> {
   let Ok(directory) = directory().run(wallpapers.places());
   let mut rules = Rules::new();
-
   let here = match directory {
     Some(matched_directory) => matched_directory,
     ::core::option::Option::None => return Ok(rules),
   };
-
-  let entries = match filesystem::read_directory(&here).run(wallpapers.files()) {
-    Ok(entries) => entries,
-    Err(fault) => {
-      match fault.kind().cmp(&io::ErrorKind::NotFound) {
-        std::cmp::Ordering::Equal => {}
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          console_core_logging::warn!("reading {}: {fault}", here.display());
-        }
-      }
-
-      return Ok(rules);
-    }
-  };
-
-  for entry in entries {
-    let entry_3 = match entry {
-      Ok(entry_2) => entry_2,
-      Err(fault) => {
-        console_core_logging::warn!("reading {}: {fault}", here.display());
-        continue;
-      }
-    };
-    let file = entry_3.file_name();
-
-    let name = {
-      let optional_name = file
-        .to_str()
-        .and_then(|file_2| file_2.strip_suffix(".toml"));
-
-      match optional_name {
-        Some(matched_name) => matched_name,
-        ::core::option::Option::None => continue,
-      }
-    };
-
-    let Ok(picture) = place::picture(name).run(wallpapers);
-
-    match place::FileStatus::from(picture.is_some()) {
-      place::FileStatus::File => {
-        let Ok(rule) = read(&entry_3.path(), wallpapers.files());
-
-        match rule {
-          Some(rule_2) => {
-            rules.insert(name.to_string(), rule_2);
-          }
-          ::core::option::Option::None => {}
-        }
-      }
-      place::FileStatus::Other => {}
-    }
-  }
+  let Ok(()) = rules_in(&here, wallpapers, &mut rules);
 
   Ok(rules)
 }
@@ -385,13 +473,13 @@ pub fn pick<'a>(
   outside: &Outside,
   turn: Turn,
 ) -> Result<Option<&'a str>, Never> {
-  let configured = rules.iter().filter_map(|(name, rule)| {
+  let configured = rules.iter().flat_map(|(name, rule)| {
     let Ok(matched) = rule.specificity(outside);
     matched.map(|score| (name.as_str(), score))
   });
   let defaults = bundled
     .iter()
-    .filter(|picture| !rules.contains_key(&picture.name));
+    .reject(|picture| rules.contains_key(&picture.name));
   let Ok(rotation) = choose::rotate(configured, turn);
 
   match rotation {

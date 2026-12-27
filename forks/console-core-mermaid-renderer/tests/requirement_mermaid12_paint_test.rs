@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -66,7 +67,7 @@ fn requirement_neo_markers_and_divider_use_source_paint_rules() {
             .unwrap();
         for shape in contains
             .descendants()
-            .filter(|node| node.has_tag_name("circle") || node.has_tag_name("line"))
+            .reject(|node| !node.has_tag_name("circle") && !node.has_tag_name("line"))
         {
             assert_eq!(
                 shape.attribute("stroke-width"),
@@ -86,7 +87,7 @@ fn requirement_neo_markers_and_divider_use_source_paint_rules() {
             .find(|node| node.attribute("class") == Some("divider"))
             .unwrap();
         assert_eq!(
-            divider.children().filter(|node| node.is_element()).count(),
+            divider.children().reject(|node| !node.is_element()).count(),
             if look == "neo" { 2 } else { 1 }
         );
         if look == "neo" {

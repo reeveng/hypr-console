@@ -1,0 +1,15 @@
+[package]
+name = "console-operating-system-linux-notifications"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Deliver desktop notifications with notify-send."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-core-external-programs.workspace = true
+console-core-never.workspace = true
+console-program-contract.workspace = true
+
+[lints]
+workspace = true

@@ -6,6 +6,7 @@
 //! until then the stream is walked on from the second byte of what was
 //! rejected, so that the same junk is not synced to twice.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::errors::decode_error;
 use console_core_audio_decoding_interfaces::errors::{Error, Result};
 use console_core_audio_decoding_interfaces::io::{
@@ -64,7 +65,7 @@ pub fn read_mpeg_frame(reader: &mut MediaSourceStream) -> Result<(FrameHeader, V
   let (header, word) = finished(found)?;
 
   match ::core::cmp::PartialOrd::partial_cmp(
-    &(u64::from(header.frame_size).saturating_add(u64::from(MPEG_HEADER_LEN))),
+    &(u64::from(header.frame_size).within_limits_add(u64::from(MPEG_HEADER_LEN))),
     &(MAX_MPEG_FRAME_SIZE),
   ) {
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
@@ -128,9 +129,9 @@ fn strict_attempt(reader: &mut MediaSourceStream) -> Result<Option<(FrameHeader,
     Following::Foreign => {
       let rewind = header
         .frame_size
-        .saturating_add(MPEG_HEADER_LEN)
-        .saturating_add(MPEG_HEADER_LEN)
-        .saturating_sub(1);
+        .within_limits_add(MPEG_HEADER_LEN)
+        .within_limits_add(MPEG_HEADER_LEN)
+        .within_limits_subtract(1);
       let Ok(()) = reader.seek_buffered_rev(u64::from(rewind));
 
       Ok(None)
@@ -177,21 +178,21 @@ fn tabulated(reader: &mut MediaSourceStream) -> Result<u64> {
 
   reader.ignore_bytes(u64::from(header.frame_size))?;
 
-  Ok(u64::from(header.frame_size.saturating_add(MPEG_HEADER_LEN)))
+  Ok(u64::from(header.frame_size.within_limits_add(MPEG_HEADER_LEN)))
 }
 
 pub fn estimate_num_mpeg_frames(reader: &mut MediaSourceStream) -> Infallible<Option<u64>> {
   let start_pos = reader.pos();
 
-  let total_len = reader.byte_len().map(|len| len.saturating_sub(start_pos));
+  let total_len = reader.byte_len().map(|len| len.within_limits_subtract(start_pos));
 
   let counted = iterate((&mut *reader, Tally::default()), |(reader_2, tally)| {
     Ok(match tabulated(reader_2) {
       Err(_unreadable) => Step::Halt(None),
       Ok(frame_len) => {
         let tally_2 = Tally {
-          len: tally.len.saturating_add(frame_len),
-          frames: tally.frames.saturating_add(1),
+          len: tally.len.within_limits_add(frame_len),
+          frames: tally.frames.within_limits_add(1),
         };
 
         match (tally_2.frames.cmp(&MAX_FRAMES), tally_2.len.cmp(&MAX_LEN)) {
@@ -204,7 +205,7 @@ pub fn estimate_num_mpeg_frames(reader: &mut MediaSourceStream) -> Infallible<Op
     })
   });
 
-  let back = reader.pos().saturating_sub(start_pos);
+  let back = reader.pos().within_limits_subtract(start_pos);
   let Ok(()) = reader.seek_buffered_rev(back);
 
   Ok(match (counted, total_len) {

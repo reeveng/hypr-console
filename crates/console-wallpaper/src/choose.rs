@@ -28,6 +28,7 @@
 //! arbitrary, and it is arbitrary in a way someone can see and reorder, which
 //! is more than picking at random would give them.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::io;
 use std::path::PathBuf;
 
@@ -142,7 +143,7 @@ pub(super) fn specificity(tags: [&[String]; 4], outside: &Outside) -> Result<Opt
       TagMatch::Included => {}
     }
 
-    score = score.saturating_add(1);
+    score = score.within_limits_add(1);
   }
 
   Ok(Some(score))
@@ -170,25 +171,21 @@ pub struct Set {
   pub pictures: Vec<Picture>,
 }
 
-pub(super) fn rotate<T: Copy>(
-  matches: impl Iterator<Item = (T, u32)>,
-  turn: Turn,
-) -> Result<Option<T>, Never> {
-  let mut standing = Vec::new();
-  let mut best = 0;
-
-  for (picture, score) in matches {
-    match score.cmp(&best) {
-      std::cmp::Ordering::Greater => {
-        standing.clear();
-        best = score;
-        standing.push(picture);
-      }
-      std::cmp::Ordering::Equal => standing.push(picture),
-      std::cmp::Ordering::Less => {}
+fn keep_best<T>(standing: &mut Vec<T>, best: &mut u32, picture: T, score: u32) -> Result<(), Never> {
+  match score.cmp(best) {
+    std::cmp::Ordering::Greater => {
+      standing.clear();
+      *best = score;
+      standing.push(picture);
     }
+    std::cmp::Ordering::Equal => standing.push(picture),
+    std::cmp::Ordering::Less => {}
   }
 
+  Ok(())
+}
+
+fn standing_at<T: Copy>(standing: &[T], turn: Turn) -> Result<Option<T>, Never> {
   let Ok(count) = fitted::<_, u64>(standing.len());
   let round = match turn.0.checked_rem(count) {
     Some(round) => round,
@@ -197,6 +194,20 @@ pub(super) fn rotate<T: Copy>(
   let Ok(at) = index(round);
 
   Ok(standing.get(at).copied())
+}
+
+pub(super) fn rotate<T: Copy>(
+  matches: impl Iterator<Item = (T, u32)>,
+  turn: Turn,
+) -> Result<Option<T>, Never> {
+  let mut standing = Vec::new();
+  let mut best = 0;
+
+  for (picture, score) in matches {
+    let Ok(()) = keep_best(&mut standing, &mut best, picture, score);
+  }
+
+  standing_at(&standing, turn)
 }
 
 pub fn choose<'a>(
@@ -213,7 +224,7 @@ pub(super) fn choose_from<'a>(
   turn: Turn,
 ) -> Result<Option<&'a Picture>, Never> {
   rotate(
-    pictures.filter_map(|picture| {
+    pictures.flat_map(|picture| {
       let tags = [
         ::core::convert::AsRef::<[_]>::as_ref(&picture.sky),
         &picture.weather,
@@ -402,25 +413,20 @@ where
   move |wallpapers: &mut Dependency| still_picture(outside, turn, wallpapers)
 }
 
-fn still_picture<Dependency: WallpaperFiles>(
-  outside: &Outside,
-  turn: Turn,
+fn loaded_pictures(set: &Option<Set>) -> Result<&[Picture], Never> {
+  Ok(match set {
+    Some(table) => &table.pictures,
+    None => &[],
+  })
+}
+
+fn placed<Dependency: WallpaperFiles>(
+  name: &str,
   wallpapers: &mut Dependency,
 ) -> Result<Option<PathBuf>, Never>
 where
   Dependency::Files: WorkingDirectory,
 {
-  let Ok(set) = Set::load().run(wallpapers.files());
-  let pictures: &[Picture] = match &set {
-    Some(table) => &table.pictures,
-    None => &[],
-  };
-  let Ok(rules) = crate::rules::installed().run(wallpapers);
-  let Ok(picked) = crate::rules::pick(&rules, pictures, outside, turn);
-  let name = match picked {
-    Some(name) => name,
-    None => return Ok(None),
-  };
   let Ok(found) = place::picture(name).run(wallpapers);
   let (moving, still) = match found {
     Some(picture) => picture,
@@ -432,6 +438,26 @@ where
     FileStatus::File => still,
     FileStatus::Other => moving,
   }))
+}
+
+fn still_picture<Dependency: WallpaperFiles>(
+  outside: &Outside,
+  turn: Turn,
+  wallpapers: &mut Dependency,
+) -> Result<Option<PathBuf>, Never>
+where
+  Dependency::Files: WorkingDirectory,
+{
+  let Ok(set) = Set::load().run(wallpapers.files());
+  let Ok(pictures) = loaded_pictures(&set);
+  let Ok(rules) = crate::rules::installed().run(wallpapers);
+  let Ok(picked) = crate::rules::pick(&rules, pictures, outside, turn);
+  let name = match picked {
+    Some(name) => name,
+    None => return Ok(None),
+  };
+
+  placed(name, wallpapers)
 }
 
 pub fn pick<'a>(
@@ -814,57 +840,51 @@ mod tests {
     }
   }
 
+  struct HomeDirectory {
+    path: PathBuf,
+    files: place::LocalFiles,
+  }
+
+  impl Locations for HomeDirectory {
+    fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
+      Ok(match name {
+        console_core_places::HOME => Some(self.path.as_os_str().to_os_string()),
+        _ => None,
+      })
+    }
+
+    fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
+      Ok(match name {
+        "XDG_RUNTIME_DIR" => self.path.to_str().map(str::to_owned),
+        _ => None,
+      })
+    }
+
+    fn user_id(&mut self) -> Result<u32, Never> {
+      Ok(1000)
+    }
+
+    fn user_directories(&mut self, _at: &Path) -> Result<Stored, Never> {
+      Ok(Stored::Absent)
+    }
+  }
+
+  impl WallpaperFiles for HomeDirectory {
+    type Places = Self;
+    type Files = place::LocalFiles;
+
+    fn places(&mut self) -> &mut Self {
+      self
+    }
+
+    fn files(&mut self) -> &mut Self::Files {
+      &mut self.files
+    }
+  }
+
   #[test]
   fn wallpaper_selection_and_scenes_use_the_supplied_home() -> Result<(), Box<dyn Error>> {
-    struct HomeDirectory {
-      path: PathBuf,
-      files: place::LocalFiles,
-    }
-
-    impl Locations for HomeDirectory {
-      fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
-        Ok(match name {
-          console_core_places::HOME => Some(self.path.as_os_str().to_os_string()),
-          _ => None,
-        })
-      }
-
-      fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
-        Ok(match name {
-          "XDG_RUNTIME_DIR" => self.path.to_str().map(str::to_owned),
-          _ => None,
-        })
-      }
-
-      fn user_id(&mut self) -> Result<u32, Never> {
-        Ok(1000)
-      }
-
-      fn user_directories(&mut self, _at: &Path) -> Result<Stored, Never> {
-        Ok(Stored::Absent)
-      }
-    }
-
-    impl WallpaperFiles for HomeDirectory {
-      type Places = Self;
-      type Files = place::LocalFiles;
-
-      fn places(&mut self) -> &mut Self {
-        self
-      }
-
-      fn files(&mut self) -> &mut Self::Files {
-        &mut self.files
-      }
-    }
-
-    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("wallpaper-selection"),
-    )?;
-    let mut home = HomeDirectory {
-      path,
-      files: place::LocalFiles,
-    };
+    let mut home = prepared_home()?;
     let asked = Wanted {
       selection: Selection::Live("snow".to_string()),
       picture: "star-ride".to_string(),
@@ -878,16 +898,32 @@ mod tests {
     assert_eq!(crate::scene::selected(&saved).run(&mut home), Ok(None));
 
     check_scenes(&saved, &mut home)?;
+    publish_both(&mut home)?;
 
+    place::LocalFiles::run(filesystem::remove_folder_tree(&home.path))?;
+
+    Ok(())
+  }
+
+  fn prepared_home() -> Result<HomeDirectory, Box<dyn Error>> {
+    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("wallpaper-selection"),
+    )?;
+
+    Ok(HomeDirectory {
+      path,
+      files: place::LocalFiles,
+    })
+  }
+
+  fn publish_both(home: &mut HomeDirectory) -> Result<(), Box<dyn Error>> {
     let weather = home.path.join("console/wallpaper-weather");
 
     for (observed, expected) in [(Weather::Rain, "rain"), (Weather::Clear, "clear")] {
-      crate::scene::publish_weather(observed).run(&mut home)?;
+      crate::scene::publish_weather(observed).run(home)?;
       let Ok(stored) = console_core_atomic_writes::read(&weather).run(home.files());
       assert_eq!(stored, Stored::Text(expected.to_string()));
     }
-
-    place::LocalFiles::run(filesystem::remove_folder_tree(&home.path))?;
 
     Ok(())
   }

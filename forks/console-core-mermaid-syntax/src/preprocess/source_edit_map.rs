@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(feature = "editor-facts")]
 use crate::{EditorExpectedSyntax, EditorExpectedSyntaxKind};
 use crate::{OperationControl, OperationControlResult, SourceSpan};
@@ -72,7 +74,7 @@ impl PreprocessedSource {
         let mut text = String::with_capacity(source.len());
         let mut chunk_start = 0usize;
 
-        while source.len().saturating_sub(chunk_start) >= CONTROLLED_EDIT_REBUILD_CHECKPOINT_BYTES {
+        while source.len().within_limits_subtract(chunk_start) >= CONTROLLED_EDIT_REBUILD_CHECKPOINT_BYTES {
             let mut chunk_end = chunk_start.wrapping_add(CONTROLLED_EDIT_REBUILD_CHECKPOINT_BYTES);
 
             while !source.is_char_boundary(chunk_end) {
@@ -122,7 +124,7 @@ impl PreprocessedSource {
     pub(super) fn record_frontmatter_removal(&mut self, end: usize) {
         match (self.text[..end]
             .bytes()
-            .filter(|byte| *byte == b'\n')
+            .reject(|byte| *byte != b'\n')
             .count(), &mut self.frontmatter_line_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         self.first_line_column_offset = 0;
@@ -290,8 +292,8 @@ impl PreprocessedSource {
         let mut text = String::with_capacity(
             old_text
                 .len()
-                .saturating_sub(removed_bytes)
-                .saturating_add(replacement_bytes),
+                .within_limits_subtract(removed_bytes)
+                .within_limits_add(replacement_bytes),
         );
         let mut builder = EditMapBuilder::new(old_map.original_len);
         let mut cursor = 0usize;
@@ -362,7 +364,7 @@ impl<'a> ControlledEditRebuildCheckpoints<'a> {
 
         while start < value.len() {
             let remaining_budget = CONTROLLED_EDIT_REBUILD_CHECKPOINT_BYTES
-                .saturating_sub(self.bytes_since_checkpoint);
+                .within_limits_subtract(self.bytes_since_checkpoint);
 
             match remaining_budget {
                 0 => {
@@ -372,7 +374,7 @@ impl<'a> ControlledEditRebuildCheckpoints<'a> {
                 _ => {},
             }
 
-            let mut end = start.saturating_add(remaining_budget).min(value.len());
+            let mut end = start.within_limits_add(remaining_budget).min(value.len());
 
             while end > start && !value.is_char_boundary(end) {
                 end = ::core::primitive::usize::wrapping_sub(end, 1);
@@ -551,7 +553,7 @@ impl SourceEditMap {
             .partition_point(|segment| segment.output.end <= offset);
         self.segments
             .get(index)
-            .filter(|segment| segment.output.start <= offset && offset < segment.output.end)
+            .reject(|segment| !(segment.output.start <= offset) || !(offset < segment.output.end))
     }
 
     #[must_use]
@@ -562,7 +564,7 @@ impl SourceEditMap {
             .checked_sub(1)?;
         self.segments
             .get(index)
-            .filter(|segment| segment.output.start < offset && offset <= segment.output.end)
+            .reject(|segment| !(segment.output.start < offset) || !(offset <= segment.output.end))
     }
 
     #[must_use]
@@ -602,7 +604,7 @@ impl SourceEditMap {
         self.unmapped_output_ranges.iter().eq(self
             .segments
             .iter()
-            .filter(|segment| segment.mapping == SegmentMapping::Unmapped)
+            .reject(|segment| segment.mapping != SegmentMapping::Unmapped)
             .map(|segment| &segment.output))
     }
 
@@ -811,7 +813,7 @@ impl EditMapCursor {
     ) -> Option<&'a EditMapGap> {
         old.gaps
             .get(self.lookup_gap_index)
-            .filter(|gap| gap.output_offset == offset)
+            .reject(|gap| gap.output_offset != offset)
     }
 
     fn original_at_start(
@@ -843,7 +845,7 @@ impl EditMapCursor {
         Ok(old
             .segments
             .get(self.lookup_segment_index)
-            .filter(|segment| segment.output.start <= offset && offset < segment.output.end)
+            .reject(|segment| !(segment.output.start <= offset) || !(offset < segment.output.end))
             .and_then(|segment| segment.original_at_start(offset)))
     }
 
@@ -887,7 +889,7 @@ impl EditMapCursor {
             .lookup_segment_index
             .checked_sub(1)
             .and_then(|index| old.segments.get(index))
-            .filter(|segment| segment.output.start < offset && offset <= segment.output.end)
+            .reject(|segment| !(segment.output.start < offset) || !(offset <= segment.output.end))
             .and_then(|segment| segment.original_at_end(offset)))
     }
 
@@ -913,7 +915,7 @@ impl EditMapCursor {
         Ok(old
             .segments
             .get(self.lookup_segment_index)
-            .filter(|segment| segment.output.start <= offset && offset < segment.output.end)
+            .reject(|segment| !(segment.output.start <= offset) || !(offset < segment.output.end))
             .map_or(old.original_len, |segment| segment.original.start))
     }
 
@@ -1320,8 +1322,8 @@ fn assert_valid_edits_controlled(
         assert!(edit.range.end <= source.len(), "source edit out of bounds");
         assert!(source.is_char_boundary(edit.range.start));
         assert!(source.is_char_boundary(edit.range.end));
-        replacement_bytes = replacement_bytes.saturating_add(edit.replacement.len());
-        removed_bytes = removed_bytes.saturating_add(::core::primitive::usize::wrapping_sub(edit.range.end, edit.range.start));
+        replacement_bytes = replacement_bytes.within_limits_add(edit.replacement.len());
+        removed_bytes = removed_bytes.within_limits_add(::core::primitive::usize::wrapping_sub(edit.range.end, edit.range.start));
         cursor = edit.range.end;
     }
 
@@ -1772,7 +1774,7 @@ mod tests {
     fn comment_line_deletions(text: &str, prefix: &str) -> Vec<SourceEdit> {
         let mut line_start = 0usize;
         text.split_inclusive('\n')
-            .filter_map(|line| {
+            .flat_map(|line| {
                 let range = line_start..line_start + line.len();
                 line_start = range.end;
                 line.starts_with(prefix).then(|| SourceEdit::delete(range))

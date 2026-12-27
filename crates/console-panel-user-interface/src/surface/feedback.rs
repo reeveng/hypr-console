@@ -1,5 +1,7 @@
 //! Save just the marker background until the same panel needs another full draw.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::page::Same;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -193,16 +195,16 @@ impl Backdrop {
         }
       };
       let Ok(radius) = fitted::<_, i32>(line.width.div_ceil(2));
-      let left = line.from.x.min(line.to.x).saturating_sub(radius);
-      let top = line.from.y.min(line.to.y).saturating_sub(radius);
-      let right = line.from.x.max(line.to.x).saturating_add(radius);
-      let bottom = line.from.y.max(line.to.y).saturating_add(radius);
-      let Ok(width) = fitted::<_, u32>(right.saturating_sub(left));
-      let Ok(height) = fitted::<_, u32>(bottom.saturating_sub(top));
+      let left = line.from.x.min(line.to.x).within_limits_subtract(radius);
+      let top = line.from.y.min(line.to.y).within_limits_subtract(radius);
+      let right = line.from.x.max(line.to.x).within_limits_add(radius);
+      let bottom = line.from.y.max(line.to.y).within_limits_add(radius);
+      let Ok(width) = fitted::<_, u32>(right.within_limits_subtract(left));
+      let Ok(height) = fitted::<_, u32>(bottom.within_limits_subtract(top));
       let Ok(affected) = geometry.area(Part {
         at: Point {
-          x: left.saturating_sub(origin.x),
-          y: top.saturating_sub(origin.y),
+          x: left.within_limits_subtract(origin.x),
+          y: top.within_limits_subtract(origin.y),
         },
         size: Size { width, height },
       });
@@ -210,10 +212,10 @@ impl Backdrop {
       match affected {
         Some(area) => {
           let padded = Area {
-            left: area.left.saturating_sub(1),
-            top: area.top.saturating_sub(1),
-            right: area.right.saturating_add(1).min(frame.device.width),
-            bottom: area.bottom.saturating_add(1).min(frame.device.height),
+            left: area.left.within_limits_subtract(1),
+            top: area.top.within_limits_subtract(1),
+            right: area.right.within_limits_add(1).min(frame.device.width),
+            bottom: area.bottom.within_limits_add(1).min(frame.device.height),
           };
           bounds = Some(match bounds {
             Some(before) => {
@@ -327,7 +329,7 @@ impl Backdrop {
           None => {}
         }
 
-        let moved = next.filter(|&area| Some(area) != *covered);
+        let moved = next.reject(|&area| Some(area) == *covered);
 
         match (next, moved) {
           (None, _) => *saved = None,

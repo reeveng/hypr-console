@@ -55,3 +55,6 @@ default-features = false
 
 [lints]
 workspace = true
+
+[dependencies]
+console-core-arithmetic.workspace = true

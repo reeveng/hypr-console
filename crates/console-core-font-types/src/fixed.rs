@@ -23,6 +23,8 @@
 //! The six types share one definition, so it is written once as a macro; the body is held to the
 //! rules as though the lints could see inside it, which they mostly cannot.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsPower;
 use console_core_never::Never;
 use console_core_number_conversion::{
   Float, fitted, index, narrow_f32, toward_zero_i32, toward_zero_i64,
@@ -164,8 +166,9 @@ macro_rules! fixed_impl {
       }
 
       #[inline(always)]
-      pub const fn saturating_add(self, other: Self) -> Result<Self, Never> {
-        Ok(Self(self.0.saturating_add(other.0)))
+      pub const fn within_limits_add(self, other: Self) -> Result<Self, Never> {
+        let Ok(value) = WithinLimits(self.0).add(other.0);
+        Ok(Self(value))
       }
 
       #[inline(always)]
@@ -182,8 +185,9 @@ macro_rules! fixed_impl {
       }
 
       #[inline(always)]
-      pub const fn saturating_sub(self, other: Self) -> Result<Self, Never> {
-        Ok(Self(self.0.saturating_sub(other.0)))
+      pub const fn within_limits_subtract(self, other: Self) -> Result<Self, Never> {
+        let Ok(value) = WithinLimits(self.0).subtract(other.0);
+        Ok(Self(value))
       }
 
       #[inline(always)]
@@ -415,7 +419,7 @@ fn fmt_shortest(raw: i64, fract_bits: u32, f: &mut fmt::Formatter) -> fmt::Resul
     fract_bits,
   };
   let Ok(decimal) = exact.shortest();
-  let pow = TEN.saturating_pow(decimal.places);
+  let pow = TEN.within_limits_raise_to_power(decimal.places);
   let mut written = Written {
     held: [0; 32],
     length: 0,

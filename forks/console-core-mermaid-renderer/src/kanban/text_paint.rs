@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -134,7 +135,7 @@ impl KanbanTextPaintPlan {
 
         for section in sections {
             let facts = &section.visible_style_facts;
-            work.charge(1usize.saturating_add(facts.visible_run_count()))?;
+            work.charge(1usize.within_limits_add(facts.visible_run_count()))?;
             ownership.record(
                 facts.parse_valid(),
                 facts.visible_run_count(),
@@ -152,7 +153,7 @@ impl KanbanTextPaintPlan {
                 &item.ticket.visible_style_facts,
                 &item.assigned.visible_style_facts,
             ] {
-                work.charge(1usize.saturating_add(facts.visible_run_count()))?;
+                work.charge(1usize.within_limits_add(facts.visible_run_count()))?;
                 ownership.record(
                     facts.parse_valid(),
                     facts.visible_run_count(),

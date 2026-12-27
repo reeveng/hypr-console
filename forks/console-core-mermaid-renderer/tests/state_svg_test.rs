@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 type FamilyFixture = (
     merman_model::presentation::PresentationDiagram,
     merman_render::LayoutOptions,
@@ -127,7 +129,7 @@ fn assert_state_rough_path_pair(
         || {
             if container
                 .children()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .count()
                 == 2
             {
@@ -139,7 +141,7 @@ fn assert_state_rough_path_pair(
                         node.has_tag_name("g")
                             && node
                                 .children()
-                                .filter(|child| child.has_tag_name("path"))
+                                .reject(|child| !child.has_tag_name("path"))
                                 .count()
                                 == 2
                     })
@@ -174,7 +176,7 @@ fn assert_state_rough_path_pair(
     );
     let paths = pair
         .children()
-        .filter(|node| node.has_tag_name("path"))
+        .reject(|node| !node.has_tag_name("path"))
         .collect::<Vec<_>>();
     let [fill_path, stroke_path] = paths.as_slice() else {
         panic!("expected exactly two direct State rough paths under {pair_class:?}");
@@ -207,10 +209,10 @@ fn state_effect_filter_regions(svg: &str) -> Vec<(f64, f64, [f64; 4])> {
     let document = roxmltree::Document::parse(svg).expect("valid themed State SVG XML");
     let mut regions = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect")
-                && node.attribute("class") == Some("basic label-container")
-                && node.attribute("filter").is_some()
+        .reject(|node| {
+            !node.has_tag_name("rect")
+                || node.attribute("class") != Some("basic label-container")
+                || node.attribute("filter").is_none()
         })
         .map(|rect| {
             let filter_id = rect
@@ -1819,7 +1821,7 @@ fn state_note_rough_paths(svg: &str) -> Vec<String> {
         })
         .expect("State note outer path group")
         .children()
-        .filter(|node| node.has_tag_name("path"))
+        .reject(|node| !node.has_tag_name("path"))
         .map(|node| {
             node.attribute("d")
                 .expect("State note rough path")
@@ -1914,9 +1916,9 @@ fn state_svg_derives_safe_typed_drop_shadow_regions_for_classic_state_nodes() {
     let document = roxmltree::Document::parse(&svg).expect("valid themed State SVG XML");
     let filters = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("filter")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("filter")
+                || !node
                     .attribute("id")
                     .is_some_and(|id| id.ends_with("-theme-effect-state-hard-shadow"))
         })
@@ -1927,7 +1929,7 @@ fn state_svg_derives_safe_typed_drop_shadow_regions_for_classic_state_nodes() {
         .map(|filter| {
             let primitives = filter
                 .children()
-                .filter(|node| node.is_element())
+                .reject(|node| !node.is_element())
                 .collect::<Vec<_>>();
             assert_eq!(primitives.len(), 1);
             let shadow = primitives[0];
@@ -1943,8 +1945,8 @@ fn state_svg_derives_safe_typed_drop_shadow_regions_for_classic_state_nodes() {
     assert_eq!(filter_ids.len(), 2);
     let referenced_filter_ids = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect") && node.attribute("class") == Some("basic label-container")
+        .reject(|node| {
+            !node.has_tag_name("rect") || node.attribute("class") != Some("basic label-container")
         })
         .map(|node| {
             node.attribute("filter")
@@ -2052,9 +2054,9 @@ fn state_svg_soft_shadow_uses_four_sigma_regions_and_expands_the_root_viewbox() 
 
     let filters = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("filter")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("filter")
+                || !node
                     .attribute("id")
                     .is_some_and(|id| id.ends_with("-theme-effect-state-soft-shadow"))
         })
@@ -2701,7 +2703,7 @@ fn state_neo_note_stroke_yields_to_the_shared_node_border_owner() {
             .expect("Neo State note group");
         let stroke_path = note
             .descendants()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .nth(1)
             .expect("Neo State note stroke path");
 
@@ -2772,7 +2774,7 @@ fn state_neo_note_stroke_does_not_yield_to_state_border() {
         })
         .and_then(|note| {
             note.descendants()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .nth(1)
         })
         .expect("Neo State note stroke path");
@@ -3330,7 +3332,7 @@ fn state_neo_composite_body_fill_uses_its_winning_background_owner() {
                         .attribute("style")
                         .unwrap_or_default()
                         .split(';')
-                        .filter_map(|declaration| declaration.split_once(':'))
+                        .flat_map(|declaration| declaration.split_once(':'))
                         .find_map(|(property, value)| {
                             (property.trim() == "fill").then(|| value.trim())
                         });
@@ -3735,7 +3737,7 @@ fn state_special_terminal_owners_follow_shape_look_and_inner_outer_branch() {
                     .and_then(|outer| {
                         outer
                             .children()
-                            .filter(|node| node.has_tag_name("path"))
+                            .reject(|node| !node.has_tag_name("path"))
                             .nth(1)
                     }),
                 SpecialPart::EndInnerFill => document
@@ -3754,7 +3756,7 @@ fn state_special_terminal_owners_follow_shape_look_and_inner_outer_branch() {
                     .and_then(|inner| {
                         inner
                             .children()
-                            .filter(|node| node.has_tag_name("path"))
+                            .reject(|node| !node.has_tag_name("path"))
                             .nth(1)
                     }),
                 SpecialPart::NamedFill(id) => document
@@ -3777,7 +3779,7 @@ fn state_special_terminal_owners_follow_shape_look_and_inner_outer_branch() {
                     .and_then(|group| {
                         group
                             .descendants()
-                            .filter(|node| node.has_tag_name("path"))
+                            .reject(|node| !node.has_tag_name("path"))
                             .nth(1)
                     }),
             }
@@ -3919,7 +3921,7 @@ fn state_neo_global_node_gradient_owns_rough_special_path_strokes() {
                     .and_then(|outer| {
                         outer
                             .children()
-                            .filter(|node| node.has_tag_name("path"))
+                            .reject(|node| !node.has_tag_name("path"))
                             .nth(1)
                     }),
                 Terminal::EndInner => document
@@ -3931,7 +3933,7 @@ fn state_neo_global_node_gradient_owns_rough_special_path_strokes() {
                     .and_then(|inner| {
                         inner
                             .children()
-                            .filter(|node| node.has_tag_name("path"))
+                            .reject(|node| !node.has_tag_name("path"))
                             .nth(1)
                     }),
                 Terminal::Named(id) => document
@@ -3945,7 +3947,7 @@ fn state_neo_global_node_gradient_owns_rough_special_path_strokes() {
                     .and_then(|group| {
                         group
                             .descendants()
-                            .filter(|node| node.has_tag_name("path"))
+                            .reject(|node| !node.has_tag_name("path"))
                             .nth(1)
                     }),
             }
@@ -3979,7 +3981,7 @@ fn state_neo_global_node_gradient_owns_rough_special_path_strokes() {
                 .expect("the final CSS gradient reference must resolve");
             let stops = gradient
                 .children()
-                .filter(|node| node.has_tag_name("stop"))
+                .reject(|node| !node.has_tag_name("stop"))
                 .map(|node| (node.attribute("offset"), node.attribute("stop-color")))
                 .collect::<Vec<_>>();
             assert_eq!(
@@ -4204,7 +4206,7 @@ fn state_structural_direct_paints_remain_applied_without_terminal_provenance() {
                 .and_then(|outer| {
                     outer
                         .children()
-                        .filter(|node| node.has_tag_name("path"))
+                        .reject(|node| !node.has_tag_name("path"))
                         .nth(1)
                 }),
             Terminal::EndInnerFill => document
@@ -4476,7 +4478,7 @@ Second --> Third: second transition
                 .attribute("style")
                 .expect("fallback viewport style")
                 .split(';')
-                .filter_map(|declaration| declaration.split_once(':'))
+                .flat_map(|declaration| declaration.split_once(':'))
                 .any(|(property, value)| {
                     property.trim() == "overflow" && value.trim() == source_overflow
                 }),
@@ -4484,10 +4486,10 @@ Second --> Third: second transition
         );
         let fallback_rects = fallback_viewport
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("rect")
-                    && node.attribute("data-merman-fallback-occurrence")
-                        == Some(occurrence.as_str())
+            .reject(|node| {
+                !node.has_tag_name("rect")
+                    || node.attribute("data-merman-fallback-occurrence")
+                        != Some(occurrence.as_str())
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -4503,7 +4505,7 @@ Second --> Third: second transition
                 .attribute("style")
                 .expect("bound background style")
                 .split(';')
-                .filter_map(|declaration| declaration.split_once(':'))
+                .flat_map(|declaration| declaration.split_once(':'))
                 .any(|(property, value)| {
                     property.trim() == "fill" && value.trim() == expected_fill
                 }),
@@ -4625,7 +4627,7 @@ fn state_transition_inline_stroke(svg: &str) -> Option<String> {
     let document = roxmltree::Document::parse(svg).expect("valid State SVG");
     let edges = document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .collect::<Vec<_>>();
     let [edge] = edges.as_slice() else {
         panic!("expected one State transition terminal: {svg}");
@@ -4633,7 +4635,7 @@ fn state_transition_inline_stroke(svg: &str) -> Option<String> {
     edge.attribute("style")
         .unwrap_or_default()
         .split(';')
-        .filter_map(|declaration| declaration.split_once(':'))
+        .flat_map(|declaration| declaration.split_once(':'))
         .find(|(property, _)| property.trim() == "stroke")
         .map(|(_, value)| value.trim().to_owned())
 }
@@ -4731,13 +4733,13 @@ fn native_state_svg_mixed_emphasis_retains_node_and_edge_runs() {
                 .unwrap_or_else(|| panic!("missing {owner} terminal: {svg}"));
             let rows = terminal
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("text-outer-tspan row"))
+                .reject(|node| node.attribute("class") != Some("text-outer-tspan row"))
                 .collect::<Vec<_>>();
             assert_eq!(rows.len(), expected_rows, "{owner}: {svg}");
             for row in rows {
                 let runs = row
                     .children()
-                    .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+                    .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
                     .map(|node| {
                         (
                             node.text().unwrap_or_default().trim(),
@@ -4947,14 +4949,14 @@ fn native_state_markdown_rows_keep_fixed_stride_with_face_dependent_bboxes() {
                 .expect("State label terminal");
             let rows = terminal
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("text-outer-tspan row"))
+                .reject(|node| node.attribute("class") != Some("text-outer-tspan row"))
                 .collect::<Vec<_>>();
             let visible_rows = rows
                 .iter()
                 .map(|row| {
                     row.descendants()
-                        .filter(|node| node.is_text())
-                        .filter_map(|node| node.text())
+                        .reject(|node| !node.is_text())
+                        .flat_map(|node| node.text())
                         .collect::<String>()
                 })
                 .collect::<Vec<_>>();
@@ -5002,7 +5004,7 @@ fn native_state_svg_code_spans_use_the_svg_projection_even_when_empty() {
             .unwrap();
         let text = node
             .descendants()
-            .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+            .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
             .flat_map(|node| node.text())
             .collect::<String>();
         assert_eq!(
@@ -5069,7 +5071,7 @@ fn native_state_node_styled_start_anchor_uses_run_ink_union() {
         assert_eq!(label_x, -ink_width / 2.0, "{label}: {svg}");
         let rows = text
             .children()
-            .filter(|node| node.has_tag_name("tspan"))
+            .reject(|node| !node.has_tag_name("tspan"))
             .collect::<Vec<_>>();
         assert_eq!(rows.len(), expected_rows, "{label}: {svg}");
         for row in rows {
@@ -5177,7 +5179,7 @@ fn native_state_svg_mixed_emphasis_preserves_terminal_inline_overrides() {
                 .expect("State label terminal");
             let words = terminal
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+                .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
                 .collect::<Vec<_>>();
             assert_eq!(words.len(), 3, "{value}: {svg}");
             for word in words {
@@ -5201,9 +5203,9 @@ fn native_state_svg_mixed_emphasis_preserves_terminal_inline_overrides() {
             let document = roxmltree::Document::parse(svg).expect("valid State SVG");
             document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("rect")
-                        && matches!(
+                .reject(|node| {
+                    !node.has_tag_name("rect")
+                        || !matches!(
                             node.attribute("class"),
                             Some("basic label-container" | "background")
                         )
@@ -5232,11 +5234,11 @@ fn native_state_svg_mixed_emphasis_preserves_terminal_inline_overrides() {
                     .find(|node| node.has_tag_name("g") && node.attribute(attribute) == Some(value))
                     .expect("State label terminal")
                     .descendants()
-                    .filter(|node| node.attribute("class") == Some("text-outer-tspan row"))
+                    .reject(|node| node.attribute("class") != Some("text-outer-tspan row"))
                     .map(|row| {
                         row.descendants()
-                            .filter(|node| node.is_text())
-                            .filter_map(|node| node.text())
+                            .reject(|node| !node.is_text())
+                            .flat_map(|node| node.text())
                             .collect::<String>()
                     })
                     .collect::<Vec<_>>()
@@ -5321,9 +5323,9 @@ fn native_state_transition_labels_share_layout_background_and_measured_text_orig
             .unwrap_or_else(|| panic!("native State edge text for {case}: {svg}"));
         let rows = text
             .children()
-            .filter(|node| {
-                node.has_tag_name("tspan")
-                    && node.attribute("class").is_some_and(|classes| {
+            .reject(|node| {
+                !node.has_tag_name("tspan")
+                    || !node.attribute("class").is_some_and(|classes| {
                         classes.split_whitespace().any(|class| class == "row")
                     })
             })
@@ -5392,8 +5394,8 @@ fn native_state_transition_labels_share_layout_background_and_measured_text_orig
         for ((index, row), line) in rows.iter().enumerate().zip(measured_text.lines()) {
             let visible = row
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<String>();
             assert_eq!(visible, line, "{case}: row {index}: {svg}");
             let baseline_y = row
@@ -5653,9 +5655,9 @@ fn native_state_transition_auto_wrap_shares_tspans_background_and_layout_bounds(
             .unwrap_or_else(|| panic!("native State edge text for {case}: {svg}"));
         let rows = text
             .children()
-            .filter(|node| {
-                node.has_tag_name("tspan")
-                    && node.attribute("class").is_some_and(|classes| {
+            .reject(|node| {
+                !node.has_tag_name("tspan")
+                    || !node.attribute("class").is_some_and(|classes| {
                         classes.split_whitespace().any(|class| class == "row")
                     })
             })
@@ -5664,8 +5666,8 @@ fn native_state_transition_auto_wrap_shares_tspans_background_and_layout_bounds(
             .iter()
             .map(|row| {
                 row.descendants()
-                    .filter(|node| node.is_text())
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.is_text())
+                    .flat_map(|node| node.text())
                     .collect::<String>()
             })
             .collect::<Vec<_>>();
@@ -5801,14 +5803,14 @@ note right of A : terminal note text
     let document = roxmltree::Document::parse(&fallback).expect("valid fallback State SVG XML");
     let fallback_text: Vec<_> = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text")
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.has_tag_name("text")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_whitespace()
                         .any(|class| class == "merman-foreignobject-fallback-text")
                 })
-                && node
+                || !node
                     .attribute("data-merman-source-classes")
                     .is_some_and(|classes| {
                         classes
@@ -5981,11 +5983,11 @@ note right of Idle : split surface
     let document = roxmltree::Document::parse(&svg).expect("valid themed State SVG XML");
     let split_path_pairs = document
         .descendants()
-        .filter(|node| node.has_tag_name("g"))
-        .filter_map(|group| {
+        .reject(|node| !node.has_tag_name("g"))
+        .flat_map(|group| {
             let paths = group
                 .children()
-                .filter(|child| child.has_tag_name("path"))
+                .reject(|child| !child.has_tag_name("path"))
                 .collect::<Vec<_>>();
             (paths.len() == 2).then(|| (paths[0], paths[1]))
         })
@@ -6089,7 +6091,7 @@ fn state_svg_default_min_node_width_reaches_leaf_foreign_object() {
     let document = roxmltree::Document::parse(&svg).expect("State SVG");
     let width = document
         .descendants()
-        .filter(|node| node.has_tag_name("foreignObject"))
+        .reject(|node| !node.has_tag_name("foreignObject"))
         .find(|node| node.descendants().any(|child| child.text() == Some("A")))
         .and_then(|node| node.attribute("width"))
         .expect("leaf label foreignObject")
@@ -6109,7 +6111,7 @@ fn state_svg_explicit_zero_min_node_width_keeps_natural_leaf_width() {
     let document = roxmltree::Document::parse(&svg).expect("State SVG");
     let width = document
         .descendants()
-        .filter(|node| node.has_tag_name("foreignObject"))
+        .reject(|node| !node.has_tag_name("foreignObject"))
         .find(|node| node.descendants().any(|child| child.text() == Some("A")))
         .and_then(|node| node.attribute("width"))
         .expect("leaf label foreignObject")
@@ -6131,7 +6133,7 @@ fn state_svg_cross_composite_default_min_width_reaches_all_leaf_labels() {
     for label in ["InnerA", "Deep", "After"] {
         let width = document
             .descendants()
-            .filter(|node| node.has_tag_name("foreignObject"))
+            .reject(|node| !node.has_tag_name("foreignObject"))
             .find(|node| node.descendants().any(|child| child.text() == Some(label)))
             .and_then(|node| node.attribute("width"))
             .expect("leaf label foreignObject")
@@ -6166,7 +6168,7 @@ fn state_svg_uses_label_presence_and_source_owned_end_state_paints() {
         let document = roxmltree::Document::parse(&svg).expect("State SVG");
         let labels: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("edgeLabel"))
+            .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("edgeLabel"))
             .collect();
         assert_eq!(
             labels.len(),
@@ -6191,7 +6193,7 @@ fn state_svg_uses_label_presence_and_source_owned_end_state_paints() {
                     .any(|class| class == "edges")
             );
         }
-        for edge in paths.children().filter(|node| node.has_tag_name("path")) {
+        for edge in paths.children().reject(|node| !node.has_tag_name("path")) {
             let marker = edge.attribute("marker-end").expect("transition marker");
             assert_eq!(
                 marker.ends_with("-margin)"),
@@ -6209,7 +6211,7 @@ fn state_svg_uses_label_presence_and_source_owned_end_state_paints() {
             .expect("end-state double circle");
         let outer_paints: Vec<_> = end_outer
             .children()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .collect();
         assert_eq!(outer_paints[0].attribute("fill"), Some("#112233"));
         assert_eq!(outer_paints[1].attribute("stroke"), Some("#223344"));
@@ -6219,7 +6221,7 @@ fn state_svg_uses_label_presence_and_source_owned_end_state_paints() {
             .unwrap();
         let inner_paints: Vec<_> = inner
             .children()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .collect();
         assert_eq!(inner_paints[0].attribute("fill"), Some("#334455"));
         assert_eq!(inner_paints[1].attribute("stroke"), Some("#334455"));
@@ -6277,7 +6279,7 @@ note right of Idle : terminal note
                 })
                 .unwrap_or_else(|| panic!("missing {id}: {svg}"));
             assert_state_rough_path_pair(group, None, fill, stroke, width);
-            for path in group.descendants().filter(|node| node.has_tag_name("path")) {
+            for path in group.descendants().reject(|node| !node.has_tag_name("path")) {
                 assert_eq!(path.attribute("style"), Some(""), "{id}: {svg}");
             }
         }
@@ -6584,7 +6586,7 @@ state Parallel {
         .find(|node| node.has_tag_name("g") && node.attribute("class") == Some("divider"))
         .and_then(|pair| {
             pair.children()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .nth(1)
         })
         .expect("HandDrawn State divider stroke path");
@@ -6889,7 +6891,7 @@ fn state_hand_drawn_terminal_owners_follow_distinct_surfaces_from_site_and_sourc
                     node.has_tag_name("g")
                         && node
                             .children()
-                            .filter(|child| child.has_tag_name("path"))
+                            .reject(|child| !child.has_tag_name("path"))
                             .count()
                             == 2
                 }),
@@ -6902,7 +6904,7 @@ fn state_hand_drawn_terminal_owners_follow_distinct_surfaces_from_site_and_sourc
                             node.has_tag_name("g")
                                 && node
                                     .children()
-                                    .filter(|child| child.has_tag_name("path"))
+                                    .reject(|child| !child.has_tag_name("path"))
                                     .count()
                                     == 2
                         })
@@ -6933,7 +6935,7 @@ fn state_hand_drawn_terminal_owners_follow_distinct_surfaces_from_site_and_sourc
             };
             let terminal = pair
                 .children()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .nth(index)
                 .expect("selected fill/stroke path");
             assert_eq!(
@@ -7554,7 +7556,7 @@ fn state_composite_paint_uses_large_and_multiline_title_measurements() {
                         title_height,
                         if title.contains("<br/>") { 96.0 } else { 48.0 }
                     );
-                    assert_eq!(label.descendants().filter(|node| node.has_tag_name(("http://www.w3.org/1999/xhtml", "br"))).count(),
+                    assert_eq!(label.descendants().reject(|node| !node.has_tag_name(("http://www.w3.org/1999/xhtml", "br"))).count(),
                         usize::from(title.contains("<br/>")));
                 } else {
                     assert!(
@@ -7564,7 +7566,7 @@ fn state_composite_paint_uses_large_and_multiline_title_measurements() {
                     assert_eq!(
                         label
                             .descendants()
-                            .filter(|node| node.attribute("class") == Some("text-outer-tspan row"))
+                            .reject(|node| node.attribute("class") != Some("text-outer-tspan row"))
                             .count(),
                         if title.contains("<br/>") { 2 } else { 1 }
                     );
@@ -7659,7 +7661,7 @@ fn state_svg_root_html_labels_false_uses_svg_text_for_empty_edge_labels() {
         let document = roxmltree::Document::parse(&svg).expect("State SVG");
         let labels: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("edgeLabel"))
+            .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("edgeLabel"))
             .collect();
         if backend == "elk" && cfg!(feature = "layout-elk") {
             assert!(
@@ -8068,7 +8070,7 @@ note right of Idle : themed note"#,
                         .is_some_and(|value| value.contains(&format!("-state-{id}-")))
             })
             .unwrap_or_else(|| panic!("missing {id} State special node: {svg}"));
-        let mut paths = group.descendants().filter(|node| node.has_tag_name("path"));
+        let mut paths = group.descendants().reject(|node| !node.has_tag_name("path"));
         (
             paths.next().expect("special-state fill path"),
             paths.next().expect("special-state stroke path"),
@@ -8086,7 +8088,7 @@ note right of Idle : themed note"#,
         .expect("State end outer-path group");
     let mut end_outer_paths = end_outer
         .children()
-        .filter(|node| node.has_tag_name("path"));
+        .reject(|node| !node.has_tag_name("path"));
     let end_outer_fill = end_outer_paths.next().expect("State end outer fill path");
     let end_outer_stroke = end_outer_paths.next().expect("State end outer stroke path");
     let end_inner = end_outer
@@ -8095,7 +8097,7 @@ note right of Idle : themed note"#,
         .expect("State end inner group");
     let mut end_inner_paths = end_inner
         .children()
-        .filter(|node| node.has_tag_name("path"));
+        .reject(|node| !node.has_tag_name("path"));
     let end_inner_fill = end_inner_paths.next().expect("State end inner fill path");
     let end_inner_stroke = end_inner_paths.next().expect("State end inner stroke path");
 
@@ -8189,9 +8191,9 @@ fn state_svg_preserves_ordered_shadow_inputs_and_accumulated_bounds() {
     let document = roxmltree::Document::parse(&composed).unwrap();
     let filters: Vec<_> = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("filter")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("filter")
+                || !node
                     .attribute("id")
                     .is_some_and(|id| id.ends_with("-theme-effect-composed"))
         })
@@ -8200,7 +8202,7 @@ fn state_svg_preserves_ordered_shadow_inputs_and_accumulated_bounds() {
     for filter in filters {
         let stages: Vec<_> = filter
             .children()
-            .filter(|node| node.has_tag_name("feDropShadow"))
+            .reject(|node| !node.has_tag_name("feDropShadow"))
             .collect();
         assert_eq!(stages.len(), 2);
         assert_eq!(stages[0].attribute("in"), Some("SourceGraphic"));
@@ -8292,7 +8294,7 @@ fn state_svg_small_terminal_shadow_uses_effective_theme_and_look() {
         let expected_style = format!("filter:url(#{diagram_id}-drop-shadow-small)");
         let terminals: Vec<_> = document
             .descendants()
-            .filter(|node| matches!(node.attribute("class"), Some("state-start" | "outer-path")))
+            .reject(|node| !matches!(node.attribute("class"), Some("state-start" | "outer-path")))
             .collect();
         assert_eq!(terminals.len(), 2, "look={look}, theme={theme}: {svg}");
         for terminal in terminals {
@@ -8362,7 +8364,7 @@ fn state_svg_min_width_updates_html_box_without_changing_wrapping() {
                 .attribute("style")
                 .unwrap()
                 .split(';')
-                .filter_map(|entry| entry.split_once(':'))
+                .flat_map(|entry| entry.split_once(':'))
                 .map(|(key, value)| (key.trim(), value.trim()))
                 .collect();
             assert_eq!(
@@ -8391,7 +8393,7 @@ fn state_svg_min_width_updates_html_box_without_changing_wrapping() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("state-start"))
+            .reject(|node| node.attribute("class") != Some("state-start"))
             .count(),
         1
     );

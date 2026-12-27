@@ -29,6 +29,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 use alloc::string::{String, ToString};
@@ -124,7 +126,7 @@ pub fn showing(cues: &[Cue], at: Seconds) -> Result<Vec<String>, Never> {
   Ok(
     cues
       .iter()
-      .filter(|cue| cue.from <= at && at < cue.until)
+      .reject(|cue| !(cue.from <= at && at < cue.until))
       .flat_map(|cue| cue.lines.iter().cloned())
       .collect(),
   )
@@ -287,7 +289,7 @@ fn words(text: &str, written: Written) -> Result<Vec<String>, Never> {
     plain
       .lines()
       .map(str::trim)
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .map(str::to_string)
       .collect(),
   )

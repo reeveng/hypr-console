@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use merman::svg::{RenderResourcePolicy, SvgPipeline};
 use merman::{
     OperationControl, ParseOptions, RenderError, RenderOutput, RenderRequest, Renderer,
@@ -612,7 +613,7 @@ fn repeated_maximum_icon_uses_one_svg_budget_across_svg_and_export_paths() {
         .expect("unbounded safe render")
         .expect("flowchart detected");
     let mut low = 1usize;
-    let mut high = baseline.len().saturating_add(maximum.saturating_mul(2));
+    let mut high = baseline.len().within_limits_add(maximum.within_limits_multiply(2));
     assert!(
         renderer(Some(high))
             .render_resvg_safe_result(source)

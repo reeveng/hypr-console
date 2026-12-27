@@ -6,6 +6,8 @@
 //! byte it sits in is a position that only moves forward while there is data
 //! under it.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(test)]
 use core::cmp::Ordering;
 use core::num::{NonZeroU8, NonZeroU32};
@@ -49,22 +51,34 @@ pub(crate) trait SupportedFactor {
 
 impl SupportedFactor for Factor<2> {
   const LAYOUT: Layout = Layout::Packed { mask: 3, width: 2 };
-  const BRANCHES: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
+  const BRANCHES: NonZeroU32 = {
+    let Ok(value) = WithinLimits(NonZeroU32::MIN).add(1);
+    value
+  };
 }
 
 impl SupportedFactor for Factor<4> {
   const LAYOUT: Layout = Layout::Packed { mask: 15, width: 4 };
-  const BRANCHES: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
+  const BRANCHES: NonZeroU32 = {
+    let Ok(value) = WithinLimits(NonZeroU32::MIN).add(3);
+    value
+  };
 }
 
 impl SupportedFactor for Factor<8> {
   const LAYOUT: Layout = Layout::Byte;
-  const BRANCHES: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
+  const BRANCHES: NonZeroU32 = {
+    let Ok(value) = WithinLimits(NonZeroU32::MIN).add(7);
+    value
+  };
 }
 
 impl SupportedFactor for Factor<32> {
   const LAYOUT: Layout = Layout::Word;
-  const BRANCHES: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
+  const BRANCHES: NonZeroU32 = {
+    let Ok(value) = WithinLimits(NonZeroU32::MIN).add(31);
+    value
+  };
 }
 
 impl<const BF: u8> Iterator for InputBitStream<'_, BF>
@@ -82,7 +96,7 @@ where
         let shifted = u32::from(*byte).checked_shr(self.sub_index)?;
         let following = self.byte_index.checked_add(1)?;
 
-        self.sub_index = self.sub_index.saturating_add(width) % BYTE_BITS;
+        self.sub_index = self.sub_index.within_limits_add(width) % BYTE_BITS;
 
         match self.sub_index {
           0 => self.byte_index = following,
@@ -147,7 +161,7 @@ pub(crate) fn decode_header(data: &[u8]) -> Result<(BranchFactor, u8), DecodingE
 
 impl<'a, const BF: u8> InputBitStream<'a, BF> {
   pub(crate) fn bytes_consumed(&self) -> Result<u64, Never> {
-    Ok(self.byte_index.saturating_add(match self.sub_index {
+    Ok(self.byte_index.within_limits_add(match self.sub_index {
       0 => 0,
       _partial_byte => 1,
     }))

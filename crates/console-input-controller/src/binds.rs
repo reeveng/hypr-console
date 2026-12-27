@@ -96,6 +96,10 @@
 //! which is what makes that last one converge on a machine already holding a
 //! hundred copies rather than merely stopping the next one arriving.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
+use std::collections::HashSet;
+
 use console_compositor::{BindingFlag, Script};
 use console_compositor::{events::CompositorEvent, socket::Connection};
 use console_core_computer_concepts::Equality;
@@ -103,7 +107,7 @@ use console_core_external_programs::shell;
 use console_core_never::Never;
 use console_input_bindings::bound::{Binding, Input, Played};
 use console_input_bindings::keys;
-use console_operating_system_linux::Effect;
+use console_operating_system::Effect;
 
 use crate::actions::{ButtonPress, LockBehavior, MappedTask, RepeatMode, Table};
 use crate::effect::{self, CompositorAction};
@@ -113,13 +117,13 @@ const WORKSPACE_POSITION: &str = " [workspace position]";
 
 const ON: &str = "on";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BindingAction {
   Run(String),
   Dispatch(CompositorAction),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KeyBinding {
   pub shortcut: console_compositor::native::Shortcut,
   pub pressed: effect::Effect,
@@ -145,17 +149,7 @@ impl KeyBinding {
       BindingAction::Run(command) => console_compositor::BindingAction::Run(command),
       BindingAction::Dispatch(action) => console_compositor::BindingAction::Dispatch(*action),
     };
-    let mut flags = Vec::new();
-
-    match self.locked {
-      LockBehavior::EvenThen => flags.push(BindingFlag::Locked),
-      LockBehavior::Unlocked => {}
-    }
-
-    match self.repeats {
-      RepeatMode::WhileHeld => flags.push(BindingFlag::Repeating),
-      RepeatMode::Once => {}
-    }
+    let Ok(flags) = bind_flags(self.locked, self.repeats);
 
     console_compositor::Binding {
       keys: &self.keys,
@@ -171,78 +165,126 @@ impl KeyBinding {
   }
 }
 
+fn bind_flags(locked: LockBehavior, repeats: RepeatMode) -> Result<Vec<BindingFlag>, Never> {
+  let mut flags = Vec::new();
+
+  match locked {
+    LockBehavior::EvenThen => flags.push(BindingFlag::Locked),
+    LockBehavior::Unlocked => {}
+  }
+
+  match repeats {
+    RepeatMode::WhileHeld => flags.push(BindingFlag::Repeating),
+    RepeatMode::Once => {}
+  }
+
+  Ok(flags)
+}
+
 pub fn desired_binds(table: &Table) -> Result<Vec<KeyBinding>, Never> {
   let Ok(every) = table.every();
   let mut wanted: Vec<KeyBinding> = Vec::new();
 
   for (job, bound) in every {
-    'over_binds: for one in bound.iter().filter(|one| one.on == Input::Keyboard) {
-      let Ok(played) = one.played();
+    for one in bound.iter().reject(|one| one.on != Input::Keyboard) {
+      let Ok(step) = one_bind(job, one);
 
-      match played {
-        Played::ByNothing => continue 'over_binds,
-        Played::ByAPress => {}
+      match step {
+        BindStep::Skip => {}
+        BindStep::Keep(binding) => wanted.push(binding),
       }
-
-      let Ok(keys) = key_combo(one);
-
-      let keys_3 = match keys {
-        Some(keys_2) => keys_2,
-        None => continue 'over_binds,
-      };
-
-      let Ok(held) = keys::mask(&one.held);
-
-      let held_3 = match held {
-        Some(held_2) => held_2,
-        None => continue 'over_binds,
-      };
-
-      let Ok(does) = job.action.does(ButtonPress::Down);
-
-      let Ok(key) = keys::code(&one.pressed);
-      let (code, pressed) = match (key, does) {
-        (Some(key_code), Some(action)) => (key_code.0, action),
-        _ => continue 'over_binds,
-      };
-      let action = match &pressed {
-        effect::Effect::Run(arguments) => {
-          let Ok(words) = shell::join(arguments);
-
-          BindingAction::Run(words)
-        }
-        effect::Effect::Dispatch(action) => BindingAction::Dispatch(*action),
-        effect::Effect::Frame(_)
-        | effect::Effect::Tell(_)
-        | effect::Effect::Using(_)
-        | effect::Effect::Reconnected(_) => continue 'over_binds,
-      };
-
-      let Ok(locked) = job.action.locked();
-      let Ok(repeats) = job.action.repeats();
-
-      let Ok(about) = bind_name(job, &keys_3);
-
-      wanted.push(KeyBinding {
-        shortcut: console_compositor::native::Shortcut {
-          code,
-          held: held_3,
-          about: Box::from(about.as_str()),
-          locked,
-          repeating: repeats,
-        },
-        pressed,
-        keys: keys_3,
-        held: held_3,
-        action,
-        about,
-        locked,
-        repeats,
-      });
     }
   }
 
   Ok(wanted)
+}
+
+enum BindStep {
+  Skip,
+  Keep(KeyBinding),
+}
+
+fn one_bind(job: &MappedTask, one: &Binding) -> Result<BindStep, Never> {
+  let Ok(played) = one.played();
+
+  match played {
+    Played::ByNothing => Ok(BindStep::Skip),
+    Played::ByAPress => keyed_bind(job, one),
+  }
+}
+
+fn keyed_bind(job: &MappedTask, one: &Binding) -> Result<BindStep, Never> {
+  let Ok(keys) = key_combo(one);
+
+  match keys {
+    Some(keys_2) => held_bind(job, one, keys_2),
+    None => Ok(BindStep::Skip),
+  }
+}
+
+fn held_bind(job: &MappedTask, one: &Binding, keys: String) -> Result<BindStep, Never> {
+  let Ok(held) = keys::mask(&one.held);
+
+  match held {
+    Some(held_2) => action_bind(job, one, keys, held_2),
+    None => Ok(BindStep::Skip),
+  }
+}
+
+fn action_bind(
+  job: &MappedTask,
+  one: &Binding,
+  keys: String,
+  held: u64,
+) -> Result<BindStep, Never> {
+  let Ok(does) = job.action.does(ButtonPress::Down);
+  let Ok(key) = keys::code(&one.pressed);
+
+  match (key, does) {
+    (Some(key_code), Some(action)) => pressed_action(job, keys, held, key_code.0, action),
+    _ => Ok(BindStep::Skip),
+  }
+}
+
+fn pressed_action(
+  job: &MappedTask,
+  keys: String,
+  held: u64,
+  code: u16,
+  pressed: effect::Effect,
+) -> Result<BindStep, Never> {
+  let action = match &pressed {
+    effect::Effect::Run(arguments) => {
+      let Ok(words) = shell::join(arguments);
+
+      BindingAction::Run(words)
+    }
+    effect::Effect::Dispatch(action) => BindingAction::Dispatch(*action),
+    effect::Effect::Frame(_)
+    | effect::Effect::Tell(_)
+    | effect::Effect::Using(_)
+    | effect::Effect::Reconnected(_) => return Ok(BindStep::Skip),
+  };
+  let Ok(locked) = job.action.locked();
+  let Ok(repeats) = job.action.repeats();
+  let Ok(about) = bind_name(job, &keys);
+
+  Ok(BindStep::Keep(KeyBinding {
+    shortcut: console_compositor::native::Shortcut {
+      code,
+      held,
+      about: Box::from(about.as_str()),
+      locked,
+      repeating: repeats,
+    },
+    pressed,
+    keys,
+    held,
+    action,
+    about,
+    locked,
+    repeats,
+  }))
 }
 
 fn bind_name(job: &MappedTask, keys: &str) -> Result<String, Never> {
@@ -320,32 +362,97 @@ pub fn holds(one: &KeyBinding, held: &[console_compositor::BoundKey]) -> Result<
   let Ok(description) = one.description();
   let Ok(former) = former_description(&description);
   let Ok(replaced) = replaced_shortcut(&one.about);
-  let mut current = 0_u32;
-  let mut outdated = false;
+  let mut tally = HoldTally {
+    current: 0,
+    outdated: Stale::No,
+  };
 
-  for there in held.iter().filter(|there| there.held == one.held) {
-    match Equality::from(there.about == description) {
-      Equality::Equal => {
-        current = current.saturating_add(1);
-      }
-      Equality::Unequal => {
-        outdated |= there.about == one.about
-          || former.as_deref() == Some(there.about.as_str())
-          || replaced.as_ref().is_some_and(|previous| {
-            there.about.as_str() == previous
-              || there.about.strip_suffix(NATIVE) == Some(previous.as_str())
-              || there.about.strip_suffix(WORKSPACE_POSITION) == Some(previous.as_str())
-          });
-      }
-    }
+  for there in held.iter().reject(|there| there.held != one.held) {
+    let Ok(()) = note_hold(
+      there,
+      one,
+      &description,
+      &Former {
+        former: &former,
+        replaced: &replaced,
+      },
+      &mut tally,
+    );
   }
 
-  Ok(match (current, outdated) {
-    (0, false) => Holds::NotAtAll,
-    (1, false) => Holds::Once,
-    (0, true) => Holds::Outdated,
+  Ok(match (tally.current, tally.outdated) {
+    (0, Stale::No) => Holds::NotAtAll,
+    (1, Stale::No) => Holds::Once,
+    (0, Stale::Yes) => Holds::Outdated,
     _ => Holds::Over,
   })
+}
+
+#[derive(Clone, Copy)]
+enum Stale {
+  Yes,
+  No,
+}
+
+struct HoldTally {
+  current: u32,
+  outdated: Stale,
+}
+
+struct Former<'a> {
+  former: &'a Option<String>,
+  replaced: &'a Option<String>,
+}
+
+fn note_hold(
+  there: &console_compositor::BoundKey,
+  one: &KeyBinding,
+  description: &str,
+  former: &Former<'_>,
+  tally: &mut HoldTally,
+) -> Result<(), Never> {
+  match Equality::from(there.about == description) {
+    Equality::Equal => {
+      tally.current = tally.current.within_limits_add(1);
+
+      Ok(())
+    }
+    Equality::Unequal => {
+      let Ok(stale) = stale_about(there, one, former);
+
+      match stale {
+        Stale::Yes => tally.outdated = Stale::Yes,
+        Stale::No => {}
+      }
+
+      Ok(())
+    }
+  }
+}
+
+impl From<bool> for Stale {
+  fn from(stale: bool) -> Self {
+    match stale {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+fn stale_about(
+  there: &console_compositor::BoundKey,
+  one: &KeyBinding,
+  former: &Former<'_>,
+) -> Result<Stale, Never> {
+  let same_about = there.about == one.about;
+  let former_about = former.former.as_deref() == Some(there.about.as_str());
+  let replaced_about = former.replaced.as_ref().is_some_and(|previous| {
+    there.about.as_str() == previous
+      || there.about.strip_suffix(NATIVE) == Some(previous.as_str())
+      || there.about.strip_suffix(WORKSPACE_POSITION) == Some(previous.as_str())
+  });
+
+  Ok(Stale::from(same_about || former_about || replaced_about))
 }
 
 fn replaced_shortcut(about: &str) -> Result<Option<String>, Never> {
@@ -353,7 +460,8 @@ fn replaced_shortcut(about: &str) -> Result<Option<String>, Never> {
     Some(binding) => binding,
     None => return Ok(None),
   };
-  let former = match job {
+
+  let previous = match job {
     "swap-window-left" => "carry-previous",
     "swap-window-right" => "carry-next",
     "tile-above-left" => "tile-above-right",
@@ -362,15 +470,17 @@ fn replaced_shortcut(about: &str) -> Result<Option<String>, Never> {
     _ => return Ok(None),
   };
 
-  Ok(Some(format!("{former} {ON} {keys}")))
+  Ok(Some(format!("{previous} {ON} {keys}")))
 }
 
 fn former_description(description: &str) -> Result<Option<String>, Never> {
   match description.strip_suffix(NATIVE) {
-    Some(about) => return Ok(Some(format!("{about}{WORKSPACE_POSITION}"))),
-    None => {}
+    Some(about) => Ok(Some(format!("{about}{WORKSPACE_POSITION}"))),
+    None => former_screenshot(description),
   }
+}
 
+fn former_screenshot(description: &str) -> Result<Option<String>, Never> {
   let key = match description.strip_prefix("screenshot-area on ") {
     Some(key) => key,
     None => return Ok(None),
@@ -421,16 +531,32 @@ pub fn compare(wanted: &[KeyBinding], holding: &Holding) -> Result<Standing, Nev
   };
 
   for one in wanted {
-    let Ok(holds) = holds(one, held);
-
-    match holds {
-      Holds::Once => {}
-      Holds::NotAtAll | Holds::Outdated => standing.missing = standing.missing.saturating_add(1),
-      Holds::Over => standing.over = standing.over.saturating_add(1),
-    }
+    let Ok(()) = count_hold(one, held, &mut standing);
   }
 
   Ok(standing)
+}
+
+fn count_hold(
+  one: &KeyBinding,
+  held: &[console_compositor::BoundKey],
+  standing: &mut Standing,
+) -> Result<(), Never> {
+  let Ok(holds) = holds(one, held);
+
+  match holds {
+    Holds::Once => Ok(()),
+    Holds::NotAtAll | Holds::Outdated => {
+      standing.missing = standing.missing.within_limits_add(1);
+
+      Ok(())
+    }
+    Holds::Over => {
+      standing.over = standing.over.within_limits_add(1);
+
+      Ok(())
+    }
+  }
 }
 
 pub fn commands_to_send(
@@ -446,50 +572,53 @@ pub fn commands_to_send(
   let Ok(mut sent) = dropped(wanted, handed);
 
   for one in wanted {
-    let Ok(holds) = holds(one, held);
-
-    match holds {
-      Holds::Once => {}
-      Holds::NotAtAll => sent.push(BindCommand::Bound(one.clone())),
-      Holds::Over | Holds::Outdated => {
-        sent.push(BindCommand::Unbind(one.clone()));
-        sent.push(BindCommand::Bound(one.clone()));
-      }
-    }
+    let Ok(()) = send_hold(one, held, &mut sent);
   }
 
   Ok(sent)
 }
 
+fn send_hold(
+  one: &KeyBinding,
+  held: &[console_compositor::BoundKey],
+  sent: &mut Vec<BindCommand>,
+) -> Result<(), Never> {
+  let Ok(holds) = holds(one, held);
+
+  match holds {
+    Holds::Once => Ok(()),
+    Holds::NotAtAll => {
+      sent.push(BindCommand::Bound(one.clone()));
+
+      Ok(())
+    }
+    Holds::Over | Holds::Outdated => {
+      sent.push(BindCommand::Unbind(one.clone()));
+      sent.push(BindCommand::Bound(one.clone()));
+
+      Ok(())
+    }
+  }
+}
+
 fn unasked(wanted: &[KeyBinding], handed: &[KeyBinding]) -> Result<Vec<BindCommand>, Never> {
   let Ok(mut sent) = dropped(wanted, handed);
+  let held: HashSet<&KeyBinding> = handed.iter().collect();
 
-  #[cfg_attr(
-    dylint_lib = "explicit028_no_search_in_a_loop",
-    allow(
-      explicit028_no_search_in_a_loop,
-      reason = "both lists are the binds of one controller profile, which is tens of them and is written out in a file someone reads"
-    )
-  )]
-  for one in wanted.iter().filter(|one| !handed.contains(one)) {
+  for one in wanted.iter().reject(|one| held.contains(one)) {
     sent.push(BindCommand::Bound(one.clone()));
   }
 
   Ok(sent)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit028_no_search_in_a_loop",
-  allow(
-    explicit028_no_search_in_a_loop,
-    reason = "both lists are the binds of one controller profile, which is tens of them and is written out in a file someone reads"
-  )
-)]
 fn dropped(wanted: &[KeyBinding], handed: &[KeyBinding]) -> Result<Vec<BindCommand>, Never> {
+  let asked: HashSet<&KeyBinding> = wanted.iter().collect();
+
   Ok(
     handed
       .iter()
-      .filter(|one| !wanted.contains(one))
+      .reject(|one| asked.contains(one))
       .map(|one| BindCommand::Unbind(one.clone()))
       .collect(),
   )
@@ -533,6 +662,7 @@ fn complained(said: console_compositor::DispatchResult, about: &Script) -> Resul
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   use console_core_number_conversion::fitted;
@@ -607,7 +737,7 @@ mod tests {
     Ok(
       sent
         .iter()
-        .filter_map(|says| match says {
+        .flat_map(|says| match says {
           BindCommand::Bound(one) => Some(one.about.clone()),
           BindCommand::Unbind(_) => None,
         })
@@ -619,7 +749,7 @@ mod tests {
     Ok(
       sent
         .iter()
-        .filter_map(|says| match says {
+        .flat_map(|says| match says {
           BindCommand::Unbind(one) => Some(one.about.clone()),
           BindCommand::Bound(_) => None,
         })
@@ -779,7 +909,6 @@ mod tests {
       !browser_lua.contains(locked) && !browser_lua.contains(repeating),
       "{browser_lua}"
     );
-
     Ok(())
   }
 
@@ -906,7 +1035,7 @@ mod tests {
 
     let keyboard: Vec<&KeyBinding> = every
       .iter()
-      .filter(|bind| bind.about.starts_with("keyboard "))
+      .reject(|bind| !bind.about.starts_with("keyboard "))
       .collect();
 
     assert_eq!(
@@ -976,7 +1105,7 @@ mod tests {
     let twice = one(&every, &louder)?;
     let others: Vec<KeyBinding> = every
       .iter()
-      .filter(|bind| bind.about != twice.about)
+      .reject(|bind| bind.about == twice.about)
       .cloned()
       .collect();
     let Ok(mut held) = holding(&others);

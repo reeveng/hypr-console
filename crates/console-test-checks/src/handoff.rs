@@ -42,6 +42,8 @@
 //! takes one picture of one session and cannot put a panel away and open
 //! another, so a check written for it would be a check about a sleep.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_test_stages::checking::{
@@ -114,7 +116,6 @@ fn console_put_away(stage: &mut Device) -> CheckResult {
 
 fn again(stage: &mut Device) -> CheckResult {
   let Ok(first) = opened(stage, OPENS_THE_MENU, Layer(MENU));
-
   let first_3 = match first {
     Some(first_2) => first_2,
     None => {
@@ -122,26 +123,29 @@ fn again(stage: &mut Device) -> CheckResult {
     }
   };
 
-  console_put_away(stage)?;
+  reopen(stage, first_3)
+}
 
+fn reopen(stage: &mut Device, first_3: (u32, u32)) -> CheckResult {
+  let () = console_put_away(stage)?;
   let Ok(between) = opened(stage, OPENS_THE_PANEL, Layer("settings-panel"));
-
   let _drawn = between.ok_or_else(|| {
     Why::Failed(
       "the settings panel did not draw, so the menu was never opened over anything".to_string(),
     )
   })?;
-
   let Ok(()) = stage.press(OPENS_THE_MENU);
   let Ok(replaced) = stage.until::<Never>(|seen| alone(seen, Layer(MENU)), PATIENCE);
   let Ok(up) = stage.menus();
-
-  happened(replaced, || {
+  let () = happened(replaced, || {
     format!("the menu was opened over the settings panel and the screen was left holding {up:?}")
   })?;
 
-  let Ok(after) = stage.layer(MENU);
+  drawn_again(stage, first_3)
+}
 
+fn drawn_again(stage: &mut Device, first_3: (u32, u32)) -> CheckResult {
+  let Ok(after) = stage.layer(MENU);
   let after_3 = match after.map(|(_, _, wide, tall)| (wide, tall)) {
     Some(after_2) => after_2,
     None => {
@@ -150,8 +154,7 @@ fn again(stage: &mut Device) -> CheckResult {
       );
     }
   };
-
-  same(&after_3, &first_3, || {
+  let () = same(&after_3, &first_3, || {
     format!(
       "the menu was {first:?} and opened again as {after:?}, out of the last one's leavings",
       after = after_3,
@@ -182,7 +185,7 @@ fn lines(said: &str) -> Result<Vec<String>, Never> {
   Ok(
     said
       .lines()
-      .filter(|line| !line.trim().is_empty())
+      .reject(|line| line.trim().is_empty())
       .map(str::to_string)
       .collect(),
   )
@@ -238,50 +241,44 @@ fn ended_under_the_bar(seen: &mut Device) -> Result<Vec<String>, Never> {
   lines(&said)
 }
 
+fn menus_down(seen: &mut Device) -> Result<Ready, Never> {
+  let Ok(up) = seen.menus();
+
+  Ok(match up.len() {
+    0 => Ready::Yes,
+    1.. => Ready::NotYet,
+  })
+}
+
+fn reaped(seen: &mut Device) -> Result<Ready, Never> {
+  let Ok(left) = ended_under_the_bar(seen);
+
+  Ok(match left.len() {
+    0 => Ready::Yes,
+    1.. => Ready::NotYet,
+  })
+}
+
 fn left_nothing(stage: &mut Device) -> CheckResult {
   let Ok(bar) = stage.layer(console_onscreen::BAR);
-
   let clock = match bar {
     Some((across, down, wide, tall)) => (
-      across.saturating_add(wide.saturating_div(2)),
-      down.saturating_add(tall.saturating_div(2)),
+      across.within_limits_add(wide.within_limits_divide(2)),
+      down.within_limits_add(tall.within_limits_divide(2)),
     ),
     None => return failed(format!("{BAR} is not on the screen, so nothing was tapped")),
   };
 
   for _tap in 0..TAPS {
-    stage.touch(clock)?;
+    let () = stage.touch(clock)?;
   }
 
-  let Ok(gone) = stage.until::<Never>(
-    |seen| {
-      let Ok(up) = seen.menus();
-
-      Ok(match up.len() {
-        0 => Ready::Yes,
-        1.. => Ready::NotYet,
-      })
-    },
-    PATIENCE,
-  );
+  let Ok(gone) = stage.until::<Never>(menus_down, PATIENCE);
   let Ok(up) = stage.menus();
-
-  happened(gone, || {
+  let () = happened(gone, || {
     format!("the clock was tapped {TAPS} times and {up:?} is still up")
   })?;
-
-  let Ok(_) = stage.until::<Never>(
-    |seen| {
-      let Ok(left) = ended_under_the_bar(seen);
-
-      Ok(match left.len() {
-        0 => Ready::Yes,
-        1.. => Ready::NotYet,
-      })
-    },
-    PATIENCE,
-  );
-
+  let Ok(_) = stage.until::<Never>(reaped, PATIENCE);
   let Ok(left) = ended_under_the_bar(stage);
 
   empty(&left, || {

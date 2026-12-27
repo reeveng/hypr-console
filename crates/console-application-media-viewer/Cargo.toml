@@ -14,8 +14,8 @@ name = "console-application-media-viewer"
 path = "src/bin/viewer.rs"
 
 [dependencies]
-console-operating-system-processor-budget-local.workspace = true
-console-notifications.workspace = true
+console-core-arithmetic.workspace = true
+console-notifications-client.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-atomic-writes.workspace = true
 console-core-joint-photographic-experts-group-files.workspace = true
@@ -30,7 +30,7 @@ console-core-walking.workspace = true
 console-core-words.workspace = true
 console-program-contract.workspace = true
 console-film-decoding = { workspace = true, features = ["hosted-compute"] }
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-concurrency.workspace = true
 console-core-subtitle-files.workspace = true
 console-core-number-conversion.workspace = true
@@ -38,7 +38,7 @@ console-core-places.workspace = true
 console-panel-user-interface.workspace = true
 console-content-types.workspace = true
 console-pictures.workspace = true
-console-music-service.workspace = true
+console-music-playback.workspace = true
 console-program-lifetime.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true

@@ -37,17 +37,15 @@ pub enum Unmapped {
 impl std::fmt::Display for Unmapped {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Unmapped::NoOnes => {
-        write!(to, "can't identify this controller")
-      }
+      Unmapped::NoOnes => write!(to, "can't identify this controller"),
       Unmapped::InvalidWorkspaceName => to.write_str(
         "Enter a separate special workspace name. Quick Workspace has its own shortcut row.",
       ),
       Unmapped::Holding(at, fault) => write!(to, "{}: {fault}", at.display()),
       Unmapped::Locking(at, fault) => write!(to, "locking {}: {fault}", at.display()),
-      Unmapped::Reading(at, fault) => write!(to, "reading {}: {fault}", at.display()),
-      Unmapped::Decoding(at, fault) => write!(to, "reading {}: {fault}", at.display()),
-      Unmapped::Writing(fault) => write!(to, "{fault}"),
+      Unmapped::Reading(at, said) => write!(to, "reading {}: {said}", at.display()),
+      Unmapped::Decoding(at, said) => write!(to, "reading {}: {said}", at.display()),
+      Unmapped::Writing(said) => write!(to, "{said}"),
     }
   }
 }

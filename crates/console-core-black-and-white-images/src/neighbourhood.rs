@@ -8,6 +8,7 @@
 //! when the one below it is the tap one column to its right, whatever the
 //! adaptive pixels were moved to.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 
 use console_core_computer_concepts::Equality;
@@ -51,7 +52,7 @@ impl Neighbourhood {
       let shifted_tap = Tap {
         source: tap.source,
         at: Point {
-          x: tap.at.x.saturating_add(1),
+          x: tap.at.x.within_limits_add(1),
           y: tap.at.y,
         },
       };
@@ -108,8 +109,8 @@ fn read(
   reference: Option<&Reference<'_>>,
 ) -> Result<u32, Never> {
   let place = Point {
-    x: at.x.saturating_add(tap.at.x),
-    y: at.y.saturating_add(tap.at.y),
+    x: at.x.within_limits_add(tap.at.x),
+    y: at.y.within_limits_add(tap.at.y),
   };
 
   Ok(match (tap.source, reference) {
@@ -120,8 +121,8 @@ fn read(
     }
     (Source::Reference, Some(reference_2)) => {
       let moved = Point {
-        x: place.x.saturating_sub(reference_2.shift.x),
-        y: place.y.saturating_sub(reference_2.shift.y),
+        x: place.x.within_limits_subtract(reference_2.shift.x),
+        y: place.y.within_limits_subtract(reference_2.shift.y),
       };
       let Ok(pixel) = reference_2.bitmap.get(moved);
 

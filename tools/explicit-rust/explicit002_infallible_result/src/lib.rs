@@ -44,7 +44,8 @@ dylint_linting::impl_late_lint! {
     ///
     /// What a function answers is read after the aliases are resolved, so a
     /// `Result` under another name is a function that already says how it
-    /// fails. Console effects declare their execution error in the same way.
+    /// fails. Console effects declare their execution error in the same way,
+    /// and so does the `Exit` those effects produce when they run.
     pub EXPLICIT002_INFALLIBLE_RESULT,
     Deny,
     "an infallible function should still return `Result<T, Never>`",
@@ -129,6 +130,7 @@ fn declares_outcome(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId)
         ty::TyKind::Adt(held, _) => {
             cx.tcx.is_diagnostic_item(rustc_span::sym::Result, held.did())
                 || is_effect(cx, held.did(), "console_core_effect", "async_effect")
+                || is_named(cx, held.did(), "console_program_lifetime", "resource", "Exit")
         }
         ty::TyKind::Alias(alias) => {
             let definition = match alias.kind {
@@ -153,8 +155,18 @@ fn declares_outcome(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId)
 }
 
 fn is_effect(cx: &LateContext<'_>, definition: DefId, owner: &str, module: &str) -> bool {
+    is_named(cx, definition, owner, module, "Effect")
+}
+
+fn is_named(
+    cx: &LateContext<'_>,
+    definition: DefId,
+    owner: &str,
+    module: &str,
+    item: &str,
+) -> bool {
     cx.tcx.crate_name(definition.krate).as_str() == owner
-        && cx.tcx.item_name(definition).as_str() == "Effect"
+        && cx.tcx.item_name(definition).as_str() == item
         && cx.tcx.item_name(cx.tcx.parent(definition)).as_str() == module
 }
 

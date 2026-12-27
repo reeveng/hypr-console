@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use super::super::working::WorkingLayout;
 use super::LayoutWorkBudget;
 use super::geometry::{
@@ -114,8 +115,8 @@ fn path_hits_node(
     work_budget.charge(
         points
             .len()
-            .saturating_sub(1)
-            .saturating_mul(node_rects.len()),
+            .within_limits_subtract(1)
+            .within_limits_multiply(node_rects.len()),
     )?;
     Ok(points.windows(2).any(|segment| {
         segment_hits_any_rect(&segment[0], &segment[1], node_rects, excluded_ids, 1.0)
@@ -139,7 +140,7 @@ fn path_conflict_count(
     let path_segments = orthogonal_segments_for_points(points, EPSILON);
     let mut conflicts = 0;
 
-    work_budget.charge(layout.original_edges.len().saturating_sub(1))?;
+    work_budget.charge(layout.original_edges.len().within_limits_subtract(1))?;
 
     for (other_index, other) in layout.original_edges.iter().enumerate() {
         if other_index == edge_index {

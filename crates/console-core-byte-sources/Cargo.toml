@@ -10,6 +10,7 @@ default = ["std"]
 std = ["dep:console-operating-system-files"]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-operating-system-files = { workspace = true, optional = true }

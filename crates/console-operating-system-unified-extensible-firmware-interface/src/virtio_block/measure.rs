@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 
 use crate::pci::Function;
@@ -31,21 +32,8 @@ pub(super) fn compare(function: Function, base: u64) -> Result<(Summary, Summary
   let mut polling = [Trial::default(); TRIALS];
   let mut interrupts = [Trial::default(); TRIALS];
 
-  for (index, (poll, irq)) in polling.iter_mut().zip(&mut interrupts).enumerate() {
-    match index.rem_euclid(2) {
-      0 => {
-        let polling_sample = sample(function, base, Completion::Polling)?;
-        let interrupt_sample = sample(function, base, Completion::Interrupt)?;
-        *poll = polling_sample;
-        *irq = interrupt_sample;
-      }
-      _ => {
-        let interrupt_sample = sample(function, base, Completion::Interrupt)?;
-        let polling_sample = sample(function, base, Completion::Polling)?;
-        *irq = interrupt_sample;
-        *poll = polling_sample;
-      }
-    }
+  for (index, (poll, irq)) in (0_u32..).zip(polling.iter_mut().zip(&mut interrupts)) {
+    alternate_samples(function, base, index, poll, irq)?;
   }
 
   let Ok(polling_summary) = summarize(polling);
@@ -53,9 +41,45 @@ pub(super) fn compare(function: Function, base: u64) -> Result<(Summary, Summary
   Ok((polling_summary, interrupt_summary))
 }
 
+fn alternate_samples(
+  function: Function,
+  base: u64,
+  index: u32,
+  poll: &mut Trial,
+  irq: &mut Trial,
+) -> Result<(), Error> {
+  Ok(match index.rem_euclid(2) {
+    0 => {
+      let polling_sample = sample(function, base, Completion::Polling)?;
+      let interrupt_sample = sample(function, base, Completion::Interrupt)?;
+      *poll = polling_sample;
+      *irq = interrupt_sample;
+    }
+    _ => {
+      let (interrupt_sample, polling_sample) = interrupt_first(function, base)?;
+      *irq = interrupt_sample;
+      *poll = polling_sample;
+    }
+  })
+}
+
+fn interrupt_first(function: Function, base: u64) -> Result<(Trial, Trial), Error> {
+  let interrupt_sample = sample(function, base, Completion::Interrupt)?;
+  let polling_sample = sample(function, base, Completion::Polling)?;
+  Ok((interrupt_sample, polling_sample))
+}
+
 fn sample(function: Function, base: u64, mode: Completion) -> Result<Trial, Error> {
-  let Ok(mut wake) = Wake::arm();
-  let mut pending = start(function, base, mode)?;
+  let Ok(wake) = Wake::arm();
+  let pending = start(function, base, mode)?;
+  finish_sample(mode, wake, pending)
+}
+
+fn finish_sample(
+  mode: Completion,
+  mut wake: Wake,
+  mut pending: super::Pending,
+) -> Result<Trial, Error> {
   let (during_wait, wait_calls) = match mode {
     Completion::Polling => {
       let polls = pending.finish_polling()?;
@@ -84,10 +108,10 @@ fn summarize(trials: [Trial; TRIALS]) -> Result<Summary, Never> {
     trials
       .iter()
       .fold((0_u64, 0_u64), |(cycles, calls), trial| {
-        let active = trial.elapsed.saturating_sub(trial.during_wait);
+        let active = trial.elapsed.within_limits_subtract(trial.during_wait);
         (
-          cycles.saturating_add(active),
-          calls.saturating_add(trial.wait_calls),
+          cycles.within_limits_add(active),
+          calls.within_limits_add(trial.wait_calls),
         )
       });
   Ok(Summary {

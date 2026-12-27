@@ -9,6 +9,7 @@
 //! - The runtime CPU check happens at init time in the dispatch table setup
 //! - extern "C" wrappers declare V3 with #[rite(v3)] and use from_context()
 
+use console_core_arithmetic::WithinLimitsAdd;
 use core::num::Wrapping;
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -5884,7 +5885,7 @@ impl WeightedMaskRounding {
     let weight = 38_u16
       .wrapping_add(
         difference
-          .saturating_add(self.weight_rounding)
+          .within_limits_add(self.weight_rounding)
           .wrapping_shr(self.weight_shift),
       )
       .min(64);

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -105,8 +106,8 @@ fn assert_css_root_scope_normalizes_selector_significant_id_characters(family: &
     );
     let css = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect::<String>();
     assert!(
         css.contains("#seq-prod-v1"),
@@ -415,8 +416,8 @@ fn tree_view_iconify_internal_ids_are_scoped_per_node_and_deterministic() {
     let document = roxmltree::Document::parse(&svg).expect("valid SVG");
     let inline_icons = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g") && node.attribute("class") == Some("treeView-node-icon")
+        .reject(|node| {
+            !node.has_tag_name("g") || node.attribute("class") != Some("treeView-node-icon")
         })
         .count();
     assert_eq!(inline_icons, 3, "{svg}");
@@ -428,12 +429,12 @@ fn tree_view_iconify_internal_ids_are_scoped_per_node_and_deterministic() {
 
     let defined_ids = document
         .descendants()
-        .filter_map(|node| node.attribute("id"))
+        .flat_map(|node| node.attribute("id"))
         .collect::<std::collections::BTreeSet<_>>();
     let local_reference_targets = document
         .descendants()
         .flat_map(|node| node.attributes())
-        .filter_map(|attribute| {
+        .flat_map(|attribute| {
             let value = attribute.value();
             if attribute.name() == "href" {
                 value.strip_prefix('#').map(str::to_string)
@@ -448,7 +449,7 @@ fn tree_view_iconify_internal_ids_are_scoped_per_node_and_deterministic() {
     assert_eq!(
         local_reference_targets
             .iter()
-            .filter(|target| target.starts_with("IconifyId"))
+            .reject(|target| !target.starts_with("IconifyId"))
             .count(),
         3,
         "{svg}"

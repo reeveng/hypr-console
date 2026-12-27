@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 mod internet_protocol_version_4;
 mod internet_protocol_version_6;
 
@@ -435,7 +436,7 @@ fn datagram_for_error(
     dst_port: 68,
   };
   let Ok(header) = udp.header_len();
-  let Ok(total) = console_core_number_conversion::index(header.saturating_add(length));
+  let Ok(total) = console_core_number_conversion::index(header.within_limits_add(length));
   let mut bytes = vec![0xff; total.min(65535)];
   let Ok(mut packet) = UserDatagramProtocolPacket::new_unchecked(bytes.as_mut_slice());
   let (source, destination) = endpoints;

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use console_core_checksums::{Checksum, md5::Md5};
 
@@ -50,7 +51,7 @@ fn a_partial_worker_start_joins_the_workers_that_started() -> Result<(), Error> 
     type StartError = io::Error;
 
     fn parallelism(&self) -> Result<NonZeroU32, Never> {
-      Ok(NonZeroU32::MIN.saturating_add(1))
+      Ok(NonZeroU32::MIN.within_limits_add(1))
     }
 
     fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
@@ -97,7 +98,7 @@ fn closing_a_decoder_joins_each_worker_through_the_executor() -> Result<(), Erro
     type StartError = io::Error;
 
     fn parallelism(&self) -> Result<NonZeroU32, Never> {
-      Ok(NonZeroU32::MIN.saturating_add(1))
+      Ok(NonZeroU32::MIN.within_limits_add(1))
     }
 
     fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
@@ -106,7 +107,7 @@ fn closing_a_decoder_joins_each_worker_through_the_executor() -> Result<(), Erro
 
     fn join(&self, worker: Worker) -> Result<(), Failed> {
       worker.join()?;
-      self.0.set(self.0.get().saturating_add(1));
+      self.0.set(self.0.get().within_limits_add(1));
       Ok(())
     }
   }

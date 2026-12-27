@@ -1,5 +1,7 @@
 //! Ported from <https://github.com/mozilla/pdf.js/blob/master/src/core/crypto.js>.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -437,7 +439,7 @@ impl<const KEY_SIZE: usize, const ROUNDS: usize> AESCipher<KEY_SIZE, ROUNDS> {
   pub(crate) fn encrypt_cbc(&self, data: &[u8], iv: &[u8; 16]) -> Result<Vec<u8>, Never> {
     let (blocks, tail) = data.as_chunks::<16>();
     let Ok(tail_len) = console_core_number_conversion::wrapped::<_, u8>(tail.len());
-    let padding = 16_u8.saturating_sub(tail_len);
+    let padding = 16_u8.within_limits_subtract(tail_len);
     let mut final_block = [padding; 16];
 
     for (padding_byte, source) in final_block.iter_mut().zip(tail) {
@@ -488,7 +490,7 @@ impl<const KEY_SIZE: usize, const ROUNDS: usize> AESCipher<KEY_SIZE, ROUNDS> {
 
     let padding_start = result
       .get(position..)
-      .filter(|tail| tail.iter().all(|byte| *byte == padding_len))
+      .reject(|tail| !tail.iter().all(|byte| *byte == padding_len))
       .map(|_| start);
 
     match padding_start {
@@ -505,6 +507,7 @@ impl<const KEY_SIZE: usize, const ROUNDS: usize> AESCipher<KEY_SIZE, ROUNDS> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use aes::cipher::{
     BlockDecryptMut, BlockEncrypt, BlockEncryptMut, KeyInit, generic_array::GenericArray,
@@ -593,7 +596,7 @@ mod tests {
 
     let external_encryptor = Aes128Cbc::new_from_slices(key, iv).required()?;
     let mut buffer = plaintext.to_vec();
-    buffer.resize(plaintext.len().saturating_add(16), 0);
+    buffer.resize(plaintext.len().within_limits_add(16), 0);
     let external_ciphertext = external_encryptor
       .encrypt_padded_mut::<Pkcs7>(&mut buffer, plaintext.len())
       .required()?;
@@ -636,7 +639,7 @@ mod tests {
 
     let external_encryptor = Aes256Cbc::new_from_slices(key, iv).required()?;
     let mut buffer = plaintext.to_vec();
-    buffer.resize(plaintext.len().saturating_add(16), 0);
+    buffer.resize(plaintext.len().within_limits_add(16), 0);
     let external_ciphertext = external_encryptor
       .encrypt_padded_mut::<Pkcs7>(&mut buffer, plaintext.len())
       .required()?;

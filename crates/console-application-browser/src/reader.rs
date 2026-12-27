@@ -1,6 +1,7 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_color::{Hue, Oklch};
+use console_core_color::Oklch;
 use console_core_fonts::{Font, TextStyle, Weight};
 use console_core_geometry::{Point, Size};
 use console_core_initialization_files::{Key, Under, field};
@@ -11,18 +12,6 @@ use console_input_key_symbols::Keysym;
 use console_panel_user_interface::ui::painting::{self, Frame, Run};
 use console_panel_user_interface::ui::shapes::{Edge, Panel, Round, Shape, Text};
 
-pub const DARK: (Oklch, Oklch) = (
-  Oklch {
-    lightness: 0.20,
-    chroma: 0.014,
-    hue: Hue(255.0),
-  },
-  Oklch {
-    lightness: 0.93,
-    chroma: 0.010,
-    hue: Hue(85.0),
-  },
-);
 pub const DEFAULT_TEXT_SIZE: u32 = 18;
 const MARGIN: u32 = 24;
 
@@ -46,6 +35,17 @@ pub enum Mode {
   Desktop,
 }
 
+impl Mode {
+  pub fn colors(self, (ground, text): (Oklch, Oklch)) -> Result<(Oklch, Oklch), Never> {
+    Ok(match (self, ground.lightness.total_cmp(&text.lightness)) {
+      (Self::Dark, std::cmp::Ordering::Greater) => (text, ground),
+      (Self::Dark, std::cmp::Ordering::Less | std::cmp::Ordering::Equal) | (Self::Desktop, _) => {
+        (ground, text)
+      }
+    })
+  }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextSize {
   Smaller,
@@ -66,30 +66,15 @@ fn desktop_font_in(
   files: &mut impl FileSystem,
 ) -> Result<Font, Never> {
   let Ok(fallback) = TextStyle::Body.font();
-  let config = match configuration {
-    Some(config) => config,
-    None => return Ok(fallback),
-  };
+  let directories = configuration.iter().flat_map(|config| {
+    [
+      config.join("gtk-4.0/settings.ini"),
+      config.join("gtk-3.0/settings.ini"),
+    ]
+  });
 
-  for path in [
-    config.join("gtk-4.0/settings.ini"),
-    config.join("gtk-3.0/settings.ini"),
-  ] {
-    let settings = match filesystem::read_text(path).run(files) {
-      Ok(settings) => settings,
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        std::cmp::Ordering::Equal => continue,
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          console_core_logging::debug!("reading browser reader font settings: {fault}");
-          continue;
-        }
-      },
-    };
-    let Ok(name) = field(&settings, Under("Settings"), Key("gtk-font-name"));
-    let Ok(font) = match name {
-      Some(configured) => interface_font(configured),
-      None => continue,
-    };
+  for path in directories {
+    let Ok(font) = configured_font(&path, files);
 
     match font {
       Some(selected) => return Ok(selected),
@@ -100,29 +85,63 @@ fn desktop_font_in(
   Ok(fallback)
 }
 
+fn configured_font(
+  path: &std::path::Path,
+  files: &mut impl FileSystem,
+) -> Result<Option<Font>, Never> {
+  let settings = match filesystem::read_text(path).run(files) {
+    Ok(settings) => settings,
+    Err(fault) => {
+      let Ok(()) = report_settings_error(fault);
+      return Ok(None);
+    }
+  };
+  let Ok(name) = field(&settings, Under("Settings"), Key("gtk-font-name"));
+  name.map_or(Ok(None), interface_font)
+}
+
+fn report_settings_error(fault: std::io::Error) -> Result<(), Never> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      console_core_logging::debug!("reading browser reader font settings: {fault}");
+    }
+  }
+
+  Ok(())
+}
+
 fn interface_font(name: &str) -> Result<Option<Font>, Never> {
-  let (family, points) = match name.trim().rsplit_once(char::is_whitespace) {
+  let (name_part, size_part) = match name.trim().rsplit_once(char::is_whitespace) {
     Some(font_parts) => font_parts,
     None => return Ok(None),
   };
-  let points_2 = match points.parse::<f64>() {
-    Ok(size) => size,
+  let Ok(size) = font_height(size_part);
+
+  Ok(match (name_part.trim(), size) {
+    ("", _) | (_, None) => None,
+    (family, Some(height)) => Some(Font {
+      family: family.to_owned(),
+      height,
+    }),
+  })
+}
+
+fn font_height(text: &str) -> Result<Option<u32>, Never> {
+  let points = match text.parse::<f64>() {
+    Ok(value) => value,
     Err(_invalid_size) => return Ok(None),
   };
-  let family_2 = family.trim();
 
-  match FontSetting::from(!family_2.is_empty() && points_2.is_finite() && points_2 > 0.0) {
+  match FontSetting::from(points.is_finite() && points > 0.0) {
     FontSetting::Valid => {}
     FontSetting::Invalid => return Ok(None),
   }
 
   let Ok(height) = console_core_number_conversion::toward_zero_u32(
-    (points_2 * 96.0 / 72.0).round().clamp(10.0, 64.0),
+    (points * 96.0 / 72.0).round().clamp(10.0, 64.0),
   );
-  Ok(Some(Font {
-    family: family_2.to_owned(),
-    height,
-  }))
+  Ok(Some(height))
 }
 
 #[derive(Default)]
@@ -187,7 +206,7 @@ impl Article {
   ) -> Result<(), console_core_never::Never> {
     let width = viewport
       .width
-      .saturating_sub(MARGIN.saturating_mul(2))
+      .within_limits_subtract(MARGIN.within_limits_multiply(2))
       .clamp(1, 700);
     let changed =
       width != self.width || family != self.font.family || text_size != self.font.height;
@@ -238,11 +257,11 @@ impl Article {
   }
 
   fn leading(&self) -> Result<u32, console_core_never::Never> {
-    Ok(self.font.height.saturating_add(10))
+    Ok(self.font.height.within_limits_add(10))
   }
 
   fn page(&self, height: u32) -> Result<u64, console_core_never::Never> {
-    let room = height.saturating_sub(MARGIN.saturating_mul(2));
+    let room = height.within_limits_subtract(MARGIN.within_limits_multiply(2));
     let Ok(leading) = self.leading();
     let rows = match room.checked_div(leading) {
       Some(visible) => visible.max(1),
@@ -255,7 +274,7 @@ impl Article {
   fn end(&self, height: u32) -> Result<u64, console_core_never::Never> {
     let Ok(count) = console_core_number_conversion::fixed_index(self.rows.len());
     let Ok(visible) = self.page(height);
-    Ok(count.saturating_sub(visible))
+    Ok(count.within_limits_subtract(visible))
   }
 
   pub fn scroll(
@@ -270,25 +289,36 @@ impl Article {
     let count = u64::from(rows.unsigned_abs());
     let Ok(last) = self.end(height);
     self.first = match ScrollDirection::from(delta.is_sign_negative()) {
-      ScrollDirection::Backward => self.first.saturating_sub(count),
-      ScrollDirection::Forward => self.first.saturating_add(count).min(last),
+      ScrollDirection::Backward => self.first.within_limits_subtract(count),
+      ScrollDirection::Forward => self.first.within_limits_add(count).min(last),
     };
     Ok(())
   }
 
   pub fn key(&mut self, key: Keysym, height: u32) -> Result<(), console_core_never::Never> {
-    let Ok(page) = self.page(height);
     let Ok(end) = self.end(height);
     self.first = match key {
-      Keysym::Up => self.first.saturating_sub(1),
-      Keysym::Down => self.first.saturating_add(1).min(end),
-      Keysym::Page_Up => self.first.saturating_sub(page),
-      Keysym::Page_Down | Keysym::space => self.first.saturating_add(page).min(end),
       Keysym::Home => 0,
       Keysym::End => end,
-      _ => self.first,
+      _ => {
+        let Ok(next) = self.scrolled(key, height);
+        next
+      }
     };
     Ok(())
+  }
+
+  fn scrolled(&self, key: Keysym, height: u32) -> Result<u64, Never> {
+    let Ok(page) = self.page(height);
+    let Ok(end) = self.end(height);
+
+    Ok(match key {
+      Keysym::Up => self.first.within_limits_subtract(1),
+      Keysym::Down => self.first.within_limits_add(1).min(end),
+      Keysym::Page_Up => self.first.within_limits_subtract(page),
+      Keysym::Page_Down | Keysym::space => self.first.within_limits_add(page).min(end),
+      _ => self.first,
+    })
   }
 
   pub fn paint(
@@ -306,7 +336,7 @@ impl Article {
     let left = frame
       .points
       .width
-      .saturating_sub(self.width)
+      .within_limits_subtract(self.width)
       .wrapping_div(2);
     let Ok(x) = console_core_number_conversion::fitted(left);
     let Ok(mut y) = console_core_number_conversion::fitted::<_, i32>(MARGIN);
@@ -330,7 +360,7 @@ impl Article {
         })),
       }
 
-      y = y.saturating_add(leading);
+      y = y.within_limits_add(leading);
     }
 
     painting::onto(pixels, frame, &shapes)
@@ -382,6 +412,15 @@ impl From<bool> for ScrollDirection {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn dark_reader_keeps_the_palette_and_puts_the_darker_color_under_the_text() {
+    let light = (Oklch::WHITE, Oklch::BLACK);
+    let dark = (Oklch::BLACK, Oklch::WHITE);
+    assert_eq!(Mode::Desktop.colors(light), Ok(light));
+    assert_eq!(Mode::Dark.colors(light), Ok(dark));
+    assert_eq!(Mode::Dark.colors(dark), Ok(dark));
+  }
 
   #[test]
   fn desktop_font_sizes_are_converted_from_points() {

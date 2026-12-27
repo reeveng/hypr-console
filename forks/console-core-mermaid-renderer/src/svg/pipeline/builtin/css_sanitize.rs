@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::Result;
 use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, ParseError, Parser, ParserState,
@@ -87,7 +88,7 @@ fn sanitize_style_elements_with_admission<E>(
         };
 
         let close_end = scanner.cursor();
-        admit(out.len().saturating_add(content_start.wrapping_sub(cursor)))?;
+        admit(out.len().within_limits_add(content_start.wrapping_sub(cursor)))?;
         out.push_str(&svg[cursor..content_start]);
 
         let xml_style_text_with_checkpoints = decode_xml_style_text_with_checkpoints(&svg[content_start..close_2.start()], checkpoint)?;
@@ -104,7 +105,7 @@ fn sanitize_style_elements_with_admission<E>(
                         continue 'inner_for_2;
                     }
 
-                    encoded_len = encoded_len.saturating_add(match character {
+                    encoded_len = encoded_len.within_limits_add(match character {
                         '&' => 5,
                         '<' | '>' => 4,
                         _ => character.len_utf8(),
@@ -113,8 +114,8 @@ fn sanitize_style_elements_with_admission<E>(
 
                 admit(
                     out.len()
-                        .saturating_add(encoded_len)
-                        .saturating_add(close_end.wrapping_sub(close_2.start())),
+                        .within_limits_add(encoded_len)
+                        .within_limits_add(close_end.wrapping_sub(close_2.start())),
                 )?;
 
                 'inner_for_2: for (index, character) in sanitized.chars().enumerate() {
@@ -135,12 +136,12 @@ fn sanitize_style_elements_with_admission<E>(
             ::core::option::Option::None => {},
         }
 
-        admit(out.len().saturating_add(close_end.wrapping_sub(close_2.start())))?;
+        admit(out.len().within_limits_add(close_end.wrapping_sub(close_2.start())))?;
         out.push_str(&svg[close_2.start()..close_end]);
         cursor = close_end;
     }
 
-    admit(out.len().saturating_add(svg.len().wrapping_sub(cursor)))?;
+    admit(out.len().within_limits_add(svg.len().wrapping_sub(cursor)))?;
     out.push_str(&svg[cursor..]);
     checkpoint()?;
     Ok(out)
@@ -313,7 +314,7 @@ impl<'a> CssParseControl<'a> {
             return Err(CssViolation::Cancelled);
         }
 
-        self.iterations = self.iterations.saturating_add(1);
+        self.iterations = self.iterations.within_limits_add(1);
         let checkpoint_result = checkpoint_loop(self.iterations, &mut || {
             if (self.checkpoint)() { Ok(()) } else { Err(()) }
         });

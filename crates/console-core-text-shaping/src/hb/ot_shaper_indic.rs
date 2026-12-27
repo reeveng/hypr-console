@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
   Alternatives, ConsonantClass, Flag, GlyphChange, GlyphMatch, HalantClass, IndicSpecification,
   JoinerClass, LigatureKind, LowerBound, Membership, PatternMatch, Requirements,
@@ -90,22 +91,17 @@ impl GlyphInfo {
 
     match ligated {
       crate::explicit_answers::Ligation::Ligated => {
-        return Ok(Membership::from(false));
+        return Ok(Membership::Excluded);
       }
       crate::explicit_answers::Ligation::Separate => {}
     }
 
-    Ok(Membership::from(
-      ({
-        let Ok(explicit_value) = rb_flag_unsafe({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u32>(self.shaper_category);
-          migrated_value
-        });
-        explicit_value
-      }) & flags
-        != 0,
-    ))
+    let Ok(category) = console_core_number_conversion::wrapped::<_, u32>(self.shaper_category);
+    let Ok(mask) = rb_flag_unsafe(category);
+    Ok(match mask & flags {
+      0 => Membership::Excluded,
+      _ => Membership::Included,
+    })
   }
 
   #[must_use]
@@ -1083,7 +1079,7 @@ fn initial_reordering_consonant_syllable_checked(
   let Ok(face) = font_funcs.font();
 
   match Requirements::from(
-    buffer.script == Some(script::KANNADA) && end.saturating_sub(start) >= 3,
+    buffer.script == Some(script::KANNADA) && end.within_limits_subtract(start) >= 3,
   ) {
     Requirements::Met => {
       reorder_kannada_prefix(buffer, start)?;
@@ -1462,7 +1458,7 @@ fn find_initial_base(
 
   let mut seen_below = false;
 
-  for i in (limit.min(end.saturating_sub(1))..end).rev() {
+  for i in (limit.min(end.within_limits_subtract(1))..end).rev() {
     let glyph = buffer.info.glyph_record(i)?;
     let Ok(class) = glyph.is_consonant();
 
@@ -2493,7 +2489,7 @@ fn mark_devanagari_below_forms(
 ) -> Result<(), crate::BufferLimit> {
   match Requirements::from(indic_plan.is_old_spec && buffer.script == Some(script::DEVANAGARI)) {
     Requirements::Met => {
-      for i in start..end.saturating_sub(1) {
+      for i in start..end.within_limits_subtract(1) {
         let glyph_i_25 = buffer.info.glyph_record(i)?;
 
         match Requirements::from(

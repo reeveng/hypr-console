@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::svg::{LayoutOptions, RenderResourcePolicy, SvgRenderOptions};
 use merman::{OperationControl, ParseOptions, RenderOutput, RenderRequest, Renderer, SvgRequest};
 use serde_json::Value;
@@ -77,7 +78,7 @@ fn swimlane_title_text(svg: &str) -> String {
         .expect("swimlane title group");
     title
         .descendants()
-        .filter_map(|node| node.text().filter(|_| node.is_text()))
+        .flat_map(|node| node.text().reject(|_| !node.is_text()))
         .collect()
 }
 
@@ -178,7 +179,7 @@ fn rendered_edges(svg: &str) -> BTreeMap<String, RenderedEdge> {
     let document = roxmltree::Document::parse(svg).expect("valid SVG XML");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .map(|node| {
             let id = node.attribute("data-id").expect("edge data-id").to_string();
             (
@@ -376,7 +377,7 @@ A -->|`This is **bold**`| B
         .expect("swimlane edge label node");
     let text = label
         .descendants()
-        .filter_map(|node| node.text().filter(|_| node.is_text()))
+        .flat_map(|node| node.text().reject(|_| !node.is_text()))
         .collect::<String>();
 
     assert!(text.contains("**bold**"), "{svg}");
@@ -568,7 +569,7 @@ fn line_hops_use_rendered_endpoints_without_mutating_data_points() {
 
     let hopped: Vec<_> = arc
         .iter()
-        .filter(|(_, edge)| edge.d.contains("A6,6 0 0"))
+        .reject(|(_, edge)| !edge.d.contains("A6,6 0 0"))
         .collect();
     assert!(
         !hopped.is_empty(),
@@ -657,7 +658,7 @@ fn upstream_swimlane_ddlt_corpus_renders_valid_svg() {
     let mut fixtures: Vec<_> = std::fs::read_dir(&corpus)
         .expect("read Swimlane DDLT corpus")
         .map(|entry| entry.expect("read corpus entry").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "mmd"))
+        .reject(|path| !path.extension().is_some_and(|extension| extension == "mmd"))
         .collect();
     fixtures.sort();
     assert_eq!(fixtures.len(), 30, "Mermaid 11.16 ships 30 DDLT files");

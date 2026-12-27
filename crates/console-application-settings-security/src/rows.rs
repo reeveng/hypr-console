@@ -151,6 +151,8 @@ pub(super) fn security_rows<P: crate::Security>(
   let mut rows = vec![lock, method];
   rows.extend(pattern_rows);
   rows.extend([fingerprint, password, switch]);
+  let Ok(permissions) = P::permissions();
+  rows.extend(permissions);
 
   Ok(rows)
 }

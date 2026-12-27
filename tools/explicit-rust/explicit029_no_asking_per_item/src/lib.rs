@@ -59,6 +59,7 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate rustc_hir;
 extern crate rustc_middle;
 
@@ -125,7 +126,7 @@ fn what_is_walked<'tcx>(from: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
     let mut left = 16usize;
 
     while left > 0 {
-        left = left.saturating_sub(1);
+        left = left.within_limits_subtract(1);
 
         let ExprKind::MethodCall(_, taken, ..) = at.kind else {
             return at;
@@ -155,7 +156,7 @@ fn walks_a_list<'tcx>(cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>) -> Opti
     };
 
     let per_item = [
-        "all", "any", "filter", "filter_map", "find", "find_map", "flat_map", "fold", "for_each",
+        "all", "any", "reject", "find", "find_map", "flat_map", "fold", "for_each",
         "inspect", "map", "map_while", "max_by_key", "min_by_key", "partition", "position",
         "retain", "rposition", "scan", "skip_while", "sort_by", "sort_by_key", "sort_unstable_by",
         "sort_unstable_by_key", "take_while", "try_fold", "try_for_each",
@@ -237,7 +238,7 @@ fn a_loop_stands_over_it(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
     let mut left = 64usize;
 
     while left > 0 {
-        left = left.saturating_sub(1);
+        left = left.within_limits_subtract(1);
 
         match cx.tcx.parent_hir_node(at) {
             Node::Expr(above) => {

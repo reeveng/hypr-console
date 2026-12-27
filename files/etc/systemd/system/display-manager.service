@@ -8,20 +8,24 @@ Description=Login window
 # own unit is left as its package shipped it and is simply never asked for.
 After=systemd-user-sessions.service systemd-logind.service plymouth-quit-wait.service getty@tty1.service
 Conflicts=getty@tty1.service
-# Three falls in a minute is a login window that will not stand up, and what is
+# Allow the start limit to cover three startup and shutdown timeouts.
+# Three failures mean the login window will not stand up, and what is
 # under it is the recovery menu: drawn as text, answering the same pad, with
 # no toolkit and no DRM for it to fall over on.
 OnFailure=console-recovery.service
-# A login window that started is a boot that came up, and the next one can
-# skip the boot menu. See console-boot-complete.service.
+# Confirm the boot only once login-window reports a drawn greeter or a
+# successfully launched session. A stalled startup must reach recovery.
 Wants=console-boot-complete.service
 # And a boot that got as far as asking for it counts as a try. See
 # console-boot-started.service.
 Wants=console-boot-started.service
-StartLimitIntervalSec=60
+StartLimitIntervalSec=240
 StartLimitBurst=3
 
 [Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=30s
 # The greeter's account, made before anything asks for it. systemd-sysusers.service
 # only runs at a boot after /etc changed, so an account written by an apply
 # would otherwise wait for the next update to exist. Making it twice is nothing.

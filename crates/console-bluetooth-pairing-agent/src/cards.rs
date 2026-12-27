@@ -18,17 +18,9 @@
 
 use console_bluetooth_client::adapter::Power;
 use console_core_never::Never;
-use console_program_contract::{Answer, ExitStatus, Notification};
+use console_bluetooth_client::cards::Card;
 
 use crate::errors::Error;
-
-const UNSAID: &str = "Bluetooth stopped without saying why";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Card {
-  pub summary: String,
-  pub body: String,
-}
 
 pub fn card(error: &Error) -> Result<Card, Never> {
   Ok(match error {
@@ -81,55 +73,6 @@ pub fn card(error: &Error) -> Result<Card, Never> {
   })
 }
 
-pub fn written(card: &Card) -> Result<String, Never> {
-  Ok(format!("{}\n{}", card.summary, card.body))
-}
-
-pub fn read(said: &str) -> Result<Option<Card>, Never> {
-  let whole = said.trim();
-
-  Ok(match whole.split_once('\n') {
-    Some((summary, body)) => Some(Card {
-      summary: summary.trim().to_string(),
-      body: body.trim().to_string(),
-    }),
-    None => match whole.len() {
-      0 => None,
-      1.. => Some(Card {
-        summary: whole.to_string(),
-        body: String::new(),
-      }),
-    },
-  })
-}
-
-pub fn told(answer: &Answer) -> Result<Option<Notification>, Never> {
-  match answer.status {
-    ExitStatus::Success => return Ok(None),
-    ExitStatus::Failure(_) | ExitStatus::Interrupt => {}
-  }
-
-  let Ok(read) = read(&answer.error_output);
-
-  let card = match read {
-    Some(card) => card,
-    None => Card {
-      summary: UNSAID.to_string(),
-      body: String::new(),
-    },
-  };
-
-  let body = match card.body.len() {
-    0 => None,
-    1.. => Some(card.body),
-  };
-
-  Ok(Some(Notification {
-    summary: card.summary,
-    body,
-  }))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Code {
   Passkey(u32),
@@ -151,6 +94,8 @@ pub fn entering(name: &str, code: &Code) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_bluetooth_client::cards::{told, written};
+  use console_program_contract::{Answer, ExitStatus};
   use super::*;
 
   use crate::errors::Reason;
@@ -235,7 +180,7 @@ mod tests {
     let Ok(told_of_mute) = told(&mute);
     let notification = told_of_mute.ok_or("a failure is said even with nothing written")?;
 
-    assert_eq!(notification.summary, UNSAID);
+    assert_eq!(notification.summary, "Bluetooth stopped without saying why");
 
     Ok(())
   }

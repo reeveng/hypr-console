@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsDivide;
 use super::{Activity, DAY, Instant, Sample, Span, between, report};
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 
@@ -53,7 +54,7 @@ impl Machine for Sampling {
 
   fn initialize(wall: &u64, _: Option<Self>, _: &mut Queue<Work>) -> Result<Self, Never> {
     Ok(Self {
-      day: wall.saturating_div(DAY),
+      day: wall.within_limits_divide(DAY),
       ..Self::default()
     })
   }
@@ -62,7 +63,7 @@ impl Machine for Sampling {
     match (request, state.pending) {
       (Request::Tick { .. }, Some(_)) | (Request::Observed { .. }, None) => return Ok(state),
       (Request::Tick { wall, interval }, None) => {
-        let day = wall.saturating_div(DAY);
+        let day = wall.within_limits_divide(DAY);
 
         match day.cmp(&state.day) {
           std::cmp::Ordering::Equal => {}
@@ -119,6 +120,7 @@ impl Machine for Sampling {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -128,7 +130,7 @@ mod tests {
     let Ok(at) =
       console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
 
-    for (wall, warn) in [(DAY, true), (DAY.saturating_add(1), false)] {
+    for (wall, warn) in [(DAY, true), (DAY.within_limits_add(1), false)] {
       let Ok(tick) = Sampling::transition(state, Request::Tick { wall, interval: 1 });
       assert_eq!(
         matches!(tick.effects.first(), Some(Work::RefreshNames)),

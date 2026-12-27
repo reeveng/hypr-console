@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::activation::SequenceActivationState;
 use super::actors::{
     SequenceActorLifecycle, SequenceActorLifecycleContext, SequenceFooterActorContext,
@@ -187,7 +188,7 @@ impl<'a> SequenceLayoutLoopState<'a> {
 
         for block in &mut self.open_sequence_blocks {
             let depth_margin =
-                sequence_item_depth.saturating_sub(block.sequence_item_index) as f64 * box_margin;
+                sequence_item_depth.within_limits_subtract(block.sequence_item_index) as f64 * box_margin;
             let frame_start_x = min_x - depth_margin;
             let frame_stop_x = max_x + depth_margin;
             block.start_x = Some(

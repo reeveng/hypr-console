@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::Keycode;
 use crate::Keysym;
 use crate::Lettercase;
@@ -389,9 +391,9 @@ fn fix_resolved_compat(
   for indicator in compat
     .indicator_maps
     .values_mut()
-    .filter(|map| map.indicator_map.slot.is_none())
+    .reject(|map| map.indicator_map.slot.is_some())
   {
-    let Ok(free) = IndicatorIdx::new((!used).trailing_zeros().saturating_add(1));
+    let Ok(free) = IndicatorIdx::new((!used).trailing_zeros().within_limits_add(1));
 
     match free {
       Some(idx) => {
@@ -418,7 +420,7 @@ fn fix_resolved_compat(
 fn indicator_bit(idx: IndicatorIdx) -> Result<u32, Never> {
   let Ok(raw) = idx.raw();
 
-  Ok(match 1_u32.checked_shl(raw.saturating_sub(1)) {
+  Ok(match 1_u32.checked_shl(raw.within_limits_subtract(1)) {
     Some(bit) => bit,
     None => 0,
   })
@@ -443,7 +445,7 @@ fn fix_resolved_symbols(
   for entry in symbols
     .mod_map_entries
     .values()
-    .filter(|entry| entry.modifier.is_some())
+    .reject(|entry| entry.modifier.is_none())
   {
     match entry.key.val {
       ModMapField::Keycode(keycode) => {
@@ -1663,7 +1665,7 @@ impl KeycodesResolver<'_, '_, '_, '_> {
     let indicators = &mut self.data.indicators;
     let mut clashing = (0_u32..)
       .zip(indicators.iter_mut())
-      .filter(|(_, old)| old.idx == idx || old.name == name);
+      .reject(|(_, old)| old.idx != idx && old.name != name);
 
     match clashing.next() {
       None => {
@@ -2499,7 +2501,7 @@ impl SymbolsKey {
     match self.groups.pop() {
       Some(first) => {
         let Ok(raw) = group.raw();
-        let Ok(before) = index(raw.saturating_sub(1));
+        let Ok(before) = index(raw.within_limits_subtract(1));
         let mut placed = vec![SymbolsKeyGroup::default(); before.min(32)];
         placed.push(first);
         self.groups = placed;
@@ -2511,28 +2513,7 @@ impl SymbolsKey {
   }
 }
 
-#[derive(Copy, Clone)]
-enum Emptiness {
-  Empty,
-  NonEmpty,
-}
-
-impl From<bool> for Emptiness {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Empty,
-      false => Self::NonEmpty,
-    }
-  }
-}
-
 impl SymbolsKeyLevel {
-  fn emptiness(&self) -> Result<Emptiness, Never> {
-    Ok(Emptiness::from(
-      self.symbols.is_empty() && self.actions.is_empty(),
-    ))
-  }
-
   fn span(&self) -> Result<Option<Span>, Never> {
     Ok(
       self
@@ -2584,19 +2565,12 @@ impl SymbolsKeyGroup {
 
   fn trim(&mut self) -> Result<(), Never> {
     self.levels.truncate(
-      self.levels.len().saturating_sub(
+      self.levels.len().within_limits_subtract(
         self
           .levels
           .iter()
           .rev()
-          .take_while(|level| {
-            let Ok(emptiness) = level.emptiness();
-
-            match emptiness {
-              Emptiness::Empty => true,
-              Emptiness::NonEmpty => false,
-            }
-          })
+          .take_while(|level| level.symbols.is_empty() && level.actions.is_empty())
           .count(),
       ),
     );
@@ -2614,7 +2588,7 @@ fn place_of(
     Some(idx) => {
       let Ok(raw) = idx.raw();
 
-      Ok(raw.saturating_sub(1))
+      Ok(raw.within_limits_subtract(1))
     }
     None => {
       let free = (0_u32..)
@@ -2642,8 +2616,8 @@ fn group_at(
     Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       groups.resize(
         position
-          .saturating_add(1)
-          .min(groups.len().saturating_add(32)),
+          .within_limits_add(1)
+          .min(groups.len().within_limits_add(32)),
         SymbolsKeyGroup::default(),
       );
     }
@@ -3010,14 +2984,14 @@ impl SymbolsResolver<'_, '_, '_, '_> {
     name: Spanned<Interned>,
   ) -> Result<(), Never> {
     let Ok(raw) = idx.raw();
-    let Ok(position) = index(raw.saturating_sub(1));
+    let Ok(position) = index(raw.within_limits_subtract(1));
 
     match ::core::cmp::PartialOrd::partial_cmp(&(position), &(self.data.group_names.len())) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         self
           .data
           .group_names
-          .resize(position.saturating_add(1).min(32), None);
+          .resize(position.within_limits_add(1).min(32), None);
       }
       Some(::core::cmp::Ordering::Less) | None => {}
     }

@@ -1,5 +1,6 @@
 //! Run a typed blur-and-threshold effect as a map pipeline or a fused pass.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::io::{self, Write};
 use std::marker::PhantomData;
 use std::path::Path;
@@ -190,7 +191,7 @@ compute_map! {
       _ => { left = u32::wrapping_sub(left, 1); }
     }
 
-    let remaining_columns: u32 = u32::saturating_sub(width, u32::wrapping_add(x, 1));
+    let remaining_columns: u32 = u32::within_limits_subtract(width, u32::wrapping_add(x, 1));
 
     match remaining_columns {
       0u32 => {}
@@ -202,7 +203,7 @@ compute_map! {
       _ => { above = width; }
     }
 
-    let remaining_rows: u32 = u32::saturating_sub(height, u32::wrapping_add(y, 1));
+    let remaining_rows: u32 = u32::within_limits_subtract(height, u32::wrapping_add(y, 1));
 
     match remaining_rows {
       0u32 => {}
@@ -232,7 +233,7 @@ compute_map! {
     let combined: u32 = u32::wrapping_add(u32::wrapping_add(top, middle_twice), bottom);
     let blurred: u32 = u32::wrapping_shr(u32::wrapping_add(combined, 2), 2);
     let Ok(threshold): Result<u32, Never> = item.param(0);
-    let below_threshold: u32 = u32::saturating_sub(threshold, blurred);
+    let below_threshold: u32 = u32::within_limits_subtract(threshold, blurred);
 
     match below_threshold {
       0u32 => { return 255u32; }
@@ -271,7 +272,7 @@ compute_map! {
       _ => { before = u32::wrapping_sub(before, stride); }
     }
 
-    let remaining: u32 = u32::saturating_sub(extent, u32::wrapping_add(coordinate, 1));
+    let remaining: u32 = u32::within_limits_subtract(extent, u32::wrapping_add(coordinate, 1));
 
     match remaining {
       0u32 => {}
@@ -293,7 +294,7 @@ compute_map! {
     let Ok(at): Result<u32, Never> = item.index();
     let Ok(word): Result<u32, Never> = item.word(at);
     let Ok(threshold): Result<u32, Never> = item.param(0);
-    let below_threshold: u32 = u32::saturating_sub(threshold, word);
+    let below_threshold: u32 = u32::within_limits_subtract(threshold, word);
 
     match below_threshold {
       0u32 => { return 255u32; }

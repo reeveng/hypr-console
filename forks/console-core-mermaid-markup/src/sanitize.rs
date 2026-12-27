@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::generated::dompurify_defaults;
 use merman_model::config::MermaidConfig;
 mod fragment;
@@ -60,7 +62,7 @@ impl SanitizeOutputSink for StringOutputSink {
     fn parse_work_limit(&self, input_bytes: usize) -> Option<usize> {
 
 
-        Some(input_bytes.saturating_add(1).saturating_mul(256))
+        Some(input_bytes.within_limits_add(1).within_limits_multiply(256))
     }
 
     fn checked_output_len(&self, current: usize, additional: usize) -> Result<usize, Self::Error> {
@@ -360,7 +362,7 @@ fn remove_dompurify_attr_whitespace(input: &str) -> std::borrow::Cow<'_, str> {
     out.extend(
         input[first..]
             .chars()
-            .filter(|ch| !is_dompurify_attr_whitespace(*ch)),
+            .reject(|ch| is_dompurify_attr_whitespace(*ch)),
     );
     std::borrow::Cow::Owned(out)
 }
@@ -581,7 +583,7 @@ fn dompurify_extract_string_list(
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|x| x.as_str())
+                .flat_map(|x| x.as_str())
                 .map(|s| s.to_ascii_lowercase())
                 .collect::<Vec<_>>()
         }) {
@@ -1025,7 +1027,7 @@ fn sanitizer_preserves_unformatted_ascii_paragraph(config: &MermaidConfig) -> bo
             .is_some_and(|values| {
                 values
                     .iter()
-                    .filter_map(serde_json::Value::as_str)
+                    .flat_map(serde_json::Value::as_str)
                     .any(|value| value.eq_ignore_ascii_case(expected))
             })
     };

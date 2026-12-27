@@ -26,6 +26,7 @@
 //! into is watched by the pool, so the books, the music and the films hear it
 //! from the kernel, the same way they hear a file anybody else put there.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use std::ffi::OsStr;
 use std::io;
@@ -40,7 +41,7 @@ use console_application_downloads::store::{self, Kind};
 use console_core_arguments::{Operands, Reason, ValidationError, read};
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
-use console_notifications::saying::Content;
+use console_notifications_client::saying::Content;
 use console_program_lifetime::{Effect, wait_for_exit};
 use console_repository::RelativePath;
 
@@ -177,8 +178,8 @@ fn fetch(request: Request) -> Result<ExitCode, Never> {
 
 fn failed(notice: Content<'_>) -> Result<ExitCode, Never> {
   let Ok(()) =
-    console_notifications::LocalNotifications::run(console_notifications::saying::report(
-      console_notifications::Application("Downloads"),
+    console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+      console_notifications_client::Application("Downloads"),
       KIND,
       notice,
     ));
@@ -303,7 +304,7 @@ fn publish(destination: Fetch<'_>, part: &Path) -> io::Result<PathBuf> {
       let encoded = from.as_bytes();
       let name = encoded
         .strip_suffix(getting::UNFINISHED.as_bytes())
-        .filter(|unwrapped| unwrapped.ends_with(b".epub"))
+        .reject(|unwrapped| !unwrapped.ends_with(b".epub"))
         .ok_or_else(|| {
           io::Error::new(
             io::ErrorKind::InvalidData,
@@ -394,7 +395,7 @@ fn book_copies(into: &Path, book: getting::Book<'_>) -> Result<Vec<PathBuf>, Nev
   };
   let names = reading
     .flatten()
-    .filter_map(|entry| match entry.file_name().into_string() {
+    .flat_map(|entry| match entry.file_name().into_string() {
       Ok(name) => Some(name),
       Err(native) => {
         eprintln!(
@@ -418,7 +419,7 @@ fn book_copies(into: &Path, book: getting::Book<'_>) -> Result<Vec<PathBuf>, Nev
 }
 
 fn remove_copies(copies: Vec<PathBuf>, keeping: &Path) -> Result<(), Never> {
-  for copy in copies.into_iter().filter(|copy| copy != keeping) {
+  for copy in copies.into_iter().reject(|copy| copy == keeping) {
     match store::remove_if_present(&copy) {
       Ok(()) => {}
       Err(fault) => eprintln!("removing old copy {}: {fault}", copy.display()),
@@ -449,7 +450,7 @@ fn notify_arrived(name: &str, into: &Path, said: Landed<'_>) -> Result<(), Never
     None => into.display().to_string(),
   };
   let body = format!("{said_2} {folder}");
-  let options = console_notifications::delivery::Options {
+  let options = console_notifications_client::delivery::Options {
     app_name: Some("Downloads"),
     icon: Some("folder-download"),
     ..Default::default()

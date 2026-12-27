@@ -10,6 +10,7 @@
 //! that reads but names a month thirteen is kept, and only becomes an item
 //! once it is checked.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::fmt;
 
 use console_core_never::Never;
@@ -122,17 +123,17 @@ fn segment(reader: &mut Cursor<'_>, size: u64, before: Before) -> Result<Option<
     let Ok(class) = classed(*byte);
 
     match class {
-      Class::Space => counted = counted.saturating_add(1),
+      Class::Space => counted = counted.within_limits_add(1),
       Class::Digit(digit) => {
-        let value = u16::from(digit.saturating_sub(b'0'));
+        let value = u16::from(digit.within_limits_subtract(b'0'));
 
         let held = match number {
           Some(held) => held,
           None => 0,
         };
 
-        number = Some(held.saturating_mul(10).saturating_add(value));
-        counted = counted.saturating_add(1);
+        number = Some(held.within_limits_multiply(10).within_limits_add(value));
+        counted = counted.within_limits_add(1);
       }
       Class::Separator => match before {
         Before::DateSeparator | Before::TimeMark | Before::TimeSeparator => break 'digits,
@@ -184,7 +185,7 @@ impl Timestamp {
     let year = segment(&mut reader, 4, Before::Absent)?;
     let Ok(after) = reader.left();
 
-    let year_3 = match (year, before.saturating_sub(after)) {
+    let year_3 = match (year, before.within_limits_subtract(after)) {
       (Some(year_2), 4) => year_2,
       (Some(_), _) | (None, _) => return Ok(None),
     };

@@ -11,6 +11,7 @@
 //! Measuring stops at the frame, which says how large the picture is. Drawing
 //! goes on to the end, or to wherever the file stops if it stops early.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::num::NonZeroU32;
 
 use console_core_geometry::Size;
@@ -159,14 +160,14 @@ pub(crate) fn marker(
 }
 
 fn segment_at(bytes: &[u8], found: Found) -> Result<Segment<'_>, JpegError> {
-  let Ok(start) = index(found.at.saturating_add(2));
+  let Ok(start) = index(found.at.within_limits_add(2));
 
   let (long, rest) = match bytes.get(start..).and_then(<[u8]>::split_first_chunk::<2>) {
     Some((long, rest)) => (u32::from(u16::from_be_bytes(*long)), rest),
     None => return Err(JpegError::Truncated),
   };
 
-  let Ok(carried) = index(long.saturating_sub(2));
+  let Ok(carried) = index(long.within_limits_subtract(2));
 
   match (long, rest.get(..carried)) {
     (0 | 1, _) => Err(JpegError::Corrupt),
@@ -174,7 +175,7 @@ fn segment_at(bytes: &[u8], found: Found) -> Result<Segment<'_>, JpegError> {
     (2.., Some(payload)) => Ok(Segment {
       marker: found.marker,
       payload,
-      after: found.at.saturating_add(2).saturating_add(long),
+      after: found.at.within_limits_add(2).within_limits_add(long),
     }),
   }
 }
@@ -190,7 +191,7 @@ fn segment(reading: Reading<'_>) -> Result<Next<'_>, JpegError> {
   match found_3.marker {
     0xD9 => Ok(Next::Ended(reading)),
     0x01 | 0xD0..=0xD8 => Ok(Next::Again(Reading {
-      at: found_3.at.saturating_add(2),
+      at: found_3.at.within_limits_add(2),
       ..reading
     })),
     _ => {

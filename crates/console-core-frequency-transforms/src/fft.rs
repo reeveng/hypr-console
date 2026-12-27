@@ -9,6 +9,7 @@
 //! of 65536 points is not one: the permutation table is 16-bit, which made the
 //! largest size the original advertised an empty one.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{index, narrow_f32};
 use core::f32::consts::FRAC_1_SQRT_2;
@@ -23,7 +24,7 @@ pub(crate) struct Fft {
 }
 
 fn twiddles(log: u32) -> Result<Box<[Complex]>, Never> {
-  let count = 1u32.wrapping_shl(log.saturating_sub(1));
+  let count = 1u32.wrapping_shl(log.within_limits_subtract(1));
   let theta = PI / f64::from(count);
 
   Ok(
@@ -76,7 +77,7 @@ impl Fft {
 
     match TransformSize::from(size.is_power_of_two() && size >= 2) {
       TransformSize::Supported => {
-        let shift = count.leading_zeros().saturating_add(1);
+        let shift = count.leading_zeros().within_limits_add(1);
         let permutation = (0..count)
           .map(|at| at.reverse_bits().wrapping_shr(shift))
           .collect();
@@ -153,7 +154,7 @@ impl Fft {
         }
 
         for table in self.stages.iter() {
-          for block in y.chunks_exact_mut(table.len().saturating_mul(2).max(1)) {
+          for block in y.chunks_exact_mut(table.len().within_limits_multiply(2).max(1)) {
             let (even, odd) = block.split_at_mut(table.len());
             let Ok(()) = butterflies(even, odd, table);
           }

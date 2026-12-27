@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod builtin;
 mod context;
 mod embedding;
@@ -830,7 +832,7 @@ impl SvgPipeline {
         let terminal = if self.preset == SvgPipelinePreset::ResvgSafe
             && terminal_validation == PipelineTerminalValidation::Immediate
         {
-            match prepared_math_evidence.filter(|evidence| !evidence.is_empty()) {
+            match prepared_math_evidence.reject(|evidence| evidence.is_empty()) {
                 Some(evidence) => {
                     let map_err = PreparedMathTerminalReceipt::from_terminal_svg(finalized_2.as_ref(), evidence)
                         .map_err(|message| {

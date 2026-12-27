@@ -10,5 +10,6 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

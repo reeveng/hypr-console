@@ -31,6 +31,7 @@
 //! level has the frame's deltas added before it is held between 0 and 63, not
 //! after.
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{boxed::Box, vec::Vec};
 
@@ -205,9 +206,9 @@ impl Parsing<'_> {
   pub(crate) fn read(&mut self, band: &mut Band, rows: (u32, u32)) -> Result<(), WebpError> {
     let (first_row, count) = rows;
     let Ok(columns) = fitted::<_, u32>(self.above.len());
-    let area = u64::from(columns).saturating_mul(u64::from(count));
+    let area = u64::from(columns).within_limits_multiply(u64::from(count));
     let Ok(wide) = index(columns);
-    let mask = self.header.partitions.saturating_sub(1);
+    let mask = self.header.partitions.within_limits_subtract(1);
 
     crate::resized(&mut band.macroblocks, area, UNREAD)?;
     band.smoothings.clear();
@@ -323,7 +324,7 @@ fn framed(bitstream: &[u8]) -> Result<Frame<'_>, WebpError> {
 }
 
 fn partitions(rest: &[u8], count: u32) -> Result<Vec<Booleans<'_>>, WebpError> {
-  let Ok(sized) = index(count.saturating_sub(1).saturating_mul(3));
+  let Ok(sized) = index(count.within_limits_subtract(1).within_limits_multiply(3));
 
   let (sizes, mut data) = match rest.split_at_checked(sized) {
     Some(split) => split,

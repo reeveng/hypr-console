@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use merman_model::families::quadrant_chart::QuadrantChartDiagramModel;
 
@@ -90,7 +91,7 @@ fn parse_quadrantchart_stroke_width_px(raw: &str) -> Option<f64> {
     let raw_3 = raw_2.trim_end_matches("!important").trim();
     let raw_4 = raw_3.strip_suffix("px").unwrap_or(raw_3).trim();
     match raw_4.parse::<f64>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
-        .filter(|value| value.is_finite() && *value >= 0.0)
+        .reject(|value| !value.is_finite() || !(*value >= 0.0))
 }
 
 pub(crate) fn render_quadrantchart_diagram_svg(
@@ -113,12 +114,12 @@ pub(crate) fn render_quadrantchart_diagram_svg(
         .acc_title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty());
+        .reject(|title| title.is_empty());
     let acc_descr = model
         .acc_descr
         .as_deref()
         .map(|description| description.trim_end_matches('\n'))
-        .filter(|description| !description.trim().is_empty());
+        .reject(|description| description.trim().is_empty());
     let aria_labelledby = acc_title.map(|_| format!("chart-title-{diagram_id}"));
     let aria_describedby = acc_descr.map(|_| format!("chart-desc-{diagram_id}"));
     let use_max_width = crate::quadrantchart::QuadrantChartConfigView::new(effective_config)

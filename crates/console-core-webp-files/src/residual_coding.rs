@@ -14,6 +14,8 @@
 //! wants, and written. Three walks would be three chances to disagree about a
 //! tree that has to come out bit for bit the same each time.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -101,7 +103,7 @@ impl Spending for Costing<'_> {
     let Ok(chance) = chance_at(chances, weighed);
     let Ok(cost) = self.costs.of((value, chance));
 
-    self.total = self.total.saturating_add(cost);
+    self.total = self.total.within_limits_add(cost);
 
     Ok(())
   }
@@ -130,7 +132,7 @@ impl Spending for Counting<'_> {
       .and_then(|both| both.get_mut(which));
 
     match found {
-      Some(count) => *count = count.saturating_add(1),
+      Some(count) => *count = count.within_limits_add(1),
       None => {}
     }
 
@@ -185,7 +187,7 @@ pub(crate) fn walked(
   let last = (0u32..)
     .zip(block.levels)
     .skip_while(|(position, _)| *position < block.first)
-    .filter(|(_, level)| **level != 0)
+    .reject(|(_, level)| **level == 0)
     .map(|(position, _)| position)
     .last();
   let Ok(starting) = at(

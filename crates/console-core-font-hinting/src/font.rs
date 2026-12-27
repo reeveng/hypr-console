@@ -1,4 +1,5 @@
 //! Borrowed font programs and interpreter resource limits.
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_reading::{FontRef, ReadError, TableProvider, types::Tag};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -109,8 +110,8 @@ impl ProgramLimits {
     Ok(Self {
       max_function_defs,
       max_instruction_defs,
-      max_twilight_points: twilight_points.saturating_add(4),
-      max_stack_elements: stack_elements.saturating_add(32),
+      max_twilight_points: twilight_points.within_limits_add(4),
+      max_stack_elements: stack_elements.within_limits_add(32),
       max_storage,
       max_instructions,
     })

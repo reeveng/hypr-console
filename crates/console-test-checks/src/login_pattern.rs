@@ -18,6 +18,7 @@
 //! is a finger as far as the screen can tell: both arrive as a press, a line of
 //! moves and a lift.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::path::{Path, PathBuf};
 
 use console_core_geometry::Size;
@@ -26,7 +27,7 @@ use console_core_number_conversion::fitted;
 use console_login_greeter::picture::from_the_room;
 use console_login_pattern::dot;
 use console_login_window::stored_pattern::{self, StoredPattern};
-use console_test_stages::checking::{Body, Check, CheckResult, failed, less_than};
+use console_test_stages::checking::{Body, Check, CheckResult, Why, failed, less_than};
 use console_test_stages::desktop::Desktop;
 
 use crate::{Unchecked, after_removal};
@@ -59,31 +60,10 @@ fn still(stage: &mut Desktop) -> CheckResult {
   let at = ours()?;
   let spent = at.join(SPENT);
   let Ok(script) = script(&spent);
-
-  stage.open(&script)?;
-  stage.not_before(&spent)?;
-  stage.windows()?;
-
-  let checked = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&spent),
-  ) {
-    Ok(said) => {
-      let Ok(reading) = ticks(&said);
-
-      match reading {
-        Some(tick_count) => less_than(tick_count, MOST, || {
-          format!(
-            "left alone for two seconds the screen spent {tick_count} ticks of a core, so it is \
-             drawing when nothing changed"
-          )
-        }),
-        None => failed(format!(
-          "what the screen spent did not read as two readings: {said:?}"
-        )),
-      }
-    }
-    Err(fault) => failed(format!("the screen never said what it spent: {fault}")),
-  };
+  let () = stage.open(&script)?;
+  let () = stage.not_before(&spent)?;
+  let _closed = stage.windows()?;
+  let checked = spent_reading(&spent);
 
   after_removal(
     checked,
@@ -94,29 +74,36 @@ fn still(stage: &mut Desktop) -> CheckResult {
   )
 }
 
+fn spent_reading(spent: &std::path::Path) -> CheckResult {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(spent),
+  ) {
+    Ok(said) => tick_count(&said),
+    Err(cause) => failed(format!("the screen never said what it spent: {cause}")),
+  }
+}
+
+fn tick_count(said: &str) -> CheckResult {
+  let Ok(reading) = ticks(said);
+
+  match reading {
+    Some(tick_count) => less_than(tick_count, MOST, || {
+      format!(
+        "left alone for two seconds the screen spent {tick_count} ticks of a core, so it is \
+             drawing when nothing changed"
+      )
+    }),
+    None => failed(format!(
+      "what the screen spent did not read as two readings: {said:?}"
+    )),
+  }
+}
+
 fn by_hand(stage: &mut Desktop) -> CheckResult {
   let home = ours()?;
   let canvas = stage.logical()?;
-  let Ok(()) = stage.fresh();
-  let Ok(places) = stroke(canvas);
-  let (first, rest) = match places.split_first() {
-    Some(split) => split,
-    None => return failed("the stroke has no dots in it".to_string()),
-  };
-
-  stage.open(&format!("HOME={} {SCREEN}", home.display()))?;
-  stage.drag_in(SCREEN, *first, rest)?;
-  stage.drag_in(SCREEN, *first, rest)?;
-  stage.windows()?;
-
-  let checked = match console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(&home)) {
-    Ok(StoredPattern::Hash(_)) => Ok(()),
-    Ok(StoredPattern::Absent) => failed(format!(
-      "a stroke across dots {STROKE:?} was drawn twice at {places:?} and no pattern was kept, \
-             so the screen is not hearing the hand"
-    )),
-    Err(fault) => failed(format!("what the screen kept could not be read: {fault}")),
-  };
+  let places = drawn_stroke(stage, &home, canvas)?;
+  let checked = kept(&home, &places);
 
   after_removal(
     checked,
@@ -127,11 +114,54 @@ fn by_hand(stage: &mut Desktop) -> CheckResult {
   )
 }
 
+fn drawn_stroke(
+  stage: &mut Desktop,
+  home: &std::path::Path,
+  canvas: Size<u32>,
+) -> Result<Vec<(u32, u32)>, Why> {
+  let Ok(()) = stage.fresh();
+  let Ok(places) = stroke(canvas);
+
+  match places.split_first() {
+    Some((first, rest)) => {
+      dragged(stage, home, *first, rest)?;
+
+      Ok(places)
+    }
+    None => Err(Why::Failed("the stroke has no dots in it".to_string())),
+  }
+}
+
+fn dragged(
+  stage: &mut Desktop,
+  home: &std::path::Path,
+  first: (u32, u32),
+  rest: &[(u32, u32)],
+) -> CheckResult {
+  let () = stage.open(&format!("HOME={} {SCREEN}", home.display()))?;
+  let () = stage.drag_in(SCREEN, first, rest)?;
+  let () = stage.drag_in(SCREEN, first, rest)?;
+  let _closed = stage.windows()?;
+
+  Ok(())
+}
+
+fn kept(home: &std::path::Path, places: &[(u32, u32)]) -> CheckResult {
+  match console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(home)) {
+    Ok(StoredPattern::Hash(_)) => Ok(()),
+    Ok(StoredPattern::Absent) => failed(format!(
+      "a stroke across dots {STROKE:?} was drawn twice at {places:?} and no pattern was kept, \
+             so the screen is not hearing the hand"
+    )),
+    Err(cause) => failed(format!("what the screen kept could not be read: {cause}")),
+  }
+}
+
 fn stroke(canvas: Size<u32>) -> Result<Vec<(u32, u32)>, Never> {
   Ok(
     STROKE
       .iter()
-      .filter_map(|at| {
+      .flat_map(|at| {
         let Ok(dot) = dot(*at);
 
         dot
@@ -172,10 +202,10 @@ fn ticks(said: &str) -> Result<Option<u64>, Never> {
 
   Ok(match read_3.as_slice() {
     [user, system, user_after, system_after] => {
-      let before = user.saturating_add(*system);
-      let after = user_after.saturating_add(*system_after);
+      let before = user.within_limits_add(*system);
+      let after = user_after.within_limits_add(*system_after);
 
-      Some(after.saturating_sub(before))
+      Some(after.within_limits_subtract(before))
     }
     _ => None,
   })

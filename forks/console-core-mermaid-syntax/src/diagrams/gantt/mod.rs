@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::{
@@ -45,7 +46,7 @@ const MAX_CONSECUTIVE_EXCLUDED_DAYS: usize = 366;
 
 #[must_use]
 fn weekday_mask_monday_based(iso_weekday: u32) -> u8 {
-    ::core::primitive::u8::wrapping_shl(1u8, ::core::primitive::u32::from(iso_weekday.saturating_sub(1) as u8))
+    ::core::primitive::u8::wrapping_shl(1u8, ::core::primitive::u32::from(iso_weekday.within_limits_subtract(1) as u8))
 }
 
 #[must_use]

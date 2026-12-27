@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use crate::diagram_theme::SvgShadowEffect;
 
@@ -33,8 +34,8 @@ impl SequencePreparedStaticRectTheme {
         let fill_overridden = self.fill_overridden || compat.palette_fill_overridden;
         let stroke_overridden = self.stroke_overridden || compat.palette_stroke_overridden;
         SequenceActivationPaint {
-            typed_fill: self.typed_fill.as_deref().filter(|_| !fill_overridden),
-            typed_stroke: self.typed_stroke.as_deref().filter(|_| !stroke_overridden),
+            typed_fill: self.typed_fill.as_deref().reject(|_| fill_overridden),
+            typed_stroke: self.typed_stroke.as_deref().reject(|_| stroke_overridden),
             fill_overridden,
             stroke_overridden,
         }

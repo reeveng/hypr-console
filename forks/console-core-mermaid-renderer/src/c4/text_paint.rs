@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -106,7 +107,7 @@ impl C4TextPaintPlan {
     ) -> Result<Self, OperationWorkError> {
         let title_3 = title
             .map(str::trim)
-            .filter(|title_2| !title_2.is_empty())
+            .reject(|title_2| title_2.is_empty())
             .map(Into::into);
         let mut plan = Self {
             fill: None,
@@ -382,8 +383,8 @@ impl C4TextPaintPlan {
                 fill_owned && stroke_owned,
                 work,
             )?;
-            let background_paint_2 = background_paint.filter(|_| !fill_owned);
-            let border_paint_2 = border_paint.filter(|_| !stroke_owned);
+            let background_paint_2 = background_paint.reject(|_| fill_owned);
+            let border_paint_2 = border_paint.reject(|_| stroke_owned);
             element_fill_owned.push(fill_owned);
             element_stroke_owned.push(stroke_owned);
             record_role_paint(
@@ -475,9 +476,9 @@ impl C4TextPaintPlan {
 
             let themed_markers =
                 line_paint.is_some() || marker_fill.is_some() || marker_stroke.is_some();
-            let line_paint_2 = line_paint.filter(|_| explicit_line.is_none());
-            let marker_fill_2 = marker_fill.filter(|_| explicit_line.is_none());
-            let marker_stroke_2 = marker_stroke.filter(|_| explicit_line.is_none());
+            let line_paint_2 = line_paint.reject(|_| explicit_line.is_some());
+            let marker_fill_2 = marker_fill.reject(|_| explicit_line.is_some());
+            let marker_stroke_2 = marker_stroke.reject(|_| explicit_line.is_some());
 
             if label_visible {
                 relation_text_owned.push(explicit_text.is_some());
@@ -660,7 +661,7 @@ impl C4TextPaintPlan {
         work: &OperationWorkMeter,
     ) -> Result<(Option<DirectStaticPaint>, Option<DirectStaticPaint>), OperationWorkError> {
         let theme = {
-            let optional_theme = self.theme.as_ref().filter(|_| !source_owned);
+            let optional_theme = self.theme.as_ref().reject(|_| source_owned);
 
             match optional_theme {
                 Some(matched_theme) => matched_theme,
@@ -780,7 +781,7 @@ impl C4TextPaintPlan {
                                 .boundaries
                                 .iter()
                                 .flatten()
-                                .filter(|paint| paint.visible)
+                                .reject(|paint| !paint.visible)
                                 .count()
                                 == receipt.boundaries_seen.len()
                             && source.relations.len() == receipt.relations_seen.len()

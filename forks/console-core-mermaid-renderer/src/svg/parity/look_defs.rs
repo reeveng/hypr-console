@@ -1,5 +1,6 @@
 //! Shared Mermaid 12 insertLookDefs resources. Callers preserve their root DOM ordering.
 
+use console_core_iteration::reject::*;
 use super::*;
 
 pub(super) const NEO_SHADOW_OFFSET_PX: f64 = 4.0;
@@ -44,7 +45,7 @@ impl PreparedLookDefs {
         let flood_color = config
             .get("theme")
             .and_then(serde_json::Value::as_str)
-            .filter(|theme| theme.contains("dark"))
+            .reject(|theme| !theme.contains("dark"))
             .map(|_| "#FFFFFF")
             .unwrap_or("#000000");
         let gradient = match config_bool(config, &["themeVariables", "useGradient"]) {

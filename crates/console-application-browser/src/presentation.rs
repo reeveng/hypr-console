@@ -115,20 +115,10 @@ impl SingleEffectMachine for Presentation {
   type Effect = Effect;
 
   fn initialize(repaint: &Repaint, _previous: Option<State>) -> Result<Turn, Never> {
-    let Repaint {
-      before,
-      geometry,
-      layers,
-      page,
-      toolbar,
-    } = *repaint;
-    let parent_frame = match ((before == Backdrop::Split(geometry)).then_some(()), toolbar) {
-      (Some(()), Redraw::Current) => Parent::Current,
-      (Some(()), Redraw::Requested) => Parent::Patch,
-      (None, _) => Parent::Full,
-    };
+    let Ok(parent_frame) = repaint.parent();
+    let geometry = repaint.geometry;
 
-    match (layers, page, parent_frame) {
+    match (repaint.layers, repaint.page, parent_frame) {
       (Layers::Combined, _, _) => composed(Backdrop::Combined),
       (Layers::Available, Redraw::Requested, parent)
       | (Layers::Available, Redraw::Current, parent @ Parent::Full) => Ok(Turn {
@@ -143,30 +133,58 @@ impl SingleEffectMachine for Presentation {
 
   fn handle(state: State, reply: Self::Request) -> Result<Turn, Never> {
     match (state, reply) {
-      (State::DrawingLayer { geometry, parent }, Ok(Visible::Yes)) => layered(geometry, parent),
-      (State::DrawingLayer { .. }, Ok(Visible::NotYet)) => composed(Backdrop::Combined),
-      (State::Patching(geometry), Ok(Visible::Yes)) => presented(Backdrop::Split(geometry)),
-      (State::Patching(geometry), Ok(Visible::NotYet)) => composed(Backdrop::Split(geometry)),
-      (State::Composing(Backdrop::Combined), Ok(Visible::Yes)) => Ok(Turn {
-        state: State::ClearingLayer,
+      (settled @ (State::Presented(_) | State::Failed(_)), _) => settled.finish(),
+      (_, Err(fault)) => State::Failed(fault).finish(),
+      (waiting, Ok(Visible::Yes)) => waiting.visible(),
+      (waiting, Ok(Visible::NotYet)) => waiting.unavailable(),
+    }
+  }
+}
+
+impl Repaint {
+  fn parent(&self) -> Result<Parent, Never> {
+    Ok(
+      match (self.before == Backdrop::Split(self.geometry), self.toolbar) {
+        (true, Redraw::Current) => Parent::Current,
+        (true, Redraw::Requested) => Parent::Patch,
+        (false, _) => Parent::Full,
+      },
+    )
+  }
+}
+
+impl State {
+  fn finish(self) -> Result<Turn, Never> {
+    Ok(Turn {
+      state: self,
+      effect: None,
+    })
+  }
+
+  fn visible(self) -> Result<Turn, Never> {
+    match self {
+      Self::DrawingLayer { geometry, parent } => layered(geometry, parent),
+      Self::Patching(geometry) | Self::Composing(Backdrop::Split(geometry)) => {
+        presented(Backdrop::Split(geometry))
+      }
+      Self::Composing(Backdrop::Combined) => Ok(Turn {
+        state: Self::ClearingLayer,
         effect: Some(Effect::ClearPageLayer),
       }),
-      (State::Composing(layout @ Backdrop::Split(_)), Ok(Visible::Yes)) => presented(layout),
-      (State::ClearingLayer, Ok(Visible::Yes)) => presented(Backdrop::Combined),
-      (settled @ (State::Presented(_) | State::Failed(_)), _) => Ok(Turn {
-        state: settled,
-        effect: None,
-      }),
-      (_, Err(fault)) => Ok(Turn {
-        state: State::Failed(fault),
-        effect: None,
-      }),
-      (State::Composing(_) | State::ClearingLayer, Ok(Visible::NotYet)) => Ok(Turn {
-        state: State::Failed(Box::new(std::io::Error::other(
-          "browser parent frame could not be presented",
-        ))),
-        effect: None,
-      }),
+      Self::ClearingLayer => presented(Backdrop::Combined),
+      Self::Presented(_) | Self::Failed(_) => self.finish(),
+    }
+  }
+
+  fn unavailable(self) -> Result<Turn, Never> {
+    match self {
+      Self::DrawingLayer { .. } => composed(Backdrop::Combined),
+      Self::Patching(geometry) => composed(Backdrop::Split(geometry)),
+      Self::Composing(_) | Self::ClearingLayer => Self::Failed(Box::new(io::Error::other(
+        "browser parent frame could not be presented",
+      )))
+      .finish(),
+      Self::Presented(_) | Self::Failed(_) => self.finish(),
     }
   }
 }
@@ -190,10 +208,7 @@ fn composed(backdrop: Backdrop) -> Result<Turn, Never> {
 }
 
 fn presented(backdrop: Backdrop) -> Result<Turn, Never> {
-  Ok(Turn {
-    state: State::Presented(backdrop),
-    effect: None,
-  })
+  State::Presented(backdrop).finish()
 }
 
 #[cfg(test)]

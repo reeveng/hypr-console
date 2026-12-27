@@ -1,5 +1,6 @@
 //! Matching of glyph patterns.
 
+use console_core_arithmetic::{SignedChange, SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use crate::explicit_answers::{
   Alternatives, ComponentStatus, Flag, GlyphMatch, LigatureStatus, MarkClass, MatchScope,
   Movement, PatternMatch, Presence, Requirements, UpperBound,
@@ -533,7 +534,7 @@ where
 
   #[inline]
   pub fn next(&mut self, unsafe_to: Option<&mut u64>) -> Result<Movement, Never> {
-    let stop = self.buf_len.saturating_sub(1);
+    let stop = self.buf_len.within_limits_subtract(1);
 
     let buf_idx_steps = self.buf_idx..stop;
 
@@ -810,7 +811,7 @@ impl LookupMatch {
     let anchor = positions
       .font_record(sequence)
       .map_err(|_missing| BufferLimit::GlyphIndex)?;
-    let first = u64::from(sequence).saturating_add(1);
+    let first = u64::from(sequence).within_limits_add(1);
     let Ok(suffix) = console_core_number_conversion::indices(first..self.count);
     let tail = positions.get(suffix).ok_or(BufferLimit::GlyphIndex)?;
     let mut saved = [0u32; 64];
@@ -826,8 +827,8 @@ impl LookupMatch {
     let delta = self
       .end
       .wrapping_sub(previous_end)
-      .max(available.saturating_neg());
-    let count = self.count.saturating_add_signed(delta);
+      .max(available.within_limits_reverse_sign());
+    let count = self.count.within_limits_add_signed(delta);
 
     match UpperBound::from(count > MAX_CONTEXT_LENGTH) {
       UpperBound::Above => return Ok(LookupStep::Stop),
@@ -839,8 +840,8 @@ impl LookupMatch {
     positions.resize(length.min(64), 0);
     let Ok(output) = console_core_number_conversion::indices_from(first..);
     let destination = positions.get_mut(output).ok_or(BufferLimit::GlyphIndex)?;
-    let Ok(removed) = console_core_number_conversion::index(self.count.saturating_sub(count));
-    let Ok(inserted) = console_core_number_conversion::index(count.saturating_sub(self.count));
+    let Ok(removed) = console_core_number_conversion::index(self.count.within_limits_subtract(count));
+    let Ok(inserted) = console_core_number_conversion::index(count.within_limits_subtract(self.count));
     let (new, remaining) = destination
       .split_at_mut_checked(inserted)
       .ok_or(BufferLimit::GlyphIndex)?;

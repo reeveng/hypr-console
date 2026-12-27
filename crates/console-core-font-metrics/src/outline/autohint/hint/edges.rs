@@ -4,6 +4,8 @@
 //! grid. This is the final step before applying the edge adjustments to
 //! the original outline points.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
   Alternatives, Flag, HintDirection, LowerBound, Maximum, Membership, Minimum, Presence,
   Requirements, UpperBound,
@@ -711,10 +713,10 @@ fn adjust_link(
 
 #[must_use]
 fn latin_remaining_bounds(edges: &[Edge], edge_ix: u64) -> Result<[Option<u64>; 2], Never> {
-  let upper_bound = edge_ix.checked_add(1).filter(|next| {
+  let upper_bound = edge_ix.checked_add(1).reject(|next| {
     let Ok(position) = console_core_number_conversion::index(*next);
 
-    edges.get(position).is_some_and(|edge| {
+    !edges.get(position).is_some_and(|edge| {
       let Ok(done) = edge.flags.contains(TopoFlags::DONE);
 
       matches!(done, Membership::Included)
@@ -736,7 +738,7 @@ fn find_bounding_completed_edges(edges: &[Edge], ix: u64) -> Result<[Option<u64>
   .iter()
   .enumerate()
   .rev()
-  .filter_map(|(ix_2, edge)| {
+  .flat_map(|(ix_2, edge)| {
     let Ok(contains) = edge.flags.contains(TopoFlags::DONE);
 
     let Ok(position) = console_core_number_conversion::fixed_index(ix_2);
@@ -750,7 +752,7 @@ fn find_bounding_completed_edges(edges: &[Edge], ix: u64) -> Result<[Option<u64>
       let Ok(position) = console_core_number_conversion::index(ix.wrapping_add(1));
       position
     })
-    .filter_map(|(ix_3, edge)| {
+    .flat_map(|(ix_3, edge)| {
       let Ok(contains) = edge.flags.contains(TopoFlags::DONE);
 
       let Ok(position) = console_core_number_conversion::fixed_index(ix_3);
@@ -1654,7 +1656,7 @@ fn align_remaining_cjk_edges(axis: &mut Axis, mut serif_count: u64) -> Result<()
             serif_edge_ix: edge_ix,
           },
         );
-        serif_count = serif_count.saturating_sub(1);
+        serif_count = serif_count.within_limits_subtract(1);
       }
       None => {}
     }

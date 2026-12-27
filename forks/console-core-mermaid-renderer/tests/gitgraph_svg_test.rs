@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::family::DiagramFamilyId;
 use merman_render::LayoutOptions;
@@ -143,8 +144,8 @@ fn gitgraph_stylesheet(svg: &str) -> String {
     let document = roxmltree::Document::parse(svg).expect("valid GitGraph SVG");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect()
 }
 
@@ -170,7 +171,7 @@ fn css_property<'a>(declarations: &'a str, property: &str) -> Option<&'a str> {
 fn css_property_winner<'a>(declarations: &'a str, property: &str) -> Option<&'a str> {
     declarations
         .split(';')
-        .filter_map(|declaration| {
+        .flat_map(|declaration| {
             let (name, value) = declaration.split_once(':')?;
             (name == property).then_some(value)
         })
@@ -980,7 +981,7 @@ fn branch_lines<'a, 'input>(
 ) -> Vec<roxmltree::Node<'a, 'input>> {
     document
         .descendants()
-        .filter(|node| node.has_tag_name("line") && has_class(node, "branch"))
+        .reject(|node| !node.has_tag_name("line") || !has_class(node, "branch"))
         .collect()
 }
 
@@ -1081,7 +1082,7 @@ fn gitgraph_edge_stroke_reaches_every_visible_branch_line_without_touching_arrow
             assert!(
                 document
                     .descendants()
-                    .filter(|node| node.has_tag_name("path") && has_class(node, "arrow"))
+                    .reject(|node| !node.has_tag_name("path") || !has_class(node, "arrow"))
                     .all(|arrow| arrow
                         .attribute("style")
                         .is_none_or(|style| !style.contains(expected_stroke))),
@@ -2558,9 +2559,9 @@ fn gitgraph_text_fill_replaces_all_three_legacy_color_projections() {
                     assert_eq!(
                         document
                             .descendants()
-                            .filter(|node| node.has_tag_name("circle")
-                                && has_class(node, "tag-hole")
-                                && node.attribute("r") == Some("1.5"))
+                            .reject(|node| !node.has_tag_name("circle")
+                                || !has_class(node, "tag-hole")
+                                || node.attribute("r") != Some("1.5"))
                             .count(),
                         2
                     );
@@ -3199,7 +3200,7 @@ fn gitgraph_specific_label_fill_replaces_its_exact_legacy_color() {
                         assert_eq!(
                             document
                                 .descendants()
-                                .filter(|node| node.has_tag_name("text") && has_class(node, class))
+                                .reject(|node| !node.has_tag_name("text") || !has_class(node, class))
                                 .count(),
                             2
                         );
@@ -3875,7 +3876,7 @@ fn gitgraph_node_stroke_respects_gradient_fallback_and_explicit_stop_owners() {
                     .expect("configured Neo gradient");
                 let stops = gradient
                     .children()
-                    .filter(|node| node.has_tag_name("stop"))
+                    .reject(|node| !node.has_tag_name("stop"))
                     .collect::<Vec<_>>();
                 assert_eq!(stops.len(), 2);
                 assert_eq!(

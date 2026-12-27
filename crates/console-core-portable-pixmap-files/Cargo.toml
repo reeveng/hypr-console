@@ -9,6 +9,7 @@ license.workspace = true
 stream = ["dep:console-core-bounded-reads"]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-bounded-reads = { workspace = true, optional = true }
 console-core-geometry.workspace = true
 console-core-never.workspace = true

@@ -19,6 +19,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 pub use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 
@@ -154,8 +155,8 @@ impl<'a> Decoder<'a> {
     Ok(BitPosition(
       self
         .next_byte
-        .saturating_mul(8)
-        .saturating_sub(u64::from(self.bits)),
+        .within_limits_multiply(8)
+        .within_limits_subtract(u64::from(self.bits)),
     ))
   }
 
@@ -169,7 +170,7 @@ impl<'a> Decoder<'a> {
       Err(_beyond_counter) => u64::MAX,
     };
 
-    Ok(Exhaustion::from(self.next_byte > length.saturating_add(16)))
+    Ok(Exhaustion::from(self.next_byte > length.within_limits_add(16)))
   }
 
   #[inline(always)]
@@ -194,7 +195,7 @@ impl<'a> Decoder<'a> {
       *to = *from;
     }
 
-    self.next_byte = self.next_byte.saturating_add(4);
+    self.next_byte = self.next_byte.within_limits_add(4);
     self.value = self.value.wrapping_shl(32) | u64::from(u32::from_be_bytes(word));
     self.bits = self.bits.wrapping_add(32);
 

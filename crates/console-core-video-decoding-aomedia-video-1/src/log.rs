@@ -83,28 +83,47 @@ pub trait Rav1dLog {
   fn write_fmt(&self, args: fmt::Arguments);
 }
 
+#[cfg(feature = "c-ffi")]
+fn write_dav1d_fmt(
+  dav1d: &Dav1dLogger,
+  args: fmt::Arguments,
+) -> Result<(), console_core_never::Never> {
+  let mut logger = dav1d;
+
+  match fmt::Write::write_fmt(&mut logger, args) {
+    Ok(()) => {}
+    Err(error) => {
+      console_core_logging::warn!("AV1 C logger could not deliver {args}: {error}")
+    }
+  }
+
+  Ok(())
+}
+
+#[cfg(feature = "c-ffi")]
+fn write_stdout_fmt(args: fmt::Arguments) -> Result<(), console_core_never::Never> {
+  match std::io::Write::write_fmt(&mut stdout(), args) {
+    Ok(()) => {}
+    Err(error) => {
+      console_core_logging::warn!("AV1 stdout logger could not deliver {args}: {error}")
+    }
+  }
+
+  Ok(())
+}
+
 impl Rav1dLog for Rav1dLogger {
   #[inline(never)]
   fn write_fmt(&self, args: fmt::Arguments) {
     match self {
       #[cfg(feature = "c-ffi")]
       Self::Dav1d(dav1d) => {
-        let mut logger = dav1d;
-
-        match fmt::Write::write_fmt(&mut logger, args) {
-          Ok(()) => {}
-          Err(error) => {
-            console_core_logging::warn!("AV1 C logger could not deliver {args}: {error}")
-          }
-        }
+        let Ok(()) = write_dav1d_fmt(dav1d, args);
       }
       #[cfg(feature = "c-ffi")]
-      Self::Stdout => match std::io::Write::write_fmt(&mut stdout(), args) {
-        Ok(()) => {}
-        Err(error) => {
-          console_core_logging::warn!("AV1 stdout logger could not deliver {args}: {error}")
-        }
-      },
+      Self::Stdout => {
+        let Ok(()) = write_stdout_fmt(args);
+      }
       Self::Stderr => console_core_logging::warn!("{args}"),
     }
   }

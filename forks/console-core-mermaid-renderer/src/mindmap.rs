@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::config::config_f64_css_px;
 use crate::graph_label::{FlowchartLabelMetricsRequest, flowchart_label_metrics_for_layout};
 use crate::layout_work::OperationLayoutWorkControl;
@@ -163,14 +164,14 @@ impl MindmapPreparedLabel {
 
         const OWNER_SLOT_BYTES: usize = 192;
         let owner_bytes = std::mem::size_of::<Self>()
-            .saturating_add(OWNER_SLOT_BYTES)
-            .saturating_add(node_id.len());
+            .within_limits_add(OWNER_SLOT_BYTES)
+            .within_limits_add(node_id.len());
         work_meter.preflight_prepared_text_retained_bytes(owner_bytes)?;
         let parse_work = std::cell::Cell::new(0);
         let max = work_meter
             .remaining_prepared_text_retained_bytes()
             .map_or(usize::MAX, |remaining| {
-                remaining.saturating_sub(owner_bytes)
+                remaining.within_limits_subtract(owner_bytes)
             });
         let sink = crate::html::HtmlSanitizeSink::new(
             max,
@@ -196,7 +197,7 @@ impl MindmapPreparedLabel {
                 crate::html::HtmlOutputError::Limit { attempted },
             )) => {
                 work_meter.preflight_prepared_text_retained_bytes(
-                    owner_bytes.saturating_add(attempted),
+                    owner_bytes.within_limits_add(attempted),
                 )?;
                 String::new()
             }
@@ -210,7 +211,7 @@ impl MindmapPreparedLabel {
             (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
             (::core::option::Option::None, alternate) => alternate,
         };
-        let retained_bytes = owner_bytes.saturating_add(xhtml_2.capacity());
+        let retained_bytes = owner_bytes.within_limits_add(xhtml_2.capacity());
         let reservation = work_meter.reserve_prepared_text_retained_bytes(retained_bytes)?;
         Ok(Self {
             xhtml: xhtml_2,
@@ -867,6 +868,8 @@ fn layout_mindmap_diagram_model(
 
 #[cfg(all(test, feature = "diagram-mindmap"))]
 mod tests {
+    use console_core_iteration::reject::*;
+
     fn independent_tidy_tree_presentation(
         edges: &[(usize, usize)],
     ) -> merman_model::presentation::PresentationDiagram {
@@ -972,7 +975,7 @@ mod tests {
         let document = roxmltree::Document::parse(rendered.svg()).expect("valid Mindmap SVG");
         let labels = document
             .descendants()
-            .filter(|node| node.is_text() && node.text() == Some("Repeated"))
+            .reject(|node| !node.is_text() || node.text() != Some("Repeated"))
             .count();
         assert_eq!(
             labels, 4,

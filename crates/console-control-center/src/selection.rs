@@ -1,3 +1,7 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
@@ -8,7 +12,7 @@ use crate::{BUTTON_TALL, MARGIN, label};
 
 pub const CANCEL: &str = "Cancel";
 pub const CORNER_CONTROLS: &str =
-  "Arrows / D-pad move · Enter / A picks\nTab / Y toggles fine · Esc / B cancels";
+  "Arrows / D-pad move. Enter / A picks.\nTab / Y toggles fine mode. Esc / B cancels.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -35,20 +39,20 @@ pub struct Prompt {
 pub fn prompt(room: Size<u32>, wearing: &Wearing) -> Result<Prompt, Never> {
   const CANCEL_WIDTH: u32 = 88;
   const GAP: u32 = 8;
-  let wide = room.width.saturating_sub(MARGIN.saturating_mul(2)).min(320);
-  let instruction = wide.saturating_sub(CANCEL_WIDTH.saturating_add(GAP));
-  let Ok(left) = fitted::<u32, i32>(room.width.saturating_sub(wide).saturating_div(2));
+  let wide = room.width.within_limits_subtract(MARGIN.within_limits_multiply(2)).min(320);
+  let instruction = wide.within_limits_subtract(CANCEL_WIDTH.within_limits_add(GAP));
+  let Ok(left) = fitted::<u32, i32>(room.width.within_limits_subtract(wide).within_limits_divide(2));
   let Ok(top) = fitted::<u32, i32>(MARGIN);
-  let Ok(step) = fitted::<u32, i32>(instruction.saturating_add(GAP));
-  let controls_wide = room.width.saturating_sub(MARGIN.saturating_mul(2)).min(420);
+  let Ok(step) = fitted::<u32, i32>(instruction.within_limits_add(GAP));
+  let controls_wide = room.width.within_limits_subtract(MARGIN.within_limits_multiply(2)).min(420);
   let Ok(controls_left) = fitted::<u32, i32>(::core::primitive::u32::wrapping_div(
-    room.width.saturating_sub(controls_wide),
+    room.width.within_limits_subtract(controls_wide),
     2,
   ));
   let Ok(controls_top) = fitted::<u32, i32>(
     room
       .height
-      .saturating_sub(MARGIN.saturating_add(BUTTON_TALL)),
+      .within_limits_subtract(MARGIN.within_limits_add(BUTTON_TALL)),
   );
 
   let panel = |x, width| Panel {
@@ -67,7 +71,7 @@ pub fn prompt(room: Size<u32>, wearing: &Wearing) -> Result<Prompt, Never> {
 
   Ok(Prompt {
     instruction: panel(left, instruction),
-    cancel: panel(left.saturating_add(step), CANCEL_WIDTH.min(wide)),
+    cancel: panel(left.within_limits_add(step), CANCEL_WIDTH.min(wide)),
     controls: Panel {
       at: Point {
         x: controls_left,
@@ -146,12 +150,12 @@ impl Corners {
     self.at.x = self
       .at
       .x
-      .saturating_add(direction.x.saturating_mul(step))
+      .within_limits_add(direction.x.within_limits_multiply(step))
       .clamp(0, right);
     self.at.y = self
       .at
       .y
-      .saturating_add(direction.y.saturating_mul(step))
+      .within_limits_add(direction.y.within_limits_multiply(step))
       .clamp(0, bottom);
 
     Ok(())
@@ -196,9 +200,9 @@ impl Corners {
   pub fn instruction(self) -> Result<&'static str, Never> {
     Ok(match (self.first, self.movement) {
       (None, Movement::Coarse) => "Pick first corner",
-      (None, Movement::Fine) => "Pick first corner · fine",
+      (None, Movement::Fine) => "Pick first corner (fine mode)",
       (Some(_), Movement::Coarse) => "Pick opposite corner",
-      (Some(_), Movement::Fine) => "Pick opposite corner · fine",
+      (Some(_), Movement::Fine) => "Pick opposite corner (fine mode)",
     })
   }
 
@@ -214,7 +218,7 @@ impl Corners {
       ::core::option::Option::None => {}
     }
 
-    match self.first.filter(|first| *first != self.at) {
+    match self.first.reject(|first| *first == self.at) {
       Some(first) => {
         let Ok(guide) = crosshair(first, 5, wearing);
         shapes.extend(guide);
@@ -233,22 +237,22 @@ fn crosshair(at: Point<i32>, reach: i32, wearing: &Wearing) -> Result<[Shape; 2]
   let endpoints = [
     (
       Point {
-        x: x.saturating_sub(reach),
+        x: x.within_limits_subtract(reach),
         y,
       },
       Point {
-        x: x.saturating_add(reach),
+        x: x.within_limits_add(reach),
         y,
       },
     ),
     (
       Point {
         x,
-        y: y.saturating_sub(reach),
+        y: y.within_limits_subtract(reach),
       },
       Point {
         x,
-        y: y.saturating_add(reach),
+        y: y.within_limits_add(reach),
       },
     ),
   ];
@@ -277,8 +281,8 @@ impl Drag {
     let Ok(y) = toward_zero_i32(self.from.y.min(self.at.y).floor().clamp(0.0, bottom));
     let Ok(end_x) = toward_zero_i32(self.from.x.max(self.at.x).ceil().clamp(0.0, right));
     let Ok(end_y) = toward_zero_i32(self.from.y.max(self.at.y).ceil().clamp(0.0, bottom));
-    let width = end_x.saturating_sub(x);
-    let height = end_y.saturating_sub(y);
+    let width = end_x.within_limits_subtract(x);
+    let height = end_y.within_limits_subtract(y);
 
     Ok(match (width, height) {
       (4.., 4..) => Some(Rectangle {
@@ -292,8 +296,8 @@ impl Drag {
 
 pub fn outline(region: Rectangle<i32>, wearing: &Wearing) -> Result<[Shape; 4], Never> {
   let Point { x, y } = region.origin;
-  let right = x.saturating_add(region.size.width);
-  let bottom = y.saturating_add(region.size.height);
+  let right = x.within_limits_add(region.size.width);
+  let bottom = y.within_limits_add(region.size.height);
   let top_left = region.origin;
   let top_right = Point { x: right, y };
   let bottom_right = Point {

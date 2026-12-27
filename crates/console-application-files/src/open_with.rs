@@ -2,6 +2,7 @@
 //! where the file argument goes. The panel launcher lets the app keep running
 //! after Files closes.
 
+use console_core_iteration::reject::*;
 use std::path::Path;
 
 use console_applications::launch;
@@ -16,10 +17,10 @@ pub fn programs(kind: &MimeType) -> Result<Vec<Application>, Never> {
     console_default_applications::LocalDesktopPreferences::run(editors::installed())?;
   let mut found: Vec<Application> = installed
     .into_iter()
-    .filter(|app| {
+    .reject(|app| {
       let Ok(support) = app.opens(kind);
 
-      support == Support::Yes
+      support != Support::Yes
     })
     .collect();
 

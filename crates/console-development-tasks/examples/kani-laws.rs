@@ -1,5 +1,6 @@
 //! Run Kani harnesses in the workspace packages that own them.
 
+use console_core_iteration::reject::*;
 use cargo_metadata::{Metadata, MetadataCommand, Package, Target};
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
@@ -78,7 +79,7 @@ fn proof_target(package: &Package) -> Result<Option<ProofTarget<'_>>, Never> {
   let library = package.targets.iter().find(|target| target.is_lib());
 
   Ok(library.map(|_| ProofTarget::Library).or_else(|| {
-    let mut bins = package.targets.iter().filter(|target| target.is_bin());
+    let mut bins = package.targets.iter().reject(|target| !target.is_bin());
 
     match (bins.next(), bins.next()) {
       (Some(target), None) => Some(ProofTarget::Binary(target)),

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 mod capability;
 mod direct_static_paint;
 mod evidence_support;
@@ -1210,9 +1212,9 @@ impl FamilyThemeOutcomes {
         let effect_keys = self
             .applied_capabilities
             .iter()
-            .filter(|(_, capabilities)| {
-                capabilities.contains(&ThemeCapability::Shadow)
-                    || capabilities.contains(&ThemeCapability::SvgFilter)
+            .reject(|(_, capabilities)| {
+                !capabilities.contains(&ThemeCapability::Shadow)
+                    && !capabilities.contains(&ThemeCapability::SvgFilter)
             })
             .map(|(key, _)| key.clone())
             .collect::<BTreeSet<_>>();
@@ -1499,8 +1501,8 @@ impl ResolvedFamilyStylePlan {
         let source_residual_count = residuals
             .clone()
             .enumerate()
-            .filter(|(index, residual)| {
-                !residuals
+            .reject(|(index, residual)| {
+                residuals
                     .clone()
                     .take(*index)
                     .any(|earlier| earlier == *residual)
@@ -3657,8 +3659,8 @@ impl GanttTimeAxisDiagnostics {
             }
 
             hi = lo;
-            lo = lo.saturating_sub(step);
-            step = step.saturating_mul(2);
+            lo = lo.within_limits_subtract(step);
+            step = step.within_limits_multiply(2);
         }
 
         step = 1;
@@ -3671,8 +3673,8 @@ impl GanttTimeAxisDiagnostics {
             }
 
             lo = hi;
-            hi = hi.saturating_add(step);
-            step = step.saturating_mul(2);
+            hi = hi.within_limits_add(step);
+            step = step.within_limits_multiply(2);
         }
 
         let lo_x = self.rendered_x(lo)?;
@@ -3689,7 +3691,7 @@ impl GanttTimeAxisDiagnostics {
             let checked_value_3 = self.rendered_x(mid)?;
 
             if checked_value_3 < target_x {
-                lo = mid.saturating_add(1);
+                lo = mid.within_limits_add(1);
             } else {
                 hi = mid;
             }
@@ -4514,7 +4516,7 @@ fn project_agentflow_flowchart_config(
         ("useMaxWidth", serde_json::json!(true)),
         ("titleTopMargin", serde_json::json!(0)),
     ] {
-        let value = agentflow.get(key).filter(|value| !value.is_null());
+        let value = agentflow.get(key).reject(|value| value.is_null());
         projected.set_value(
             &format!("flowchart.{key}"),
             match (value
@@ -4536,11 +4538,11 @@ fn project_agentflow_flowchart_config(
         let value = uses_dagre
             .then(|| {
                 root.get(key)
-                    .filter(|value| crate::config::json_value_is_truthy(value))
+                    .reject(|value| !crate::config::json_value_is_truthy(value))
                     .or_else(|| {
                         agentflow
                             .get(key)
-                            .filter(|value| crate::config::json_value_is_truthy(value))
+                            .reject(|value| !crate::config::json_value_is_truthy(value))
                     })
             })
             .flatten();

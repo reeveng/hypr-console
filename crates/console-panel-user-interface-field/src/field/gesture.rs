@@ -1,5 +1,6 @@
 //! Map pointer gestures to text selection.
 
+use console_core_time::ElapsedTime;
 use std::time::Instant;
 
 use console_core_geometry::Point;
@@ -41,7 +42,7 @@ impl Gesture {
     let origin = *self.origin.get_or_insert(when);
     let Ok(click) = self
       .clicks
-      .pressed((at.x, at.y), when.saturating_duration_since(origin));
+      .pressed((at.x, at.y), when.time_since_or_zero(origin));
 
     Ok(match click {
       Click::Single => Selection::Place,
@@ -63,7 +64,7 @@ impl Gesture {
       Some(origin) => origin,
       None => return Ok(None),
     };
-    let Ok(held) = self.clicks.released(when.saturating_duration_since(origin));
+    let Ok(held) = self.clicks.released(when.time_since_or_zero(origin));
 
     Ok(held.map(Point::from))
   }

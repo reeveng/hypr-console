@@ -1,4 +1,4 @@
-// rustc-env:CARGO_PKG_NAME=console-core-atomic-writes
+// rustc-env:CARGO_PKG_NAME=console-operating-system-atomic-writes
 
 pub use std::fs::rename;
 

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use super::*;
 
 #[allow(
@@ -84,7 +86,7 @@ fn render_state_diagram_svg_with_plan(
 
     let diagram_title_2 = diagram_title
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .map(|s| s.to_string());
     let state_render_settings = crate::state::StateConfigView::new(effective_config)
         .render_settings(style_plan.compatibility());
@@ -615,14 +617,14 @@ fn prepare_state_line_hop_paths(
     let point_count = ctx
         .edges
         .iter()
-        .filter_map(|edge| ctx.layout_edges_by_id.get(edge.id.as_str()))
+        .flat_map(|edge| ctx.layout_edges_by_id.get(edge.id.as_str()))
         .map(|edge| {
             ctx.elk_edge_paths
                 .get(&edge.id)
                 .map_or(edge.points.len(), Vec::len)
         })
-        .fold(0usize, usize::saturating_add);
-    options.work_meter().charge(point_count.saturating_mul(2))?;
+        .fold(0usize, usize::within_limits_add);
+    options.work_meter().charge(point_count.within_limits_multiply(2))?;
 
     struct OwnedEdge<'a> {
         id: &'a str,
@@ -1160,7 +1162,7 @@ fn render_state_cluster(
         .get(cluster_id)
         .copied()
         .map(|n| n.css_classes.trim())
-        .filter(|c| !c.is_empty())
+        .reject(|c| c.is_empty())
         .unwrap_or("statediagram-state statediagram-cluster");
 
     let left = cluster.x - cluster.width / 2.0;
@@ -1487,6 +1489,7 @@ fn render_state_cluster(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[test]
@@ -1594,7 +1597,7 @@ mod tests {
             let doc = crate::xml_dom::Document::parse(&svg).unwrap();
             for expected in baseline_doc
                 .descendants()
-                .filter(|node| node.attribute("data-edge") == Some("true"))
+                .reject(|node| node.attribute("data-edge") != Some("true"))
             {
                 let actual = doc
                     .descendants()
@@ -1642,7 +1645,7 @@ mod tests {
                     .unwrap();
                 group
                     .descendants()
-                    .filter_map(|node| node.attribute("transform"))
+                    .flat_map(|node| node.attribute("transform"))
                     .map(str::to_owned)
                     .collect::<Vec<_>>()
             };

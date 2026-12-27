@@ -15,6 +15,8 @@
 //! `console-input-keyboard.service` now, so the flags the device types with are
 //! the flags this stage types with, and neither is written down twice.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Size;
 use console_core_initialization_files::{Key, Under, field};
 use console_core_internal_programs::InternalProgram;
@@ -29,7 +31,7 @@ pub fn started_by(unit: &str) -> Result<Option<String>, Never> {
 
   Ok(
     started
-      .filter(|command| command.starts_with('/'))
+      .reject(|command| !command.starts_with('/'))
       .map(str::to_string),
   )
 }
@@ -44,66 +46,93 @@ pub enum Wallpaper {
 }
 
 pub fn start_session(at: &std::path::Path) -> std::io::Result<()> {
-  use console_core_time::Duration;
-  use std::collections::BTreeSet;
-  use std::io::ErrorKind;
-  use std::process::Stdio;
-
   let keyboard = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(at.with_file_name(KEYBOARD)),
   ) {
     Ok(unit) => unit,
-    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
-      ::core::cmp::Ordering::Equal => return Ok(()),
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-    },
+    Err(cause) => return missing_keyboard(cause),
   };
+  let Ok(()) = wait_for_screens();
 
-  let Ok(schedule) =
-    console_waiting::Schedule::asking_every(Duration::from_secs(8), Duration::from_millis(250));
+  let Ok(()) = raise_session(&keyboard);
+
+  Ok(())
+}
+
+fn missing_keyboard(cause: std::io::Error) -> std::io::Result<()> {
+  match cause.kind().cmp(&std::io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => Ok(()),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(cause),
+  }
+}
+
+fn wait_for_screens() -> Result<(), Never> {
+  use std::collections::BTreeSet;
+
+  let Ok(schedule) = console_waiting::Schedule::asking_every(
+    console_core_time::Duration::from_secs(8),
+    console_core_time::Duration::from_millis(250),
+  );
   let previous = BTreeSet::new();
   let steady = 0_u32;
   let Ok(_) = console_waiting::clock::LiveClock::run(console_waiting::until_some_handed(
     schedule,
     &mut (previous, steady),
-    |(previous_2, steady_2)| {
-      let screens: BTreeSet<_> = match console_compositor::LocalCompositor::run(
-        console_compositor::ask(console_compositor::EveryMonitor),
-      ) {
-        Ok(monitors) => monitors.into_iter().map(|monitor| monitor.named).collect(),
-        Err(_compositor_starting) => BTreeSet::new(),
-      };
-      *steady_2 = match (screens.len(), &screens == previous_2) {
-        (1.., true) => steady_2.saturating_add(1),
-        _ => 0,
-      };
-      *previous_2 = screens;
-
-      Ok::<_, Never>((*steady_2 >= 6).then_some(()))
-    },
+    steady_screens,
   ));
 
-  let launch = |program: &str, arguments: &[&str]| {
-    let Ok(mut child) = console_core_external_programs::command_for(program);
-    child.args(arguments).stdin(Stdio::null());
+  Ok(())
+}
 
-    match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut child) {
-      Ok(_) => {}
-      Err(fault) => console_core_logging::warn!("console-desktop: starting {program}: {fault}"),
-    }
+fn steady_screens(
+  held: &mut (std::collections::BTreeSet<String>, u32),
+) -> Result<Option<()>, Never> {
+  let (previous, steady) = held;
+  let screens = match console_compositor::LocalCompositor::run(console_compositor::ask(
+    console_compositor::EveryMonitor,
+  )) {
+    Ok(monitors) => monitors
+      .into_iter()
+      .map(|monitor| monitor.named)
+      .collect(),
+    Err(_compositor_starting) => std::collections::BTreeSet::new(),
   };
+  *steady = match (screens.len(), &screens == previous) {
+    (1.., true) => steady.within_limits_add(1),
+    (0, _) | (1.., false) => 0,
+  };
+  *previous = screens;
+
+  Ok((*steady >= 6).then_some(()))
+}
+
+fn raise_session(keyboard: &str) -> Result<(), Never> {
   let Ok(events) = InternalProgram::Events.name();
   let Ok(bar) = InternalProgram::Bar.name();
-  launch(events, &[]);
-  launch(bar, &[]);
+  let Ok(()) = launch(events, &[]);
+  let Ok(()) = launch(bar, &[]);
   let words: Vec<_> = keyboard.split_whitespace().collect();
 
   match words.split_first() {
     Some((program, arguments)) => launch(program, arguments),
-    None => {}
+    None => Ok(()),
   }
+}
 
-  Ok(())
+fn launch(program: &str, arguments: &[&str]) -> Result<(), Never> {
+  use std::process::Stdio;
+
+  let Ok(mut child) = console_core_external_programs::command_for(program);
+  child.args(arguments).stdin(Stdio::null());
+
+  match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut child) {
+    Ok(_) => Ok(()),
+    Err(cause) => {
+      console_core_logging::warn!("console-desktop: starting {program}: {cause}");
+
+      Ok(())
+    }
+  }
 }
 
 #[cfg_attr(

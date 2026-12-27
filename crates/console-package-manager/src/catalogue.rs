@@ -1,5 +1,6 @@
 //! Common package catalogue and transactions for the supported managers.
 
+use console_core_iteration::reject::*;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -44,13 +45,20 @@ impl LocalPackages {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self {
-      nix: user::LocalNix::default(),
-      pacman: system::LocalPacman::default(),
-      flatpak: LocalPrograms,
-      mise: tools::LocalTools::default(),
-      files: LocalFiles,
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
+    |_: &mut ()| {
+      Ok(Self {
+        nix: user::LocalNix::default(),
+        pacman: system::LocalPacman::default(),
+        flatpak: LocalPrograms,
+        mise: tools::LocalTools::default(),
+        files: LocalFiles,
+      })
+    }
   }
 }
 
@@ -202,10 +210,7 @@ impl Source {
         system::applications::change(name, system::applications::Change::Install)
           .run(services.pacman())
       }
-      Self::Aur(name) => {
-        let command = terminal()?;
-        system::applications::aur_install(name, command).run(services.pacman())
-      }
+      Self::Aur(name) => install_aur(name, services, terminal),
       Self::Flatpak(reference) => reference.install().run(services.flatpak()),
       Self::Mise { tool, .. } => tools::applications::install(tool).run(services.mise()),
     }
@@ -225,18 +230,33 @@ impl Source {
           .run(services.pacman())
       }
       (Self::Flatpak(reference), _) => reference.remove().run(services.flatpak()),
-      (
-        Self::Mise {
-          tool,
-          version: Some(version),
-        },
-        _,
-      ) => tools::applications::remove(tool, tools::applications::Version(version))
-        .run(services.mise()),
-      (Self::Mise { version: None, .. }, _) => {
-        Err(io::Error::other("No installed mise version was selected."))
-      }
+      (Self::Mise { tool, version }, _) => remove_mise(tool, version, services),
     }
+  }
+}
+
+fn install_aur<Services: PackageServices>(
+  name: &str,
+  services: &mut Services,
+  terminal: impl FnOnce() -> io::Result<Command>,
+) -> io::Result<()> {
+  let command = terminal()?;
+
+  system::applications::aur_install(name, command).run(services.pacman())
+}
+
+fn remove_mise<Services: PackageServices>(
+  tool: &str,
+  version: &Option<String>,
+  services: &mut Services,
+) -> io::Result<()> {
+  match version {
+    Some(version_2) => {
+      tools::applications::remove(tool, tools::applications::Version(version_2)).run(services.mise())
+    }
+    None => Err(io::Error::other(
+      "No installed mise version was selected.",
+    )),
   }
 }
 
@@ -374,7 +394,7 @@ impl Catalogue {
         .managers
         .iter()
         .copied()
-        .filter(|manager| matches!(manager, Manager::Nix | Manager::Aur)),
+        .reject(|manager| !matches!(manager, Manager::Nix | Manager::Aur)),
     )
   }
 
@@ -405,7 +425,7 @@ impl Catalogue {
     let installed: BTreeSet<_> = self
       .installed
       .iter()
-      .filter_map(|row| {
+      .flat_map(|row| {
         let Ok(identity) = AvailableIdentity::of(&row.package.source);
         identity
       })
@@ -413,20 +433,20 @@ impl Catalogue {
     let available_candidates = self
       .managers
       .iter()
-      .filter(|source| manager.is_none_or(|requested| **source == requested))
-      .filter_map(|source| self.available.cached.get(source))
+      .reject(|source| !manager.is_none_or(|requested| **source == requested))
+      .flat_map(|source| self.available.cached.get(source))
       .flatten();
     let local = self
       .cached
       .iter()
-      .filter(|(source, _)| manager.is_none_or(|requested| **source == requested))
+      .reject(|(source, _)| !manager.is_none_or(|requested| **source == requested))
       .flat_map(|(_, packages)| packages);
     let matching =
       |(keywords, _): &&(String, Package)| words.iter().all(|word| keywords.contains(word));
     let available_matches =
       available_candidates
-        .filter(matching)
-        .filter(|(_, row)| match &row.source {
+        .reject(|item| !matching(item))
+        .reject(|(_, row)| !match &row.source {
           Source::Pacman(name) => !self.arch_packages.contains(name),
           source @ (Source::Nix(_)
           | Source::Aur(_)
@@ -437,7 +457,7 @@ impl Catalogue {
           }
         });
     let candidates: Vec<_> = local
-      .filter(matching)
+      .reject(|item| !matching(item))
       .chain(available_matches)
       .map(|(_, package)| package)
       .collect();
@@ -519,7 +539,7 @@ fn aur_results(services: &mut impl PackageServices, query: &str) -> io::Result<M
 
   let packages: Vec<_> = names
     .into_iter()
-    .filter(|name| !arch.contains(name))
+    .reject(|name| arch.contains(name))
     .map(|name| Package {
       source: Source::Aur(name.clone()),
       title: name,
@@ -595,9 +615,38 @@ pub fn desktop_fields(entry: &str) -> Result<BTreeMap<&str, &str>, Never> {
       .skip_while(|line| line.trim() != "[Desktop Entry]")
       .skip(1)
       .take_while(|line| !line.trim_start().starts_with('['))
-      .filter_map(|line| line.trim().split_once('='))
+      .flat_map(|line| line.trim().split_once('='))
       .collect(),
   )
+}
+
+fn record_arch(
+  external: &mut Catalogue,
+  versions: &BTreeMap<String, String>,
+  desktops: &mut BTreeMap<String, Desktop>,
+  name: String,
+) -> Result<(), Never> {
+  let version = match versions.get(&name) {
+    Some(version) => version.clone(),
+    None => return Ok(()),
+  };
+  let source = Source::Pacman(name.clone());
+  let (title, description, launcher) = match desktops.remove(&name) {
+    Some(app) => (app.title, app.description, Some(app.path)),
+    None => (name, String::new(), None),
+  };
+  let Ok(package) = package(
+    source,
+    Details {
+      title,
+      description,
+      version,
+    },
+  );
+  let Ok(()) = external.index(package.clone());
+  external.installed.push(Registered { package, launcher });
+
+  Ok(())
 }
 
 fn arch(services: &mut impl PackageServices, external: &mut Catalogue) -> Result<(), Never> {
@@ -615,25 +664,7 @@ fn arch(services: &mut impl PackageServices, external: &mut Catalogue) -> Result
   names.extend(desktops.keys().cloned());
 
   for name in names {
-    let version = match versions.get(&name) {
-      Some(version) => version.clone(),
-      None => continue,
-    };
-    let source = Source::Pacman(name.clone());
-    let (title, description, launcher) = match desktops.remove(&name) {
-      Some(app) => (app.title, app.description, Some(app.path)),
-      None => (name, String::new(), None),
-    };
-    let Ok(package) = package(
-      source,
-      Details {
-        title,
-        description,
-        version,
-      },
-    );
-    let Ok(()) = external.index(package.clone());
-    external.installed.push(Registered { package, launcher });
+    let Ok(()) = record_arch(external, &versions, &mut desktops, name);
   }
 
   Ok(())
@@ -684,6 +715,72 @@ impl From<bool> for DesktopVisibility {
   }
 }
 
+fn desktop_text(
+  services: &mut impl PackageServices,
+  path: &std::path::Path,
+) -> Result<Option<String>, Never> {
+  match filesystem::read_text(path).run(services.files()) {
+    Ok(text) => Ok(Some(text)),
+    Err(fault) => {
+      console_core_logging::debug!("{}: {fault}", path.display());
+      Ok(None)
+    }
+  }
+}
+
+fn listed(fields: &BTreeMap<&str, &str>) -> Result<DesktopVisibility, Never> {
+  let shown = fields.get("Type") == Some(&"Application")
+    && !["Hidden", "NoDisplay", "Terminal"]
+      .iter()
+      .any(|key| fields.get(key) == Some(&"true"));
+
+  Ok(DesktopVisibility::from(shown))
+}
+
+fn comment_of(fields: &BTreeMap<&str, &str>) -> Result<String, Never> {
+  Ok(match fields.get("Comment") {
+    Some(comment) => (*comment).to_owned(),
+    None => String::new(),
+  })
+}
+
+fn named_desktop(fields: &BTreeMap<&str, &str>, path: PathBuf) -> Result<Option<Desktop>, Never> {
+  Ok(match fields.get("Name") {
+    Some(title) => Some(Desktop {
+      title: (*title).to_owned(),
+      description: {
+        let Ok(answer) = comment_of(fields);
+
+        answer
+      },
+      path,
+    }),
+    None => None,
+  })
+}
+
+fn listed_desktop(text: &str, path: PathBuf) -> Result<Option<Desktop>, Never> {
+  let Ok(fields) = desktop_fields(text);
+  let Ok(visibility) = listed(&fields);
+
+  match visibility {
+    DesktopVisibility::ListedApplication => named_desktop(&fields, path),
+    DesktopVisibility::HiddenOrUnsupported => Ok(None),
+  }
+}
+
+fn desktop_app(
+  services: &mut impl PackageServices,
+  path: PathBuf,
+) -> Result<Option<Desktop>, Never> {
+  let Ok(text) = desktop_text(services, &path);
+
+  match text {
+    Some(text_2) => listed_desktop(&text_2, path),
+    None => Ok(None),
+  }
+}
+
 fn desktop_apps(services: &mut impl PackageServices) -> Result<BTreeMap<String, Desktop>, Never> {
   let mut apps = BTreeMap::new();
   let files = match system::applications::desktop_entries().run(services.pacman()) {
@@ -695,39 +792,13 @@ fn desktop_apps(services: &mut impl PackageServices) -> Result<BTreeMap<String, 
   };
 
   for (owner, path) in files {
-    let text = match filesystem::read_text(&path).run(services.files()) {
-      Ok(text) => text,
-      Err(fault) => {
-        console_core_logging::debug!("{}: {fault}", path.display());
-        continue;
-      }
-    };
-    let Ok(fields) = desktop_fields(&text);
-    let title = match fields.get("Name") {
-      Some(title) => title,
-      None => continue,
-    };
+    let Ok(app) = desktop_app(services, path);
 
-    let visibility = DesktopVisibility::from(
-      fields.get("Type") == Some(&"Application")
-        && !["Hidden", "NoDisplay", "Terminal"]
-          .iter()
-          .any(|key| fields.get(key) == Some(&"true")),
-    );
-
-    match visibility {
-      DesktopVisibility::ListedApplication => {
-        let description = match fields.get("Comment") {
-          Some(comment) => (*comment).to_owned(),
-          None => String::new(),
-        };
-        apps.entry(owner).or_insert(Desktop {
-          title: (*title).to_owned(),
-          description,
-          path,
-        });
+    match app {
+      Some(app_2) => {
+        apps.entry(owner).or_insert(app_2);
       }
-      DesktopVisibility::HiddenOrUnsupported => {}
+      None => {}
     }
   }
 
@@ -760,7 +831,7 @@ fn flatpaks(services: &mut impl PackageServices, external: &mut Catalogue) -> Re
 }
 
 fn flatpak_package(app: flatpak::Application) -> Result<Package, Never> {
-  let detail = format!("{} · {}", app.reference.remote, app.reference.branch);
+  let detail = format!("{} ({})", app.reference.remote, app.reference.branch);
   package(
     Source::Flatpak(app.reference),
     Details {

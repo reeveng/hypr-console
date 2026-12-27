@@ -1,5 +1,7 @@
 //! Flowchart edge path renderer.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::super::defs::FlowchartMarkerEmissionPlan;
 use super::super::*;
 use std::fmt;
@@ -69,7 +71,7 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_edge_path(
 
     let cached_geom = edge_cache
         .get(&key)
-        .filter(|c| (c.origin_x - origin_x).abs() <= 1e-9 && (c.origin_y - origin_y).abs() <= 1e-9)
+        .reject(|c| !((c.origin_x - origin_x).abs() <= 1e-9) || !((c.origin_y - origin_y).abs() <= 1e-9))
         .map(|c| &c.geom);
 
 
@@ -691,7 +693,7 @@ struct SvgNumberByteCounter(usize);
 
 impl std::fmt::Write for SvgNumberByteCounter {
     fn write_str(&mut self, value: &str) -> std::fmt::Result {
-        self.0 = self.0.saturating_add(value.len());
+        self.0 = self.0.within_limits_add(value.len());
         Ok(())
     }
 }

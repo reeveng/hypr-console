@@ -24,6 +24,7 @@
 //! Leaving is `Effect::Spawn` and not `Effect::Run`, because a daemon that waited
 //! to hear how it went would be holding a session open to watch it end.
 
+use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
 
@@ -63,17 +64,37 @@ impl Returning {
       Equality::Unequal => return Ok(()),
     }
 
-    match (code == BUTTON.0, value) {
-      (true, 1) => *self = Returning::Pressed(now),
-      (true, 0) => *self = Returning::Loose,
-      (false, 1) => match self {
-        Returning::Pressed(_) => *self = Returning::Shared,
-        Returning::Loose | Returning::Shared | Returning::Left => {}
-      },
-      _ => (),
-    }
+    let Ok(()) = self.saw_key(code, value, now);
 
     Ok(())
+  }
+
+  fn saw_key(&mut self, code: u16, value: i32, now: Seconds) -> Result<(), Never> {
+    match (code == BUTTON.0, value) {
+      (true, 1) => {
+        *self = Returning::Pressed(now);
+
+        Ok(())
+      }
+      (true, 0) => {
+        *self = Returning::Loose;
+
+        Ok(())
+      }
+      (false, 1) => self.saw_other(),
+      _ => Ok(()),
+    }
+  }
+
+  fn saw_other(&mut self) -> Result<(), Never> {
+    match self {
+      Returning::Pressed(_) => {
+        *self = Returning::Shared;
+
+        Ok(())
+      }
+      Returning::Loose | Returning::Shared | Returning::Left => Ok(()),
+    }
   }
 
   pub fn loosed(&mut self) -> Result<(), Never> {
@@ -201,27 +222,7 @@ fn decide(
       Transition::without_effects(held)
     }
 
-    Event::Tick(_, since) => {
-      match held.woke.map(|was| since.saturating_sub(was).cmp(&AWAY)) {
-        Some(core::cmp::Ordering::Greater) => {
-          let Ok(()) = held.returning.loosed();
-        }
-        Some(core::cmp::Ordering::Equal | core::cmp::Ordering::Less) | None => {}
-      }
-
-      held.woke = Some(*since);
-
-      let Ok(effect) = held.returning.turn(Seconds(since.as_secs_f64()));
-
-      match effect {
-        Some(effect_2) => {
-          let Ok(way_out) = way_out(&effect_2);
-
-          Transition::new(held, way_out)
-        }
-        None => Transition::without_effects(held),
-      }
-    }
+    Event::Tick(_, since) => ticked(held, *since),
 
     Event::Opened
     | Event::Modified(_)
@@ -232,6 +233,38 @@ fn decide(
   };
 
   Ok(turn)
+}
+
+fn ticked(
+  mut held: Coming,
+  since: Elapsed,
+) -> Result<Transition<Coming, console_program_contract::Effect<Never>>, Never> {
+  match held.woke.map(|was| since.within_limits_subtract(was).cmp(&AWAY)) {
+    Some(core::cmp::Ordering::Greater) => {
+      let Ok(()) = held.returning.loosed();
+    }
+    Some(core::cmp::Ordering::Equal | core::cmp::Ordering::Less) | None => {}
+  }
+
+  held.woke = Some(since);
+
+  let Ok(effect) = held.returning.turn(Seconds(since.as_secs_f64()));
+
+  turned(held, effect)
+}
+
+fn turned(
+  held: Coming,
+  effect: Option<Effect>,
+) -> Result<Transition<Coming, console_program_contract::Effect<Never>>, Never> {
+  match effect {
+    Some(effect_2) => {
+      let Ok(way_out) = way_out(&effect_2);
+
+      Transition::new(held, way_out)
+    }
+    None => Transition::without_effects(held),
+  }
 }
 
 fn way_out(effect: &Effect) -> Result<Vec<console_program_contract::Effect<Never>>, Never> {
@@ -258,6 +291,7 @@ fn way_out(effect: &Effect) -> Result<Vec<console_program_contract::Effect<Never
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::DurationArithmetic;
   use console_core_state_machine::run;
 
   use super::*;
@@ -366,7 +400,7 @@ mod tests {
         .map(|step| {
           Event::Tick(
             LOOK,
-            from.saturating_add(LOOK.interval.saturating_mul(step)),
+            from.within_limits_add(LOOK.interval.within_limits_multiply(step)),
           )
         })
         .collect(),
@@ -383,7 +417,7 @@ mod tests {
   fn half_a_second_of_holding_it_is_not_the_door_and_a_second_is() {
     let mut words = vec![Event::Opened, PRESSED];
 
-    let Ok(first) = ticks((BEGAN, BEGAN.saturating_add(Duration::from_millis(500))));
+    let Ok(first) = ticks((BEGAN, BEGAN.within_limits_add(Duration::from_millis(500))));
 
     words.extend(first);
 
@@ -396,8 +430,8 @@ mod tests {
     );
 
     let Ok(rest) = ticks((
-      BEGAN.saturating_add(Duration::from_millis(500)),
-      BEGAN.saturating_add(Duration::from_millis(1_100)),
+      BEGAN.within_limits_add(Duration::from_millis(500)),
+      BEGAN.within_limits_add(Duration::from_millis(1_100)),
     ));
 
     words.extend(rest);
@@ -411,7 +445,7 @@ mod tests {
   fn the_door_is_opened_once_however_long_it_is_kept_down() {
     let mut words = vec![Event::Opened, PRESSED];
 
-    let Ok(held) = ticks((BEGAN, BEGAN.saturating_add(Duration::from_secs(10))));
+    let Ok(held) = ticks((BEGAN, BEGAN.within_limits_add(Duration::from_secs(10))));
 
     words.extend(held);
 

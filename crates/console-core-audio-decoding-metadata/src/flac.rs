@@ -1,5 +1,6 @@
 //! FLAC stream information, comments and picture blocks before the audio frames.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_time::Duration;
 use std::io::{Read, Seek};
 
@@ -25,7 +26,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   let mut pictures = Vec::new();
   let Ok(length) = source.length();
 
-  'blocks: for _block in 0..length.wrapping_div(4).saturating_add(1) {
+  'blocks: for _block in 0..length.wrapping_div(4).within_limits_add(1) {
     let [kind, a, b, c] = source.array::<4>()?;
     let Ok(size) = console_core_bytes::endian::u24_be([a, b, c]);
     let content = source.exact(u64::from(size))?;
@@ -103,7 +104,7 @@ fn stream_info(bytes: &[u8]) -> Result<Duration, Malformed> {
   let rate = word.wrapping_shr(44);
   let samples = word & 0x0f_ffff_ffff;
   let millis = samples
-    .saturating_mul(1000)
+    .within_limits_multiply(1000)
     .checked_div(rate)
     .ok_or(Malformed::Properties)?;
 

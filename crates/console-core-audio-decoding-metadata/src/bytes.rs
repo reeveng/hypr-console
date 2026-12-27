@@ -9,6 +9,7 @@
 //! pieces, the way each format's own reader walks it, and a read past the end
 //! is the same `UnexpectedEof` a `read_exact` gives.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 
@@ -162,13 +163,13 @@ impl<'r, R: Read + Seek> Source<'r, R> {
   pub(crate) fn seek_forward(&mut self, count: u64) -> Result<(), std::io::Error> {
     let place = self.at()?;
 
-    self.seek_to(place.saturating_add(count))
+    self.seek_to(place.within_limits_add(count))
   }
 
   pub(crate) fn left(&mut self) -> Result<u64, std::io::Error> {
     let place = self.at()?;
 
-    Ok(self.length.saturating_sub(place))
+    Ok(self.length.within_limits_subtract(place))
   }
 
   pub(crate) fn exact(&mut self, count: u64) -> Result<Vec<u8>, std::io::Error> {
@@ -200,7 +201,7 @@ impl<'r, R: Read + Seek> Source<'r, R> {
         .try_reserve(piece.len())
         .map_err(|_fault| ErrorKind::OutOfMemory)?;
       bytes.extend_from_slice(piece);
-      remaining = remaining.saturating_sub(part);
+      remaining = remaining.within_limits_subtract(part);
     }
 
     Ok(bytes)

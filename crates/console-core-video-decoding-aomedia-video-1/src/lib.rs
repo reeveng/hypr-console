@@ -1,6 +1,9 @@
 #![cfg_attr(not(feature = "c-ffi"), forbid(unsafe_code))]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use console_core_arithmetic::WithinLimits;
+#[cfg(feature = "unchecked")]
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(feature = "bitdepth_8")]
 use crate::include::common::bitdepth::BitDepth8;
 #[cfg(feature = "bitdepth_16")]
@@ -114,9 +117,9 @@ fn get_num_threads(
   let n_fc = match s.max_frame_delay.cast_unsigned() {
     0 => {
       let root = n_tc.isqrt();
-      let round_up = u32::from(root.saturating_mul(root) < n_tc);
+      let round_up = u32::from(root.within_limits_multiply(root) < n_tc);
 
-      root.saturating_add(round_up).min(8)
+      root.within_limits_add(round_up).min(8)
     }
     requested => requested.min(n_tc),
   };
@@ -266,7 +269,10 @@ fn frame_size_limit_for_platform(
   settings: &Rav1dSettings,
 ) -> Result<u32, console_core_never::Never> {
   const MAXIMUM_SMALL_ADDRESS_SPACE: u32 = 67_108_864;
-  const FIRST_LIMIT_ABOVE_MAXIMUM: u32 = MAXIMUM_SMALL_ADDRESS_SPACE.saturating_add(1);
+  const FIRST_LIMIT_ABOVE_MAXIMUM: u32 = {
+    let Ok(value) = WithinLimits(MAXIMUM_SMALL_ADDRESS_SPACE).add(1);
+    value
+  };
   let requested = settings.frame_size_limit;
   let small_address_space = cfg!(any(
     target_pointer_width = "16",
@@ -658,9 +664,9 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
 
     match output {
       PictureOutput::Ready => {
-        match Emptiness::from(packet.is_empty()) {
-          Emptiness::Empty => {}
-          Emptiness::Nonempty => {
+        match packet.len() {
+          0 => {}
+          1.. => {
             state.in_0 = Rav1dData {
               data: Some(packet),
               m: props,
@@ -997,19 +1003,5 @@ impl Rav1dContext {
     };
 
     Ok(())
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

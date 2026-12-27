@@ -11,6 +11,7 @@
 //! and the row under the line asks for it, which is one press of A on the row
 //! the d-pad walks onto anyway.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_default_applications::opening;
 use console_panel_user_interface::page::{Aside, Handler, Row, Showing, YET};
@@ -89,7 +90,7 @@ pub fn rows(
       for found in &looked.found {
         let Ok(many) = console_core_number_conversion::fitted::<_, u32>(rows.len());
 
-        rows.push(each(many.saturating_add(LINE), found));
+        rows.push(each(many.within_limits_add(LINE), found));
       }
 
       return Ok(rows);
@@ -171,6 +172,7 @@ pub fn as_well(other: Kind) -> Result<Option<&'static str>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_panel_user_interface::page::{Action, Heading};
 
@@ -283,7 +285,7 @@ mod tests {
     let Ok(rows) = rows("", None, &africa, nothing, &plain);
     let second = rows.get(1).ok_or("no second row")?;
 
-    assert_eq!(second.aside, LINE.saturating_add(1).to_string());
+    assert_eq!(second.aside, LINE.within_limits_add(1).to_string());
 
     Ok(())
   }

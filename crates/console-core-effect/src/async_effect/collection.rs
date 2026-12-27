@@ -1,6 +1,8 @@
 //! Bounded scheduling for independent effects and for drivers that discover work as replies arrive.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use core::num::NonZeroU32;
+use core::ops::ControlFlow;
 use std::boxed::Box;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -73,7 +75,26 @@ where
   pub fn available(&self) -> Result<u64, Never> {
     let Ok(running) = fixed_index(self.fibers.len());
 
-    Ok(u64::from(self.limit.get()).saturating_sub(running))
+    Ok(u64::from(self.limit.get()).within_limits_subtract(running))
+  }
+
+  async fn start_next(
+    &mut self,
+    queued: &mut (impl Iterator<Item = Effect<A, E, R>> + Send),
+  ) -> Result<ControlFlow<()>, Cause<E>> {
+    self.driver.0.cancel.check().map_err(|Interrupted| Cause::Interrupt)?;
+    let effect = match queued.next() {
+      Some(effect) => effect,
+      None => return Ok(ControlFlow::Break(())),
+    };
+
+    match registered(effect, self.driver.0.clone()).await {
+      Exit::Success(fiber) => {
+        self.fibers.push(fiber);
+        Ok(ControlFlow::Continue(()))
+      }
+      Exit::Failure(cause) => Err(cause),
+    }
   }
 
   #[doc = "Fill free slots from the iterator and collect the available replies."]
@@ -81,13 +102,6 @@ where
   #[doc = "Repeat with the same batch to refill it. Submission order breaks ties"]
   #[doc = "found in the same poll. Propagate a failed exit to close the driver scope,"]
   #[doc = "interrupt unfinished children, and wait for their cleanup."]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "a batch turn returns the replies or their typed cause"
-    )
-  )]
   pub async fn join(
     &mut self,
     queued: &mut (impl Iterator<Item = Effect<A, E, R>> + Send),
@@ -96,19 +110,10 @@ where
     let Ok(available) = self.available();
 
     for _ in 0..available {
-      match self.driver.0.cancel.check() {
-        Ok(()) => {}
-        Err(Interrupted) => return Exit::Failure(Cause::Interrupt),
-      }
-
-      let effect = match queued.next() {
-        Some(effect) => effect,
-        None => break,
-      };
-
-      match registered(effect, self.driver.0.clone()).await {
-        Exit::Success(fiber) => self.fibers.push(fiber),
-        Exit::Failure(cause) => return Exit::Failure(cause),
+      match self.start_next(queued).await {
+        Ok(ControlFlow::Continue(())) => {}
+        Ok(ControlFlow::Break(())) => break,
+        Err(cause) => return Exit::Failure(cause),
       }
     }
 
@@ -116,13 +121,6 @@ where
   }
 
   #[doc = "Take waiting effects from the front of a dynamic queue as slots become available."]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "a batch turn returns the replies or their typed cause"
-    )
-  )]
   pub async fn join_queued(
     &mut self,
     queued: &mut VecDeque<Effect<A, E, R>>,
@@ -237,13 +235,6 @@ fn limit<E, R>(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "collection returns ordered values or a typed cause through Exit"
-  )
-)]
 async fn collect<A, E, R>(
   driver: &ScopedDriver<E, R>,
   limit: NonZeroU32,
@@ -260,15 +251,8 @@ where
     effect.map(move |value| (at, value))
   });
   let collected = drain(driver, limit, indexed, slots, |ordered, replies| {
-    for (position, value) in replies {
-      let Ok(at) = index(position);
-      let slot = ordered.get_mut(at).ok_or(Defect::ClosedScope)?;
-      *slot = Some(value);
-    }
-
-    Ok(())
-  })
-  .await;
+    place_replies(ordered, replies)
+  }).await;
 
   match collected {
     Exit::Success(ordered) => match ordered.into_iter().collect::<Option<Vec<A>>>() {
@@ -279,13 +263,35 @@ where
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "a traversal delivers its accumulator or a typed cause through Exit"
-  )
-)]
+fn place_replies<A>(ordered: &mut [Option<A>], replies: Vec<(u64, A)>) -> Result<(), Defect> {
+  for (position, value) in replies {
+    let Ok(at) = index(position);
+    let slot = ordered.get_mut(at).ok_or(Defect::ClosedScope)?;
+    *slot = Some(value);
+  }
+
+  Ok(())
+}
+
+fn receive_batch<A, E, S>(
+  batch: Exit<Vec<A>, E>,
+  state: &mut S,
+  receive: &mut impl FnMut(&mut S, Vec<A>) -> Result<(), Defect>,
+) -> Result<ControlFlow<()>, Cause<E>> {
+  let replies = match batch {
+    Exit::Success(replies) => replies,
+    Exit::Failure(cause) => return Err(cause),
+  };
+
+  match replies.as_slice() {
+    [] => Ok(ControlFlow::Break(())),
+    [_, ..] => {
+      receive(state, replies).map_err(Cause::Die)?;
+      Ok(ControlFlow::Continue(()))
+    }
+  }
+}
+
 async fn drain<A, E, R, S>(
   driver: &ScopedDriver<E, R>,
   limit: NonZeroU32,
@@ -303,19 +309,12 @@ where
   let Ok(count) = fixed_index(effects.len());
 
   for _ in 0..=count {
-    let replies = match batch.join(&mut effects, JoinMode::Wait).await {
-      Exit::Success(replies) => replies,
-      Exit::Failure(cause) => return combine_failure(cause, discard(state)),
-    };
+    let replies = batch.join(&mut effects, JoinMode::Wait).await;
 
-    match replies.as_slice() {
-      [] => return Exit::Success(state),
-      [_, ..] => {}
-    }
-
-    match receive(&mut state, replies) {
-      Ok(()) => {}
-      Err(defect) => return combine_failure(Cause::Die(defect), discard(state)),
+    match receive_batch(replies, &mut state, &mut receive) {
+      Ok(ControlFlow::Break(())) => return Exit::Success(state),
+      Ok(ControlFlow::Continue(())) => {}
+      Err(cause) => return combine_failure(cause, discard(state)),
     }
   }
 

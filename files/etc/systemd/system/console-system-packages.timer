@@ -1,0 +1,10 @@
+[Unit]
+Description=Update system software while the device is plugged in
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00
+RandomizedDelaySec=30min
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

@@ -10,6 +10,7 @@
 //! finding one is not: a profile switch destroys the pad and builds another, so
 //! an empty moment is the ordinary state of things rather than a fault.
 
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::process::ExitCode;
 
@@ -19,16 +20,17 @@ use console_input_controller::reading::From;
 use console_input_controller::returning::{Return, ReturningEvent};
 use console_input_controller::turning::HUNT_SECONDS;
 use console_input_event_devices::InputEvent;
-use console_operating_system_linux::input::Device;
-use console_operating_system_linux::input::{LocalInput, run_shared};
-use console_operating_system_linux::program_runtime::{Clock, Interpreter};
+use console_operating_system::input::Device;
+use console_operating_system::input::{LocalInput, run_shared};
+use console_operating_system::program_runtime::{Clock, Interpreter};
 use console_program_contract::{Elapsed, Event, Timer};
 
 fn main() -> ExitCode {
-  let Ok(code) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::program_runtime::run::<Return, Pad>("controller-game", &()),
-    &mut Pad::default(),
-  );
+  use console_operating_system::Effect;
+
+  let Ok(code) = console_operating_system::program_runtime::run::<Return, Pad>("controller-game", &())
+    .provide_default()
+    .run(&mut ());
 
   code
 }
@@ -71,7 +73,7 @@ impl Pad {
   fn find(&mut self, since: Elapsed) -> Result<(), Never> {
     let Ok(again) = again();
 
-    let since_hunt = self.hunted.map(|was| since.saturating_sub(was).cmp(&again));
+    let since_hunt = self.hunted.map(|was| since.within_limits_subtract(was).cmp(&again));
 
     match (&self.held, since_hunt) {
       (Some(_), _) | (None, Some(core::cmp::Ordering::Less)) => return Ok(()),
@@ -125,40 +127,46 @@ struct Closed;
 fn find_pad() -> Result<Option<(String, Device)>, Never> {
   let Ok(told) = console_core_places::LocalPlaces::run(From::Pad.path_from_environment());
 
-  let path = match told {
-    Some(told_2) => told_2,
-    None => {
-      let Ok(devices) = LocalInput::run(Device::every());
-      let every: Vec<DeviceInfo> = devices
-        .iter()
-        .map(|device| {
-          let Ok(information) = describe(&device.path.display().to_string(), device);
+  let Ok(path) = pad_path(told);
 
-          information
-        })
-        .collect();
-      let Ok(gamepad) = finding::gamepad(&every);
-
-      let found = match gamepad {
-        Some(found) => found,
-        None => return Ok(None),
-      };
-
-      found.path.clone()
-    }
+  let path_3 = match path {
+    Some(path_2) => path_2,
+    None => return Ok(None),
   };
-  let opened = LocalInput::run(Device::open(std::path::Path::new(&path))).and_then(|device| {
+  let opened = LocalInput::run(Device::open(std::path::Path::new(&path_3))).and_then(|device| {
     run_shared(Device::nonblocking(), &device)?;
     Ok(device)
   });
 
   Ok(match opened {
-    Ok(device) => Some((path, device)),
+    Ok(device) => Some((path_3, device)),
     Err(fault) => {
-      eprintln!("controller-game: {path}: {fault}");
+      eprintln!("controller-game: {path}: {fault}", path = path_3);
       None
     }
   })
+}
+
+fn pad_path(told: Option<String>) -> Result<Option<String>, Never> {
+  match told {
+    Some(told_2) => Ok(Some(told_2)),
+    None => hunted_pad(),
+  }
+}
+
+fn hunted_pad() -> Result<Option<String>, Never> {
+  let Ok(devices) = LocalInput::run(Device::every());
+  let every: Vec<DeviceInfo> = devices
+    .iter()
+    .map(|device| {
+      let Ok(information) = describe(&device.path.display().to_string(), device);
+
+      information
+    })
+    .collect();
+  let Ok(gamepad) = finding::gamepad(&every);
+
+  Ok(gamepad.map(|found| found.path.clone()))
 }
 
 fn describe(path: &str, device: &Device) -> Result<DeviceInfo, Never> {
@@ -166,7 +174,7 @@ fn describe(path: &str, device: &Device) -> Result<DeviceInfo, Never> {
 }
 
 fn drain(device: &mut Device) -> Result<Vec<InputEvent>, Closed> {
-  match console_operating_system_linux::Effect::run(Device::read_events(), device) {
+  match console_operating_system::Effect::run(Device::read_events(), device) {
     Ok(arrived) => Ok(arrived),
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
       ::core::cmp::Ordering::Equal => Ok(Vec::new()),

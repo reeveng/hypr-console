@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::MindmapDiagramModel;
 #[cfg(feature = "presentation")]
 use super::MindmapDiagramRenderModel;
@@ -495,7 +496,7 @@ fn handle_mindmap_line(
     }
 
     let (indent, rest) = split_indent(line);
-    let rest_offset = line.len().saturating_sub(rest.len());
+    let rest_offset = line.len().within_limits_subtract(rest.len());
     let rest = rest.trim_end();
 
     if rest.is_empty() {

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
     C4_FRAMED_FRAME_WIDTH, C4_NEO_FRAMED_LABEL_PADDING_X, C4_NEO_FRAMED_LABEL_PADDING_Y, C4Conf,
     C4ConfigView, C4Look, C4Model, C4NodeShape, c4_node_shape, c4_stereotype_text, measure_c4_text,
@@ -583,7 +585,7 @@ fn layout_c4_shape_array(
         let descr_block = shape
             .descr
             .as_ref()
-            .filter(|text| !text.as_str().is_empty())
+            .reject(|text| text.as_str().is_empty())
             .map(|descr| {
                 let text = descr.as_str().to_string();
                 let mut descr_conf = text_conf.clone();
@@ -623,7 +625,7 @@ fn layout_c4_shape_array(
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0.0,
             }
-            + section_gap * section_count.saturating_sub(1) as f64;
+            + section_gap * section_count.within_limits_subtract(1) as f64;
 
 
 
@@ -842,7 +844,7 @@ fn prepare_c4_boundary_layout(
 
     let mut ty: Option<C4TextBlockLayout> = None;
 
-    match boundary.ty.as_ref().filter(|t| !t.as_str().is_empty()) {
+    match boundary.ty.as_ref().reject(|t| t.as_str().is_empty()) {
         Some(boundary_ty) => {
             let ty_text = format!("[{}]", boundary_ty.as_str());
             let ty_conf = ctx.conf.boundary_font();
@@ -863,7 +865,7 @@ fn prepare_c4_boundary_layout(
 
     let mut descr: Option<C4TextBlockLayout> = None;
 
-    match boundary.descr.as_ref().filter(|t| !t.as_str().is_empty()) {
+    match boundary.descr.as_ref().reject(|t| t.as_str().is_empty()) {
         Some(boundary_descr) => {
             let descr_text = boundary_descr.as_str().to_string();
             let mut descr_conf = ctx.conf.boundary_font();
@@ -1284,7 +1286,7 @@ pub(crate) fn layout_c4_diagram_typed(
         let techn = rel
             .techn
             .as_ref()
-            .filter(|t| !t.as_str().is_empty())
+            .reject(|t| t.as_str().is_empty())
             .map(|t| {
                 let text = t.as_str().to_string();
                 let limit = measurer.measure(&text, &rel_font).width;
@@ -1302,7 +1304,7 @@ pub(crate) fn layout_c4_diagram_typed(
         let descr = rel
             .descr
             .as_ref()
-            .filter(|t| !t.as_str().is_empty())
+            .reject(|t| t.as_str().is_empty())
             .map(|t| {
                 let text = t.as_str().to_string();
                 let limit = measurer.measure(&text, &rel_font).width;

@@ -6,12 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-hosted-compute = ["dep:console-operating-system-linux"]
+hosted-compute = ["dep:console-operating-system"]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-parallel-execution.workspace = true
 console-operating-system-files.workspace = true
-console-operating-system-linux = { workspace = true, optional = true }
+console-operating-system = { workspace = true, optional = true }
 console-core-pixel-buffers.workspace = true
 console-core-video-decoding.workspace = true
 console-core-byte-sources.workspace = true
@@ -26,7 +27,6 @@ console-core-subtitle-files.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
 [dev-dependencies]
-console-operating-system-processor-budget-local.workspace = true
 console-core-checksums.workspace = true
 
 [lints]

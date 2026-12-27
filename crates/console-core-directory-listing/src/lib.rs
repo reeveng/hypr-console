@@ -29,48 +29,19 @@
 //! writing meets that, and whether it is a fault or a thing to walk past is
 //! the caller's to say.
 
+use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_state_machine::portable::{Effect, run_shared};
-use rustix::fd::OwnedFd;
-use rustix::fs::{AtFlags, Dir, DirEntry, FileType, Mode, OFlags};
-use std::fmt;
-use std::os::unix::ffi::OsStrExt;
+use console_core_state_machine::portable::Effect;
 use std::path::{Path, PathBuf};
+
+pub use console_operating_system_files::listing::{Described, Entry, Listed, Unlisted};
+use console_operating_system_files::listing::read_directory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Descend {
   Into,
   Past,
 }
-
-#[derive(Debug)]
-pub struct Unlisted {
-  pub directory: PathBuf,
-
-  pub fault: std::io::Error,
-}
-
-impl fmt::Display for Unlisted {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    write!(
-      to,
-      "{} could not be listed: {}",
-      self.directory.display(),
-      self.fault
-    )
-  }
-}
-
-impl std::error::Error for Unlisted {}
-
-pub type Entry = Result<PathBuf, Unlisted>;
-
-pub enum Listed {
-  File(PathBuf),
-  Directory(PathBuf),
-}
-
-pub type Described = Result<Listed, Unlisted>;
 
 pub trait Directories {
   fn read(&self, directory: &Path) -> Result<Vec<Described>, Unlisted>;
@@ -82,7 +53,7 @@ impl LocalDirectories {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, &'static Self>,
   ) -> Result<Value, Failure> {
-    run_shared(effect, &Self)
+    effect.provide_service(&Self).run(&mut ())
   }
 }
 
@@ -188,7 +159,7 @@ pub fn files<'directories, DirectoryService: Directories + ?Sized + 'directories
   move |directories: &mut &'directories DirectoryService| {
     let Ok(walk) = DescribedWalk::new(*directories, root, |_: &Path| Descend::Into);
     let mut found: Vec<PathBuf> = walk
-      .filter_map(|entry| match entry {
+      .flat_map(|entry| match entry {
         Ok(Listed::File(path)) => Some(path),
         Ok(Listed::Directory(_path)) => None,
         Err(_unlisted) => None,
@@ -209,12 +180,12 @@ fn deeper(
   Ok(
     depth
       .iter()
-      .filter_map(|entry| match entry {
+      .flat_map(|entry| match entry {
         Ok(Listed::Directory(path)) => Some(path),
         Ok(Listed::File(_path)) => None,
         Err(_unlisted) => None,
       })
-      .filter(|path| descend(path) == Descend::Into)
+      .reject(|path| descend(path) != Descend::Into)
       .flat_map(|path| {
         let Ok(entries) = listed(directories, path);
 
@@ -234,75 +205,9 @@ fn listed(
   })
 }
 
-fn read_directory(directory: &Path) -> Result<Vec<Described>, Unlisted> {
-  let fault_at = |fault: rustix::io::Errno| Unlisted {
-    directory: directory.to_path_buf(),
-    fault: std::io::Error::from(fault),
-  };
-  let fd = rustix::fs::open(
-    directory,
-    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-    Mode::empty(),
-  )
-  .map_err(fault_at)?;
-  let entries = Dir::read_from(&fd).map_err(fault_at)?;
-
-  Ok(
-    entries
-      .filter_map(|entry| match entry {
-        Ok(found) => match found.file_name().to_bytes() {
-          b"." | b".." => None,
-          _name => Some(describe(found, &fd, directory)),
-        },
-        Err(fault) => Some(Err(fault_at(fault))),
-      })
-      .collect(),
-  )
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "the kernel supplies one directory entry name with no slash, and read_directory has removed dot and dot-dot"
-  )
-)]
-fn describe(entry: DirEntry, fd: &OwnedFd, directory: &Path) -> Result<Listed, Unlisted> {
-  let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
-  let path = directory.join(name);
-  let kind = match entry.file_type() {
-    FileType::Unknown => {
-      let metadata =
-        rustix::fs::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|fault| Unlisted {
-          directory: directory.to_path_buf(),
-          fault: std::io::Error::from(fault),
-        })?;
-
-      FileType::from_raw_mode(metadata.st_mode)
-    }
-    known @ (FileType::RegularFile
-    | FileType::Directory
-    | FileType::Symlink
-    | FileType::Fifo
-    | FileType::Socket
-    | FileType::CharacterDevice
-    | FileType::BlockDevice) => known,
-  };
-
-  Ok(match kind {
-    FileType::Directory => Listed::Directory(path),
-    FileType::Unknown
-    | FileType::RegularFile
-    | FileType::Symlink
-    | FileType::Fifo
-    | FileType::Socket
-    | FileType::CharacterDevice
-    | FileType::BlockDevice => Listed::File(path),
-  })
-}
-
 #[cfg(test)]
 mod tests {
+  use std::os::unix::ffi::OsStrExt;
   use super::*;
   use console_core_atomic_writes::{LocalFiles, filesystem};
 

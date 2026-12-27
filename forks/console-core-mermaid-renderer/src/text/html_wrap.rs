@@ -1,5 +1,7 @@
 //! Shared CSS whitespace and line-box planning for HTML labels.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::line_break::{HtmlBreakKind, html_break_spaces_segments_with_metadata_and_checkpoints};
 use crate::environment::BuiltinHtmlLineWidth;
 use std::ops::Range;
@@ -114,9 +116,9 @@ impl NormalizedHtmlText {
             .partition_point(|(boundary, _, _)| *boundary < offset);
         self.boundaries
             .get(index)
-            .filter(|(boundary, _, _)| *boundary == offset)
+            .reject(|(boundary, _, _)| *boundary != offset)
             .map_or_else(
-                || self.mode_at(offset.saturating_sub(1)),
+                || self.mode_at(offset.within_limits_subtract(1)),
                 |(_, _, mode)| *mode,
             )
     }
@@ -291,7 +293,7 @@ impl Candidate {
 
             self.append_regular(
                 &text[regular_start..relative],
-                source.mode_at((::core::num::Wrapping(offset) + ::core::num::Wrapping(relative.saturating_sub(1))).0),
+                source.mode_at((::core::num::Wrapping(offset) + ::core::num::Wrapping(relative.within_limits_subtract(1))).0),
                 (::core::num::Wrapping(offset) + ::core::num::Wrapping(regular_start)).0,
             );
             regular_start = (::core::num::Wrapping(relative) + ::core::num::Wrapping(ch.len_utf8())).0;
@@ -333,7 +335,7 @@ impl Candidate {
 
         self.append_regular(
             &text[regular_start..],
-            source.mode_at((::core::num::Wrapping(offset) + ::core::num::Wrapping(text.len().saturating_sub(1))).0),
+            source.mode_at((::core::num::Wrapping(offset) + ::core::num::Wrapping(text.len().within_limits_subtract(1))).0),
             (::core::num::Wrapping(offset) + ::core::num::Wrapping(regular_start)).0,
         );
         checkpoint()
@@ -491,7 +493,7 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
     measure: &mut impl FnMut(&str, Range<usize>, bool) -> Result<f64, E>,
     checkpoint: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<Vec<PlannedHtmlLine>, E> {
-    let limit = max_width.filter(|width| width.is_finite() && *width > 0.0);
+    let limit = max_width.reject(|width| !width.is_finite() || !(*width > 0.0));
     let mut lines = Vec::new();
     let mut base = 0;
 
@@ -523,7 +525,7 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
         for segment in segments {
             match (segment.text.len(), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
-            let owner = source.mode_at((::core::num::Wrapping(base) + ::core::num::Wrapping(end.saturating_sub(1))).0);
+            let owner = source.mode_at((::core::num::Wrapping(base) + ::core::num::Wrapping(end.within_limits_subtract(1))).0);
             let boundary = source.break_mode_at(::core::primitive::usize::wrapping_add(base, end));
             let (allowed, kind) = if segment.end == HtmlBreakKind::SoftHyphen {
                 if owner.allows_wrap() {
@@ -656,6 +658,7 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use std::convert::Infallible;
 
@@ -899,7 +902,7 @@ mod tests {
                 );
                 probes.push(range);
                 Ok::<_, Infallible>(
-                    candidate.chars().filter(|ch| *ch != '\u{00ad}').count() as f64 * 10.0,
+                    candidate.chars().reject(|ch| *ch == '\u{00ad}').count() as f64 * 10.0,
                 )
             },
             &mut || Ok(()),

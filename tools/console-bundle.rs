@@ -4,6 +4,9 @@
 #[path = "../crates/console-core-state-machine/src/portable.rs"]
 pub mod portable;
 
+#[path = "../crates/console-core-state-machine/src/scope.rs"]
+mod scope;
+
 #[path = "../crates/console-core-never/src/never.rs"]
 mod never;
 

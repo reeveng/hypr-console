@@ -2,6 +2,7 @@
 
 //! Generated ancestor class selectors own only the edge path terminals they actually match.
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::diagram_theme::{
@@ -117,7 +118,7 @@ fn property<'a>(node: roxmltree::Node<'a, '_>, property: &str) -> Option<&'a str
 fn assert_typed(path: roxmltree::Node<'_, '_>, applied: bool, case: &str) {
     let ancestors = path
         .ancestors()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .map(|node| {
             format!(
                 "{}[class={:?}]",
@@ -301,7 +302,7 @@ fn nested_dagre_edges_only_inherit_matching_native_nodes_selectors() {
         let mut top = 0;
         for path in document
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         {
             let in_nodes = path
                 .ancestors()

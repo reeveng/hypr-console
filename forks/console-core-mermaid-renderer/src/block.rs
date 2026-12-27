@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::model::{BlockDiagramLayout, Bounds, LayoutEdge, LayoutLabel, LayoutNode, LayoutPoint};
 use crate::resources::{OperationWorkMeter, PreparedTextRetainedReservation};
 use crate::text::{TextMeasurer, TextStyle, WrapMode};
@@ -141,14 +142,14 @@ impl BlockPreparedHtmlLabel {
 
         const OWNER_SLOT_BYTES: usize = 192;
         let owner_bytes = std::mem::size_of::<Self>()
-            .saturating_add(OWNER_SLOT_BYTES)
-            .saturating_add(key_bytes);
+            .within_limits_add(OWNER_SLOT_BYTES)
+            .within_limits_add(key_bytes);
         work_meter.preflight_prepared_text_retained_bytes(owner_bytes)?;
         let parse_work = std::cell::Cell::new(0);
         let max = work_meter
             .remaining_prepared_text_retained_bytes()
             .map_or(usize::MAX, |remaining| {
-                remaining.saturating_sub(owner_bytes)
+                remaining.within_limits_subtract(owner_bytes)
             });
         let sink = HtmlSanitizeSink::new(
             max,
@@ -176,7 +177,7 @@ impl BlockPreparedHtmlLabel {
             }
             Err(SanitizeFailure::Output(HtmlOutputError::Limit { attempted })) => {
                 work_meter.preflight_prepared_text_retained_bytes(
-                    owner_bytes.saturating_add(attempted),
+                    owner_bytes.within_limits_add(attempted),
                 )?;
                 String::new()
             }
@@ -187,7 +188,7 @@ impl BlockPreparedHtmlLabel {
         let work_control =
             crate::layout_work::OperationLayoutWorkControl::new(Arc::clone(work_meter));
         let reservation = work_control
-            .reserve_prepared_text_retained_bytes(owner_bytes.saturating_add(xhtml.capacity()))?;
+            .reserve_prepared_text_retained_bytes(owner_bytes.within_limits_add(xhtml.capacity()))?;
         Ok(Self {
             xhtml,
             _retained_reservation: reservation,
@@ -1371,6 +1372,7 @@ pub(crate) fn layout_block_diagram_typed_with_text_style(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use crate::text::{TextMeasurer, TextMetrics, TextStyle};
 
     use super::SizedBlock;
@@ -1496,14 +1498,14 @@ mod tests {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("br"))
+                .reject(|node| !node.has_tag_name("br"))
                 .count(),
             1,
         );
         let text = document
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect::<String>();
         assert_eq!(text, "A&BC");
         assert!(meter.prepared_text_retained_bytes() >= prepared.xhtml.capacity());

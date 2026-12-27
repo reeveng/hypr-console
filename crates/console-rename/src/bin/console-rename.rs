@@ -13,13 +13,14 @@
 //! about the old name, and some of those want rewriting rather than renaming.
 //! `crates/console-rename/src/lib.rs` argues for the rest.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_arguments::{Command, Operands, Reason, ValidationError};
 use console_core_atomic_writes::{LocalFiles, run_shared};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_operating_system_wall_clock::wall_time;
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::wall_clock::SystemWallClock;
 use console_rename::{Moved, Renaming, installed, renamed_path, stub, through, written_at};
 use console_repository::tracked::tracked;
 use std::collections::BTreeSet;
@@ -142,7 +143,7 @@ fn sweep(files: &[PathBuf], renaming: Renaming<'_>) -> Result<u32, Never> {
     }
 
     match LocalFiles::run(console_core_atomic_writes::whole(at, swept.as_bytes())) {
-      Ok(()) => written = written.saturating_add(1),
+      Ok(()) => written = written.within_limits_add(1),
       Err(fault) => eprintln!("console-rename: {}: {fault}", at.display()),
     }
   }

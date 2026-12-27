@@ -2,6 +2,7 @@
 //! operation and procedure frame uses at least one byte of the source, so
 //! evaluation has room for two steps per byte and one final completion step.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::{AsBoolAnswer, Clamper, Values};
 use console_core_portable_document_syntax::content;
 use console_core_portable_document_syntax::object::Number;
@@ -91,7 +92,7 @@ impl Type4 {
 fn evaluation_steps(source: &[u8]) -> Result<u64, console_core_never::Never> {
   let Ok(bytes) = console_core_number_conversion::fitted::<_, u64>(source.len());
 
-  Ok(bytes.saturating_mul(2).saturating_add(1))
+  Ok(bytes.within_limits_multiply(2).within_limits_add(1))
 }
 
 #[derive(Clone, Copy)]
@@ -259,7 +260,7 @@ fn step<'p>(
 
   Ok(Some(match frame.next() {
     None => {
-      frames.truncate(frames.len().saturating_sub(1));
+      frames.truncate(frames.len().within_limits_subtract(1));
 
       Stepped::Went
     }

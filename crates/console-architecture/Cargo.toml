@@ -18,6 +18,7 @@ default = ["map"]
 map = ["dep:console-core-initialization-files", "dep:console-core-state-machine", "dep:console-kernel", "dep:console-manifest-engine"]
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-computer-concepts.workspace = true
 console-program-lifetime.workspace = true
 cargo_metadata = "0.23.1"
@@ -35,6 +36,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+console-core-arithmetic.workspace = true
 console-core-directory-listing.workspace = true
 
 [lints]

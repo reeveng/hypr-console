@@ -239,7 +239,7 @@ mod tests {
             .expect("percent identifiers must tokenize");
         let ids = tokens
             .iter()
-            .filter_map(|(start, token, end)| match token {
+            .flat_map(|(start, token, end)| match token {
                 Tok::Id(id) => {
                     assert_eq!(&source[*start..*end], id);
                     Some(id.as_str())

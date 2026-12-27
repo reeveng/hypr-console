@@ -96,7 +96,7 @@ impl PlatformCatalog {
         };
         let result = families
             .into_iter()
-            .filter_map(|family| {
+            .flat_map(|family| {
                 family
                     .match_font(
                         width(stretch),

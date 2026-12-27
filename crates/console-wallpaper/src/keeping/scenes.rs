@@ -2,6 +2,7 @@
 //! A failed command leaves the unit's state uncertain. Reconcile on the next
 //! observation, or immediately if the selection changed while the command ran.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
@@ -52,33 +53,32 @@ enum State {
   },
 }
 
+enum Plan {
+  Leave,
+  Issue(SceneAction),
+}
+
 impl Scenes {
   pub(super) fn observe(
     &mut self,
     desired: Option<PathBuf>,
     effects: &mut Effects,
   ) -> Result<(), Never> {
-    let action = match (&mut self.state, desired.as_deref()) {
-      (State::Idle, None) => return Ok(()),
-      (State::Idle, Some(_)) => SceneAction::Start,
-      (State::Playing(_) | State::Uncertain, None) => SceneAction::Stop,
-      (State::Playing(current), Some(next)) => match current.as_path().cmp(next) {
-        Ordering::Equal => return Ok(()),
-        Ordering::Less | Ordering::Greater => SceneAction::Restart,
-      },
-      (State::Uncertain, Some(_)) => SceneAction::Restart,
-      (
-        State::Applying {
-          desired: latest, ..
-        },
-        _,
-      ) => {
-        *latest = desired;
-        return Ok(());
-      }
-    };
+    let Ok(next) = plan(&mut self.state, &desired);
 
-    self.issued = self.issued.saturating_add(1);
+    match next {
+      Plan::Leave => Ok(()),
+      Plan::Issue(action) => self.issue(desired, action, effects),
+    }
+  }
+
+  fn issue(
+    &mut self,
+    desired: Option<PathBuf>,
+    action: SceneAction,
+    effects: &mut Effects,
+  ) -> Result<(), Never> {
+    self.issued = self.issued.within_limits_add(1);
     let id = JobId(self.issued);
     self.state = State::Applying {
       id,
@@ -95,23 +95,24 @@ impl Scenes {
     outcome: SceneOutcome,
     effects: &mut Effects,
   ) -> Result<(), Never> {
-    let (requested, desired) = match &mut self.state {
-      State::Applying {
-        id: expected,
-        requested,
-        desired,
-      } => match (*expected).cmp(&id) {
-        Ordering::Equal => (requested.take(), desired.take()),
-        Ordering::Less | Ordering::Greater => return Ok(()),
-      },
-      State::Idle | State::Playing(_) | State::Uncertain => return Ok(()),
-    };
+    let pair = taken(&mut self.state, id)?;
+
+    match pair {
+      Some((requested, desired)) => self.settle(outcome, requested, desired, effects),
+      None => Ok(()),
+    }
+  }
+
+  fn settle(
+    &mut self,
+    outcome: SceneOutcome,
+    requested: Option<PathBuf>,
+    desired: Option<PathBuf>,
+    effects: &mut Effects,
+  ) -> Result<(), Never> {
     let change = requested.cmp(&desired);
-    self.state = match (outcome, requested) {
-      (SceneOutcome::Applied, Some(path)) => State::Playing(path),
-      (SceneOutcome::Applied, None) => State::Idle,
-      (SceneOutcome::Failed, _) => State::Uncertain,
-    };
+    let Ok(next) = settled(outcome, requested);
+    self.state = next;
 
     match change {
       Ordering::Equal => Ok(()),
@@ -124,4 +125,55 @@ impl Scenes {
 
     Ok(())
   }
+}
+
+fn plan(state: &mut State, desired: &Option<PathBuf>) -> Result<Plan, Never> {
+  match (state, desired.as_deref()) {
+    (State::Idle, next) => Ok(next.map_or(Plan::Leave, |_| Plan::Issue(SceneAction::Start))),
+    (State::Playing(_) | State::Uncertain, None) => Ok(Plan::Issue(SceneAction::Stop)),
+    (State::Playing(current), Some(next)) => playing_plan(current, next),
+    (State::Uncertain, Some(_)) => Ok(Plan::Issue(SceneAction::Restart)),
+    (
+      State::Applying {
+        desired: latest, ..
+      },
+      _,
+    ) => {
+      *latest = desired.clone();
+
+      Ok(Plan::Leave)
+    }
+  }
+}
+
+fn playing_plan(current: &PathBuf, next: &std::path::Path) -> Result<Plan, Never> {
+  Ok(match current.as_path().cmp(next) {
+    Ordering::Equal => Plan::Leave,
+    Ordering::Less | Ordering::Greater => Plan::Issue(SceneAction::Restart),
+  })
+}
+
+fn taken(
+  state: &mut State,
+  id: JobId,
+) -> Result<Option<(Option<PathBuf>, Option<PathBuf>)>, Never> {
+  Ok(match state {
+    State::Applying {
+      id: expected,
+      requested,
+      desired,
+    } => match (*expected).cmp(&id) {
+      Ordering::Equal => Some((requested.take(), desired.take())),
+      Ordering::Less | Ordering::Greater => None,
+    },
+    State::Idle | State::Playing(_) | State::Uncertain => None,
+  })
+}
+
+fn settled(outcome: SceneOutcome, requested: Option<PathBuf>) -> Result<State, Never> {
+  Ok(match (outcome, requested) {
+    (SceneOutcome::Applied, Some(path)) => State::Playing(path),
+    (SceneOutcome::Applied, None) => State::Idle,
+    (SceneOutcome::Failed, _) => State::Uncertain,
+  })
 }

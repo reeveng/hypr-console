@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 use core::fmt::{self, Write};
 
 use console_core_never::Never;
@@ -50,15 +51,24 @@ pub(super) fn listen<S>(
 fn drive<S>(
   root: Option<Root>,
   machine: Machine,
-  mut state: S,
+  state: S,
   turn: impl Fn(&mut S, Turn) -> Result<Action, Never>,
   ready: impl FnOnce() -> Result<(), Never>,
 ) -> Result<(), xhci::Error> {
   let attached = xhci::LocalKeyboardController::run(xhci::open(root, machine))?;
-  let mut keyboard = match attached {
+  let keyboard = match attached {
     Some(keyboard) => keyboard,
     None => return Ok(()),
   };
+  drive_input(state, turn, ready, keyboard)
+}
+
+fn drive_input<S>(
+  mut state: S,
+  turn: impl Fn(&mut S, Turn) -> Result<Action, Never>,
+  ready: impl FnOnce() -> Result<(), Never>,
+  mut keyboard: Keyboard,
+) -> Result<(), xhci::Error> {
   let Ok(mode) = keyboard.dma_mode();
 
   match mode {
@@ -95,66 +105,127 @@ fn read<S>(
   state: &mut S,
   turn: impl Fn(&mut S, Turn) -> Result<Action, Never>,
 ) -> Result<(), xhci::Error> {
-  let mut sequence = 0_u64;
-  let mut queue = InputQueue::<32>::EMPTY;
-  let mut previous = BootReport::EMPTY;
+  let mut keys = KeyboardInput {
+    sequence: 0,
+    queue: InputQueue::EMPTY,
+    previous: BootReport::EMPTY,
+  };
 
   loop {
-    let pending =
-      console_core_state_machine::portable::Effect::run(xhci::Keyboard::poll(), keyboard)?;
-    let decoded = match pending {
-      Some(bytes) => {
-        let Ok(report) = BootReport::read(bytes);
+    let report = poll_report(keyboard)?;
+    let action = keys.process(report, state, &turn)?;
 
-        report
-      }
-      None => None,
-    };
-    let report = match decoded {
-      Some(report) => report,
+    match action {
+      Action::Exit => return Ok(()),
+      Action::Continue => {}
+    }
+  }
+}
+
+struct KeyboardInput {
+  sequence: u64,
+  queue: InputQueue<32>,
+  previous: BootReport,
+}
+
+impl KeyboardInput {
+  fn process<S>(
+    &mut self,
+    report: Option<BootReport>,
+    state: &mut S,
+    turn: &impl Fn(&mut S, Turn) -> Result<Action, Never>,
+  ) -> Result<Action, xhci::Error> {
+    match report {
       None => {
         let Ok(action) = turn(state, Turn::Idle);
-
-        match action {
-          Action::Exit => return Ok(()),
-          Action::Continue => {
-            core::hint::spin_loop();
-            continue;
-          }
-        }
+        core::hint::spin_loop();
+        Ok(action)
       }
-    };
-
-    let Ok(edges) = previous.edges(report);
-
-    for (usage, edge) in edges {
-      sequence = sequence.saturating_add(1);
-      let event = InputEvent {
-        id: EventId(sequence),
-        input: Input::Key {
-          code: u16::from(usage),
-          edge,
-        },
-      };
-      let admission = queue.offer(event).map_err(|_fault| xhci::Error::InputQueue);
-      let _admitted = admission?;
-    }
-
-    previous = report;
-
-    'over__pending_2: for _pending in 0..32_u8 {
-      let Ok(pending_2) = queue.take();
-
-      match pending_2.map(|event| event.input) {
-        Some(Input::Key { code, edge }) => match turn(state, Turn::Key { code, edge, report }) {
-          Ok(Action::Continue) => {}
-          Ok(Action::Exit) => return Ok(()),
-        },
-        Some(Input::Position { .. }) => {}
-        None => break 'over__pending_2,
+      Some(current) => {
+        let Ok(edges) = self.previous.edges(current);
+        admit_key(&mut self.sequence, &mut self.queue, edges)?;
+        self.previous = current;
+        let Ok(action) = self.deliver(state, turn);
+        Ok(action)
       }
     }
   }
+
+  fn deliver<S>(
+    &mut self,
+    state: &mut S,
+    turn: &impl Fn(&mut S, Turn) -> Result<Action, Never>,
+  ) -> Result<Action, Never> {
+    for _ in 0..32_u8 {
+      let Ok(pending) = self.queue.take();
+      let input = match pending {
+        None => break,
+        Some(event) => event.input,
+      };
+      let Ok(action) = self.key(input, state, turn);
+
+      match action {
+        Action::Exit => return Ok(Action::Exit),
+        Action::Continue => {}
+      }
+    }
+
+    Ok(Action::Continue)
+  }
+
+  fn key<S>(
+    &self,
+    input: Input,
+    state: &mut S,
+    turn: &impl Fn(&mut S, Turn) -> Result<Action, Never>,
+  ) -> Result<Action, Never> {
+    match input {
+      Input::Key { code, edge } => turn(
+        state,
+        Turn::Key {
+          code,
+          edge,
+          report: self.previous,
+        },
+      ),
+      Input::Position { .. } => Ok(Action::Continue),
+    }
+  }
+}
+
+fn admit_key(
+  sequence: &mut u64,
+  queue: &mut InputQueue<32>,
+  edges: impl Iterator<Item = (u8, KeyEdge)>,
+) -> Result<(), xhci::Error> {
+  for (usage, edge) in edges {
+    *sequence = sequence.within_limits_add(1);
+    let event = InputEvent {
+      id: EventId(*sequence),
+      input: Input::Key {
+        code: u16::from(usage),
+        edge,
+      },
+    };
+    let admission = queue.offer(event).map_err(|_fault| xhci::Error::InputQueue);
+    let _admitted = admission?;
+  }
+
+  Ok(())
+}
+
+fn poll_report(keyboard: &mut Keyboard) -> Result<Option<BootReport>, xhci::Error> {
+  let pending =
+    console_core_state_machine::portable::Effect::run(xhci::Keyboard::poll(), keyboard)?;
+  let decoded = match pending {
+    Some(bytes) => {
+      let Ok(report) = BootReport::read(bytes);
+
+      report
+    }
+    None => None,
+  };
+  Ok(decoded)
 }
 
 pub(super) enum Turn {

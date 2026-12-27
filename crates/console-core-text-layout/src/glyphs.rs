@@ -20,6 +20,7 @@
 //! plain outline: the only font here with colour in it holds pictures, and
 //! layers are a painter this does not have yet.
 
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_metrics::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
 use console_core_font_metrics::outline::{
@@ -35,7 +36,7 @@ use console_core_picture_scaling::Source;
 use core::cmp::Ordering;
 use core::fmt;
 
-use crate::{CacheKey, CacheKeyFlags, Color, FontSystem, HashMap};
+use crate::{CacheKey, CacheKeyFlags, Color, Font, FontSystem, HashMap};
 
 const WEIGHT: Tag = {
   let Ok(adapted) = Tag::new(b"wght");
@@ -96,9 +97,118 @@ impl GlyphStretch {
   }
 }
 
+#[derive(Debug)]
+pub struct PixelRequest<'a, State, F> {
+  pub font_system: &'a mut FontSystem,
+  pub cache_key: CacheKey,
+  pub base: Color,
+  pub state: &'a mut State,
+  pub each: F,
+}
+
+fn paint_pixels<State, F: FnMut(&mut State, i32, i32, Color)>(
+  image: &GlyphImage,
+  base: Color,
+  state: &mut State,
+  each: &mut F,
+) -> Result<(), Never> {
+  let left = image.placement.left;
+  let top = image.placement.top.within_limits_reverse_sign();
+  let Ok(wide) = i32::try_from(image.placement.width).map_or(Ok::<i32, Never>(i32::MAX), Ok);
+  let Ok(tall) = i32::try_from(image.placement.height).map_or(Ok::<i32, Never>(i32::MAX), Ok);
+  let places = (0..tall).flat_map(|row| (0..wide).map(move |column| (column, row)));
+
+  match image.content {
+    GlyphContent::Mask => paint_mask(
+      PaintTarget {
+        image,
+        left,
+        top,
+        state,
+        each,
+      },
+      places,
+      base,
+    ),
+    GlyphContent::Color => paint_color(
+      PaintTarget {
+        image,
+        left,
+        top,
+        state,
+        each,
+      },
+      places,
+    ),
+  }
+}
+
+struct PaintTarget<'a, State, F> {
+  image: &'a GlyphImage,
+  left: i32,
+  top: i32,
+  state: &'a mut State,
+  each: &'a mut F,
+}
+
+fn paint_mask<State, F: FnMut(&mut State, i32, i32, Color)>(
+  target: PaintTarget<'_, State, F>,
+  places: impl Iterator<Item = (i32, i32)>,
+  base: Color,
+) -> Result<(), Never> {
+  let PaintTarget {
+    image,
+    left,
+    top,
+    state,
+    each,
+  } = target;
+
+  for ((column, row), cover) in places.zip(&image.data) {
+    each(
+      state,
+      left.within_limits_add(column),
+      top.within_limits_add(row),
+      Color(u32::from(*cover).wrapping_shl(OPAQUE_SHIFT) | base.0 & INK),
+    );
+  }
+
+  Ok(())
+}
+
+fn paint_color<State, F: FnMut(&mut State, i32, i32, Color)>(
+  target: PaintTarget<'_, State, F>,
+  places: impl Iterator<Item = (i32, i32)>,
+) -> Result<(), Never> {
+  let PaintTarget {
+    image,
+    left,
+    top,
+    state,
+    each,
+  } = target;
+
+  for ((column, row), pixel) in places.zip(image.data.as_chunks::<4>().0) {
+    let Ok(color) = Color::rgba(*pixel);
+
+    each(
+      state,
+      left.within_limits_add(column),
+      top.within_limits_add(row),
+      color,
+    );
+  }
+
+  Ok(())
+}
+
 pub struct GlyphCache {
   pub image_cache: HashMap<CacheKey, Option<GlyphImage>>,
   stretched_images: HashMap<(CacheKey, GlyphStretch), Option<GlyphImage>>,
+  rasterizer: Rasterizer,
+}
+
+struct Rasterizer {
   hinting: HashMap<Hinted, Option<HintingInstance>>,
 }
 
@@ -178,6 +288,23 @@ fn slant(key: CacheKey) -> Result<Slant, Never> {
   })
 }
 
+fn finish_drawn_path(
+  drawn: Result<
+    console_core_font_metrics::outline::AdjustedMetrics,
+    console_core_font_metrics::outline::DrawError,
+  >,
+  pen: Rendered,
+) -> Result<Option<Path>, Never> {
+  Ok(match drawn {
+    Ok(_metrics) => {
+      let Ok(finish) = pen.path.finish();
+
+      finish
+    }
+    Err(_undrawn) => None,
+  })
+}
+
 fn path(
   face: &FontRef<'_>,
   key: CacheKey,
@@ -185,13 +312,10 @@ fn path(
 ) -> Result<Option<Path>, Never> {
   let outlines = face.outline_glyphs();
   let Ok(glyph_id) = GlyphId::new(u32::from(key.glyph_id));
-  let glyph = {
-    let Ok(explicit_value) = outlines.get(glyph_id);
-
-    match explicit_value {
-      Some(glyph) => glyph,
-      None => return Ok(None),
-    }
+  let Ok(found) = outlines.get(glyph_id);
+  let glyph = match found {
+    Some(glyph) => glyph,
+    None => return Ok(None),
   };
   let location = {
     let Ok(explicit_value) = face
@@ -227,14 +351,7 @@ fn path(
     ),
   };
 
-  Ok(match drawn {
-    Ok(_metrics) => {
-      let Ok(finish) = pen.path.finish();
-
-      finish
-    }
-    Err(_undrawn) => None,
-  })
+  finish_drawn_path(drawn, pen)
 }
 
 fn hinting(face: &FontRef<'_>, key: CacheKey) -> Result<Option<HintingInstance>, Never> {
@@ -280,8 +397,8 @@ fn filled(
   let Ok(bottom) = whole(crate::SubpixelPosition((bounds_bottom + down).ceil()));
 
   let (width, height) = match (
-    u32::try_from(right.saturating_sub(left)),
-    u32::try_from(bottom.saturating_sub(top)),
+    u32::try_from(right.within_limits_subtract(left)),
+    u32::try_from(bottom.within_limits_subtract(top)),
   ) {
     (Ok(width), Ok(height)) => (width, height),
     (Err(_inside_out), _) | (_, Err(_inside_out)) => return Ok(None),
@@ -314,7 +431,7 @@ fn filled(
   Ok(Some(GlyphImage {
     placement: GlyphPlacement {
       left,
-      top: top.saturating_neg(),
+      top: top.within_limits_reverse_sign(),
       width,
       height,
     },
@@ -355,6 +472,15 @@ fn struck(
     }
   };
 
+  decode_strike(face, key, stretch, strike)
+}
+
+fn decode_strike(
+  face: &FontRef<'_>,
+  key: CacheKey,
+  stretch: GlyphStretch,
+  strike: BitmapGlyph<'_>,
+) -> Result<Option<GlyphImage>, Never> {
   let encoded = match strike.data {
     BitmapData::Png(encoded) => encoded,
     BitmapData::Bgra(_) | BitmapData::Mask(_) => return Ok(None),
@@ -426,7 +552,7 @@ fn sized(
 
   let top = match strike.placement_origin {
     Origin::TopLeft => above,
-    Origin::BottomLeft => above.saturating_add(tall),
+    Origin::BottomLeft => above.within_limits_add(tall),
   };
 
   Ok(Some(GlyphImage {
@@ -446,7 +572,7 @@ impl GlyphCache {
     Ok(Self {
       image_cache: HashMap::default(),
       stretched_images: HashMap::default(),
-      hinting: HashMap::default(),
+      rasterizer: Rasterizer { hinting: HashMap::default() },
     })
   }
 
@@ -455,7 +581,7 @@ impl GlyphCache {
     font_system: &mut FontSystem,
     cache_key: CacheKey,
   ) -> Result<Option<GlyphImage>, Never> {
-    self.rasterize(font_system, cache_key, GlyphStretch::ONE)
+    self.rasterizer.rasterize(font_system, cache_key, GlyphStretch::ONE)
   }
 
   pub fn get_stretched_image_uncached(
@@ -464,9 +590,11 @@ impl GlyphCache {
     cache_key: CacheKey,
     stretch: GlyphStretch,
   ) -> Result<Option<GlyphImage>, Never> {
-    self.rasterize(font_system, cache_key, stretch)
+    self.rasterizer.rasterize(font_system, cache_key, stretch)
   }
+}
 
+impl Rasterizer {
   fn rasterize(
     &mut self,
     font_system: &mut FontSystem,
@@ -474,45 +602,52 @@ impl GlyphCache {
     stretch: GlyphStretch,
   ) -> Result<Option<GlyphImage>, Never> {
     let Ok(found) = font_system.get_font(cache_key.font_id, cache_key.font_weight);
-    let font = match found {
-      Some(font) => font,
+
+    match found {
+      Some(font) => self.rasterize_font(&font, cache_key, stretch),
       None => {
         console_core_logging::warn!("did not find font {:?}", cache_key.font_id);
 
-        return Ok(None);
+        Ok(None)
       }
-    };
-    let Ok(opened) = font.face();
-    let face = match opened {
-      Some(face) => face,
-      None => return Ok(None),
-    };
+    }
+  }
 
+  fn rasterize_font(
+    &mut self,
+    font: &Font,
+    cache_key: CacheKey,
+    stretch: GlyphStretch,
+  ) -> Result<Option<GlyphImage>, Never> {
+    let Ok(opened) = font.face();
+
+    match opened {
+      Some(face) => self.rasterize_face(face, cache_key, stretch),
+      None => Ok(None),
+    }
+  }
+
+  fn rasterize_face(
+    &mut self,
+    face: console_core_font_metrics::FontRef<'_>,
+    cache_key: CacheKey,
+    stretch: GlyphStretch,
+  ) -> Result<Option<GlyphImage>, Never> {
     let Ok(picture) = struck(&face, cache_key, stretch);
 
     match picture {
-      Some(image) => return Ok(Some(image)),
-      None => {}
+      Some(image) => Ok(Some(image)),
+      None => self.rasterize_outline(face, cache_key, stretch),
     }
+  }
 
-    let Ok(unhinted) = cache_key.flags.contains(CacheKeyFlags::DISABLE_HINTING);
-
-    let instance = match unhinted {
-      crate::Presence::Present => None,
-      crate::Presence::Absent => match self.hinting.entry((
-        cache_key.font_id,
-        cache_key.font_weight,
-        cache_key.font_size_bits,
-      )) {
-        std::collections::hash_map::Entry::Occupied(held) => held.into_mut().as_ref(),
-        std::collections::hash_map::Entry::Vacant(room) => {
-          let Ok(made) = hinting(&face, cache_key);
-
-          room.insert(made).as_ref()
-        }
-      },
-    };
-
+  fn rasterize_outline(
+    &mut self,
+    face: console_core_font_metrics::FontRef<'_>,
+    cache_key: CacheKey,
+    stretch: GlyphStretch,
+  ) -> Result<Option<GlyphImage>, Never> {
+    let Ok(instance) = self.hinting_instance(&face, cache_key);
     let Ok(outline) = path(&face, cache_key, instance);
     let Ok(at) = offset(cache_key);
 
@@ -522,6 +657,32 @@ impl GlyphCache {
     }
   }
 
+  fn hinting_instance(
+    &mut self,
+    face: &console_core_font_metrics::FontRef<'_>,
+    cache_key: CacheKey,
+  ) -> Result<Option<&HintingInstance>, Never> {
+    let Ok(unhinted) = cache_key.flags.contains(CacheKeyFlags::DISABLE_HINTING);
+
+    match unhinted {
+      crate::Presence::Present => Ok(None),
+      crate::Presence::Absent => Ok(match self.hinting.entry((
+        cache_key.font_id,
+        cache_key.font_weight,
+        cache_key.font_size_bits,
+      )) {
+        std::collections::hash_map::Entry::Occupied(held) => held.into_mut().as_ref(),
+        std::collections::hash_map::Entry::Vacant(room) => {
+          let Ok(made) = hinting(face, cache_key);
+
+          room.insert(made).as_ref()
+        }
+      }),
+    }
+  }
+}
+
+impl GlyphCache {
   pub fn get_stretched_image(
     &mut self,
     font_system: &mut FontSystem,
@@ -529,23 +690,24 @@ impl GlyphCache {
     stretch: GlyphStretch,
   ) -> Result<&Option<GlyphImage>, Never> {
     match Equality::from(stretch == GlyphStretch::ONE) {
-      Equality::Equal => return self.get_image(font_system, key),
-      Equality::Unequal => {}
+      Equality::Equal => self.get_image(font_system, key),
+      Equality::Unequal => self.stretched_image(font_system, key, stretch),
     }
+  }
 
-    let stretched = (key, stretch);
+  fn stretched_image(
+    &mut self,
+    font_system: &mut FontSystem,
+    key: CacheKey,
+    stretch: GlyphStretch,
+  ) -> Result<&Option<GlyphImage>, Never> {
+    Ok(match self.stretched_images.entry((key, stretch)) {
+      std::collections::hash_map::Entry::Occupied(held) => held.into_mut(),
+      std::collections::hash_map::Entry::Vacant(slot) => {
+        let Ok(image) = self.rasterizer.rasterize(font_system, key, stretch);
 
-    match Membership::from(self.stretched_images.contains_key(&stretched)) {
-      Membership::Included => {}
-      Membership::Excluded => {
-        let Ok(image) = self.rasterize(font_system, key, stretch);
-        let _former = self.stretched_images.insert(stretched, image);
+        slot.insert(image)
       }
-    }
-
-    Ok(match self.stretched_images.get(&stretched) {
-      Some(image) => image,
-      None => &None,
     })
   }
 
@@ -554,78 +716,33 @@ impl GlyphCache {
     font_system: &mut FontSystem,
     cache_key: CacheKey,
   ) -> Result<&Option<GlyphImage>, Never> {
-    match Membership::from(self.image_cache.contains_key(&cache_key)) {
-      Membership::Included => {}
-      Membership::Excluded => {
-        let Ok(image) = self.get_image_uncached(font_system, cache_key);
-        let _replaced = self.image_cache.insert(cache_key, image);
-      }
-    }
+    Ok(match self.image_cache.entry(cache_key) {
+      std::collections::hash_map::Entry::Occupied(held) => held.into_mut(),
+      std::collections::hash_map::Entry::Vacant(slot) => {
+        let Ok(image) = self.rasterizer.rasterize(font_system, cache_key, GlyphStretch::ONE);
 
-    Ok(match self.image_cache.get(&cache_key) {
-      Some(image) => image,
-      None => &None,
+        slot.insert(image)
+      }
     })
   }
 
   pub fn with_pixels<State, F: FnMut(&mut State, i32, i32, Color)>(
     &mut self,
-    font_system: &mut FontSystem,
-    cache_key: CacheKey,
-    base: Color,
-    state: &mut State,
-    mut each: F,
+    request: PixelRequest<'_, State, F>,
   ) -> Result<(), Never> {
+    let PixelRequest {
+      font_system,
+      cache_key,
+      base,
+      state,
+      mut each,
+    } = request;
     let Ok(held) = self.get_image(font_system, cache_key);
     let image = match held {
       Some(image) => image,
       None => return Ok(()),
     };
-    let left = image.placement.left;
-    let top = image.placement.top.saturating_neg();
-    let Ok(wide) = i32::try_from(image.placement.width).map_or(Ok::<i32, Never>(i32::MAX), Ok);
-    let Ok(tall) = i32::try_from(image.placement.height).map_or(Ok::<i32, Never>(i32::MAX), Ok);
-    let places = (0..tall).flat_map(|row| (0..wide).map(move |column| (column, row)));
 
-    match image.content {
-      GlyphContent::Mask => {
-        for ((column, row), cover) in places.zip(&image.data) {
-          each(
-            state,
-            left.saturating_add(column),
-            top.saturating_add(row),
-            Color(u32::from(*cover).wrapping_shl(OPAQUE_SHIFT) | base.0 & INK),
-          );
-        }
-      }
-      GlyphContent::Color => {
-        for ((column, row), pixel) in places.zip(image.data.as_chunks::<4>().0) {
-          let Ok(color) = Color::rgba(*pixel);
-
-          each(
-            state,
-            left.saturating_add(column),
-            top.saturating_add(row),
-            color,
-          );
-        }
-      }
-    }
-
-    Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
+    paint_pixels(image, base, state, &mut each)
   }
 }

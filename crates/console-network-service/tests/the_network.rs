@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -155,7 +156,7 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
   fn close_device(device: Self::NetworkDevice) -> Result<(), TestFault> {
     match device.closed {
       Some(closed) => {
-        closed.set(closed.get().saturating_add(1));
+        closed.set(closed.get().within_limits_add(1));
       }
       None => {}
     }
@@ -185,7 +186,7 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
       _ => {}
     }
 
-    self.observed_at = self.observed_at.saturating_add(20);
+    self.observed_at = self.observed_at.within_limits_add(20);
 
     match self.observed_at.cmp(&4000) {
       Ordering::Greater => return Err(TestFault::DidNotSettle),
@@ -449,7 +450,7 @@ impl<'fixture> Host for ReversingClock<'fixture> {
   fn close_device(device: Self::NetworkDevice) -> Result<(), Self::Error> {
     match device.closed {
       Some(closed) => {
-        closed.set(closed.get().saturating_add(1));
+        closed.set(closed.get().within_limits_add(1));
       }
       None => {}
     }
@@ -464,7 +465,7 @@ impl<'fixture> Host for ReversingClock<'fixture> {
     _plan: Wait,
   ) -> Result<Observation, Self::Error> {
     let now = self.time;
-    self.time = self.time.saturating_sub(1);
+    self.time = self.time.within_limits_subtract(1);
     let Ok(instant) = Instant::from_millis(now);
 
     Ok(Observation::Ready(instant))

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -375,7 +376,7 @@ impl CoverageBlitter for RasterPipelineBlitter<'_, '_> {
       }
 
       at.x = at.x.wrapping_add(width.get());
-      offset = offset.saturating_add(width.get());
+      offset = offset.within_limits_add(width.get());
     }
 
     Ok(())

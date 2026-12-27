@@ -7,8 +7,8 @@ use std::os::fd::{AsFd, BorrowedFd};
 
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, fixed_index};
-use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
+use console_core_number_conversion::fixed_index;
+use console_operating_system_descriptors::{Conditions, Readiness, WatchSource, wait_sources};
 
 use crate::Effect;
 use crate::client::backend::WaylandError;
@@ -17,7 +17,7 @@ use crate::client::{Connection, DispatchError, EventQueue};
 #[derive(Debug)]
 pub enum WaitError {
   Wayland(DispatchError),
-  Poll(rustix::io::Errno),
+  Poll(io::Error),
   Closed,
 }
 
@@ -26,7 +26,7 @@ impl From<WaitError> for io::Error {
     match fault {
       WaitError::Wayland(DispatchError::Backend(WaylandError::Io(io))) => io,
       WaitError::Wayland(other) => Self::other(other),
-      WaitError::Poll(errno) => Self::from(errno),
+      WaitError::Poll(fault) => fault,
       WaitError::Closed => Self::new(
         io::ErrorKind::BrokenPipe,
         "the compositor closed the connection",
@@ -160,60 +160,44 @@ fn wait_for_events<State>(
     }
   };
   let interests = match flushed {
-    Flushed::Sent => PollFlags::IN,
-    Flushed::Pending => PollFlags::IN | PollFlags::OUT,
+    Flushed::Sent => Conditions::READABLE,
+    Flushed::Pending => Conditions::READABLE | Conditions::WRITABLE,
   };
-  let display = PollFd::from_borrowed_fd(connection.as_fd(), interests);
-  let deadline = until.map(|duration| {
-    let Ok(timeout) = timeout(duration);
-    timeout
-  });
-  let (ready, source) = poll_display(display, also, deadline.as_ref())?;
+  let display = WatchSource::borrowed(connection.as_fd(), interests);
+  let (ready, source) = poll_display(display, also, until.as_ref())?;
 
   match (
-    bool::then_some(
-      ready.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL),
-      (),
-    ),
-    bool::then_some(ready.contains(PollFlags::IN), ()),
+    ready.ready_for(Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID),
+    ready.ready_for(Conditions::READABLE),
   ) {
-    (Some(()), _) => return Err(WaitError::Closed),
-    (None, Some(())) => match read.read().map_err(SocketFault::from) {
+    (Readiness::Ready(_), _) => return Err(WaitError::Closed),
+    (Readiness::Idle, Readiness::Ready(_)) => match read.read().map_err(SocketFault::from) {
       Ok(_) => {}
       Err(SocketFault::Again) => return Ok(Activity::General),
       Err(SocketFault::Closed(fault)) => {
         return Err(WaitError::Wayland(DispatchError::Backend(fault)));
       }
     },
-    (None, None) => drop(read),
+    (Readiness::Idle, Readiness::Idle) => drop(read),
   }
 
-  match Membership::from(ready.contains(PollFlags::OUT)) {
-    Membership::Included => {
+  match ready.ready_for(Conditions::WRITABLE) {
+    Readiness::Ready(_) => {
       let _flush = send_pending(connection).map_err(WaitError::Wayland)?;
     }
-    Membership::Excluded => {}
+    Readiness::Idle => {}
   }
 
   queue.dispatch_pending(state).map_err(WaitError::Wayland)?;
   Ok(source)
 }
 
-fn timeout(long: Duration) -> Result<Timespec, Never> {
-  let Ok(seconds) = fitted::<u64, Secs>(long.as_secs());
-  let Ok(nanoseconds) = fitted::<u32, Nsecs>(long.subsec_nanos());
-  Ok(Timespec {
-    tv_sec: seconds,
-    tv_nsec: nanoseconds,
-  })
-}
-
 fn poll_display<'a>(
-  display: PollFd<'a>,
+  display: WatchSource<'a>,
   also: &[BorrowedFd<'a>],
-  deadline: Option<&Timespec>,
-) -> Result<(PollFlags, Activity), WaitError> {
-  let watch = |fd| PollFd::from_borrowed_fd(fd, PollFlags::IN);
+  deadline: Option<&console_core_time::Duration>,
+) -> Result<(Conditions, Activity), WaitError> {
+  let watch = |fd| WatchSource::borrowed(fd, Conditions::READABLE);
 
   match also {
     [] => ready(&mut [display], deadline),
@@ -249,21 +233,21 @@ fn poll_display<'a>(
   )
 )]
 fn ready(
-  watched: &mut [PollFd<'_>],
-  deadline: Option<&Timespec>,
-) -> Result<(PollFlags, Activity), WaitError> {
-  match poll(watched, deadline) {
+  watched: &mut [WatchSource<'_>],
+  deadline: Option<&console_core_time::Duration>,
+) -> Result<(Conditions, Activity), WaitError> {
+  match wait_sources(watched, deadline) {
     Ok(count) => {
       let host = watched
         .first()
-        .map_or_else(PollFlags::empty, PollFd::revents);
-      let source = match (count, Membership::from(host.is_empty())) {
-        (1, Membership::Excluded) => Activity::Host,
-        (1, Membership::Included) => {
+        .map_or_else(Conditions::empty, WatchSource::observed);
+      let source = match (count, host.readiness()) {
+        (1, Readiness::Ready(_)) => Activity::Host,
+        (1, Readiness::Idle) => {
           let Ok(sole) = watched
             .iter()
             .skip(1)
-            .position(|fd| !fd.revents().is_empty())
+            .position(|fd| !fd.observed().is_empty())
             .map(fixed_index)
             .transpose();
 
@@ -274,22 +258,10 @@ fn ready(
 
       Ok((host, source))
     }
-    Err(rustix::io::Errno::INTR) => Ok((PollFlags::empty(), Activity::General)),
-    Err(fault) => Err(WaitError::Poll(fault)),
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
+    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => {
+      Ok((Conditions::empty(), Activity::General))
     }
+    Err(fault) => Err(WaitError::Poll(fault)),
   }
 }
 
@@ -304,15 +276,19 @@ mod tests {
     let (host, mut host_sender) = UnixStream::pair()?;
     let (client, mut client_sender) = UnixStream::pair()?;
     let (control, mut control_sender) = UnixStream::pair()?;
-    let observe = |extra: &[BorrowedFd<'_>]| -> io::Result<(PollFlags, Activity)> {
-      let display = PollFd::from_borrowed_fd(host.as_fd(), PollFlags::IN);
-      let result = poll_display(display, extra, Some(&Timespec::default()))?;
+    let observe = |extra: &[BorrowedFd<'_>]| -> io::Result<(Conditions, Activity)> {
+      let display = WatchSource::borrowed(host.as_fd(), Conditions::READABLE);
+      let result = poll_display(
+        display,
+        extra,
+        Some(&console_core_time::Duration::default()),
+      )?;
       Ok(result)
     };
 
     let extra = [client.as_fd(), control.as_fd()];
     let idle = observe(&extra)?;
-    assert_eq!(idle, (PollFlags::empty(), Activity::General));
+    assert_eq!(idle, (Conditions::empty(), Activity::General));
     client_sender.write_all(&[1])?;
 
     for count in [7, 8, 15] {
@@ -320,21 +296,21 @@ mod tests {
       additional.push(client.as_fd());
       let Ok(last) = fixed_index(count);
       let wake = observe(&additional)?;
-      assert_eq!(wake, (PollFlags::empty(), Activity::Descriptor(last)));
+      assert_eq!(wake, (Conditions::empty(), Activity::Descriptor(last)));
     }
 
     let first = observe(&extra)?;
-    assert_eq!(first, (PollFlags::empty(), Activity::Descriptor(0)));
+    assert_eq!(first, (Conditions::empty(), Activity::Descriptor(0)));
     let second = observe(&[control.as_fd(), client.as_fd()])?;
-    assert_eq!(second, (PollFlags::empty(), Activity::Descriptor(1)));
+    assert_eq!(second, (Conditions::empty(), Activity::Descriptor(1)));
     control_sender.write_all(&[2])?;
     let both = observe(&extra)?;
-    assert_eq!(both, (PollFlags::empty(), Activity::General));
+    assert_eq!(both, (Conditions::empty(), Activity::General));
     host_sender.write_all(&[3])?;
     let host_only = observe(&[])?;
-    assert_eq!(host_only, (PollFlags::IN, Activity::Host));
+    assert_eq!(host_only, (Conditions::READABLE, Activity::Host));
     let mixed = observe(&[client.as_fd()])?;
-    assert_eq!(mixed, (PollFlags::IN, Activity::General));
+    assert_eq!(mixed, (Conditions::READABLE, Activity::General));
 
     Ok(())
   }

@@ -30,12 +30,12 @@ fn rounding_distinguishes_the_containing_byte_from_the_next_boundary() {
 #[test]
 fn aligning_preserves_the_callers_overflow_policy() {
   assert_eq!(
-    BitPosition(9).saturating_align_to_byte(),
+    BitPosition(9).round_up_to_byte_or_last_position(),
     Ok(BitPosition(16))
   );
   assert_eq!(BitPosition(9).wrapping_align_to_byte(), Ok(BitPosition(16)));
   assert_eq!(
-    BitPosition(u64::MAX).saturating_align_to_byte(),
+    BitPosition(u64::MAX).round_up_to_byte_or_last_position(),
     Ok(BitPosition(u64::MAX))
   );
   assert_eq!(

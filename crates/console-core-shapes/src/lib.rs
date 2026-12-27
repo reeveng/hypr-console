@@ -64,6 +64,7 @@
 //! compositor in the room while the measuring is checked where there is one. A
 //! measurement kept in the state is the first thing that would undo that.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use console_core_color::Oklch;
 use console_core_geometry::{Bounds, Containment, Point, Rectangle, Size};
 use console_core_never::Never;
@@ -136,14 +137,14 @@ pub fn hover_indicator(
 ) -> Result<[Shape; 2], Never> {
   let Ok(wide) = width(size.width);
   let Ok(tall) = width(size.height);
-  let inset = 6.min(wide.saturating_div(4));
-  let y = at.y.saturating_add(tall.saturating_sub(4).max(0));
+  let inset = 6.min(wide.within_limits_divide(4));
+  let y = at.y.within_limits_add(tall.within_limits_subtract(4).max(0));
   let from = Point {
-    x: at.x.saturating_add(inset),
+    x: at.x.within_limits_add(inset),
     y,
   };
   let to = Point {
-    x: at.x.saturating_add(wide.saturating_sub(inset)),
+    x: at.x.within_limits_add(wide.within_limits_subtract(inset)),
     y,
   };
 
@@ -188,14 +189,14 @@ impl Panel {
     let Ok(rectangle) = Rectangle::from_pixels(self.at, self.size);
     let focus = Rectangle {
       size: Size {
-        width: rectangle.size.width.saturating_sub(1),
-        height: rectangle.size.height.saturating_sub(1),
+        width: rectangle.size.width.within_limits_subtract(1),
+        height: rectangle.size.height.within_limits_subtract(1),
       },
       ..rectangle
     };
     let Ok(end) = focus.end();
-    let left = self.at.x.saturating_add(1);
-    let top = self.at.y.saturating_add(1);
+    let left = self.at.x.within_limits_add(1);
+    let top = self.at.y.within_limits_add(1);
     let right = end.x.max(left);
     let bottom = end.y.max(top);
     let corners = [
@@ -239,7 +240,7 @@ pub fn panels(shapes: &[Shape]) -> Result<Vec<Panel>, Never> {
   Ok(
     shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         Shape::Panel(panel) => Some(*panel),
         Shape::Text(_)
         | Shape::Picture(_)
@@ -252,7 +253,7 @@ pub fn panels(shapes: &[Shape]) -> Result<Vec<Panel>, Never> {
 }
 
 pub fn text_runs(shapes: &[Shape]) -> Result<impl Iterator<Item = &Text>, Never> {
-  Ok(shapes.iter().filter_map(|shape| match shape {
+  Ok(shapes.iter().flat_map(|shape| match shape {
     Shape::Text(text) => Some(text),
     Shape::Panel(_) | Shape::Picture(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => None,
   }))

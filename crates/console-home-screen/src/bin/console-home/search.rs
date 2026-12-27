@@ -49,26 +49,69 @@ impl<Job> Machine for State<Job> {
     request: Request<Job>,
     effects: &mut Queue<Work<Job>>,
   ) -> Result<Self, Never> {
-    Ok(match (state, request) {
-      (Self::Starting, Request::Started(Some(job))) => Self::Running(job),
-      (Self::Starting, Request::Started(None)) => Self::Idle,
-      (Self::Idle, Request::Refresh) => {
-        effects.offer(Work::Start(&[Discovery::Complete]))?;
-        Self::Starting
-      }
-      (Self::Running(job) | Self::RefreshNeeded(job), Request::Refresh) => {
-        Self::RefreshNeeded(job)
-      }
-      (Self::Running(job), Request::Result(Search::Finished | Search::Failed)) => {
-        effects.offer(Work::Join(job))?;
-        Self::Idle
-      }
-      (Self::RefreshNeeded(job), Request::Result(Search::Finished | Search::Failed)) => {
-        effects.offer_all([Work::Join(job), Work::Start(&[Discovery::Complete])])?;
-        Self::Starting
-      }
-      (current, _) => current,
-    })
+    match state {
+      Self::Starting => handle_starting(request),
+      Self::Idle => handle_idle(request, effects),
+      Self::Running(job) => handle_running(job, request, effects),
+      Self::RefreshNeeded(job) => handle_refresh(job, request, effects),
+    }
+  }
+}
+
+fn handle_starting<Job>(request: Request<Job>) -> Result<State<Job>, Never> {
+  Ok(match request {
+    Request::Started(Some(job)) => State::Running(job),
+    Request::Started(None) => State::Idle,
+    Request::Refresh | Request::Result(Search::Going | Search::Finished | Search::Failed) => {
+      State::Starting
+    }
+  })
+}
+
+fn handle_idle<Job>(
+  request: Request<Job>,
+  effects: &mut Queue<Work<Job>>,
+) -> Result<State<Job>, Never> {
+  match request {
+    Request::Refresh => {
+      effects.offer(Work::Start(&[Discovery::Complete]))?;
+
+      Ok(State::Starting)
+    }
+    Request::Started(_)
+    | Request::Result(Search::Going | Search::Finished | Search::Failed) => Ok(State::Idle),
+  }
+}
+
+fn handle_running<Job>(
+  job: Job,
+  request: Request<Job>,
+  effects: &mut Queue<Work<Job>>,
+) -> Result<State<Job>, Never> {
+  match request {
+    Request::Refresh => Ok(State::RefreshNeeded(job)),
+    Request::Result(Search::Finished | Search::Failed) => {
+      effects.offer(Work::Join(job))?;
+
+      Ok(State::Idle)
+    }
+    Request::Started(_) | Request::Result(Search::Going) => Ok(State::Running(job)),
+  }
+}
+
+fn handle_refresh<Job>(
+  job: Job,
+  request: Request<Job>,
+  effects: &mut Queue<Work<Job>>,
+) -> Result<State<Job>, Never> {
+  match request {
+    Request::Refresh => Ok(State::RefreshNeeded(job)),
+    Request::Result(Search::Finished | Search::Failed) => {
+      effects.offer_all([Work::Join(job), Work::Start(&[Discovery::Complete])])?;
+
+      Ok(State::Starting)
+    }
+    Request::Started(_) | Request::Result(Search::Going) => Ok(State::RefreshNeeded(job)),
   }
 }
 

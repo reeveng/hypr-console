@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
   Alternatives, DecompositionPreference, Flag, LowerBound, Requirements,
 };
@@ -339,7 +340,7 @@ fn handle_variation_selector_cluster_checked(
   ctx: &mut hb_ot_shape_normalize_context_t,
   end: u64,
 ) -> Result<(), crate::BufferLimit> {
-  let glyph_steps = ctx.buffer.idx..end.saturating_sub(1);
+  let glyph_steps = ctx.buffer.idx..end.within_limits_subtract(1);
 
   for _glyph_step in glyph_steps {
     match Requirements::from(
@@ -984,7 +985,7 @@ fn update_joiners(buffer: &mut hb_buffer_t) -> Result<(), crate::BufferLimit> {
     _ => {}
   }
 
-  for i in 1..buffer.len.saturating_sub(1) {
+  for i in 1..buffer.len.within_limits_subtract(1) {
     let glyph_i_2 = buffer.info.glyph_record(i)?;
 
     match Equality::from(glyph_i_2.glyph_id == 0x034F) {

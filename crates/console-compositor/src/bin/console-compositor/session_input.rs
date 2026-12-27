@@ -1,5 +1,6 @@
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::io;
 use std::path::Path;
 
@@ -59,18 +60,16 @@ impl Preference {
 
   fn field(self, value: &str) -> Result<Option<String>, Never> {
     Ok(match self {
-      Self::PointerSpeed => match value.parse::<i32>() {
-        Ok(speed @ -100..=100) => Some(format!("sensitivity = {:.2}", f64::from(speed) / 100.0)),
-        Ok(_) => None,
-        Err(_invalid_speed_uses_the_default) => None,
-      },
-      Self::PointerAcceleration => match value {
-        "adaptive" | "flat" => {
-          let Ok(profile) = console_compositor::quote(value);
-          Some(format!("accel_profile = {profile}"))
-        }
-        _ => None,
-      },
+      Self::PointerSpeed => {
+        let Ok(field) = pointer_speed(value);
+
+        field
+      }
+      Self::PointerAcceleration => {
+        let Ok(field) = pointer_acceleration(value);
+
+        field
+      }
       Self::CapsLock => (value == "super").then(|| "kb_options = \"caps:super\"".to_owned()),
       Self::WindowPlacement => (value == "new").then(|| "new_workspace = true".to_owned()),
     })
@@ -82,7 +81,7 @@ pub(super) fn script() -> Result<String, Never> {
   let Ok(configuration) = LocalPlaces::run(Base::Configuration.ours());
   let selected = account.as_deref().and_then(|directory| {
     let Ok(saved) = LocalFiles::run(wearing::physical_layout(directory));
-    saved.filter(|name| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_lowercase()))
+    saved.reject(|name| name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_lowercase()))
   });
   let layout = match selected.as_deref() {
     Some(saved) => saved,
@@ -103,6 +102,24 @@ pub(super) fn script() -> Result<String, Never> {
   Ok(format!("return {{ {} }}", fields.join(", ")))
 }
 
+fn pointer_speed(value: &str) -> Result<Option<String>, Never> {
+  Ok(match value.parse::<i32>() {
+    Ok(speed @ -100..=100) => Some(format!("sensitivity = {:.2}", f64::from(speed) / 100.0)),
+    Ok(_) => None,
+    Err(_invalid_speed_uses_the_default) => None,
+  })
+}
+
+fn pointer_acceleration(value: &str) -> Result<Option<String>, Never> {
+  Ok(match value {
+    "adaptive" | "flat" => {
+      let Ok(profile) = console_compositor::quote(value);
+      Some(format!("accel_profile = {profile}"))
+    }
+    _ => None,
+  })
+}
+
 fn read_preferences(directory: &Path) -> Result<Vec<String>, Never> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
   let results = match for_each(cores, &PREFERENCES, |preference| preference.read(directory)) {
@@ -112,18 +129,36 @@ fn read_preferences(directory: &Path) -> Result<Vec<String>, Never> {
       return Ok(Vec::new());
     }
   };
+  let Ok(fields) = collected_preferences(results);
+
+  Ok(fields)
+}
+
+fn collected_preferences(
+  results: Vec<io::Result<Option<String>>>,
+) -> Result<Vec<String>, Never> {
   let mut fields = Vec::new();
 
   for (preference, result) in PREFERENCES.into_iter().zip(results) {
-    match result {
-      Ok(Some(field)) => fields.push(field),
-      Ok(None) => {}
-      Err(fault) => {
-        let Ok(name) = preference.file();
-        console_core_logging::warn!("console-compositor: reading {name}: {fault}");
-      }
-    }
+    let Ok(()) = collected_preference(&mut fields, preference, result);
   }
 
   Ok(fields)
+}
+
+fn collected_preference(
+  fields: &mut Vec<String>,
+  preference: Preference,
+  result: io::Result<Option<String>>,
+) -> Result<(), Never> {
+  match result {
+    Ok(Some(field)) => fields.push(field),
+    Ok(None) => {}
+    Err(fault) => {
+      let Ok(name) = preference.file();
+      console_core_logging::warn!("console-compositor: reading {name}: {fault}");
+    }
+  }
+
+  Ok(())
 }

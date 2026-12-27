@@ -13,6 +13,7 @@
 //! the machine has, and a name that never reached the enum is a broken square
 //! nothing was watching for.
 
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
@@ -77,7 +78,7 @@ fn nothing_named_here_has_stopped_being_drawn() -> Result<(), Failure> {
   let said = read.join("\n");
   let gone: Vec<&str> = EVERY
     .iter()
-    .filter(|icon| spells(&said, Word(&format!("Icon::{icon:?}"))) == Ok(Spelled::No))
+    .reject(|icon| spells(&said, Word(&format!("Icon::{icon:?}"))) != Ok(Spelled::No))
     .map(|icon| {
       let Ok(name) = icon.name();
 

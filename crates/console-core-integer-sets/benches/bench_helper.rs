@@ -1,5 +1,6 @@
 //! Reproducible samples use a permutation of a power-of-two integer domain.
 
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::num::NonZeroU32;
 
@@ -31,7 +32,7 @@ impl Sample {
     let bound = self.count.checked_mul(self.density).ok_or(InvalidSample)?;
 
     NonZeroU32::new(bound)
-      .filter(|limit| limit.is_power_of_two() && self.count <= limit.get())
+      .reject(|limit| !limit.is_power_of_two() || self.count > limit.get())
       .ok_or(InvalidSample)
   }
 

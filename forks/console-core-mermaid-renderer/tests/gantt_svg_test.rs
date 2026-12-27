@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 type FamilyFixture = (
     merman_model::presentation::PresentationDiagram,
     merman_render::LayoutOptions,
@@ -189,8 +191,8 @@ fn render_gantt_svg_from_text_with_theme(text: &str, theme: &DiagramTheme) -> St
 fn style_property<'a>(style: &'a str, property: &str) -> Option<&'a str> {
     style
         .split(';')
-        .filter_map(|declaration| declaration.trim().split_once(':'))
-        .filter(|(name, _)| name.trim().eq_ignore_ascii_case(property))
+        .flat_map(|declaration| declaration.trim().split_once(':'))
+        .reject(|(name, _)| !name.trim().eq_ignore_ascii_case(property))
         .map(|(_, value)| value.trim())
         .next_back()
 }
@@ -199,13 +201,13 @@ fn gantt_task_terminal_inline_paints(svg: &str, property: &str) -> Vec<(String, 
     let document = roxmltree::Document::parse(svg).expect("valid themed Gantt SVG XML");
     document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("rect")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.split_ascii_whitespace().next() == Some("task"))
         })
-        .filter_map(|node| {
+        .flat_map(|node| {
             let id = node.attribute("id")?;
             let class = node.attribute("class")?;
             let paint = node
@@ -379,8 +381,8 @@ fn gantt_preset_labels_preserve_explicit_terminal_foreground_variables() {
         );
         assert!(
             doc.descendants()
-                .filter(|node| node.has_tag_name("style"))
-                .filter_map(|node| node.text())
+                .reject(|node| !node.has_tag_name("style"))
+                .flat_map(|node| node.text())
                 .any(|css| css.contains("fill:#123456;")),
             "explicit {variable} must reach final CSS"
         );
@@ -428,8 +430,8 @@ fn gantt_mixed_labels_preserve_vertical_fallback_and_final_active_paint() {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let css = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect::<String>();
     assert!(css.contains(".vertText{font-size:15px;text-anchor:middle;fill:navy;}"));
     let marker = document
@@ -1188,9 +1190,9 @@ fn gantt_axis_tick_lines_retain_current_color_fallback() {
     let document = roxmltree::Document::parse(&svg).expect("valid themed Gantt SVG XML");
     let tick_lines = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("line")
-                && node.ancestors().any(|ancestor| {
+        .reject(|node| {
+            !node.has_tag_name("line")
+                || !node.ancestors().any(|ancestor| {
                     ancestor.has_tag_name("g") && ancestor.attribute("class") == Some("tick")
                 })
         })
@@ -1834,7 +1836,7 @@ fn gantt_task_fill_supports_variant_and_rejects_ordinal_clear_gradient_and_patte
         let terminals = gantt_task_terminal_inline_fills(rendered.svg());
         let actual_ids = terminals
             .iter()
-            .filter(|(_, _, fill)| fill == "#123456")
+            .reject(|(_, _, fill)| fill != "#123456")
             .map(|(id, _, _)| id.as_str())
             .collect::<Vec<_>>();
         assert_eq!(
@@ -1937,7 +1939,7 @@ fn gantt_task_stroke_supports_variant_and_rejects_ordinal_clear_gradient_and_pat
         let terminals = gantt_task_terminal_inline_strokes(rendered.svg());
         let actual_ids = terminals
             .iter()
-            .filter(|(_, _, stroke)| stroke == "#654321")
+            .reject(|(_, _, stroke)| stroke != "#654321")
             .map(|(id, _, _)| id.as_str())
             .collect::<Vec<_>>();
         let expected_ids = if variant == ThemeVariant::Error {
@@ -2410,7 +2412,7 @@ fn gantt_section_titles_share_mermaid_break_rows_and_vertical_alignment() {
     assert_eq!(title.attribute("dy"), Some("-2em"));
     let rows: Vec<_> = title
         .children()
-        .filter(|node| node.has_tag_name("tspan"))
+        .reject(|node| !node.has_tag_name("tspan"))
         .collect();
     assert_eq!(
         rows.iter()
@@ -2444,8 +2446,8 @@ Task: task, 2024-01-01, 1d
         let document = roxmltree::Document::parse(svg).expect("valid Gantt SVG XML");
         document
             .descendants()
-            .filter(|node| node.has_tag_name("text") && node.attribute("id").is_some())
-            .filter_map(|node| node.attribute("text-height").map(str::to_owned))
+            .reject(|node| !node.has_tag_name("text") || node.attribute("id").is_none())
+            .flat_map(|node| node.attribute("text-height").map(str::to_owned))
             .collect::<Vec<_>>()
     };
 
@@ -2539,13 +2541,13 @@ Task: task, 2024-01-30, 2024-02-03
         let document = roxmltree::Document::parse(&svg).expect("valid Gantt SVG XML");
         let axes = document
             .descendants()
-            .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("grid"))
+            .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("grid"))
             .collect::<Vec<_>>();
         assert_eq!(axes.len(), 2, "both bottom and top axes must render");
         for (index, axis) in axes.iter().enumerate() {
             let labels = axis
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .map(|node| node.text().expect("axis tick label"))
                 .collect::<Vec<_>>();
             assert_eq!(labels, expected, "axis {index}, body: {body_interval:?}");
@@ -2631,7 +2633,7 @@ Final marker: vert,marker-final,2024-01-10,0d
     let markers = layout
         .tasks
         .iter()
-        .filter(|task| task.vert)
+        .reject(|task| !task.vert)
         .collect::<Vec<_>>();
     assert_eq!(markers.len(), 3);
     assert!(markers.iter().all(|task| task.order == -1));

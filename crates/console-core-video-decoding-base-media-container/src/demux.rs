@@ -14,6 +14,8 @@
 //! `trun` boxes, after the movie's own tables, in the order the fragments are
 //! written.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 
@@ -149,19 +151,19 @@ impl Track {
       self
         .samples
         .get(at)
-        .map(|found| found.pts.saturating_add(self.edit_offset)),
+        .map(|found| found.pts.within_limits_add(self.edit_offset)),
     )
   }
 
   pub fn sample_at_pts(&self, pts: i64) -> Result<Option<u32>, Never> {
     let Ok(after) = fitted::<_, u32>(self.pts_order.partition_point(|(shown, _)| *shown <= pts));
-    let Ok(at) = index(after.saturating_sub(1));
+    let Ok(at) = index(after.within_limits_subtract(1));
 
     Ok(self.pts_order.get(at).map(|(_, sample)| *sample))
   }
 
   pub fn sample_at_presentation_time(&self, time: i64) -> Result<Option<u32>, Never> {
-    self.sample_at_pts(time.saturating_sub(self.edit_offset))
+    self.sample_at_pts(time.within_limits_subtract(self.edit_offset))
   }
 
   pub fn sync_sample_before(&self, sample: u32) -> Result<u32, Never> {
@@ -206,7 +208,7 @@ impl Track {
       .samples
       .iter()
       .zip(0_u32..)
-      .filter(|(sample, _)| sample.is_sync)
+      .reject(|(sample, _)| !sample.is_sync)
       .map(|(_, at)| at)
       .collect();
 
@@ -382,13 +384,13 @@ fn finish(track: &mut Track, finishing: Finishing<'_>) -> Result<(), Never> {
   match finishing.fragmented {
     Fragmented::Yes => {
       let summed = track.samples.iter().fold(0_u64, |total, sample| {
-        total.saturating_add(u64::from(sample.duration))
+        total.within_limits_add(u64::from(sample.duration))
       });
 
       track.duration = track.duration.max(summed);
 
       let scaled = u128::from(track.duration)
-        .saturating_mul(u128::from(finishing.movie_timescale))
+        .within_limits_multiply(u128::from(finishing.movie_timescale))
         .checked_div(u128::from(track.timescale));
 
       match (scaled, finishing.movie_timescale) {
@@ -489,7 +491,7 @@ fn top_level_box<S: ByteSource>(
     offset,
     file_length,
   } = placed;
-  let room = file_length.saturating_sub(offset);
+  let room = file_length.within_limits_subtract(offset);
 
   match ::core::cmp::PartialOrd::partial_cmp(&(room), &(BoxHeader::BASE_HEADER_LEN)) {
     Some(::core::cmp::Ordering::Less) => return Ok(None),
@@ -511,13 +513,13 @@ fn top_level_box<S: ByteSource>(
     None => room,
   };
 
-  let end = offset.saturating_add(size).min(file_length);
-  let start = offset.saturating_add(header.header_len);
+  let end = offset.within_limits_add(size).min(file_length);
+  let start = offset.within_limits_add(header.header_len);
   let body = Span {
     offset: start,
-    size: end.saturating_sub(start),
+    size: end.within_limits_subtract(start),
   };
-  let next = header.size.map(|size_2| offset.saturating_add(size_2));
+  let next = header.size.map(|size_2| offset.within_limits_add(size_2));
 
   Ok(Some(TopLevelBox {
     kind: header.kind,
@@ -696,7 +698,7 @@ fn movie_header(payload: &[u8], file: &mut Mp4File) -> Result<(), Error> {
 fn track_defaults(mvex: &[u8], defaults: &mut BTreeMap<u32, Trex>) -> Result<(), Error> {
   let Ok(children) = whole_boxes(mvex);
 
-  for child in children.filter(|child| child.kind == *b"trex") {
+  for child in children.reject(|child| child.kind != *b"trex") {
     let Ok(mut cursor) = Cursor::new(child.payload, "trex");
     let _header = cursor.full_header()?;
     let id = cursor.u32()?;
@@ -729,7 +731,7 @@ fn parse_language(code: u16) -> Result<String, Never> {
   let letters = [10_u32, 5, 0].map(|shift| {
     let Ok(letter) = fitted::<u16, u8>(code.wrapping_shr(shift) & 0x1F);
 
-    letter.saturating_add(0x60)
+    letter.within_limits_add(0x60)
   });
 
   Ok(match letters {
@@ -748,7 +750,7 @@ struct Timescales {
 
 fn rescale(value: i128, scales: Timescales) -> Result<i64, Never> {
   let scaled = value
-    .saturating_mul(i128::from(scales.to))
+    .within_limits_multiply(i128::from(scales.to))
     .checked_div(i128::from(scales.from));
 
   match scaled {
@@ -1040,11 +1042,11 @@ fn edit_offset(edits: &[Edit], scales: Timescales) -> Result<i64, Never> {
 
   for edit in edits {
     match edit.media_time {
-      EMPTY_EDIT => empty = empty.saturating_add(i128::from(edit.segment_duration)),
+      EMPTY_EDIT => empty = empty.within_limits_add(i128::from(edit.segment_duration)),
       start => {
         let Ok(lead) = rescale(empty, scales);
 
-        return Ok(lead.saturating_sub(start));
+        return Ok(lead.within_limits_subtract(start));
       }
     }
   }
@@ -1485,16 +1487,16 @@ impl<'r> Runs<'r> {
         _wanted => {}
       }
 
-      let taken = u64::from(count.saturating_sub(self.used)).min(left);
+      let taken = u64::from(count.within_limits_subtract(self.used)).min(left);
       let Ok(narrow) = fitted::<u64, u32>(taken);
 
-      total = total.saturating_add(taken.saturating_mul(u64::from(*delta)));
-      left = left.saturating_sub(taken);
-      self.used = self.used.saturating_add(narrow);
+      total = total.within_limits_add(taken.within_limits_multiply(u64::from(*delta)));
+      left = left.within_limits_subtract(taken);
+      self.used = self.used.within_limits_add(narrow);
 
       match ::core::cmp::PartialOrd::partial_cmp(&(self.used), count) {
         Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-          self.run = self.run.saturating_add(1);
+          self.run = self.run.within_limits_add(1);
           self.used = 0;
         }
         Some(::core::cmp::Ordering::Less) | None => {}
@@ -1588,13 +1590,13 @@ fn frame_bytes(layout: &PcmLayout, tables: &Tables, frames: u64) -> Result<u64, 
     ((1, Some(per_frame_2), Some(per_packet_2)), _) => {
       let whole = frames / core::num::NonZeroU64::from(per_packet_2);
 
-      whole.saturating_mul(u64::from(per_frame_2.get()))
+      whole.within_limits_multiply(u64::from(per_frame_2.get()))
     }
-    ((_, _, _), 2..) => frames.saturating_mul(u64::from(tables.const_size)),
+    ((_, _, _), 2..) => frames.within_limits_multiply(u64::from(tables.const_size)),
     ((_, _, _), _) => {
       let Ok(per_frame_3) = layout.pcm.bytes_per_frame();
 
-      frames.saturating_mul(u64::from(per_frame_3))
+      frames.within_limits_multiply(u64::from(per_frame_3))
     }
   })
 }
@@ -1638,8 +1640,8 @@ fn pcm_samples(tables: &Tables, layout: PcmLayout) -> Result<Vec<Sample>, Error>
       description_index: run.description_index,
     });
 
-    dts = dts.saturating_add(advance);
-    left = left.saturating_sub(in_chunk);
+    dts = dts.within_limits_add(advance);
+    left = left.within_limits_subtract(in_chunk);
   }
 
   Ok(samples)
@@ -1663,11 +1665,11 @@ fn coded_samples(tables: &Tables) -> Result<Vec<Sample>, Error> {
     let Ok(run) = layout_runs.at(chunk);
     let in_chunk = run
       .samples_per_chunk
-      .min(tables.sample_count.saturating_sub(number));
+      .min(tables.sample_count.within_limits_subtract(number));
     let mut position = *offset;
 
     for _ in 0..in_chunk {
-      number = number.saturating_add(1);
+      number = number.within_limits_add(1);
 
       let size = match (tables.const_size, sizes.next()) {
         (0, Some(size)) => *size,
@@ -1687,14 +1689,14 @@ fn coded_samples(tables: &Tables) -> Result<Vec<Sample>, Error> {
         offset: position,
         size,
         dts,
-        pts: dts.saturating_add(i64::from(composition.cast_signed())),
+        pts: dts.within_limits_add(i64::from(composition.cast_signed())),
         duration,
         is_sync,
         description_index: run.description_index,
       });
 
-      position = position.saturating_add(u64::from(size));
-      dts = dts.saturating_add(i64::from(duration));
+      position = position.within_limits_add(u64::from(size));
+      dts = dts.within_limits_add(i64::from(duration));
     }
   }
 
@@ -1712,7 +1714,7 @@ fn fragments(file: &mut Mp4File, fragments: Fragments<'_>) -> Result<(), Error> 
     .tracks
     .iter()
     .map(|track| match track.samples.last() {
-      Some(last) => last.dts.saturating_add(i64::from(last.duration)),
+      Some(last) => last.dts.within_limits_add(i64::from(last.duration)),
       None => 0,
     })
     .collect();
@@ -1955,7 +1957,7 @@ fn track_run(
 
   match per_sample {
     0 => match ::core::cmp::PartialOrd::partial_cmp(
-      &(u64::from(count).saturating_mul(u64::from(defaults.size.max(1)))),
+      &(u64::from(count).within_limits_multiply(u64::from(defaults.size.max(1)))),
       &(file_length),
     ) {
       Some(::core::cmp::Ordering::Greater) => return Err(Error::TooLarge("trun sample count")),
@@ -1967,7 +1969,7 @@ fn track_run(
   let Ok(held) = fitted::<_, u64>(track.samples.len());
 
   match ::core::cmp::PartialOrd::partial_cmp(
-    &(held.saturating_add(u64::from(count))),
+    &(held.within_limits_add(u64::from(count))),
     &(MAX_SAMPLES),
   ) {
     Some(::core::cmp::Ordering::Greater) => return Err(Error::TooLarge("sample count")),
@@ -2009,14 +2011,14 @@ fn track_run(
       offset: position,
       size: sample.size,
       dts,
-      pts: dts.saturating_add(sample.composition),
+      pts: dts.within_limits_add(sample.composition),
       duration: sample.duration,
       is_sync: sample.flags & 0x1_0000 == 0,
       description_index: defaults.description_index,
     });
 
-    position = position.saturating_add(u64::from(sample.size));
-    *decoded = dts.saturating_add(i64::from(sample.duration));
+    position = position.within_limits_add(u64::from(sample.size));
+    *decoded = dts.within_limits_add(i64::from(sample.duration));
   }
 
   Ok(position)
@@ -2137,7 +2139,7 @@ fn meta_keys(body: &[u8]) -> Result<Vec<Option<String>>, Never> {
 fn meta_key(cursor: &mut Cursor<'_>) -> Result<Option<String>, Error> {
   let size = cursor.u32()?;
   let _namespace = cursor.u32()?;
-  let name = cursor.bytes(u64::from(size).saturating_sub(8))?;
+  let name = cursor.bytes(u64::from(size).within_limits_subtract(8))?;
 
   Ok(match core::str::from_utf8(name) {
     Ok(key) => Some(key.to_owned()),
@@ -2164,7 +2166,7 @@ fn parse_meta(payload: &[u8], metadata: &mut Metadata) -> Result<(), Never> {
 
   for item in children {
     let Ok(number) = item.kind.as_u32();
-    let Ok(at) = index(number.saturating_sub(1));
+    let Ok(at) = index(number.within_limits_subtract(1));
 
     let key = match (number, keys.get(at)) {
       (1.., Some(Some(key))) => key.clone(),
@@ -2208,6 +2210,7 @@ fn parse_meta(payload: &[u8], metadata: &mut Metadata) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
 
   use crate::bytes::building::{boxed, claiming, full, words};
@@ -2330,7 +2333,7 @@ mod tests {
       &[
         2_u32.to_be_bytes().as_slice(),
         &data_start.to_be_bytes(),
-        &data_start.saturating_add(6).to_be_bytes(),
+        &data_start.within_limits_add(6).to_be_bytes(),
       ]
       .concat(),
     );
@@ -2397,7 +2400,7 @@ mod tests {
   fn handmade(sizes: Option<(u32, u32)>) -> Result<Vec<u8>, Never> {
     let Ok(leading) = leading();
     let Ok(before) = fitted::<_, u64>(leading.len());
-    let data_start = before.saturating_add(16);
+    let data_start = before.within_limits_add(16);
     let Ok(media) = media_data();
     let Ok(tables) = sample_table(data_start, sizes);
     let Ok(movie) = movie_box(&tables);
@@ -2430,7 +2433,7 @@ mod tests {
     let offsets: Vec<u64> = track
       .samples
       .iter()
-      .map(|sample| sample.offset.saturating_sub(first.offset))
+      .map(|sample| sample.offset.within_limits_subtract(first.offset))
       .collect();
     let shown: Vec<i64> = track.samples.iter().map(|sample| sample.pts).collect();
     let sync: Vec<bool> = track.samples.iter().map(|sample| sample.is_sync).collect();

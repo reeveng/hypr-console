@@ -20,6 +20,8 @@
 //! held is a span to stop for, which is all its own trait used to say, and a
 //! second trait for one method was a second answer to where a thread sleeps.
 
+use console_core_time::ElapsedTime;
+use console_core_time::DurationArithmetic;
 use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_time::Duration;
@@ -52,13 +54,13 @@ impl SystemMonotonicClock {
   pub fn elapsed_since(began: Instant) -> Result<Duration, Never> {
     let Ok(now) = Self::observe();
 
-    Ok(now.saturating_duration_since(began))
+    Ok(now.time_since_or_zero(began))
   }
 
   pub fn run<Value, Failure>(
     effect: impl crate::Effect<Value, Failure, &'static Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut &Self)
+    crate::Effect::run(effect.provide_service(&Self), &mut ())
   }
 }
 
@@ -83,9 +85,16 @@ impl LiveClock {
   pub fn run<Value, Failure>(
     effect: impl crate::Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    let Ok(mut clock) = Self::started();
+    crate::Effect::run(effect.provide_with(Self::acquire()), &mut ())
+  }
 
-    effect.run(&mut clock)
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl crate::Effect<Self, Failure, ()> {
+    |_: &mut ()| {
+      let Ok(clock) = Self::started();
+
+      Ok(clock)
+    }
   }
 
   pub fn started() -> Result<LiveClock, Never> {
@@ -122,7 +131,7 @@ pub struct TestClock {
 
 impl TestClock {
   pub fn adjust(&mut self, by: Duration) -> Result<(), Never> {
-    self.elapsed = self.elapsed.saturating_add(by);
+    self.elapsed = self.elapsed.within_limits_add(by);
 
     Ok(())
   }

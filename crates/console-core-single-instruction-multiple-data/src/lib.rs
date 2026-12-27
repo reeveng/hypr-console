@@ -263,6 +263,7 @@ impl Simd {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::{RgbaCompositing, Simd};
   use console_core_number_conversion::index;
 
@@ -433,9 +434,9 @@ mod tests {
   }
 
   fn div_255_exact(value: u16) -> Result<u8, core::convert::Infallible> {
-    let rounded = value.saturating_add(128);
+    let rounded = value.within_limits_add(128);
     let shifted = rounded
-      .saturating_add(rounded.wrapping_shr(8))
+      .within_limits_add(rounded.wrapping_shr(8))
       .wrapping_shr(8);
     let [low, _] = shifted.to_le_bytes();
 
@@ -468,7 +469,7 @@ mod tests {
           .split_at_checked(count)
           .ok_or(FixtureError::RowPrefix)?;
         let alpha = u16::from(coverage);
-        let uncovered = 255_u16.saturating_sub(alpha);
+        let uncovered = 255_u16.within_limits_subtract(alpha);
 
         for (actual_pixel, original_pixel) in written.iter().zip(&base) {
           let mut expected = [0_u8; 4];
@@ -476,8 +477,8 @@ mod tests {
           for ((out, dst), src) in expected.iter_mut().zip(original_pixel).zip(pixel) {
             let Ok(blended) = div_255_exact(
               u16::from(src)
-                .saturating_mul(alpha)
-                .saturating_add(u16::from(*dst).saturating_mul(uncovered)),
+                .within_limits_multiply(alpha)
+                .within_limits_add(u16::from(*dst).within_limits_multiply(uncovered)),
             );
             *out = blended;
           }
@@ -507,13 +508,13 @@ mod tests {
       255 => tint,
       value => {
         let a = u16::from(value);
-        let uncovered = 255_u16.saturating_sub(a);
+        let uncovered = 255_u16.within_limits_subtract(a);
         let mut out = [0_u8; 4];
 
         for ((slot, dst), src) in out.iter_mut().zip(original_pixel).zip(tint) {
-          let Ok(s) = div_255_exact(u16::from(src).saturating_mul(a));
-          let Ok(d) = div_255_exact(u16::from(dst).saturating_mul(uncovered));
-          *slot = s.saturating_add(d);
+          let Ok(s) = div_255_exact(u16::from(src).within_limits_multiply(a));
+          let Ok(d) = div_255_exact(u16::from(dst).within_limits_multiply(uncovered));
+          *slot = s.within_limits_add(d);
         }
 
         out

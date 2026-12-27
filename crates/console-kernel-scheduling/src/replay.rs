@@ -1,3 +1,8 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
+use console_core_time::DurationArithmetic;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use console_core_time::Duration;
@@ -98,7 +103,7 @@ pub fn replay(
     .until
     .since_boot
     .as_micros()
-    .saturating_div(TICK.as_micros());
+    .within_limits_divide(TICK.as_micros());
 
   for _ in 0..ticks {
     machine.step(scheduler, &mut arriving)?;
@@ -181,7 +186,7 @@ impl<'w> Machine<'w> {
     };
 
     match self.cores.get_mut(&wake.task) {
-      Some(on) => on.queued.left = on.queued.left.saturating_add(wake.work),
+      Some(on) => on.queued.left = on.queued.left.within_limits_add(wake.work),
       None => {
         let runnable = Runnable {
           task: task.id,
@@ -195,7 +200,7 @@ impl<'w> Machine<'w> {
           left: Duration::ZERO,
         });
 
-        queued.left = queued.left.saturating_add(wake.work);
+        queued.left = queued.left.within_limits_add(wake.work);
       }
     }
 
@@ -207,15 +212,15 @@ impl<'w> Machine<'w> {
     let Ok(running) = count(&self.cores);
     let present = self.workload.cores;
     let wanted = waiting
-      .saturating_add(running)
+      .within_limits_add(running)
       .min(present.count)
-      .saturating_mul(MILLICORES_PER_CORE);
+      .within_limits_multiply(MILLICORES_PER_CORE);
     let smoothed = self
       .demand
       .millicores
-      .saturating_mul(3)
-      .saturating_add(wanted)
-      .saturating_div(4);
+      .within_limits_multiply(3)
+      .within_limits_add(wanted)
+      .within_limits_divide(4);
 
     self.demand = Utilization {
       millicores: smoothed,
@@ -227,7 +232,7 @@ impl<'w> Machine<'w> {
   fn preempt(&mut self, awake: Cores) -> Result<(), Never> {
     let Ok(running) = count(&self.cores);
 
-    for _ in 0..running.saturating_sub(awake.count) {
+    for _ in 0..running.within_limits_subtract(awake.count) {
       match self.cores.pop_last() {
         Some((task, on)) => {
           let Ok(()) = self.requeue(task, on.queued, self.now);
@@ -247,7 +252,7 @@ impl<'w> Machine<'w> {
       let eligible: Vec<Runnable> = self
         .queue
         .values()
-        .filter(|queued| !held.contains(&queued.runnable.job))
+        .reject(|queued| held.contains(&queued.runnable.job))
         .map(|queued| queued.runnable)
         .collect();
 
@@ -273,18 +278,18 @@ impl<'w> Machine<'w> {
     let over = self
       .now
       .since_boot
-      .saturating_sub(self.window_started.since_boot);
+      .within_limits_subtract(self.window_started.since_boot);
 
     Ok(
       self
         .workload
         .budgets
         .iter()
-        .filter(|budget| {
+        .reject(|budget| {
           let Ok(energy) = self.spent_by(budget.job);
           let Ok(verdict) = scheduler.throttle(Spending { energy, over }, budget.cap);
 
-          verdict == Throttle::Throttled
+          verdict != Throttle::Throttled
         })
         .map(|budget| budget.job)
         .collect(),
@@ -295,12 +300,12 @@ impl<'w> Machine<'w> {
     self.outcome.cores_awake = self
       .outcome
       .cores_awake
-      .saturating_add(TICK.saturating_mul(awake.count));
+      .within_limits_add(TICK.within_limits_multiply(awake.count));
 
     for queued in self.queue.values() {
       match queued.latency {
         Latency::Critical => {
-          self.outcome.critical_waiting = self.outcome.critical_waiting.saturating_add(TICK)
+          self.outcome.critical_waiting = self.outcome.critical_waiting.within_limits_add(TICK)
         }
         Latency::Tolerant => {}
       }
@@ -317,8 +322,8 @@ impl<'w> Machine<'w> {
     for (task, mut on) in running {
       let Ok(()) = self.charge(on.queued.runnable.job, charge);
 
-      on.queued.left = on.queued.left.saturating_sub(TICK);
-      on.slice = on.slice.saturating_sub(TICK);
+      on.queued.left = on.queued.left.within_limits_subtract(TICK);
+      on.slice = on.slice.within_limits_subtract(TICK);
 
       match (on.queued.left, on.slice) {
         (Duration::ZERO, _) => {}
@@ -347,7 +352,7 @@ impl<'w> Machine<'w> {
   fn charge(&mut self, job: JobId, energy: Energy) -> Result<(), Never> {
     let Ok(before) = self.spent_by(job);
     let after = Energy {
-      microjoules: before.microjoules.saturating_add(energy.microjoules),
+      microjoules: before.microjoules.within_limits_add(energy.microjoules),
     };
     let _before = self.spent.insert(job, after);
 
@@ -365,7 +370,7 @@ impl<'w> Machine<'w> {
     let elapsed = self
       .now
       .since_boot
-      .saturating_sub(self.window_started.since_boot);
+      .within_limits_subtract(self.window_started.since_boot);
 
     match elapsed.cmp(&self.workload.budget_window) {
       Ordering::Equal | Ordering::Greater => self.settle(elapsed),
@@ -379,8 +384,8 @@ impl<'w> Machine<'w> {
     for budget in &workload.budgets {
       let Ok(allowed) = Energy::spent(budget.cap, elapsed);
       let Ok(spent) = self.spent_by(budget.job);
-      let over = spent.microjoules.saturating_sub(allowed.microjoules);
-      let total = self.outcome.over_budget.microjoules.saturating_add(over);
+      let over = spent.microjoules.within_limits_subtract(allowed.microjoules);
+      let total = self.outcome.over_budget.microjoules.within_limits_add(over);
 
       self.outcome.over_budget = Energy { microjoules: total };
     }
@@ -395,7 +400,7 @@ impl<'w> Machine<'w> {
     let elapsed = self
       .now
       .since_boot
-      .saturating_sub(self.window_started.since_boot);
+      .within_limits_subtract(self.window_started.since_boot);
     let Ok(()) = self.settle(elapsed);
 
     Ok(self.outcome)

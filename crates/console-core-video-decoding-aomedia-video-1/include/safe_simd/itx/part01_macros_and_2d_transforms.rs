@@ -395,7 +395,7 @@ fn square_transform_rows<const SIDE: usize, Pixel>(
     let pitch = console_core_number_conversion::checked_index(pixel_stride)
         .map_err(|_stride_out_of_range| Rav1dError::ERANGE)?;
     let active = destination.get_mut(..length).ok_or(Rav1dError::EINVAL)?;
-    Ok(active.chunks_mut(pitch.max(1)).filter_map(<[_]>::first_chunk_mut::<SIDE>))
+    Ok(active.chunks_mut(pitch.max(1)).flat_map(<[_]>::first_chunk_mut::<SIDE>))
 }
 
 #[cfg(target_arch = "x86_64")]

@@ -1,5 +1,6 @@
 //! Installed mise tool versions and the registry used for standalone installs.
 
+use console_core_iteration::reject::*;
 use std::io;
 use std::process::{Command, Stdio};
 
@@ -50,13 +51,13 @@ pub fn installed_versions<Tools: ToolService>()
     Ok(
       text
         .lines()
-        .filter_map(|line| {
+        .flat_map(|line| {
           let mut columns = line.split_whitespace();
           let name = columns.next()?;
           let version = columns.next()?;
           Some((name, version))
         })
-        .filter(|(_, version)| *version != "system" && !version.starts_with("path:"))
+        .reject(|(_, version)| *version == "system" || version.starts_with("path:"))
         .map(|(name, version)| (name.to_owned(), version.to_owned()))
         .collect(),
     )
@@ -71,7 +72,7 @@ pub fn registry<Tools: ToolService>() -> impl Effect<Vec<String>, io::Error, Too
     Ok(
       text
         .lines()
-        .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+        .flat_map(|line| line.split_whitespace().next().map(str::to_owned))
         .collect(),
     )
   }

@@ -1,3 +1,6 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::diagrams::scan::LineCursor;
@@ -263,7 +266,7 @@ fn strip_inline_comment(line: &str) -> &str {
         if !in_quotes && ch == '{' {
             brace_depth = brace_depth.wrapping_add(1);
         } else if !in_quotes && ch == '}' {
-            brace_depth = brace_depth.saturating_sub(1);
+            brace_depth = brace_depth.within_limits_subtract(1);
         }
 
         if !in_quotes && brace_depth == 0 && line[i..].starts_with("%%") {
@@ -335,7 +338,7 @@ impl<'source> SourceSlice<'source> {
     #[must_use]
     fn trim_start(self) -> Self {
         let text = self.text.trim_start();
-        Self::new(text, self.end().saturating_sub(text.len()))
+        Self::new(text, self.end().within_limits_subtract(text.len()))
     }
 
     #[must_use]
@@ -779,7 +782,7 @@ fn split_semicolons_spanned(line: SourceSlice<'_>) -> Vec<QuadrantStatement<'_>>
         } else if !in_quotes && ch == '{' {
             brace_depth = brace_depth.wrapping_add(1);
         } else if !in_quotes && ch == '}' {
-            brace_depth = brace_depth.saturating_sub(1);
+            brace_depth = brace_depth.within_limits_subtract(1);
         } else if !in_quotes && brace_depth == 0 && ch == ';' {
             out.push(QuadrantStatement {
                 source: line.subslice(start, i),
@@ -1015,7 +1018,7 @@ fn parse_quadrant_chart_semantic_source(
                         push_quadrant_payload_fact(
                             editor_facts
                                 .as_mut()
-                                .filter(|_| editor_demand.captures_rich()),
+                                .reject(|_| !editor_demand.captures_rich()),
                             &text,
                             block.source_start,
                             line.start + end,
@@ -1077,7 +1080,7 @@ fn parse_quadrant_chart_semantic_source(
                     #[cfg(feature = "editor-facts")]
                     if let Some(facts) = editor_facts
                         .as_mut()
-                        .filter(|_| editor_demand.captures_rich())
+                        .reject(|_| !editor_demand.captures_rich())
                     {
                         facts.push_directive_prefix("accTitle");
                     }
@@ -1088,7 +1091,7 @@ fn parse_quadrant_chart_semantic_source(
                         push_quadrant_payload_fact(
                             editor_facts
                                 .as_mut()
-                                .filter(|_| editor_demand.captures_rich()),
+                                .reject(|_| !editor_demand.captures_rich()),
                             &value.value,
                             value.content.start,
                             value.content.end(),
@@ -1110,7 +1113,7 @@ fn parse_quadrant_chart_semantic_source(
                         #[cfg(feature = "editor-facts")]
                         if let Some(facts) = editor_facts
                             .as_mut()
-                            .filter(|_| editor_demand.captures_rich())
+                            .reject(|_| !editor_demand.captures_rich())
                         {
                             facts.push_directive_prefix("accDescr");
                         }
@@ -1127,7 +1130,7 @@ fn parse_quadrant_chart_semantic_source(
                                 push_quadrant_payload_fact(
                                     editor_facts
                                         .as_mut()
-                                        .filter(|_| editor_demand.captures_rich()),
+                                        .reject(|_| !editor_demand.captures_rich()),
                                     &text,
                                     content_start,
                                     content.end(),
@@ -1171,7 +1174,7 @@ fn parse_quadrant_chart_semantic_source(
                         #[cfg(feature = "editor-facts")]
                         if let Some(facts) = editor_facts
                             .as_mut()
-                            .filter(|_| editor_demand.captures_rich())
+                            .reject(|_| !editor_demand.captures_rich())
                         {
                             facts.push_directive_prefix("accDescr");
                         }
@@ -1182,7 +1185,7 @@ fn parse_quadrant_chart_semantic_source(
                             push_quadrant_payload_fact(
                                 editor_facts
                                     .as_mut()
-                                    .filter(|_| editor_demand.captures_rich()),
+                                    .reject(|_| !editor_demand.captures_rich()),
                                 &parsed.value,
                                 parsed.content.start,
                                 parsed.content.end(),
@@ -1203,7 +1206,7 @@ fn parse_quadrant_chart_semantic_source(
                     #[cfg(feature = "editor-facts")]
                     if let Some(facts) = editor_facts
                         .as_mut()
-                        .filter(|_| editor_demand.captures_rich())
+                        .reject(|_| !editor_demand.captures_rich())
                     {
                         facts.push_directive_prefix("title");
                     }
@@ -1214,7 +1217,7 @@ fn parse_quadrant_chart_semantic_source(
                         push_quadrant_payload_fact(
                             editor_facts
                                 .as_mut()
-                                .filter(|_| editor_demand.captures_rich()),
+                                .reject(|_| !editor_demand.captures_rich()),
                             &parsed.value,
                             parsed.content.start,
                             parsed.content.end(),
@@ -1243,7 +1246,7 @@ fn parse_quadrant_chart_semantic_source(
                     push_quadrant_outline_fact(
                         editor_facts
                             .as_mut()
-                            .filter(|_| editor_demand.captures_rich()),
+                            .reject(|_| !editor_demand.captures_rich()),
                         &axis.left.value,
                         axis.left.content.start,
                         axis.left.content.end(),
@@ -1255,7 +1258,7 @@ fn parse_quadrant_chart_semantic_source(
                         push_quadrant_outline_fact(
                             editor_facts
                                 .as_mut()
-                                .filter(|_| editor_demand.captures_rich()),
+                                .reject(|_| !editor_demand.captures_rich()),
                             &right.value,
                             right.content.start,
                             right.content.end(),
@@ -1298,7 +1301,7 @@ fn parse_quadrant_chart_semantic_source(
                     push_quadrant_outline_fact(
                         editor_facts
                             .as_mut()
-                            .filter(|_| editor_demand.captures_rich()),
+                            .reject(|_| !editor_demand.captures_rich()),
                         &axis.left.value,
                         axis.left.content.start,
                         axis.left.content.end(),
@@ -1310,7 +1313,7 @@ fn parse_quadrant_chart_semantic_source(
                         push_quadrant_outline_fact(
                             editor_facts
                                 .as_mut()
-                                .filter(|_| editor_demand.captures_rich()),
+                                .reject(|_| !editor_demand.captures_rich()),
                             &top.value,
                             top.content.start,
                             top.content.end(),
@@ -1369,7 +1372,7 @@ fn parse_quadrant_chart_semantic_source(
                 push_quadrant_outline_fact(
                     editor_facts
                         .as_mut()
-                        .filter(|_| editor_demand.captures_rich()),
+                        .reject(|_| !editor_demand.captures_rich()),
                     &text.value,
                     text.content.start,
                     text.content.end(),
@@ -1412,7 +1415,7 @@ fn parse_quadrant_chart_semantic_source(
                     push_quadrant_class_fact(
                         editor_facts
                             .as_mut()
-                            .filter(|_| editor_demand.captures_rich()),
+                            .reject(|_| !editor_demand.captures_rich()),
                         statement_span,
                         name,
                     );
@@ -1442,7 +1445,7 @@ fn parse_quadrant_chart_semantic_source(
                     push_quadrant_point_facts(
                         editor_facts
                             .as_mut()
-                            .filter(|_| editor_demand.captures_rich()),
+                            .reject(|_| !editor_demand.captures_rich()),
                         statement_span,
                         &point,
                     );
@@ -1499,7 +1502,7 @@ fn parse_quadrant_chart_semantic_source(
                 push_quadrant_payload_fact(
                     editor_facts
                         .as_mut()
-                        .filter(|_| editor_demand.captures_rich()),
+                        .reject(|_| !editor_demand.captures_rich()),
                     &text,
                     block.source_start,
                     code.len(),
@@ -1700,6 +1703,7 @@ pub(crate) fn parse_quadrant_chart_semantic_model_controlled(
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::generated;
     #[cfg(feature = "editor-facts")]
@@ -1890,7 +1894,7 @@ mod tests {
         let class_names = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.role == EditorSemanticRole::ClassDefinition)
+            .reject(|symbol| symbol.role != EditorSemanticRole::ClassDefinition)
             .map(|symbol| symbol.name.as_str())
             .collect::<Vec<_>>();
         assert_eq!(class_names, vec!["priority"]);
@@ -1898,7 +1902,7 @@ mod tests {
         let node_ids = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.role == EditorSemanticRole::Entity)
+            .reject(|symbol| symbol.role != EditorSemanticRole::Entity)
             .map(|symbol| symbol.name.as_str())
             .collect::<Vec<_>>();
         assert!(
@@ -1909,7 +1913,7 @@ mod tests {
         let outline_names = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.role.contributes_outline())
+            .reject(|symbol| !symbol.role.contributes_outline())
             .map(|symbol| symbol.name.as_str())
             .collect::<Vec<_>>();
         assert!(outline_names.contains(&"priority"));
@@ -1917,7 +1921,7 @@ mod tests {
         assert_eq!(
             outline_names
                 .iter()
-                .filter(|name| **name == "priority")
+                .reject(|name| **name != "priority")
                 .count(),
             1,
             "class use must not create a second outline entry"

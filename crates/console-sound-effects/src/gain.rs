@@ -2,6 +2,7 @@
 //! The playback graphs install their processors under a separate filename
 //! so PipeWire Pulse can refresh its gain meter independently.
 
+use console_core_time::DurationArithmetic;
 use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{LocalFiles, Reader, Writer};
@@ -40,7 +41,12 @@ impl LocalGain {
   pub fn run<Value, Error>(
     effect: impl console_core_atomic_writes::Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    effect.run(&mut Self(LocalFiles))
+    console_core_atomic_writes::Effect::run(effect.provide_with(Self::acquire()), &mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl console_core_atomic_writes::Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self(LocalFiles))
   }
 }
 
@@ -165,7 +171,7 @@ impl Meter {
     Ok(match *self {
       Self::WaitingForChange(_) => None,
       Self::Live { sample, changed } => {
-        (now.saturating_sub(changed) < EXPIRES).then_some((changed, sample.tenths_db))
+        (now.within_limits_subtract(changed) < EXPIRES).then_some((changed, sample.tenths_db))
       }
     })
   }

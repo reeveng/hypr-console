@@ -1,5 +1,7 @@
 //! Packs the Adobe Glyph List into the trie read by `ps::agl`.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io;
@@ -88,7 +90,7 @@ impl Trie {
       let child_key = parent
         .children
         .first_key_value()
-        .filter(|_| parent.value.is_none() && parent.children.len() == 1);
+        .reject(|_| parent.value.is_some() || parent.children.len() != 1);
 
       match child_key {
         Some((_, &key)) => {
@@ -127,10 +129,10 @@ impl Trie {
         Presence::Absent => 0,
       };
       offset = offset
-        .saturating_add(letters.max(1))
-        .saturating_add(1)
-        .saturating_add(value)
-        .saturating_add(children.saturating_mul(2));
+        .within_limits_add(letters.max(1))
+        .within_limits_add(1)
+        .within_limits_add(value)
+        .within_limits_add(children.within_limits_multiply(2));
 
       seen.push(next);
       pending.extend(node.children.values().copied().rev());
@@ -191,7 +193,7 @@ fn generate(glyphs: &str) -> Result<String, Failure> {
 
   for line in glyphs
     .lines()
-    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    .reject(|line| line.is_empty() || line.starts_with('#'))
   {
     let (name, points) = line.split_once(';').ok_or("missing glyph-list separator")?;
 
@@ -224,7 +226,7 @@ fn generate(glyphs: &str) -> Result<String, Failure> {
   writeln!(
     output,
     "pub const MAX_NAME_LEN: ::console_core_application_programming_interface_compatibility::NativeSize = {};",
-    max_length.saturating_add(1)
+    max_length.within_limits_add(1)
   )?;
   writeln!(
     output,

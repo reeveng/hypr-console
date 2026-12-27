@@ -10,6 +10,7 @@ description = "AV1 header bits and adaptive entropy decoding over caller-owned i
 portable = true
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 

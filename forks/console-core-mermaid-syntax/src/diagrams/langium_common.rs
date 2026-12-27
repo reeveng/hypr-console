@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::SourceSpan;
 #[cfg(feature = "editor-facts")]
 use crate::{
@@ -525,7 +526,7 @@ fn normalized_block_value(source: &str, start: usize, end: usize) -> (String, So
         .lines()
         .map(str::trim)
         .map(collapse_horizontal_runs)
-        .filter(|line| !line.is_empty())
+        .reject(|line| line.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
     (value, value_span)

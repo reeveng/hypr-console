@@ -29,6 +29,7 @@
 //! day this desktop speaks a second language. A machine without `iso-codes`
 //! draws the codes instead and says why once.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -75,10 +76,10 @@ impl Locale {
   }
 
   pub fn lang(&self) -> Result<String, Never> {
-    Ok(match Membership::from(self.name.contains('.')) {
-      Membership::Included => self.name.clone(),
-      Membership::Excluded => format!("{}.{UTF8}", self.name),
-    })
+    Ok(self.name.find('.').map_or_else(
+      || format!("{}.{UTF8}", self.name),
+      |_| self.name.clone(),
+    ))
   }
 }
 
@@ -163,7 +164,7 @@ pub fn generated(said: &str) -> Result<Vec<String>, Never> {
     said
       .lines()
       .map(str::trim)
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .map(str::to_string)
       .collect(),
   )
@@ -440,20 +441,6 @@ pub fn current_locale(
   }
 
   Ok(None)
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

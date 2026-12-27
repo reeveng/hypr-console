@@ -4,6 +4,8 @@
 //! of curve/path eligibility and can consume the returned SVG `d` strings
 //! directly once the caller has applied the source-backed curve eligibility rule.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::model::LayoutPoint;
 use crate::resources::OperationWorkMeter;
 #[cfg(test)]
@@ -156,22 +158,22 @@ fn sorting_work_units(items: usize) -> usize {
         ::core::cmp::Ordering::Greater => {},
     }
 
-    let passes = ::core::primitive::u32::wrapping_sub(usize::BITS, items.saturating_sub(1).leading_zeros()) as usize;
-    items.saturating_mul(passes)
+    let passes = ::core::primitive::u32::wrapping_sub(usize::BITS, items.within_limits_subtract(1).leading_zeros()) as usize;
+    items.within_limits_multiply(passes)
 }
 
 #[must_use]
 fn segment_count(edges: &[LineHopEdge<'_>]) -> usize {
     edges
         .iter()
-        .map(|edge| edge.points.len().saturating_sub(1))
-        .fold(0usize, usize::saturating_add)
+        .map(|edge| edge.points.len().within_limits_subtract(1))
+        .fold(0usize, usize::within_limits_add)
 }
 
 #[must_use]
 fn path_emission_work_units(edges: &[LineHopEdge<'_>]) -> usize {
     edges.iter().fold(0usize, |work, edge| {
-        work.saturating_add(1).saturating_add(edge.points.len())
+        work.within_limits_add(1).within_limits_add(edge.points.len())
     })
 }
 
@@ -180,7 +182,7 @@ pub(in crate::svg::parity) fn find_edge_intersections<'a>(
     work_meter: &OperationWorkMeter,
 ) -> crate::Result<Vec<LineHopCrossing<'a>>> {
     let segment_count = segment_count(edges);
-    work_meter.charge(segment_count.saturating_add(sorting_work_units(segment_count)))?;
+    work_meter.charge(segment_count.within_limits_add(sorting_work_units(segment_count)))?;
     let mut segments = Vec::new();
 
     for (edge_index, edge) in edges.iter().enumerate() {
@@ -390,11 +392,11 @@ pub(in crate::svg::parity) fn elk_line_hop_paths<'a>(
         return Ok(HashMap::new());
     }
 
-    work_meter.charge(edges.len().saturating_mul(2))?;
+    work_meter.charge(edges.len().within_limits_multiply(2))?;
     let rendered_edges: Vec<_> = edges
         .iter()
         .copied()
-        .filter(|edge| edge.points.len() >= 2)
+        .reject(|edge| !(edge.points.len() >= 2))
         .collect();
     let paths = process_edges_with_line_hops(
         &rendered_edges,
@@ -412,7 +414,7 @@ pub(in crate::svg::parity) fn elk_line_hop_paths<'a>(
     Ok(paths
         .into_iter()
         .zip(rendered_edges)
-        .filter(|(path, edge)| path.was_rewritten && curve_supports_line_hops(edge.curve))
+        .reject(|(path, edge)| !path.was_rewritten || !curve_supports_line_hops(edge.curve))
         .map(|(path, _)| (path.edge_id, path.path))
         .collect())
 }
@@ -422,7 +424,7 @@ pub(in crate::svg::parity) fn rewrite_style_after_line_hop<'a>(
     hopped_d: &str,
     work_meter: &OperationWorkMeter,
 ) -> crate::Result<std::borrow::Cow<'a, str>> {
-    work_meter.charge(original_style.len().saturating_add(hopped_d.len()))?;
+    work_meter.charge(original_style.len().within_limits_add(hopped_d.len()))?;
     use std::borrow::Cow;
     const PROPERTY: &str = "stroke-dasharray";
 
@@ -703,7 +705,7 @@ fn apply_marker_offsets(points: &[LayoutPoint], edge: LineHopEdge<'_>) -> Vec<La
 
     let mut offset_points = points.to_vec();
 
-    match marker_offset_for(edge.arrow_type_start).filter(|offset| !::core::matches!(::core::primitive::f64::classify(*offset), ::core::num::FpCategory::Zero)) {
+    match marker_offset_for(edge.arrow_type_start).reject(|offset| ::core::matches!(::core::primitive::f64::classify(*offset), ::core::num::FpCategory::Zero)) {
         Some(offset) => {
             let start = &points[0];
             let next = &points[1];
@@ -714,7 +716,7 @@ fn apply_marker_offsets(points: &[LayoutPoint], edge: LineHopEdge<'_>) -> Vec<La
         ::core::option::Option::None => {},
     }
 
-    match marker_offset_for(edge.arrow_type_end).filter(|offset| !::core::matches!(::core::primitive::f64::classify(*offset), ::core::num::FpCategory::Zero)) {
+    match marker_offset_for(edge.arrow_type_end).reject(|offset| ::core::matches!(::core::primitive::f64::classify(*offset), ::core::num::FpCategory::Zero)) {
         Some(offset) => {
             let last_index = points.len().wrapping_sub(1);
             let previous = &points[last_index.wrapping_sub(1)];
@@ -903,7 +905,7 @@ fn rewrite_edge_path(
             jump.radius >= min_useful_radius
         });
 
-        for index in 0..segment_jumps.len().saturating_sub(1) {
+        for index in 0..segment_jumps.len().within_limits_subtract(1) {
             let (before, after) = segment_jumps.split_at_mut(index.wrapping_add(1));
             let first = &mut before[index];
             let second = &mut after[0];
@@ -1168,7 +1170,7 @@ mod tests {
                     assert!(!rewritten.contains(";;"));
                     let masks: Vec<Vec<f64>> = rewritten
                         .split(';')
-                        .filter_map(|part| part.trim().strip_prefix("stroke-dasharray:"))
+                        .flat_map(|part| part.trim().strip_prefix("stroke-dasharray:"))
                         .map(|mask| {
                             mask.split_whitespace()
                                 .map(|n| n.parse().unwrap())

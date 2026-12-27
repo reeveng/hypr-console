@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -29,7 +30,7 @@ fn flowchart_look_selects_complete_colored_marker_definitions() {
         let mut references = 0;
         for edge in document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
         {
             for attribute in ["marker-start", "marker-end"] {
                 let reference = edge.attribute(attribute).expect("double-ended marker");
@@ -49,10 +50,10 @@ fn flowchart_look_selects_complete_colored_marker_definitions() {
                     .descendants()
                     .find(|node| node.has_tag_name("marker") && node.attribute("id") == Some(id))
                     .expect("every reference resolves to its colored marker");
-                for shape in marker.children().filter(|node| {
-                    node.has_tag_name("path")
-                        || node.has_tag_name("circle")
-                        || node.has_tag_name("line")
+                for shape in marker.children().reject(|node| {
+                    !node.has_tag_name("path")
+                        && !node.has_tag_name("circle")
+                        && !node.has_tag_name("line")
                 }) {
                     let color = if look == "handDrawn" {
                         None
@@ -68,8 +69,8 @@ fn flowchart_look_selects_complete_colored_marker_definitions() {
             }
         }
         assert_eq!(references, 6);
-        for rect in document.descendants().filter(|node| {
-            node.has_tag_name("rect") && node.attribute("class") == Some("basic label-container")
+        for rect in document.descendants().reject(|node| {
+            !node.has_tag_name("rect") || node.attribute("class") != Some("basic label-container")
         }) {
             assert_eq!(
                 rect.attribute("rx"),
@@ -164,7 +165,7 @@ fn flowchart_elk_rounding_is_independent_of_theme_node_radius() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .map(|node| node.attribute("d").unwrap().to_owned())
             .collect::<Vec<_>>()
     };
@@ -180,7 +181,7 @@ fn flowchart_elk_line_hops_follow_elk_config_and_preserve_routes() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .map(|node| {
                 (
                     node.attribute("d").unwrap().to_owned(),
@@ -230,8 +231,8 @@ fn flowchart_start_stop_aliases_apply_effective_small_shadow() {
             ));
             let document = roxmltree::Document::parse(&svg).expect("valid SVG");
             let mut checked = 0;
-            for node in document.descendants().filter(|node| {
-                matches!(
+            for node in document.descendants().reject(|node| {
+                !matches!(
                     node.attribute("class"),
                     Some("node default" | "rough-node default")
                 )

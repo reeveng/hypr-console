@@ -7,8 +7,8 @@
 use console_input_event_devices::{
   AbsoluteAxisCode, BusType, EventType, InputEvent, KeyCode, MiscCode, PropType, RelativeAxisCode,
 };
-use console_operating_system_linux::input::{AbsInfo, InputId, Setup, VirtualDevice};
-use console_operating_system_linux::input::{LocalInput, run_shared};
+use console_operating_system::input::{AbsInfo, InputId, Setup, VirtualDevice};
+use console_operating_system::input::{LocalInput, run_shared};
 use std::collections::BTreeMap;
 
 use crate::GamepadError;
@@ -128,7 +128,7 @@ impl Sink for Uinput {
       [_, ..] => {}
     }
 
-    match console_operating_system_linux::Effect::run(
+    match console_operating_system::Effect::run(
       VirtualDevice::emit(&frame),
       &mut made.device,
     ) {

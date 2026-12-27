@@ -8,8 +8,8 @@ use std::path::Path;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
-use console_operating_system_linux::compute_map;
-use console_operating_system_linux::program_runtime::compute::{self, Map, MapProgram, Target};
+use console_operating_system::compute_map;
+use console_operating_system::program_runtime::compute::{self, Map, MapProgram, Target};
 
 use super::{ConvolveMatrix, EdgeMode, ImageRefMut, Kernel, PreserveAlphaAnswer};
 

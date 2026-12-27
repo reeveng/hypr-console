@@ -1,5 +1,6 @@
 //! Value stack for the TrueType interpreter.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::error::HintErrorKind;
 use crate::Validation;
 use HintErrorKind::{ValueStackOverflow, ValueStackUnderflow};
@@ -52,7 +53,7 @@ impl<'a> ValueStack<'a> {
       })
       .ok_or(ValueStackOverflow)?;
     *target = value;
-    self.len = self.len.saturating_add(1);
+    self.len = self.len.within_limits_add(1);
     Ok(())
   }
 
@@ -102,7 +103,7 @@ impl<'a> ValueStack<'a> {
 
     match top {
       Some(value) => {
-        self.len = self.len.saturating_sub(1);
+        self.len = self.len.within_limits_subtract(1);
         Ok(value)
       }
       None => match self.validation {

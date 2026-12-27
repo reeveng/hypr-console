@@ -14,7 +14,7 @@ use console_core_state_machine::{
 use console_login_window::fingerprint::Verifier;
 use console_login_window::password::{self, Check, CheckError, Password};
 use console_login_window::{Availability, LocalAuthenticationFiles};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 struct Preparation;
 
@@ -230,18 +230,15 @@ fn check_password(pattern: Availability, workers: &impl Workers) -> Result<Avail
 }
 
 fn await_enrollment(verifier: &mut Verifier) -> Result<(), Never> {
-  const WAIT: Timespec = Timespec {
-    tv_sec: 7,
-    tv_nsec: 0,
-  };
+  const WAIT: console_core_time::Duration = console_core_time::Duration::new(7, 0);
   let Ok(pending) = verifier.fd();
   let descriptor = match pending {
     Some(present) => present,
     None => return Ok(()),
   };
-  let mut descriptors = [PollFd::new(&descriptor, PollFlags::IN)];
+  let mut descriptors = [WatchSource::new(&descriptor, Conditions::READABLE)];
 
-  match poll(&mut descriptors, Some(&WAIT)) {
+  match wait_sources(&mut descriptors, Some(&WAIT)) {
     Ok(0) => console_core_logging::debug!("fingerprint enrollment check timed out"),
     Ok(_) => {
       let Ok(_event) = portable::Effect::run(Verifier::response(), verifier);

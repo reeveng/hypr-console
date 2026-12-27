@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::common_db::LangiumCommonDbFields;
 #[cfg(feature = "editor-facts")]
 use crate::diagrams::langium_common::push_langium_common_editor_fact;
@@ -2216,7 +2217,7 @@ fn parse_wardley_quoted_text(
     let Some(_) = input
         .chars()
         .next()
-        .filter(|quote| matches!(quote, '\'' | '"'))
+        .reject(|quote| !matches!(quote, '\'' | '"'))
     else {
         return Err(WardleyParseProblem::new(
             context,
@@ -2301,7 +2302,7 @@ fn is_valid_wardley_bare_name(name: &str) -> bool {
         return id || spaced_name_atom;
     }
 
-    let mut words = name.split([' ', '\t']).filter(|word| !word.is_empty());
+    let mut words = name.split([' ', '\t']).reject(|word| word.is_empty());
 
     let first_word = {
         let optional_first_word = words.next();
@@ -3068,6 +3069,7 @@ fn push_payload_text(facts: &mut EditorSemanticFacts, text: &str, span: SourceSp
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::{EditorSemanticCompleteness, EditorSemanticDiagnosticKind};
@@ -3508,14 +3510,14 @@ pipeline Platform {
                 facts
                     .symbols
                     .iter()
-                    .filter(|symbol| symbol.name == "API")
+                    .reject(|symbol| symbol.name != "API")
                     .count(),
                 2
             );
             let api: Vec<_> = facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == "API")
+                .reject(|symbol| symbol.name != "API")
                 .collect();
             assert_eq!(api[0].role, crate::EditorSemanticRole::Entity);
             assert_eq!(api[1].role, crate::EditorSemanticRole::Reference);
@@ -3567,21 +3569,21 @@ pipeline Platform {
             let roles: Vec<_> = facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == name)
+                .reject(|symbol| symbol.name != name)
                 .map(|symbol| symbol.role)
                 .collect();
             assert_eq!(roles[0], crate::EditorSemanticRole::Reference);
             assert_eq!(
                 roles
                     .iter()
-                    .filter(|role| **role == crate::EditorSemanticRole::Entity)
+                    .reject(|role| **role != crate::EditorSemanticRole::Entity)
                     .count(),
                 1
             );
             assert_eq!(
                 roles
                     .iter()
-                    .filter(|role| **role == crate::EditorSemanticRole::Reference)
+                    .reject(|role| **role != crate::EditorSemanticRole::Reference)
                     .count(),
                 roles.len() - 1
             );

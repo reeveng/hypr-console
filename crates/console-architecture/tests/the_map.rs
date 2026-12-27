@@ -12,6 +12,7 @@
 //! own; Cytoscape refuses the whole map over one, which is how the first page
 //! of this map opened to nothing.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use console_architecture::{Architecture, MAP, PAGE, operating_system};
@@ -102,7 +103,7 @@ fn every_unit_the_manifest_enables_is_on_the_map() -> Result<(), Failure> {
   let missing: Vec<&String> = architecture
     .enabled
     .iter()
-    .filter(|unit| !drawn.contains(&format!("\"unit:{unit}\"")))
+    .reject(|unit| drawn.contains(&format!("\"unit:{unit}\"")))
     .collect();
 
   assert!(
@@ -147,7 +148,7 @@ fn every_edge_on_the_page_ends_at_a_node_it_declares() -> Result<(), Failure> {
     .edges
     .iter()
     .flat_map(|edge| [edge.data.source.as_ref(), edge.data.target.as_ref()])
-    .filter(|end| !nodes.contains(end))
+    .reject(|end| nodes.contains(end))
     .collect();
 
   assert!(!nodes.is_empty(), "the page declares no nodes at all");

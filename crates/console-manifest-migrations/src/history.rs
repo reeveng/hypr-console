@@ -122,7 +122,7 @@ mod tests {
 
     let written: BTreeSet<String> = history
       .flatten()
-      .filter_map(|entry| {
+      .flat_map(|entry| {
         let name = entry.file_name();
         let text = name.to_str()?;
 

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::Keysym;
 use crate::ModifierMask;
 use crate::xkb::Keymap;
@@ -84,9 +86,9 @@ impl Writer<'_, '_> {
 
   fn write_nested(&mut self, f: impl FnOnce(&mut Self) -> fmt::Result) -> fmt::Result {
     self.write_newline()?;
-    self.nesting = self.nesting.saturating_add(1);
+    self.nesting = self.nesting.within_limits_add(1);
     f(self)?;
-    self.nesting = self.nesting.saturating_sub(1);
+    self.nesting = self.nesting.within_limits_subtract(1);
     Ok(())
   }
 
@@ -208,11 +210,11 @@ impl Format for Compat<'_> {
     f.write("xkb_compat {")?;
     f.write_nested(|f_2| {
       let mut blank_line = BlankLine::Omit;
-      let indicators = m.indicators.iter().filter(|i| {
-        i.modifier_mask.0 != 0
-          || i.group_mask.0 != 0
-          || i.group_component != GroupComponent::Effective
-          || i.controls != ControlMask::NONE
+      let indicators = m.indicators.iter().reject(|i| {
+        i.modifier_mask.0 == 0
+          && i.group_mask.0 == 0
+          && i.group_component == GroupComponent::Effective
+          && i.controls == ControlMask::NONE
       });
 
       for indicator in indicators {

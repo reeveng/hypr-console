@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec::Vec;
 #[cfg(feature = "png-format")]
 use console_core_atomic_writes::{Effect, Writer, filesystem};
@@ -396,18 +397,18 @@ impl<'a> PixmapRef<'a> {
     let Ok(original_width) = self.width();
     let Ok(crop_width) = crop.width();
     let Ok(crop_height) = crop.height();
-    let stride = u64::from(original_width).saturating_mul(BYTES_IN_PIXEL);
-    let bytes_per_row = u64::from(crop_width).saturating_mul(BYTES_IN_PIXEL);
+    let stride = u64::from(original_width).within_limits_multiply(BYTES_IN_PIXEL);
+    let bytes_per_row = u64::from(crop_width).within_limits_multiply(BYTES_IN_PIXEL);
     let Ok(pixel_offset) = offset_in_rect(original_width, &crop);
-    let origin = pixel_offset.saturating_mul(BYTES_IN_PIXEL);
+    let origin = pixel_offset.within_limits_multiply(BYTES_IN_PIXEL);
 
     for row in 0..u64::from(crop_height) {
-      let source = origin.saturating_add(row.saturating_mul(stride));
-      let output = row.saturating_mul(bytes_per_row);
+      let source = origin.within_limits_add(row.within_limits_multiply(stride));
+      let output = row.within_limits_multiply(bytes_per_row);
       let Ok(source_start) = index(source);
-      let Ok(source_end) = index(source.saturating_add(bytes_per_row));
+      let Ok(source_end) = index(source.within_limits_add(bytes_per_row));
       let Ok(target_start) = index(output);
-      let Ok(target_end) = index(output.saturating_add(bytes_per_row));
+      let Ok(target_end) = index(output.within_limits_add(bytes_per_row));
 
       match (
         self.data.get(source_start..source_end),
@@ -587,7 +588,7 @@ impl<'a> PixmapMut<'a> {
     };
     let Ok(real_width) = self.width();
     let Ok(offset) = offset_in_rect(real_width, &slice);
-    let Ok(byte_start) = index(offset.saturating_mul(BYTES_IN_PIXEL));
+    let Ok(byte_start) = index(offset.within_limits_multiply(BYTES_IN_PIXEL));
     let Ok(size) = slice.size();
 
     Ok(self.data.get_mut(byte_start..).map(|data| SubPixmapMut {
@@ -648,11 +649,11 @@ const MAX_BUFFER_LENGTH:
 
 fn data_len_for_size(size: IntSize) -> Result<Option<u64>, Never> {
   let Ok((width, height)) = size.dimensions();
-  let row_bytes = u64::from(width).saturating_mul(BYTES_IN_PIXEL);
+  let row_bytes = u64::from(width).within_limits_multiply(BYTES_IN_PIXEL);
 
   Ok(
     (row_bytes <= u64::from(i32::MAX.unsigned_abs()))
-      .then_some(row_bytes.saturating_mul(u64::from(height))),
+      .then_some(row_bytes.within_limits_multiply(u64::from(height))),
   )
 }
 

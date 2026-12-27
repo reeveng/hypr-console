@@ -1,10 +1,6 @@
 //! The categories the XML tree and tokenizer can report.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
+pub use console_core_iteration::Emptiness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {

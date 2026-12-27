@@ -1,5 +1,7 @@
 //! Bounded input admission shared by editable designs and concrete specifications.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::{fmt, io};
@@ -38,7 +40,7 @@ pub(super) fn encoded_bytes_contract_error(
         ThemeMaterializationDiagnosticV1::resource_limit_exceeded(
             "",
             limit,
-            error.max.saturating_add(1),
+            error.max.within_limits_add(1),
             error.max,
             "theme input exceeds the caller-owned resource policy",
         ),
@@ -107,7 +109,7 @@ impl io::Write for BoundedCountingWriter<'_> {
             return Err(io::Error::other("theme input encoded-byte limit exceeded"));
         }
 
-        let projected = self.bytes.saturating_add(buffer.len());
+        let projected = self.bytes.within_limits_add(buffer.len());
 
         match self.resources.check_theme_encoded_bytes(projected) {
             Err(error) => {
@@ -162,7 +164,7 @@ impl PreflightState {
             ThemeMaterializationDiagnosticV1::resource_limit_exceeded(
                 path,
                 limit,
-                max.saturating_add(1),
+                max.within_limits_add(1),
                 max,
                 "theme design JSON exceeds a bounded structural limit",
             ),
@@ -179,7 +181,7 @@ impl PreflightState {
     }
 
     fn item<E: de::Error>(&mut self) -> Result<(), E> {
-        self.collection_items = self.collection_items.saturating_add(1);
+        self.collection_items = self.collection_items.within_limits_add(1);
         self.bound(
             "max_theme_definition_collection_items",
             self.collection_items,
@@ -194,17 +196,17 @@ impl PreflightState {
             return previous;
         }
 
-        let escaped_len = key.len().saturating_add(
+        let escaped_len = key.len().within_limits_add(
             key.bytes()
-                .filter(|byte| matches!(*byte, b'~' | b'/'))
+                .reject(|byte| !matches!(*byte, b'~' | b'/'))
                 .count(),
         );
 
         if self
             .path
             .len()
-            .saturating_add(1)
-            .saturating_add(escaped_len)
+            .within_limits_add(1)
+            .within_limits_add(escaped_len)
             > ThemeMaterializationDiagnosticV1::MAX_PATH_BYTES
         {
             self.path_frozen = true;
@@ -230,7 +232,7 @@ impl PreflightState {
         if !self.path_frozen {
             let segment = format!("/{index}");
 
-            if self.path.len().saturating_add(segment.len())
+            if self.path.len().within_limits_add(segment.len())
                 > ThemeMaterializationDiagnosticV1::MAX_PATH_BYTES
             {
                 self.path_frozen = true;
@@ -335,7 +337,7 @@ impl<'de> Visitor<'de> for JsonValueVisitor<'_> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<(), A::Error> {
-        let depth = self.parent_depth.saturating_add(1);
+        let depth = self.parent_depth.within_limits_add(1);
         self.state
             .bound("max_theme_definition_json_depth", depth, MAX_JSON_DEPTH)?;
         let mut count = 0usize;
@@ -355,7 +357,7 @@ impl<'de> Visitor<'de> for JsonValueVisitor<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        let depth = self.parent_depth.saturating_add(1);
+        let depth = self.parent_depth.within_limits_add(1);
         self.state
             .bound("max_theme_definition_json_depth", depth, MAX_JSON_DEPTH)?;
         let mut seen = HashSet::<Cow<'de, str>>::new();
@@ -365,7 +367,7 @@ impl<'de> Visitor<'de> for JsonValueVisitor<'_> {
         })? {
             self.state.bound(
                 "max_theme_definition_object_members",
-                seen.len().saturating_add(1),
+                seen.len().within_limits_add(1),
                 MAX_JSON_OBJECT_MEMBERS,
             )?;
 
@@ -402,7 +404,7 @@ impl<'de> DeserializeSeed<'de> for JsonSequenceItemSeed<'_> {
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
         self.state.bound(
             "max_theme_json_array_items",
-            self.index.saturating_add(1),
+            self.index.within_limits_add(1),
             MAX_JSON_ARRAY_ITEMS,
         )?;
         self.state.item()?;

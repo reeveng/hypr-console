@@ -1,5 +1,6 @@
 #![cfg(all(feature = "native-fonts", feature = "diagram-sequence"))]
 
+use console_core_iteration::reject::*;
 use merman::svg::export::{NativeFontContext, NativeFontOptions};
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgEnvironment, SvgRequest};
 
@@ -44,8 +45,8 @@ fn has_class(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
 
 fn content(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect()
 }
 
@@ -58,14 +59,14 @@ fn assert_note_bounds(
     let document = roxmltree::Document::parse(svg).expect("rendered SVG parses");
     let notes: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("rect") && has_class(*node, "note"))
+        .reject(|node| !node.has_tag_name("rect") || !has_class(*node, "note"))
         .collect();
     assert_eq!(notes.len(), 1, "the fixture must contain one note frame");
     let note = notes[0];
     let group = note.parent_element().expect("note group");
     let labels: Vec<_> = group
         .descendants()
-        .filter(|node| node.has_tag_name("text") && has_class(*node, "noteText"))
+        .reject(|node| !node.has_tag_name("text") || !has_class(*node, "noteText"))
         .collect();
     assert!(!labels.is_empty(), "the note must emit SVG text");
     let lines: Vec<_> = labels.iter().copied().map(content).collect();

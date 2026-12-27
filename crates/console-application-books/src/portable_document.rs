@@ -19,6 +19,7 @@
 //! leaves it out, and a page with no paper is a transparent one, which the
 //! book draws over whatever colour the room is.
 
+use console_core_iteration::reject::*;
 use std::path::Path;
 
 use console_core_never::Never;
@@ -398,13 +399,15 @@ fn paragraphs(text: &PageText, sheet: Sheet) -> Result<Vec<Paragraph>, Never> {
     reading
       .paragraphs
       .into_iter()
-      .filter(|paragraph| !paragraph.words.is_empty())
+      .reject(|paragraph| paragraph.words.is_empty())
       .collect(),
   )
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   fn a_page_saying(said: &str) -> Result<Vec<u8>, Never> {
@@ -431,7 +434,7 @@ mod tests {
     document.extend(
       format!(
         "xref\n0 {}\n0000000000 65535 f \n",
-        objects.len().saturating_add(1)
+        objects.len().within_limits_add(1)
       )
       .bytes(),
     );
@@ -443,7 +446,7 @@ mod tests {
     document.extend(
       format!(
         "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n",
-        objects.len().saturating_add(1)
+        objects.len().within_limits_add(1)
       )
       .bytes(),
     );
@@ -478,7 +481,7 @@ mod tests {
         .as_chunks::<4>()
         .0
         .iter()
-        .filter(|[red, ..]| *red < 128)
+        .reject(|[red, ..]| *red >= 128)
         .count(),
     );
     let Ok(white) = fitted::<_, u32>(
@@ -487,7 +490,7 @@ mod tests {
         .as_chunks::<4>()
         .0
         .iter()
-        .filter(|pixel| pixel.iter().all(|channel| *channel == 255))
+        .reject(|pixel| !pixel.iter().all(|channel| *channel == 255))
         .count(),
     );
 

@@ -1,5 +1,9 @@
 //! Scan out an extended desktop through one DRM card and one session lease.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply,
+};
 mod hdr;
 mod signal;
 pub use signal::{AdaptiveSync, DynamicRange, Signal};
@@ -13,7 +17,7 @@ use console_core_geometry::Size;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
-use console_core_time::Duration;
+use console_core_time::{Duration, DurationArithmetic};
 use console_operating_system_files::transactions::descriptor_metadata;
 use console_operating_system_linux_descriptor_polling::{
   LocalPolling, Polling, Readiness, Wake, wait,
@@ -24,7 +28,7 @@ use drm::control::{
   self, Device, Event, ModeFlags, ModeTypeFlags, PageFlipFlags, ResourceHandles, connector, crtc,
   dumbbuffer, encoder, framebuffer,
 };
-use rustix::event::{PollFd, PollFlags};
+use console_operating_system_linux_descriptor_polling::{WatchSource, Conditions};
 use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
@@ -236,7 +240,7 @@ impl Scanout {
   }
 
   fn verify_routes(&self) -> io::Result<()> {
-    for head in self.outputs.iter().filter(|head| head.power == Power::On) {
+    for head in self.outputs.iter().reject(|head| head.power != Power::On) {
       let output = self.card.get_connector(head.output.connector.0, false)?;
       let controller = attached_controller(&self.card, &output)?;
 
@@ -422,7 +426,7 @@ impl Scanout {
     for head in self
       .outputs
       .iter_mut()
-      .filter(|head| head.power == Power::On)
+      .reject(|head| head.power != Power::On)
     {
       let Ok(writable) = self.flips.writable(head.controller);
       let slot = match writable {
@@ -598,7 +602,7 @@ impl Scanout {
 
     let mut changes = Vec::new();
 
-    for head in self.outputs.iter_mut().filter(|head| head.power != power) {
+    for head in self.outputs.iter_mut().reject(|head| head.power == power) {
       let Ok(slot) = self.flips.writable(head.controller);
       let writable = slot.ok_or_else(|| io::Error::other("missing writable DRM buffer"))?;
 
@@ -682,7 +686,7 @@ impl Scanout {
       let latest = flips.iter().map(|flip| flip.timestamp).max()?;
       let outputs = flips
         .into_iter()
-        .filter_map(|flip| {
+        .flat_map(|flip| {
           let offset = self.head_by_controller.get(&flip.controller)?;
           let Ok(position) = index(*offset);
           self.outputs.get(position).map(|head| {
@@ -742,20 +746,20 @@ impl Scanout {
 
     const FLIP_BUDGET: Duration = Duration::from_millis(100);
     let Ok(now) = clock.elapsed();
-    let left = FLIP_BUDGET.saturating_sub(now.saturating_sub(began));
+    let left = FLIP_BUDGET.within_limits_subtract(now.within_limits_subtract(began));
 
     match left.cmp(&Duration::ZERO) {
       Ordering::Equal | Ordering::Less => return Err(io::Error::from(io::ErrorKind::TimedOut)),
       Ordering::Greater => {}
     }
 
-    let mut watched = [PollFd::from_borrowed_fd(self.card.as_fd(), PollFlags::IN)];
+    let mut watched = [WatchSource::borrowed(self.card.as_fd(), Conditions::READABLE)];
     let wake = wait(&mut watched, Some(left)).run(polling)?;
     let [descriptor] = &watched;
 
     match wake {
       Wake::Ready => {
-        match Readiness::from(descriptor.revents()) {
+        match Readiness::from(descriptor.observed()) {
           Readiness::Failed => {
             return Err(io::Error::other("DRM device failed while finishing a flip"));
           }
@@ -908,12 +912,12 @@ impl Drop for Scanout {
     for previous in self
       .previous
       .iter()
-      .filter(|state| state.controller.mode().is_none())
+      .reject(|state| state.controller.mode().is_some())
       .chain(
         self
           .previous
           .iter()
-          .filter(|state| state.controller.mode().is_some()),
+          .reject(|state| state.controller.mode().is_none()),
       )
     {
       let controller = previous.controller;
@@ -1045,14 +1049,14 @@ fn output_routes(
 ) -> io::Result<Vec<Route>> {
   let protected: HashSet<_> = discovered
     .iter()
-    .filter_map(
+    .flat_map(
       |DiscoveredOutput {
          connector,
          original,
          timing,
        }| {
         original
-          .filter(|_| connector.state() != connector::State::Disconnected && timing.is_none())
+          .reject(|_| connector.state() == connector::State::Disconnected || timing.is_some())
       },
     )
     .collect();
@@ -1071,7 +1075,7 @@ fn output_routes(
     let mut controllers = Vec::new();
     let mut seen = HashSet::new();
 
-    match original.filter(|id| previous.contains_key(id) && !protected.contains(id)) {
+    match original.reject(|id| !previous.contains_key(id) || protected.contains(id)) {
       Some(preferred) => {
         let _first = seen.insert(preferred);
         controllers.push(preferred);
@@ -1139,11 +1143,11 @@ fn configurations(
         continue;
       }
     };
-    let original = route.original.filter(|id| *id != controller);
+    let original = route.original.reject(|id| *id == controller);
     let mut restore: Vec<_> = [Some(controller), original]
       .into_iter()
       .flatten()
-      .filter_map(|id| previous.get(&id))
+      .flat_map(|id| previous.get(&id))
       .cloned()
       .collect();
     restore.sort_by_key(|snapshot| snapshot.order);
@@ -1173,7 +1177,7 @@ fn select_mode(
   for mode in connected
     .modes()
     .iter()
-    .filter(|mode| matches!(mode.size(), (1..=4096, 1..=4096)))
+    .reject(|mode| !matches!(mode.size(), (1..=4096, 1..=4096)))
   {
     let Ok(size) = mode_size(*mode);
     let Ok(refresh) = mode_refresh(*mode);
@@ -1254,7 +1258,7 @@ fn refresh_millihertz(timing: RefreshTiming) -> Result<u32, Never> {
   } = timing;
 
   match (clock_khz, horizontal, vertical) {
-    (0, _, _) | (_, 0, _) | (_, _, 0) => return Ok(reported_hertz.saturating_mul(1000)),
+    (0, _, _) | (_, 0, _) | (_, _, 0) => return Ok(reported_hertz.within_limits_multiply(1000)),
     (1.., 1.., 1..) => {}
   }
 
@@ -1267,15 +1271,15 @@ fn refresh_millihertz(timing: RefreshTiming) -> Result<u32, Never> {
     _single_scan => 1,
   };
   let numerator = u64::from(clock_khz)
-    .saturating_mul(1_000_000)
-    .saturating_mul(fields);
+    .within_limits_multiply(1_000_000)
+    .within_limits_multiply(fields);
   let divisor = u64::from(horizontal)
-    .saturating_mul(u64::from(vertical))
-    .saturating_mul(scans)
-    .saturating_mul(u64::from(vscan.max(1)));
+    .within_limits_multiply(u64::from(vertical))
+    .within_limits_multiply(scans)
+    .within_limits_multiply(u64::from(vscan.max(1)));
   let rounded = numerator
-    .saturating_add(divisor.saturating_div(2))
-    .saturating_div(divisor);
+    .within_limits_add(divisor.within_limits_divide(2))
+    .within_limits_divide(divisor);
 
   fitted(rounded)
 }

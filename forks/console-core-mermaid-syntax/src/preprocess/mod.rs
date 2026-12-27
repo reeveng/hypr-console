@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(feature = "presentation")]
 mod full;
 
@@ -548,7 +550,7 @@ fn map_frontmatter_body_span_to_original(
 
     if source.text().as_bytes().get(body.end) == Some(&b'\n') {
         let newline = source.try_map_span(SourceSpan::new(body.end, body.end + 1))?;
-        if newline.end.saturating_sub(newline.start) == 2 && mapped.end == newline.start {
+        if newline.end.within_limits_subtract(newline.start) == 2 && mapped.end == newline.start {
             mapped.end = newline.end - 1;
         }
     }
@@ -748,7 +750,7 @@ fn editor_evidence_line_end(source: &str, end: usize) -> usize {
     let end = end.min(source.len());
     let newline_start = end
         .checked_sub(1)
-        .filter(|index| source.as_bytes().get(*index) == Some(&b'\n'))
+        .reject(|index| source.as_bytes().get(*index) != Some(&b'\n'))
         .unwrap_or(end);
     line_content_end(source, newline_start)
 }
@@ -1321,7 +1323,7 @@ fn process_frontmatter_controlled(
 
     match parsed_obj
         .get("title")
-        .filter(|value| frontmatter_truthy(value)) {
+        .reject(|value| !frontmatter_truthy(value)) {
         Some(t) => {
             title = Some(frontmatter_to_string(t));
         },
@@ -1330,7 +1332,7 @@ fn process_frontmatter_controlled(
 
     match parsed_obj
         .get("displayMode")
-        .filter(|value| frontmatter_truthy(value)) {
+        .reject(|value| !frontmatter_truthy(value)) {
         Some(dm) => {
             display_mode = Some(frontmatter_to_string(dm));
         },
@@ -1342,7 +1344,7 @@ fn process_frontmatter_controlled(
 
     match parsed_obj
         .get("config")
-        .filter(|value| frontmatter_truthy(value)) {
+        .reject(|value| !frontmatter_truthy(value)) {
         Some(v) => {
             config.deep_merge(v);
         },
@@ -1625,7 +1627,7 @@ impl<'a> ControlledScanCheckpoints<'a> {
     }
 
     fn scanned(&mut self, bytes: usize) -> OperationControlResult<()> {
-        self.bytes_since_checkpoint = self.bytes_since_checkpoint.saturating_add(bytes);
+        self.bytes_since_checkpoint = self.bytes_since_checkpoint.within_limits_add(bytes);
 
         while self.bytes_since_checkpoint >= CONTROLLED_SCAN_CHECKPOINT_BYTES {
             self.control.checkpoint()?;
@@ -2003,8 +2005,8 @@ fn process_directives_controlled(
                         construct_span: SourceSpan::new(block.range.start, block.range.end),
                     });
                     let keyword_span = SourceSpan::new(
-                        block.raw_start.saturating_add(directive.keyword_span.start),
-                        block.raw_start.saturating_add(directive.keyword_span.end),
+                        block.raw_start.within_limits_add(directive.keyword_span.start),
+                        block.raw_start.within_limits_add(directive.keyword_span.end),
                     );
                     let keys = directive
                         .config_keys
@@ -2013,8 +2015,8 @@ fn process_directives_controlled(
                             path: key.path.clone(),
                             span: key.span.as_ref().map(|span| {
                                 SourceSpan::new(
-                                    block.raw_start.saturating_add(span.start),
-                                    block.raw_start.saturating_add(span.end),
+                                    block.raw_start.within_limits_add(span.start),
+                                    block.raw_start.within_limits_add(span.end),
                                 )
                             }),
                             rewrite_safe: key.rewrite_safe,
@@ -2179,7 +2181,7 @@ fn detect_init_controlled(
     let mut merged = MermaidConfig::empty_object();
     let multiple_inits = directives
         .iter()
-        .filter(|directive| matches!(directive.ty.as_str(), "init" | "initialize"))
+        .reject(|directive| !matches!(directive.ty.as_str(), "init" | "initialize"))
         .take(2)
         .count()
         > 1;
@@ -2285,7 +2287,7 @@ fn remove_directive_blocks_controlled<'a>(
             control.checkpoint()?;
         }
 
-        retained_bytes = retained_bytes.saturating_sub(block.range.len());
+        retained_bytes = retained_bytes.within_limits_subtract(block.range.len());
     }
 
     let mut output = String::with_capacity(retained_bytes);
@@ -2337,7 +2339,7 @@ fn directive_blocks_controlled<'a>(
         let content_end = match directive_recovery {
             DirectiveRecoveryMode::Strict => close,
             DirectiveRecoveryMode::RecoverLine => {
-                close.filter(|close| next_open.is_none_or(|open| *close < open))
+                close.reject(|close| !next_open.is_none_or(|open| *close < open))
             }
         };
 
@@ -2404,7 +2406,7 @@ fn find_ascii_pattern_in_range_controlled(
 ) -> OperationControlResult<Option<usize>> {
     let end_2 = end.min(input.len());
 
-    if pattern.is_empty() || start > end_2 || pattern.len() > end_2.saturating_sub(start) {
+    if pattern.is_empty() || start > end_2 || pattern.len() > end_2.within_limits_subtract(start) {
         return Ok(None);
     }
 
@@ -2592,7 +2594,7 @@ fn sanitize_directive_controlled(
             control.checkpoint()?;
         }
 
-        visited = visited.saturating_add(1);
+        visited = visited.within_limits_add(1);
 
         let current = {
             let optional_current = directive_value_at_path_mut(value, &path);
@@ -2614,10 +2616,10 @@ fn sanitize_directive_controlled(
 
                 let blocked_keys = map
                     .iter()
-                    .filter(|(key, value_2)| {
-                        is_suspicious_directive_key(key)
-                            || !crate::generated::is_default_config_key(key)
-                            || value_2.is_null()
+                    .reject(|(key, value_2)| {
+                        !is_suspicious_directive_key(key)
+                            && crate::generated::is_default_config_key(key)
+                            && !value_2.is_null()
                     })
                     .map(|(key, _)| key)
                     .cloned()
@@ -2749,7 +2751,7 @@ fn sanitize_directive_dictionary(value: &mut Value, kind: DirectiveDictionaryKin
         Value::Object(map) => {
             let blocked_keys = map
                 .iter()
-                .filter(|(key, value_4)| is_suspicious_dictionary_key(key) || !is_valid_value(value_4))
+                .reject(|(key, value_4)| !is_suspicious_dictionary_key(key) && is_valid_value(value_4))
                 .map(|(key, _)| key.clone())
                 .collect::<Vec<_>>();
 
@@ -2767,7 +2769,7 @@ fn sanitize_directive_dictionary(value: &mut Value, kind: DirectiveDictionaryKin
             true
         }
         Value::Array(values) => {
-            for value_6 in values.iter_mut().filter(|value_5| !is_valid_value(value_5)) {
+            for value_6 in values.iter_mut().reject(|value_5| is_valid_value(value_5)) {
                 let old = std::mem::replace(value_6, Value::Null);
                 crate::json_value::drop_value_nonrecursive(old);
             }
@@ -2997,8 +2999,8 @@ fn parse_directive_capture_controlled(
         let rest = &rest[rest_start..rest_end];
         #[cfg(feature = "editor-facts")]
         let rest_offset = raw_start
-            .saturating_add(position)
-            .saturating_add(rest_start);
+            .within_limits_add(position)
+            .within_limits_add(rest_start);
 
         if rest.is_empty() {
             None
@@ -3075,8 +3077,8 @@ fn parse_directive_capture_controlled(
                     .into_iter()
                     .map(|mut key| {
                         key.span = key.span.map(|span| {
-                            rest_offset.saturating_add(span.start)
-                                ..rest_offset.saturating_add(span.end)
+                            rest_offset.within_limits_add(span.start)
+                                ..rest_offset.within_limits_add(span.end)
                         });
                         key
                     })
@@ -3242,11 +3244,11 @@ fn max_flow_collection_depth_controlled(
         match ch {
             '"' | '\'' => quote = Some(ch),
             '{' | '[' => {
-                depth = depth.saturating_add(1);
+                depth = depth.within_limits_add(1);
                 max_depth = max_depth.max(depth);
             }
             '}' | ']' => {
-                depth = depth.saturating_sub(1);
+                depth = depth.within_limits_subtract(1);
             }
             _ => {}
         }
@@ -3289,7 +3291,7 @@ fn max_yaml_indent_depth_controlled(
             indents.push(indent);
             let inline_sequence_depth =
                 yaml_inline_sequence_indicator_count_controlled(trimmed, checkpoints)?;
-            max_depth = max_depth.max(indents.len().wrapping_add(inline_sequence_depth.saturating_sub(1)));
+            max_depth = max_depth.max(indents.len().wrapping_add(inline_sequence_depth.within_limits_subtract(1)));
         }
 
         let newline_2 = match newline {
@@ -3413,6 +3415,7 @@ fn yaml_inline_sequence_indicator_count_controlled(
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsMultiply;
     use super::*;
     use serde_json::{Map, json};
 
@@ -4151,7 +4154,7 @@ mod tests {
         ));
         assert!(captured.source_config.keys().len() > 2_048);
         assert!(
-            captured.source_config.estimated_owned_heap_bytes() < source.len().saturating_mul(64),
+            captured.source_config.estimated_owned_heap_bytes() < source.len().within_limits_multiply(64),
             "shared path prefixes must keep retained evidence proportional to source bytes"
         );
     }

@@ -1,6 +1,7 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{ChannelValue, ImageRefMut};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
@@ -95,7 +96,7 @@ fn discrete(
   let Ok(length) = fixed_index(values.len());
   let Ok(count) = nearest_f32_from_u64(length);
   let Ok(ordinal) = toward_zero_u64(f64::from((channel * count).floor()));
-  let Ok(location) = index(ordinal.min(length.saturating_sub(1)));
+  let Ok(location) = index(ordinal.min(length.within_limits_subtract(1)));
 
   Ok(values.get(location).copied().map(ChannelValue))
 }

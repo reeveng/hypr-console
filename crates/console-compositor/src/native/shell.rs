@@ -1,5 +1,6 @@
 //! One observation of the desktop, including the mapping used by window previews.
 
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd};
 use super::*;
 use crate::{Filling, Floating, Pinned, Window, setup::WorkspaceLocation};
 use std::collections::HashMap;
@@ -73,7 +74,7 @@ impl WorkspaceKey {
           None => label,
         };
         (
-          hash.saturating_abs().max(1).saturating_neg(),
+          hash.within_limits_absolute_value().max(1).within_limits_reverse_sign(),
           name.to_owned(),
         )
       }
@@ -119,7 +120,7 @@ impl Shell {
         .iter()
         .map(|shortcut| crate::BoundKey {
           held: shortcut.held,
-          named: format!("code:{}", shortcut.code.saturating_add(8)),
+          named: format!("code:{}", shortcut.code.within_limits_add(8)),
           about: shortcut.about.to_string(),
         })
         .collect(),
@@ -174,13 +175,13 @@ impl Shell {
     let names: HashMap<_, _> = self
       .outputs
       .iter()
-      .filter_map(|entry| entry.identifier.map(|id| (id, &entry.name)))
+      .flat_map(|entry| entry.identifier.map(|id| (id, &entry.name)))
       .collect();
     Ok(
       self
         .workspaces
         .iter()
-        .filter_map(|entry| {
+        .flat_map(|entry| {
           let id = entry.display?;
           let name = names.get(&id)?;
           let Ok(workspace) = entry.workspace();
@@ -199,7 +200,7 @@ impl Shell {
     let mut active: HashMap<_, _> = self
       .workspaces
       .iter()
-      .filter_map(|entry| {
+      .flat_map(|entry| {
         let Ok(workspace) = entry.workspace();
         let output = entry.display?;
         let id = i64::from(output);
@@ -263,46 +264,89 @@ impl Shell {
     let fullscreen: std::collections::HashSet<_> = self
       .workspaces
       .iter()
-      .filter_map(|entry| entry.filled)
+      .flat_map(|entry| entry.filled)
       .collect();
     Ok(
       self
         .windows
         .iter()
         .map(|entry| {
-          let Ok((workspace, workspace_named)) = entry.workspace.identity();
-          Window {
-            address: entry.identifier.clone(),
-            title: entry.title.clone(),
-            first_title: entry.first_title.clone(),
-            first_class: match entry.first_app_id.as_str() {
-              "" => entry.app_id.clone(),
-              name => name.to_owned(),
-            },
-            workspace,
-            workspace_named,
-            monitor: Some(i64::from(entry.output)),
-            pid: entry.pid.map_or(0, i64::from),
-            floating: match entry.floating {
-              Selection::Active => Floating::Yes,
-              Selection::Inactive => Floating::No,
-            },
-            pinned: match entry.pinned {
-              Some(Selection::Active) => Pinned::Yes,
-              Some(Selection::Inactive) | None => Pinned::No,
-            },
-            filling: match Equality::from(fullscreen.contains(&entry.id)) {
-              Equality::Equal => Filling::Screen,
-              Equality::Unequal => Filling::None,
-            },
-            at: (i64::from(entry.x), i64::from(entry.y)),
-            size: (i64::from(entry.width), i64::from(entry.height)),
-          }
+          let Ok(window) = client_window(entry, &fullscreen);
+
+          window
         })
         .collect(),
     )
   }
+}
 
+fn client_window(
+  entry: &ClientWindow,
+  fullscreen: &std::collections::HashSet<u64>,
+) -> Result<Window, Never> {
+  let Ok((workspace, workspace_named)) = entry.workspace.identity();
+  let Ok(first_class) = client_class(entry);
+  let Ok(floating) = client_floating(entry.floating);
+  let Ok(pinned) = client_pinned(entry.pinned);
+  let Ok(filling) = client_filling(fullscreen, entry.id);
+  let Ok(pid) = client_pid(entry.pid);
+
+  Ok(Window {
+    address: entry.identifier.clone(),
+    title: entry.title.clone(),
+    first_title: entry.first_title.clone(),
+    first_class,
+    workspace,
+    workspace_named,
+    monitor: Some(i64::from(entry.output)),
+    pid,
+    floating,
+    pinned,
+    filling,
+    at: (i64::from(entry.x), i64::from(entry.y)),
+    size: (i64::from(entry.width), i64::from(entry.height)),
+  })
+}
+
+fn client_class(entry: &ClientWindow) -> Result<String, Never> {
+  Ok(match entry.first_app_id.as_str() {
+    "" => entry.app_id.clone(),
+    name => name.to_owned(),
+  })
+}
+
+fn client_floating(floating: Selection) -> Result<Floating, Never> {
+  Ok(match floating {
+    Selection::Active => Floating::Yes,
+    Selection::Inactive => Floating::No,
+  })
+}
+
+fn client_pinned(pinned: Option<Selection>) -> Result<Pinned, Never> {
+  Ok(match pinned {
+    Some(Selection::Active) => Pinned::Yes,
+    Some(Selection::Inactive) | None => Pinned::No,
+  })
+}
+
+fn client_filling(
+  fullscreen: &std::collections::HashSet<u64>,
+  id: u64,
+) -> Result<Filling, Never> {
+  Ok(match Equality::from(fullscreen.contains(&id)) {
+    Equality::Equal => Filling::Screen,
+    Equality::Unequal => Filling::None,
+  })
+}
+
+fn client_pid(pid: Option<i32>) -> Result<i64, Never> {
+  Ok(match pid {
+    Some(pid_2) => i64::from(pid_2),
+    None => 0,
+  })
+}
+
+impl Shell {
   pub(crate) fn overview(&self) -> Result<crate::workspace_snapshot::Snapshot, Error> {
     let front = self.active_workspace()?;
     let workspaces = self.workspaces()?;
@@ -337,72 +381,155 @@ impl Changes {
 impl Shell {
   fn changes(&self, next: &Self) -> Result<Vec<String>, Error> {
     let mut changes = Vec::new();
-    let clients = self.clients()?;
-    let mut previous: HashMap<_, _> = clients
-      .into_iter()
-      .map(|window| (window.address.clone(), window))
-      .collect();
-    let current = next.clients()?;
+    window_list_changes(self, next, &mut changes)?;
+    session_changes(self, next, &mut changes)?;
 
-    for window in current {
-      let address = &window.address;
-
-      match previous.remove(address) {
-        None => changes.push(format!("openwindow>>{address}")),
-        Some(old) => {
-          changes.extend(
-            (old.title != window.title || old.first_class != window.first_class)
-              .then(|| format!("windowtitlev2>>{address}")),
-          );
-          changes.extend(
-            (old.workspace != window.workspace || old.at != window.at || old.size != window.size)
-              .then(|| format!("movewindowv2>>{address}")),
-          );
-          changes.extend(
-            (old.floating != window.floating).then(|| format!("changefloatingmode>>{address}")),
-          );
-          changes.extend((old.pinned != window.pinned).then(|| format!("pin>>{address}")));
-          changes.extend((old.filling != window.filling).then(|| "fullscreen>>".to_owned()));
-        }
-      }
-    }
-
-    changes.extend(
-      previous
-        .keys()
-        .map(|address| format!("closewindow>>{address}")),
-    );
-    changes.extend((self.focused != next.focused).then(|| "activewindowv2>>".to_owned()));
-    let former = self.active_workspace()?;
-    let now = next.active_workspace()?;
-    changes.extend((former != now).then(|| "workspacev2>>".to_owned()));
-    let old: std::collections::HashSet<_> = self.layers.iter().collect();
-    let new: std::collections::HashSet<_> = next.layers.iter().collect();
-    changes.extend(old.difference(&new).map(|_| "closelayer>>".to_owned()));
-    changes.extend(new.difference(&old).map(|_| "openlayer>>".to_owned()));
-    let before = self.displays()?;
-    let after = next.displays()?;
-    changes.extend(
-      (before
-        .iter()
-        .map(|display| display.focused)
-        .ne(after.iter().map(|display| display.focused)))
-      .then(|| "focusedmon>>".to_owned()),
-    );
-    let connected: std::collections::HashSet<_> =
-      after.iter().map(|output| &output.connector).collect();
-    let known: std::collections::HashSet<_> =
-      before.iter().map(|output| &output.connector).collect();
-    changes.extend(
-      known
-        .difference(&connected)
-        .map(|_| "monitorremovedv2>>".to_owned()),
-    );
-    changes.extend(
-      connected
-        .difference(&known)
-        .map(|_| "monitoraddedv2>>".to_owned()),
-    );
     Ok(changes)
   }
+}
+
+fn window_list_changes(
+  shell: &Shell,
+  next: &Shell,
+  changes: &mut Vec<String>,
+) -> Result<(), Error> {
+  let clients = shell.clients()?;
+  let mut previous: HashMap<_, _> = clients
+    .into_iter()
+    .map(|window| (window.address.clone(), window))
+    .collect();
+  let current = next.clients()?;
+
+  for window in current {
+    let Ok(()) = listed_window(changes, &mut previous, window);
+  }
+
+  changes.extend(
+    previous
+      .keys()
+      .map(|address| format!("closewindow>>{address}")),
+  );
+
+  Ok(())
+}
+
+fn listed_window(
+  changes: &mut Vec<String>,
+  previous: &mut HashMap<String, Window>,
+  window: Window,
+) -> Result<(), Never> {
+  let address = &window.address;
+
+  match previous.remove(address) {
+    None => changes.push(format!("openwindow>>{address}")),
+    Some(old) => {
+      let Ok(()) = changed_window(changes, &old, &window);
+    }
+  }
+
+  Ok(())
+}
+
+fn changed_window(changes: &mut Vec<String>, old: &Window, window: &Window) -> Result<(), Never> {
+  let address = &window.address;
+  let Ok(titled) = title_changed(old, window);
+  let Ok(moved) = place_changed(old, window);
+
+  match titled {
+    Equality::Unequal => changes.push(format!("windowtitlev2>>{address}")),
+    Equality::Equal => {}
+  }
+
+  match moved {
+    Equality::Unequal => changes.push(format!("movewindowv2>>{address}")),
+    Equality::Equal => {}
+  }
+
+  changes.extend(
+    (old.floating != window.floating).then(|| format!("changefloatingmode>>{address}")),
+  );
+  changes.extend((old.pinned != window.pinned).then(|| format!("pin>>{address}")));
+  changes.extend((old.filling != window.filling).then(|| "fullscreen>>".to_owned()));
+
+  Ok(())
+}
+
+fn title_changed(old: &Window, window: &Window) -> Result<Equality, Never> {
+  Ok(Equality::from(
+    old.title == window.title && old.first_class == window.first_class,
+  ))
+}
+
+fn place_changed(old: &Window, window: &Window) -> Result<Equality, Never> {
+  Ok(Equality::from(
+    old.workspace == window.workspace && old.at == window.at && old.size == window.size,
+  ))
+}
+
+fn session_changes(
+  shell: &Shell,
+  next: &Shell,
+  changes: &mut Vec<String>,
+) -> Result<(), Error> {
+  changes.extend((shell.focused != next.focused).then(|| "activewindowv2>>".to_owned()));
+  workspace_changes(shell, next, changes)?;
+  let Ok(()) = layer_changes(shell, next, changes);
+  display_changes(shell, next, changes)
+}
+
+fn workspace_changes(
+  shell: &Shell,
+  next: &Shell,
+  changes: &mut Vec<String>,
+) -> Result<(), Error> {
+  let former = shell.active_workspace()?;
+  let now = next.active_workspace()?;
+  changes.extend((former != now).then(|| "workspacev2>>".to_owned()));
+
+  Ok(())
+}
+
+fn layer_changes(
+  shell: &Shell,
+  next: &Shell,
+  changes: &mut Vec<String>,
+) -> Result<(), Never> {
+  let old: std::collections::HashSet<_> = shell.layers.iter().collect();
+  let new: std::collections::HashSet<_> = next.layers.iter().collect();
+  changes.extend(old.difference(&new).map(|_| "closelayer>>".to_owned()));
+  changes.extend(new.difference(&old).map(|_| "openlayer>>".to_owned()));
+
+  Ok(())
+}
+
+fn display_changes(
+  shell: &Shell,
+  next: &Shell,
+  changes: &mut Vec<String>,
+) -> Result<(), Error> {
+  let before = shell.displays()?;
+  let after = next.displays()?;
+  changes.extend(
+    (before
+      .iter()
+      .map(|display| display.focused)
+      .ne(after.iter().map(|display| display.focused)))
+    .then(|| "focusedmon>>".to_owned()),
+  );
+  let connected: std::collections::HashSet<_> =
+    after.iter().map(|output| &output.connector).collect();
+  let known: std::collections::HashSet<_> =
+    before.iter().map(|output| &output.connector).collect();
+  changes.extend(
+    known
+      .difference(&connected)
+      .map(|_| "monitorremovedv2>>".to_owned()),
+  );
+  changes.extend(
+    connected
+      .difference(&known)
+      .map(|_| "monitoraddedv2>>".to_owned()),
+  );
+
+  Ok(())
 }

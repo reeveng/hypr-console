@@ -65,21 +65,21 @@ impl<'a> Morx<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn unused_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_chains_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.unused_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -87,7 +87,7 @@ impl<'a> Morx<'a> {
         let Ok(n_chains) = self.n_chains();
         let Ok(previous) = self.n_chains_byte_range();
         let start = previous.end;
-        let end = start.saturating_add({ let Ok(explicit_value) = transforms::total_len_for_count::<Chain, _>(self.data, start, n_chains); explicit_value });
+        let end = start.within_limits_add({ let Ok(explicit_value) = transforms::total_len_for_count::<Chain, _>(self.data, start, n_chains); explicit_value });
         Ok(start..end)
     }
 }
@@ -213,28 +213,28 @@ impl<'a> Chain<'a> {
 
     pub fn default_flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn chain_length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.default_flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_feature_entries_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.chain_length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_subtables_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.n_feature_entries_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -245,7 +245,7 @@ impl<'a> Chain<'a> {
         let Ok(value_6) = transforms::to_u64(n_feature_entries);
 
         let end =
-            start.saturating_add(value_6.saturating_mul(Feature::RAW_BYTE_LEN));
+            start.within_limits_add(value_6.within_limits_multiply(Feature::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -253,7 +253,7 @@ impl<'a> Chain<'a> {
         let Ok(n_subtables) = self.n_subtables();
         let Ok(previous) = self.features_byte_range();
         let start = previous.end;
-        let end = start.saturating_add({ let Ok(explicit_value) = transforms::total_len_for_count::<Subtable, _>(self.data, start, n_subtables); explicit_value });
+        let end = start.within_limits_add({ let Ok(explicit_value) = transforms::total_len_for_count::<Subtable, _>(self.data, start, n_subtables); explicit_value });
         Ok(start..end)
     }
 }
@@ -435,21 +435,21 @@ impl<'a> Subtable<'a> {
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn sub_feature_flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -459,7 +459,7 @@ impl<'a> Subtable<'a> {
         let Ok(value_21) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_21.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_21.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::span::Span;
 use crate::xkb::span::SpanUnit;
@@ -42,8 +44,8 @@ fn line_starts(lo: SpanUnit, code: &Code) -> Result<Vec<SpanUnit>, Never> {
   let Ok(bytes) = code.as_bytes();
   let after_newlines = (1_u32..)
     .zip(bytes)
-    .filter(|(_, byte)| **byte == b'\n')
-    .map(|(after, _)| lo.saturating_add(after));
+    .reject(|(_, byte)| **byte != b'\n')
+    .map(|(after, _)| lo.within_limits_add(after));
 
   Ok(iter::once(lo).chain(after_newlines).collect())
 }
@@ -78,20 +80,31 @@ impl CodeMap {
     let Ok(at) = fitted::<_, u32>(match ::console_core_number_conversion::index(found) {
       ::core::result::Result::Ok(native_position) => native_position,
     });
-    let source = match self
-      .ranges
-      .get(match ::console_core_number_conversion::index(found) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      })
-      .map(|range| &range.source)
-    {
-      Some(Source::Original { .. }) => Source::Alias(at),
-      Some(Source::Alias(first)) => Source::Alias(*first),
+    let Ok(repeated) = self.repeated_source(found, at);
+
+    let source = match repeated {
+      Some(alias) => alias,
       None => return Ok(original),
     };
-    let length = original.hi.saturating_sub(original.lo);
+    let length = original.hi.within_limits_subtract(original.lo);
 
     self.add_range(length, source, Some(include_span))
+  }
+
+  fn repeated_source(&self, found: u64, at: u32) -> Result<Option<Source>, Never> {
+    Ok(
+      match self
+        .ranges
+        .get(match ::console_core_number_conversion::index(found) {
+          ::core::result::Result::Ok(native_position) => native_position,
+        })
+        .map(|range| &range.source)
+      {
+        Some(Source::Original { .. }) => Some(Source::Alias(at)),
+        Some(Source::Alias(first)) => Some(Source::Alias(*first)),
+        None => None,
+      },
+    )
   }
 
   fn add_range(
@@ -101,12 +114,12 @@ impl CodeMap {
     include_span: Option<Span>,
   ) -> Result<Span, Never> {
     let lo = match self.ranges.last() {
-      Some(last) => last.span.hi.saturating_add(1),
+      Some(last) => last.span.hi.within_limits_add(1),
       None => 0,
     };
     let span = Span {
       lo,
-      hi: lo.saturating_add(length),
+      hi: lo.within_limits_add(length),
     };
     self.ranges.push(CodeRange {
       span,
@@ -125,9 +138,14 @@ impl CodeMap {
       fitted::<_, u32>(self.ranges.partition_point(|range| range.span.hi < span.lo));
     let Ok(count) = self.codes();
     let at = match Equality::from(found == count) {
-      Equality::Equal => found.saturating_sub(1),
+      Equality::Equal => found.within_limits_subtract(1),
       Equality::Unequal => found,
     };
+
+    self.info_at(at)
+  }
+
+  fn info_at(&self, at: u32) -> Result<Option<CodeInfo<'_>>, Never> {
     let Ok(at_index) = index(at);
     let range = match self.ranges.get(at_index) {
       Some(range) => range,
@@ -135,36 +153,43 @@ impl CodeMap {
         return Ok(None);
       }
     };
-    let owner = match range.source {
-      Source::Alias(first) => {
-        let Ok(first_index) = index(first);
+    let Ok(original) = self.owner_of(range);
 
-        match self.ranges.get(first_index) {
-          Some(owner) => owner,
-          None => {
-            return Ok(None);
-          }
-        }
-      }
-      Source::Original { .. } => range,
+    let owner = match original {
+      Some(code) => code,
+      None => return Ok(None),
     };
 
-    Ok(match &owner.source {
-      Source::Original { code, file, lines } => {
-        let lines_2 = lines.get_or_init(|| {
-          let Ok(starts) = line_starts(owner.span.lo, code);
-          starts
-        });
+    code_info(range, owner)
+  }
 
-        Some(CodeInfo {
-          span: range.span,
-          file: file.as_ref(),
-          lines: lines_2,
-          lines_offset: range.span.lo.saturating_sub(owner.span.lo),
-          include_span: range.include_span,
-        })
+  fn owner_of<'a>(&'a self, range: &'a CodeRange) -> Result<Option<&'a CodeRange>, Never> {
+    Ok(match range.source {
+      Source::Alias(first) => {
+        let Ok(first_index) = index(first);
+        self.ranges.get(first_index)
       }
-      Source::Alias(_) => None,
+      Source::Original { .. } => Some(range),
     })
   }
+}
+
+fn code_info<'a>(range: &'a CodeRange, owner: &'a CodeRange) -> Result<Option<CodeInfo<'a>>, Never> {
+  Ok(match &owner.source {
+    Source::Original { code, file, lines } => {
+      let lines_2 = lines.get_or_init(|| {
+        let Ok(starts) = line_starts(owner.span.lo, code);
+        starts
+      });
+
+      Some(CodeInfo {
+        span: range.span,
+        file: file.as_ref(),
+        lines: lines_2,
+        lines_offset: range.span.lo.within_limits_subtract(owner.span.lo),
+        include_span: range.include_span,
+      })
+    }
+    Source::Alias(_) => None,
+  })
 }

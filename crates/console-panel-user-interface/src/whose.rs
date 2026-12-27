@@ -18,6 +18,7 @@
 //! program has always been, and is what every test and every fallback gets
 //! without asking for it.
 
+use console_core_iteration::reject::*;
 use std::cell::Cell;
 use std::path::Path;
 
@@ -76,7 +77,7 @@ pub fn argv0() -> Result<String, Never> {
         .and_then(|name| name.to_str())
         .map(str::to_string)
     })
-    .filter(|name| !name.is_empty());
+    .reject(|name| name.is_empty());
 
   Ok(match invoked {
     Some(whose) => whose,

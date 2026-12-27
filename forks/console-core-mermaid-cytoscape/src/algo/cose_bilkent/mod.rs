@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::error::{Error, Result, WorkFailure};
 use crate::graph::{Graph, LayoutResult, Point};
 use crate::work::admit_dynamic_work;
@@ -344,7 +346,7 @@ impl SimGridPlan {
         ];
         let (storage_kind, storage_work) = candidates
             .into_iter()
-            .filter_map(|(kind, work)| work.map(|work_2| (kind, work_2)))
+            .flat_map(|(kind, work)| work.map(|work_2| (kind, work_2)))
             .min_by_key(|(_, work)| *work)
             .ok_or(WorkFailure::ArithmeticOverflow)?;
         let work_units = storage_work
@@ -578,12 +580,12 @@ impl SimGrid {
             SimGridCells::Implicit(node_order) => {
                 let x_2 = x as i32;
                 let y_2 = y as i32;
-                candidates.extend(node_order.iter().copied().filter(|&node_idx| {
+                candidates.extend(node_order.iter().copied().reject(|&node_idx| {
                     let node = &nodes[node_idx];
-                    node.start_x <= x_2
-                        && x_2 <= node.finish_x
-                        && node.start_y <= y_2
-                        && y_2 <= node.finish_y
+                    !(node.start_x <= x_2)
+                        || !(x_2 <= node.finish_x)
+                        || !(node.start_y <= y_2)
+                        || !(y_2 <= node.finish_y)
                 }));
             }
         }
@@ -864,7 +866,7 @@ impl SimGraph {
 
 
         let all_nodes: Vec<usize> = (0..self.nodes.len())
-            .filter(|&idx| self.nodes[idx].active)
+            .reject(|&idx| !self.nodes[idx].active)
             .collect();
 
 
@@ -1279,7 +1281,7 @@ impl SimGraph {
                     }
 
                     let other_degree = remaining_degrees[neighbour];
-                    let new_degree = other_degree.saturating_sub(1);
+                    let new_degree = other_degree.within_limits_subtract(1);
 
                     match new_degree {
                         1 => {
@@ -1375,13 +1377,13 @@ impl SimGraph {
 
             match edge_to_parent {
                 ::core::option::Option::Some(_) => {
-                    child_count = child_count.saturating_sub(1);
+                    child_count = child_count.within_limits_subtract(1);
                 },
                 ::core::option::Option::None => {},
             }
 
             let start_index =
-                if let Some(parent_edge) = edge_to_parent.filter(|_| inc_edges_count > 0) {
+                if let Some(parent_edge) = edge_to_parent.reject(|_| !(inc_edges_count > 0)) {
                     ::core::primitive::usize::wrapping_add(match neighbor_edges
                         .iter()
                         .position(|&edge| edge == parent_edge) {
@@ -1642,7 +1644,7 @@ impl SimGraph {
         let gravity_range_factor = Self::DEFAULT_GRAVITY_RANGE_FACTOR;
         let repulsion_range = 2.0 * ideal_edge_length;
 
-        let active_node_count = self.nodes.iter().filter(|n| n.active).count().max(1);
+        let active_node_count = self.nodes.iter().reject(|n| !n.active).count().max(1);
         let active_n = active_node_count as f64;
         let displacement_threshold_per_node = (3.0 * Self::DEFAULT_EDGE_LENGTH) / 100.0;
         let total_displacement_threshold = displacement_threshold_per_node * active_n;
@@ -1849,11 +1851,11 @@ impl SimGraph {
                         ::core::option::Option::Some(()) => {
                             let mut refresh_work = 0usize;
 
-                            for node in self.nodes.iter().filter(|node| node.active) {
+                            for node in self.nodes.iter().reject(|node| !node.active) {
                                 let gx0 = ::core::primitive::i32::wrapping_sub(node.start_x, 1).max(0) as usize;
                                 let gy0 = ::core::primitive::i32::wrapping_sub(node.start_y, 1).max(0) as usize;
-                                let gx1 = ::core::primitive::i32::wrapping_add(node.finish_x, 1).min(size_x_i32.saturating_sub(1)) as usize;
-                                let gy1 = ::core::primitive::i32::wrapping_add(node.finish_y, 1).min(size_y_i32.saturating_sub(1)) as usize;
+                                let gx1 = ::core::primitive::i32::wrapping_add(node.finish_x, 1).min(size_x_i32.within_limits_subtract(1)) as usize;
+                                let gy1 = ::core::primitive::i32::wrapping_add(node.finish_y, 1).min(size_y_i32.within_limits_subtract(1)) as usize;
                                 let scan_cell_count = gx1
                                     .checked_sub(gx0)
                                     .and_then(|width| width.checked_add(1))
@@ -1907,8 +1909,8 @@ impl SimGraph {
                                 let ni = &self.nodes[a];
                                 let gx0 = ::core::primitive::i32::wrapping_sub(ni.start_x, 1).max(0) as usize;
                                 let gy0 = ::core::primitive::i32::wrapping_sub(ni.start_y, 1).max(0) as usize;
-                                let gx1 = ::core::primitive::i32::wrapping_add(ni.finish_x, 1).min(size_x_i32.saturating_sub(1)) as usize;
-                                let gy1 = ::core::primitive::i32::wrapping_add(ni.finish_y, 1).min(size_y_i32.saturating_sub(1)) as usize;
+                                let gx1 = ::core::primitive::i32::wrapping_add(ni.finish_x, 1).min(size_x_i32.within_limits_subtract(1)) as usize;
+                                let gy1 = ::core::primitive::i32::wrapping_add(ni.finish_y, 1).min(size_y_i32.within_limits_subtract(1)) as usize;
 
                                 for gx in gx0..=gx1 {
                                     for gy in gy0..=gy1 {
@@ -2169,8 +2171,8 @@ impl SimGraph {
                 let ni = &self.nodes[a];
                 let gx0 = (ni.start_x - 1).max(0) as usize;
                 let gy0 = (ni.start_y - 1).max(0) as usize;
-                let gx1 = (ni.finish_x + 1).min(size_x_i32.saturating_sub(1)) as usize;
-                let gy1 = (ni.finish_y + 1).min(size_y_i32.saturating_sub(1)) as usize;
+                let gx1 = (ni.finish_x + 1).min(size_x_i32.within_limits_subtract(1)) as usize;
+                let gy1 = (ni.finish_y + 1).min(size_y_i32.within_limits_subtract(1)) as usize;
 
                 for gx in gx0..=gx1 {
                     for gy in gy0..=gy1 {
@@ -2450,7 +2452,7 @@ impl SimGraph {
             }
         }
 
-        let active_count = self.nodes.iter().filter(|n| n.active).count();
+        let active_count = self.nodes.iter().reject(|n| !n.active).count();
 
         match {
             ::core::primitive::bool::then_some(seen_count == active_count, ())
@@ -2460,7 +2462,7 @@ impl SimGraph {
             },
             ::core::option::Option::None => {
                 Ok((0..self.nodes.len())
-                    .filter(|&i| self.nodes[i].active)
+                    .reject(|&i| !self.nodes[i].active)
                     .collect())
             },
         }

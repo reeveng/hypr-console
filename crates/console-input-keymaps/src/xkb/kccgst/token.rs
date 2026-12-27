@@ -2,7 +2,6 @@ use crate::xkb::interner::Interned;
 use crate::xkb::kccgst::parser::error::Expected;
 use console_core_never::Never;
 use console_input_keymaps_derive::CloneWithDelta;
-use std::slice;
 
 #[derive(Copy, Clone, Debug, PartialEq, CloneWithDelta)]
 pub(crate) enum Token {
@@ -14,8 +13,31 @@ pub(crate) enum Token {
   Punctuation(Punctuation),
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, CloneWithDelta)]
-pub(crate) enum Punctuation {
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  allow(
+    explicit080_macro_budget,
+    reason = "Each punctuation variant needs the same static one-element slice for parser diagnostics."
+  )
+)]
+macro_rules! punctuation_marks {
+  ($($mark:ident),+ $(,)?) => {
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, CloneWithDelta)]
+    pub(crate) enum Punctuation {
+      $($mark,)+
+    }
+
+    impl Punctuation {
+      pub(crate) fn expected(self) -> Result<&'static [Expected], Never> {
+        Ok(match self {
+          $(Self::$mark => &[Expected::Punctuation(Self::$mark)],)+
+        })
+      }
+    }
+  };
+}
+
+punctuation_marks! {
   Semicolon,
   Obrace,
   Cbrace,
@@ -37,31 +59,6 @@ pub(crate) enum Punctuation {
 impl PartialEq<Punctuation> for Token {
   fn eq(&self, other: &Punctuation) -> bool {
     *self == Token::Punctuation(*other)
-  }
-}
-
-impl Punctuation {
-  pub(crate) fn expected(self) -> Result<&'static [Expected], Never> {
-    let expected: &'static Expected = match self {
-      Self::Semicolon => &Expected::Punctuation(Self::Semicolon),
-      Self::Obrace => &Expected::Punctuation(Self::Obrace),
-      Self::Cbrace => &Expected::Punctuation(Self::Cbrace),
-      Self::Equals => &Expected::Punctuation(Self::Equals),
-      Self::Obracket => &Expected::Punctuation(Self::Obracket),
-      Self::Cbracket => &Expected::Punctuation(Self::Cbracket),
-      Self::Oparen => &Expected::Punctuation(Self::Oparen),
-      Self::Cparen => &Expected::Punctuation(Self::Cparen),
-      Self::Dot => &Expected::Punctuation(Self::Dot),
-      Self::Comma => &Expected::Punctuation(Self::Comma),
-      Self::Plus => &Expected::Punctuation(Self::Plus),
-      Self::Minus => &Expected::Punctuation(Self::Minus),
-      Self::Times => &Expected::Punctuation(Self::Times),
-      Self::Divide => &Expected::Punctuation(Self::Divide),
-      Self::Exclam => &Expected::Punctuation(Self::Exclam),
-      Self::Invert => &Expected::Punctuation(Self::Invert),
-    };
-
-    Ok(slice::from_ref(expected))
   }
 }
 

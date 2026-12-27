@@ -55,7 +55,7 @@ impl<'a> CountAll16<'a> {
 
     pub fn some_field_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -64,7 +64,7 @@ impl<'a> CountAll16<'a> {
         let start = previous.end;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u16::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u16::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -158,7 +158,7 @@ impl<'a> CountAll32<'a> {
 
     pub fn some_field_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -167,7 +167,7 @@ impl<'a> CountAll32<'a> {
         let start = previous.end;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u32::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u32::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }

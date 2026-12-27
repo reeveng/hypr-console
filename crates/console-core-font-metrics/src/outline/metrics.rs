@@ -25,6 +25,14 @@ impl<'a> GlyphHMetrics<'a> {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
+
+    Self::new_with_hmtx(font, hmtx)
+  }
+
+  fn new_with_hmtx(
+    font: &FontRef<'a>,
+    hmtx: Hmtx<'a>,
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let hvar = match font.hvar() {
       ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
       ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
@@ -42,7 +50,7 @@ impl<'a> GlyphHMetrics<'a> {
     gid: GlyphId,
     coords: &'a [F2Dot14],
   ) -> core::result::Result<i32, console_core_never::Never> {
-    let Ok(mut advance) = console_core_number_conversion::wrapped::<_, i32>(
+    let Ok(advance) = console_core_number_conversion::wrapped::<_, i32>(
       match match self.hmtx.advance(gid) {
         Ok(value) => value,
         Err(_missing_glyph_metric) => Default::default(),
@@ -52,23 +60,31 @@ impl<'a> GlyphHMetrics<'a> {
       },
     );
 
+    let Ok(advance_2) = self.advance_width_delta(gid, coords, advance);
+
+    Ok(advance_2)
+  }
+
+  fn advance_width_delta(
+    &self,
+    gid: GlyphId,
+    coords: &'a [F2Dot14],
+    advance: i32,
+  ) -> core::result::Result<i32, console_core_never::Never> {
     match (coords.is_empty(), &self.hvar) {
       (false, Some(hvar)) => {
-        {
-          let amount = match hvar.advance_width_delta(gid, coords).map(|delta| {
-            let Ok(value) = delta.to_i32();
-            value
-          }) {
-            Ok(value) => value,
-            Err(_missing_variation_delta) => 0,
-          };
-          advance = i32::wrapping_add(advance, amount);
+        let amount = match hvar.advance_width_delta(gid, coords).map(|delta| {
+          let Ok(value) = delta.to_i32();
+          value
+        }) {
+          Ok(value) => value,
+          Err(_missing_variation_delta) => 0,
         };
-      }
-      _ => {}
-    }
 
-    Ok(advance)
+        Ok(i32::wrapping_add(advance, amount))
+      }
+      _ => Ok(advance),
+    }
   }
 
   #[doc = " Returns the left side bearing (in font units) for the given glyph and"]
@@ -80,7 +96,7 @@ impl<'a> GlyphHMetrics<'a> {
     gid: GlyphId,
     coords: &'a [F2Dot14],
   ) -> core::result::Result<i32, console_core_never::Never> {
-    let Ok(mut lsb) = console_core_number_conversion::wrapped::<_, i32>(
+    let Ok(lsb) = console_core_number_conversion::wrapped::<_, i32>(
       match match self.hmtx.side_bearing(gid) {
         Ok(value) => value,
         Err(_missing_glyph_metric) => Default::default(),
@@ -90,22 +106,30 @@ impl<'a> GlyphHMetrics<'a> {
       },
     );
 
+    let Ok(lsb_2) = self.lsb_delta(gid, coords, lsb);
+
+    Ok(lsb_2)
+  }
+
+  fn lsb_delta(
+    &self,
+    gid: GlyphId,
+    coords: &'a [F2Dot14],
+    lsb: i32,
+  ) -> core::result::Result<i32, console_core_never::Never> {
     match (coords.is_empty(), &self.hvar) {
       (false, Some(hvar)) => {
-        {
-          let amount = match hvar.lsb_delta(gid, coords).map(|delta| {
-            let Ok(value) = delta.to_i32();
-            value
-          }) {
-            Ok(value) => value,
-            Err(_missing_variation_delta) => 0,
-          };
-          lsb = i32::wrapping_add(lsb, amount);
+        let amount = match hvar.lsb_delta(gid, coords).map(|delta| {
+          let Ok(value) = delta.to_i32();
+          value
+        }) {
+          Ok(value) => value,
+          Err(_missing_variation_delta) => 0,
         };
-      }
-      _ => {}
-    }
 
-    Ok(lsb)
+        Ok(i32::wrapping_add(lsb, amount))
+      }
+      _ => Ok(lsb),
+    }
   }
 }

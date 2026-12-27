@@ -1,5 +1,6 @@
 //! TrueType outline types.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::explicit_answers::Flag;
 use console_core_never::Never;
 use core::mem::size_of;
@@ -89,32 +90,32 @@ impl Outline<'_> {
     {
       let Ok(fixed_index) =
         console_core_number_conversion::fixed_index(size_of::<Point<F26Dot6>>());
-      let amount = u64::saturating_mul(self.points, fixed_index);
-      size = u64::saturating_add(size, amount);
+      let amount = u64::within_limits_multiply(self.points, fixed_index);
+      size = u64::within_limits_add(size, amount);
     };
 
     {
       let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<Point<i32>>());
-      let amount = u64::saturating_mul(
-        u64::saturating_mul(self.max_other_points, fixed_index),
+      let amount = u64::within_limits_multiply(
+        u64::within_limits_multiply(self.max_other_points, fixed_index),
         match Flag::from(hinting_2) {
           Flag::Set => 2,
           Flag::Clear => 1,
         },
       );
-      size = u64::saturating_add(size, amount);
+      size = u64::within_limits_add(size, amount);
     };
 
     {
       let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<u16>());
-      let amount = u64::saturating_mul(self.contours, fixed_index);
-      size = u64::saturating_add(size, amount);
+      let amount = u64::within_limits_multiply(self.contours, fixed_index);
+      size = u64::within_limits_add(size, amount);
     };
 
     {
       let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<PointFlags>());
-      let amount = u64::saturating_mul(self.points, fixed_index);
-      size = u64::saturating_add(size, amount);
+      let amount = u64::within_limits_multiply(self.points, fixed_index);
+      size = u64::within_limits_add(size, amount);
     };
 
     match Flag::from(self.has_variations) {
@@ -122,22 +123,22 @@ impl Outline<'_> {
         {
           let Ok(fixed_index) =
             console_core_number_conversion::fixed_index(size_of::<Point<Fixed>>());
-          let amount = u64::saturating_mul(self.max_simple_points, fixed_index);
-          size = u64::saturating_add(size, amount);
+          let amount = u64::within_limits_multiply(self.max_simple_points, fixed_index);
+          size = u64::within_limits_add(size, amount);
         };
 
         {
           let Ok(fixed_index) =
             console_core_number_conversion::fixed_index(size_of::<Point<Fixed>>());
-          let amount = u64::saturating_mul(self.max_simple_points, fixed_index);
-          size = u64::saturating_add(size, amount);
+          let amount = u64::within_limits_multiply(self.max_simple_points, fixed_index);
+          size = u64::within_limits_add(size, amount);
         };
 
         {
           let Ok(fixed_index) =
             console_core_number_conversion::fixed_index(size_of::<Point<Fixed>>());
-          let amount = u64::saturating_mul(self.max_component_delta_stack, fixed_index);
-          size = u64::saturating_add(size, amount);
+          let amount = u64::within_limits_multiply(self.max_component_delta_stack, fixed_index);
+          size = u64::within_limits_add(size, amount);
         };
       }
       Flag::Clear => {}
@@ -147,31 +148,31 @@ impl Outline<'_> {
       Flag::Set => {
         {
           let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<i32>());
-          let amount = u64::saturating_mul(self.max_stack, fixed_index);
-          size = u64::saturating_add(size, amount);
+          let amount = u64::within_limits_multiply(self.max_stack, fixed_index);
+          size = u64::within_limits_add(size, amount);
         };
 
         {
           let amount =
-            u64::saturating_mul(u64::saturating_add(self.cvt_count, self.storage_count), {
+            u64::within_limits_multiply(u64::within_limits_add(self.cvt_count, self.storage_count), {
               let Ok(converted) = console_core_number_conversion::fixed_index(size_of::<i32>());
               converted
             });
-          size = u64::saturating_add(size, amount);
+          size = u64::within_limits_add(size, amount);
         };
 
         {
           let Ok(fixed_index) =
             console_core_number_conversion::fixed_index(size_of::<Point<F26Dot6>>());
-          let amount = u64::saturating_mul(
+          let amount = u64::within_limits_multiply(
             self.max_twilight_points,
-            u64::saturating_add(u64::saturating_mul(fixed_index, 2), {
+            u64::within_limits_add(u64::within_limits_multiply(fixed_index, 2), {
               let Ok(converted) =
                 console_core_number_conversion::fixed_index(size_of::<PointFlags>());
               converted
             }),
           );
-          size = u64::saturating_add(size, amount);
+          size = u64::within_limits_add(size, amount);
         };
       }
       Flag::Clear => {}
@@ -183,7 +184,7 @@ impl Outline<'_> {
         {
           let Ok(amount) =
             ::console_core_number_conversion::fixed_index(core::mem::align_of::<i32>());
-          size = u64::saturating_add(size, {
+          size = u64::within_limits_add(size, {
             let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
               match ::console_core_number_conversion::index(amount) {
                 Ok(native_position_) => native_position_,

@@ -30,6 +30,8 @@
 //! arithmetic cannot make. The `migrations.md` note in Orbit is the rest,
 //! including what is still written by hand.
 
+use crate::up_to_date::UpToDate;
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -46,20 +48,6 @@ use crate::machine;
 use crate::machines;
 use crate::manifest::{Configuration, Manifest, Reading, Section, Written};
 use crate::unapplied::Unapplied;
-
-enum ManifestContent {
-  Matches,
-  Differs,
-}
-
-impl From<bool> for ManifestContent {
-  fn from(matches: bool) -> Self {
-    match matches {
-      true => Self::Matches,
-      false => Self::Differs,
-    }
-  }
-}
 
 enum AtticContents {
   Matches,
@@ -153,8 +141,8 @@ pub fn leftovers(
   Ok(
     ever
       .into_iter()
-      .filter(|(holds, _)| !held_now.contains_key(holds))
-      .filter(|(holds, _)| !answered.contains(holds))
+      .reject(|(holds, _)| held_now.contains_key(holds))
+      .reject(|(holds, _)| answered.contains(holds))
       .map(|(_, placed)| placed)
       .collect(),
   )
@@ -249,16 +237,16 @@ pub fn status(
     Err(_unreadable) => return Ok(Standing::Invalid),
   };
 
-  let shipped = versions.iter().any(|version| {
+  for version in versions.iter() {
     let Ok(content) = install::content_on_machine(version, user);
 
-    content == held
-  });
+    match UpToDate::contents(&content, &held) {
+      Ok(UpToDate::Yes) => return Ok(Standing::Left),
+      Ok(UpToDate::No) => {}
+    }
+  }
 
-  Ok(match ManifestContent::from(shipped) {
-    ManifestContent::Matches => Standing::Left,
-    ManifestContent::Differs => Standing::Edited,
-  })
+  Ok(Standing::Edited)
 }
 
 pub(crate) struct AtticEntry<'a>(&'a Path);
@@ -400,22 +388,22 @@ fn status_of(
 
       stands
     }
-    Left::Enabled(unit) => {
-      let Ok((enabled, _active)) = machine::unit_state(unit);
+    Left::Enabled(unit) => return unit_status(unit, UnitState::Enabled),
+    Left::Masked(unit) => return unit_status(unit, UnitState::Masked),
+  })
+}
 
-      match enabled.as_str() {
-        "enabled" => Standing::Left,
-        _ => Standing::Gone,
-      }
-    }
-    Left::Masked(unit) => {
-      let Ok((enabled, _active)) = machine::unit_state(unit);
+enum UnitState {
+  Enabled,
+  Masked,
+}
 
-      match enabled.as_str() {
-        "masked" => Standing::Left,
-        _ => Standing::Gone,
-      }
-    }
+fn unit_status(unit: &str, expected: UnitState) -> Result<Standing, Never> {
+  let Ok((enabled, _active)) = machine::unit_state(unit);
+
+  Ok(match (expected, enabled.as_str()) {
+    (UnitState::Enabled, "enabled") | (UnitState::Masked, "masked") => Standing::Left,
+    (UnitState::Enabled | UnitState::Masked, _) => Standing::Gone,
   })
 }
 
@@ -445,6 +433,13 @@ impl std::fmt::Display for Unread {
 fn recorded(root: &Path) -> Result<(Vec<Recorded>, Vec<Unread>), Unapplied> {
   let kept = generations::read(Path::new(generations::KEPT))?;
   let commits: BTreeSet<String> = kept.into_iter().map(|one| one.commit).collect();
+  recorded_continued(root, commits)
+}
+
+fn recorded_continued(
+  root: &Path,
+  commits: BTreeSet<String>,
+) -> Result<(Vec<Recorded>, Vec<Unread>), Unapplied> {
   let mut recorded = Vec::new();
   let mut unread = Vec::new();
 

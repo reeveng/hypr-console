@@ -2,6 +2,7 @@
 
 #![cfg(target_arch = "aarch64")]
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_number_conversion::{fixed_index, index};
 use core::arch::aarch64::*;
 use core::convert::Infallible;
@@ -174,7 +175,7 @@ fn filter_8tap_neon<const SHIFT: i32>(
   let Ok(source_count) = fixed_index(source.len());
   let Ok(output_count) = fixed_index(output.len());
   let available = source_count
-    .saturating_sub(taps.step.saturating_mul(7))
+    .within_limits_subtract(taps.step.within_limits_multiply(7))
     .min(output_count);
   let count = available & !7;
   let bias = vdupq_n_s32(i32::from(taps.bias));

@@ -44,14 +44,16 @@
 //! happened to take, can be found in the history rather than on the day it
 //! blocks a deploy. A skipped check did not run, so it writes nothing.
 
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::sync::Mutex;
 
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, ValidationError};
 use console_core_never::Never;
-use console_core_time::monotonic_time;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_core_time::{Duration, monotonic_time};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use console_response_times::{LocalTiming, Note, Wait, Waiting};
 use console_test_checks::{CHECKS, Unchecked, select};
 use console_test_stages::checking::{self, Check, How, Stage};
@@ -197,28 +199,31 @@ impl Ansi {
 }
 
 fn main() -> std::process::ExitCode {
-  let ink = match OutputStyle::from(std::io::stdout().is_terminal()) {
-    OutputStyle::Colored => COLORED,
-    OutputStyle::Plain => PLAIN,
-  };
-
+  let Ok(ink) = ink_of();
   let words: Vec<String> = std::env::args().skip(1).collect();
-  let asked = match parse_arguments(&words) {
-    Ok(asked) => asked,
+
+  match parse_arguments(&words) {
+    Ok(asked) => match run(asked, &ink) {
+      Ok(code) => code,
+      Err(why) => {
+        eprintln!("{why}");
+
+        std::process::ExitCode::FAILURE
+      }
+    },
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return std::process::ExitCode::from(code);
-    }
-  };
-
-  match run(asked, &ink) {
-    Ok(code) => code,
-    Err(why) => {
-      eprintln!("{why}");
-      std::process::ExitCode::from(1)
+      std::process::ExitCode::from(code)
     }
   }
+}
+
+fn ink_of() -> Result<Ansi, Never> {
+  Ok(match OutputStyle::from(std::io::stdout().is_terminal()) {
+    OutputStyle::Colored => COLORED,
+    OutputStyle::Plain => PLAIN,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,7 +262,7 @@ fn say(
   let Ok(why) = how.why();
 
   let tally = counted.entry(name).or_insert(0);
-  *tally = tally.saturating_add(1);
+  *tally = tally.within_limits_add(1);
 
   let aside = match why.len() {
     0 => String::new(),
@@ -290,83 +295,131 @@ fn kept_up(host: &str, touching: DryRun) -> Result<Option<console_awake::Staying
   })
 }
 
-fn check_with_progress(
-  stage: &mut Device<'_>,
-  watch: &Mutex<watching::Watching>,
+struct DevicePass<'a, 'b> {
+  stage: &'a mut Device<'b>,
+  watch: &'a Mutex<watching::Watching>,
   ordered: Vec<&'static Check>,
-  ahead: &mut Ahead,
-  lengths: &mut lasting::Lengths,
-  counted: &mut BTreeMap<&'static str, u32>,
-  ink: &Ansi,
-) -> Result<(u32, Vec<String>), Never> {
-  let mut progress = (stage, ahead, lengths, counted);
-  let drawing = watching::while_drawing(
-    watch,
-    &mut progress,
-    |(device, estimate, durations, tally)| {
-      let mut passed_count = 0_u32;
-      let mut failed_names = Vec::new();
+  ahead: &'a mut Ahead,
+  lengths: &'a mut lasting::Lengths,
+  counted: &'a mut BTreeMap<&'static str, u32>,
+  ink: &'a Ansi,
+}
 
-      for check in ordered {
-        let Ok(()) = watching::on(watch, estimate, check.name);
-        let Ok(()) = watching::show_progress(device, estimate, check.name);
+enum Keep {
+  Going,
+  Stop,
+}
 
-        let Ok(started) = SystemMonotonicClock::run(monotonic_time());
-        let Ok(timing) = timing(check);
-        let Ok(how) = checking::device(check, device);
-        let Ok(()) = timed(timing, DEVICE, &how);
-        let Ok(finished) = SystemMonotonicClock::run(monotonic_time());
-        let took = finished.saturating_duration_since(started);
-        let Ok(stop) = stopping::stop_state();
+fn check_with_progress(pass: &mut DevicePass<'_, '_>) -> Result<(u32, Vec<String>), Never> {
+  let drawing = watching::while_drawing(pass.watch, pass, press_all);
+  let Ok((result, drawing_fault)) = watching::LocalDrawing::run(drawing);
+  let Ok(()) = note_drawing(drawing_fault);
 
-        match stop {
-          Stop::Requested => {
-            let Ok(()) = watching::quietly_handed(watch, tally, |final_tally| {
-              let Ok(()) = say(final_tally, ink, check, How::Skipped("stopped".to_string()));
-            });
+  result
+}
 
-            break;
-          }
-          Stop::No => {}
-        }
-
-        match &how {
-          How::Ok => {
-            let Ok(()) = durations.learned(check.name, took);
-          }
-          How::Failed(_) | How::Skipped(_) => {}
-          How::Would => {}
-        }
-
-        let Ok(()) = estimate.finished(took);
-
-        match &how {
-          How::Failed(_why) => failed_names.push(check.name.to_string()),
-          How::Ok => passed_count = passed_count.saturating_add(1),
-          How::Skipped(_) | How::Would => {}
-        }
-
-        let Ok(()) = watching::quietly_handed(watch, tally, |reported| {
-          let Ok(()) = say(reported, ink, check, how);
-        });
-      }
-
-      (passed_count, failed_names)
-    },
-  );
-  let Ok(((passed, failed), drawing_fault)) = watching::LocalDrawing::run(drawing);
-
+fn note_drawing(drawing_fault: Option<watching::DrawingFault>) -> Result<(), Never> {
   match drawing_fault {
     Some(watching::DrawingFault::Start(fault)) => {
       eprintln!("console-check: could not start terminal progress: {fault}");
+
+      Ok(())
     }
     Some(watching::DrawingFault::Panic(fault)) => {
       eprintln!("console-check: the terminal progress worker {fault}");
+
+      Ok(())
     }
-    None => {}
+    None => Ok(()),
+  }
+}
+
+struct Tally {
+  passed_count: u32,
+  failed_names: Vec<String>,
+}
+
+fn press_all(pass: &mut DevicePass<'_, '_>) -> Result<(u32, Vec<String>), Never> {
+  let ordered = std::mem::take(&mut pass.ordered);
+  let mut tally = Tally {
+    passed_count: 0,
+    failed_names: Vec::new(),
+  };
+
+  for check in ordered {
+    let Ok(keep) = one_device_check(pass, check, &mut tally);
+
+    match keep {
+      Keep::Going => {}
+      Keep::Stop => break,
+    }
   }
 
-  Ok((passed, failed))
+  Ok((tally.passed_count, tally.failed_names))
+}
+
+fn one_device_check(
+  pass: &mut DevicePass<'_, '_>,
+  check: &'static Check,
+  tally: &mut Tally,
+) -> Result<Keep, Never> {
+  let Ok(()) = watching::on(pass.watch, pass.ahead, check.name);
+  let Ok(()) = watching::show_progress(pass.stage, pass.ahead, check.name);
+  let Ok(started) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(timing) = timing(check);
+  let Ok(how) = checking::device(check, pass.stage);
+  let Ok(()) = timed(timing, DEVICE, &how);
+  let Ok(finished_at) = SystemMonotonicClock::run(monotonic_time());
+  let took = finished_at.time_since_or_zero(started);
+  let Ok(stop) = stopping::stop_state();
+
+  match stop {
+    Stop::Requested => {
+      let Ok(()) = watching::quietly_handed(pass.watch, pass.counted, |final_tally| {
+        let Ok(()) = say(final_tally, pass.ink, check, How::Skipped("stopped".to_string()));
+      });
+
+      Ok(Keep::Stop)
+    }
+    Stop::No => {
+      let Ok(()) = record_how(pass, check, how, took, tally);
+
+      Ok(Keep::Going)
+    }
+  }
+}
+
+fn record_how(
+  pass: &mut DevicePass<'_, '_>,
+  check: &'static Check,
+  how: How,
+  took: Duration,
+  tally: &mut Tally,
+) -> Result<(), Never> {
+  match &how {
+    How::Ok => {
+      let Ok(()) = pass.lengths.learned(check.name, took);
+    }
+    How::Failed(_) | How::Skipped(_) | How::Would => {}
+  }
+
+  let Ok(()) = pass.ahead.finished(took);
+  let Ok(()) = tally_how(check, &how, tally);
+  let Ok(()) = watching::quietly_handed(pass.watch, pass.counted, |reported| {
+    let Ok(()) = say(reported, pass.ink, check, how);
+  });
+
+  Ok(())
+}
+
+fn tally_how(check: &'static Check, how: &How, tally: &mut Tally) -> Result<(), Never> {
+  match how {
+    How::Failed(_why) => tally.failed_names.push(check.name.to_string()),
+    How::Ok => tally.passed_count = tally.passed_count.within_limits_add(1),
+    How::Skipped(_) | How::Would => {}
+  }
+
+  Ok(())
 }
 
 fn on_the_device(
@@ -380,122 +433,230 @@ fn on_the_device(
     RunMode::Apply => DryRun::Really,
   };
   let host = device::host()?;
-
-  let mut stage = Device::new(&host, touching)?;
+  let stage = Device::new(&host, touching)?;
   let Ok(_kept_up) = kept_up(&host, touching);
   let tier = Tier::from(asked.all || !asked.only.is_empty());
+  let Ok(running) = kept_checks(checks, tier, ink, counted);
+
+  device_run(
+    stage,
+    running,
+    DeviceAsk {
+      asked,
+      ink,
+      counted,
+    },
+  )
+}
+
+struct DeviceAsk<'a> {
+  asked: &'a Arguments,
+  ink: &'a Ansi,
+  counted: &'a mut BTreeMap<&'static str, u32>,
+}
+
+fn kept_checks(
+  checks: Vec<&'static Check>,
+  tier: Tier,
+  ink: &Ansi,
+  counted: &mut BTreeMap<&'static str, u32>,
+) -> Result<Vec<&'static Check>, Never> {
   let mut running: Vec<&'static Check> = Vec::new();
 
   for check in checks {
-    let Ok(spared) = spared(check, tier);
-
-    match spared {
-      Some(where_) => {
-        let Ok(name) = where_.name();
-
-        let Ok(()) = say(
-          counted,
-          ink,
-          check,
-          How::Skipped(format!("{name} answers this")),
-        );
-      }
-      None => running.push(check),
-    }
+    let Ok(()) = keep_or_skip(check, tier, ink, counted, &mut running);
   }
 
+  Ok(running)
+}
+
+fn keep_or_skip(
+  check: &'static Check,
+  tier: Tier,
+  ink: &Ansi,
+  counted: &mut BTreeMap<&'static str, u32>,
+  running: &mut Vec<&'static Check>,
+) -> Result<(), Never> {
+  let Ok(spared) = spared(check, tier);
+
+  match spared {
+    Some(where_) => {
+      let Ok(name) = where_.name();
+      let Ok(()) = say(
+        counted,
+        ink,
+        check,
+        How::Skipped(format!("{name} answers this")),
+      );
+
+      Ok(())
+    }
+    None => {
+      running.push(check);
+
+      Ok(())
+    }
+  }
+}
+
+fn device_run(
+  mut stage: Device<'_>,
+  running: Vec<&'static Check>,
+  ask: DeviceAsk<'_>,
+) -> Result<(), Unchecked> {
   let Ok(mut lengths) = lasting::read_from(&mut stage);
   let Ok(ordered) = lengths.longest_first(&running);
   let Ok(mut ahead) = Ahead::of(&lengths, &ordered);
   let Ok(whole) = ahead.whole();
+  let Ok(()) = say_about(whole, ask.ink);
+  let Ok(()) = stopping::caught();
+  let Ok(was) = observed_before(ask.asked, &mut stage, ask.ink);
 
+  pressed_through(
+    stage,
+    ask,
+    DevicePress {
+      ordered,
+      ahead: &mut ahead,
+      lengths: &mut lengths,
+      was,
+    },
+  )
+}
+
+struct DevicePress<'a> {
+  ordered: Vec<&'static Check>,
+  ahead: &'a mut Ahead,
+  lengths: &'a mut lasting::Lengths,
+  was: Option<putting_back::Found>,
+}
+
+fn say_about(whole: Option<Duration>, ink: &Ansi) -> Result<(), Never> {
   match whole {
     Some(whole_2) => {
       let Ok(about) = lasting::about(whole_2);
-
       println!("{}  about {about}{}", ink.dim, ink.off);
+
+      Ok(())
     }
-    None => {}
+    None => Ok(()),
   }
+}
 
-  let Ok(()) = stopping::caught();
-
-  let was = match RunMode::from(asked.dry_run) {
+fn observed_before(
+  asked: &Arguments,
+  stage: &mut Device<'_>,
+  ink: &Ansi,
+) -> Result<Option<putting_back::Found>, Never> {
+  Ok(match RunMode::from(asked.dry_run) {
     RunMode::DryRun => None,
     RunMode::Apply => {
-      let Ok(was) = putting_back::observe(&mut stage);
-      let Ok(silenced) = putting_back::silence(&mut stage);
-
-      match silenced {
-        console_test_stages::device::Outcome::Happened => {}
-        console_test_stages::device::Outcome::RanOut => {
-          println!(
-            "{}the sound would not go down, so this run is heard{}",
-            ink.dim, ink.off
-          );
-        }
-      }
+      let Ok(was) = putting_back::observe(stage);
+      let Ok(silenced) = putting_back::silence(stage);
+      let Ok(()) = sound_went_down(silenced, ink);
 
       Some(was)
     }
-  };
-  let Ok(many) = console_core_number_conversion::fitted::<_, u32>(ordered.len());
-  let Ok(starting) = watching::starting(many, &ahead);
-  let Ok(card) = watching::notify(&mut stage, &starting);
+  })
+}
+
+fn sound_went_down(
+  silenced: console_test_stages::device::Outcome,
+  ink: &Ansi,
+) -> Result<(), Never> {
+  match silenced {
+    console_test_stages::device::Outcome::Happened => Ok(()),
+    console_test_stages::device::Outcome::RanOut => {
+      println!(
+        "{}the sound would not go down, so this run is heard{}",
+        ink.dim, ink.off
+      );
+
+      Ok(())
+    }
+  }
+}
+
+fn pressed_through(
+  mut device: Device<'_>,
+  ask: DeviceAsk<'_>,
+  press: DevicePress<'_>,
+) -> Result<(), Unchecked> {
+  let Ok(many) = console_core_number_conversion::fitted::<_, u32>(press.ordered.len());
+  let Ok(starting) = watching::starting(many, press.ahead);
+  let Ok(card) = watching::notify(&mut device, &starting);
   let Ok(began) = SystemMonotonicClock::run(monotonic_time());
   let Ok(watch_state) = watching::Watching::of(many, began);
   let watch = Mutex::new(watch_state);
+  let mut stage = device;
   let Ok(()) = stage.set_watching(&watch);
-  let Ok((passed, failed)) = check_with_progress(
-    &mut stage,
-    &watch,
-    ordered,
-    &mut ahead,
-    &mut lengths,
-    counted,
-    ink,
-  );
-
+  let Ok((passed, failed)) = check_with_progress(&mut DevicePass {
+    stage: &mut stage,
+    watch: &watch,
+    ordered: press.ordered,
+    ahead: press.ahead,
+    lengths: press.lengths,
+    counted: ask.counted,
+    ink: ask.ink,
+  });
   let Ok(()) = stopping::no_longer();
-
-  match was {
-    Some(was_2) => {
-      let Ok(handed) = putting_back::back(&mut stage, &was_2);
-      let Ok(said) = putting_back::summarize(&handed);
-      let Ok(()) = watching::quietly(&watch, || {
-        println!("{}{said}{}", ink.dim, ink.off);
-      });
-    }
-    None => {}
-  }
-
+  let Ok(()) = put_back(&mut stage, &watch, ask.ink, press.was);
   let Ok(()) = watching::done_showing(&mut stage);
-  let Ok(()) = lasting::keep(&mut stage, &lengths);
-  let Ok(finished) = SystemMonotonicClock::run(monotonic_time());
+  let Ok(()) = lasting::keep(&mut stage, press.lengths);
+  let Ok(finished_at) = SystemMonotonicClock::run(monotonic_time());
   let Ok(ended) = watching::ended(
     passed,
     &failed,
-    finished.saturating_duration_since(began),
+    finished_at.time_since_or_zero(began),
     card,
   );
   let ::core::result::Result::Ok(_) = watching::notify(&mut stage, &ended);
 
+  finish_stage(ask.asked, &mut stage, ask.ink)
+}
+
+fn put_back(
+  stage: &mut Device<'_>,
+  watch: &Mutex<watching::Watching>,
+  ink: &Ansi,
+  was: Option<putting_back::Found>,
+) -> Result<(), Never> {
+  match was {
+    Some(was_2) => {
+      let Ok(handed) = putting_back::back(stage, &was_2);
+      let Ok(said) = putting_back::summarize(&handed);
+      let Ok(()) = watching::quietly(watch, || {
+        println!("{}{said}{}", ink.dim, ink.off);
+      });
+
+      Ok(())
+    }
+    None => Ok(()),
+  }
+}
+
+fn finish_stage(
+  asked: &Arguments,
+  stage: &mut Device<'_>,
+  ink: &Ansi,
+) -> Result<(), Unchecked> {
   match RunMode::from(asked.dry_run) {
     RunMode::DryRun => {
       println!("\n{}it would have run:{}", ink.yellow, ink.off);
-
       let Ok(commands) = stage.done();
 
       for command in commands {
         println!("  {command}");
       }
+
+      Ok(())
     }
     RunMode::Apply => {
       let Ok(()) = stage.close();
+
+      Ok(())
     }
   }
-
-  Ok(())
 }
 
 fn here(check: &Check) -> Result<How, Unchecked> {
@@ -535,96 +696,145 @@ fn timed(mut timing: Waiting, stage: &str, how: &How) -> Result<(), Never> {
 }
 
 fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked> {
-  let checks = match (asked.only.as_slice(), asked.list, asked.all) {
+  let checks = chosen_checks(&asked)?;
+
+  match checks.len() {
+    0 => Err(Unchecked::NoSuchCheck),
+    1.. => after_select(asked, ink, checks),
+  }
+}
+
+fn chosen_checks(asked: &Arguments) -> Result<Vec<&'static Check>, Unchecked> {
+  Ok(match (asked.only.as_slice(), asked.list, asked.all) {
     ([], Presence::Present, _) | ([], _, true) => CHECKS.to_vec(),
     _ => {
       let Ok(selected) = select(&asked.only);
+
       selected
     }
-  };
+  })
+}
 
-  match checks.len() {
-    0 => return Err(Unchecked::NoSuchCheck),
-    1.. => {}
-  }
-
+fn after_select(
+  asked: Arguments,
+  ink: &Ansi,
+  checks: Vec<&'static Check>,
+) -> Result<std::process::ExitCode, Unchecked> {
   match asked.list {
-    Presence::Present => {
-      for check in &checks {
-        println!("{:<28} {}", check.name, check.about);
-      }
+    Presence::Present => listed(&checks),
+    Presence::Absent => staged(asked, ink, checks),
+  }
+}
 
-      return Ok(std::process::ExitCode::SUCCESS);
-    }
-    Presence::Absent => {}
+fn listed(checks: &[&'static Check]) -> Result<std::process::ExitCode, Unchecked> {
+  for check in checks {
+    println!("{:<28} {}", check.name, check.about);
   }
 
+  Ok(std::process::ExitCode::SUCCESS)
+}
+
+fn staged(
+  asked: Arguments,
+  ink: &Ansi,
+  checks: Vec<&'static Check>,
+) -> Result<std::process::ExitCode, Unchecked> {
   match (asked.stage.as_str(), asked.yes, asked.dry_run) {
-    (DEVICE, false, false) => {
-      return Err(Unchecked::SomeonesMachine);
-    }
-    _ => {}
+    (DEVICE, false, false) => Err(Unchecked::SomeonesMachine),
+    _ => run_stage(asked, ink, checks),
   }
+}
 
+fn run_stage(
+  asked: Arguments,
+  ink: &Ansi,
+  checks: Vec<&'static Check>,
+) -> Result<std::process::ExitCode, Unchecked> {
   let mut counted: BTreeMap<&'static str, u32> = BTreeMap::new();
+  let () = dispatch_stage(&asked, ink, checks, &mut counted)?;
 
+  summarize(&counted)
+}
+
+fn dispatch_stage(
+  asked: &Arguments,
+  ink: &Ansi,
+  checks: Vec<&'static Check>,
+  counted: &mut BTreeMap<&'static str, u32>,
+) -> Result<(), Unchecked> {
   match asked.stage.as_str() {
-    DEVICE => {
-      on_the_device(&asked, checks, ink, &mut counted)?;
-    }
-    DESKTOP => {
-      let marker = std::path::Path::new("/etc").join("console-test-vm");
-      let _ = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(marker),
-      )
-      .map_err(|_| {
-        Unchecked::Machine(std::io::Error::other(
-          "run desktop checks with just test e2e-desktop",
-        ))
-      })?;
-      let Ok(mut stage) = Desktop::new();
+    DEVICE => on_the_device(asked, checks, ink, counted),
+    DESKTOP => desktop_checks(checks, ink, counted),
+    _ => here_checks(checks, ink, counted),
+  }
+}
 
-      for check in checks {
-        let Ok(timing) = timing(check);
-        let Ok(how) = checking::desktop(check, &mut stage);
-        let Ok(()) = timed(timing, DESKTOP, &how);
+fn desktop_checks(
+  checks: Vec<&'static Check>,
+  ink: &Ansi,
+  counted: &mut BTreeMap<&'static str, u32>,
+) -> Result<(), Unchecked> {
+  let marker = std::path::Path::new("/etc").join("console-test-vm");
+  let _ = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(marker),
+  )
+  .map_err(|_| {
+    Unchecked::Machine(std::io::Error::other(
+      "run desktop checks with just test e2e-desktop",
+    ))
+  })?;
+  let Ok(mut stage) = Desktop::new();
 
-        let Ok(()) = say(&mut counted, ink, check, how);
-      }
-
-      let Ok(()) = stage.close();
-    }
-    _ => {
-      let Ok(cores) = SystemProcessorBudget::run(cores());
-      let ran = console_concurrency::map(cores, &checks, |check| here(check));
-      let ran_2 = ran.map_err(Unchecked::Concurrently)?;
-
-      for (check, how) in checks.into_iter().zip(ran_2) {
-        let how_2 = how?;
-
-        let Ok(()) = say(&mut counted, ink, check, how_2);
-      }
-    }
+  for check in checks {
+    let Ok(timing) = timing(check);
+    let Ok(how) = checking::desktop(check, &mut stage);
+    let Ok(()) = timed(timing, DESKTOP, &how);
+    let Ok(()) = say(counted, ink, check, how);
   }
 
-  let many = |how: &str| match counted.get(how).copied() {
+  let Ok(()) = stage.close();
+
+  Ok(())
+}
+
+fn here_checks(
+  checks: Vec<&'static Check>,
+  ink: &Ansi,
+  counted: &mut BTreeMap<&'static str, u32>,
+) -> Result<(), Unchecked> {
+  let Ok(cores) = SystemProcessorBudget::run(cores());
+  let ran = console_concurrency::map(cores, &checks, |check| here(check));
+  let ran_2 = ran.map_err(Unchecked::Concurrently)?;
+
+  for (check, how) in checks.into_iter().zip(ran_2) {
+    let how_2 = how?;
+    let Ok(()) = say(counted, ink, check, how_2);
+  }
+
+  Ok(())
+}
+
+fn many_of(counted: &BTreeMap<&'static str, u32>, how: &str) -> Result<u32, Never> {
+  Ok(match counted.get(how).copied() {
     Some(many) => many,
     None => NONE_OF_THEM,
-  };
-  let would = match many("would") {
+  })
+}
+
+fn summarize(counted: &BTreeMap<&'static str, u32>) -> Result<std::process::ExitCode, Unchecked> {
+  let Ok(would_count) = many_of(counted, "would");
+  let would = match would_count {
     0 => String::new(),
     would => format!(", {would} would run"),
   };
-  println!(
-    "\n{} ok, {} failed, {} skipped{would}",
-    many("ok"),
-    many("failed"),
-    many("skipped")
-  );
-
+  let Ok(ok) = many_of(counted, "ok");
+  let Ok(failed) = many_of(counted, "failed");
+  let Ok(skipped) = many_of(counted, "skipped");
+  println!("\n{ok} ok, {failed} failed, {skipped} skipped{would}");
   let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
+  let Ok(failed_count) = many_of(counted, "failed");
 
-  Ok(match many("failed") {
+  Ok(match failed_count {
     0 => std::process::ExitCode::SUCCESS,
     _ => std::process::ExitCode::from(1),
   })

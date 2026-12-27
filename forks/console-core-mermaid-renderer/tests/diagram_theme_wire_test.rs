@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_render::diagram_theme::{
     CanvasPaint, DiagramThemeCompiler, DiagramThemeSpec, Specified, TextStylePatch,
     ThemeCompileError, ThemeCompileValidationError, ThemeResourceLimitExceeded,
@@ -287,7 +288,7 @@ fn parser_aliases_and_unknown_ids_cannot_be_used_as_logical_theme_scopes() {
     for id in model_family_capabilities()
         .iter()
         .map(|fact| fact.diagram_type)
-        .filter(|id| DiagramFamilyId::from_id(id).is_none())
+        .reject(|id| DiagramFamilyId::from_id(id).is_some())
         .chain(["future-family"])
     {
         for (spec, field) in [

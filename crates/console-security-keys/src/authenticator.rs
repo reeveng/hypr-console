@@ -1,6 +1,7 @@
 //! Validate CBOR-wrapped authenticator data before sending it to the relying party.
 //! The relying party still verifies the challenge, origin and signature.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::{Challenge, Register, Registration, Verification};
 use console_core_checksums::sha256;
 use console_core_number_conversion::{fixed_index, index};
@@ -39,7 +40,7 @@ pub fn attestation(request: &Register<'_>, bytes: &[u8], id: &[u8]) -> io::Resul
   let size = data.get(53..55).ok_or(io::ErrorKind::InvalidData)?;
   let pair = size.try_into().map_err(io::Error::other)?;
   let length = u16::from_be_bytes(pair);
-  let Ok(end) = index(55_u32.saturating_add(u32::from(length)));
+  let Ok(end) = index(55_u32.within_limits_add(u32::from(length)));
 
   (flags & 64 != 0
     && data.get(55..end) == Some(id)

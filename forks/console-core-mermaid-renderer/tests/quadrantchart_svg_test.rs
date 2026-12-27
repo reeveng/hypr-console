@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 type FamilyFixture = (
     merman_model::presentation::PresentationDiagram,
     merman_render::LayoutOptions,
@@ -184,7 +186,7 @@ fn quadrantchart_point_fills(svg: &str) -> Vec<(String, String)> {
     let document = roxmltree::Document::parse(svg).expect("valid themed Quadrant Chart SVG XML");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("data-point"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("data-point"))
         .map(|point| {
             let circle = point
                 .children()
@@ -452,7 +454,7 @@ fn quadrantchart_font_size_is_unsupported_without_recreating_legacy_projection()
         roxmltree::Document::parse(rendered.svg()).expect("valid Quadrant Chart SVG XML");
     let font_sizes = document
         .descendants()
-        .filter(|node| node.has_tag_name("text"))
+        .reject(|node| !node.has_tag_name("text"))
         .map(|node| {
             node.attribute("font-size")
                 .expect("Quadrant Chart text terminals have role-local font sizes")
@@ -1041,8 +1043,8 @@ fn quadrant_text_fills(svg: &str) -> std::collections::BTreeMap<String, String> 
     roxmltree::Document::parse(svg)
         .unwrap()
         .descendants()
-        .filter(|node| node.has_tag_name("text"))
-        .filter_map(|node| {
+        .reject(|node| !node.has_tag_name("text"))
+        .flat_map(|node| {
             Some((
                 node.text()?.to_string(),
                 node.attribute("fill")?.to_string(),
@@ -1557,7 +1559,7 @@ fn quadrantchart_axis_fill_preserves_legacy_border_fallback_and_stroke_ownership
                     .expect("visible border group");
                 let lines = border
                     .children()
-                    .filter(|node| node.has_tag_name("line"))
+                    .reject(|node| !node.has_tag_name("line"))
                     .collect::<Vec<_>>();
                 assert_eq!(lines.len(), 6);
                 for line in lines {
@@ -1688,7 +1690,7 @@ fn quadrantchart_axis_border_and_label_owners_are_independent() {
             .unwrap();
         for (i, line) in border
             .children()
-            .filter(|node| node.has_tag_name("line"))
+            .reject(|node| !node.has_tag_name("line"))
             .enumerate()
         {
             let expected = if i < 4 { "#fedcba" } else { "#2468ac" };

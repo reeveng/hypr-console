@@ -48,7 +48,7 @@ fn write_scoped_sequence_defs_fragment(
     while cursor < fragment.len() {
         let next = SEQUENCE_SCOPED_DEF_IDS
             .iter()
-            .filter_map(|&(needle, local_id)| {
+            .flat_map(|&(needle, local_id)| {
                 fragment[cursor..]
                     .find(needle)
                     .map(|offset| (cursor.wrapping_add(offset), needle, local_id))

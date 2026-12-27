@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{
     config_bool, config_diagram_look, config_f64, config_f64_css_px, config_f64_explicit_css_px,
     config_string,
@@ -137,7 +138,7 @@ impl<'a> ClassConfigView<'a> {
     fn layout_spacing(&self, key: &str) -> f64 {
         let renderer_spacing = match self
             .state_compat_f64(key)
-            .filter(|value| !::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
+            .reject(|value| ::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 50.0,
         };
@@ -173,7 +174,7 @@ impl<'a> ClassConfigView<'a> {
     #[must_use]
     fn interface_wrapping_width(&self) -> f64 {
         match self.flowchart_compat_f64("wrappingWidth")
-            .filter(|width| width.is_finite() && *width > 0.0) {
+            .reject(|width| !width.is_finite() || !(*width > 0.0)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => crate::text::MERMAID_CREATE_TEXT_DEFAULT_WIDTH_PX,
         }

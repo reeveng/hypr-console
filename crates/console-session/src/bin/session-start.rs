@@ -12,6 +12,8 @@ use console_core_places::LocalPlaces;
 use console_session::{
   LocalSessionCommands, radio, run_each, startup_commands, switching_compositor,
 };
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[path = "session-start/desktop.rs"]
@@ -21,28 +23,46 @@ mod rust_compositor;
 
 fn main() -> ExitCode {
   let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+  let Ok(exit) = chosen(&arguments);
 
-  let Ok(exit) = match arguments
-    .split_first()
-    .and_then(|(first, rest)| first.to_str().map(|name| (name, rest)))
-  {
-    Some(("--desktop", options)) => report(desktop::start(options).run(&mut LocalPlaces)),
-    Some((switching_compositor::REQUEST, [])) => report(
+  exit
+}
+
+fn chosen(arguments: &[OsString]) -> Result<ExitCode, Never> {
+  match arguments.split_first() {
+    Some((first, rest)) => named(first, rest, arguments),
+    None => legacy_startup(),
+  }
+}
+
+fn named(
+  first: &OsString,
+  rest: &[OsString],
+  arguments: &[OsString],
+) -> Result<ExitCode, Never> {
+  match first.to_str() {
+    Some(name) => dispatch(name, rest, arguments),
+    None => Ok(ExitCode::from(2)),
+  }
+}
+
+fn dispatch(
+  name: &str,
+  rest: &[OsString],
+  arguments: &[OsString],
+) -> Result<ExitCode, Never> {
+  match (name, rest) {
+    ("--desktop", options) => report(desktop::start(options).run(&mut LocalPlaces)),
+    (switching_compositor::REQUEST, []) => report(
       switching_compositor::request()
         .run(&mut (
           LocalPlaces,
-          console_operating_system_linux::unix_stream::LocalSocket,
+          console_operating_system::unix_stream::LocalSocket,
         ))
         .map_err(Into::into),
     ),
-    Some(_) => report(rust_compositor::start(&arguments)),
-    None => match arguments.as_slice() {
-      [] => legacy_startup(),
-      _invalid => Ok(ExitCode::from(2)),
-    },
-  };
-
-  exit
+    (_, _) => report(rust_compositor::start(arguments)),
+  }
 }
 
 #[must_use]
@@ -58,6 +78,13 @@ fn report(result: Result<(), Box<dyn std::error::Error>>) -> Result<ExitCode, Ne
 
 #[must_use]
 fn legacy_startup() -> Result<ExitCode, Never> {
+  match console_operating_system_palette::wear::here() {
+    Ok(()) => {}
+    Err(fault) => {
+      console_core_logging::warn!("session-start: wearing the theme: {fault}");
+    }
+  }
+
   let Ok(starting) = startup_commands();
   let Ok(()) = LocalSessionCommands::run(run_each("starting", &starting));
   let Ok(()) = putting_back();
@@ -68,41 +95,67 @@ fn legacy_startup() -> Result<ExitCode, Never> {
 fn putting_back() -> Result<(), Never> {
   let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
 
-  let runtime_3 = match runtime {
-    Some(runtime_2) => runtime_2,
-    None => return Ok(()),
-  };
+  match runtime {
+    Some(path) => restore_radio(path),
+    None => Ok(()),
+  }
+}
 
-  let before = match radio::LocalFiles::run(radio::load_saved(&runtime_3)) {
-    Ok(Some(before)) => before,
-    Ok(None) => return Ok(()),
+fn restore_radio(runtime: PathBuf) -> Result<(), Never> {
+  match radio::LocalFiles::run(radio::load_saved(&runtime)) {
+    Ok(saved) => loaded(runtime, saved),
     Err(fault) => {
       eprintln!("session-start: {fault}");
 
-      return Ok(());
+      Ok(())
     }
-  };
+  }
+}
 
-  let asked = match radio::query_radio().run(&mut radio::LocalBus) {
-    Ok(asked) => asked,
+fn loaded(runtime: PathBuf, saved: Option<radio::Radio>) -> Result<(), Never> {
+  match saved {
+    Some(before) => asked_radio(runtime, before),
+    None => Ok(()),
+  }
+}
+
+fn asked_radio(runtime: PathBuf, before: radio::Radio) -> Result<(), Never> {
+  match radio::query_radio().run(&mut radio::LocalBus) {
+    Ok(asked) => owed_power(runtime, before, asked),
     Err(fault) => {
       eprintln!("session-start: {fault}");
 
-      return Ok(());
+      Ok(())
     }
-  };
+  }
+}
 
+fn owed_power(runtime: PathBuf, before: radio::Radio, asked: radio::Radio) -> Result<(), Never> {
   let Ok(owed) = radio::putting_back(Some(before), asked);
 
   match owed {
-    Some(power) => match radio::power_radio(power).run(&mut radio::LocalBus) {
-      Ok(()) => {}
-      Err(fault) => eprintln!("session-start: {fault}"),
-    },
-    None => {}
+    Some(power) => {
+      let powered = radio::power_radio(power).run(&mut radio::LocalBus);
+
+      let Ok(()) = report_power(powered);
+
+      forgotten(&runtime)
+    }
+    None => forgotten(&runtime),
+  }
+}
+
+fn report_power(powered: Result<(), radio::Unkept>) -> Result<(), Never> {
+  match powered {
+    Ok(()) => {}
+    Err(fault) => eprintln!("session-start: {fault}"),
   }
 
-  match radio::LocalFiles::run(radio::forget(&runtime_3)) {
+  Ok(())
+}
+
+fn forgotten(runtime: &std::path::Path) -> Result<(), Never> {
+  match radio::LocalFiles::run(radio::forget(runtime)) {
     Ok(()) => {}
     Err(fault) => eprintln!("session-start: {fault}"),
   }

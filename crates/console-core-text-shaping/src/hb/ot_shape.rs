@@ -1427,12 +1427,8 @@ fn hide_default_ignorables(
     Requirements::Met => {}
   }
 
-  match crate::explicit_answers::Membership::from(
-    buffer
-      .flags
-      .contains(BufferFlags::REMOVE_DEFAULT_IGNORABLES),
-  ) {
-    crate::explicit_answers::Membership::Excluded => {
+  match buffer.flags.includes(BufferFlags::REMOVE_DEFAULT_IGNORABLES) {
+    Ok(crate::explicit_answers::Membership::Excluded) => {
       let replacement = match buffer.invisible {
         Some(glyph) => Some(glyph),
         None => {
@@ -1448,7 +1444,7 @@ fn hide_default_ignorables(
         None => {}
       }
     }
-    crate::explicit_answers::Membership::Included => {}
+    Ok(crate::explicit_answers::Membership::Included) => {}
   }
 
   let Ok(()) = buffer.delete_glyphs_inplace(|explicit_argument_0| {
@@ -1463,16 +1459,11 @@ fn hide_default_ignorables(
 fn propagate_flags(buffer: &mut hb_buffer_t) -> Result<(), console_core_never::Never> {
   use crate::explicit_answers::Membership;
 
-  let keep = match Membership::from(buffer.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT))
-  {
-    Membership::Included => GlyphFlags::DEFINED_BITS,
-    Membership::Excluded => GlyphFlags::DEFINED_BITS & !GlyphFlags::UNSAFE_TO_CONCAT.0,
+  let keep = match buffer.flags.includes(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
+    Ok(Membership::Included) => GlyphFlags::DEFINED_BITS,
+    Ok(Membership::Excluded) => GlyphFlags::DEFINED_BITS & !GlyphFlags::UNSAFE_TO_CONCAT.0,
   };
-  let tatweel = Membership::from(
-    buffer
-      .flags
-      .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL),
-  );
+  let Ok(tatweel) = buffer.flags.includes(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
   let glyphs = match buffer.info_slice_mut() {
     Ok(info) => info,
     Err(limit) => return buffer.record_limit(limit),

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use crate::architecture_metrics::architecture_estimate_service_bounds;
 use crate::model::{ArchitectureCytoscapeServiceBounds, ArchitectureDiagramLayout};
@@ -129,7 +130,7 @@ pub(crate) fn render_architecture_diagram_svg_typed_with_config(
     for svc in model
         .nodes
         .iter()
-        .filter(|node| node.node_type == ArchitectureNodeKind::Service)
+        .reject(|node| node.node_type != ArchitectureNodeKind::Service)
     {
         let (x, y) = match node_xy.get(svc.id.as_str()).copied() {
             ::core::option::Option::Some(option_value) => option_value,
@@ -192,7 +193,7 @@ pub(crate) fn render_architecture_diagram_svg_typed_with_config(
     for junction in model
         .nodes
         .iter()
-        .filter(|node| node.node_type == ArchitectureNodeKind::Junction)
+        .reject(|node| node.node_type != ArchitectureNodeKind::Junction)
     {
         let (x, y) = match node_xy
             .get(junction.id.as_str())
@@ -224,7 +225,7 @@ pub(crate) fn render_architecture_diagram_svg_typed_with_config(
     for svc in model
         .nodes
         .iter()
-        .filter(|node| node.node_type == ArchitectureNodeKind::Service)
+        .reject(|node| node.node_type != ArchitectureNodeKind::Service)
     {
         if let Some(parent) = svc.in_group.as_deref() {
             services_in_group
@@ -244,7 +245,7 @@ pub(crate) fn render_architecture_diagram_svg_typed_with_config(
     for junction in model
         .nodes
         .iter()
-        .filter(|node| node.node_type == ArchitectureNodeKind::Junction)
+        .reject(|node| node.node_type != ArchitectureNodeKind::Junction)
     {
         if let Some(parent) = junction.in_group.as_deref() {
             junctions_in_group
@@ -309,7 +310,7 @@ pub(crate) fn render_architecture_diagram_svg_typed_with_config(
         model
             .nodes
             .iter()
-            .filter(|node| node.node_type == ArchitectureNodeKind::Service)
+            .reject(|node| node.node_type != ArchitectureNodeKind::Service)
             .enumerate()
             .map(
                 |(index, service)| crate::architecture::ArchitectureServiceTerminal {

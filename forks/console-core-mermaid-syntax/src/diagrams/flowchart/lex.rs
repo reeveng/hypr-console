@@ -1,3 +1,8 @@
+use console_core_iteration::reject::*;
+
+#[cfg(feature = "editor-facts")]
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "editor-facts")]
 use super::ast::FlowchartClickEditorEvidence;
 use super::{
@@ -145,7 +150,7 @@ fn parse_styles_list(s: &str) -> Vec<String> {
         .split(',')
         .map(|p| p.replace(placeholder, ","))
         .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
+        .reject(|p| p.is_empty())
         .collect()
 }
 
@@ -161,7 +166,7 @@ fn parse_linkstyle_styles_list(s: &str) -> Vec<String> {
     replaced
         .split(',')
         .map(|p| p.replace(placeholder, ","))
-        .filter(|p| !p.trim().is_empty())
+        .reject(|p| p.trim().is_empty())
         .collect()
 }
 
@@ -202,7 +207,7 @@ pub(super) fn parse_classdef_stmt(rest: &str) -> std::result::Result<ClassDefStm
     let ids = ids_raw
         .split(',')
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .collect::<Vec<_>>();
     let styles = parse_styles_list(styles_raw);
     Ok(ClassDefStmt {
@@ -234,7 +239,7 @@ pub(super) fn parse_class_assign_stmt(
     let targets = targets_raw
         .split(',')
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .collect::<Vec<_>>();
     let class_name = class_raw.trim().to_string();
 
@@ -315,7 +320,7 @@ fn split_first_word_with_span(
     rest: &str,
     rest_start: usize,
 ) -> Option<(SpannedSlice<'_>, SpannedSlice<'_>)> {
-    let leading = rest.len().saturating_sub(rest.trim_start().len());
+    let leading = rest.len().within_limits_subtract(rest.trim_start().len());
     let trimmed = &rest[leading..];
 
     if trimmed.is_empty() {
@@ -347,7 +352,7 @@ fn trim_spanned_slice(slice: SpannedSlice<'_>) -> Option<SpannedSlice<'_>> {
     let leading = slice
         .text
         .len()
-        .saturating_sub(slice.text.trim_start().len());
+        .within_limits_subtract(slice.text.trim_start().len());
     let text = &slice.text[leading..];
     let trimmed_len = text.trim_end().len();
     if trimmed_len == 0 {
@@ -378,7 +383,7 @@ fn split_comma_value_spans(text: &str, text_start: usize) -> Vec<SourceSpan> {
         }) {
             out.push(value.span);
         }
-        value_start = idx.saturating_add(1);
+        value_start = idx.within_limits_add(1);
     }
 
     out

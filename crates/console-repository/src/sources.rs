@@ -13,6 +13,7 @@
 //! crate that is allowed to say the word. A rule about a long-running program
 //! reads `src` alone and walks it with `under`.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};
@@ -48,7 +49,12 @@ impl LocalSources {
   pub fn run<Value, Error>(
     effect: impl Effect<Value, Error, (LocalFiles, LocalDirectories)>,
   ) -> Result<Value, Error> {
-    effect.run(&mut (LocalFiles, LocalDirectories))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<(LocalFiles, LocalDirectories), Error, ()> {
+    |_: &mut ()| Ok((LocalFiles, LocalDirectories))
   }
 }
 
@@ -73,7 +79,7 @@ fn collect(
   .run(&mut directories);
   let mut found = Vec::new();
 
-  for path in listing.filter_map(Result::ok) {
+  for path in listing.flat_map(Result::ok) {
     let directory = filesystem::metadata(&path)
       .run(files)
       .is_ok_and(|metadata| metadata.is_dir());
@@ -150,7 +156,7 @@ pub fn spells(said: &str, word: Word<'_>) -> Result<Spelled, Never> {
       .get(..at)
       .and_then(|earlier| earlier.chars().next_back());
     let after = said
-      .get(at.saturating_add(word_2.len())..)
+      .get(at.within_limits_add(word_2.len())..)
       .and_then(|rest| rest.chars().next());
 
     !before.is_some_and(is_a_name_letter) && !after.is_some_and(is_a_name_letter)

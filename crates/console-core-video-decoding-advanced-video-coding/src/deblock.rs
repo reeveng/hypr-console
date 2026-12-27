@@ -1,5 +1,6 @@
 //! Deblocking filter (8.7) for progressive frames, 4:2:0, 8-bit.
 
+use console_core_iteration::reject::*;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
@@ -821,7 +822,7 @@ impl EdgeParams {
         beta: average.wrapping_add(offsets.beta).clamp(0, 51),
       },
     );
-    Ok(params.filter(|thresholds| bs != [0; 4] && thresholds.alpha != 0 && thresholds.beta != 0))
+    Ok(params.reject(|thresholds| bs == [0; 4] || thresholds.alpha == 0 || thresholds.beta == 0))
   }
 }
 
@@ -982,8 +983,8 @@ pub fn deblock_mb(pic: &mut PicState, address: u32) -> Result<(), Never> {
     (Orientation::Horizontal, top),
   ]
   .map(|(direction, neighbor)| {
-    let previous = neighbor.filter(|(mb, _)| {
-      slice.disable_deblocking_filter_idc != 2 || mb.slice_num == state.slice_num
+    let previous = neighbor.reject(|(mb, _)| {
+      slice.disable_deblocking_filter_idc == 2 && mb.slice_num != state.slice_num
     });
     let Ok(strengths) = strengths(direction, previous, q);
     DeblockEdges {

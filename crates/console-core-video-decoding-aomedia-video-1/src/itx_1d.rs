@@ -37,6 +37,7 @@
 //! e.g. x86 assembly, integer overflows are not considered UB, but they merely
 //! wrap around.
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::include::common::intops::iclip;
 use crate::src::error::{Rav1dError, Rav1dResult};
 use crate::src::itx::CoefficientBounds;
@@ -117,7 +118,7 @@ fn merge_dct_halves<const N: usize>(
   }
 
   let last =
-    u8::try_from(N.saturating_mul(2).saturating_sub(1)).map_err(|_| Rav1dError::ERANGE)?;
+    u8::try_from(N.within_limits_multiply(2).within_limits_subtract(1)).map_err(|_| Rav1dError::ERANGE)?;
 
   for ((even_sample, odd_sample), position) in
     even.into_iter().zip(odd.into_iter().rev()).zip(0u8..)
@@ -2067,7 +2068,7 @@ impl From<StrideError> for Rav1dError {
   )
 )]
 fn native_lane_stride<const N: usize>(stride: NonZeroU32) -> Rav1dResult<NonZeroUsize> {
-  let last = u32::try_from(N.saturating_sub(1)).map_err(|_overflow| Rav1dError::ERANGE)?;
+  let last = u32::try_from(N.within_limits_subtract(1)).map_err(|_overflow| Rav1dError::ERANGE)?;
   let _last_offset = stride.get().checked_mul(last).ok_or(Rav1dError::ERANGE)?;
   let native = console_core_number_conversion::checked_index(stride.get())
     .map_err(|_overflow| Rav1dError::ERANGE)?;

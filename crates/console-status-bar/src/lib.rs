@@ -40,7 +40,7 @@ pub mod state;
 pub mod watch;
 
 use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
-use console_operating_system_linux::files::LocalFileDescriptors;
+use console_operating_system::files::LocalFileDescriptors;
 use std::cmp::Ordering;
 use std::io;
 use std::path::Path;

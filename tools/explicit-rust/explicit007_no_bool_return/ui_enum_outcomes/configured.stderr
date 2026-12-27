@@ -1,5 +1,5 @@
 error: boolean return value is forbidden
-  --> $DIR/configured.rs:19:30
+  --> $DIR/configured.rs:20:30
    |
 LL |     fn classify(byte: u8) -> bool {
    |                              ^^^^
@@ -13,7 +13,7 @@ LL ~         <self::ByteClass as ::core::convert::From<::core::primitive::bool>>
 LL |     }
 LL |
 LL |     pub fn count(bytes: &[u8]) -> usize {
-LL ~         bytes.iter().filter(|&&byte| ::core::matches!(classify(byte), self::ByteClass::Control)).count()
+LL ~         bytes.iter().reject(|&&byte| !::core::matches!(classify(byte), self::ByteClass::Control)).count()
 LL |     }
 LL |
 LL |     pub fn answer(byte: u8) -> usize {

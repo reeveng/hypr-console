@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use indexmap::IndexMap;
 use std::fmt::Write;
@@ -173,10 +174,10 @@ impl RequirementPaintThemePlan {
 
         for (id, styles) in styles_by_id {
             work.charge(
-                1usize.saturating_add(
+                1usize.within_limits_add(
                     styles
                         .iter()
-                        .fold(0usize, |total, raw| total.saturating_add(raw.len())),
+                        .fold(0usize, |total, raw| total.within_limits_add(raw.len())),
                 ),
             )?;
             let source = parse_node_style_overrides(styles, html);
@@ -263,16 +264,16 @@ impl RequirementPaintThemePlan {
                 &visual.stroke_style_attr,
             ]
             .into_iter()
-            .fold(0usize, |bytes, value| bytes.saturating_add(value.len()));
+            .fold(0usize, |bytes, value| bytes.within_limits_add(value.len()));
             work.charge(
                 bytes
-                    .saturating_add(
+                    .within_limits_add(
                         visual
                             .stroke_style_declaration
                             .as_deref()
                             .map_or(0, str::len),
                     )
-                    .saturating_add(visual.source_text_color.as_deref().map_or(0, str::len)),
+                    .within_limits_add(visual.source_text_color.as_deref().map_or(0, str::len)),
             )?;
             self.node_visuals.insert(id.to_owned(), visual);
         }

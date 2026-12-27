@@ -94,7 +94,7 @@ pub fn after(before: &[Snapshot], what: &str) -> Result<Vec<Snapshot>, Never> {
   Ok(
     before
       .iter()
-      .filter_map(|held| match held {
+      .flat_map(|held| match held {
         Snapshot::Made {
           configuration,
           number,

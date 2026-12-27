@@ -1,6 +1,8 @@
 //! A press owns one draft until release. Cancellation, tool changes and history
 //! commands discard the draft. Motion without a press has no effect.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::document::{Document, Operation};
 use crate::outline::{Kind, Path, outline};
 use crate::resize::Resize;
@@ -171,8 +173,8 @@ impl Draft {
         match path.points.as_slice() {
           [point] => {
             let x = match point.x {
-              i32::MAX => point.x.saturating_sub(1),
-              _ => point.x.saturating_add(1),
+              i32::MAX => point.x.within_limits_subtract(1),
+              _ => point.x.within_limits_add(1),
             };
             path.points.push(Point { x, y: point.y });
           }
@@ -282,7 +284,7 @@ impl Pointer {
   ) -> Result<Option<&'a Path>, Never> {
     Ok(match self {
       Self::Typing { index, path, .. } => index
-        .filter(|key| *key == slot)
+        .reject(|key| *key != slot)
         .map(|_| path)
         .or(Some(original)),
       Self::Dragging(_, Draft::Move { selection, .. } | Draft::Resize { selection, .. }) => {

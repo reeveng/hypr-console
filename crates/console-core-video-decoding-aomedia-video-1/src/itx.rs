@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::intops::iclip;
@@ -669,7 +670,7 @@ fn inv_txfm_add_wht_wht_4x4_rust<BD: BitDepth>(
   bd: BD,
 ) -> Rav1dResult {
   let Ok(side) = console_core_number_conversion::index(4u32);
-  let stride = NonZeroU32::MIN.saturating_add(3);
+  let stride = NonZeroU32::MIN.within_limits_add(3);
   let coeff_2 = coeff.first_chunk_mut::<16>().ok_or(Rav1dError::EINVAL)?;
   let mut tmp = [0; 16];
 

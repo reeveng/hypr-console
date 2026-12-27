@@ -3,6 +3,7 @@
 //! This module keeps `flowchart.rs` slimmer by housing context structs and scratch buffers that
 //! are used across flowchart SVG emission (rendering + viewBox computation).
 
+use console_core_iteration::reject::*;
 use super::super::*;
 use super::FlowchartEdgeStylePlan;
 use super::render_input::FlowchartRenderEdgeRef;
@@ -158,7 +159,7 @@ impl<'a> FlowchartRenderCtx<'a> {
         let Some(plan) = self
             .svg_label_sidecar
             .and_then(crate::flowchart::FlowchartSvgLabelSidecar::base_typography)
-            .filter(|plan| plan.requires_terminal_evidence())
+            .reject(|plan| !plan.requires_terminal_evidence())
         else {
             return;
         };

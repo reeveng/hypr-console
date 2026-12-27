@@ -1,5 +1,8 @@
 //! Context actions for the focused text editor.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_color::palette::Wearing;
 use console_core_computer_concepts::Equality;
 use console_core_fonts::TextStyle;
@@ -125,8 +128,8 @@ impl SingleEffectMachine for Interaction {
   fn handle(state: Self::State, request: Request) -> Result<Turn, Never> {
     match (state, request) {
       (_, Request::Open(point, room)) => {
-        let Ok(right) = fitted::<_, i32>(room.width.saturating_sub(WIDE));
-        let Ok(bottom) = fitted::<_, i32>(room.height.saturating_sub(ROW.saturating_mul(COUNT)));
+        let Ok(right) = fitted::<_, i32>(room.width.within_limits_subtract(WIDE));
+        let Ok(bottom) = fitted::<_, i32>(room.height.within_limits_subtract(ROW.within_limits_multiply(COUNT)));
         let at = Point {
           x: point.x.clamp(0, right),
           y: point.y.clamp(0, bottom),
@@ -150,9 +153,9 @@ impl SingleEffectMachine for Interaction {
       }
       (Some(mut menu), Request::Key(press)) => {
         match (press.key, press.kind) {
-          (Keysym::Up | Keysym::k, _) => menu.selected = menu.selected.saturating_sub(1),
+          (Keysym::Up | Keysym::k, _) => menu.selected = menu.selected.within_limits_subtract(1),
           (Keysym::Down | Keysym::j, _) => {
-            menu.selected = menu.selected.saturating_add(1).min(COUNT.saturating_sub(1));
+            menu.selected = menu.selected.within_limits_add(1).min(COUNT.within_limits_subtract(1));
           }
           (Keysym::Escape, KeyPressKind::Initial) => return Self::choose(None),
           (Keysym::Return | Keysym::KP_Enter | Keysym::space, KeyPressKind::Initial) => {
@@ -186,9 +189,9 @@ impl Interaction {
 
 impl Open {
   fn row(self, point: Point<i32>) -> Result<Option<u32>, Never> {
-    let x = point.x.saturating_sub(self.at.x);
-    let y = point.y.saturating_sub(self.at.y);
-    let row = y.unsigned_abs().saturating_div(ROW);
+    let x = point.x.within_limits_subtract(self.at.x);
+    let y = point.y.within_limits_subtract(self.at.y);
+    let row = y.unsigned_abs().within_limits_divide(ROW);
     Ok(match (x, y, x.unsigned_abs().cmp(&WIDE), row.cmp(&COUNT)) {
       (0.., 0.., Ordering::Less, Ordering::Less) => Some(row),
       _ => None,
@@ -270,7 +273,7 @@ impl Menu {
       at: menu.at,
       size: Size {
         width: WIDE,
-        height: ROW.saturating_mul(COUNT),
+        height: ROW.within_limits_multiply(COUNT),
       },
       fill: colors.night,
       round: Round(4),
@@ -282,8 +285,8 @@ impl Menu {
     let Ok(font) = TextStyle::Callout.font();
 
     for (row, (label, _)) in (0_u32..COUNT).zip(ACTIONS) {
-      let Ok(top) = fitted::<_, i32>(ROW.saturating_mul(row));
-      let y = menu.at.y.saturating_add(top);
+      let Ok(top) = fitted::<_, i32>(ROW.within_limits_multiply(row));
+      let y = menu.at.y.within_limits_add(top);
 
       match Equality::from(row == menu.selected) {
         Equality::Equal => shapes.push(Shape::Panel(Panel {
@@ -301,11 +304,11 @@ impl Menu {
 
       shapes.push(Shape::Text(Text {
         at: Point {
-          x: menu.at.x.saturating_add(11),
-          y: y.saturating_add(5),
+          x: menu.at.x.within_limits_add(11),
+          y: y.within_limits_add(5),
         },
         said: label.to_owned(),
-        width: WIDE.saturating_sub(22),
+        width: WIDE.within_limits_subtract(22),
         weight: Weight::Plain,
         font: font.clone(),
         ink: colors.text,

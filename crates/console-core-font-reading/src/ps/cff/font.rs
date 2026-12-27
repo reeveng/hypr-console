@@ -681,7 +681,7 @@ impl Subfont {
 
     let data_2 = data.get(value_20).ok_or(ReadError::OutOfBounds)?;
 
-    for entry in dict::entries(data_2, blend).filter_map(|e| match e {
+    for entry in dict::entries(data_2, blend).flat_map(|e| match e {
       Ok(value) => Some(value),
       Err(_unreadable_cff_dict_entry) => None,
     }) {
@@ -780,7 +780,7 @@ impl Subfont {
 
     let data_2 = data.get(value_21).ok_or(ReadError::OutOfBounds)?;
 
-    for entry in dict::entries(data_2, blend).filter_map(|e| match e {
+    for entry in dict::entries(data_2, blend).flat_map(|e| match e {
       Ok(value) => Some(value),
       Err(_unreadable_cff_dict_entry) => None,
     }) {
@@ -975,7 +975,7 @@ impl<'a> TopDict<'a> {
     let mut matrix = None;
     let mut var_store = None;
 
-    for entry in dict::entries(top_dict_data, None).filter_map(|e| match e {
+    for entry in dict::entries(top_dict_data, None).flat_map(|e| match e {
       Ok(value) => Some(value),
       Err(_unreadable_cff_dict_entry) => None,
     }) {
@@ -1297,7 +1297,7 @@ impl<'a> Metadata<'a> {
       ..Default::default()
     };
 
-    for entry in dict::entries(top_dict_data, None).filter_map(|e| match e {
+    for entry in dict::entries(top_dict_data, None).flat_map(|e| match e {
       Ok(value) => Some(value),
       Err(_unreadable_cff_dict_entry) => None,
     }) {

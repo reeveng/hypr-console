@@ -1,0 +1,38 @@
+[package]
+name = "console-music-playback"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-audio-streams.workspace = true
+console-awake.workspace = true
+console-concurrency.workspace = true
+console-core-arithmetic.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-audio-decoding = { workspace = true, features = ["metadata"] }
+console-core-bytes = { workspace = true, features = ["alloc"] }
+console-core-checksums.workspace = true
+console-core-external-programs.workspace = true
+console-core-file-uniform-resource-locators.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-places.workspace = true
+console-core-processes.workspace = true
+console-core-reconnect.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-operating-system.workspace = true
+console-response-times.workspace = true
+console-waiting.workspace = true
+console-music-library.workspace = true
+
+[dev-dependencies]
+console-core-temporary-directories.workspace = true
+console-content-types.workspace = true
+
+[lints]
+workspace = true

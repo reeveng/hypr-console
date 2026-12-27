@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -59,12 +60,12 @@ fn render_labels_with_environment(
             .expect("HTML label foreignObject");
         let text = foreign_object
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect();
         let elements = foreign_object
             .descendants()
-            .filter(|node| node.is_element())
+            .reject(|node| !node.is_element())
             .map(|node| node.tag_name().name().to_owned())
             .collect();
         assert!(foreign_object.descendants().all(|node| {
@@ -100,7 +101,7 @@ fn block_html_node_and_edge_breaks_measure_the_emitted_lines() {
         for (index, label) in labels.iter().enumerate() {
             assert_eq!(label.text, "AAAAAABBBBBB");
             assert_eq!(
-                label.elements.iter().filter(|name| *name == "br").count(),
+                label.elements.iter().reject(|name| *name != "br").count(),
                 1
             );
             let expected = HtmlLabel {
@@ -144,7 +145,7 @@ fn block_html_node_and_edge_inline_markup_does_not_contribute_tag_width() {
             actual
                 .elements
                 .iter()
-                .filter(|name| *name == "span")
+                .reject(|name| *name != "span")
                 .count()
                 >= 2
         );

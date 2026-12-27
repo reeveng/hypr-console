@@ -19,6 +19,8 @@ std = [
 
 [dependencies]
 console-core-effect.workspace = true
+console-core-fixed-capacity-vectors.workspace = true
+console-core-computer-concepts.workspace = true
 console-core-time.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-external-programs = { path = "../console-core-external-programs", default-features = false }
@@ -26,6 +28,10 @@ console-core-internal-programs = { path = "../console-core-internal-programs", d
 console-core-never.workspace = true
 console-events-wire = { path = "../console-events-wire", default-features = false }
 console-core-state-machine = { path = "../console-core-state-machine", features = ["alloc"], default-features = false }
+
+[dev-dependencies]
+console-core-arithmetic.workspace = true
+console-core-number-conversion.workspace = true
 
 [lints]
 workspace = true

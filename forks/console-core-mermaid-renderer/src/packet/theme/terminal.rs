@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeSet;
 
 use merman_model::presentation::PresentationConfig;
@@ -199,7 +201,7 @@ impl<'a> PacketTextOutput<'a> {
     ) -> Result<(), OperationWorkError> {
         let target = role.target();
         let index = target_index(target).expect("Packet text role has a text target");
-        self.occurrences[index] = self.occurrences[index].saturating_add(1);
+        self.occurrences[index] = self.occurrences[index].within_limits_add(1);
         let first_role = self.emitted_roles & ::core::primitive::u8::wrapping_shl(1, ::core::primitive::u32::from(role as u8)) == 0;
         self.emitted_roles |= ::core::primitive::u8::wrapping_shl(1, ::core::primitive::u32::from(role as u8));
         let visible = self.visible_font_sizes[index];
@@ -229,7 +231,7 @@ impl<'a> PacketTextOutput<'a> {
             self.winners.extend(
                 style
                     .winner_rule_properties()
-                    .filter_map(|(property, origin)| {
+                    .flat_map(|(property, origin)| {
                         property_applicable(property).then_some((origin.rule_index(), property))
                     }),
             );
@@ -238,7 +240,7 @@ impl<'a> PacketTextOutput<'a> {
                 plan.static_winners
                     .iter()
                     .copied()
-                    .filter(|(_, property)| property_applicable(*property)),
+                    .reject(|(_, property)| !property_applicable(*property)),
             );
         }
 

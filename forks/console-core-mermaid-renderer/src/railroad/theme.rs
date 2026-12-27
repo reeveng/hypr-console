@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -542,7 +544,7 @@ impl RailroadTypographyThemePlan {
             &vec![self.core_ownership.edge; edge_count],
             work_meter,
         )?;
-        let marker_count = layout.rules.len().saturating_mul(2);
+        let marker_count = layout.rules.len().within_limits_multiply(2);
         let marker = StaticSurfacePaint::resolve(
             Some(theme_2),
             ThemeTarget::Marker,
@@ -836,7 +838,7 @@ impl RailroadTypographyThemePlan {
 
         self.title_fill
             .as_ref()
-            .filter(|winner| winner.rule_index() == *index)
+            .reject(|winner| winner.rule_index() != *index)
             .map(DirectStaticPaint::capability)
     }
 
@@ -864,7 +866,7 @@ impl RailroadTypographyThemePlan {
 
         self.text_fill
             .as_ref()
-            .filter(|winner| winner.rule_index() == *index)
+            .reject(|winner| winner.rule_index() != *index)
             .map(DirectStaticPaint::capability)
     }
 

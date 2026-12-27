@@ -51,43 +51,46 @@ pub enum InputEvent {
   None,
 }
 
+fn from_typing(kind: EventType, code: u16, value: i32) -> Result<InputEvent, Never> {
+  match kind {
+    EventType::KEY => key_event(code, value),
+    _ => Ok(InputEvent::None),
+  }
+}
+
+fn from_axis(code: u16, value: i32) -> Result<InputEvent, Never> {
+  let Ok(pulled) = trigger_of_axis(code);
+
+  match pulled {
+    Some(trigger) => Ok(InputEvent::Pulled { trigger, value }),
+    None => hat(code, value),
+  }
+}
+
+fn from_controller(
+  which: DeviceKind,
+  kind: EventType,
+  code: u16,
+  value: i32,
+) -> Result<InputEvent, Never> {
+  match kind {
+    EventType::KEY => key(which, code, value),
+    EventType::ABSOLUTE => from_axis(code, value),
+    _ => Ok(InputEvent::None),
+  }
+}
+
 pub fn translate(
   which: DeviceKind,
   kind: EventType,
   code: u16,
   value: i32,
 ) -> Result<InputEvent, Never> {
-  Ok(match which {
-    DeviceKind::Touch => InputEvent::None,
-    DeviceKind::Typing => match kind {
-      EventType::KEY => {
-        let Ok(typed) = key_event(code, value);
-
-        typed
-      }
-      _ => InputEvent::None,
-    },
-    DeviceKind::Pad | DeviceKind::Keys => match kind {
-      EventType::KEY => {
-        let Ok(key) = key(which, code, value);
-
-        key
-      }
-      EventType::ABSOLUTE => {
-        let Ok(pulled) = trigger_of_axis(code);
-
-        match pulled {
-          Some(trigger) => InputEvent::Pulled { trigger, value },
-          None => {
-            let Ok(hat) = hat(code, value);
-
-            hat
-          }
-        }
-      }
-      _ => InputEvent::None,
-    },
-  })
+  match which {
+    DeviceKind::Touch => Ok(InputEvent::None),
+    DeviceKind::Typing => from_typing(kind, code, value),
+    DeviceKind::Pad | DeviceKind::Keys => from_controller(which, kind, code, value),
+  }
 }
 
 fn key_event(code: u16, value: i32) -> Result<InputEvent, Never> {
@@ -104,27 +107,36 @@ fn key_event(code: u16, value: i32) -> Result<InputEvent, Never> {
   })
 }
 
-fn key(which: DeviceKind, code: u16, value: i32) -> Result<InputEvent, Never> {
-  let direction = match value {
-    1 => Direction::Down,
-    0 => Direction::Up,
-    _ => return Ok(InputEvent::None),
-  };
+fn direction_of(value: i32) -> Result<Option<Direction>, Never> {
+  Ok(match value {
+    1 => Some(Direction::Down),
+    0 => Some(Direction::Up),
+    _ => None,
+  })
+}
 
-  let Ok(named) = match which {
+fn named_button(which: DeviceKind, code: u16) -> Result<Option<&'static str>, Never> {
+  match which {
     DeviceKind::Pad => routing::button_of_pad(code),
     DeviceKind::Keys => routing::button_of_key(code),
     DeviceKind::Typing | DeviceKind::Touch => Ok(None),
+  }
+}
+
+fn key(which: DeviceKind, code: u16, value: i32) -> Result<InputEvent, Never> {
+  let Ok(heard) = direction_of(value);
+
+  let direction = match heard {
+    Some(direction) => direction,
+    None => return Ok(InputEvent::None),
   };
 
-  Ok(match named {
-    Some(button) => InputEvent::Pressed { button, direction },
-    None => {
-      let Ok(trigger) = trigger(code, direction);
+  let Ok(named) = named_button(which, code);
 
-      trigger
-    }
-  })
+  match named {
+    Some(button) => Ok(InputEvent::Pressed { button, direction }),
+    None => trigger(code, direction),
+  }
 }
 
 fn trigger(code: u16, direction: Direction) -> Result<InputEvent, Never> {

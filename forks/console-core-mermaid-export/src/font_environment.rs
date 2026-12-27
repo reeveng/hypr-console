@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(any(all(feature = "system-fonts", not(target_family = "wasm")), test))]
 use super::font_selection::FontSelectionPolicy;
 use super::{ExportError, OperationControl, Result, export_checkpoint};
@@ -293,7 +294,7 @@ impl FinalTreeFontEvidence {
             for glyph in &span.positioned_glyphs {
                 export_checkpoint(control)?;
                 if glyph.id.0 == 0 {
-                    self.notdef_glyph_count = self.notdef_glyph_count.saturating_add(1);
+                    self.notdef_glyph_count = self.notdef_glyph_count.within_limits_add(1);
                 }
                 if system_faces.contains(&glyph.font) {
                     self.used_system_fonts = true;
@@ -845,7 +846,7 @@ mod tests {
             .root()
             .children()
             .iter()
-            .filter_map(|node| match node {
+            .flat_map(|node| match node {
                 usvg::Node::Text(text) => Some(text),
                 _ => None,
             })
@@ -952,7 +953,7 @@ mod tests {
             .root()
             .children()
             .iter()
-            .filter_map(|node| match node {
+            .flat_map(|node| match node {
                 usvg::Node::Text(text) => Some(text),
                 _ => None,
             })

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -448,7 +449,7 @@ impl GitGraphStaticPaintReceipt {
     }
 
     fn record_commit_label_background(&mut self) {
-        self.terminal_count = self.terminal_count.saturating_add(1);
+        self.terminal_count = self.terminal_count.within_limits_add(1);
     }
 
     #[must_use]

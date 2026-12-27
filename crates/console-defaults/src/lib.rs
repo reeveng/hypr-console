@@ -65,7 +65,7 @@ impl LocalDefaults {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -238,9 +238,8 @@ fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
     console_core_atomic_writes::filesystem::open_read_only(parent),
   )
   .and_then(|directory| {
-    rustix::fs::flock(&directory, rustix::fs::FlockOperation::LockExclusive)
+    console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), &directory)
       .map(|()| directory)
-      .map_err(std::io::Error::from)
   }) {
     Ok(alone) => alone,
     Err(fault) => {

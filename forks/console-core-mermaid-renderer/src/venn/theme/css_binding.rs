@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, HashMap};
 
 use merman_markup::theme_color::{darken, is_dark, lighten};
@@ -240,7 +241,7 @@ mod tests {
             palette
                 .areas
                 .iter()
-                .filter_map(|area| match area {
+                .flat_map(|area| match area {
                     VennAreaPaintBinding::Circle(circle) => Some(circle.fill.as_str()),
                     VennAreaPaintBinding::Intersection { .. } => None,
                 })
@@ -269,7 +270,7 @@ impl VennCssBinding {
     fn circle(&self, index: usize) -> &VennCirclePaintBinding {
         self.areas
             .iter()
-            .filter_map(|area| match area {
+            .flat_map(|area| match area {
                 VennAreaPaintBinding::Circle(circle) => Some(circle),
                 VennAreaPaintBinding::Intersection { .. } => None,
             })
@@ -288,7 +289,7 @@ impl VennCssBinding {
         let option = |key: &str| config_string(config, &["themeVariables", key]);
         let dark = is_dark(&option("background").unwrap_or_else(|| <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("#f4f4f4")))?;
         let palette = (1..=8)
-            .filter_map(|index| option(&format!("venn{index}")).map(|color| (index, color)))
+            .flat_map(|index| option(&format!("venn{index}")).map(|color| (index, color)))
             .collect::<Vec<_>>();
         let primary = option("primaryColor").unwrap_or_else(|| <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("#ECECFF"));
         let mut styles = HashMap::<String, BTreeMap<String, String>>::new();
@@ -316,7 +317,7 @@ impl VennCssBinding {
                 let value = |key: &str| {
                     source
                         .and_then(|source_2| source_2.get(key))
-                        .filter(|value| !value.trim().is_empty())
+                        .reject(|value| value.trim().is_empty())
                         .cloned()
                 };
 
@@ -367,11 +368,11 @@ impl VennCssBinding {
         let text_node_colors = layout
             .text_nodes
             .iter()
-            .filter_map(|node| {
+            .flat_map(|node| {
                 styles
                     .get(&node.id)
                     .and_then(|style| style.get("color"))
-                    .filter(|color| !color.trim().is_empty())
+                    .reject(|color| color.trim().is_empty())
                     .map(|color| (node.id.clone(), color.clone()))
             })
             .collect();

@@ -47,6 +47,7 @@ pub fn allowed(name: &str) -> Result<Allowed, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   use console_core_number_conversion::index;
@@ -80,7 +81,7 @@ mod tests {
   #[test]
   fn a_name_longer_than_a_label_is_refused_here_rather_than_cut_there() {
     let Ok(longest) = index(LONGEST);
-    let Ok(longer) = index(LONGEST.saturating_add(1));
+    let Ok(longer) = index(LONGEST.within_limits_add(1));
 
     assert_eq!(allowed(&"a".repeat(longest)), Ok(Allowed::Yes));
     assert_eq!(allowed(&"a".repeat(longer)), Ok(Allowed::No));

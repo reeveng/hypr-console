@@ -5,6 +5,7 @@
 //! even if the create_pool request is already in flight. Keep the size seals
 //! and use Reuse::Retained to keep painters off the cached pixels.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use std::io;
 
 use console_core_geometry::Size;
@@ -33,6 +34,7 @@ pub struct PreparedFrame {
   memory: Shared,
 }
 
+#[cfg(any(feature = "surface", test))]
 fn share_retained(memory: &Shared) -> io::Result<Shared> {
   crate::memory::LocalSharedMemory::run(memory.duplicate())
 }
@@ -82,7 +84,7 @@ impl Dimensions {
       size,
       stride,
       bytes: u64::from(stride)
-        .saturating_mul(u64::from(size.height))
+        .within_limits_multiply(u64::from(size.height))
         .max(u64::from(PIXEL_BYTES)),
     })
   }
@@ -181,6 +183,7 @@ impl ShmBuffer {
     }
   }
 
+  #[cfg(feature = "surface")]
   pub(crate) fn prepared<State>(
     shm: &wl_shm::WlShm,
     hand: &QueueHandle<State>,
@@ -246,6 +249,7 @@ impl ShmBuffer {
     })
   }
 
+  #[cfg(feature = "surface")]
   pub(crate) fn keep_painted(&mut self, size: Size<u32>) -> io::Result<PreparedFrame> {
     let memory = share_retained(&self.memory)?;
     self.pixels = None;
@@ -377,7 +381,6 @@ mod tests {
   #[test]
   fn retained_frames_allow_writable_pool_mappings_without_resizing() -> io::Result<()> {
     use crate::memory::LocalSharedMemory;
-    use rustix::fs::{SealFlags, fcntl_get_seals};
 
     let original = LocalSharedMemory::run(Shared::of(4))?;
     LocalSharedMemory::run(original.write_pixels(&[1, 2, 3, 4]))?;
@@ -386,9 +389,7 @@ mod tests {
 
     for shared in [&original, &retained, &reopened] {
       let Ok(fd) = shared.descriptor();
-      let seals = fcntl_get_seals(fd)?;
-      assert!(seals.contains(SealFlags::GROW | SealFlags::SHRINK));
-      assert!(!seals.intersects(SealFlags::WRITE | SealFlags::FUTURE_WRITE));
+      assert!(console_operating_system_descriptors::memory::writable_fixed_size(fd)?);
     }
 
     let mut pixels = [0; 4];

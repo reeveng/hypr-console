@@ -1,5 +1,6 @@
 //! Reading and querying the xref table of a PDF file.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::answers::ObjectStorage;
 use crate::byte_reader::Advance;
 use crate::crypto::{
@@ -641,7 +642,7 @@ impl XRef {
     order.sort_by_key(|entry| entry.position);
     let Ok(context) = ReaderContext::new(self, ObjectReadMode::Document);
 
-    Ok(order.into_iter().filter_map(move |entry| {
+    Ok(order.into_iter().flat_map(move |entry| {
       let Ok(object) = self.get_with(entry.id, &context);
       object
     }))
@@ -1282,7 +1283,7 @@ fn parse_decimal(data: &[u8]) -> Result<Option<u32>, Never> {
 
   for &byte in data {
     let digit = match byte {
-      b'0'..=b'9' => u32::from(byte.saturating_sub(b'0')),
+      b'0'..=b'9' => u32::from(byte.within_limits_subtract(b'0')),
       _not_a_digit => return Ok(None),
     };
     value = match value
@@ -1321,7 +1322,7 @@ fn populate_xref_impl<'a>(
   let mut work = vec![SectionWork::Read(position)];
   let mut latest_trailer = None;
 
-  for _ in 0..=MAX_XREF_CHAIN_DEPTH.saturating_mul(2) {
+  for _ in 0..=MAX_XREF_CHAIN_DEPTH.within_limits_multiply(2) {
     match work.pop() {
       Some(SectionWork::Read(offset)) => {
         let Ok(section) = read_pending_section(data, offset, &mut visited);
@@ -1678,7 +1679,7 @@ fn xref_stream_subsection(
 
     match tag {
       0 => {
-        let width = u16::from(fields.position).saturating_add(u16::from(fields.index));
+        let width = u16::from(fields.position).within_limits_add(u16::from(fields.index));
         let Ok(skipped) = reader.advance_bytes(u64::from(width));
 
         match skipped {
@@ -1757,7 +1758,7 @@ fn read_xref_table_trailer<'a>(
       Some(header) => header,
       None => break,
     };
-    let width = XREF_ENTRY_LEN.saturating_mul(u64::from(header.num_entries));
+    let width = XREF_ENTRY_LEN.within_limits_multiply(u64::from(header.num_entries));
     let Ok(advanced) = reader.advance_bytes(width);
 
     match advanced {

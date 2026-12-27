@@ -2,6 +2,7 @@
 //! every connected output has presented the same lock. Adapters supply their
 //! own callback, lock identity and presentation feedback types.
 
+use console_core_iteration::reject::*;
 use crate::output::OutputId;
 #[cfg(test)]
 use alloc::vec;
@@ -48,10 +49,7 @@ impl<Callback, Lock, Feedback> Delivery<Callback, Lock, Feedback> {
     &mut self,
     request: Request<Callback, Lock, Feedback>,
   ) -> Result<Option<Frame<Callback, Lock, Feedback>>, Never> {
-    let Ok(SingleTransition { state, effect }) = Self::handle(core::mem::take(self), request);
-    *self = state;
-
-    Ok(effect)
+    Self::apply_to(self, request)
   }
 }
 
@@ -176,7 +174,7 @@ impl<Callback, Lock: Eq + Clone, Feedback> Schedule<Callback, Lock, Feedback> {
         .redraw
         .iter()
         .copied()
-        .filter(|id| !self.deliveries.contains_key(id))
+        .reject(|id| self.deliveries.contains_key(id))
         .collect(),
     )
   }
@@ -212,8 +210,8 @@ impl<Callback, Lock: Eq + Clone, Feedback> Schedule<Callback, Lock, Feedback> {
         Some(lock) => {
           let _previous = self.secured.insert(id, lock.clone());
           let Ok(secured_count) = fixed_index(self.secured.len());
-          frame.lock = frame.lock.take().filter(|active| {
-            secured_count == count && self.secured.values().all(|other| other == active)
+          frame.lock = frame.lock.take().reject(|active| {
+            secured_count != count || !self.secured.values().all(|other| other == active)
           });
         }
         None => {

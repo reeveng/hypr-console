@@ -197,7 +197,7 @@ impl InputResourcePolicy {
     pub fn explicit_overrides(&self) -> impl Iterator<Item = (InputResourceLimitId, usize)> + '_ {
         InputResourceLimitId::ALL
             .into_iter()
-            .filter_map(|id| self.explicit_override(id).map(|value| (id, value)))
+            .flat_map(|id| self.explicit_override(id).map(|value| (id, value)))
     }
 
     pub fn apply_override(

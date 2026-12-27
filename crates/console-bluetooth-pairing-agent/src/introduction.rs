@@ -806,7 +806,7 @@ mod tests {
     Ok(
       effects
         .iter()
-        .filter_map(|effect| match effect {
+        .flat_map(|effect| match effect {
           Effect::Call { method, .. } => Some(*method),
           Effect::Reply(_) | Effect::ShowCode(_) => None,
         })

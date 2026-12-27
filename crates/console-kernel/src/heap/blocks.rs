@@ -71,11 +71,7 @@ pub(crate) fn fit(
   block: Free,
   request: Request,
 ) -> Result<Option<Fit>, HeapError> {
-  let address = u64::try_from(at.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
-  let start = address
-    .checked_next_multiple_of(request.alignment.0)
-    .ok_or(HeapError::Overflow)?;
-  let before = start.checked_sub(address).ok_or(HeapError::Overflow)?;
+  let before = alignment_padding(at, request)?;
   let used = before
     .checked_add(request.bytes.0)
     .ok_or(HeapError::Overflow)?;
@@ -95,6 +91,65 @@ pub(crate) fn fit(
   }
 }
 
+fn alignment_padding(at: NonNull<Free>, request: Request) -> Result<u64, HeapError> {
+  let address = u64::try_from(at.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
+  let start = address
+    .checked_next_multiple_of(request.alignment.0)
+    .ok_or(HeapError::Overflow)?;
+  let before = start.checked_sub(address).ok_or(HeapError::Overflow)?;
+  Ok(before)
+}
+
+pub(crate) fn merge(
+  at: NonNull<Free>,
+  mut block: Free,
+  previous: Option<NonNull<Free>>,
+) -> Result<(NonNull<Free>, Free), HeapError> {
+  match block.next {
+    Some(next) => {
+      let joined = join_following(at, block, next)?;
+      block = joined;
+    }
+    None => {}
+  }
+
+  match previous {
+    Some(node) => {
+      return join_previous(at, block, node);
+    }
+    None => {}
+  }
+
+  Ok((at, block))
+}
+
+fn following_bounds(
+  at: NonNull<Free>,
+  block: Free,
+  next: NonNull<Free>,
+) -> Result<(u64, u64), HeapError> {
+  let address = u64::try_from(at.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
+  let end = address
+    .checked_add(block.bytes.0)
+    .ok_or(HeapError::Overflow)?;
+  let next_address =
+    u64::try_from(next.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
+  Ok((end, next_address))
+}
+
+fn preceding_bounds(
+  at: NonNull<Free>,
+  node: NonNull<Free>,
+  preceding: Free,
+) -> Result<(u64, u64), HeapError> {
+  let address = u64::try_from(node.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
+  let end = address
+    .checked_add(preceding.bytes.0)
+    .ok_or(HeapError::Overflow)?;
+  let at_address = u64::try_from(at.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
+  Ok((end, at_address))
+}
+
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
@@ -102,69 +157,63 @@ pub(crate) fn fit(
     reason = "the heap owns both neighboring free-list headers in place, with no other references to them"
   )
 )]
-pub(crate) fn merge(
-  mut at: NonNull<Free>,
+fn join_following(
+  at: NonNull<Free>,
   mut block: Free,
-  previous: Option<NonNull<Free>>,
-) -> Result<(NonNull<Free>, Free), HeapError> {
-  match block.next {
-    Some(next) => {
-      let address = u64::try_from(at.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
-      let end = address
-        .checked_add(block.bytes.0)
+  next: NonNull<Free>,
+) -> Result<Free, HeapError> {
+  let (end, next_address) = following_bounds(at, block, next)?;
+
+  match end.cmp(&next_address) {
+    core::cmp::Ordering::Equal => {
+      // SAFETY: next is initialized metadata for the adjacent free block, exclusively held by the heap.
+      let following = unsafe { *next.as_ref() };
+
+      let joined = block
+        .bytes
+        .0
+        .checked_add(following.bytes.0)
         .ok_or(HeapError::Overflow)?;
-      let next_address =
-        u64::try_from(next.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
 
-      match end.cmp(&next_address) {
-        core::cmp::Ordering::Equal => {
-          // SAFETY: next is initialized metadata for the adjacent free block, exclusively held by the heap.
-          let following = unsafe { *next.as_ref() };
-
-          let joined = block
-            .bytes
-            .0
-            .checked_add(following.bytes.0)
-            .ok_or(HeapError::Overflow)?;
-
-          block.bytes = ByteCount(joined);
-          block.next = following.next;
-        }
-        core::cmp::Ordering::Less => {}
-        core::cmp::Ordering::Greater => return Err(HeapError::Overlap),
-      }
+      block.bytes = ByteCount(joined);
+      block.next = following.next;
     }
-    None => {}
+    core::cmp::Ordering::Less => {}
+    core::cmp::Ordering::Greater => return Err(HeapError::Overlap),
   }
 
-  match previous {
-    Some(node) => {
-      // SAFETY: previous is initialized metadata in the heap's exclusive free list.
-      let preceding = unsafe { *node.as_ref() };
-      let address =
-        u64::try_from(node.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
-      let end = address
+  Ok(block)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "the heap owns both neighboring free-list headers in place, with no other references to them"
+  )
+)]
+fn join_previous(
+  mut at: NonNull<Free>,
+  mut block: Free,
+  node: NonNull<Free>,
+) -> Result<(NonNull<Free>, Free), HeapError> {
+  // SAFETY: previous is initialized metadata in the heap's exclusive free list.
+  let preceding = unsafe { *node.as_ref() };
+  let (end, at_address) = preceding_bounds(at, node, preceding)?;
+
+  match end.cmp(&at_address) {
+    core::cmp::Ordering::Equal => {
+      at = node;
+      let joined = block
+        .bytes
+        .0
         .checked_add(preceding.bytes.0)
         .ok_or(HeapError::Overflow)?;
-      let at_address =
-        u64::try_from(at.as_ptr().addr()).map_err(|_too_wide| HeapError::Overflow)?;
 
-      match end.cmp(&at_address) {
-        core::cmp::Ordering::Equal => {
-          at = node;
-          let joined = block
-            .bytes
-            .0
-            .checked_add(preceding.bytes.0)
-            .ok_or(HeapError::Overflow)?;
-
-          block.bytes = ByteCount(joined);
-        }
-        core::cmp::Ordering::Less => {}
-        core::cmp::Ordering::Greater => return Err(HeapError::Overlap),
-      }
+      block.bytes = ByteCount(joined);
     }
-    None => {}
+    core::cmp::Ordering::Less => {}
+    core::cmp::Ordering::Greater => return Err(HeapError::Overlap),
   }
 
   Ok((at, block))

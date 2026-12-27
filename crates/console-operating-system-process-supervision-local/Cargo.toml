@@ -7,7 +7,7 @@ license.workspace = true
 description = "Select the host process supervisor for supported Cargo targets."
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-process-supervision-linux.workspace = true
+console-operating-system-linux-process-supervision.workspace = true
 
 [lints]
 workspace = true

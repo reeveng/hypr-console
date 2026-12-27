@@ -96,8 +96,8 @@ fn build_label(generation: Option<&Generation>) -> Result<String, Never> {
   Ok(match (release, generation) {
     (Some(tag), _) => tag,
     (None, Some(installed)) => match installed.state {
-      generations::State::Finished => format!("Local build · {}", installed.commit),
-      generations::State::Started => format!("Update incomplete · {}", installed.commit),
+      generations::State::Finished => format!("Local build {}", installed.commit),
+      generations::State::Started => format!("Update incomplete ({})", installed.commit),
     },
     (None, None) => "Version unrecorded".to_owned(),
   })

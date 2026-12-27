@@ -10,6 +10,7 @@
 //! someone else holds, so a stick held for exactly one second scrolls exactly
 //! as far as the arithmetic says, every run, on any machine.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 
 use console_core_never::Never;
@@ -81,7 +82,7 @@ impl World {
       self
         .devices
         .values()
-        .filter(|device| device.plugged)
+        .reject(|device| !device.plugged)
         .map(|device| device.path.clone())
         .collect(),
     )
@@ -102,7 +103,7 @@ impl World {
       self
         .log
         .iter()
-        .filter(|(said, _)| said == role)
+        .reject(|(said, _)| said != role)
         .map(|(_, what)| *what)
         .collect(),
     )
@@ -119,7 +120,7 @@ impl World {
     Ok(
       written
         .into_iter()
-        .filter(|what| what.kind == kind && code.is_none_or(|wanted| what.code == wanted))
+        .reject(|what| what.kind != kind || !code.is_none_or(|wanted| what.code == wanted))
         .collect(),
     )
   }

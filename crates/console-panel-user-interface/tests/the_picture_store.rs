@@ -11,7 +11,7 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_external_programs::command_for;
 use console_core_geometry::Size;
 use console_core_places::APPLICATION;
-use console_operating_system_process_supervision_local::alongside;
+use console_operating_system::program_lifetime::alongside;
 use console_panel_user_interface::pictures::{self, Side};
 use console_program_lifetime::Effect;
 use console_waiting::clock::LiveClock;

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use base64::Engine as _;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
@@ -41,8 +42,8 @@ fn svg_points(svg: &str, id: &str) -> Vec<LayoutPoint> {
     let document = roxmltree::Document::parse(svg).expect("SVG XML");
     let paths: Vec<_> = document
         .descendants()
-        .filter(|node| {
-            node.attribute("data-id") == Some(id) && node.attribute("data-edge") == Some("true")
+        .reject(|node| {
+            node.attribute("data-id") != Some(id) || node.attribute("data-edge") != Some("true")
         })
         .collect();
     let path = paths.into_iter().next().expect("painted edge");

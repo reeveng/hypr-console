@@ -1,5 +1,7 @@
 //! State diagram layout implementation (stateDiagram-v2).
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::dagre::self_loop::compact_self_loop_geometry;
 use crate::geom::Size;
 use crate::layout_work::OperationLayoutWorkControl;
@@ -372,13 +374,13 @@ fn find_common_edges<W: StatePreparationWorkControl>(
     let edges1: Vec<(String, String)> = graph
         .edge_keys()
         .into_iter()
-        .filter(|e| e.v == id1 || e.w == id1)
+        .reject(|e| e.v != id1 && e.w != id1)
         .map(|e| (e.v, e.w))
         .collect();
     let edges2: Vec<(String, String)> = graph
         .edge_keys()
         .into_iter()
-        .filter(|e| e.v == id2 || e.w == id2)
+        .reject(|e| e.v != id2 && e.w != id2)
         .map(|e| (e.v, e.w))
         .collect();
 
@@ -564,7 +566,7 @@ fn prepare_graph_one_level<W: StatePreparationWorkControl>(
     let cluster_ids: Vec<String> = graph
         .node_ids()
         .into_iter()
-        .filter(|id| !graph.children(id).is_empty())
+        .reject(|id| graph.children(id).is_empty())
         .collect();
 
     let mut descendants: HashMap<String, HashSet<String>> = HashMap::new();
@@ -1441,7 +1443,7 @@ fn compact_self_loop_edges(
         ];
         let mut hints: Vec<LayoutPoint> = helper_ids
             .iter()
-            .filter_map(|id_2| {
+            .flat_map(|id_2| {
                 nodes
                     .iter()
                     .find(|node| node.id == *id_2)
@@ -1859,7 +1861,7 @@ fn build_state_diagram_dagre_input(
             model
                 .edges
                 .iter()
-                .filter(|edge| edge.start == edge.end)
+                .reject(|edge| edge.start != edge.end)
                 .count(),
             2,
         )?;
@@ -1867,7 +1869,7 @@ fn build_state_diagram_dagre_input(
             model
                 .nodes
                 .iter()
-                .filter(|node| node.parent_id.is_some())
+                .reject(|node| node.parent_id.is_none())
                 .count(),
             helper_count,
         )?;
@@ -1882,7 +1884,7 @@ fn build_state_diagram_dagre_input(
 
 
                 let height =
-                    ::core::primitive::usize::wrapping_add((::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping(slots.saturating_sub(1).leading_zeros() as usize)).0, 1);
+                    ::core::primitive::usize::wrapping_add((::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping(slots.within_limits_subtract(1).leading_zeros() as usize)).0, 1);
                 let parent_work = work_control_2.checked_mul(
                     work_control_2.checked_add(slots, parent_count)?,
                     work_control_2.checked_mul(height, 12)?,
@@ -1939,7 +1941,7 @@ fn build_state_diagram_dagre_input(
         if let Some(parent) = n
             .parent_id
             .as_ref()
-            .filter(|parent| !hidden_prefixes.is_hidden(parent))
+            .reject(|parent| hidden_prefixes.is_hidden(parent))
         {
             let parent_id = dagre_id_by_semantic_id
                 .get(parent)
@@ -2173,7 +2175,7 @@ fn layout_state_diagram_inner(
     let semantic_ids: HashSet<&str> = model
         .nodes
         .iter()
-        .filter(|n| !hidden_prefixes.is_hidden(n.id.as_str()))
+        .reject(|n| hidden_prefixes.is_hidden(n.id.as_str()))
         .map(|n| n.id.as_str())
         .collect();
 
@@ -2421,9 +2423,9 @@ fn layout_state_diagram_inner(
     let (self_loop_segments, regular_segments): (Vec<_>, Vec<_>) = fragments
         .edge_segments
         .into_iter()
-        .filter(|segment| {
-            semantic_ids.contains(segment.original_from.as_str())
-                && semantic_ids.contains(segment.original_to.as_str())
+        .reject(|segment| {
+            !semantic_ids.contains(segment.original_from.as_str())
+                || !semantic_ids.contains(segment.original_to.as_str())
         })
         .partition(|segment| segment.logical_self_loop_id.is_some());
     let mut out_edges = merge_edge_segments(regular_segments);

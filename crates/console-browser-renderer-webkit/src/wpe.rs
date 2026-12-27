@@ -1,5 +1,6 @@
 //! FFI for the WPEPlatform headless display and the GLib main loop.
 
+use console_core_iteration::reject::*;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_uint, c_ulong, c_void};
 use std::io;
@@ -9,10 +10,15 @@ use std::ptr::{self, NonNull};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
-use console_core_web_engine::{Event, FindDirection, READER_SCRIPT, Request, encoded_event};
+use console_core_web_engine::page_tools::TextRequest;
+use console_core_web_engine::{
+  Event, FindDirection, LoadEvent, PageCommand, PageInput, Request, TabCommand, encoded_event,
+};
 use console_input_key_symbols::Keysym;
 
-use crate::{Session, invalid, message};
+use crate::{FrameRows, Session, invalid, message, validate_size};
+
+mod filter;
 
 type Handle = *mut c_void;
 type Signal = unsafe extern "C" fn();
@@ -28,6 +34,7 @@ const KEYBOARD: c_int = 2;
 const PRIMARY: c_uint = 1;
 const PRIMARY_HELD: c_uint = 1 << 8;
 const SETTINGS_SOURCE_APPLICATION: c_int = 1;
+const ACCEPT_NO_THIRD_PARTY: c_int = 2;
 
 #[repr(C)]
 struct GError {
@@ -191,6 +198,10 @@ unsafe extern "C" {
 
   fn webkit_network_session_set_itp_enabled(session: Handle, enabled: c_int);
 
+  fn webkit_network_session_get_cookie_manager(session: Handle) -> Handle;
+
+  fn webkit_cookie_manager_set_accept_policy(manager: Handle, policy: c_int);
+
   fn webkit_web_view_get_context(page: Handle) -> Handle;
 
   fn webkit_web_context_set_preferred_languages(context: Handle, languages: *const *const c_char);
@@ -242,7 +253,12 @@ unsafe extern "C" {
 
   fn webkit_find_controller_get_search_text(controller: Handle) -> *const c_char;
 
-  fn webkit_find_controller_search(controller: Handle, text: *const c_char, options: c_uint, max: c_uint);
+  fn webkit_find_controller_search(
+    controller: Handle,
+    text: *const c_char,
+    options: c_uint,
+    max: c_uint,
+  );
 
   fn webkit_find_controller_search_next(controller: Handle);
 
@@ -411,13 +427,7 @@ impl Active<'_, '_> {
     )
   )]
   fn resize(&self, size: Size<u32>) -> io::Result<()> {
-    (size.width > 0
-      && size.height > 0
-      && size.width <= crate::MAX_SIDE
-      && size.height <= crate::MAX_SIDE)
-      .then_some(())
-      .ok_or_else(|| invalid("invalid WPE viewport size"))?;
-
+    validate_size(size)?;
     let width = c_int::try_from(size.width).map_err(io::Error::other)?;
     let height = c_int::try_from(size.height).map_err(io::Error::other)?;
 
@@ -455,42 +465,86 @@ impl Active<'_, '_> {
     dylint_lib = "explicit058_contain_unsafe",
     expect(
       explicit058_contain_unsafe,
-      reason = "WebKit navigation and WPE input are synchronous C operations on the live callback objects"
+      reason = "Active borrows the live WebKit page while the NUL-terminated address is passed to the navigation API"
     )
   )]
   fn request(&self, request: Request) -> io::Result<()> {
+    match request {
+      Request::Open(uri) => CString::new(uri).map_err(io::Error::other).map(|address| {
+        // SAFETY: the live page copies the terminated URI before returning.
+        unsafe { webkit_web_view_load_uri(self.page, address.as_ptr()) };
+      }),
+      Request::Resize(size) => self.resize(size),
+      Request::Reload => {
+        // SAFETY: Active borrows the live page until the callback returns.
+        unsafe { webkit_web_view_reload(self.page) };
+
+        Ok(())
+      }
+      Request::Input(input) => self.input(input),
+      Request::Command(command) => self.command(command),
+    }
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "The WebKit zoom setter borrows the active page and takes a bounded positive scale"
+    )
+  )]
+  fn command(&self, command: PageCommand) -> io::Result<()> {
+    match command {
+      PageCommand::Tab(tab) => self.tab(tab),
+      PageCommand::Extract(request) => self.extract(request),
+      PageCommand::Zoom(percent) => {
+        // SAFETY: the active view owns the page for the duration of the call.
+        unsafe {
+          webkit_web_view_set_zoom_level(self.page, f64::from(percent.clamp(25, 300)) / 100.0)
+        };
+
+        Ok(())
+      }
+      PageCommand::Find { text, direction } => self.find(&text, direction),
+      PageCommand::Upload { .. } => Ok(()),
+    }
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "WebKit history and stop actions operate on the page borrowed by Active until callback teardown"
+    )
+  )]
+  fn tab(&self, command: TabCommand) -> io::Result<()> {
+    // SAFETY: the three synchronous navigation operations borrow a live page.
+    unsafe {
+      match command {
+        TabCommand::Back => webkit_web_view_go_back(self.page),
+        TabCommand::Forward => webkit_web_view_go_forward(self.page),
+        TabCommand::Stop => webkit_web_view_stop_loading(self.page),
+        TabCommand::ClosePopup | TabCommand::Visible(_) => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "WPE constructs pointer events for the borrowed live view and dispatch transfers each event to that view"
+    )
+  )]
+  fn input(&self, input: PageInput) -> io::Result<()> {
     // SAFETY: GLib's monotonic clock needs no arguments or thread-local setup.
     let milliseconds = unsafe { g_get_monotonic_time() }.div_euclid(1000);
     let Ok(time) = wrapped::<_, u32>(milliseconds);
 
-    match request {
-      Request::Open(uri) => {
-        let uri_2 = CString::new(uri).map_err(io::Error::other)?;
-
-        // SAFETY: The page is live, and the CString provides a valid URI for the duration of the call.
-        unsafe { webkit_web_view_load_uri(self.page, uri_2.as_ptr()) };
-      }
-      Request::Resize(size) => {
-        self.resize(size)?;
-      }
-      // SAFETY: Active borrows the page from the live WebKit object in run.
-      Request::Back => unsafe { webkit_web_view_go_back(self.page) },
-      // SAFETY: Active borrows the page from the live WebKit object in run.
-      Request::Forward => unsafe { webkit_web_view_go_forward(self.page) },
-      // SAFETY: Active borrows the page from the live WebKit object in run.
-      Request::Reload => unsafe { webkit_web_view_reload(self.page) },
-      // SAFETY: Active borrows the page from the live WebKit object in run.
-      Request::Stop => unsafe { webkit_web_view_stop_loading(self.page) },
-      Request::Read(id) => self.read(id)?,
-      Request::Zoom(percent) => {
-        // SAFETY: the active view owns the page for the duration of the call.
-        unsafe { webkit_web_view_set_zoom_level(self.page, f64::from(percent.clamp(25, 300)) / 100.0) };
-      }
-      Request::Find { text, direction } => {
-        self.find(&text, direction)?;
-      }
-      Request::Upload { .. } | Request::CopySelection | Request::ClosePopup | Request::Visible(_) => {}
-      Request::Click(point) => {
+    match input {
+      PageInput::Click(point) => {
         self.cursor.set(point);
 
         for (kind, modifiers, count) in [(POINTER_DOWN, PRIMARY_HELD, 1), (POINTER_UP, 0, 0)] {
@@ -505,7 +559,7 @@ impl Active<'_, '_> {
           };
         }
       }
-      Request::Scroll(delta) => {
+      PageInput::Scroll(delta) => {
         let point = self.cursor.get();
 
         // SAFETY: The view is live, and the dispatcher consumes the event returned by WPE.
@@ -527,25 +581,45 @@ impl Active<'_, '_> {
           )
         };
       }
-      Request::Text(text) | Request::Paste(text) => {
-        for character in text.chars() {
-          let Ok(key) = Keysym::from_char(character);
-          let Ok(()) = self.key(key, time);
-        }
+      PageInput::Text(text) | PageInput::Paste(text) => {
+        let Ok(()) = self.type_text(&text, time);
       }
-      Request::Key(name) => {
-        let Ok(parsed) = Keysym::from_str(&name);
-
-        let key = match parsed {
-          Some(matched_key) => matched_key,
-          ::core::option::Option::None => return Ok(()),
-        };
-
-        let Ok(()) = self.key(key, time);
+      PageInput::Key(name) => {
+        let Ok(()) = self.named_key(&name, time);
       }
     }
 
     Ok(())
+  }
+
+  fn type_text(&self, text: &str, time: u32) -> Result<(), Never> {
+    for character in text.chars() {
+      let Ok(key) = Keysym::from_char(character);
+      let Ok(()) = self.key(key, time);
+    }
+
+    Ok(())
+  }
+
+  fn named_key(&self, name: &str, time: u32) -> Result<(), Never> {
+    let Ok(parsed) = Keysym::from_str(name);
+
+    match parsed {
+      Some(key) => self.key(key, time),
+      None => Ok(()),
+    }
+  }
+
+  fn find_options(direction: FindDirection) -> Result<c_uint, Never> {
+    const CASE_INSENSITIVE: c_uint = 1;
+    const BACKWARD: c_uint = 8;
+    const WRAP_AROUND: c_uint = 16;
+    let flags = match direction {
+      FindDirection::Previous => BACKWARD,
+      FindDirection::Next => 0,
+    };
+
+    Ok(CASE_INSENSITIVE | WRAP_AROUND | flags)
   }
 
   #[cfg_attr(
@@ -556,9 +630,6 @@ impl Active<'_, '_> {
     )
   )]
   fn find(&self, text: &str, direction: FindDirection) -> io::Result<()> {
-    const CASE_INSENSITIVE: c_uint = 1;
-    const BACKWARD: c_uint = 8;
-    const WRAP_AROUND: c_uint = 16;
     let query = CString::new(text).map_err(io::Error::other)?;
 
     // SAFETY: The active page owns the controller and any non-null search text.
@@ -566,17 +637,13 @@ impl Active<'_, '_> {
       let controller = webkit_web_view_get_find_controller(self.page);
       let previous_text = webkit_find_controller_get_search_text(controller);
       let current_search = NonNull::new(previous_text.cast_mut())
-        .filter(|previous| CStr::from_ptr(previous.as_ptr()) == query.as_c_str());
+        .reject(|previous| CStr::from_ptr(previous.as_ptr()) != query.as_c_str());
 
       match (current_search, direction) {
         (Some(_), FindDirection::Previous) => webkit_find_controller_search_previous(controller),
         (Some(_), FindDirection::Next) => webkit_find_controller_search_next(controller),
         (None, new_search_direction) => {
-          let flags = match new_search_direction {
-            FindDirection::Previous => BACKWARD,
-            FindDirection::Next => 0,
-          };
-          let options = CASE_INSENSITIVE | WRAP_AROUND | flags;
+          let Ok(options) = Self::find_options(new_search_direction);
           webkit_find_controller_search(controller, query.as_ptr(), options, 1000);
         }
       }
@@ -592,12 +659,13 @@ impl Active<'_, '_> {
       reason = "WebKit schedules this callback through its C API with a single owned reply"
     )
   )]
-  fn read(&self, id: u64) -> io::Result<()> {
-    let script = CString::new(READER_SCRIPT).map_err(io::Error::other)?;
+  fn extract(&self, request: TextRequest) -> io::Result<()> {
+    let Ok(source) = request.script();
+    let script = CString::new(source).map_err(io::Error::other)?;
     let socket = self.session.socket.try_clone_to_owned()?;
-    let reply = Box::new(ReaderReply { socket, id });
+    let reply = Box::new(TextReply { socket, request });
 
-    // SAFETY: WebKit copies the script and calls reader_finished once with the
+    // SAFETY: WebKit copies the script and calls text_finished once with the
     // boxed reply. The reply owns its socket and holds no reference to Active.
     unsafe {
       webkit_web_view_evaluate_javascript(
@@ -607,7 +675,7 @@ impl Active<'_, '_> {
         c"console-reader".as_ptr(),
         ptr::null(),
         ptr::null_mut(),
-        reader_finished,
+        text_finished,
         Box::into_raw(reply).cast(),
       );
     }
@@ -616,30 +684,30 @@ impl Active<'_, '_> {
   }
 }
 
-struct ReaderReply {
+struct TextReply {
   socket: OwnedFd,
-  id: u64,
+  request: TextRequest,
 }
 
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
-    reason = "WebKit hands this C callback its completion handles and transfers the reader reply back"
+    reason = "WebKit hands this C callback its completion handles and transfers the text reply back"
   )
 )]
 #[cfg_attr(
   dylint_lib = "explicit096_no_unchecked_memory",
   expect(
     explicit096_no_unchecked_memory,
-    reason = "the scheduled evaluation transfers exactly one Box<ReaderReply> back through user data"
+    reason = "the scheduled evaluation transfers exactly one Box<TextReply> back through user data"
   )
 )]
-unsafe extern "C" fn reader_finished(page: Handle, result: Handle, data: Handle) {
-  let pending = match NonNull::new(data.cast::<ReaderReply>()) {
+unsafe extern "C" fn text_finished(page: Handle, result: Handle, data: Handle) {
+  let pending = match NonNull::new(data.cast::<TextReply>()) {
     Some(pending) => pending,
     None => {
-      console_core_logging::error!("WebKit reader callback had no pending reply");
+      console_core_logging::error!("WebKit text callback had no pending reply");
 
       return;
     }
@@ -648,9 +716,9 @@ unsafe extern "C" fn reader_finished(page: Handle, result: Handle, data: Handle)
   // SAFETY: the matching call transfers a Box of this type to this callback.
   let reply = unsafe { Box::from_raw(pending.as_ptr()) };
 
-  // SAFETY: GLib supplies this page and result. The last argument is optional.
-  let returned = unsafe {
-    webkit_web_view_evaluate_javascript_finish(page, result, ptr::null_mut())
+  let returned = {
+    // SAFETY: GLib supplies this page and result. The last argument is optional.
+    unsafe { webkit_web_view_evaluate_javascript_finish(page, result, ptr::null_mut()) }
   };
 
   let text = match Object::new(returned) {
@@ -664,29 +732,39 @@ unsafe extern "C" fn reader_finished(page: Handle, result: Handle, data: Handle)
       // SAFETY: GLib allocated the string and accepts null if no string was returned.
       unsafe { g_free(raw.cast()) };
 
-      match copied {
-        Ok(Some(text)) => text,
-        Ok(None) => String::new(),
-        Err(fault) => {
-          console_core_logging::debug!("WebKit returned invalid reader text: {fault}");
+      copied
+    }
+    Err(fault) => Err(fault),
+  };
+  let Ok(()) = reply.send(text);
+}
 
-          String::new()
-        }
+impl TextReply {
+  fn send(&self, result: io::Result<Option<String>>) -> Result<(), Never> {
+    let text = match result {
+      Ok(Some(text)) => text,
+      Ok(None) => String::new(),
+      Err(fault) => {
+        console_core_logging::debug!("WebKit text evaluation failed: {fault}");
+
+        String::new()
+      }
+    };
+    let Ok(event) = self.request.reply(text);
+    let Ok(line) = encoded_event(&event);
+
+    match console_browser_renderer::LocalRenderer::run(console_browser_renderer::send(
+      self.socket.as_fd(),
+      &line,
+      None,
+    )) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::debug!("WebKit text response could not be sent: {fault}")
       }
     }
-    Err(fault) => {
-      console_core_logging::debug!("WebKit reader evaluation returned no value: {fault}");
 
-      String::new()
-    }
-  };
-  let Ok(line) = encoded_event(&Event::Reader(reply.id, text));
-
-  match console_browser_renderer::LocalRenderer::run(console_browser_renderer::send(reply.socket.as_fd(), &line, None)) {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::debug!("WebKit reader response could not be sent: {fault}")
-    }
+    Ok(())
   }
 }
 
@@ -780,11 +858,11 @@ unsafe extern "C" fn load_changed(_: Handle, change: c_int, data: Handle) {
   let Ok(state) = unsafe { active(data) };
 
   let result = match change {
-    0 => state.session.send(Event::Started),
+    0 => state.session.send(Event::Load(LoadEvent::Started)),
     2 => state.address(),
     3 => {
       let Ok(()) = state.report(state.address());
-      state.session.send(Event::Finished)
+      state.session.send(Event::Load(LoadEvent::Finished))
     }
     _ => Ok(()),
   };
@@ -873,60 +951,88 @@ unsafe fn frame(session: &Session<'_>, buffer: NonNull<c_void>) -> io::Result<()
     // SAFETY: the callback holds the WPEBuffer alive while reading these fields.
     unsafe { [wpe_buffer_get_width(raw), wpe_buffer_get_height(raw)] }
   };
-  let width = u32::try_from(buffer_width).map_err(io::Error::other)?;
-  let height = u32::try_from(buffer_height).map_err(io::Error::other)?;
-  let size = Size { width, height };
-  (width > 0 && height > 0 && width <= crate::MAX_SIDE && height <= crate::MAX_SIDE)
-    .then_some(())
-    .ok_or_else(|| invalid("invalid WPE buffer dimensions"))?;
+  let size = frame_size([buffer_width, buffer_height])?;
 
   // SAFETY: the live WPEBuffer is a GObject and the type function returns its SHM subtype.
   let is_shm = unsafe { g_type_check_instance_is_a(raw, wpe_buffer_shm_get_type()) };
   let shared_memory = BufferKind::from(is_shm != 0);
   let mut failure = ptr::null_mut();
-  let raw_bytes = match shared_memory {
-    // SAFETY: the subtype check established WPEBufferSHM and the buffer keeps its data alive.
-    BufferKind::SharedMemory => unsafe { wpe_buffer_shm_get_data(raw) },
-    // SAFETY: the buffer is live, the error output is writable, and the buffer owns the result.
-    BufferKind::Imported => unsafe { wpe_buffer_import_to_pixels(raw, &mut failure) },
+  let (raw_bytes, reported_stride) = match shared_memory {
+    // SAFETY: the subtype check established WPEBufferSHM and the buffer keeps its bytes alive.
+    BufferKind::SharedMemory => unsafe {
+      (
+        wpe_buffer_shm_get_data(raw),
+        Some(wpe_buffer_shm_get_stride(raw)),
+      )
+    },
+    BufferKind::Imported => (
+      // SAFETY: the live buffer owns the result and GLib may write the error pointer.
+      unsafe { wpe_buffer_import_to_pixels(raw, &mut failure) },
+      None,
+    ),
   };
-  let bytes = match NonNull::new(raw_bytes) {
-    Some(pixels) => pixels,
-    None => {
-      // SAFETY: failure was initialized to null and only the WPE import writes a GLib GError there.
-      let Ok(problem) = unsafe { error(failure, "could not read WPE buffer") };
-      return Err(problem);
-    }
-  };
+  let bytes = NonNull::new(raw_bytes).ok_or_else(|| {
+    // SAFETY: only the import call can set this error and it transfers ownership to us.
+    let Ok(problem) = unsafe { error(failure, "could not read WPE buffer") };
+    problem
+  })?;
+
   let Ok(mut native_length) = index(0u32);
   // SAFETY: bytes is a live GBytes borrowed from raw and native_length is writable.
   let data = unsafe { g_bytes_get_data(bytes.as_ptr(), &mut native_length) };
   let Ok(length) = fixed_index(native_length);
-  let stride = match shared_memory {
-    // SAFETY: raw still refers to the validated WPEBufferSHM.
-    BufferKind::SharedMemory => u64::from(unsafe { wpe_buffer_shm_get_stride(raw) }),
-    BufferKind::Imported => length
-      .checked_div(u64::from(height))
-      .ok_or_else(|| invalid("empty WPE buffer"))?,
-  };
-  let row_bytes = u64::from(width).wrapping_mul(4);
-  let extent = u64::from(height.wrapping_sub(1))
-    .checked_mul(stride)
-    .and_then(|last| last.checked_add(row_bytes))
-    .ok_or_else(|| invalid("WPE buffer extent overflows"))?;
-  (stride >= row_bytes && extent <= length)
-    .then_some(())
-    .ok_or_else(|| invalid("WPE buffer has incomplete pixel rows"))?;
+  let readable = ReadableFrame::new(size, reported_stride, data, length)?;
+  let Ok(slice_length) = index(readable.extent);
 
-  let signed_length =
-    console_core_number_conversion::checked_offset(extent).map_err(io::Error::other)?;
-  let Ok(slice_length) = index(signed_length.unsigned_abs());
-  let pixels =
-    NonNull::new(data.cast_mut()).ok_or_else(|| invalid("WPE buffer has no pixels"))?;
   // SAFETY: GBytes reports length readable bytes while raw is alive. The checked
   // prefix fits within that storage and within Rust's maximum slice size.
-  let pixel_data = unsafe { std::slice::from_raw_parts(pixels.as_ptr(), slice_length) };
-  session.frame(size, stride, pixel_data)
+  let pixel_data = unsafe { std::slice::from_raw_parts(readable.pixels.as_ptr(), slice_length) };
+  session.frame(readable.format, pixel_data)
+}
+
+fn frame_size([buffer_width, buffer_height]: [c_int; 2]) -> io::Result<Size<u32>> {
+  let width = u32::try_from(buffer_width).map_err(io::Error::other)?;
+  let height = u32::try_from(buffer_height).map_err(io::Error::other)?;
+  let size = Size { width, height };
+  validate_size(size)?;
+  Ok(size)
+}
+
+struct ReadableFrame {
+  format: FrameRows,
+  pixels: NonNull<u8>,
+  extent: u64,
+}
+
+impl ReadableFrame {
+  fn new(
+    size: Size<u32>,
+    reported: Option<c_uint>,
+    data: *const u8,
+    length: u64,
+  ) -> io::Result<Self> {
+    let stride = Self::stride(size, reported, length)?;
+    let format = FrameRows::new(size, stride)?;
+    let Ok(span) = format.rows.span();
+    let _addressable = console_core_number_conversion::checked_offset(span.end).map_err(io::Error::other)?;
+    let pixels = NonNull::new(data.cast_mut())
+      .reject(|_| span.end > length)
+      .ok_or_else(|| invalid("WPE buffer has incomplete pixel rows"))?;
+    Ok(Self {
+      format,
+      pixels,
+      extent: span.end,
+    })
+  }
+
+  fn stride(size: Size<u32>, reported: Option<c_uint>, length: u64) -> io::Result<u64> {
+    match reported {
+      Some(stride) => Ok(u64::from(stride)),
+      None => length
+        .checked_div(u64::from(size.height))
+        .ok_or_else(|| invalid("empty WPE buffer")),
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -1005,6 +1111,46 @@ unsafe fn connect(
   Ok(handler)
 }
 
+struct Surface {
+  view: NonNull<c_void>,
+  toplevel: NonNull<c_void>,
+  fallback: Option<Object>,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "The page owns the WPE view, and Surface retains a new toplevel when WPE supplied none"
+  )
+)]
+fn attach_view(page: &Object, display: &Object) -> io::Result<Surface> {
+  // SAFETY: page is the live WebKitWebView created with these two properties.
+  let raw_view = unsafe { webkit_web_view_get_wpe_view(page.0.as_ptr()) };
+  let view =
+    NonNull::new(raw_view).ok_or_else(|| io::Error::other("could not create WPE view"))?;
+  // SAFETY: the live page owns the view for this call.
+  let attached_toplevel = unsafe { wpe_view_get_toplevel(view.as_ptr()) };
+  let (toplevel, fallback) = match NonNull::new(attached_toplevel) {
+    Some(toplevel) => (toplevel, None),
+    None => {
+      // SAFETY: the display is live and the constructor transfers a GObject reference.
+      let created = Object::new(unsafe { wpe_display_create_toplevel(display.0.as_ptr(), 1) })?;
+
+      // SAFETY: view and the new toplevel are both alive throughout the call.
+      unsafe { wpe_view_set_toplevel(view.as_ptr(), created.0.as_ptr()) };
+
+      (created.0, Some(created))
+    }
+  };
+
+  Ok(Surface {
+    view,
+    toplevel,
+    fallback,
+  })
+}
+
 struct OpenedView {
   _fallback: Option<Object>,
   page: Object,
@@ -1018,10 +1164,10 @@ struct OpenedView {
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
-    reason = "WebKit and WPE construct foreign objects; OpenedView keeps their owning references with the borrowed view and toplevel"
+    reason = "WPE supplies an owning GObject reference and fills the error output only when display initialization fails"
   )
 )]
-fn open_view() -> io::Result<OpenedView> {
+fn open_display() -> io::Result<Object> {
   // SAFETY: the constructor transfers one GObject reference.
   let display = Object::new(unsafe { wpe_display_headless_new() })?;
   let mut failure = ptr::null_mut();
@@ -1057,11 +1203,27 @@ fn open_view() -> io::Result<OpenedView> {
     _ => {}
   }
 
+  Ok(display)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "WebKit and WPE construct foreign objects; OpenedView keeps their owning references with the borrowed view and toplevel"
+  )
+)]
+fn open_view() -> io::Result<OpenedView> {
+  let display = open_display()?;
   // SAFETY: the constructor transfers one GObject reference.
   let network = Object::new(unsafe { webkit_network_session_new_ephemeral() })?;
 
-  // SAFETY: network owns a live WebKitNetworkSession.
-  unsafe { webkit_network_session_set_itp_enabled(network.0.as_ptr(), 1) };
+  // SAFETY: the live WebKitNetworkSession owns the borrowed cookie manager.
+  unsafe {
+    webkit_network_session_set_itp_enabled(network.0.as_ptr(), 1);
+    let cookies = webkit_network_session_get_cookie_manager(network.0.as_ptr());
+    webkit_cookie_manager_set_accept_policy(cookies, ACCEPT_NO_THIRD_PARTY);
+  }
 
   // SAFETY: the properties name a display and network session, both are live,
   // and the varargs end at a null property name.
@@ -1092,24 +1254,11 @@ fn open_view() -> io::Result<OpenedView> {
     webkit_settings_set_enable_webrtc(settings, 0);
   }
 
-  // SAFETY: page is the live WebKitWebView created with these two properties.
-  let raw_view = unsafe { webkit_web_view_get_wpe_view(page.0.as_ptr()) };
-  let view =
-    NonNull::new(raw_view).ok_or_else(|| io::Error::other("could not create WPE view"))?;
-  // SAFETY: the live page owns the view for this call.
-  let attached_toplevel = unsafe { wpe_view_get_toplevel(view.as_ptr()) };
-  let (toplevel, fallback) = match NonNull::new(attached_toplevel) {
-    Some(toplevel) => (toplevel, None),
-    None => {
-      // SAFETY: the display is live and the constructor transfers a GObject reference.
-      let created = Object::new(unsafe { wpe_display_create_toplevel(display.0.as_ptr(), 1) })?;
-
-      // SAFETY: view and the new toplevel are both alive throughout the call.
-      unsafe { wpe_view_set_toplevel(view.as_ptr(), created.0.as_ptr()) };
-
-      (created.0, Some(created))
-    }
-  };
+  let Surface {
+    view,
+    toplevel,
+    fallback,
+  } = attach_view(&page, &display)?;
 
   Ok(OpenedView {
     _fallback: fallback,
@@ -1229,14 +1378,9 @@ fn drive_view(state: &Active<'_, '_>, address: &CStr) -> Result<(), Never> {
     }
   }
 
-  for (object, handler) in handlers {
-    match handler {
-      0 => {}
-      handler_id => {
-        // SAFETY: each identifier is paired with its registering object, both still live.
-        unsafe { g_signal_handler_disconnect(object, handler_id) };
-      }
-    }
+  for (object, handler) in handlers.into_iter().reject(|(_, id)| *id == 0) {
+    // SAFETY: each handler is paired with its registering object, both still live.
+    unsafe { g_signal_handler_disconnect(object, handler) };
   }
 
   Ok(())
@@ -1249,13 +1393,20 @@ fn drive_view(state: &Active<'_, '_>, address: &CStr) -> Result<(), Never> {
     reason = "GLib allocates the main loop and passes one owned reference to MainLoop"
   )
 )]
-pub(super) fn run(session: &Session<'_>, size: Size<u32>, address: &CStr) -> io::Result<()> {
-  let opened = open_view()?;
+fn main_loop() -> io::Result<MainLoop> {
   // SAFETY: a null context selects the default context and this constructor transfers a reference.
   let raw_loop = unsafe { g_main_loop_new(ptr::null_mut(), 0) };
   let handle =
     NonNull::new(raw_loop).ok_or_else(|| io::Error::other("could not create GLib main loop"))?;
   let main_loop = MainLoop(handle);
+
+  Ok(main_loop)
+}
+
+pub(super) fn run(session: &Session<'_>, size: Size<u32>, address: &CStr) -> io::Result<()> {
+  let opened = open_view()?;
+  let main_loop = main_loop()?;
+  filter::install(&opened.page, &main_loop)?;
   let state = Active {
     session,
     main_loop: main_loop.0.as_ptr(),
@@ -1269,8 +1420,5 @@ pub(super) fn run(session: &Session<'_>, size: Size<u32>, address: &CStr) -> io:
   state.resize(size)?;
   let Ok(()) = drive_view(&state, address);
 
-  match state.failure.into_inner() {
-    Some(problem) => Err(problem),
-    None => Ok(()),
-  }
+  state.failure.into_inner().map_or(Ok(()), Err)
 }

@@ -1,6 +1,7 @@
 //! Exercise the commands and the default watcher over the compositor socket.
 //! The fixture finishes its last reply before its client is stopped.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 use std::error::Error;
 use std::fs;
@@ -15,7 +16,7 @@ use std::thread;
 use console_compositor::socket::{self, Socket};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_operating_system_linux::unix_stream::{self, LocalSocket};
+use console_operating_system::unix_stream::{self, LocalSocket};
 use console_program_lifetime::{Detached, Effect, LocalChildren, let_go};
 use console_waiting::{Schedule, clock::LiveClock};
 use serde_json::{Value, json};
@@ -86,21 +87,25 @@ impl Desktop {
         .to_string(),
       ),
       "j/clients" => {
-        self.client_reads = self.client_reads.saturating_add(1);
+        self.client_reads = self.client_reads.within_limits_add(1);
         Ok(self.clients.to_owned())
       }
       "/dispatch hl.dsp.exit()" => {
         self.applied.push(question.to_owned());
         Ok("ok".to_owned())
       }
-      message => match message.split_once(' ') {
-        Some(("/eval", script)) => {
-          let Ok(()) = self.apply(script);
-          self.applied.push(message.to_owned());
-          Ok("ok".to_owned())
-        }
-        Some((_, _)) | None => Ok(format!("error: unexpected request {message}")),
-      },
+      message => self.eval(message),
+    }
+  }
+
+  fn eval(&mut self, message: &str) -> Result<String, Never> {
+    match message.split_once(' ') {
+      Some(("/eval", script)) => {
+        let Ok(()) = self.apply(script);
+        self.applied.push(message.to_owned());
+        Ok("ok".to_owned())
+      }
+      Some((_, _)) | None => Ok(format!("error: unexpected request {message}")),
     }
   }
 
@@ -138,7 +143,7 @@ impl Desktop {
     Ok(json!(monitors).to_string())
   }
 
-  fn apply(&mut self, script: &str) -> Result<(), Never> {
+  fn apply_monitor(&mut self, script: &str) -> Result<(), Never> {
     match (&mut self.external, script.contains("hl.monitor(")) {
       (Some(display), true) => match (
         script.contains(r#"mirror = "eDP-1""#),
@@ -156,6 +161,12 @@ impl Desktop {
       },
       (Some(_), false) | (None, true | false) => {}
     }
+
+    Ok(())
+  }
+
+  fn apply(&mut self, script: &str) -> Result<(), Never> {
+    let Ok(()) = self.apply_monitor(script);
 
     match (self.external, script.contains("hl.dsp.workspace.move(")) {
       (Some(display), true) => self.workspace_output = display.connector,
@@ -177,20 +188,33 @@ fn serve(
     Ok(match stop.recv_timeout(delay) {
       Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => Step::Halt(Ok(())),
       Err(mpsc::RecvTimeoutError::Timeout) => {
-        match LocalSocket::run(unix_stream::accept(listener)) {
-          Ok((mut connection, _)) => match reply(&mut connection, desktop) {
-            Ok(()) => Step::Again(()),
-            Err(fault) => Step::Halt(Err(fault)),
-          },
-          Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-            std::cmp::Ordering::Equal => Step::Again(()),
-            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Step::Halt(Err(fault)),
-          },
-        }
+        let Ok(next) = serve_next(listener, desktop);
+
+        next
       }
     })
   })
   .map_err(io::Error::other)?
+}
+
+fn serve_next(
+  listener: &UnixListener,
+  desktop: &Mutex<Desktop>,
+) -> Result<Step<(), io::Result<()>>, Never> {
+  Ok(match answer_next(listener, desktop) {
+    Ok(()) => Step::Again(()),
+    Err(fault) => Step::Halt(Err(fault)),
+  })
+}
+
+fn answer_next(listener: &UnixListener, desktop: &Mutex<Desktop>) -> io::Result<()> {
+  match LocalSocket::run(unix_stream::accept(listener)) {
+    Ok((mut connection, _)) => reply(&mut connection, desktop),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      std::cmp::Ordering::Equal => Ok(()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
+    },
+  }
 }
 
 fn listen(instance: &Path) -> io::Result<UnixListener> {
@@ -204,7 +228,7 @@ fn listen(instance: &Path) -> io::Result<UnixListener> {
 }
 
 fn reply(connection: &mut UnixStream, desktop: &Mutex<Desktop>) -> io::Result<()> {
-  use console_operating_system_linux::unix_stream::{SystemMonotonicClock, Within};
+  use console_operating_system::unix_stream::{SystemMonotonicClock, Within};
 
   let timed = SystemMonotonicClock::run(Within::new(connection, Duration::from_secs(1)))?;
   let mut request = BufReader::with_capacity(4096, timed);
@@ -421,6 +445,17 @@ fn wait_for_edit_lock(at: &Path) -> io::Result<fs::File> {
   Ok(editing)
 }
 
+fn mirror_display(desktop: &Mutex<Desktop>) -> io::Result<u32> {
+  let mut current = lock_desktop(desktop)?;
+  let display = current
+    .external
+    .as_mut()
+    .ok_or_else(|| io::Error::other("display is missing"))?;
+  display.layout = Layout::Mirrored;
+  current.workspace_output = "eDP-1";
+  Ok(current.client_reads)
+}
+
 #[cfg(test)]
 fn persist_an_edit_after_unlocking(
   instance: &Path,
@@ -428,21 +463,12 @@ fn persist_an_edit_after_unlocking(
   desktop: &Mutex<Desktop>,
 ) -> io::Result<()> {
   let editing = wait_for_edit_lock(instance)?;
-  let reads = {
-    let mut current = lock_desktop(desktop)?;
-    let display = current
-      .external
-      .as_mut()
-      .ok_or_else(|| io::Error::other("display is missing"))?;
-    display.layout = Layout::Mirrored;
-    current.workspace_output = "eDP-1";
-    current.client_reads
-  };
+  let reads = mirror_display(desktop)?;
 
   eventually(|| {
     desktop
       .try_lock()
-      .is_ok_and(|current| current.client_reads >= reads.saturating_add(2))
+      .is_ok_and(|current| current.client_reads >= reads.within_limits_add(2))
   })?;
   let locked_setup = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(setups),
@@ -450,6 +476,10 @@ fn persist_an_edit_after_unlocking(
   assert!(!locked_setup.contains(r#""mirror":{"#));
   drop(editing);
 
+  recall_mirrored_display(setups, desktop)
+}
+
+fn recall_mirrored_display(setups: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
   eventually(|| {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(setups),
@@ -478,59 +508,111 @@ fn persist_an_edit_after_unlocking(
   })
 }
 
-#[test]
-fn saved_displays_and_workspaces_are_recalled_manually_and_after_an_undocked_login()
--> Result<(), Box<dyn Error>> {
+fn in_session(
+  name: &str,
+  check: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<(), Box<dyn Error>> {
   let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("resume-dock"),
+    console_core_temporary_directories::fresh(name),
   )?;
   let instance = socket::instance_directory(&at, SIGNATURE)?;
+  let checked = check(&at, &instance);
   console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(&instance),
+    console_core_atomic_writes::filesystem::remove_folder_tree(at),
   )?;
-  let listener = listen(&instance)?;
-  let desktop = Mutex::new(Desktop {
-    external: Some(Display {
-      connector: "DP-1",
-      id: 1,
-      x: SAVED_POSITION,
-      layout: Layout::Extended,
-    }),
-    workspace_output: "DP-1",
-    applied: Vec::new(),
-    client_reads: 0,
-    clients: "[]",
-  });
+  checked?;
 
-  thread::scope(|scope| -> Result<(), Box<dyn Error>> {
+  Ok(())
+}
+
+fn with_compositor(
+  instance: &Path,
+  desktop: &Mutex<Desktop>,
+  exercise: impl FnOnce() -> io::Result<(Watching, io::Result<()>)>,
+) -> io::Result<()> {
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(instance),
+  )?;
+  let listener = listen(instance)?;
+
+  run_fixture(&listener, desktop, exercise)
+}
+
+fn run_fixture(
+  listener: &UnixListener,
+  desktop: &Mutex<Desktop>,
+  exercise: impl FnOnce() -> io::Result<(Watching, io::Result<()>)>,
+) -> io::Result<()> {
+  thread::scope(|scope| {
     let (send, stop) = mpsc::sync_channel(0);
-    let socket = &listener;
-    let state = &desktop;
-    let server = scope.spawn(move || serve(socket, state, &stop));
-    let started = checkpoint_displays_and_windows(&at, &desktop)
-      .and_then(|()| recall_from_a_different_connector(&at, &desktop))
-      .and_then(|()| start_watcher(&at));
-    let (checked, watcher) = match started {
-      Ok(watching) => {
-        let setups = at.join("sessions/default/setups.json");
-        let checked = watch_from_an_undocked_login(&setups, &desktop)
-          .and_then(|()| persist_an_edit_after_unlocking(&instance, &setups, &desktop));
-        (checked, Some(watching))
-      }
-      Err(fault) => (Err(fault), None),
-    };
-
+    let server = scope.spawn(move || serve(listener, desktop, &stop));
+    let outcome = exercise();
     drop(send);
     eventually(|| server.is_finished())?;
     let served = console_program_lifetime::threads::join_scoped(server)
       .map_err(|fault| io::Error::other(fault.to_string()))?;
     served?;
+    let (watcher, checked) = outcome?;
     drop(watcher);
-    checked?;
-    Ok(())
-  })?;
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(at),
+
+    checked
+  })
+}
+
+#[test]
+fn saved_displays_and_workspaces_are_recalled_manually_and_after_an_undocked_login()
+-> Result<(), Box<dyn Error>> {
+  in_session("resume-dock", |at, instance| {
+    let desktop = Mutex::new(Desktop {
+      external: Some(Display {
+        connector: "DP-1",
+        id: 1,
+        x: SAVED_POSITION,
+        layout: Layout::Extended,
+      }),
+      workspace_output: "DP-1",
+      applied: Vec::new(),
+      client_reads: 0,
+      clients: "[]",
+    });
+
+    with_compositor(instance, &desktop, || {
+      checkpoint_displays_and_windows(at, &desktop)?;
+      recall_from_a_different_connector(at, &desktop)?;
+      let watcher = start_watcher(at)?;
+      let setups = at.join("sessions/default/setups.json");
+      let checked = watch_from_an_undocked_login(&setups, &desktop)
+        .and_then(|()| persist_an_edit_after_unlocking(instance, &setups, &desktop));
+
+      Ok((watcher, checked))
+    })
+  })
+}
+
+fn fail_then_repair(at: &Path, saved: &Path, mark: &Path) -> io::Result<()> {
+  let Ok(mut failed) = resume_command(at);
+  save_fixture(saved, b"broken")?;
+  let failure = console_program_lifetime::Effect::run(
+    console_program_lifetime::capture_output(),
+    &mut failed,
+  )?;
+  let () = (!failure.status.success())
+    .then_some(())
+    .ok_or_else(|| io::Error::other("the invalid session was restored"))?;
+  let mark_before_retry = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(mark),
+  );
+  let () = matches!(mark_before_retry, Err(fault) if fault.kind() == io::ErrorKind::NotFound)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("a failed restore must leave the session unmarked"))?;
+  save_fixture(
+    saved,
+    br#"[{"address":"0x1","title":"Shell","first_class":"foot","first_title":"foot",
+    "workspace":2,"workspace_named":"2","monitor":0,"floating":false,"pinned":false,
+    "fullscreen":0,"at":[0,0],"size":[800,600],"pid":10,"command":"foot"},
+    {"address":"0x3","title":"Viewer","first_class":"viewer","first_title":"viewer",
+    "workspace":2,"workspace_named":"2","monitor":0,"floating":false,"pinned":false,
+    "fullscreen":0,"at":[0,0],"size":[800,600],"pid":11,"command":"viewer"}]"#,
   )?;
 
   Ok(())
@@ -539,74 +621,29 @@ fn saved_displays_and_workspaces_are_recalled_manually_and_after_an_undocked_log
 #[test]
 fn a_failed_login_restore_can_retry_and_leaves_existing_windows_open()
 -> Result<(), Box<dyn Error>> {
-  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("resume-retry"),
-  )?;
-  let instance = socket::instance_directory(&at, SIGNATURE)?;
-  let saved = at.join("sessions/default/clients.json");
-  let mark = at.join("resume").join(SIGNATURE);
-  let Ok(mut failed) = resume_command(&at);
-  save_fixture(&saved, b"broken")?;
-  let failure = console_program_lifetime::Effect::run(
-    console_program_lifetime::capture_output(),
-    &mut failed,
-  )?;
-  assert!(!failure.status.success());
-  let mark_before_retry = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&mark),
-  );
-  assert!(matches!(mark_before_retry, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
-  save_fixture(
-    &saved,
-    br#"[{"address":"0x1","title":"Shell","first_class":"foot","first_title":"foot",
-    "workspace":2,"workspace_named":"2","monitor":0,"floating":false,"pinned":false,
-    "fullscreen":0,"at":[0,0],"size":[800,600],"pid":10,"command":"foot"},
-    {"address":"0x3","title":"Viewer","first_class":"viewer","first_title":"viewer",
-    "workspace":2,"workspace_named":"2","monitor":0,"floating":false,"pinned":false,
-    "fullscreen":0,"at":[0,0],"size":[800,600],"pid":11,"command":"viewer"}]"#,
-  )?;
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(&instance),
-  )?;
-  let listener = listen(&instance)?;
-  let desktop = Mutex::new(Desktop {
-    external: None,
-    workspace_output: "eDP-1",
-    applied: Vec::new(),
-    client_reads: 0,
-    clients: r#"[{"address":"0x2","title":"Shell","initialClass":"foot","initialTitle":"foot",
+  in_session("resume-retry", |at, instance| {
+    let saved = at.join("sessions/default/clients.json");
+    let mark = at.join("resume").join(SIGNATURE);
+    fail_then_repair(at, &saved, &mark)?;
+    let desktop = Mutex::new(Desktop {
+      external: None,
+      workspace_output: "eDP-1",
+      applied: Vec::new(),
+      client_reads: 0,
+      clients: r#"[{"address":"0x2","title":"Shell","initialClass":"foot","initialTitle":"foot",
     "workspace":{"id":2,"name":"2"},"monitor":0,"floating":false,"pinned":false,
     "fullscreen":0,"at":[0,0],"size":[800,600],"pid":2147483647}]"#,
-  });
-  let Ok(mut retry) = resume_command(&at);
-  retry.args(["--load-time", "0"]);
-
-  thread::scope(|scope| -> Result<(), Box<dyn Error>> {
-    let (send, stop) = mpsc::sync_channel(0);
-    let socket = &listener;
-    let state = &desktop;
-    let server = scope.spawn(move || serve(socket, state, &stop));
-    let watcher_until_server_stops = retry_login(retry, &mark, &desktop).and_then(|watcher| {
-      finish_logout(&at, &saved, &desktop)?;
-
-      Ok(watcher)
     });
 
-    drop(send);
-    eventually(|| server.is_finished())?;
-    let served = console_program_lifetime::threads::join_scoped(server)
-      .map_err(|fault| io::Error::other(fault.to_string()))?;
-    served?;
-    let watcher = watcher_until_server_stops?;
-    drop(watcher);
+    let Ok(mut retry) = resume_command(at);
+    retry.args(["--load-time", "0"]);
 
-    Ok(())
-  })?;
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(at),
-  )?;
+    with_compositor(instance, &desktop, || {
+      let watcher = retry_login(retry, &mark, &desktop)?;
 
-  Ok(())
+      Ok((watcher, finish_logout(at, &saved, &desktop)))
+    })
+  })
 }
 
 fn save_fixture(at: &Path, contents: &[u8]) -> io::Result<()> {
@@ -614,6 +651,20 @@ fn save_fixture(at: &Path, contents: &[u8]) -> io::Result<()> {
     at, contents,
   ))
   .map_err(io::Error::other)
+}
+
+fn restored_mark(mark: &Path) -> io::Result<Option<String>> {
+  let stamp = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(mark),
+  );
+
+  match stamp {
+    Ok(contents) => Ok(Some(contents)),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(None),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
+    },
+  }
 }
 
 fn retry_login(
@@ -624,23 +675,19 @@ fn retry_login(
   let child = let_go().run(&mut retry)?;
   let watcher = Watching(child);
   let _restored = wait_for("the completed restore was not marked", || {
-    let stamp = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(mark),
-    );
-
-    match stamp {
-      Ok(contents) => Ok(Some(contents)),
-      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-        std::cmp::Ordering::Equal => Ok(None),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
-      },
-    }
+    restored_mark(mark)
   })?;
   let current = lock_desktop(desktop)?;
 
-  match current.applied.as_slice() {
+  verify_launch(&current.applied)?;
+
+  Ok(watcher)
+}
+
+fn verify_launch(applied: &[String]) -> io::Result<()> {
+  match applied {
     [script] => match script.find("viewer") {
-      Some(_position) => Ok(watcher),
+      Some(_position) => Ok(()),
       None => Err(io::Error::other(format!(
         "unexpected startup command {script:?}"
       ))),
@@ -665,6 +712,10 @@ fn finish_logout(at: &Path, saved: &Path, desktop: &Mutex<Desktop>) -> io::Resul
     Some(_) | None => return Err(io::Error::other(format!("logout failed {completed:?}"))),
   }
 
+  verify_logout(saved, desktop)
+}
+
+fn verify_logout(saved: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
   let checkpoint = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(saved),
   )?;

@@ -10,6 +10,7 @@
 //! Each paragraph is also told whether it can skip the rest of the algorithm: one at level zero
 //! with nothing right to left and no formatting character in it has every level it will ever have.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::iter::repeat_n;
@@ -105,7 +106,7 @@ fn scanned(
 
   match class {
     BidiClass::B => {
-      let end = position.saturating_add(width);
+      let end = position.within_limits_add(width);
       let Ok(()) = closed(held, scan, scan.start..end);
 
       scan.start = end;
@@ -165,7 +166,7 @@ fn strong(held: &mut Found, scan: &mut Scan, direction: Direction) -> Result<(),
 
       match held
         .classes
-        .get_mut(start..start.saturating_add(FIRST_STRONG_ISOLATE.len_utf8()))
+        .get_mut(start..start.within_limits_add(FIRST_STRONG_ISOLATE.len_utf8()))
       {
         Some(bytes) => bytes.fill(resolved),
         None => {}

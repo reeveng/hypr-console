@@ -5,6 +5,10 @@
 //! fit is reached with the arrows at either end, which are the shoulders said
 //! in the other language.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_color::{Oklch, palette::Wearing};
 use console_core_computer_concepts::Equality;
 use console_core_fonts::{EM, TextStyle};
@@ -47,7 +51,7 @@ pub const WINDOW_TOP: i32 = (PANEL_HEIGHT - HEIGHT) / 2;
 pub const CONTENT_TOP: i32 = WINDOW_TOP + HEIGHT + GAP;
 
 pub fn window_area(width: i32) -> Result<Area, Never> {
-  let inset = WINDOW_INSET.min(width.saturating_sub(HEIGHT).max(0).saturating_div(2));
+  let inset = WINDOW_INSET.min(width.within_limits_subtract(HEIGHT).max(0).within_limits_divide(2));
 
   Ok(Area {
     origin: Point {
@@ -55,7 +59,7 @@ pub fn window_area(width: i32) -> Result<Area, Never> {
       y: WINDOW_TOP,
     },
     size: Size {
-      width: width.saturating_sub(inset.saturating_mul(2)).max(0),
+      width: width.within_limits_subtract(inset.within_limits_multiply(2)).max(0),
       height: HEIGHT,
     },
   })
@@ -67,7 +71,7 @@ pub fn close_area(area: Area) -> Result<Area, Never> {
 
   Ok(Area {
     origin: Point {
-      x: right.saturating_sub(width),
+      x: right.within_limits_subtract(width),
       y: area.origin.y,
     },
     size: Size {
@@ -103,13 +107,13 @@ pub fn title(
   shapes.push(Shape::Text(Text {
     at: Point {
       x: area.origin.x,
-      y: area.origin.y.saturating_add(
+      y: area.origin.y.within_limits_add(
         area
           .size
           .height
-          .saturating_sub(tall)
+          .within_limits_subtract(tall)
           .max(0)
-          .saturating_div(2),
+          .within_limits_divide(2),
       ),
     },
     width: size.width,
@@ -191,8 +195,8 @@ impl<A: Copy + PartialEq> Button<A> {
       None => {}
     }
 
-    let focus = action.filter(|key| {
-      canvas.interaction.focus == Some(*key) || canvas.interaction.hover == Some(*key)
+    let focus = action.reject(|key| {
+      canvas.interaction.focus != Some(*key) && canvas.interaction.hover != Some(*key)
     });
     let Ok(face) = self.face(focus);
 
@@ -216,17 +220,17 @@ pub fn centred(
   let down = within
     .at
     .y
-    .saturating_add(tall.saturating_sub(said_tall).saturating_div(2));
+    .within_limits_add(tall.within_limits_subtract(said_tall).within_limits_divide(2));
 
   Ok(Text {
     at: Point {
       x: within
         .at
         .x
-        .saturating_add(wide.saturating_sub(said_wide).max(0).saturating_div(2)),
+        .within_limits_add(wide.within_limits_subtract(said_wide).max(0).within_limits_divide(2)),
       y: down,
     },
-    width: measured.width.saturating_add(2).min(within.size.width),
+    width: measured.width.within_limits_add(2).min(within.size.width),
     said: said.to_string(),
     weight,
     font: face,
@@ -270,7 +274,7 @@ pub fn paint_control(
     weight: Weight::Bold,
     width: size
       .width
-      .saturating_sub(GAP.unsigned_abs().saturating_mul(2)),
+      .within_limits_subtract(GAP.unsigned_abs().within_limits_multiply(2)),
   };
   let Ok(visible) = at_most(run, &face, Lines(1));
   let Ok(measured) = measure_text(
@@ -315,7 +319,7 @@ pub fn tab_shapes(
   let (fill, ink) = match state {
     TabFace::Other => (None, colors.soft),
     TabFace::Selected => (Some(colors.pink), colors.night),
-    TabFace::Focused => (Some(colors.fill), colors.text),
+    TabFace::Focused => (Some(colors.panel), colors.pink),
     TabFace::Leaving => (Some(colors.ground), colors.text),
   };
 
@@ -323,12 +327,12 @@ pub fn tab_shapes(
     Some(tint) => {
       let wide = measured
         .width
-        .saturating_add(LABEL_PAD.saturating_mul(2))
+        .within_limits_add(LABEL_PAD.within_limits_multiply(2))
         .min(cell.size.width);
-      let Ok(offset) = fitted::<_, i32>(cell.size.width.saturating_sub(wide).saturating_div(2));
+      let Ok(offset) = fitted::<_, i32>(cell.size.width.within_limits_subtract(wide).within_limits_divide(2));
       shapes.push(Shape::Panel(Panel {
         at: Point {
-          x: cell.at.x.saturating_add(offset),
+          x: cell.at.x.within_limits_add(offset),
           y: cell.at.y,
         },
         size: Size {
@@ -361,7 +365,7 @@ pub fn paint_tab(
   let run = Run {
     said: label,
     weight,
-    width: size.width.saturating_sub(LABEL_PAD.saturating_mul(2)),
+    width: size.width.within_limits_subtract(LABEL_PAD.within_limits_multiply(2)),
   };
   let Ok(visible) = at_most(run, &font, Lines(1));
   let Ok(measured) = measure_text(
@@ -418,11 +422,11 @@ fn tab_navigation<A: Copy + PartialEq>(
 ) -> Result<(), Never> {
   let Ok(many) = fitted::<_, u32>(header.tabs.len());
   let y = area.origin.y;
-  let room = close.origin.x.saturating_sub(area.origin.x);
+  let room = close.origin.x.within_limits_subtract(area.origin.x);
   let arrow = room
-    .saturating_sub(GAP.saturating_mul(3))
+    .within_limits_subtract(GAP.within_limits_multiply(3))
     .max(0)
-    .saturating_div(4)
+    .within_limits_divide(4)
     .min(HEIGHT);
   let previous = Area {
     size: Size {
@@ -431,16 +435,16 @@ fn tab_navigation<A: Copy + PartialEq>(
     },
     ..area
   };
-  let next_x = close.origin.x.saturating_sub(GAP).saturating_sub(arrow);
+  let next_x = close.origin.x.within_limits_subtract(GAP).within_limits_subtract(arrow);
   let next = Area {
     origin: Point { x: next_x, y },
     ..previous
   };
-  let x = area.origin.x.saturating_add(arrow).saturating_add(GAP);
+  let x = area.origin.x.within_limits_add(arrow).within_limits_add(GAP);
   let tabs = Area {
     origin: Point { x, y },
     size: Size {
-      width: next_x.saturating_sub(GAP).saturating_sub(x).max(0),
+      width: next_x.within_limits_subtract(GAP).within_limits_subtract(x).max(0),
       height: HEIGHT,
     },
   };
@@ -462,7 +466,7 @@ fn tab_navigation<A: Copy + PartialEq>(
       fits: tabs
         .size
         .width
-        .saturating_div(MIN_TAB)
+        .within_limits_divide(MIN_TAB)
         .unsigned_abs()
         .max(1),
     },
@@ -473,7 +477,7 @@ fn tab_navigation<A: Copy + PartialEq>(
     canvas,
     next,
     marks::AFTER,
-    (header.selected.saturating_add(1) < many).then_some(header.next),
+    (header.selected.within_limits_add(1) < many).then_some(header.next),
     colors,
   )
 }
@@ -491,8 +495,8 @@ pub fn title_bar<A: Copy + PartialEq>(
       width: close
         .origin
         .x
-        .saturating_sub(area.origin.x)
-        .saturating_sub(GAP)
+        .within_limits_subtract(area.origin.x)
+        .within_limits_subtract(GAP)
         .max(0),
       ..area.size
     },
@@ -544,8 +548,8 @@ fn header_tabs<A: Copy + PartialEq>(
   colors: &Wearing,
 ) -> Result<(), Never> {
   let Ok(visible) = visible_range(window);
-  let Ok(count) = fitted::<_, i32>(visible.end.saturating_sub(visible.start).max(1));
-  let width = area.size.width.saturating_div(count);
+  let Ok(count) = fitted::<_, i32>(visible.end.within_limits_subtract(visible.start).max(1));
+  let width = area.size.width.within_limits_divide(count);
 
   for (column, index) in (0_i32..).zip(visible) {
     let Ok(position) = console_core_number_conversion::index(index);
@@ -555,7 +559,7 @@ fn header_tabs<A: Copy + PartialEq>(
     };
     let cell = Area {
       origin: Point {
-        x: area.origin.x.saturating_add(width.saturating_mul(column)),
+        x: area.origin.x.within_limits_add(width.within_limits_multiply(column)),
         y: area.origin.y,
       },
       size: Size {
@@ -601,17 +605,17 @@ pub fn room(card: Card) -> Result<i32, Never> {
   Ok(
     card
       .width
-      .saturating_sub(2i32.saturating_mul(EDGE))
-      .saturating_sub(2i32.saturating_mul(MARGIN))
-      .saturating_sub(2i32.saturating_mul(PAD))
-      .saturating_sub(card.spent),
+      .within_limits_subtract(2i32.within_limits_multiply(EDGE))
+      .within_limits_subtract(2i32.within_limits_multiply(MARGIN))
+      .within_limits_subtract(2i32.within_limits_multiply(PAD))
+      .within_limits_subtract(card.spent),
   )
 }
 
 pub fn fits(room: i32, cell: Cell) -> Result<u32, Never> {
-  let each = cell.0.saturating_add(GAP);
+  let each = cell.0.within_limits_add(GAP);
 
-  let Ok(many) = fitted(room.saturating_add(GAP).saturating_div(each).max(1));
+  let Ok(many) = fitted(room.within_limits_add(GAP).within_limits_divide(each).max(1));
 
   Ok(match ::core::cmp::PartialOrd::partial_cmp(&(each), &(0)) {
     Some(::core::cmp::Ordering::Greater) => many,
@@ -627,11 +631,11 @@ pub fn visible_range(tabs: Tabs) -> Result<Range<u32>, Never> {
     Some(::core::cmp::Ordering::Less) | None => {}
   }
 
-  let least = tabs.here.saturating_add(1).saturating_sub(tabs.fits);
+  let least = tabs.here.within_limits_add(1).within_limits_subtract(tabs.fits);
   let first = tabs.from.min(tabs.here).max(least);
-  let first_2 = first.min(tabs.many.saturating_sub(tabs.fits));
+  let first_2 = first.min(tabs.many.within_limits_subtract(tabs.fits));
 
-  Ok(first_2..first_2.saturating_add(tabs.fits))
+  Ok(first_2..first_2.within_limits_add(tabs.fits))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -645,10 +649,10 @@ pub fn switched(tabs: u32, from: Stop, motion: TabMotion) -> Result<Option<u32>,
     Some(many) => many,
     None => return Ok(None),
   };
-  let last = tabs.saturating_sub(1);
+  let last = tabs.within_limits_subtract(1);
   let at = match (from, motion) {
     (_, TabMotion::Number(number)) => {
-      return Ok(number.checked_sub(1).filter(|index| *index < tabs));
+      return Ok(number.checked_sub(1).reject(|index| *index >= tabs));
     }
     (Stop::Outside, TabMotion::Next) => last,
     (Stop::Outside, TabMotion::Previous(_)) => 0,
@@ -656,12 +660,12 @@ pub fn switched(tabs: u32, from: Stop, motion: TabMotion) -> Result<Option<u32>,
   };
   let offset = match motion {
     TabMotion::Next => 1,
-    TabMotion::Previous(count) => tabs.saturating_sub(count % many),
+    TabMotion::Previous(count) => tabs.within_limits_subtract(count % many),
     TabMotion::Number(_) => return Ok(None),
   };
 
   let wrapped =
-    u64::from(at).saturating_add(u64::from(offset)) % std::num::NonZeroU64::from(many);
+    u64::from(at).within_limits_add(u64::from(offset)) % std::num::NonZeroU64::from(many);
   let Ok(index) = fitted::<u64, u32>(wrapped);
   Ok(Some(index))
 }
@@ -689,6 +693,7 @@ mod switching {
 
 #[cfg(test)]
 mod chrome {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_panel_user_interface_canvas::canvas::{Interaction, Style};
 
@@ -756,10 +761,31 @@ mod chrome {
 
     let Ok(close) = close_area(area);
     let Ok(clicked) = targets.action(Point {
-      x: f64::from(close.origin.x.saturating_add(1)),
-      y: f64::from(close.origin.y.saturating_add(1)),
+      x: f64::from(close.origin.x.within_limits_add(1)),
+      y: f64::from(close.origin.y.within_limits_add(1)),
     });
     assert_eq!(clicked, Some(Action::Close));
+    Ok(())
+  }
+
+  #[test]
+  fn focus_and_selection_use_the_accent_on_opposite_sides_of_the_label()
+  -> Result<(), console_core_color::palette::PaletteError> {
+    let colors = console_panel_user_interface_theme::theme::bundled()?;
+    let Ok(area) = window_area(160);
+
+    for (state, fill, ink) in [
+      (TabFace::Selected, colors.pink, colors.night),
+      (TabFace::Focused, colors.panel, colors.pink),
+    ] {
+      let mut shapes = Vec::new();
+      let Ok(()) = paint_tab(&mut shapes, area, "Tab", state, &colors);
+      assert!(matches!(
+        shapes.as_slice(),
+        [Shape::Panel(panel), Shape::Text(label)] if panel.fill == fill && label.ink == ink
+      ));
+    }
+
     Ok(())
   }
 
@@ -802,7 +828,7 @@ pub fn along(tabs: u32, from: Stop, step: i32) -> Result<Stop, Never> {
     Stop::Outside => out,
   };
 
-  let going = at.saturating_add(step).clamp(0, out);
+  let going = at.within_limits_add(step).clamp(0, out);
 
   Ok(match Equality::from(going == out) {
     Equality::Equal => Stop::Outside,
@@ -816,6 +842,7 @@ pub fn along(tabs: u32, from: Stop, step: i32) -> Result<Stop, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
 
   #[test]
@@ -902,10 +929,10 @@ mod tests {
       }),
       Ok(
         900_i32
-          .saturating_sub(EDGE.saturating_mul(2))
-          .saturating_sub(MARGIN.saturating_mul(2))
-          .saturating_sub(PAD.saturating_mul(2))
-          .saturating_sub(120)
+          .within_limits_subtract(EDGE.within_limits_multiply(2))
+          .within_limits_subtract(MARGIN.within_limits_multiply(2))
+          .within_limits_subtract(PAD.within_limits_multiply(2))
+          .within_limits_subtract(120)
       )
     );
   }

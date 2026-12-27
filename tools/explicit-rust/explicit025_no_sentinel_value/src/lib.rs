@@ -13,7 +13,7 @@
 //! decision made by omission.
 //!
 //! EXPLICIT015 has already made this rarer than it would otherwise be.
-//! Arithmetic that must name its policy reaches for `saturating_add` rather
+//! Arithmetic that must name its policy reaches for `within_limits_add` rather
 //! than for a hand-written clamp against `MAX`, so the sentinels that survive
 //! are the ones someone meant.
 //!
@@ -23,7 +23,7 @@
 //! read and the one place it is written, and a number that never meets a
 //! comparison is a number rather than a meaning.
 //!
-//! Saturation is where the false positives are. `saturating_sub` returning
+//! Saturation is where the false positives are. `within_limits_subtract` returning
 //! `MIN` and a caller asking whether it did is a real thing to write, and so is
 //! a bound checked against the end of a type. Both are the site carrying the
 //! allow, with EXPLICIT018 asking the reason to say which -- and a reason that
@@ -36,7 +36,7 @@
 //!
 //! It arrived `Deny`, which no rule here has managed since 018. The tree was
 //! already keeping it, and for the reason the argument gives: EXPLICIT015 sent
-//! every clamp to `saturating_*` before anyone thought to write this down.
+//! every clamp to `within_limits_*` before anyone thought to write this down.
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 

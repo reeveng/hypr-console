@@ -1,5 +1,7 @@
 //! Read and decode a JPEG2000 codestream, as described in Annex A.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec;
 use alloc::vec::Vec;
 use console_core_number_conversion::{fixed_index, index, wrapped, wrapped_index};
@@ -99,7 +101,7 @@ pub(crate) fn read_header<'a>(
     ppm_packets: packets
       .into_iter()
       .flat_map(|marker_3| marker_3.packets)
-      .filter(|packet| !packet.data.is_empty())
+      .reject(|packet| packet.data.is_empty())
       .collect(),
     skipped_resolution_levels: skipped,
     validation: settings.validation,
@@ -237,7 +239,7 @@ fn skipped_resolutions(
       wrapped::<_, u8>(logarithm)
     }
   };
-  Ok(skipped.min(min_levels.saturating_sub(1)))
+  Ok(skipped.min(min_levels.within_limits_subtract(1)))
 }
 
 fn validate(header: &Header<'_>) -> Result<()> {
@@ -1049,7 +1051,7 @@ fn ppm_marker<'a>(
     None => return Ok(None),
   };
 
-  for _ in 0..u32::from(segment_len.saturating_sub(1)).div_ceil(2) {
+  for _ in 0..u32::from(segment_len.within_limits_subtract(1)).div_ceil(2) {
     let Ok(status) = packet_reader.at_end();
 
     match status {

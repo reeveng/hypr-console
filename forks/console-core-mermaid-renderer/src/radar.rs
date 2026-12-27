@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(test)]
 use crate::RenderResourcePolicy;
 use crate::Result;
@@ -35,11 +37,11 @@ pub(crate) fn effective_title<'a>(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         })
 }
 
@@ -63,15 +65,15 @@ impl RadarLayoutWork {
             axes,
             graticule_shapes: ticks,
             graticule_points: if model.options.graticule.trim() == "polygon" {
-                ticks.saturating_mul(axes)
+                ticks.within_limits_multiply(axes)
             } else {
                 0
             },
             curve_entry_scans: model.curves.iter().fold(0usize, |total, curve| {
-                total.saturating_add(curve.entries.len())
+                total.within_limits_add(curve.entries.len())
             }),
             curve_shapes: curves,
-            curve_points: curves.saturating_mul(axes),
+            curve_points: curves.within_limits_multiply(axes),
             legend_items: if model.options.show_legend { curves } else { 0 },
         }
     }
@@ -88,7 +90,7 @@ impl RadarLayoutWork {
             self.legend_items,
         ]
         .into_iter()
-        .fold(0usize, usize::saturating_add)
+        .fold(0usize, usize::within_limits_add)
     }
 }
 
@@ -308,7 +310,7 @@ pub(crate) fn layout_radar_diagram_typed_with_work_meter(
     for c in &model.curves {
         for v in &c.entries {
             {
-                match json_f64(v).filter(|v_2| v_2.is_finite()) {
+                match json_f64(v).reject(|v_2| !v_2.is_finite()) {
                     Some(v_3) => {
                         inferred_max = inferred_max.max(v_3);
                     },

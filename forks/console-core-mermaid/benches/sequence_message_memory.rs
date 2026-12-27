@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[path = "native_memory/allocator.rs"]
 mod allocator;
 
@@ -165,7 +167,7 @@ fn read_request() -> Result<ProbeRequest, ProbeError> {
         return Err(ProbeError::new("request exceeds 4096 bytes"));
     }
     if bytes.last() != Some(&b'\n')
-        || bytes.iter().filter(|byte| **byte == b'\n').count() != 1
+        || bytes.iter().reject(|byte| **byte != b'\n').count() != 1
         || bytes.contains(&b'\r')
     {
         return Err(ProbeError::new(
@@ -293,11 +295,11 @@ fn projected_message_count(semantic: &PresentationArtifact) -> Result<u32, Probe
         .ok_or_else(|| ProbeError::new("prepared Sequence projection has no semantic messages"))?;
     let ordinary_messages = messages
         .iter()
-        .filter(|message| {
-            message
+        .reject(|message| {
+            !message
                 .get("from")
                 .is_some_and(serde_json::Value::is_string)
-                && message.get("to").is_some_and(serde_json::Value::is_string)
+                || !message.get("to").is_some_and(serde_json::Value::is_string)
         })
         .count();
     u32::try_from(ordinary_messages)

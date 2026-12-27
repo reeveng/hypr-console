@@ -43,8 +43,8 @@ dylint_linting::declare_late_lint! {
     "a thread started for each item is as many threads as whoever filled the list decided"
 }
 
-const ONCE_FOR_EACH: [&str; 9] =
-    ["for_each", "try_for_each", "map", "filter_map", "flat_map", "filter", "inspect", "fold", "map_while"];
+const ONCE_FOR_EACH: [&str; 8] =
+    ["for_each", "try_for_each", "map", "flat_map", "reject", "inspect", "fold", "map_while"];
 
 fn starts_a_thread(path: &str) -> bool {
     let scoped = path.contains("thread::Scope") && path.ends_with("::spawn");

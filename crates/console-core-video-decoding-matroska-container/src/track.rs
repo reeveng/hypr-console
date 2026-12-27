@@ -9,6 +9,7 @@
 //! the MPEG-4 reader hands one out at, so the two containers' tables are asked
 //! the same way.
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{string::String, vec::Vec};
 
@@ -164,8 +165,8 @@ impl VideoInfo {
 
   pub fn pixel_aspect(&self) -> Result<(u32, u32), Never> {
     let (top, bottom, left, right) = self.crop;
-    let shown_wide = u64::from(self.pixel_width.saturating_sub(left.wrapping_add(right)));
-    let shown_tall = u64::from(self.pixel_height.saturating_sub(top.wrapping_add(bottom)));
+    let shown_wide = u64::from(self.pixel_width.within_limits_subtract(left.wrapping_add(right)));
+    let shown_tall = u64::from(self.pixel_height.within_limits_subtract(top.wrapping_add(bottom)));
     let square = (1, 1);
 
     let (display_wide, display_tall) = match (self.display_width, self.display_height) {
@@ -196,7 +197,7 @@ impl VideoInfo {
 
 pub(crate) fn gcd(terms: impl IntoIterator<Item = u64>) -> Result<NonZeroU64, Never> {
   let common = terms.into_iter().fold(0u64, |mut left, mut right| {
-    for _ in 0..u64::BITS.saturating_mul(2) {
+    for _ in 0..u64::BITS.within_limits_multiply(2) {
       let divisor = match NonZeroU64::new(right) {
         Some(divisor) => divisor,
         None => break,
@@ -425,7 +426,7 @@ impl Track {
   }
 
   pub fn keyframe_before_pts(&self, ticks: i64) -> Result<Option<u32>, Never> {
-    let keyframes = self.sync.iter().filter_map(|at| {
+    let keyframes = self.sync.iter().flat_map(|at| {
       let Ok(position) = index(*at);
 
       self.samples.get(position).map(|sample| (sample, *at))
@@ -560,6 +561,7 @@ mod rotation_tests {
 
 #[cfg(test)]
 mod divisor_tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::gcd;
 
   #[test]
@@ -572,7 +574,7 @@ mod divisor_tests {
         assert!(left.is_multiple_of(divisor));
         assert!(right.is_multiple_of(divisor));
 
-        for larger in divisor.saturating_add(1)..=left.max(right) {
+        for larger in divisor.within_limits_add(1)..=left.max(right) {
           assert!(!(left.is_multiple_of(larger) && right.is_multiple_of(larger)));
         }
       }

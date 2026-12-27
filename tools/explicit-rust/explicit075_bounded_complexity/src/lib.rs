@@ -32,6 +32,7 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 extern crate rustc_hir;
 extern crate rustc_span;
 
@@ -66,7 +67,7 @@ struct Depth {
 
 impl Depth {
     fn down(&mut self, at: Span) {
-        self.now = self.now.saturating_add(1);
+        self.now = self.now.within_limits_add(1);
 
         if self.now > self.deepest {
             self.deepest = self.now;
@@ -75,7 +76,7 @@ impl Depth {
     }
 
     fn up(&mut self) {
-        self.now = self.now.saturating_sub(1);
+        self.now = self.now.within_limits_subtract(1);
     }
 }
 
@@ -137,7 +138,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit075BoundedComplexity {
         // A receiver is not a parameter anybody passes.
         let passed = match decl.implicit_self() {
             rustc_hir::ImplicitSelfKind::None => decl.inputs.len(),
-            _ => decl.inputs.len().saturating_sub(1),
+            _ => decl.inputs.len().within_limits_subtract(1),
         };
 
         if passed > PARAMETERS_HELD {

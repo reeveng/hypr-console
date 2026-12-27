@@ -16,6 +16,7 @@
 //! what it says without a device in the room, which is how a test can hold one
 //! to the buttons that exist.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::GamepadError;
 use crate::devices::{Sink, TriggerTravel};
 use crate::go::{DragSeconds, LegionGo, MIDDLE};
@@ -23,7 +24,7 @@ use console_core_finite_numbers::FiniteF64;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
-use console_core_time::SaturatingDuration;
+use console_core_time::WithinLimitsDuration;
 use console_waiting::clock::Clock;
 
 const DRAG_STEPS: i32 = 8;
@@ -234,7 +235,7 @@ impl Step {
         Ok(())
       }
       Step::Wait(seconds) => {
-        let SaturatingDuration(gap) = SaturatingDuration::from(*seconds);
+        let WithinLimitsDuration(gap) = WithinLimitsDuration::from(*seconds);
         let Ok(()) = go.wait(gap);
 
         Ok(())
@@ -251,7 +252,7 @@ pub fn read(text: &str) -> Result<Vec<Step>, GamepadError> {
       let Ok(number_2) = fitted::<_, u32>(number);
 
       Step::read(line)
-        .map_err(|fault| GamepadError::AtLine(number_2.saturating_add(1), Box::new(fault)))
+        .map_err(|fault| GamepadError::AtLine(number_2.within_limits_add(1), Box::new(fault)))
     })
     .collect::<Result<Vec<Option<Step>>, GamepadError>>()
     .map(|steps| steps.into_iter().flatten().collect())

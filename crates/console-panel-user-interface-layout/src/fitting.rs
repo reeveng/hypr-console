@@ -7,6 +7,7 @@
 //! panel is measured against that room rather than against the screen, so it
 //! never has to know that either exists.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::shape;
 use console_core_fonts::EM;
 use console_core_never::Never;
@@ -51,9 +52,9 @@ pub fn visible_height(card: i32, strip: TabBar, under: u32) -> Result<i32, Never
 
   Ok(
     card
-      .saturating_sub(band)
-      .saturating_sub(EDGES)
-      .saturating_sub(rows.saturating_mul(ROW))
+      .within_limits_subtract(band)
+      .within_limits_subtract(EDGES)
+      .within_limits_subtract(rows.within_limits_multiply(ROW))
       .max(SMALLEST),
   )
 }
@@ -71,7 +72,7 @@ pub fn ceiling(room: Room) -> Result<i32, Never> {
   let Ok(wanted) = shape::tall_part_of(room.monitor);
 
   Ok(match room.granted {
-    granted @ 2.. => wanted.min(granted.saturating_sub(2i32.saturating_mul(BREATH))),
+    granted @ 2.. => wanted.min(granted.within_limits_subtract(2i32.within_limits_multiply(BREATH))),
     ..=1 => wanted,
   })
 }
@@ -80,12 +81,13 @@ pub fn tall_enough(tall: Tall) -> Result<i32, Never> {
   Ok(
     tall
       .frame
-      .saturating_add(tall.row.max(tall.ceiling.saturating_sub(tall.frame))),
+      .within_limits_add(tall.row.max(tall.ceiling.within_limits_subtract(tall.frame))),
   )
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::TabBar;
 
   #[test]
@@ -99,11 +101,11 @@ mod tests {
 
     assert_eq!(
       super::visible_height(461, TabBar::Shown, 3),
-      Ok(two.saturating_sub(super::ROW))
+      Ok(two.within_limits_subtract(super::ROW))
     );
     assert_eq!(
       super::visible_height(461, TabBar::Shown, 0),
-      Ok(two.saturating_add(super::ROW.saturating_mul(2)))
+      Ok(two.within_limits_add(super::ROW.within_limits_multiply(2)))
     );
   }
 
@@ -113,8 +115,8 @@ mod tests {
     let Ok(shut) = super::visible_height(461, TabBar::Shown, 2);
 
     assert_eq!(
-      open.saturating_sub(shut),
-      600_i32.saturating_sub(461).saturating_add(super::STRIP)
+      open.within_limits_subtract(shut),
+      600_i32.within_limits_subtract(461).within_limits_add(super::STRIP)
     );
   }
 
@@ -159,7 +161,7 @@ mod tests {
         granted: 300,
         monitor: 640
       }),
-      Ok(300_i32.saturating_sub(BREATH.saturating_mul(2)))
+      Ok(300_i32.within_limits_subtract(BREATH.within_limits_multiply(2)))
     );
     assert_eq!(
       ceiling(Room {

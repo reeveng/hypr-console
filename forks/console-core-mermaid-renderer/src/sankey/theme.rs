@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
@@ -482,11 +484,11 @@ impl<'a> SankeyTypographyThemeReceipt<'a> {
         }
 
         self.has_visible_label |= visible;
-        self.labels_in_pass = self.labels_in_pass.saturating_add(1);
+        self.labels_in_pass = self.labels_in_pass.within_limits_add(1);
 
         if self.labels_in_pass == self.expected_labels_per_pass {
             self.labels_in_pass = 0;
-            self.next_pass = self.next_pass.saturating_add(1);
+            self.next_pass = self.next_pass.within_limits_add(1);
         } else if self.labels_in_pass > self.expected_labels_per_pass {
             self.valid = false;
         }
@@ -724,7 +726,7 @@ impl SankeyNodePalettePlan {
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, node)| render_settings.show_values || !node.id.trim().is_empty())
+            .reject(|(_, node)| !render_settings.show_values && node.id.trim().is_empty())
             .map(|(index, _)| (::core::primitive::usize::wrapping_add(index, 1), ThemeVariant::Default))
             .collect::<Vec<_>>();
         let source_owned_text_fill =
@@ -871,7 +873,7 @@ impl SankeyNodePalettePlan {
     pub(crate) fn fill_for(&self, node_index: usize, node_id: &str) -> Option<&str> {
         self.paints
             .get(node_index)
-            .filter(|paint| paint.id == node_id)
+            .reject(|paint| paint.id != node_id)
             .map(|paint| paint.fill_css.as_str())
     }
 
@@ -879,7 +881,7 @@ impl SankeyNodePalettePlan {
     pub(crate) fn stroke_for(&self, node_index: usize, node_id: &str) -> Option<&str> {
         self.paints
             .get(node_index)
-            .filter(|paint| paint.id == node_id)
+            .reject(|paint| paint.id != node_id)
             .and_then(|paint| paint.stroke.as_ref())
             .map(DirectPaintExpectation::css)
     }
@@ -1161,7 +1163,7 @@ impl SankeyNodePaletteReceipt {
             return;
         }
 
-        self.next_index = self.next_index.saturating_add(1);
+        self.next_index = self.next_index.within_limits_add(1);
 
         let Some(paint) = plan.paints.get(emitted_index) else {
             self.values_match = false;
@@ -1189,6 +1191,7 @@ impl SankeyNodePaletteReceipt {
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsSubtract;
     fn collect_evidence(
         theme: &crate::diagram_theme::ResolvedDiagramTheme,
         record: impl FnOnce(&mut crate::family::FamilyThemeEvidence),
@@ -1245,7 +1248,7 @@ mod tests {
                     id: (*id).to_string(),
                     index,
                     depth: index,
-                    height: ids.len().saturating_sub(index + 1),
+                    height: ids.len().within_limits_subtract(index + 1),
                     layer: index,
                     value: 1.0,
                     x0: index as f64 * 20.0,

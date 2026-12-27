@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -43,7 +44,7 @@ fn generated_swimlane_graphs_preserve_membership_routes_and_determinism() {
                     layout
                         .nodes
                         .iter()
-                        .filter(|node| !node.is_edge_label)
+                        .reject(|node| node.is_edge_label)
                         .count(),
                     graph.leaves.len(),
                     "seed={seed}\n{source}"
@@ -279,7 +280,7 @@ impl HostTextMeasurer for FontSizeAwareTextMeasurer {
             .fold(0.0_f64, f64::max);
         let max_width = request
             .max_width
-            .filter(|width| width.is_finite() && *width > 0.0);
+            .reject(|width| !width.is_finite() || !(*width > 0.0));
         let line_count = max_width
             .map(|width| (raw_width / width).ceil() as usize)
             .unwrap_or(1)
@@ -543,7 +544,7 @@ answer --> receive
         layout
             .lanes
             .iter()
-            .filter(|lane| lane.parent_id.is_none())
+            .reject(|lane| lane.parent_id.is_some())
             .count(),
         3
     );
@@ -821,7 +822,7 @@ fn mermaid_12_3_labels_preserve_content_ranks_in_all_directions() {
                     "{direction}: {source}"
                 );
             }
-            for label in labelled.nodes.iter().filter(|node| node.is_edge_label) {
+            for label in labelled.nodes.iter().reject(|node| !node.is_edge_label) {
                 assert!(
                     label.x.is_finite() && label.y.is_finite(),
                     "{direction}: {label:?}"
@@ -1025,7 +1026,7 @@ end
         layout
             .edges
             .iter()
-            .filter(|edge| edge.reversed_for_layout)
+            .reject(|edge| !edge.reversed_for_layout)
             .count(),
         1
     );
@@ -1062,7 +1063,7 @@ end
     let reversed: Vec<_> = layout
         .edges
         .iter()
-        .filter(|edge| edge.reversed_for_layout)
+        .reject(|edge| !edge.reversed_for_layout)
         .map(|edge| (edge.from.as_str(), edge.to.as_str()))
         .collect();
     assert_eq!(reversed, [("Z", "A")]);
@@ -1129,7 +1130,7 @@ fn upstream_swimlane_ddlt_corpus_has_finite_orthogonal_layouts() {
     let mut fixtures: Vec<_> = std::fs::read_dir(&corpus)
         .expect("read Swimlane DDLT corpus")
         .map(|entry| entry.expect("read corpus entry").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "mmd"))
+        .reject(|path| !path.extension().is_some_and(|extension| extension == "mmd"))
         .collect();
     fixtures.sort();
     assert_eq!(

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::cache::Cache;
 use crate::color::{ColorComponents, ColorSpace, ToRgb};
 use crate::context::Context;
@@ -826,7 +828,7 @@ fn decode_raster(
 
   let Ok(matte) = resolve_matte(obj, &decoded.color_space, target_dimension);
   let alpha =
-    match matte.filter(|(alpha, _)| alpha.width == decoded.width && alpha.height == height) {
+    match matte.reject(|(alpha, _)| alpha.width != decoded.width || alpha.height != height) {
       Some((alpha, matte_rgb)) => {
         let Ok(()) = unpremultiply(&mut image, &alpha.data, &matte_rgb);
         Some(alpha)
@@ -1341,11 +1343,11 @@ fn unpremultiply_pixel(samples: &mut [u8], coverage: u8, matte: &[u8]) -> Result
 const MAX_IMAGE_PIXELS: u32 = 1_u32 << 28;
 
 fn rgb_buffer(dimensions: Size<u32>) -> Result<Option<Vec<u8>>, Never> {
-  let pixels = dimensions.width.saturating_mul(dimensions.height);
+  let pixels = dimensions.width.within_limits_multiply(dimensions.height);
 
   match pixels {
     1..=MAX_IMAGE_PIXELS => {
-      let bytes = pixels.saturating_mul(3);
+      let bytes = pixels.within_limits_multiply(3);
       Ok(Some((0..bytes).map(|_| 0).collect()))
     }
     _outside_image_limit => Ok(None),
@@ -1406,11 +1408,11 @@ fn fix_image_length<T: Copy>(
 ) -> Result<ImageLength, Never> {
   let Ok(components) = color_space.num_components();
   let row =
-    match core::num::NonZeroU64::new(u64::from(width).saturating_mul(u64::from(components))) {
+    match core::num::NonZeroU64::new(u64::from(width).within_limits_multiply(u64::from(components))) {
       Some(row) => row,
       None => return Ok(ImageLength::Invalid),
     };
-  let expected = row.get().saturating_mul(u64::from(*height));
+  let expected = row.get().within_limits_multiply(u64::from(*height));
   let Ok(sample_count) = console_core_number_conversion::fixed_index(data.len());
 
   match sample_count.cmp(&expected) {
@@ -1428,7 +1430,7 @@ fn fix_image_length<T: Copy>(
       match partial_row {
         0 => {}
         _ => {
-          let fill_count = row.get().saturating_sub(partial_row);
+          let fill_count = row.get().within_limits_subtract(partial_row);
           let ::core::result::Result::Ok(native_length) =
             ::console_core_number_conversion::fixed_index(
               match console_core_number_conversion::checked_index(fill_count) {

@@ -1,21 +1,11 @@
 //! Inspect the user's desktop palette or generate the Console repository palette.
 
 #[cfg(unix)]
-mod configuration;
-#[cfg(unix)]
 mod generator;
 #[cfg(unix)]
 mod measure;
 #[cfg(unix)]
-mod palette;
-#[cfg(unix)]
-mod region;
-#[cfg(unix)]
 mod report;
-#[cfg(unix)]
-mod spend;
-#[cfg(unix)]
-mod terminal;
 
 #[cfg(unix)]
 use console_core_arguments::Presence;

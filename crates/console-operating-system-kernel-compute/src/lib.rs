@@ -14,12 +14,12 @@ use console_core_effect::Effect;
 
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Service};
-use console_operating_system_linux::{
+use console_operating_system::{
   compute_map,
   program_runtime::compute::{self, Map, MapProgram, Reduction, Target, Workload},
 };
 
-use console_operating_system_linux::program_runtime::compute::effect::{Compute, ComputeError};
+use console_operating_system::program_runtime::compute::effect::{Compute, ComputeError};
 
 use console_kernel::compute::{BatchError, Block, ReductionPlan};
 

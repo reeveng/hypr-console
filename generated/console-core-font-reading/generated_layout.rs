@@ -55,7 +55,7 @@ impl<'a> ScriptList<'a> {
 
     pub fn script_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -66,7 +66,7 @@ impl<'a> ScriptList<'a> {
         let Ok(value_2) = transforms::to_u64(script_count);
 
         let end =
-            start.saturating_add(value_2.saturating_mul(ScriptRecord::RAW_BYTE_LEN));
+            start.within_limits_add(value_2.within_limits_multiply(ScriptRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -230,14 +230,14 @@ impl<'a> Script<'a> {
 
     pub fn default_lang_sys_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lang_sys_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.default_lang_sys_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -247,7 +247,7 @@ impl<'a> Script<'a> {
         let start = previous.end;
         let Ok(value_8) = transforms::to_u64(lang_sys_count);
 
-        let end = start.saturating_add(value_8.saturating_mul(LangSysRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_8.within_limits_multiply(LangSysRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -405,21 +405,21 @@ impl<'a> LangSys<'a> {
 
     pub fn lookup_order_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn required_feature_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookup_order_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feature_index_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.required_feature_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -430,7 +430,7 @@ impl<'a> LangSys<'a> {
         let Ok(value_14) = transforms::to_u64(feature_index_count);
 
         let end =
-            start.saturating_add(value_14.saturating_mul(u16::RAW_BYTE_LEN));
+            start.within_limits_add(value_14.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -525,7 +525,7 @@ impl<'a> FeatureList<'a> {
 
     pub fn feature_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -535,7 +535,7 @@ impl<'a> FeatureList<'a> {
         let start = previous.end;
         let Ok(value_17) = transforms::to_u64(feature_count);
 
-        let end = start.saturating_add(value_17.saturating_mul(FeatureRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_17.within_limits_multiply(FeatureRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -719,14 +719,14 @@ impl<'a> Feature<'a> {
 
     pub fn feature_params_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lookup_index_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.feature_params_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -737,7 +737,7 @@ impl<'a> Feature<'a> {
         let Ok(value_23) = transforms::to_u64(lookup_index_count);
 
         let end =
-            start.saturating_add(value_23.saturating_mul(u16::RAW_BYTE_LEN));
+            start.within_limits_add(value_23.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -850,7 +850,7 @@ impl<'a, T> LookupList<'a, T> {
 
     pub fn lookup_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -861,7 +861,7 @@ impl<'a, T> LookupList<'a, T> {
         let Ok(value_26) = transforms::to_u64(lookup_count);
 
         let end =
-            start.saturating_add(value_26.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_26.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1005,21 +1005,21 @@ impl<'a, T> Lookup<'a, T> {
 
     pub fn lookup_type_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lookup_flag_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookup_type_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(LookupFlag::RAW_BYTE_LEN);
+        let end = start.within_limits_add(LookupFlag::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn sub_table_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookup_flag_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1030,7 +1030,7 @@ impl<'a, T> Lookup<'a, T> {
         let Ok(value_29) = transforms::to_u64(sub_table_count);
 
         let end =
-            start.saturating_add(value_29.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_29.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -1041,7 +1041,7 @@ impl<'a, T> Lookup<'a, T> {
         let Ok(presence) = lookup_flag.contains(LookupFlag::USE_MARK_FILTERING_SET);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -1165,14 +1165,14 @@ impl<'a> CoverageFormat1<'a> {
 
     pub fn coverage_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1183,7 +1183,7 @@ impl<'a> CoverageFormat1<'a> {
         let Ok(value_32) = transforms::to_u64(glyph_count);
 
         let end =
-            start.saturating_add(value_32.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+            start.within_limits_add(value_32.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1290,14 +1290,14 @@ impl<'a> CoverageFormat2<'a> {
 
     pub fn coverage_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1308,7 +1308,7 @@ impl<'a> CoverageFormat2<'a> {
         let Ok(value_35) = transforms::to_u64(range_count);
 
         let end =
-            start.saturating_add(value_35.saturating_mul(RangeRecord::RAW_BYTE_LEN));
+            start.within_limits_add(value_35.within_limits_multiply(RangeRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1562,21 +1562,21 @@ impl<'a> ClassDefFormat1<'a> {
 
     pub fn class_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn start_glyph_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.class_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(GlyphId16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(GlyphId16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.start_glyph_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1586,7 +1586,7 @@ impl<'a> ClassDefFormat1<'a> {
         let start = previous.end;
         let Ok(value_43) = transforms::to_u64(glyph_count);
 
-        let end = start.saturating_add(value_43.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_43.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1694,14 +1694,14 @@ impl<'a> ClassDefFormat2<'a> {
 
     pub fn class_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class_range_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.class_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1711,8 +1711,8 @@ impl<'a> ClassDefFormat2<'a> {
         let start = previous.end;
         let Ok(value_46) = transforms::to_u64(class_range_count);
 
-        let end = start.saturating_add(value_46
-                .saturating_mul(ClassRangeRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_46
+                .within_limits_multiply(ClassRangeRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2022,21 +2022,21 @@ impl<'a> SequenceContextFormat1<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn seq_rule_set_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2046,7 +2046,7 @@ impl<'a> SequenceContextFormat1<'a> {
         let start = previous.end;
         let Ok(value_56) = transforms::to_u64(seq_rule_set_count);
 
-        let end = start.saturating_add(value_56.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_56.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2150,7 +2150,7 @@ impl<'a> SequenceRuleSet<'a> {
 
     pub fn seq_rule_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2161,7 +2161,7 @@ impl<'a> SequenceRuleSet<'a> {
         let Ok(value_59) = transforms::to_u64(seq_rule_count);
 
         let end =
-            start.saturating_add(value_59.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_59.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2269,14 +2269,14 @@ impl<'a> SequenceRule<'a> {
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn seq_lookup_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2286,7 +2286,7 @@ impl<'a> SequenceRule<'a> {
         let start = previous.end;
         let Ok(value_62) = transforms::subtract(glyph_count, 1_u64);
 
-        let end = start.saturating_add(value_62.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_62.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -2296,8 +2296,8 @@ impl<'a> SequenceRule<'a> {
         let start = previous.end;
         let Ok(value_63) = transforms::to_u64(seq_lookup_count);
 
-        let end = start.saturating_add(value_63
-                .saturating_mul(SequenceLookupRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_63
+                .within_limits_multiply(SequenceLookupRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2446,28 +2446,28 @@ impl<'a> SequenceContextFormat2<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class_def_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class_seq_rule_set_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.class_def_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2477,8 +2477,8 @@ impl<'a> SequenceContextFormat2<'a> {
         let start = previous.end;
         let Ok(value_67) = transforms::to_u64(class_seq_rule_set_count);
 
-        let end = start.saturating_add(value_67
-                .saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_67
+                .within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2569,7 +2569,7 @@ impl<'a> ClassSequenceRuleSet<'a> {
 
     pub fn class_seq_rule_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2579,7 +2579,7 @@ impl<'a> ClassSequenceRuleSet<'a> {
         let start = previous.end;
         let Ok(value_69) = transforms::to_u64(class_seq_rule_count);
 
-        let end = start.saturating_add(value_69.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_69.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2687,14 +2687,14 @@ impl<'a> ClassSequenceRule<'a> {
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn seq_lookup_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2705,7 +2705,7 @@ impl<'a> ClassSequenceRule<'a> {
         let Ok(value_72) = transforms::subtract(glyph_count, 1_u64);
 
         let end =
-            start.saturating_add(value_72.saturating_mul(u16::RAW_BYTE_LEN));
+            start.within_limits_add(value_72.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -2715,8 +2715,8 @@ impl<'a> ClassSequenceRule<'a> {
         let start = previous.end;
         let Ok(value_73) = transforms::to_u64(seq_lookup_count);
 
-        let end = start.saturating_add(value_73
-                .saturating_mul(SequenceLookupRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_73
+                .within_limits_multiply(SequenceLookupRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2850,21 +2850,21 @@ impl<'a> SequenceContextFormat3<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn seq_lookup_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2875,7 +2875,7 @@ impl<'a> SequenceContextFormat3<'a> {
         let Ok(value_77) = transforms::to_u64(glyph_count);
 
         let end =
-            start.saturating_add(value_77.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_77.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -2885,8 +2885,8 @@ impl<'a> SequenceContextFormat3<'a> {
         let start = previous.end;
         let Ok(value_78) = transforms::to_u64(seq_lookup_count);
 
-        let end = start.saturating_add(value_78
-                .saturating_mul(SequenceLookupRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_78
+                .within_limits_multiply(SequenceLookupRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3117,21 +3117,21 @@ impl<'a> ChainedSequenceContextFormat1<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn chained_seq_rule_set_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3141,8 +3141,8 @@ impl<'a> ChainedSequenceContextFormat1<'a> {
         let start = previous.end;
         let Ok(value_84) = transforms::to_u64(chained_seq_rule_set_count);
 
-        let end = start.saturating_add(value_84
-                .saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_84
+                .within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3246,7 +3246,7 @@ impl<'a> ChainedSequenceRuleSet<'a> {
 
     pub fn chained_seq_rule_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3256,7 +3256,7 @@ impl<'a> ChainedSequenceRuleSet<'a> {
         let start = previous.end;
         let Ok(value_87) = transforms::to_u64(chained_seq_rule_count);
 
-        let end = start.saturating_add(value_87.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_87.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3389,7 +3389,7 @@ impl<'a> ChainedSequenceRule<'a> {
 
     pub fn backtrack_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3399,14 +3399,14 @@ impl<'a> ChainedSequenceRule<'a> {
         let start = previous.end;
         let Ok(value_90) = transforms::to_u64(backtrack_glyph_count);
 
-        let end = start.saturating_add(value_90.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_90.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn input_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.backtrack_sequence_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3416,15 +3416,15 @@ impl<'a> ChainedSequenceRule<'a> {
         let start = previous.end;
         let Ok(value_91) = transforms::subtract(input_glyph_count, 1_u64);
 
-        let end = start.saturating_add(value_91
-                .saturating_mul(GlyphId16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_91
+                .within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn lookahead_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.input_sequence_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3434,14 +3434,14 @@ impl<'a> ChainedSequenceRule<'a> {
         let start = previous.end;
         let Ok(value_92) = transforms::to_u64(lookahead_glyph_count);
 
-        let end = start.saturating_add(value_92.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_92.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn seq_lookup_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookahead_sequence_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3451,8 +3451,8 @@ impl<'a> ChainedSequenceRule<'a> {
         let start = previous.end;
         let Ok(value_93) = transforms::to_u64(seq_lookup_count);
 
-        let end = start.saturating_add(value_93
-                .saturating_mul(SequenceLookupRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_93
+                .within_limits_multiply(SequenceLookupRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3637,42 +3637,42 @@ impl<'a> ChainedSequenceContextFormat2<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn backtrack_class_def_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn input_class_def_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.backtrack_class_def_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lookahead_class_def_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.input_class_def_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn chained_class_seq_rule_set_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookahead_class_def_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3682,8 +3682,8 @@ impl<'a> ChainedSequenceContextFormat2<'a> {
         let start = previous.end;
         let Ok(value_97) = transforms::to_u64(chained_class_seq_rule_set_count);
 
-        let end = start.saturating_add(value_97
-                .saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_97
+                .within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3784,7 +3784,7 @@ impl<'a> ChainedClassSequenceRuleSet<'a> {
 
     pub fn chained_class_seq_rule_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3794,8 +3794,8 @@ impl<'a> ChainedClassSequenceRuleSet<'a> {
         let start = previous.end;
         let Ok(value_99) = transforms::to_u64(chained_class_seq_rule_count);
 
-        let end = start.saturating_add(value_99
-                .saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_99
+                .within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3928,7 +3928,7 @@ impl<'a> ChainedClassSequenceRule<'a> {
 
     pub fn backtrack_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3939,14 +3939,14 @@ impl<'a> ChainedClassSequenceRule<'a> {
         let Ok(value_102) = transforms::to_u64(backtrack_glyph_count);
 
         let end =
-            start.saturating_add(value_102.saturating_mul(u16::RAW_BYTE_LEN));
+            start.within_limits_add(value_102.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn input_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.backtrack_sequence_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3956,14 +3956,14 @@ impl<'a> ChainedClassSequenceRule<'a> {
         let start = previous.end;
         let Ok(value_103) = transforms::subtract(input_glyph_count, 1_u64);
 
-        let end = start.saturating_add(value_103.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_103.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn lookahead_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.input_sequence_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3974,14 +3974,14 @@ impl<'a> ChainedClassSequenceRule<'a> {
         let Ok(value_104) = transforms::to_u64(lookahead_glyph_count);
 
         let end =
-            start.saturating_add(value_104.saturating_mul(u16::RAW_BYTE_LEN));
+            start.within_limits_add(value_104.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn seq_lookup_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookahead_sequence_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3991,8 +3991,8 @@ impl<'a> ChainedClassSequenceRule<'a> {
         let start = previous.end;
         let Ok(value_105) = transforms::to_u64(seq_lookup_count);
 
-        let end = start.saturating_add(value_105
-                .saturating_mul(SequenceLookupRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_105
+                .within_limits_multiply(SequenceLookupRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -4170,14 +4170,14 @@ impl<'a> ChainedSequenceContextFormat3<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn backtrack_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -4187,14 +4187,14 @@ impl<'a> ChainedSequenceContextFormat3<'a> {
         let start = previous.end;
         let Ok(value_109) = transforms::to_u64(backtrack_glyph_count);
 
-        let end = start.saturating_add(value_109.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_109.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn input_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.backtrack_coverage_offsets_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -4204,14 +4204,14 @@ impl<'a> ChainedSequenceContextFormat3<'a> {
         let start = previous.end;
         let Ok(value_110) = transforms::to_u64(input_glyph_count);
 
-        let end = start.saturating_add(value_110.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_110.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn lookahead_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.input_coverage_offsets_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -4221,14 +4221,14 @@ impl<'a> ChainedSequenceContextFormat3<'a> {
         let start = previous.end;
         let Ok(value_111) = transforms::to_u64(lookahead_glyph_count);
 
-        let end = start.saturating_add(value_111.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_111.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn seq_lookup_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookahead_coverage_offsets_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -4238,8 +4238,8 @@ impl<'a> ChainedSequenceContextFormat3<'a> {
         let start = previous.end;
         let Ok(value_112) = transforms::to_u64(seq_lookup_count);
 
-        let end = start.saturating_add(value_112
-                .saturating_mul(SequenceLookupRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_112
+                .within_limits_multiply(SequenceLookupRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -4521,21 +4521,21 @@ impl<'a> Device<'a> {
 
     pub fn start_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn end_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.start_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn delta_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.end_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(DeltaFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(DeltaFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -4546,8 +4546,8 @@ impl<'a> Device<'a> {
         let Ok(previous) = self.delta_format_byte_range();
         let start = previous.end;
         let Ok(value_count) = DeltaFormat::value_count(delta_format, start_size..=end_size);
-        let end = start.saturating_add(value_count
-                .saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_count
+                .within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -4649,21 +4649,21 @@ impl<'a> VariationIndex<'a> {
 
     pub fn delta_set_outer_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn delta_set_inner_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.delta_set_outer_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn delta_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.delta_set_inner_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(DeltaFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(DeltaFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -4853,14 +4853,14 @@ impl<'a> FeatureVariations<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feature_variation_record_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -4870,8 +4870,8 @@ impl<'a> FeatureVariations<'a> {
         let start = previous.end;
         let Ok(value_127) = transforms::to_u64(feature_variation_record_count);
 
-        let end = start.saturating_add(value_127
-                .saturating_mul(FeatureVariationRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_127
+                .within_limits_multiply(FeatureVariationRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -5046,7 +5046,7 @@ impl<'a> ConditionSet<'a> {
 
     pub fn condition_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -5057,7 +5057,7 @@ impl<'a> ConditionSet<'a> {
         let Ok(value_133) = transforms::to_u64(condition_count);
 
         let end =
-            start.saturating_add(value_133.saturating_mul(Offset32::RAW_BYTE_LEN));
+            start.within_limits_add(value_133.within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -5297,28 +5297,28 @@ impl<'a> ConditionFormat1<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn filter_range_min_value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(F2Dot14::RAW_BYTE_LEN);
+        let end = start.within_limits_add(F2Dot14::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn filter_range_max_value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.filter_range_min_value_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(F2Dot14::RAW_BYTE_LEN);
+        let end = start.within_limits_add(F2Dot14::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -5426,21 +5426,21 @@ impl<'a> ConditionFormat2<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn default_value_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn var_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.default_value_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -5539,14 +5539,14 @@ impl<'a> ConditionFormat3<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn condition_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -5557,7 +5557,7 @@ impl<'a> ConditionFormat3<'a> {
         let Ok(value_144) = transforms::to_u64(condition_count);
 
         let end =
-            start.saturating_add(value_144.saturating_mul(Offset24::RAW_BYTE_LEN));
+            start.within_limits_add(value_144.within_limits_multiply(Offset24::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -5656,14 +5656,14 @@ impl<'a> ConditionFormat4<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn condition_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -5674,7 +5674,7 @@ impl<'a> ConditionFormat4<'a> {
         let Ok(value_146) = transforms::to_u64(condition_count);
 
         let end =
-            start.saturating_add(value_146.saturating_mul(Offset24::RAW_BYTE_LEN));
+            start.within_limits_add(value_146.within_limits_multiply(Offset24::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -5768,14 +5768,14 @@ impl<'a> ConditionFormat5<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn condition_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset24::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset24::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -5863,14 +5863,14 @@ impl<'a> FeatureTableSubstitution<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn substitution_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -5880,8 +5880,8 @@ impl<'a> FeatureTableSubstitution<'a> {
         let start = previous.end;
         let Ok(value_149) = transforms::to_u64(substitution_count);
 
-        let end = start.saturating_add(value_149
-                .saturating_mul(FeatureTableSubstitutionRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_149
+                .within_limits_multiply(FeatureTableSubstitutionRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -6054,35 +6054,35 @@ impl<'a> SizeParams<'a> {
 
     pub fn design_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn identifier_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.design_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn name_entry_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.identifier_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_start_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.name_entry_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_end_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.range_start_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -6179,14 +6179,14 @@ impl<'a> StylisticSetParams<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ui_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -6328,49 +6328,49 @@ impl<'a> CharacterVariantParams<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feat_ui_label_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feat_ui_tooltip_text_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.feat_ui_label_name_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn sample_text_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.feat_ui_tooltip_text_name_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_named_parameters_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.sample_text_name_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn first_param_ui_label_name_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.num_named_parameters_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(NameId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(NameId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn char_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.first_param_ui_label_name_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -6380,7 +6380,7 @@ impl<'a> CharacterVariantParams<'a> {
         let start = previous.end;
         let Ok(value_159) = transforms::to_u64(char_count);
 
-        let end = start.saturating_add(value_159.saturating_mul(Uint24::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_159.within_limits_multiply(Uint24::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

@@ -61,6 +61,8 @@ pub fn lengths() -> Result<Lengths, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
 
   #[test]
@@ -80,10 +82,10 @@ mod tests {
     let Ok(names) = lengths.names();
     let empty: Vec<&String> = names
       .iter()
-      .filter(|name| {
+      .reject(|name| {
         let Ok(took) = lengths.of(name);
 
-        took.is_none_or(|took_2| took_2.is_zero())
+        !took.is_none_or(|took_2| took_2.is_zero())
       })
       .collect();
 
@@ -100,7 +102,7 @@ mod tests {
     let Ok(names) = lengths.names();
     let mut every: Vec<u128> = names
       .iter()
-      .filter_map(|name| {
+      .flat_map(|name| {
         let Ok(took) = lengths.of(name);
 
         took.map(|took_2| took_2.as_millis())
@@ -113,7 +115,7 @@ mod tests {
     let slowest = every.last().ok_or("the carried table is empty")?;
 
     assert!(
-      slowest > &quickest.saturating_mul(10),
+      slowest > &quickest.within_limits_multiply(10),
       "the carried table has no shape to it, so counting checks would say as much"
     );
 

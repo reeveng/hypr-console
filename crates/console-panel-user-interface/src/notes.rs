@@ -8,6 +8,7 @@
 //! None of it is required to work. A file that cannot be read or written is a
 //! panel that opens the way it did before there was one.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
 use console_core_never::Never;
 use console_core_places::{APPLICATION, Base, LocalPlaces, Locations};
@@ -49,8 +50,16 @@ impl LocalNotes {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    let Ok(mut storage) = Self::new();
-    effect.run(&mut storage)
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
+    |_: &mut ()| {
+      let Ok(storage) = Self::new();
+
+      Ok(storage)
+    }
   }
 }
 
@@ -67,7 +76,7 @@ impl PanelStorage for LocalNotes {
   }
 
   fn lock_for_save(&mut self, file: &File) -> io::Result<()> {
-    rustix::fs::flock(file, rustix::fs::FlockOperation::LockExclusive)?;
+    console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), file)?;
     Ok(())
   }
 }
@@ -81,7 +90,7 @@ impl<'a> NoteFile<'a> {
     Ok(
       path
         .file_name()
-        .filter(|component| *component == path.as_os_str())
+        .reject(|component| *component != path.as_os_str())
         .map(Self),
     )
   }

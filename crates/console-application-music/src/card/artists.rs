@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use console_music_service::library::AlbumQueue;
+use console_music_library::library::AlbumQueue;
 
 use super::catalog::{Sequence, action, catalog_watch, manage, play_sequence};
 use super::*;

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use merman_model::families::radar::RadarDiagramModel;
 
@@ -489,11 +490,11 @@ pub(crate) fn render_radar_diagram_svg_model_with_theme_plans(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         });
     let title_visible = match title {
         Some(t) => {

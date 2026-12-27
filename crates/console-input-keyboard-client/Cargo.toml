@@ -1,0 +1,32 @@
+[package]
+name = "console-input-keyboard-client"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-or-later"
+description = "Send visibility and layout requests to the on-screen keyboard"
+
+[[bin]]
+name = "keyboard-toggle"
+path = "src/bin/toggle.rs"
+
+[[bin]]
+name = "keyboard-show"
+path = "src/bin/show.rs"
+
+[dependencies]
+console-program-contract.workspace = true
+console-operating-system.workspace = true
+console-input-alphabets.workspace = true
+console-default-applications.workspace = true
+console-core-state-machine.workspace = true
+console-core-never.workspace = true
+console-core-logging.workspace = true
+console-core-internal-programs.workspace = true
+
+[dev-dependencies]
+console-core-atomic-writes.workspace = true
+console-core-temporary-directories.workspace = true
+
+[lints]
+workspace = true

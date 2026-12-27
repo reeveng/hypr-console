@@ -67,7 +67,7 @@ impl<'de> Deserialize<'de> for LoggedAmounts {
     Ok(Self(match value {
       Value::Object(values) => values
         .into_iter()
-        .filter_map(|(name, amount)| amount.as_f64().map(|number| (name, number)))
+        .flat_map(|(name, amount)| amount.as_f64().map(|number| (name, number)))
         .collect(),
       Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
         Vec::new()

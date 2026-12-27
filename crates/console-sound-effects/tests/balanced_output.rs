@@ -1,5 +1,8 @@
 //! Exercise the installed playback graph against a private, virtual output.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_time::DurationArithmetic;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::command_for;
@@ -362,7 +365,7 @@ fn fixture(levels: &[f64], variant: Playback<'_>) -> Result<Vec<u8>, Never> {
       let Ok(left) = narrow_f32(value + music);
       playback.extend_from_slice(&left.to_le_bytes());
       playback.extend_from_slice(&(left * -0.5).to_le_bytes());
-      frame = frame.saturating_add(1);
+      frame = frame.within_limits_add(1);
     }
   }
 
@@ -431,7 +434,7 @@ fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::
   LocalFiles::run(console_core_atomic_writes::whole(&source, &fixture))
     .map_err(io::Error::other)?;
   let Ok(segments) = fitted::<_, u32>(levels.len());
-  let record_frames = segments.saturating_mul(SEGMENT).saturating_add(RATE);
+  let record_frames = segments.within_limits_multiply(SEGMENT).within_limits_add(RATE);
   let captured = session.path.join("captured.f32");
   let Ok(mut monitor) = session.command("pw-cat");
   let recording = fresh_stream(&captured)?;
@@ -476,9 +479,9 @@ fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::
   )?;
   player.stdin(input).stdout(Stdio::null());
   session.start(Log::Player, player)?;
-  let bytes = u64::from(record_frames).saturating_mul(u64::from(FRAME_BYTES));
+  let bytes = u64::from(record_frames).within_limits_multiply(u64::from(FRAME_BYTES));
   let duration = Duration::from_secs(u64::from(record_frames.wrapping_div(RATE)))
-    .saturating_add(Duration::from_secs(15));
+    .within_limits_add(Duration::from_secs(15));
   wait_for_during("complete monitor recording", duration, || {
     Ok(
       match console_core_atomic_writes::LocalFiles::run(
@@ -520,7 +523,7 @@ fn monitored(test: &str, levels: &[f64], playback: Playback<'_>) -> io::Result<V
     .find_map(|((left, _), position)| (left.abs() > 0.000_001).then_some(position))
     .ok_or_else(|| io::Error::other("playback never reached the output"))?;
   let Ok(segments) = fitted::<_, u64>(levels.len());
-  let end = start.saturating_add(segments.saturating_mul(u64::from(SEGMENT)));
+  let end = start.within_limits_add(segments.within_limits_multiply(u64::from(SEGMENT)));
   let Ok(from) = index(start);
   let Ok(to) = index(end);
   let measured = samples
@@ -536,12 +539,12 @@ fn full_scale_surprises_stay_bounded_after_quiet_playback() -> io::Result<()> {
   let levels = [
     NORMAL, SOFT, SOFT, SOFT, SOFT, SILENCE, SILENCE, SILENCE, SILENCE,
   ];
-  let after_quiet = SEGMENT.saturating_mul(5);
-  let after_silence = SEGMENT.saturating_mul(8);
+  let after_quiet = SEGMENT.within_limits_multiply(5);
+  let after_silence = SEGMENT.within_limits_multiply(8);
   let burst_frames = RATE.wrapping_div(40);
   let transients = [
-    after_quiet..after_quiet.saturating_add(1),
-    after_silence..after_silence.saturating_add(burst_frames),
+    after_quiet..after_quiet.within_limits_add(1),
+    after_silence..after_silence.within_limits_add(burst_frames),
   ];
 
   for (mode, playback) in [
@@ -579,8 +582,8 @@ fn full_scale_surprises_stay_bounded_after_quiet_playback() -> io::Result<()> {
 #[test]
 #[ignore = "starts a private WirePlumber and PipeWire session on a Linux host"]
 fn output_bounds_inter_sample_peaks_with_leveling_disabled() -> io::Result<()> {
-  let start = SEGMENT.saturating_mul(2);
-  let transient = start..start.saturating_add(128);
+  let start = SEGMENT.within_limits_multiply(2);
+  let transient = start..start.within_limits_add(128);
   let samples = monitored(
     "inter-sample",
     &[NORMAL, SILENCE, SILENCE, SILENCE],
@@ -594,7 +597,7 @@ fn output_bounds_inter_sample_peaks_with_leveling_disabled() -> io::Result<()> {
   let slack = RATE.wrapping_div(100);
   let burst = frame_range(
     &samples,
-    start.saturating_sub(slack)..start.saturating_add(slack),
+    start.within_limits_subtract(slack)..start.within_limits_add(slack),
   )?;
   let Ok(peak) = reconstructed_peak(burst);
   assert!(peak > 0.025, "the high-frequency burst was missing: {peak}");
@@ -622,7 +625,7 @@ fn sustained_bass_stays_clean_through_the_playback_filters() -> io::Result<()> {
         ..Playback::DEFAULT
       },
     )?;
-    let settled = frame_range(&samples, SEGMENT..SEGMENT.saturating_mul(2))?;
+    let settled = frame_range(&samples, SEGMENT..SEGMENT.within_limits_multiply(2))?;
     let amplitudes = [1_u32, 2, 3, 4, 5, 6, 7].map(|harmonic| {
       let (sine, cosine) =
         (0_u32..)
@@ -713,7 +716,7 @@ fn assert_surprises_are_bounded(
   let slack = RATE.wrapping_div(20);
   let impulse_frames = frame_range(
     samples,
-    impulse.start.saturating_sub(slack)..impulse.start.saturating_add(slack),
+    impulse.start.within_limits_subtract(slack)..impulse.start.within_limits_add(slack),
   )?;
   assert!(
     impulse_frames.iter().any(|(left, _)| left.abs() > 0.025),
@@ -721,7 +724,7 @@ fn assert_surprises_are_bounded(
   );
   let attack = frame_range(
     samples,
-    burst.start.saturating_sub(slack)..burst.end.saturating_add(slack),
+    burst.start.within_limits_subtract(slack)..burst.end.within_limits_add(slack),
   )?;
   const ONSET_FRAMES: u32 = RATE.wrapping_div(200);
   let Ok(window) = index(ONSET_FRAMES);
@@ -757,15 +760,15 @@ fn a_quiet_passage_after_silence_keeps_the_stream_gain() -> io::Result<()> {
   )?;
   let before = frame_range(
     &samples,
-    SEGMENT.saturating_mul(17)..SEGMENT.saturating_mul(18),
+    SEGMENT.within_limits_multiply(17)..SEGMENT.within_limits_multiply(18),
   )?;
   let pause = frame_range(
     &samples,
-    SEGMENT.saturating_mul(18)..SEGMENT.saturating_mul(21),
+    SEGMENT.within_limits_multiply(18)..SEGMENT.within_limits_multiply(21),
   )?;
   let after = frame_range(
     &samples,
-    SEGMENT.saturating_mul(21)..SEGMENT.saturating_mul(22),
+    SEGMENT.within_limits_multiply(21)..SEGMENT.within_limits_multiply(22),
   )?;
   let before_rms = settled_rms(before)?;
   let original_gain = before_rms / NORMAL;
@@ -798,7 +801,7 @@ fn pulse_playback_bounds_loud_passages_after_learning_quiet_audio() -> io::Resul
   let initial = settled_rms(initial_passage)?;
   let learned_passage = frame_range(
     &samples,
-    SEGMENT.saturating_mul(17)..SEGMENT.saturating_mul(18),
+    SEGMENT.within_limits_multiply(17)..SEGMENT.within_limits_multiply(18),
   )?;
   let learned = settled_rms(learned_passage)?;
   assert!(
@@ -811,8 +814,8 @@ fn pulse_playback_bounds_loud_passages_after_learning_quiet_audio() -> io::Resul
   );
 
   for segment in [21, 24] {
-    let start = SEGMENT.saturating_mul(segment);
-    let passage = frame_range(&samples, start..start.saturating_add(SEGMENT))?;
+    let start = SEGMENT.within_limits_multiply(segment);
+    let passage = frame_range(&samples, start..start.within_limits_add(SEGMENT))?;
     let settled = settled_rms(passage)?;
     let peak = passage
       .iter()
@@ -873,7 +876,7 @@ fn independent_streams_learn_their_own_level() -> io::Result<()> {
     )?;
     let last = frame_range(
       &samples,
-      SEGMENT.saturating_mul(segments.saturating_sub(1))..SEGMENT.saturating_mul(segments),
+      SEGMENT.within_limits_multiply(segments.within_limits_subtract(1))..SEGMENT.within_limits_multiply(segments),
     )?;
     let actual = settled_rms(last)?;
     assert!(
@@ -920,15 +923,15 @@ fn the_music_bed_keeps_its_level_when_speech_enters_and_leaves() -> io::Result<(
   )?;
   let before = frame_range(
     &samples,
-    SEGMENT.saturating_mul(17)..SEGMENT.saturating_mul(18),
+    SEGMENT.within_limits_multiply(17)..SEGMENT.within_limits_multiply(18),
   )?;
   let with_voice = frame_range(
     &samples,
-    SEGMENT.saturating_mul(19)..SEGMENT.saturating_mul(20),
+    SEGMENT.within_limits_multiply(19)..SEGMENT.within_limits_multiply(20),
   )?;
   let after = frame_range(
     &samples,
-    SEGMENT.saturating_mul(20)..SEGMENT.saturating_mul(21),
+    SEGMENT.within_limits_multiply(20)..SEGMENT.within_limits_multiply(21),
   )?;
   let baseline = music_amplitude(before)?;
   assert!(
@@ -969,8 +972,8 @@ fn a_lower_app_volume_stays_lower_after_leveling() -> io::Result<()> {
       ..Playback::DEFAULT
     },
   )?;
-  let normal_tail = frame_range(&normal, SEGMENT..SEGMENT.saturating_mul(2))?;
-  let reduced_tail = frame_range(&reduced, SEGMENT..SEGMENT.saturating_mul(2))?;
+  let normal_tail = frame_range(&normal, SEGMENT..SEGMENT.within_limits_multiply(2))?;
+  let reduced_tail = frame_range(&reduced, SEGMENT..SEGMENT.within_limits_multiply(2))?;
   let normal_level = settled_rms(normal_tail)?;
   let reduced_level = settled_rms(reduced_tail)?;
   let ratio = reduced_level / normal_level;
@@ -1037,13 +1040,13 @@ fn mixed_output_keeps_short_dynamics_and_limits_sustained_overlap() -> io::Resul
     },
   )?;
   let baseline = settled_rms(&samples)?;
-  let overlap = SEGMENT.saturating_mul(2);
+  let overlap = SEGMENT.within_limits_multiply(2);
   let early = frame_range(
     &samples,
-    overlap..overlap.saturating_add(RATE.wrapping_div(20)),
+    overlap..overlap.within_limits_add(RATE.wrapping_div(20)),
   )?;
-  let steady_start = SEGMENT.saturating_mul(4);
-  let steady = frame_range(&samples, steady_start..steady_start.saturating_add(SEGMENT))?;
+  let steady_start = SEGMENT.within_limits_multiply(4);
+  let steady = frame_range(&samples, steady_start..steady_start.within_limits_add(SEGMENT))?;
   let early_rms = (early.iter().map(|(left, _)| left * left).sum::<f64>()
     / f64::from(RATE.wrapping_div(20)))
   .sqrt();
@@ -1206,7 +1209,7 @@ fn exercise_gain_meter(session: &mut Session, client: Player) -> io::Result<()> 
     let mut observed = false;
     let mut nodes = BTreeSet::new();
 
-    for line in report.lines().filter(|line| line.starts_with("Node ")) {
+    for line in report.lines().reject(|line| !line.starts_with("Node ")) {
       let mut columns = line.split_whitespace().skip(1);
       let _inserted = nodes.insert(columns.next());
       let reading = columns.next().map(str::parse::<f64>);

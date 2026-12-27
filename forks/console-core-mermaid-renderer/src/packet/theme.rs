@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use merman_model::presentation::{
@@ -109,7 +110,7 @@ impl PacketTypographyThemePlan {
         let mut css_binding =
             super::PacketConfigView::new(effective_config.as_value()).style_settings();
 
-        let Some(theme_3) = theme.filter(|theme_2| !theme_2.family_mechanism_routes().is_empty()) else {
+        let Some(theme_3) = theme.reject(|theme_2| theme_2.family_mechanism_routes().is_empty()) else {
             return Ok(Self {
                 css_binding,
                 font_family_css: crate::config::config_font_family_css(effective_config.as_value())
@@ -199,7 +200,7 @@ impl PacketTypographyThemePlan {
                                 &field_label_fill,
                                 &title_fill,
                             )
-                            .filter(|fill| fill.rule_index() == rule_index)
+                            .reject(|fill| fill.rule_index() != rule_index)
                             .map(DirectStaticPaint::capability);
                         }
                         (FamilyThemeDisposition::Unsupported, _, facet_2) => {
@@ -476,9 +477,9 @@ fn packet_text_surface_compatibility_consumptions(
 ) -> Box<[ThemeCompatibilityFieldConsumption]> {
     parse_evidence
         .mermaid_fields()
-        .filter(|field| {
-            field.kind() == ThemeCompatibilityFieldKind::Theme
-                || (consume_dark_mode && field.kind() == ThemeCompatibilityFieldKind::DarkMode)
+        .reject(|field| {
+            field.kind() != ThemeCompatibilityFieldKind::Theme
+                && !(consume_dark_mode && field.kind() == ThemeCompatibilityFieldKind::DarkMode)
         })
         .flat_map(|field| field.consume_all(disposition))
         .collect::<Vec<_>>()

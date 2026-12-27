@@ -10,8 +10,8 @@ use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
-use console_operating_system_linux::program_runtime::commands::finished;
-use console_operating_system_process_supervision_local::{ProcessIdentity, forked};
+use console_operating_system::program_runtime::commands::finished;
+use console_operating_system::program_lifetime::{ProcessIdentity, forked};
 use console_panel_user_interface::frames::{self, Notice};
 use console_program_contract::ExitStatus;
 use console_program_lifetime::Insistence;
@@ -285,7 +285,7 @@ impl Work {
       Some(driver) => {
         for child in driver.children {
           let Ok(_ended_or_signaled) =
-            console_operating_system_process_supervision_local::LocalSignals::run(
+            console_operating_system::program_lifetime::LocalSignals::run(
               child.interrupt(Insistence::Insist),
             );
         }
@@ -329,7 +329,7 @@ impl Work {
   }
 
   fn capture(&self, command: &mut Command) -> Result<String, UpdateError> {
-    let process = console_operating_system_linux::Effect::run(
+    let process = console_operating_system::Effect::run(
       forked(),
       command
         .stdin(Stdio::null())

@@ -43,42 +43,94 @@ pub(super) fn parse_line(line: &str) -> Result<PacmanOutput, Never> {
   Ok(PacmanOutput::Downloading(downloading.trim().to_string()))
 }
 
+struct CountParts<'a> {
+  count: &'a str,
+  doing: &'a str,
+}
+
+struct Counts {
+  done: u32,
+  many: u32,
+}
+
 fn counted(said: &str) -> Result<PacmanOutput, Never> {
+  let Ok(parts) = count_parts(said);
+  let found = match parts {
+    Some(parts_2) => parts_2,
+    None => return Ok(PacmanOutput::Other),
+  };
+  let Ok(numbers) = parsed_counts(found.count);
+  let counts = match numbers {
+    Some(numbers_2) => numbers_2,
+    None => return Ok(PacmanOutput::Other),
+  };
+
+  installing(found.doing, counts)
+}
+
+fn count_parts(said: &str) -> Result<Option<CountParts<'_>>, Never> {
   let rest = match said.strip_prefix('(') {
     Some(rest) => rest,
-    None => return Ok(PacmanOutput::Other),
+    None => return Ok(None),
   };
-
   let (count, doing) = match rest.split_once(')') {
-    Some((count, doing)) => (count, doing),
-    None => return Ok(PacmanOutput::Other),
+    Some(pair) => pair,
+    None => return Ok(None),
   };
 
-  let (done, many) = match count.split_once('/') {
-    Some((done, many)) => (done, many),
-    None => return Ok(PacmanOutput::Other),
+  Ok(Some(CountParts { count, doing }))
+}
+
+struct WrittenCounts<'a> {
+  done: &'a str,
+  many: &'a str,
+}
+
+fn parsed_counts(count: &str) -> Result<Option<Counts>, Never> {
+  let written = match count.split_once('/') {
+    Some((done, many)) => WrittenCounts { done, many },
+    None => return Ok(None),
   };
 
-  let done_3 = match done.trim().parse::<u32>() {
-    Ok(done_2) => done_2,
-    Err(_not_a_number) => return Ok(PacmanOutput::Other),
+  both_numbers(written)
+}
+
+fn both_numbers(counts: WrittenCounts<'_>) -> Result<Option<Counts>, Never> {
+  let Ok(parsed_done) = number(NumberText { text: counts.done });
+  let done = match parsed_done {
+    Some(value) => value,
+    None => return Ok(None),
+  };
+  let Ok(parsed_many) = number(NumberText { text: counts.many });
+  let many = match parsed_many {
+    Some(value) => value,
+    None => return Ok(None),
   };
 
-  let many_3 = match many.trim().parse::<u32>() {
-    Ok(many_2) => many_2,
-    Err(_not_a_number) => return Ok(PacmanOutput::Other),
-  };
+  Ok(Some(Counts { done, many }))
+}
 
+struct NumberText<'a> {
+  text: &'a str,
+}
+
+fn number(text: NumberText<'_>) -> Result<Option<u32>, Never> {
+  Ok(match text.text.trim().parse::<u32>() {
+    Ok(value) => Some(value),
+    Err(_not_a_number) => None,
+  })
+}
+
+fn installing(doing: &str, numbers: Counts) -> Result<PacmanOutput, Never> {
   let doing_2 = doing.trim();
-
   let verb = match VERBS.iter().find(|verb| doing_2.starts_with(*verb)) {
     Some(verb) => verb,
     None => return Ok(PacmanOutput::Other),
   };
 
   Ok(PacmanOutput::Installing {
-    done: done_3,
-    many: many_3,
+    done: numbers.done,
+    many: numbers.many,
     name: doing_2.trim_start_matches(*verb).trim().to_string(),
   })
 }

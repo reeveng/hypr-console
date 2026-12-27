@@ -5,13 +5,14 @@ use console_application_settings_controls::Linux;
 use console_compositor::setup::Output;
 use console_compositor::setup::Outputs;
 use console_core_atomic_writes::LocalFiles;
+use console_core_controls::Slider;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_places::LocalPlaces;
-use console_events::again::Worth;
+use console_events_client::again::Worth;
 use console_home_screen::shape::Shape;
-use console_night_light::NightShift;
+use console_night_light_client::NightShift;
 use console_panel_user_interface::before::{LocalObservations, last};
 use console_panel_user_interface::page::Row;
 use console_program_contract::Command;
@@ -64,7 +65,7 @@ impl DisplaySettings for Linux {
     })
   }
 
-  fn brightness() -> Result<Option<i32>, Never> {
+  fn brightness() -> Result<Option<crate::Shown>, Never> {
     brightness()
   }
 
@@ -130,7 +131,7 @@ impl DisplaySettings for Linux {
   }
 }
 
-fn brightness() -> Result<Option<i32>, Never> {
+fn brightness() -> Result<Option<crate::Shown>, Never> {
   let Ok(panel) = screen::LocalFiles::run(screen::here());
 
   let panel_2 = match panel {
@@ -140,50 +141,64 @@ fn brightness() -> Result<Option<i32>, Never> {
 
   let Ok(now) = screen::LocalFiles::run(panel_2.now());
 
-  Ok(now.map(|now_2| {
-    let Ok(points) = panel_2.as_points(now_2);
-    let Ok(percent) = fitted(points);
-    percent
-  }))
+  Ok(match now {
+    Some(now_2) => {
+      let Ok(points) = panel_2.as_points(now_2);
+      let Ok(percent) = fitted::<i64, i32>(points);
+      let Ok(at) = panel_2.standing(now_2);
+      let Ok(most) = panel_2.steps();
+      let Ok(standing) = Slider::new(at, most);
+
+      Some(crate::Shown {
+        points: percent,
+        standing,
+      })
+    }
+    None => None,
+  })
 }
 
-fn dim(step: i32) -> Result<(), Never> {
-  let way = match step.cmp(&0) {
-    Ordering::Greater => screen::Way::Up,
-    Ordering::Less | Ordering::Equal => screen::Way::Down,
-  };
-
-  let Ok(panel) = screen::LocalFiles::run(screen::here());
-
+fn move_brightness(panel: Option<screen::Panel>, step: i32) -> Result<(), Never> {
   match panel {
     Some(panel_2) => {
       let Ok(now) = screen::LocalFiles::run(panel_2.now());
 
       match now {
         Some(now_2) => {
-          let Ok(going) = panel_2.step_from(now_2, way);
+          let Ok(going) = panel_2.shifted(now_2, step);
 
           let ::core::result::Result::Ok(_) = screen::LocalFiles::run(panel_2.set(going));
+
+          Ok(())
         }
-        None => {}
+        None => Ok(()),
       }
     }
-    None => {}
+    None => Ok(()),
+  }
+}
+
+fn dim(step: i32) -> Result<(), Never> {
+  match step.cmp(&0) {
+    Ordering::Equal => return Ok(()),
+    Ordering::Less | Ordering::Greater => {}
   }
 
-  Ok(())
+  let Ok(panel) = screen::LocalFiles::run(screen::here());
+
+  move_brightness(panel, step)
 }
 
 fn warmth() -> Result<NightShift, Never> {
   use console_core_atomic_writes::Effect;
-  use console_night_light::Standing;
+  use console_night_light_client::Standing;
 
-  let Ok(preference) = console_night_light::load_for_user().run(&mut (LocalPlaces, LocalFiles));
+  let Ok(preference) = console_night_light_client::load_for_user().run(&mut (LocalPlaces, LocalFiles));
 
   match preference {
     Some((_home, Standing::Loaded(warmth))) => Ok(warmth),
     Some((home, Standing::Invalid(fault))) => {
-      let Ok(at) = console_night_light::at(&home);
+      let Ok(at) = console_night_light_client::at(&home);
 
       console_core_logging::warn!(
         "settings-panel: {} says whether the screen follows the clock, and it will not \

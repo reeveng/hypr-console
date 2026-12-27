@@ -10,6 +10,9 @@ name = "launcher"
 path = "src/bin/launcher.rs"
 
 [dependencies]
+console-core-file-names.workspace = true
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-application-settings.workspace = true
 console-default-applications.workspace = true
 console-home-screen.workspace = true
@@ -28,7 +31,7 @@ console-actor.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-concurrency.workspace = true
-console-events.workspace = true
+console-events-client.workspace = true
 console-program-contract.workspace = true
 console-waiting.workspace = true
 

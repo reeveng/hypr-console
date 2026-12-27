@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-mindmap")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -76,11 +77,11 @@ fn measure_emitted_svg_text(
     let mut width = 0.0_f64;
     let mut ink: Option<(f64, f64)> = None;
     let mut line_count = 0;
-    for row in text.children().filter(roxmltree::Node::is_element) {
+    for row in text.children().reject(|item| !roxmltree::Node::is_element(item)) {
         let baseline = baseline_em(row);
         let offset = (baseline - *first_baseline.get_or_insert(baseline)) * style.font_size;
         let mut row_width = 0.0;
-        for word in row.children().filter(roxmltree::Node::is_element) {
+        for word in row.children().reject(|item| !roxmltree::Node::is_element(item)) {
             let literal = word.text().unwrap_or_default();
             let face = TextStyle {
                 font_weight: Some(
@@ -166,7 +167,7 @@ Root((Centered))
         .unwrap();
     let edge_children = edge_labels
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .collect::<Vec<_>>();
     assert_eq!(edge_children.len(), 12);
     for pair in edge_children.as_chunks::<2>().0.iter() {
@@ -178,7 +179,7 @@ Root((Centered))
         assert_eq!(label.attribute("class"), Some("label"));
         let text = label
             .children()
-            .filter(roxmltree::Node::is_element)
+            .reject(|item| !roxmltree::Node::is_element(item))
             .collect::<Vec<_>>();
         assert_eq!(text.len(), 1);
         assert!(text[0].has_tag_name("text"));
@@ -226,8 +227,8 @@ Root((Centered))
             .unwrap();
         let emitted: String = text
             .descendants()
-            .filter(roxmltree::Node::is_text)
-            .filter_map(|element| element.text())
+            .reject(|item| !roxmltree::Node::is_text(item))
+            .flat_map(|element| element.text())
             .collect();
         assert_eq!(emitted, "Centered", "{dom_id}");
         assert!(text.attribute("text-anchor").is_none());
@@ -244,8 +245,8 @@ Root((Centered))
     assert_eq!(
         formatted
             .descendants()
-            .filter(|element| element.attribute("class") == Some("text-inner-tspan"))
-            .filter_map(|element| element.text())
+            .reject(|element| element.attribute("class") != Some("text-inner-tspan"))
+            .flat_map(|element| element.text())
             .collect::<Vec<_>>(),
         ["Square", "italic"]
     );
@@ -398,11 +399,11 @@ fn mindmap_svg_entity_spelling_matches_measured_create_text_content() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let label_text: String = document
             .descendants()
-            .filter(|element| {
-                element.has_tag_name("tspan")
-                    && element.attribute("class") == Some("text-inner-tspan")
+            .reject(|element| {
+                !element.has_tag_name("tspan")
+                    || element.attribute("class") != Some("text-inner-tspan")
             })
-            .filter_map(|element| element.text())
+            .flat_map(|element| element.text())
             .collect();
         assert_eq!(label_text, visible, "{entity}: {svg}");
         assert!(!svg.contains('ﬂ') && !svg.contains('¶'), "{entity}: {svg}");
@@ -428,11 +429,11 @@ fn mindmap_svg_markdown_images_do_not_allocate_html_image_boxes() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let emitted: String = document
             .descendants()
-            .filter(|element| {
-                element.has_tag_name("tspan")
-                    && element.attribute("class") == Some("text-inner-tspan")
+            .reject(|element| {
+                !element.has_tag_name("tspan")
+                    || element.attribute("class") != Some("text-inner-tspan")
             })
-            .filter_map(|element| element.text())
+            .flat_map(|element| element.text())
             .collect();
         assert_eq!(emitted, visible, "{label}: {svg}");
         assert!(!svg.contains("<image") && !svg.contains("<foreignObject"));
@@ -488,14 +489,14 @@ fn mindmap_svg_family_local_fixture_preserves_browser_words_styles_and_font_prio
             .find(|node| node.attribute("id") == Some(node_id))
             .unwrap();
         node.descendants()
-            .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+            .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
             .flat_map(|node| {
                 let bold = node.attribute("font-weight") == Some("bold");
                 let italic = node.attribute("font-style") == Some("italic");
                 node.text()
                     .unwrap_or_default()
                     .chars()
-                    .filter(|ch| !ch.is_whitespace())
+                    .reject(|ch| ch.is_whitespace())
                     .map(move |ch| (ch, bold, italic))
                     .collect::<Vec<_>>()
             })

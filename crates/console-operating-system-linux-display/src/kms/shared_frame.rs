@@ -8,7 +8,7 @@ use console_core_time::Duration;
 use console_operating_system_linux_descriptor_polling::{Polling, Readiness, Wake, wait};
 use drm::buffer::{DrmFourcc, DrmModifier, Handle, PlanarBuffer};
 use drm::control::{Device, FbCmd2Flags, framebuffer};
-use rustix::event::{PollFd, PollFlags};
+use console_operating_system_linux_descriptor_polling::{WatchSource, Conditions};
 use std::cmp::Ordering;
 use std::io;
 use std::os::fd::BorrowedFd;
@@ -33,12 +33,12 @@ impl SharedFrame<'_> {
   #[must_use = "this effect does nothing until it is run"]
   pub fn producer<Poll: Polling>(&self) -> impl Effect<Producer, io::Error, Poll> + '_ {
     move |polling: &mut Poll| {
-      let mut watched = [PollFd::from_borrowed_fd(self.descriptor, PollFlags::IN)];
+      let mut watched = [WatchSource::borrowed(self.descriptor, Conditions::READABLE)];
       let wake = wait(&mut watched, Some(Duration::ZERO)).run(polling)?;
       let [descriptor] = &watched;
 
       match wake {
-        Wake::Ready => match Readiness::from(descriptor.revents()) {
+        Wake::Ready => match Readiness::from(descriptor.observed()) {
           Readiness::Readable => Ok(Producer::Ready),
           Readiness::Idle => Ok(Producer::Writing),
           Readiness::Failed => Err(io::Error::other(

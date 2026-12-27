@@ -58,7 +58,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit109OwnedDuration {
     if let ItemKind::Use(path, kind) = item.kind
       && kind != UseKind::ListStem
     {
-      for id in path.res.iter().flatten().filter_map(|res| res.opt_def_id()) {
+      for id in path.res.iter().flatten().flat_map(|res| res.opt_def_id()) {
         self.check(cx, path.span, id);
       }
     }

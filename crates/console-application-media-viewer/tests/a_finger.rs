@@ -42,6 +42,7 @@
 //! second of them puts the film one folder further in than the one the panel is
 //! handed, and asks for it by name.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::path::PathBuf;
@@ -156,7 +157,7 @@ fn a_picture_opened_over_the_whole_screen_can_still_be_left() -> Result<(), Box<
 
   let out: Vec<Description> = every
     .iter()
-    .filter(|card| card.out == Output::Yes)
+    .reject(|card| card.out != Output::Yes)
     .cloned()
     .collect();
 
@@ -186,7 +187,7 @@ fn every_row_of_the_media_page_offers_what_else_there_is_to_do_with_it()
 
   let every = panel.descriptions()?;
 
-  let media: Vec<&Description> = every.iter().filter(|card| card.tab == "Media").collect();
+  let media: Vec<&Description> = every.iter().reject(|card| card.tab != "Media").collect();
 
   assert!(
     !media.is_empty(),
@@ -198,7 +199,7 @@ fn every_row_of_the_media_page_offers_what_else_there_is_to_do_with_it()
     let mut stood = card
       .lines
       .iter()
-      .filter(|line| line.heading == Heading::No)
+      .reject(|line| line.heading != Heading::No)
       .peekable();
 
     stood.peek().is_some() && stood.all(|line| line.offers == Offers::Yes)

@@ -4,6 +4,7 @@
     feature = "diagram-mindmap"
 ))]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -33,8 +34,8 @@ fn render(source: &str, environment: RenderEnvironment) -> (serde_json::Value, S
 
 fn text(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect()
 }
 
@@ -62,14 +63,14 @@ fn class_note_html_terminal_is_xml_and_preserves_entity_depth_and_breaks() {
         assert_eq!(
             terminal
                 .descendants()
-                .filter(|node| node.has_tag_name("br"))
+                .reject(|node| !node.has_tag_name("br"))
                 .count(),
             breaks
         );
         assert_eq!(
             terminal
                 .descendants()
-                .filter(|node| node.has_tag_name("img"))
+                .reject(|node| !node.has_tag_name("img"))
                 .count(),
             images
         );
@@ -114,8 +115,8 @@ fn flowchart_plain_svg_terminal_literal_break_has_one_row_height() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let rows = document
             .descendants()
-            .filter(|node| {
-                node.attribute("class").is_some_and(|class| {
+            .reject(|node| {
+                !node.attribute("class").is_some_and(|class| {
                     class
                         .split_whitespace()
                         .any(|part| part == "text-outer-tspan")
@@ -165,8 +166,8 @@ fn check_literal_rows(family: &str, body: &str) {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let rows = document
             .descendants()
-            .filter(|node| {
-                node.attribute("class").is_some_and(|class| {
+            .reject(|node| {
+                !node.attribute("class").is_some_and(|class| {
                     class
                         .split_whitespace()
                         .any(|part| part == "text-outer-tspan")
@@ -257,7 +258,7 @@ fn class_svg_note_terminal_unions_styled_ink_at_retained_row_baselines() {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.attribute("class").is_some_and(|class| class
+                .reject(|node| !node.attribute("class").is_some_and(|class| class
                     .split_whitespace()
                     .any(|part| part == "text-outer-tspan")))
                 .count(),

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
@@ -1153,7 +1154,7 @@ fn ipred_z1_rust<BD: BitDepth>(
       let position = row_index.wrapping_add(1).wrapping_mul(dx);
       let fraction = position & 0x3e;
       let Ok(first) = console_core_number_conversion::wrapped::<_, u64>(position.wrapping_shr(6));
-      let available = limit.saturating_sub(first);
+      let available = limit.within_limits_subtract(first);
       let active_width = available
         .wrapping_add(step.wrapping_sub(1))
         .checked_div(step)

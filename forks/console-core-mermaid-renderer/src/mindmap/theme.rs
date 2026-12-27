@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -156,7 +157,7 @@ fn normalized_section(section: i32) -> Option<usize> {
 pub(super) fn mindmap_theme_color_limit(config: &PresentationConfig) -> usize {
     crate::config::config_f64(config.as_value(), &["themeVariables", "THEME_COLOR_LIMIT"])
         .map(|value| value.round() as i64)
-        .filter(|value| *value > 0)
+        .reject(|value| !(*value > 0))
         .unwrap_or(MINDMAP_THEME_COLOR_LIMIT_DEFAULT as i64)
         .clamp(1, 64) as usize
 }

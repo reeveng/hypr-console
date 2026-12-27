@@ -1,6 +1,7 @@
 //! Copyright 2018 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -182,8 +183,8 @@ fn checked_dimensions(size: Size<u32>, pixels: &[Rgba8]) -> Result<Size<u32>, Er
 fn pixel_offset(position: PixelPosition, row_width: u32) -> Result<u64, Never> {
   Ok(
     u64::from(position.y)
-      .saturating_mul(u64::from(row_width))
-      .saturating_add(u64::from(position.x)),
+      .within_limits_multiply(u64::from(row_width))
+      .within_limits_add(u64::from(position.x)),
   )
 }
 

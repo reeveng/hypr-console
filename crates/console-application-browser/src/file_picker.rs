@@ -1,7 +1,10 @@
 //! A page can receive a file only after the user selects one in this view.
 
-use std::fs::FileType;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_file_names::privacy::Visibility;
+use std::fs::Metadata;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use console_browser_downloads::DownloadServices;
@@ -35,10 +38,10 @@ enum EntryKind {
 
 impl EntryKind {
   #[must_use]
-  fn from_file_type(
-    kind: FileType,
+  fn from_metadata(
+    metadata: &Metadata,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    Ok(match (kind.is_dir(), kind.is_file()) {
+    Ok(match (metadata.is_dir(), metadata.is_file() && metadata.nlink() == 1) {
       (true, _) => Some(Self::Folder),
       (false, true) => Some(Self::File),
       (false, false) => None,
@@ -75,46 +78,67 @@ fn displayed_name(name: &std::ffi::OsStr) -> Result<String, Never> {
   })
 }
 
-fn list(folder: &Path, files: &mut impl FileSystem) -> io::Result<Vec<Entry>> {
-  let directory = filesystem::read_directory(folder).run(files)?;
-  let mut entries = Vec::new();
-
-  for read in directory.take(4096) {
-    let item = match read {
-      Ok(item) => item,
-      Err(_unreadable_entry) => continue,
-    };
+impl Entry {
+  fn read(
+    read: io::Result<filesystem::DirectoryEntry>,
+    files: &mut impl FileSystem,
+  ) -> io::Result<Option<Self>> {
+    let item = read?;
     let path = item.path();
-    let kind = match item.file_type() {
-      Ok(kind) => kind,
-      Err(_unreadable_type) => continue,
-    };
-    let target = match LinkKind::from(kind.is_symlink()) {
-      LinkKind::Symbolic => match filesystem::metadata(&path).run(files) {
-        Ok(metadata) => metadata.file_type(),
-        Err(_unreadable_target) => continue,
-      },
-      LinkKind::Direct => kind,
-    };
-    let Ok(entry_kind) = EntryKind::from_file_type(target);
-    let file_kind = match entry_kind {
-      Some(kind_2) => kind_2,
-      None => continue,
-    };
-    let Ok(mut label) = displayed_name(&item.file_name());
+    let Ok(visibility) = Visibility::of(path.as_os_str().as_encoded_bytes());
 
-    match file_kind {
+    match visibility {
+      Visibility::Hidden => return Ok(None),
+      Visibility::Visible => {}
+    }
+
+    let metadata = filesystem::link_metadata(&path).run(files)?;
+    let Ok(entry_kind) = EntryKind::from_metadata(&metadata);
+    let Ok(name) = displayed_name(&item.file_name());
+
+    Ok(entry_kind.map(|resolved| {
+      let Ok(entry) = Self::named(path, name, resolved);
+      entry
+    }))
+  }
+
+  fn named(path: PathBuf, mut label: String, kind: EntryKind) -> Result<Self, Never> {
+    match kind {
       EntryKind::Folder => label.push('/'),
       EntryKind::File => {}
     }
 
-    entries.push(Entry {
-      path,
-      label,
-      kind: file_kind,
-    });
+    Ok(Self { path, label, kind })
+  }
+}
+
+fn check_folder(folder: &Path, files: &mut impl FileSystem) -> io::Result<()> {
+  let resolved = filesystem::canonicalize(folder).run(files)?;
+  let Ok(visibility) = Visibility::of(folder.as_os_str().as_encoded_bytes());
+
+  match (resolved == folder, visibility) {
+    (true, Visibility::Visible) => Ok(()),
+    (false, _) | (_, Visibility::Hidden) => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+  }
+}
+
+fn list(folder: &Path, files: &mut impl FileSystem) -> io::Result<Vec<Entry>> {
+  check_folder(folder, files)?;
+  let directory = filesystem::read_directory(folder).run(files)?;
+  let mut entries = Vec::new();
+
+  for read in directory.take(4096) {
+    match Entry::read(read, files) {
+      Ok(entry) => entries.extend(entry),
+      Err(_unreadable_entry) => continue,
+    }
   }
 
+  let Ok(()) = order_entries(&mut entries, folder);
+  Ok(entries)
+}
+
+fn order_entries(entries: &mut Vec<Entry>, folder: &Path) -> Result<(), Never> {
   entries.sort_by(|left, right| {
     right
       .kind
@@ -136,7 +160,23 @@ fn list(folder: &Path, files: &mut impl FileSystem) -> io::Result<Vec<Entry>> {
     None => {}
   }
 
-  Ok(entries)
+  Ok(())
+}
+
+fn open_downloads(
+  folder: PathBuf,
+  files: &mut impl FileSystem,
+) -> io::Result<Option<(PathBuf, Vec<Entry>)>> {
+  match list(&folder, files) {
+    Ok(entries) => Ok(Some((folder, entries))),
+    Err(fault) => match FolderRead::from(matches!(
+      fault.kind(),
+      io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )) {
+      FolderRead::Absent => Ok(None),
+      FolderRead::Failed => Err(fault),
+    },
+  }
 }
 
 impl Picker {
@@ -148,31 +188,31 @@ impl Picker {
     move |services: &mut Dependency| Self::open(tab, chooser, services)
   }
 
-  fn open(tab: u32, chooser: u64, services: &mut impl DownloadServices) -> io::Result<Self> {
+  fn open_home(services: &mut impl DownloadServices) -> io::Result<(PathBuf, Vec<Entry>)> {
+    let Ok(home) = console_core_places::home().run(services.places());
+    let folder = home.ok_or_else(|| io::Error::other("no folder for the upload chooser"))?;
+    let entries = list(&folder, services.files())?;
+    Ok((folder, entries))
+  }
+
+  fn downloads(
+    services: &mut impl DownloadServices,
+  ) -> io::Result<Option<(PathBuf, Vec<Entry>)>> {
     let Ok(downloads) = console_core_places::Folder::Downloads
       .user()
       .run(services.places());
-    let download_folder = match downloads {
-      Some(folder) => match list(&folder, services.files()) {
-        Ok(entries) => Some((folder, entries)),
-        Err(fault) => match FolderRead::from(matches!(
-          fault.kind(),
-          io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-        )) {
-          FolderRead::Absent => None,
-          FolderRead::Failed => return Err(fault),
-        },
-      },
-      None => None,
-    };
+
+    match downloads {
+      Some(folder) => open_downloads(folder, services.files()),
+      None => Ok(None),
+    }
+  }
+
+  fn open(tab: u32, chooser: u64, services: &mut impl DownloadServices) -> io::Result<Self> {
+    let download_folder = Self::downloads(services)?;
     let (folder, entries) = match download_folder {
       Some(opened) => opened,
-      None => {
-        let Ok(home) = console_core_places::home().run(services.places());
-        let folder = home.ok_or_else(|| io::Error::other("no folder for the upload chooser"))?;
-        let entries = list(&folder, services.files())?;
-        (folder, entries)
-      }
+      None => Self::open_home(services)?,
     };
     Ok(Self {
       request: PickRequest { tab, chooser },
@@ -188,12 +228,15 @@ impl Picker {
   }
 
   fn rows(height: u32) -> Result<u32, Never> {
-    Ok(height.saturating_sub(HEADER).div_euclid(ROW).max(1))
+    Ok(height.within_limits_subtract(HEADER).div_euclid(ROW).max(1))
   }
 
   fn show_selected(&mut self, height: u32) -> Result<(), Never> {
     let Ok(rows) = Self::rows(height);
-    let earliest = self.selected.saturating_add(1).saturating_sub(rows);
+    let earliest = self
+      .selected
+      .within_limits_add(1)
+      .within_limits_subtract(rows);
     self.offset = self.offset.clamp(earliest, self.selected);
     Ok(())
   }
@@ -213,22 +256,31 @@ impl Picker {
     height: u32,
     files: &mut impl FileSystem,
   ) -> io::Result<Choice> {
-    let Ok(count) = console_core_number_conversion::fitted::<_, u32>(self.entries.len());
-    let last = count.saturating_sub(1);
-    let Ok(page) = Self::rows(height);
-
     match key {
       Keysym::Escape => return Ok(Choice::Cancelled),
-      Keysym::Up => self.selected = self.selected.saturating_sub(1),
-      Keysym::Down => self.selected = self.selected.saturating_add(1).min(last),
-      Keysym::Page_Up => self.selected = self.selected.saturating_sub(page),
-      Keysym::Page_Down => self.selected = self.selected.saturating_add(page).min(last),
       Keysym::Return | Keysym::KP_Enter => return self.enter(files),
-      _ => {}
+      _ => {
+        let Ok(next) = self.next_selection(key, height);
+        self.selected = next;
+      }
     }
 
     let Ok(()) = self.show_selected(height);
     Ok(Choice::Waiting)
+  }
+
+  fn next_selection(&self, key: Keysym, height: u32) -> Result<u32, Never> {
+    let Ok(count) = console_core_number_conversion::fitted::<_, u32>(self.entries.len());
+    let last = count.within_limits_subtract(1);
+    let Ok(page) = Self::rows(height);
+
+    Ok(match key {
+      Keysym::Up => self.selected.within_limits_subtract(1),
+      Keysym::Down => self.selected.within_limits_add(1).min(last),
+      Keysym::Page_Up => self.selected.within_limits_subtract(page),
+      Keysym::Page_Down => self.selected.within_limits_add(page).min(last),
+      _ => self.selected,
+    })
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -253,7 +305,7 @@ impl Picker {
 
     let row = self
       .offset
-      .saturating_add(y.saturating_sub(HEADER).div_euclid(ROW));
+      .within_limits_add(y.within_limits_subtract(HEADER).div_euclid(ROW));
     let Ok(index) = console_core_number_conversion::index(row);
 
     match self.entries.get(index) {
@@ -309,17 +361,15 @@ impl Picker {
     let Ok(()) = label_at(
       &mut shapes,
       area(0, 32),
-      &format!("Upload file · {folder}"),
-      font,
-      palette.text,
+      &format!("Upload file from {folder}"),
+      (font, palette.text),
       Alignment::Start,
     );
     let Ok(()) = label_at(
       &mut shapes,
       area(32, 32),
-      "Enter path · Ctrl+L    Cancel · Esc",
-      font,
-      palette.soft,
+      "Enter path (Ctrl+L)    Cancel (Esc)",
+      (font, palette.soft),
       Alignment::Start,
     );
 
@@ -330,9 +380,9 @@ impl Picker {
 
     for (index, entry) in (self.offset..).zip(visible) {
       let row = index
-        .saturating_sub(self.offset)
-        .saturating_mul(ROW)
-        .saturating_add(HEADER);
+        .within_limits_subtract(self.offset)
+        .within_limits_multiply(ROW)
+        .within_limits_add(HEADER);
       let Ok(y) = console_core_number_conversion::fitted::<_, i32>(row);
       let bounds = area(y, 32);
 
@@ -348,27 +398,12 @@ impl Picker {
         &mut shapes,
         bounds,
         &entry.label,
-        font,
-        palette.text,
+        (font, palette.text),
         Alignment::Start,
       );
     }
 
     painting::onto(pixels, frame, &shapes)
-  }
-}
-
-enum LinkKind {
-  Symbolic,
-  Direct,
-}
-
-impl From<bool> for LinkKind {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Symbolic,
-      false => Self::Direct,
-    }
   }
 }
 
@@ -392,18 +427,11 @@ mod tests {
   use crate::downloads::Staging;
   use console_core_atomic_writes::LocalFiles;
 
-  #[test]
-  fn the_picker_lists_link_targets_by_type_and_ignores_broken_links() -> io::Result<()> {
-    let fixture = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      Staging::temporary("browser-file-picker"),
-    )?;
-    let parent = fixture.as_ref();
-    let folder = parent.join("picker");
-    LocalFiles::run(filesystem::create_directory(&folder))?;
+  fn add_link_targets(parent: &Path, folder: &Path) -> io::Result<()> {
     let directory = parent.join("directory");
     LocalFiles::run(filesystem::create_directory(&directory))?;
     let file = parent.join("file");
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&file, b""))
+    LocalFiles::run(console_core_atomic_writes::whole(&file, b""))
       .map_err(|fault| io::Error::other(fault.to_string()))?;
     LocalFiles::run(filesystem::symbolic_link(
       &directory,
@@ -413,11 +441,37 @@ mod tests {
     LocalFiles::run(filesystem::symbolic_link(
       parent.join("missing"),
       folder.join("dangling"),
-    ))?;
+    ))
+  }
 
+  fn add_sample_files(folder: &Path) -> io::Result<()> {
+    for path in [
+      folder.join(".env"),
+      folder.join("client.env"),
+      folder.join("vault.key"),
+      folder.join("a-file.txt"),
+    ] {
+      LocalFiles::run(console_core_atomic_writes::whole(&path, b"")).map_err(io::Error::other)?;
+    }
+
+    LocalFiles::run(filesystem::hard_link(folder.join(".env"), folder.join("alias")))?;
+    LocalFiles::run(filesystem::create_directory(folder.join("z-folder")))
+  }
+
+  #[test]
+  fn the_picker_hides_secrets_and_links_before_displaying_names() -> io::Result<()> {
+    let fixture = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      Staging::temporary("browser-file-picker"),
+    )?;
+    let parent = fixture.as_ref();
+    let folder = parent.join("picker");
+    LocalFiles::run(filesystem::create_directory(&folder))?;
+    add_link_targets(parent, &folder)?;
+
+    add_sample_files(&folder)?;
     let entries = list(&folder, &mut console_core_atomic_writes::LocalFiles)?;
     let labels: Vec<_> = entries.iter().map(|entry| entry.label.as_str()).collect();
-    assert_eq!(labels, ["Up one folder", "z-directory/", "a-file"]);
+    assert_eq!(labels, ["Up one folder", "z-folder/", "a-file.txt"]);
     assert!(matches!(
       entries.as_slice(),
       [

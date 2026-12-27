@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::{
   ActionReadiness, Alternatives, Flag, LowerBound, Minimum, Orientation, Requirements,
 };
@@ -474,16 +475,16 @@ where
     }
   }
 
-  let filter = |class: u16| {
+  let reject = |class: u16| {
     let Ok(value) = classes.contains({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(class);
       migrated_value
     });
 
-    matches!(value, console_core_integer_sets::Presence::Present)
+    matches!(value, console_core_integer_sets::Presence::Absent)
   };
 
-  match crate::explicit_answers::PatternMatch::from(filter({
+  match crate::explicit_answers::PatternMatch::from(!reject({
     let Ok(migrated_value) =
       console_core_number_conversion::wrapped::<_, u16>(aat::class::DELETED_GLYPH);
     migrated_value
@@ -494,7 +495,7 @@ where
     crate::explicit_answers::PatternMatch::Mismatched => {}
   }
 
-  class_table.collect_glyphs_filtered(glyphs, num_glyphs, filter);
+  class_table.collect_glyphs_except(glyphs, num_glyphs, reject);
   Ok(())
 }
 
@@ -552,8 +553,8 @@ where
     let step_limit = c
       .buffer
       .len
-      .saturating_add(u64::from(extra))
-      .saturating_add(1);
+      .within_limits_add(u64::from(extra))
+      .within_limits_add(1);
 
     for step in 0..=step_limit {
       match Equality::from(step == step_limit) {

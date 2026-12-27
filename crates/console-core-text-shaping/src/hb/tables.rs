@@ -496,7 +496,7 @@ fn select_cmap_tables(
     encoding_records
       .iter()
       .enumerate()
-      .filter_map(|(index, record)| {
+      .flat_map(|(index, record)| {
         let record_2 = match record.subtable(data) {
           Ok(value_) => Some(value_),
           Err(_unreadable_font_data) => None,

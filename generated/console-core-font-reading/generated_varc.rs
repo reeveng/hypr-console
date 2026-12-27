@@ -123,42 +123,42 @@ impl<'a> Varc<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn multi_var_store_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn condition_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.multi_var_store_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_indices_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.condition_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn var_composite_glyphs_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_indices_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -288,21 +288,21 @@ impl<'a> MultiItemVariationStore<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn region_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn variation_data_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.region_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -312,7 +312,7 @@ impl<'a> MultiItemVariationStore<'a> {
         let start = previous.end;
         let Ok(value_4) = transforms::to_u64(variation_data_count);
 
-        let end = start.saturating_add(value_4.saturating_mul(Offset32::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_4.within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -416,7 +416,7 @@ impl<'a> SparseVariationRegionList<'a> {
 
     pub fn region_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -427,7 +427,7 @@ impl<'a> SparseVariationRegionList<'a> {
         let Ok(value_7) = transforms::to_u64(region_count);
 
         let end =
-            start.saturating_add(value_7.saturating_mul(Offset32::RAW_BYTE_LEN));
+            start.within_limits_add(value_7.within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -523,7 +523,7 @@ impl<'a> SparseVariationRegion<'a> {
 
     pub fn region_axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -533,8 +533,8 @@ impl<'a> SparseVariationRegion<'a> {
         let start = previous.end;
         let Ok(value_10) = transforms::to_u64(region_axis_count);
 
-        let end = start.saturating_add(value_10
-                .saturating_mul(SparseRegionAxisCoordinates::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_10
+                .within_limits_multiply(SparseRegionAxisCoordinates::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -712,14 +712,14 @@ impl<'a> MultiItemVariationData<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn region_index_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -730,7 +730,7 @@ impl<'a> MultiItemVariationData<'a> {
         let Ok(value_18) = transforms::to_u64(region_index_count);
 
         let end =
-            start.saturating_add(value_18.saturating_mul(u16::RAW_BYTE_LEN));
+            start.within_limits_add(value_18.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -740,7 +740,7 @@ impl<'a> MultiItemVariationData<'a> {
         let Ok(value_26) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_26.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_26.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -844,7 +844,7 @@ impl<'a> ConditionList<'a> {
 
     pub fn condition_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -855,7 +855,7 @@ impl<'a> ConditionList<'a> {
         let Ok(value_21) = transforms::to_u64(condition_count);
 
         let end =
-            start.saturating_add(value_21.saturating_mul(Offset32::RAW_BYTE_LEN));
+            start.within_limits_add(value_21.within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

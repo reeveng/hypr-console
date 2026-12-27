@@ -30,6 +30,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 extern crate alloc;
 
 use alloc::string::String;
@@ -132,7 +133,7 @@ struct Span {
 fn slice(bytes: &[u8], span: Span) -> Result<&[u8], ZipError> {
   let Span { at, long } = span;
   let Ok(from) = index(at);
-  let Ok(past) = index(at.saturating_add(long));
+  let Ok(past) = index(at.within_limits_add(long));
 
   match bytes.get(from..past) {
     Some(taken) => Ok(taken),
@@ -173,7 +174,7 @@ fn end_of_central_directory(bytes: &[u8]) -> Result<u32, ZipError> {
     None => return Err(ZipError::NotAZip),
   };
 
-  let furthest = last.saturating_sub(LONGEST_COMMENT);
+  let furthest = last.within_limits_subtract(LONGEST_COMMENT);
 
   for at in (furthest..=last).rev() {
     let signature = read_u32(bytes, at)?;
@@ -203,19 +204,19 @@ fn central_directory_entry(bytes: &[u8], at: u32) -> Result<(Entry, u32), ZipErr
     _other => return Err(ZipError::Corrupt),
   }
 
-  let flags = read_u16(bytes, at.saturating_add(8))?;
-  let method = read_u16(bytes, at.saturating_add(10))?;
-  let crc = read_u32(bytes, at.saturating_add(16))?;
-  let packed = read_u32(bytes, at.saturating_add(20))?;
-  let size = read_u32(bytes, at.saturating_add(24))?;
-  let named = read_u16(bytes, at.saturating_add(28))?;
-  let extra = read_u16(bytes, at.saturating_add(30))?;
-  let comment = read_u16(bytes, at.saturating_add(32))?;
-  let header = read_u32(bytes, at.saturating_add(42))?;
+  let flags = read_u16(bytes, at.within_limits_add(8))?;
+  let method = read_u16(bytes, at.within_limits_add(10))?;
+  let crc = read_u32(bytes, at.within_limits_add(16))?;
+  let packed = read_u32(bytes, at.within_limits_add(20))?;
+  let size = read_u32(bytes, at.within_limits_add(24))?;
+  let named = read_u16(bytes, at.within_limits_add(28))?;
+  let extra = read_u16(bytes, at.within_limits_add(30))?;
+  let comment = read_u16(bytes, at.within_limits_add(32))?;
+  let header = read_u32(bytes, at.within_limits_add(42))?;
   let name = slice(
     bytes,
     Span {
-      at: at.saturating_add(46),
+      at: at.within_limits_add(46),
       long: u32::from(named),
     },
   )?;
@@ -228,10 +229,10 @@ fn central_directory_entry(bytes: &[u8], at: u32) -> Result<(Entry, u32), ZipErr
 
   let method_2 = method_of(method)?;
   let past = at
-    .saturating_add(46)
-    .saturating_add(u32::from(named))
-    .saturating_add(u32::from(extra))
-    .saturating_add(u32::from(comment));
+    .within_limits_add(46)
+    .within_limits_add(u32::from(named))
+    .within_limits_add(u32::from(extra))
+    .within_limits_add(u32::from(comment));
 
   #[cfg_attr(
     dylint_lib = "explicit089_no_lossy_text",
@@ -257,8 +258,8 @@ fn central_directory_entry(bytes: &[u8], at: u32) -> Result<(Entry, u32), ZipErr
 
 pub fn entries(bytes: &[u8]) -> Result<Vec<Entry>, ZipError> {
   let end = end_of_central_directory(bytes)?;
-  let many = read_u16(bytes, end.saturating_add(10))?;
-  let mut at = read_u32(bytes, end.saturating_add(16))?;
+  let many = read_u16(bytes, end.within_limits_add(10))?;
+  let mut at = read_u32(bytes, end.within_limits_add(16))?;
   let mut found = Vec::new();
 
   for _ in 0..many {
@@ -298,13 +299,13 @@ pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, ZipError> {
     _other => return Err(ZipError::Corrupt),
   }
 
-  let named = read_u16(bytes, entry.header.saturating_add(26))?;
-  let extra = read_u16(bytes, entry.header.saturating_add(28))?;
+  let named = read_u16(bytes, entry.header.within_limits_add(26))?;
+  let extra = read_u16(bytes, entry.header.within_limits_add(28))?;
   let from = entry
     .header
-    .saturating_add(30)
-    .saturating_add(u32::from(named))
-    .saturating_add(u32::from(extra));
+    .within_limits_add(30)
+    .within_limits_add(u32::from(named))
+    .within_limits_add(u32::from(extra));
   let packed = slice(
     bytes,
     Span {
@@ -333,6 +334,7 @@ pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<Option<&'a Entry>, N
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use alloc::boxed::Box;
   use alloc::{string::ToString, vec};
@@ -382,7 +384,7 @@ mod tests {
     let found = entries(BOOK)?;
 
     for mut entry in found {
-      entry.size = MAX_ENTRY_BYTES.saturating_add(1);
+      entry.size = MAX_ENTRY_BYTES.within_limits_add(1);
 
       assert_eq!(extract(BOOK, &entry), Err(ZipError::TooLarge));
     }

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -282,8 +284,8 @@ impl GanttTaskTheme {
             .transpose()?;
             let ordered_stroke_style = critical_border_style
                 .as_ref()
-                .filter(|critical| {
-                    critical.stroke_resolution().winner().is_some_and(|origin| {
+                .reject(|critical| {
+                    !critical.stroke_resolution().winner().is_some_and(|origin| {
                         origin.variant() == Some(ThemeVariant::Error)
                             && style
                                 .stroke_resolution()
@@ -392,7 +394,7 @@ impl GanttTaskTheme {
                 }
 
                 {
-                    match warning_stroke.as_ref().filter(|warning| warning.vert_typed) {
+                    match warning_stroke.as_ref().reject(|warning| !warning.vert_typed) {
                         Some(warning) => {
                             expectation.stroke = Some(GanttTaskStrokeExpectation {
                                 css: warning.vert_css.clone(),
@@ -921,7 +923,7 @@ impl GanttTaskTheme {
 
             let expectations = layout_occurrences
                 .iter()
-                .filter_map(|semantic_index| self.tasks.get(*semantic_index).cloned())
+                .flat_map(|semantic_index| self.tasks.get(*semantic_index).cloned())
                 .collect::<Vec<_>>();
 
             if expectations.len() != self.task_count() {
@@ -1110,7 +1112,7 @@ fn gantt_config_font_family_css(config: &PresentationConfig) -> String {
         .and_then(|gantt| gantt.get("fontFamily"))
         .and_then(serde_json::Value::as_str)
         .map(crate::config::normalize_css_font_family)
-        .filter(|value| !value.is_empty());
+        .reject(|value| value.is_empty());
     value.unwrap_or_else(|| crate::config::config_font_family_css(config.as_value()))
 }
 
@@ -1479,10 +1481,10 @@ impl GanttTaskThemeReceipt {
             title_css_matches: true,
             title_text_count: 0,
             expected_grid_text_fill_css: text_fill
-                .filter(|fill| fill.grid_typed)
+                .reject(|fill| !fill.grid_typed)
                 .map(|fill| fill.grid_css.clone()),
             expected_task_text_fill_css: text_fill
-                .filter(|fill| fill.task_typed)
+                .reject(|fill| !fill.task_typed)
                 .map(|fill| fill.task_css.clone()),
             expected_text_fill_rule: text_fill.map(|fill| fill.rule_index),
             grid_text_css_recorded: false,
@@ -1492,10 +1494,10 @@ impl GanttTaskThemeReceipt {
             grid_text_count: 0,
             task_text_count: 0,
             expected_warning_today_css: warning_stroke
-                .filter(|warning| warning.today_typed)
+                .reject(|warning| !warning.today_typed)
                 .map(|warning| warning.today_css.clone()),
             expected_warning_vert_css: warning_stroke
-                .filter(|warning| warning.vert_typed)
+                .reject(|warning| !warning.vert_typed)
                 .map(|warning| warning.vert_css.clone()),
             warning_today_css_recorded: false,
             warning_today_css_matches: true,
@@ -1697,14 +1699,14 @@ impl GanttTaskThemeReceipt {
 
     pub(crate) fn record_typography_text(&mut self, text: &str) {
         if !text.trim().is_empty() {
-            self.typography_text_count = self.typography_text_count.saturating_add(1);
+            self.typography_text_count = self.typography_text_count.within_limits_add(1);
         }
     }
 
     pub(crate) fn record_title_text(&mut self, text: &str) {
         if !text.trim().is_empty() {
-            self.typography_text_count = self.typography_text_count.saturating_add(1);
-            self.title_text_count = self.title_text_count.saturating_add(1);
+            self.typography_text_count = self.typography_text_count.within_limits_add(1);
+            self.title_text_count = self.title_text_count.within_limits_add(1);
         }
     }
 
@@ -1791,7 +1793,7 @@ impl GanttTaskThemeReceipt {
 
     pub(crate) fn record_grid_text(&mut self, text: &str) {
         if !text.trim().is_empty() {
-            self.grid_text_count = self.grid_text_count.saturating_add(1);
+            self.grid_text_count = self.grid_text_count.within_limits_add(1);
         }
     }
 
@@ -1810,7 +1812,7 @@ impl GanttTaskThemeReceipt {
         });
 
         if is_regular_task_label && !has_terminal_override && !text.trim().is_empty() {
-            self.task_text_count = self.task_text_count.saturating_add(1);
+            self.task_text_count = self.task_text_count.within_limits_add(1);
         }
     }
 
@@ -1857,7 +1859,7 @@ impl GanttTaskThemeReceipt {
         };
 
         self.warning_vert_terminal_visible = true;
-        self.warning_vert_terminal_count = self.warning_vert_terminal_count.saturating_add(1);
+        self.warning_vert_terminal_count = self.warning_vert_terminal_count.within_limits_add(1);
 
         if emitted_stroke != Some(expected) {
             self.warning_vert_terminal_matches = false;

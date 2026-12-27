@@ -31,6 +31,7 @@
 //! EXPLICIT047 is about. The halves are three lines apart in one function body,
 //! and what `ended` hands back is what `Going` keeps for the line.
 
+use console_core_time::ElapsedTime;
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, filesystem};
 use console_core_time::Duration;
 use std::io::{self, Write};
@@ -40,7 +41,7 @@ use std::time::Instant;
 use console_core_never::Never;
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_operating_system_wall_clock::wall_time;
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::wall_clock::SystemWallClock;
 use console_response_times::LocalTiming;
 use console_response_times::line::{self, Entry, LoadAverage, UptimeSeconds};
 use console_response_times::measuring::{self, Measuring};
@@ -86,7 +87,7 @@ impl LocalConfirmation {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -157,7 +158,7 @@ pub fn timing<Value, Dependency: ConfirmationServices>(
     let Ok(()) = printed(
       asked,
       doing,
-      finished.saturating_duration_since(began),
+      finished.time_since_or_zero(began),
       services,
     );
 
@@ -178,7 +179,7 @@ pub fn ended<Dependency: ConfirmationServices>(
 ) -> impl Effect<Duration, Never, Dependency> {
   move |services: &mut Dependency| {
     let Ok(finished) = started().run(services);
-    let took = finished.saturating_duration_since(began);
+    let took = finished.time_since_or_zero(began);
     let Ok(asked) = services.requested();
     let Ok(()) = printed(asked, doing, took, services);
 
@@ -318,6 +319,7 @@ fn record_with(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use std::cell::Cell;
 
@@ -419,14 +421,14 @@ mod tests {
   fn the_work_runs_once_either_way() {
     let ran = Cell::new(0_u32);
     let Ok(()) = LocalConfirmation::run(timing(Confirmed::No, "quiet", || {
-      ran.set(ran.get().saturating_add(1))
+      ran.set(ran.get().within_limits_add(1))
     }));
 
     assert_eq!(ran.get(), 1, "untimed work did not run exactly once");
 
     let ran_2 = Cell::new(0_u32);
     let Ok(()) = LocalConfirmation::run(timing(Confirmed::Yes, "loud", || {
-      ran_2.set(ran_2.get().saturating_add(1))
+      ran_2.set(ran_2.get().within_limits_add(1))
     }));
 
     assert_eq!(ran_2.get(), 1, "timed work did not run exactly once");

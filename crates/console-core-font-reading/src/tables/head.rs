@@ -1,5 +1,6 @@
 //! The head table borrows its validated wire bytes and decodes fixed-width fields.
 
+use console_core_iteration::reject::*;
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{Emptiness, FontData, FontRead, Overlap, Presence, ReadError};
 use console_core_font_types::{
@@ -15,7 +16,7 @@ fn format_flags(
 ) -> core::fmt::Result {
   let names = members
     .iter()
-    .filter(|(_name, flag)| bits & flag == *flag)
+    .reject(|(_name, flag)| bits & flag != *flag)
     .map(|(name, _flag)| *name);
   let mut separator = "";
 

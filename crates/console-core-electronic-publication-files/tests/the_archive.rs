@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_electronic_publication_files::{Epub, ReadError};
 use console_core_zip_files::ZipError;
 
@@ -29,10 +30,10 @@ fn a_damaged_package_is_reported_as_corruption() -> Result<(), Box<dyn std::erro
 
   let mut bytes = include_bytes!("a-short-book.epub").to_vec();
   let checksum = match bytes
-    .windows(PACKAGE.len().saturating_add(46))
+    .windows(PACKAGE.len().within_limits_add(46))
     .position(|entry| entry.starts_with(HEADER) && entry.ends_with(PACKAGE))
   {
-    Some(header) => bytes.get_mut(header.saturating_add(16)),
+    Some(header) => bytes.get_mut(header.within_limits_add(16)),
     None => None,
   };
   let crc = checksum.ok_or("the EPUB fixture has no package checksum")?;

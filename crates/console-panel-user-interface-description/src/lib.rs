@@ -47,6 +47,8 @@
 //! Off unless asked for. `CONSOLE_PANEL_TELLS` names the file, nothing else
 //! turns it on, and a panel on the device writes nothing.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use std::fmt::Write;
 
 use console_core_atomic_writes::{LocalFiles, filesystem};
@@ -68,7 +70,7 @@ fn words_listed(held: &serde_json::Value, key: &str) -> Result<Vec<String>, Neve
   Ok(match held.get(key).and_then(|held_2| held_2.as_array()) {
     Some(every) => every
       .iter()
-      .filter_map(|held_3| held_3.as_str())
+      .flat_map(|held_3| held_3.as_str())
       .map(str::to_string)
       .collect(),
     None => Vec::new(),
@@ -97,7 +99,7 @@ fn spots_in(held: Option<&serde_json::Value>) -> Result<Vec<Spot>, Never> {
   Ok(
     every
       .iter()
-      .filter_map(|held_3| {
+      .flat_map(|held_3| {
         let Ok(spot) = spot_of(held_3);
 
         spot
@@ -123,8 +125,8 @@ pub enum Scrolls {
 impl Spot {
   pub fn middle(&self) -> Result<(i32, i32), Never> {
     Ok((
-      self.at.0.saturating_add(self.big.0.saturating_div(2)),
-      self.at.1.saturating_add(self.big.1.saturating_div(2)),
+      self.at.0.within_limits_add(self.big.0.within_limits_divide(2)),
+      self.at.1.within_limits_add(self.big.1.within_limits_divide(2)),
     ))
   }
 }
@@ -145,8 +147,8 @@ impl From<bool> for Reachable {
 }
 
 pub fn reachable(spot: &Spot, room: (i32, i32)) -> Result<Reachable, Never> {
-  let right = spot.at.0.saturating_add(spot.big.0);
-  let bottom = spot.at.1.saturating_add(spot.big.1);
+  let right = spot.at.0.within_limits_add(spot.big.0);
+  let bottom = spot.at.1.within_limits_add(spot.big.1);
 
   let across = spot.big.0 > 0 && spot.at.0 >= 0 && right <= room.0;
 
@@ -602,7 +604,7 @@ pub fn read(said: &str) -> Result<Description, RenderError> {
 pub fn every(said: &str) -> Result<Vec<Description>, RenderError> {
   said
     .lines()
-    .filter(|line| !line.trim().is_empty())
+    .reject(|line| line.trim().is_empty())
     .map(read)
     .collect()
 }

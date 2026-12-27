@@ -515,6 +515,7 @@ fn weight_one(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
 
   #[derive(Clone, Copy)]
@@ -526,8 +527,8 @@ mod tests {
 
   impl Plane<'_> {
     fn sample(self, origin: Point<i32>) -> Result<i32, Never> {
-      let Ok(last_x) = wrapped::<_, i32>(self.size.width.saturating_sub(1));
-      let Ok(last_y) = wrapped::<_, i32>(self.size.height.saturating_sub(1));
+      let Ok(last_x) = wrapped::<_, i32>(self.size.width.within_limits_subtract(1));
+      let Ok(last_y) = wrapped::<_, i32>(self.size.height.within_limits_subtract(1));
       let Ok(x) = wrapped::<_, u64>(origin.x.clamp(0, last_x));
       let Ok(y) = wrapped::<_, u64>(origin.y.clamp(0, last_y));
       let Ok(position) = index(y.wrapping_mul(self.stride).wrapping_add(x));

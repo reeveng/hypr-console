@@ -18,6 +18,9 @@
 //! is the compositor that took the picture; reading the wrong row looks exactly
 //! like a surface that does not paint.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i64, toward_zero_u32};
@@ -58,15 +61,15 @@ impl Picture {
       .map_err(|fault| Error::NotAPicture(path.to_path_buf(), fault))?;
     let Size { width, height } = picture.size;
     let Ok(pixels) = picture.pixels();
-    let mut bands = Vec::with_capacity(pixels.len().saturating_mul(3));
+    let mut bands = Vec::with_capacity(pixels.len().within_limits_multiply(3));
 
     for pixel in pixels {
       let [red, green, blue, alpha] = *pixel;
       let channel = |value: u8| {
         let product = u16::from(value)
-          .saturating_mul(u16::from(alpha))
-          .saturating_add(127)
-          .saturating_div(255);
+          .within_limits_multiply(u16::from(alpha))
+          .within_limits_add(127)
+          .within_limits_divide(255);
         let Ok(product_2) = fitted::<_, u8>(product);
 
         product_2
@@ -86,12 +89,12 @@ impl Picture {
     let Ok(at) = index(
       spot
         .y
-        .saturating_mul(self.width)
-        .saturating_add(spot.x)
-        .saturating_mul(3),
+        .within_limits_multiply(self.width)
+        .within_limits_add(spot.x)
+        .within_limits_multiply(3),
     );
 
-    Ok(match self.bands.get(at..at.saturating_add(3)) {
+    Ok(match self.bands.get(at..at.within_limits_add(3)) {
       Some([red, green, blue]) => [*red, *green, *blue],
       Some(_) | None => [0, 0, 0],
     })
@@ -134,23 +137,23 @@ impl Picture {
 
     let wide = side.max(1);
     let left = from_the_left
-      .saturating_sub(wide.saturating_div(2))
-      .min(self.width.saturating_sub(wide));
+      .within_limits_subtract(wide.within_limits_divide(2))
+      .min(self.width.within_limits_subtract(wide));
     let top = from_the_top
-      .saturating_sub(wide.saturating_div(2))
-      .min(self.height.saturating_sub(wide));
+      .within_limits_subtract(wide.within_limits_divide(2))
+      .min(self.height.within_limits_subtract(wide));
     let mut totals = [0u64; 3];
     let mut seen = 0u64;
 
-    for down in top..top.saturating_add(wide).min(self.height) {
-      for across in left..left.saturating_add(wide).min(self.width) {
+    for down in top..top.within_limits_add(wide).min(self.height) {
+      for across in left..left.within_limits_add(wide).min(self.width) {
         let Ok(bands) = self.band(Point { x: across, y: down });
 
         for (total, band) in totals.iter_mut().zip(bands) {
-          *total = total.saturating_add(u64::from(band));
+          *total = total.within_limits_add(u64::from(band));
         }
 
-        seen = seen.saturating_add(1);
+        seen = seen.within_limits_add(1);
       }
     }
 
@@ -159,7 +162,7 @@ impl Picture {
     let mut bands = [0u8; 3];
 
     for (band, total) in bands.iter_mut().zip(totals) {
-      let Ok(much) = fitted(total.saturating_div(seen_2));
+      let Ok(much) = fitted(total.within_limits_divide(seen_2));
 
       *band = much;
     }
@@ -169,7 +172,7 @@ impl Picture {
 
   pub fn most_common(&self) -> Result<String, Never> {
     let mut seen: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
-    let every = |size: u32| size.saturating_div(64).max(1);
+    let every = |size: u32| size.within_limits_divide(64).max(1);
 
     let Ok(rows) = index(every(self.height));
     let Ok(columns) = index(every(self.width));
@@ -180,7 +183,7 @@ impl Picture {
         let Ok(said) = hex(band);
         let often = seen.entry(said).or_insert(0);
 
-        *often = often.saturating_add(1);
+        *often = often.within_limits_add(1);
       }
     }
 
@@ -220,16 +223,41 @@ mod tests {
     size: Size<u32>,
     paint: impl Fn(Point<u32>) -> [u8; 3],
   ) -> Result<Picture, Failure> {
+    let Ok(rgba) = painted(size, &paint);
+
+    stored(named, size, rgba)
+  }
+
+  fn painted(size: Size<u32>, paint: &impl Fn(Point<u32>) -> [u8; 3]) -> Result<Vec<u8>, Never> {
     let mut rgba = Vec::new();
 
     for y in 0..size.height {
-      for x in 0..size.width {
-        let [red, green, blue] = paint(Point { x, y });
-
-        rgba.extend([red, green, blue, 255]);
-      }
+      let Ok(()) = paint_row(&mut rgba, self::PaintRowArguments { y, width: size.width }, paint);
     }
 
+    Ok(rgba)
+  }
+
+  fn paint_row(
+    rgba: &mut Vec<u8>,
+    PaintRowArguments { y, width }: PaintRowArguments,
+    paint: &impl Fn(Point<u32>) -> [u8; 3],
+  ) -> Result<(), Never> {
+    for x in 0..width {
+      let [red, green, blue] = paint(Point { x, y });
+
+      rgba.extend([red, green, blue, 255]);
+    }
+
+    Ok(())
+  }
+
+  struct PaintRowArguments {
+    y: u32,
+    width: u32,
+  }
+
+  fn stored(named: &str, size: Size<u32>, rgba: Vec<u8>) -> Result<Picture, Failure> {
     let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh(&format!("picture-{named}")),
     )?;
@@ -238,11 +266,14 @@ mod tests {
       &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
     )?;
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&at, &png))?;
+    written_picture(&at, &png)
+  }
 
-    let picture = Picture::read(&at)?;
+  fn written_picture(at: &std::path::Path, png: &[u8]) -> Result<Picture, Failure> {
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(at, png))?;
+    let picture = Picture::read(at)?;
     crate::missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+      console_core_atomic_writes::filesystem::remove_file(at),
     ))?;
 
     Ok(picture)

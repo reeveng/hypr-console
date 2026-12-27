@@ -51,6 +51,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -87,7 +89,7 @@ pub fn headings(said: &str) -> Result<Vec<&str>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| {
+      .flat_map(|line| {
         let Ok(found) = heading(line);
 
         found
@@ -108,7 +110,7 @@ pub fn lines<'a>(said: &'a str, under: Under<'_>) -> Result<Vec<&'a str>, Never>
       })
       .skip(1)
       .take_while(|line| !line.starts_with('['))
-      .filter(|line| !line.is_empty() && !line.starts_with('#'))
+      .reject(|line| line.is_empty() || line.starts_with('#'))
       .collect(),
   )
 }
@@ -119,7 +121,7 @@ pub fn fields<'a>(said: &'a str, under: Under<'_>) -> Result<BTreeMap<&'a str, &
   Ok(
     lines
       .into_iter()
-      .filter_map(|line| line.split_once('='))
+      .flat_map(|line| line.split_once('='))
       .fold(BTreeMap::new(), |mut found, (key, value)| {
         let _ = found.entry(key.trim()).or_insert(value.trim());
 
@@ -138,7 +140,7 @@ pub fn field<'a>(
   Ok(
     lines
       .into_iter()
-      .filter_map(|line| line.split_once('='))
+      .flat_map(|line| line.split_once('='))
       .find_map(|(found, value)| (found.trim() == key.0).then_some(value.trim())),
   )
 }
@@ -151,7 +153,7 @@ pub fn assignment(line: &str) -> Result<Option<(String, String)>, Never> {
     Some(_other) => line_2
       .split_once('=')
       .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
-      .filter(|(key, _)| !key.is_empty()),
+      .reject(|(key, _)| key.is_empty()),
   })
 }
 
@@ -159,7 +161,7 @@ pub fn assignments(said: &str) -> Result<Vec<(String, String)>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| {
+      .flat_map(|line| {
         let Ok(pair) = assignment(line);
         pair
       })

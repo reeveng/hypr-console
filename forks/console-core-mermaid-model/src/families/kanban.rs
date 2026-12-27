@@ -1,5 +1,6 @@
 //! Canonical Kanban cards, managed metadata, and borrowed terminal views.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "compat-json")]
 pub mod compat;
 
@@ -136,7 +137,7 @@ impl<'a> KanbanTerminalView<'a> {
                     .into_iter()
                     .flatten()
                     {
-                        complexity.text_bytes = complexity.text_bytes.saturating_add(text.len());
+                        complexity.text_bytes = complexity.text_bytes.within_limits_add(text.len());
                     }
                 }
 

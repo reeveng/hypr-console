@@ -79,7 +79,7 @@ impl State {
       header
         .refers
         .iter()
-        .filter_map(|number| self.dictionaries.get(number))
+        .flat_map(|number| self.dictionaries.get(number))
         .flat_map(|dictionary| dictionary.exported.iter())
         .collect(),
     )
@@ -90,7 +90,7 @@ impl State {
       header
         .refers
         .iter()
-        .filter_map(|number| self.tables.get(number))
+        .flat_map(|number| self.tables.get(number))
         .collect(),
     )
   }

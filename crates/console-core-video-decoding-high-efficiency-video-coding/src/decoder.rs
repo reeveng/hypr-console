@@ -5,6 +5,7 @@
 //! feature) that publishes finished CTB rows into the picture's shared [`Frame`]; jobs of later pictures
 //! block per row on the reference data they read, so several pictures decode concurrently.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -700,8 +701,8 @@ impl Decoder {
         });
         let Ok(count) = fixed_index(self.in_flight.len());
         let backpressure = count
-          .saturating_add(1)
-          .saturating_sub(self.max_in_flight.max(1));
+          .within_limits_add(1)
+          .within_limits_subtract(self.max_in_flight.max(1));
 
         for _ in 0..backpressure {
           match self.in_flight.pop_front() {

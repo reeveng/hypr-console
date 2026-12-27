@@ -549,3 +549,18 @@ mod tests {
     assert_eq!(yes.reply_to, Some(12));
   }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinEntry {
+  Typed,
+  NotTyped,
+}
+
+pub fn pin_entry(device: &device::Device) -> Result<PinEntry, Never> {
+  Ok(match (device.pairs_with, device.category) {
+    (device::PairingMethod::Pin, device::Category::Other) => PinEntry::Typed,
+    (device::PairingMethod::Pin, device::Category::Keyboard | device::Category::Audio) | (device::PairingMethod::Simple, _) => {
+      PinEntry::NotTyped
+    }
+  })
+}

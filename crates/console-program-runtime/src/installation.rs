@@ -45,6 +45,22 @@ enum Report<E> {
   Activated(Result<(), E>),
 }
 
+fn installation_step<E>(
+  state: State<E>,
+  report: Report<E>,
+) -> Result<(State<E>, Option<Effect>), Never> {
+  match (state, report) {
+    (State::Writing, Report::Written(Ok(()))) => Ok((State::Activating, Some(Effect::Activate))),
+    (State::Writing, Report::Written(Err(fault))) => Ok((State::Finished(Err(fault)), None)),
+    (State::Activating, Report::Activated(outcome)) => Ok((State::Finished(outcome), None)),
+    (unchanged @ State::Writing, Report::Activated(_))
+    | (unchanged @ State::Activating, Report::Written(_))
+    | (unchanged @ State::Finished(_), Report::Written(_) | Report::Activated(_)) => {
+      Ok((unchanged, None))
+    }
+  }
+}
+
 struct Installation<E>(PhantomData<E>);
 
 impl<E> SingleEffectMachine for Installation<E> {
@@ -67,16 +83,7 @@ impl<E> SingleEffectMachine for Installation<E> {
     state: State<E>,
     report: Report<E>,
   ) -> Result<SingleTransition<State<E>, Effect>, Never> {
-    let (next, effect) = match (state, report) {
-      (State::Writing, Report::Written(Ok(()))) => (State::Activating, Some(Effect::Activate)),
-      (State::Writing, Report::Written(Err(fault))) => (State::Finished(Err(fault)), None),
-      (State::Activating, Report::Activated(outcome)) => (State::Finished(outcome), None),
-      (State::Writing, Report::Activated(_)) => (State::Writing, None),
-      (State::Activating, Report::Written(_)) => (State::Activating, None),
-      (finished @ State::Finished(_), Report::Written(_) | Report::Activated(_)) => {
-        (finished, None)
-      }
-    };
+    let Ok((next, effect)) = installation_step(state, report);
 
     Ok(SingleTransition {
       state: next,
@@ -92,14 +99,16 @@ pub fn install<CommandPlatform: Platform>()
 }
 
 fn perform<P: Platform>(platform: &mut P) -> Result<(), Error<P::Error>> {
-  let Ok(first) = Installation::initialize(&(), None);
-  let outcome =
-    Installation::run_effects(first, 2, platform, |installing, effect| match effect {
-      Effect::Write => Report::Written(installing.write()),
-      Effect::Activate => Report::Activated(installing.activate()),
-    });
+  let program = Installation::program((), None, 2, |effect| {
+    move |installing: &mut P| {
+      Ok(match effect {
+        Effect::Write => Report::Written(installing.write()),
+        Effect::Activate => Report::Activated(installing.activate()),
+      })
+    }
+  });
 
-  match outcome {
+  match crate::Effect::run(program, platform) {
     Ok(State::Finished(result)) => result.map_err(Error::Platform),
     Ok(State::Writing | State::Activating) | Err(_) => Err(Error::Incomplete),
   }

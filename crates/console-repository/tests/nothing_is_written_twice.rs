@@ -29,6 +29,8 @@
 //! folding an old one is deleting its line. A group on either that no longer
 //! matches is a line to delete, the way an edge in `the_families` is.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -557,8 +559,8 @@ const ALIKE: [(&[&str], &str); 174] = [
   ),
   (
     &[
-      "crates/console-application-clipboard/src/ipc.rs::bind",
-      "crates/console-paper/src/unix.rs::bind_server",
+      "crates/console-clipboard-service/src/ipc.rs::bind",
+      "crates/console-paper-service/src/unix.rs::bind_server",
     ],
     "Clipboard binds a stream listener and wallpaper binds a datagram socket. Each protocol probes a stale peer differently.",
   ),
@@ -571,15 +573,15 @@ const ALIKE: [(&[&str], &str); 174] = [
   ),
   (
     &[
-      "crates/console-compositor-service-wayland/src/desktop.rs::app_id",
-      "crates/console-compositor-service-wayland/src/desktop.rs::title",
+      "crates/console-compositor-wayland-service/src/desktop.rs::app_id",
+      "crates/console-compositor-wayland-service/src/desktop.rs::title",
     ],
     "The compositor updates separate application identity and title fields in response to separate Wayland requests.",
   ),
   (
     &[
-      "crates/console-compositor-service-wayland/src/lock_recovery/policy.rs::child",
-      "crates/console-compositor-service-wayland/src/lock_recovery/policy.rs::child_mut",
+      "crates/console-compositor-wayland-service/src/lock_recovery/policy.rs::child",
+      "crates/console-compositor-wayland-service/src/lock_recovery/policy.rs::child_mut",
     ],
     "The shared and exclusive accessors carry different borrow and aliasing guarantees.",
   ),
@@ -606,8 +608,8 @@ const ALIKE: [(&[&str], &str); 174] = [
   ),
   (
     &[
-      "crates/console-compositor-service-wayland/src/popup.rs::anchor_edges",
-      "crates/console-compositor-service-wayland/src/popup.rs::gravity_edges",
+      "crates/console-compositor-wayland-service/src/popup.rs::anchor_edges",
+      "crates/console-compositor-wayland-service/src/popup.rs::gravity_edges",
     ],
     "XDG anchor and gravity map different protocol enums to the edges of the popup.",
   ),
@@ -655,7 +657,7 @@ const ALIKE: [(&[&str], &str); 174] = [
   ),
   (
     &[
-      "crates/console-core-atomic-writes/src/lib.rs::hold_lock_file",
+      "crates/console-operating-system-atomic-writes/src/lib.rs::hold_lock_file",
       "crates/console-operating-system-files/src/transactions.rs::open_user_lock_file",
     ],
     "The user lock refuses symlinks. The atomic writer opens its lock under the transaction directory policy.",
@@ -1631,8 +1633,8 @@ const ALIKE: [(&[&str], &str); 174] = [
   ),
   (
     &[
-      "crates/console-notifications/src/saying.rs::forget",
-      "crates/console-notifications/src/saying.rs::write",
+      "crates/console-notifications-client/src/saying.rs::forget",
+      "crates/console-notifications-client/src/saying.rs::write",
     ],
     "Forgetting clears stored notification state and writing persists the current count.",
   ),
@@ -1808,9 +1810,9 @@ fn flatten(stream: TokenStream) -> Result<Vec<String>, Never> {
         .checked_sub(1)
         .and_then(|before| top.trees.get(before))
         .cloned();
-      let after = top.trees.get(at.saturating_add(1)).cloned();
+      let after = top.trees.get(at.within_limits_add(1)).cloned();
 
-      top.at = top.at.saturating_add(1);
+      top.at = top.at.within_limits_add(1);
 
       match tree {
         None => {
@@ -1889,14 +1891,8 @@ enum Caller {
 }
 
 fn asked_by(attributes: &[syn::Attribute]) -> Result<Caller, Never> {
-  let test = attributes
-    .iter()
-    .any(|attribute| attribute.path().is_ident("test"));
-
-  Ok(match Membership::from(test) {
-    Membership::Included => Caller::ByATest,
-    Membership::Excluded => Caller::ByTheTree,
-  })
+  Ok(attributes.iter().find(|attribute| attribute.path().is_ident("test"))
+    .map_or(Caller::ByTheTree, |_| Caller::ByATest))
 }
 
 struct Reading<'a> {
@@ -1933,9 +1929,9 @@ impl<'ast> Visit<'ast> for Reading<'_> {
   }
 
   fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-    match Membership::from(item.trait_.is_some()) {
-      Membership::Included => {}
-      Membership::Excluded => syn::visit::visit_item_impl(self, item),
+    match item {
+      syn::ItemImpl { trait_: None, .. } => syn::visit::visit_item_impl(self, item),
+      _ => {}
     }
   }
 
@@ -2017,7 +2013,7 @@ fn similar_pairs() -> Result<Vec<Pair>, Never> {
   for function in &every {
     for run in &function.shape {
       let count = frequency.entry(*run).or_default();
-      *count = count.saturating_add(1);
+      *count = count.within_limits_add(1);
     }
   }
 
@@ -2031,14 +2027,9 @@ fn similar_pairs() -> Result<Vec<Pair>, Never> {
     for run in prefix {
       let holders = holding.entry(run).or_default();
 
-      for (earlier, former) in holders.iter() {
-        match Membership::from(met.insert(*earlier)) {
-          Membership::Included => {
-            let Ok(pair) = compare(former, function);
-            alike.extend(pair);
-          }
-          Membership::Excluded => {}
-        }
+      for (_, former) in holders.iter().reject(|(earlier, _)| !met.insert(*earlier)) {
+        let Ok(pair) = compare(former, function);
+        alike.extend(pair);
       }
 
       holders.push((at, function));
@@ -2062,10 +2053,10 @@ fn candidate_prefix(
 ) -> Result<Vec<u64>, Never> {
   let Ok(length) = fitted::<_, u32>(function.shape.len());
   let shared = length
-    .saturating_mul(ALIKE_NUMERATOR)
+    .within_limits_multiply(ALIKE_NUMERATOR)
     .div_ceil(ALIKE_DENOMINATOR)
     .max(MET);
-  let Ok(prefix) = index(length.saturating_add(1).saturating_sub(shared));
+  let Ok(prefix) = index(length.within_limits_add(1).within_limits_subtract(shared));
   let mut runs: Vec<u64> = function.shape.iter().copied().collect();
   runs.sort_unstable_by_key(|run| {
     let sightings = match frequency.get(run) {
@@ -2085,7 +2076,7 @@ fn compare(one: &Written, other: &Written) -> Result<Option<Pair>, Never> {
   let Ok(second) = fitted::<_, u32>(other.shape.len());
   let minimum = first
     .max(second)
-    .saturating_mul(ALIKE_NUMERATOR)
+    .within_limits_multiply(ALIKE_NUMERATOR)
     .div_ceil(ALIKE_DENOMINATOR);
 
   match ::core::cmp::PartialOrd::partial_cmp(&(first.min(second)), &(minimum.max(MET))) {
@@ -2094,16 +2085,12 @@ fn compare(one: &Written, other: &Written) -> Result<Option<Pair>, Never> {
   }
 
   let Ok(shared) = fitted::<_, u32>(one.shape.intersection(&other.shape).count());
-  let either = first.saturating_add(second).saturating_sub(shared).max(1);
+  let either = first.within_limits_add(second).within_limits_subtract(shared).max(1);
   let score = f64::from(shared) / f64::from(either);
   let threshold = f64::from(ALIKE_NUMERATOR) / f64::from(ALIKE_DENOMINATOR);
 
-  Ok(
-    match Membership::from(shared >= MET && score >= threshold) {
-      Membership::Included => Some((one.named.clone(), other.named.clone(), score)),
-      Membership::Excluded => None,
-    },
-  )
+  Ok((shared >= MET && score >= threshold)
+    .then(|| (one.named.clone(), other.named.clone(), score)))
 }
 
 fn without_line(named: &str) -> Result<&str, Never> {
@@ -2165,10 +2152,10 @@ fn no_function_is_written_twice() {
 
   let twice: Vec<Pair> = pairs
     .into_iter()
-    .filter(|(one, other, _)| {
+    .reject(|(one, other, _)| {
       let (Ok(one_2), Ok(other_2)) = (without_line(one), without_line(other));
 
-      !allowed.contains(&(one_2, other_2))
+      allowed.contains(&(one_2, other_2))
     })
     .collect();
 
@@ -2194,20 +2181,17 @@ fn every_group_let_stay_is_still_alike() {
 
   let met: BTreeSet<&str> = pairs
     .iter()
-    .filter_map(|(one, other, _)| {
+    .flat_map(|(one, other, _)| {
       let (Ok(one_2), Ok(other_2)) = (without_line(one), without_line(other));
 
-      match Membership::from(allowed.contains(&(one_2, other_2))) {
-        Membership::Included => Some([one_2, other_2]),
-        Membership::Excluded => None,
-      }
+      allowed.get(&(one_2, other_2)).map(|&(left, right)| [left, right])
     })
     .flatten()
     .collect();
 
   let stale: Vec<String> = every
     .flatten()
-    .filter(|member| !met.contains(**member))
+    .reject(|member| met.contains(**member))
     .map(|member| member.to_string())
     .collect();
 
@@ -2215,18 +2199,4 @@ fn every_group_let_stay_is_still_alike() {
     stale.is_empty(),
     "a function no longer alike the rest of its group is a line to delete rather than a permission to keep: {stale:?}"
   );
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

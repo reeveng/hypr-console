@@ -7,6 +7,8 @@ license = "AGPL-3.0-or-later"
 description = "CommonMark and GFM events with source ranges for Notes and Mermaid"
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 bitflags = "2"
 memchr = "2.5"
 unicase = "2.6"

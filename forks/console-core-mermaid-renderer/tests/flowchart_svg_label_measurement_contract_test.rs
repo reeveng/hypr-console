@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::sync::{Arc, Mutex};
 
 use merman_core::{MermaidEngine, ParseOptions};
@@ -120,13 +122,13 @@ fn valid_measurement(
         + state_delta;
     let max_width = request
         .max_width
-        .filter(|width| width.is_finite() && *width > 0.0);
+        .reject(|width| !width.is_finite() || !(*width > 0.0));
     let line_count = max_width
         .map(|width| (raw_width / width).ceil() as usize)
         .unwrap_or(1)
         .max(request.text.lines().count())
         .max(1)
-        .min(request.text.len().saturating_add(1));
+        .min(request.text.len().within_limits_add(1));
     let metrics = TextMetrics {
         width: max_width.map_or(raw_width, |width| raw_width.min(width)),
         height: line_count as f64 * 20.0 + state_delta,
@@ -327,7 +329,7 @@ end
             );
             let row_requests: Vec<_> = requests
                 .iter()
-                .filter(|request| request.operation != TextMeasurementOperation::ComputedLength)
+                .reject(|request| request.operation == TextMeasurementOperation::ComputedLength)
                 .collect();
             assert!(
                 !row_requests.is_empty(),
@@ -593,7 +595,7 @@ fn typed_label_weights_reach_layout_and_writer_measurements() {
                     ] {
                         let matching: Vec<_> = phase_requests
                             .iter()
-                            .filter(|request| request.text.contains(label))
+                            .reject(|request| !request.text.contains(label))
                             .collect();
                         if phase == "layout" || !html {
                             assert!(
@@ -697,7 +699,7 @@ fn node_shaped_subgraph_weights_match_their_measured_label_boxes() {
         let requests = host.0.lock().unwrap();
         let matching: Vec<_> = requests
             .iter()
-            .filter(|(text, _)| text == "GroupTitle")
+            .reject(|(text, _)| text != "GroupTitle")
             .collect();
         assert!(!matching.is_empty(), "{backend}/{collapsed}: {requests:?}");
         for request in matching {
@@ -883,7 +885,7 @@ fn overridden_shape_label_transforms_honor_svg_bbox_y_without_shifting_html() {
                     .strip_suffix(')')
                     .unwrap()
                     .split([',', ' '])
-                    .filter(|value| !value.is_empty())
+                    .reject(|value| value.is_empty())
                     .nth(1)
                     .unwrap()
                     .parse::<f64>()

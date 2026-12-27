@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::super::*;
 use super::actor_man_glyphs::{ActorManGlyphPlacement, write_actor_man_glyph};
 use super::actor_shapes::is_actor_man_variant;
@@ -60,7 +61,7 @@ fn render_sequence_actor_man(
             ActorManGlyphPlacement {
                 footer,
                 line_index: if footer {
-                    ctx.model.actor_order.len().saturating_sub(1)
+                    ctx.model.actor_order.len().within_limits_subtract(1)
                 } else {
                     actor_index
                 },

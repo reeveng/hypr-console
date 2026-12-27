@@ -14,6 +14,8 @@
 //! stage it is written for. A stage nothing is written for skips it and says so
 //! rather than passing quietly.
 
+use console_core_iteration::reject::*;
+
 pub mod architecture;
 pub mod bluetooth;
 pub mod boot;
@@ -85,9 +87,7 @@ impl fmt::Display for Unchecked {
       Unchecked::Temporary(fault) => write!(to, "{fault}"),
       Unchecked::Concurrently(fault) => write!(to, "{fault}"),
       Unchecked::Unparsed(fault) => write!(to, "{fault}"),
-      Unchecked::NoGround(at) => {
-        write!(to, "{} sets no ground color", at.display())
-      }
+      Unchecked::NoGround(at) => write!(to, "{} sets no ground color", at.display()),
       Unchecked::ShowingInstead(showing) => {
         write!(to, "the wallpaper daemon is showing {showing}")
       }
@@ -138,14 +138,27 @@ impl From<Unchecked> for Why {
 }
 
 fn after_removal(checked: CheckResult, at: &Path, removal: std::io::Result<()>) -> CheckResult {
-  let fault = match removal {
-    Ok(()) => return checked,
-    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-      ::core::cmp::Ordering::Equal => return checked,
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => fault,
-    },
-  };
-  let cleanup = format!("could not remove {}: {fault}", at.display());
+  match removal {
+    Ok(()) => checked,
+    Err(cause) => removal_fault(checked, at, cause),
+  }
+}
+
+fn removal_fault(
+  checked: CheckResult,
+  at: &Path,
+  cause: std::io::Error,
+) -> CheckResult {
+  match cause.kind().cmp(&std::io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => checked,
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      cleanup_said(checked, at, &cause)
+    }
+  }
+}
+
+fn cleanup_said(checked: CheckResult, at: &Path, cause: &std::io::Error) -> CheckResult {
+  let cleanup = format!("could not remove {}: {cause}", at.display());
 
   match checked {
     Ok(()) => Err(Why::Failed(cleanup)),
@@ -230,17 +243,19 @@ pub fn select(words: &[String]) -> Result<Vec<&'static Check>, Never> {
   Ok(match words.len() {
     0 => CHECKS
       .into_iter()
-      .filter(|check| check.name != architecture::MAPPED.name)
+      .reject(|check| check.name == architecture::MAPPED.name)
       .collect(),
     1.. => CHECKS
       .into_iter()
-      .filter(|check| check.named_by(words) == Ok(Named::Yes))
+      .reject(|check| check.named_by(words) != Ok(Named::Yes))
       .collect(),
   })
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use std::collections::{BTreeSet, HashSet};
 
@@ -271,7 +286,7 @@ mod tests {
     let every: HashSet<&str> = CHECKS.iter().map(|check| check.name).collect();
     let gone: Vec<&String> = names
       .iter()
-      .filter(|name| !every.contains(&name.as_str()))
+      .reject(|name| every.contains(&name.as_str()))
       .collect();
 
     assert!(
@@ -325,7 +340,7 @@ mod tests {
     let brightness: Vec<&str> = about.iter().map(|check| check.name).collect();
     let map_checks: Vec<&str> = mapped.iter().map(|check| check.name).collect();
 
-    assert_eq!(every.len().saturating_add(1), CHECKS.len());
+    assert_eq!(every.len().within_limits_add(1), CHECKS.len());
     assert!(
       every
         .iter()

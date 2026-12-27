@@ -16,3 +16,5 @@ build_editor() {
 build_editor bridge,mermaid
 cp "$out/console_core_excalidraw.wasm" "$out/console_core_excalidraw_mermaid.wasm"
 build_editor bridge
+
+sh crates/console-core-excalidraw/build-modules.sh "$out"

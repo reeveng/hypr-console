@@ -1,12 +1,13 @@
 # Offline contract checks; no packages or Nixpkgs input are needed.
 let
+  reject = import ./reject.nix;
   source = ../.;
   manifest = import ./manifest.nix (source + "/desktop.conf");
   decisions = builtins.fromJSON (builtins.readFile ./package-map.json);
   unique = names: builtins.attrNames (builtins.listToAttrs
     (map (name: { inherit name; value = true; }) names));
-  crates = builtins.filter (name:
-    builtins.pathExists (source + "/crates/${name}/Cargo.toml")
+  crates = reject (name:
+    !builtins.pathExists (source + "/crates/${name}/Cargo.toml")
   ) (builtins.attrNames (builtins.readDir (source + "/crates")));
   binaries = builtins.concatLists (map (name:
     let
@@ -18,11 +19,15 @@ let
         then [ cargo.package.name ] else [];
     in explicit ++ implicit
   ) crates);
-  missingBinaries = builtins.filter (name: !(builtins.elem name binaries)) manifest.build;
-  unhandledPackages = builtins.filter
-    (name: !(builtins.hasAttr name decisions)) manifest.packages;
-  missingFiles = builtins.filter
-    (name: !(builtins.pathExists (source + "/files${name}"))) manifest.files;
+  missingBinaries = reject (name: builtins.elem name binaries) manifest.build;
+  unhandledPackages = reject
+    (name: builtins.hasAttr name decisions) manifest.packages;
+  fileSource = name:
+    if name == "/home/@user@/.librewolf/console/user.js"
+    then "/home/@user@/.librewolf/console/user.ts"
+    else name;
+  missingFiles = reject
+    (name: builtins.pathExists (source + "/files${fileSource name}")) manifest.files;
   unknown = builtins.tryEval (builtins.deepSeq
     (import ./manifest.nix (builtins.toFile "console-invalid-manifest" "[unexpected]\nentry\n")) true);
   invalidFile = builtins.tryEval (builtins.deepSeq

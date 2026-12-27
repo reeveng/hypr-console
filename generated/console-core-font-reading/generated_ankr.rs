@@ -79,28 +79,28 @@ impl<'a> Ankr<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lookup_table_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_data_table_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookup_table_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -196,7 +196,7 @@ impl<'a> GlyphDataEntry<'a> {
 
     pub fn num_points_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -207,7 +207,7 @@ impl<'a> GlyphDataEntry<'a> {
         let Ok(value_4) = transforms::to_u64(num_points);
 
         let end =
-            start.saturating_add(value_4.saturating_mul(AnchorPoint::RAW_BYTE_LEN));
+            start.within_limits_add(value_4.within_limits_multiply(AnchorPoint::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

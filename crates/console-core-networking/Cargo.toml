@@ -10,6 +10,8 @@ publish = false
 portable = true
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-effect.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time.workspace = true

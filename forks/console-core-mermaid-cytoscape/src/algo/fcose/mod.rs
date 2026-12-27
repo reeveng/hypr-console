@@ -1,5 +1,7 @@
 #![allow(clippy::needless_range_loop)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::algo::FcoseOptions;
 use crate::error::{Error, Result, WorkFailure};
 use crate::graph::{Anchor, BoundsExtras, Graph, LayoutRect, LayoutResult, Point};
@@ -39,7 +41,7 @@ impl FcoseIterationSchedule {
         configured: Option<f64>,
     ) -> std::result::Result<usize, WorkFailure> {
         let configured_2 = {
-            let optional_configured = configured.filter(|value| value.is_finite() && *value >= 1.0);
+            let optional_configured = configured.reject(|value| !value.is_finite() || !(*value >= 1.0));
 
             match optional_configured {
                 Some(matched_configured) => matched_configured,
@@ -83,7 +85,7 @@ impl FcoseIterationSchedule {
     ) -> std::result::Result<Self, WorkFailure> {
         Self::from_normalized_graph_counts(
             match configured
-                .filter(|value| *value > 0) {
+                .reject(|value| !(*value > 0)) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => DEFAULT_FCOSE_ITERATIONS,
             },
@@ -306,7 +308,7 @@ impl FcoseConstraintWorkShape {
         match opts.alignment_constraint.as_ref() {
             Some(alignment) => {
                 for group in alignment.horizontal.iter().chain(&alignment.vertical) {
-                    let valid_members = group.iter().filter(|idx| **idx < node_count).count();
+                    let valid_members = group.iter().reject(|idx| !(**idx < node_count)).count();
 
                     match {
                         ::core::primitive::bool::then_some(valid_members > 1, ())
@@ -1175,11 +1177,11 @@ fn validate_indexed_layout_result(result: &IndexedLayoutResult) -> Result<()> {
 #[must_use]
 fn graph_to_indexed(graph: &Graph, opts: &FcoseOptions) -> (IndexedGraph, IndexedFcoseOptions) {
     let mut node_id_to_idx: FixedMap<&str, usize> = FixedMap::default();
-    node_id_to_idx.reserve(graph.nodes.len().saturating_mul(2));
+    node_id_to_idx.reserve(graph.nodes.len().within_limits_multiply(2));
     let mut compound_id_to_idx: FixedMap<&str, usize> = FixedMap::default();
-    compound_id_to_idx.reserve(graph.compounds.len().saturating_mul(2));
+    compound_id_to_idx.reserve(graph.compounds.len().within_limits_multiply(2));
     let mut element_id_to_idx: FixedMap<&str, usize> = FixedMap::default();
-    element_id_to_idx.reserve(graph.nodes.len().wrapping_add(graph.compounds.len()).saturating_mul(2));
+    element_id_to_idx.reserve(graph.nodes.len().wrapping_add(graph.compounds.len()).within_limits_multiply(2));
 
     for (idx, n) in graph.nodes.iter().enumerate() {
         node_id_to_idx.insert(n.id.as_str(), idx);
@@ -1210,7 +1212,7 @@ fn graph_to_indexed(graph: &Graph, opts: &FcoseOptions) -> (IndexedGraph, Indexe
         edges: graph
             .edges
             .iter()
-            .filter_map(|e| {
+            .flat_map(|e| {
                 let source = node_id_to_idx.get(e.source.as_str()).copied()?;
                 let target = node_id_to_idx.get(e.target.as_str()).copied()?;
                 Some(IndexedEdge {
@@ -1292,7 +1294,7 @@ fn map_string_align_lists(
     for g in groups {
         let idxs: Vec<usize> = g
             .iter()
-            .filter_map(|id| element_id_to_idx.get(id.as_str()).copied())
+            .flat_map(|id| element_id_to_idx.get(id.as_str()).copied())
             .collect();
 
         match {
@@ -1708,7 +1710,7 @@ impl CompoundAncestry {
             }
 
             distance = distance.wrapping_shr(1_u32);
-            level = level.saturating_add(1);
+            level = level.within_limits_add(1);
         }
 
         node_idx
@@ -1728,7 +1730,7 @@ impl CompoundAncestry {
             ::core::option::Option::None => {},
         }
 
-        first = self.lift(first, self.depth[first].saturating_sub(self.depth[second]));
+        first = self.lift(first, self.depth[first].within_limits_subtract(self.depth[second]));
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(first), &::core::convert::identity(second)); _explicit_ordering } {
             ::core::cmp::Ordering::Equal => {
@@ -1766,8 +1768,8 @@ impl CompoundAncestry {
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {},
         }
 
-        let desired_depth = self.depth[ancestor].saturating_add(1);
-        let distance = self.depth[node_idx_2].saturating_sub(desired_depth);
+        let desired_depth = self.depth[ancestor].within_limits_add(1);
+        let distance = self.depth[node_idx_2].within_limits_subtract(desired_depth);
         self.lift(node_idx_2, distance)
     }
 
@@ -1864,7 +1866,7 @@ impl DisjointSet {
         }
 
         self.parent[second_root] = first_root;
-        self.size[first_root] = self.size[first_root].saturating_add(self.size[second_root]);
+        self.size[first_root] = self.size[first_root].within_limits_add(self.size[second_root]);
     }
 
     #[cfg(test)]
@@ -1892,7 +1894,7 @@ fn owner_local_pair_work(
         .try_fold(0usize, |work, children| {
             let pairs = ::core::primitive::usize::wrapping_div(children
                 .len()
-                .checked_mul(children.len().saturating_sub(1))?, 2);
+                .checked_mul(children.len().within_limits_subtract(1))?, 2);
             work.checked_add(pairs)
         })
         .ok_or(WorkFailure::ArithmeticOverflow)
@@ -1945,10 +1947,10 @@ impl Constraints {
 
         for r in &opts.relative_placement_constraint {
             relative.push(RelConstraint {
-                left: r.left.filter(|idx| *idx < sim.nodes.len()),
-                right: r.right.filter(|idx| *idx < sim.nodes.len()),
-                top: r.top.filter(|idx| *idx < sim.nodes.len()),
-                bottom: r.bottom.filter(|idx| *idx < sim.nodes.len()),
+                left: r.left.reject(|idx| !(*idx < sim.nodes.len())),
+                right: r.right.reject(|idx| !(*idx < sim.nodes.len())),
+                top: r.top.reject(|idx| !(*idx < sim.nodes.len())),
+                bottom: r.bottom.reject(|idx| !(*idx < sim.nodes.len())),
                 gap: r.gap.max(0.0),
             });
         }
@@ -1964,7 +1966,7 @@ impl Constraints {
         validate_axis_constraint_graph(
             node_count,
             &self.align_vertical,
-            self.relative.iter().filter_map(|constraint| {
+            self.relative.iter().flat_map(|constraint| {
                 let left = constraint.left?;
                 let right = constraint.right?;
 
@@ -1975,7 +1977,7 @@ impl Constraints {
         validate_axis_constraint_graph(
             node_count,
             &self.align_horizontal,
-            self.relative.iter().filter_map(|constraint| {
+            self.relative.iter().flat_map(|constraint| {
                 let top = constraint.top?;
                 let bottom = constraint.bottom?;
 
@@ -2050,7 +2052,7 @@ fn validate_axis_constraint_graph(
     }
 
     let edges = relative
-        .filter(|(from, to, _)| *from < node_count && *to < node_count)
+        .reject(|(from, to, _)| !(*from < node_count) || !(*to < node_count))
         .map(|(from, to, gap)| (parent[from], parent[to], gap.max(0.0)))
         .collect::<Vec<_>>();
     let mut outgoing = vec![Vec::new(); node_count];
@@ -2407,7 +2409,7 @@ impl AxisConstraintRuntime {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
                     }
-                        .min(n.saturating_sub(1));
+                        .min(n.within_limits_subtract(1));
 
                     match axis {
                         Axis::Horizontal => nodes[first].center_x(),
@@ -2466,7 +2468,7 @@ impl AxisConstraintRuntime {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
                     }
-                        .min(n.saturating_sub(1));
+                        .min(n.within_limits_subtract(1));
 
                     match axis {
                         Axis::Horizontal => disps[first].0,
@@ -2574,7 +2576,7 @@ fn map_indexed_align_lists(groups: &[Vec<usize>], node_count: usize) -> Vec<Vec<
     let mut out: Vec<Vec<usize>> = Vec::new();
 
     for g in groups {
-        let idxs: Vec<usize> = g.iter().copied().filter(|idx| *idx < node_count).collect();
+        let idxs: Vec<usize> = g.iter().copied().reject(|idx| !(*idx < node_count)).collect();
 
         match {
             ::core::primitive::bool::then_some(idxs.len() > 1, ())
@@ -2783,8 +2785,8 @@ impl SimGraph {
                 base_ideal_length: ideal.max(1.0),
                 ideal_length: ideal.max(1.0),
                 elasticity,
-                label_width: e.label_width.filter(|v| v.is_finite() && *v > 0.0),
-                label_height: e.label_height.filter(|v| v.is_finite() && *v > 0.0),
+                label_width: e.label_width.reject(|v| !v.is_finite() || !(*v > 0.0)),
+                label_height: e.label_height.reject(|v| !v.is_finite() || !(*v > 0.0)),
             });
         }
 
@@ -2796,7 +2798,7 @@ impl SimGraph {
             let owner_idx = match n
                 .parent
                 .map(|p| leaf_count.wrapping_add(p))
-                .filter(|idx| *idx < root_owner_idx) {
+                .reject(|idx| !(*idx < root_owner_idx)) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => root_owner_idx,
             };
@@ -2913,7 +2915,7 @@ impl SimGraph {
             let mut depth = base_depth;
 
             for node_idx in ::core::iter::from_fn(|| path.pop()) {
-                depth = depth.saturating_add(1);
+                depth = depth.within_limits_add(1);
                 memo[node_idx] = Some(depth);
             }
 
@@ -2932,7 +2934,7 @@ impl SimGraph {
         let mut compounds_deep_first: Vec<usize> = nodes
             .iter()
             .enumerate()
-            .filter_map(|(idx, n)| n.is_compound.then_some(idx))
+            .flat_map(|(idx, n)| n.is_compound.then_some(idx))
             .collect();
         compounds_deep_first.sort_by_key(|&idx| std::cmp::Reverse(inclusion_depth[idx]));
 
@@ -3323,7 +3325,7 @@ impl SimGraph {
             }
 
             let mut total = 0.0f64;
-            let mut seg_lens: Vec<f64> = Vec::with_capacity(points.len().saturating_sub(1));
+            let mut seg_lens: Vec<f64> = Vec::with_capacity(points.len().within_limits_subtract(1));
 
             for [w_0, w_1] in <[_]>::array_windows::<2>(points) {
                 let dx = (*w_1).0 - (*w_0).0;
@@ -3818,7 +3820,7 @@ impl SimGraph {
 
         let default_edge_length = opts
             .default_edge_length
-            .filter(|v| v.is_finite() && *v > 0.0)
+            .reject(|v| !v.is_finite() || !(*v > 0.0))
             .unwrap_or_else(|| {
                 match {
                     ::core::primitive::bool::then_some(self.edges.is_empty(), ())
@@ -3865,7 +3867,7 @@ impl SimGraph {
             Some(spectral_topology_2) => {
                 let node_separation = match opts
                     .node_separation
-                    .filter(|v| v.is_finite() && *v > 0.0) {
+                    .reject(|v| !v.is_finite() || !(*v > 0.0)) {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => 75.0,
                 };
@@ -4466,7 +4468,7 @@ impl SimGraph {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 1,
             }.max(1);
-            let hops = ::core::primitive::usize::wrapping_add(src_depth, tgt_depth).saturating_sub(lca_depth.wrapping_mul(2));
+            let hops = ::core::primitive::usize::wrapping_add(src_depth, tgt_depth).within_limits_subtract(lca_depth.wrapping_mul(2));
             e.ideal_length += original * Self::PER_LEVEL_IDEAL_EDGE_LENGTH_FACTOR * (hops as f64);
 
             match {
@@ -4700,7 +4702,7 @@ fn handle_relative_only_transform(x: &mut [f64], y: &mut [f64], rel: &[RelConstr
         present[b] = true;
     }
 
-    let present_count = present.iter().filter(|&&v| v).count();
+    let present_count = present.iter().reject(|&&v| !v).count();
 
     match present_count {
         0 => {
@@ -4792,7 +4794,7 @@ fn handle_relative_only_transform(x: &mut [f64], y: &mut [f64], rel: &[RelConstr
                     ::core::option::Option::None => {},
                 }
 
-                indeg[e.id] = indeg[e.id].saturating_add(1);
+                indeg[e.id] = indeg[e.id].within_limits_add(1);
             }
         }
 
@@ -4853,7 +4855,7 @@ fn handle_relative_only_transform(x: &mut [f64], y: &mut [f64], rel: &[RelConstr
                 {
                     match indeg.get_mut(e.id) {
                         Some(v) => {
-                            *v = v.saturating_sub(1);
+                            *v = v.within_limits_subtract(1);
                             match {
                                 ::core::primitive::bool::then_some(*v == 0, ())
                             } {
@@ -5525,7 +5527,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
 
             for &src in keys {
                 for e in &dag[src] {
-                    in_deg[e.id] = in_deg[e.id].saturating_add(1);
+                    in_deg[e.id] = in_deg[e.id].within_limits_add(1);
                 }
             }
 
@@ -5588,7 +5590,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
                         ::core::option::Option::None => {},
                     }
 
-                    in_deg[neigh.id] = in_deg[neigh.id].saturating_sub(1);
+                    in_deg[neigh.id] = in_deg[neigh.id].within_limits_subtract(1);
 
                     match {
                         ::core::primitive::bool::then_some(in_deg[neigh.id] == 0, ())
@@ -6101,7 +6103,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
 
                 let deg = in_deg.entry(neigh.id).or_default();
 
-                *deg = deg.saturating_sub(1);
+                *deg = deg.within_limits_subtract(1);
                 match {
                     ::core::primitive::bool::then_some(*deg == 0, ())
                 } {
@@ -8780,7 +8782,7 @@ mod tests {
     }
 
     #[test]
-    fn repulsion_grid_plan_saturates_reference_count_for_implicit_storage() {
+    fn repulsion_grid_plan_limits_the_reference_count_for_implicit_storage() {
         let extent = 8_500_000_000_000_000_000.0;
         let nodes = vec![
             node_at(0.0, 0.0, extent, extent),
@@ -9896,7 +9898,7 @@ impl GridNodeBounds {
     #[must_use]
     fn clipped_axis(start: i64, finish: i64, size: i64) -> Option<(i64, i64)> {
         let first = start.max(0);
-        let last = finish.min(size.saturating_sub(1));
+        let last = finish.min(size.within_limits_subtract(1));
         (first <= last).then_some((first, last))
     }
 
@@ -10069,7 +10071,7 @@ impl RepulsionGridPlan {
 
 
             cell_reference_count =
-                cell_reference_count.saturating_add(bounds.cell_reference_count(size_x, size_y));
+                cell_reference_count.within_limits_add(bounds.cell_reference_count(size_x, size_y));
         }
 
 
@@ -10092,7 +10094,7 @@ impl RepulsionGridPlan {
         ];
         let (storage_kind, selected_work) = candidates
             .into_iter()
-            .filter_map(|(kind, work)| work.map(|work_2| (kind, work_2)))
+            .flat_map(|(kind, work)| work.map(|work_2| (kind, work_2)))
             .min_by_key(|(_, work)| *work)
             .ok_or(WorkFailure::ArithmeticOverflow)?;
 
@@ -10319,11 +10321,11 @@ impl RepulsionGrid {
 
     #[must_use]
     fn scan_bounds(&self, node: &SimNode) -> Option<GridScanBounds> {
-        let start_x = node.grid_start_x.saturating_sub(1).max(0);
+        let start_x = node.grid_start_x.within_limits_subtract(1).max(0);
         let finish_x = node
             .grid_finish_x
-            .saturating_add(1)
-            .min(self.size_x.saturating_sub(1));
+            .within_limits_add(1)
+            .min(self.size_x.within_limits_subtract(1));
 
         match {
             ::core::primitive::bool::then_some(start_x > finish_x, ())
@@ -10334,11 +10336,11 @@ impl RepulsionGrid {
             ::core::option::Option::None => {},
         }
 
-        let start_y = node.grid_start_y.saturating_sub(1).max(0);
+        let start_y = node.grid_start_y.within_limits_subtract(1).max(0);
         let finish_y = node
             .grid_finish_y
-            .saturating_add(1)
-            .min(self.size_y.saturating_sub(1));
+            .within_limits_add(1)
+            .min(self.size_y.within_limits_subtract(1));
         (start_y <= finish_y).then_some(GridScanBounds {
             start_x,
             finish_x,
@@ -10396,7 +10398,7 @@ impl RepulsionGrid {
                 ::core::option::Option::None => 0,
             };
             scan_cell_counts.push(count);
-            total_scan_cell_work = total_scan_cell_work.saturating_add(count);
+            total_scan_cell_work = total_scan_cell_work.within_limits_add(count);
         }
 
         match {
@@ -10442,12 +10444,12 @@ impl RepulsionGrid {
 
             for gx in bounds.start_x..=bounds.finish_x {
                 for gy in bounds.start_y..=bounds.finish_y {
-                    visits = visits.saturating_add(self.cell(gx, gy).len() as u128);
+                    visits = visits.within_limits_add(self.cell(gx, gy).len() as u128);
                 }
             }
 
             candidate_visit_counts_u128[idx] = visits;
-            total_candidate_visits = total_candidate_visits.saturating_add(visits);
+            total_candidate_visits = total_candidate_visits.within_limits_add(visits);
         }
 
         match {

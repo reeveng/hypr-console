@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -269,8 +270,8 @@ impl SequenceThemeEvidenceRecorder {
         let title_count = usize::from(title_present);
         let text_count = typography
             .role_label_candidate_count()
-            .saturating_add(state_2.sequence_number.receipt.text_candidates)
-            .saturating_add(title_count);
+            .within_limits_add(state_2.sequence_number.receipt.text_candidates)
+            .within_limits_add(title_count);
         let number = &state_2.sequence_number;
         let number_fill_covered = number.receipt.text_candidates == 0
             || (number.fill_emitted
@@ -341,7 +342,7 @@ impl SequenceThemeEvidenceRecorder {
             .family_mechanism_routes()
             .iter()
             .copied()
-            .filter_map(|route| match route.mechanism() {
+            .flat_map(|route| match route.mechanism() {
                 FamilyThemeMechanism::BaseTypography(property) => {
                     Some((property, route.disposition()))
                 }

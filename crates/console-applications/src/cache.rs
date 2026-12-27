@@ -75,7 +75,7 @@ pub fn read(said: &str) -> Result<Vec<CachedApplication>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| {
+      .flat_map(|line| {
         let fields: Vec<&str> = line.split('\t').collect();
 
         let (name, command, terminal, picture) = match fields.as_slice() {

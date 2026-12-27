@@ -1371,6 +1371,52 @@ impl PresentationArtifact {
 }
 
 impl RenderOutput {
+    #[cfg(feature = "svg")]
+    #[must_use]
+    pub fn into_svg(self) -> Option<SvgOutput> {
+        match self {
+            Self::Svg(svg) => svg,
+            Self::Semantic(_)
+            | Self::Document(_)
+            | Self::LayoutJson(_)
+            | Self::EdgeGeometryJson(_)
+            | Self::SvgPlan(_) => None,
+            #[cfg(feature = "presentation")]
+            Self::Presentation(_) => None,
+            #[cfg(feature = "ascii")]
+            Self::Ascii(_) => None,
+            #[cfg(feature = "png")]
+            Self::Png(_) => None,
+            #[cfg(feature = "jpeg")]
+            Self::Jpeg(_) => None,
+            #[cfg(feature = "pdf")]
+            Self::Pdf(_) => None,
+        }
+    }
+
+    #[cfg(feature = "svg")]
+    #[must_use]
+    pub fn into_layout_json(self) -> Option<SvgLayoutOutput> {
+        match self {
+            Self::LayoutJson(layout) => layout,
+            Self::Semantic(_)
+            | Self::Svg(_)
+            | Self::Document(_)
+            | Self::EdgeGeometryJson(_)
+            | Self::SvgPlan(_) => None,
+            #[cfg(feature = "presentation")]
+            Self::Presentation(_) => None,
+            #[cfg(feature = "ascii")]
+            Self::Ascii(_) => None,
+            #[cfg(feature = "png")]
+            Self::Png(_) => None,
+            #[cfg(feature = "jpeg")]
+            Self::Jpeg(_) => None,
+            #[cfg(feature = "pdf")]
+            Self::Pdf(_) => None,
+        }
+    }
+
     #[must_use]
     fn empty(target: RenderTarget) -> Self {
         match target {

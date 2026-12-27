@@ -31,24 +31,18 @@ fn wrap_word_fallback() -> Result<(), Box<dyn std::error::Error>> {
 
   let Ok(layout_runs) = layout.layout_runs();
   let measured_size = layout_runs.fold(0.0f32, |width, run| width.max(run.line_w));
-
   let Ok(size) = layout.size();
+  let limit = match size.0 {
+    Some(value) => value,
+    None => 0.0,
+  };
+
   assert!(
-    measured_size
-      <= (match size.0 {
-        Some(value) => value,
-        None => 0.0,
-      }),
+    measured_size <= limit,
     "Measured width is larger than buffer width\n{} <= {}",
     measured_size,
-    (match match layout.size() {
-      Ok(value) => value,
-    }
-    .0
-    {
-      Some(value) => value,
-      None => 0.0,
-    })
+    limit
   );
+
   Ok(())
 }

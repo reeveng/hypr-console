@@ -225,6 +225,7 @@ pub mod util {
   //! What the readers that build a seek index have in common: the index, the
   //! answer it gives, and the trimming a gapless stream asks of a packet.
 
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use std::cmp::Ordering;
 
   use console_core_number_conversion::{fitted, index};
@@ -361,15 +362,15 @@ pub mod util {
 
     packet.trim_start = match packet.ts.cmp(&delay_2) {
       Ordering::Less => {
-        let trim = delay_2.saturating_sub(packet.ts).min(packet.dur);
+        let trim = delay_2.within_limits_subtract(packet.ts).min(packet.dur);
         packet.ts = 0;
-        packet.dur = packet.dur.saturating_sub(trim);
+        packet.dur = packet.dur.within_limits_subtract(trim);
         let Ok(trimmed) = fitted::<u64, u32>(trim & u64::from(u32::MAX));
 
         trimmed
       }
       Ordering::Equal | Ordering::Greater => {
-        packet.ts = packet.ts.saturating_sub(delay_2);
+        packet.ts = packet.ts.within_limits_subtract(delay_2);
 
         0
       }
@@ -377,12 +378,12 @@ pub mod util {
 
     match num_frames {
       Some(num_frames_2) => {
-        let end = packet.ts.saturating_add(packet.dur);
+        let end = packet.ts.within_limits_add(packet.dur);
 
         packet.trim_end = match end.cmp(&num_frames_2) {
           Ordering::Greater => {
-            let trim = end.saturating_sub(num_frames_2).min(packet.dur);
-            packet.dur = packet.dur.saturating_sub(trim);
+            let trim = end.within_limits_subtract(num_frames_2).min(packet.dur);
+            packet.dur = packet.dur.within_limits_subtract(trim);
             let Ok(trimmed) = fitted::<u64, u32>(trim & u64::from(u32::MAX));
 
             trimmed

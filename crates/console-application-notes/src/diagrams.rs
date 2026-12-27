@@ -9,7 +9,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, whole_u32};
 use console_panel_user_interface::ui::shapes::Pixels;
 use merman::svg::SvgPipeline;
-use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest};
+use merman::{OperationControl, RenderRequest, Renderer, SvgRequest};
 
 const LONGEST: u32 = 50_000;
 
@@ -49,37 +49,61 @@ pub fn sources(text: &str) -> Result<Vec<String>, Never> {
   let mut source = None::<String>;
 
   for event in Parser::new(text) {
-    match event {
-      Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-        source = match info.split_whitespace().next() {
-          Some("mermaid") => Some(String::new()),
-          Some(_) | None => None,
-        };
-      }
-      Event::Text(text_2) => match &mut source {
-        Some(block) => block.push_str(&text_2),
-        None => {}
-      },
-      Event::End(TagEnd::CodeBlock) => match source.take() {
-        Some(block) => found.push(block),
-        None => {}
-      },
-      Event::Start(_)
-      | Event::End(_)
-      | Event::Code(_)
-      | Event::InlineMath(_)
-      | Event::DisplayMath(_)
-      | Event::Html(_)
-      | Event::InlineHtml(_)
-      | Event::FootnoteReference(_)
-      | Event::SoftBreak
-      | Event::HardBreak
-      | Event::Rule
-      | Event::TaskListMarker(_) => {}
-    }
+    let Ok(()) = take_event(&mut found, &mut source, event);
   }
 
   Ok(found)
+}
+
+fn take_event(
+  found: &mut Vec<String>,
+  source: &mut Option<String>,
+  event: Event<'_>,
+) -> Result<(), Never> {
+  match event {
+    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => start_mermaid(source, &*info),
+    Event::Text(text) => append_source(source, &text),
+    Event::End(TagEnd::CodeBlock) => finish_source(found, source),
+    Event::Start(_)
+    | Event::End(_)
+    | Event::Code(_)
+    | Event::InlineMath(_)
+    | Event::DisplayMath(_)
+    | Event::Html(_)
+    | Event::InlineHtml(_)
+    | Event::FootnoteReference(_)
+    | Event::SoftBreak
+    | Event::HardBreak
+    | Event::Rule
+    | Event::TaskListMarker(_) => Ok(()),
+  }
+}
+
+fn start_mermaid(source: &mut Option<String>, info: &str) -> Result<(), Never> {
+  *source = match info.split_whitespace().next() {
+    Some("mermaid") => Some(String::new()),
+    Some(_) | None => None,
+  };
+
+  Ok(())
+}
+
+fn append_source(source: &mut Option<String>, text: &str) -> Result<(), Never> {
+  match source {
+    Some(block) => block.push_str(text),
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn finish_source(found: &mut Vec<String>, source: &mut Option<String>) -> Result<(), Never> {
+  match source.take() {
+    Some(block) => found.push(block),
+    None => {}
+  }
+
+  Ok(())
 }
 
 pub fn drawn(source: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
@@ -99,16 +123,9 @@ pub fn drawn(source: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
     .render(RenderRequest::svg(source, control, request))
     .map_err(|fault| DiagramError::Render(Box::new(fault)))?;
 
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "RenderOutput is a foreign non_exhaustive enum without an SVG accessor; this SVG request rejects every other output format"
-    )
-  )]
-  let svg = match output {
-    RenderOutput::Svg(Some(svg)) => svg,
-    _ => return Err(DiagramError::NoDiagram),
+  let svg = match output.into_svg() {
+    Some(svg) => svg,
+    None => return Err(DiagramError::NoDiagram),
   };
 
   rasterized(svg.svg(), within)
@@ -118,32 +135,65 @@ pub fn embedded(url: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
   let (header, encoded) = url.split_once(',').ok_or(DiagramError::NoPixels)?;
 
   match header {
-    "data:image/svg+xml;base64" => {
-      let Ok(size) = fitted::<_, u32>(encoded.len());
-
-      match size {
-        1..=16_777_216 => {}
-        _ => return Err(DiagramError::NoPixels),
-      }
-
-      let bytes = console_core_bytes::base64::decode_to_vec(encoded.as_bytes())
-        .map_err(|_fault| DiagramError::NoPixels)?;
-      let svg = std::str::from_utf8(&bytes).map_err(|_fault| DiagramError::NoPixels)?;
-      return rasterized(svg, within);
-    }
+    "data:image/svg+xml;base64" => svg_bytes(encoded, within),
     "data:image/png;base64"
     | "data:image/jpeg;base64"
     | "data:image/gif;base64"
-    | "data:image/webp;base64" => {}
+    | "data:image/webp;base64" => linked_image(url, encoded.as_bytes(), within),
+    _ => Err(DiagramError::NoPixels),
+  }
+}
+
+fn svg_bytes(encoded: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
+  let Ok(size) = fitted::<_, u32>(encoded.len());
+
+  match size {
+    1..=16_777_216 => {}
     _ => return Err(DiagramError::NoPixels),
   }
 
-  let invalid = encoded
-    .bytes()
-    .find(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'/' | b'+' | b'='));
+  let bytes = console_core_bytes::base64::decode_to_vec(encoded.as_bytes())
+    .map_err(|_fault| DiagramError::NoPixels)?;
+  let svg = std::str::from_utf8(&bytes).map_err(|_fault| DiagramError::NoPixels)?;
+
+  rasterized(svg, within)
+}
+
+enum Alphanumeric {
+  Yes,
+  No,
+}
+
+impl From<bool> for Alphanumeric {
+  fn from(alphanumeric: bool) -> Self {
+    match alphanumeric {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+enum Mark {
+  Allowed,
+  Rejected,
+}
+
+fn mark(byte: u8) -> Result<Mark, Never> {
+  match (Alphanumeric::from(byte.is_ascii_alphanumeric()), byte) {
+    (Alphanumeric::Yes, _) | (Alphanumeric::No, b'/' | b'+' | b'=') => Ok(Mark::Allowed),
+    (Alphanumeric::No, _) => Ok(Mark::Rejected),
+  }
+}
+
+fn linked_image(url: &str, encoded: &[u8], within: Size<u32>) -> Result<Pixels, DiagramError> {
+  let invalid = encoded.iter().copied().find(|byte| {
+    let Ok(mark) = mark(*byte);
+
+    matches!(mark, Mark::Rejected)
+  });
 
   match (invalid, encoded) {
-    (Some(_), _) | (None, "") => return Err(DiagramError::NoPixels),
+    (Some(_), _) | (None, []) => return Err(DiagramError::NoPixels),
     (None, _) => {}
   }
 
@@ -152,6 +202,7 @@ pub fn embedded(url: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
   let svg = format!(
     r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}"><image width="{width}" height="{height}" preserveAspectRatio="none" xlink:href="{url}"/></svg>"#
   );
+
   rendered(
     &svg,
     within,
@@ -232,6 +283,7 @@ fn rendered(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
 
   #[test]
@@ -250,7 +302,7 @@ mod tests {
         },
       )?;
       let Ok(bytes) =
-        console_core_number_conversion::index(pixels.stride.saturating_mul(pixels.height));
+        console_core_number_conversion::index(pixels.stride.within_limits_multiply(pixels.height));
 
       assert!(pixels.width > 0 && pixels.width <= 400);
       assert!(pixels.height > 0 && pixels.height <= 300);

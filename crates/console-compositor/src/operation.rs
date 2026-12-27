@@ -73,39 +73,50 @@ impl<Text> DesktopOperation<Text> {
         address: convert(address),
         action: *action,
       },
-      Self::ChangeWindow { address, change } => DesktopOperation::ChangeWindow {
-        address: convert(address),
-        change: match change {
-          WindowEdit::MoveToWorkspace(name) => WindowEdit::MoveToWorkspace(convert(name)),
-          WindowEdit::MoveTo(x, y) => WindowEdit::MoveTo(*x, *y),
-          WindowEdit::Resize { x, y, coordinates } => WindowEdit::Resize {
-            x: *x,
-            y: *y,
-            coordinates: *coordinates,
-          },
-          WindowEdit::ToggleFloating => WindowEdit::ToggleFloating,
-          WindowEdit::TogglePinned => WindowEdit::TogglePinned,
-          WindowEdit::ToggleFullscreen(mode) => WindowEdit::ToggleFullscreen(*mode),
-        },
-      },
+      Self::ChangeWindow { address, change } => {
+        let Ok(mapped) = mapped_change(change, &mut convert);
+
+        DesktopOperation::ChangeWindow {
+          address: convert(address),
+          change: mapped,
+        }
+      }
       Self::FocusWorkspace(name) => DesktopOperation::FocusWorkspace(convert(name)),
-      Self::FocusMonitor(name) => DesktopOperation::FocusMonitor(convert(name)),
-      Self::Layout(message) => DesktopOperation::Layout(convert(message)),
-      Self::MoveWorkspaceToMonitor { workspace, monitor } => {
+      DesktopOperation::FocusMonitor(name) => DesktopOperation::FocusMonitor(convert(name)),
+      DesktopOperation::Layout(message) => DesktopOperation::Layout(convert(message)),
+      DesktopOperation::MoveWorkspaceToMonitor { workspace, monitor } => {
         DesktopOperation::MoveWorkspaceToMonitor {
           workspace: convert(workspace),
           monitor: *monitor,
         }
       }
-      Self::MoveWorkspaceToOutput { workspace, output } => {
+      DesktopOperation::MoveWorkspaceToOutput { workspace, output } => {
         DesktopOperation::MoveWorkspaceToOutput {
           workspace: convert(workspace),
           output: convert(output),
         }
       }
-      Self::Preselect(side) => DesktopOperation::Preselect(*side),
+      DesktopOperation::Preselect(side) => DesktopOperation::Preselect(*side),
     })
   }
+}
+
+fn mapped_change<'a, Text, Other>(
+  change: &'a WindowEdit<Text>,
+  convert: &mut impl FnMut(&'a Text) -> Other,
+) -> Result<WindowEdit<Other>, Never> {
+  Ok(match change {
+    WindowEdit::MoveToWorkspace(name) => WindowEdit::MoveToWorkspace(convert(name)),
+    WindowEdit::MoveTo(x, y) => WindowEdit::MoveTo(*x, *y),
+    WindowEdit::Resize { x, y, coordinates } => WindowEdit::Resize {
+      x: *x,
+      y: *y,
+      coordinates: *coordinates,
+    },
+    WindowEdit::ToggleFloating => WindowEdit::ToggleFloating,
+    WindowEdit::TogglePinned => WindowEdit::TogglePinned,
+    WindowEdit::ToggleFullscreen(mode) => WindowEdit::ToggleFullscreen(*mode),
+  })
 }
 
 impl Operation<'_> {
@@ -115,21 +126,12 @@ impl Operation<'_> {
         address,
         anchor,
         side,
-      } => {
-        return lua::place_beside(address, lua::Anchor(anchor), side);
-      }
+      } => return lua::place_beside(address, lua::Anchor(anchor), side),
       Self::Window { address, action } => action.dispatcher(address),
       Self::ChangeWindow { address, change } => change.dispatcher(address),
       Self::FocusWorkspace(name) => onto(name, Carrying::None),
       Self::Layout(message) => lua::layout(message),
-      Self::FocusMonitor(monitor) => {
-        let Ok(monitor_2) = lua::quote(monitor);
-
-        Ok(format!(
-          "hl.dsp.focus({{ monitor = {monitor} }})",
-          monitor = monitor_2
-        ))
-      }
+      Self::FocusMonitor(monitor) => focused_monitor(monitor),
       Self::MoveWorkspaceToMonitor { workspace, monitor } => {
         lua::move_workspace_to_monitor(lua::WorkspaceMove {
           workspace,
@@ -142,12 +144,11 @@ impl Operation<'_> {
           monitor: output,
         })
       }
-      Self::Preselect(side) => lua::layout(match side {
-        RequestedDirection::Left => "preselect l",
-        RequestedDirection::Right => "preselect r",
-        RequestedDirection::Up => "preselect u",
-        RequestedDirection::Down => "preselect d",
-      }),
+      Self::Preselect(side) => {
+        let Ok(message) = preselect_message(side);
+
+        lua::layout(message)
+      }
     };
 
     lua::dispatch(&dispatcher)
@@ -163,6 +164,24 @@ impl Operation<'_> {
       script.run().run(connection)
     }
   }
+}
+
+fn focused_monitor(monitor: &str) -> Result<String, Never> {
+  let Ok(monitor_2) = lua::quote(monitor);
+
+  Ok(format!(
+    "hl.dsp.focus({{ monitor = {monitor} }})",
+    monitor = monitor_2
+  ))
+}
+
+fn preselect_message(side: RequestedDirection) -> Result<&'static str, Never> {
+  Ok(match side {
+    RequestedDirection::Left => "preselect l",
+    RequestedDirection::Right => "preselect r",
+    RequestedDirection::Up => "preselect u",
+    RequestedDirection::Down => "preselect d",
+  })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

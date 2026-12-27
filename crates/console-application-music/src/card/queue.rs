@@ -6,8 +6,8 @@ use console_bus::connection::{self, LocalBus};
 use console_core_internal_programs::InternalProgram;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_randomness::{Randomness, SystemRandomness};
-use console_music_service::library::AlbumQueue;
-use console_music_service::{
+use console_music_library::library::AlbumQueue;
+use console_music_client::{
   queue,
   queue::{Edit, Placement, Track},
 };
@@ -251,8 +251,8 @@ pub(super) fn edit(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("could not edit the music queue: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Music"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Music"),
         "Could not update the queue",
         None,
       ));

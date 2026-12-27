@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::*;
 
 #[test]
@@ -102,7 +103,7 @@ fn test_delayed_ack_every_rmss() {
       ack_number: Some(LOCAL_SEQ + 1),
       payload: {
         let Ok(payload) =
-          crate::slice_storage::region(&[0; 1460], ..DEFAULT_MSS.saturating_sub(1));
+          crate::slice_storage::region(&[0; 1460], ..DEFAULT_MSS.within_limits_subtract(1));
         payload
       },
       ..SEND_TEMPL
@@ -295,7 +296,7 @@ fn test_nagle_works_with_reduced_payload_from_options()
 
   s.send_slice({
     let Ok(payload) =
-      crate::slice_storage::region(&[0; 1460], ..EFFECTIVE_MSS.saturating_sub(12));
+      crate::slice_storage::region(&[0; 1460], ..EFFECTIVE_MSS.within_limits_subtract(12));
     payload
   })?;
   receive!(
@@ -304,7 +305,7 @@ fn test_nagle_works_with_reduced_payload_from_options()
       [TransmissionControlProtocolRepresentation {
           seq_number: LOCAL_SEQ + 1 + 6,
           ack_number: Some(REMOTE_SEQ + 1),
-          payload: {let Ok(payload)=crate::slice_storage::region(&[0;1460],..EFFECTIVE_MSS.saturating_sub(12));payload},
+          payload: {let Ok(payload)=crate::slice_storage::region(&[0;1460],..EFFECTIVE_MSS.within_limits_subtract(12));payload},
           timestamp: Some(TransmissionControlProtocolTimestampRepresentation { tsval: 1, tsecr: 0 }),
           ..RECV_TEMPL
       }]

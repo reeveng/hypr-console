@@ -45,6 +45,8 @@ pub fn spend(terminal: &Terminal) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::spend::tests::{blossom, declared_palette};
   use std::error::Error;
@@ -83,7 +85,7 @@ mod tests {
   fn a_color_is_written_the_way_alacritty_reads_one() -> Result<(), Box<dyn Error>> {
     let toml = alacritty_config()?;
 
-    for line in toml.lines().filter(|line| line.contains(" = ")) {
+    for line in toml.lines().reject(|line| !line.contains(" = ")) {
       let (_, value) = line.split_once(" = ").ok_or("an assignment")?;
       assert!(
         value.starts_with("\"0x") && value.ends_with('"'),
@@ -91,7 +93,7 @@ mod tests {
       );
       assert_eq!(
         value.len(),
-        "\"0x".len().saturating_add(6).saturating_add("\"".len()),
+        "\"0x".len().within_limits_add(6).within_limits_add("\"".len()),
         "{line:?}"
       );
     }

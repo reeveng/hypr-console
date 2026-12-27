@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{AboveBaseMarkClass, Presence, Requirements, SaraAmClass};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
@@ -914,7 +915,7 @@ fn reposition_nikhahit(
 ) -> Result<(), crate::BufferLimit> {
   let Ok(()) = buffer.merge_out_clusters(span.clone());
   let Ok(output) = buffer.out_info_mut();
-  move_last_to_front(output, span.start..span.end.saturating_sub(1))
+  move_last_to_front(output, span.start..span.end.within_limits_subtract(1))
 }
 
 #[test]

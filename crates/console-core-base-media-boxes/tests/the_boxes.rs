@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_base_media_boxes::{
   BoxError, BoxHeader, Children, FourCharacterCode, FullBoxHeader,
 };
@@ -85,7 +86,7 @@ fn short_extended_and_user_type_headers_share_one_size_rule() -> Result<(), Erro
       width: 32,
     },
   ] {
-    let size = case.width.saturating_add(PAYLOAD);
+    let size = case.width.within_limits_add(PAYLOAD);
     let Ok(bytes) = encoded(&case, size);
     let prefix = bytes.first_chunk::<8>().ok_or(Error::FixtureTooShort)?;
 
@@ -141,7 +142,7 @@ fn an_explicit_size_must_cover_the_complete_header() {
       width: 32,
     },
   ] {
-    let Ok(bytes) = encoded(&case, case.width.saturating_sub(1));
+    let Ok(bytes) = encoded(&case, case.width.within_limits_subtract(1));
 
     assert_eq!(fitted::<_, u64>(bytes.len()), Ok(case.width));
     assert!(matches!(

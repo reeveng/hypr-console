@@ -3,6 +3,9 @@
 #![forbid(unsafe_code)]
 
 pub mod buffer;
+pub mod heard;
+#[cfg(feature = "server")]
+pub mod heard_server;
 pub mod key_array;
 pub mod key_repeat;
 #[cfg(feature = "virtual-keyboard")]
@@ -15,11 +18,9 @@ pub mod scale;
 pub mod surface;
 pub mod waiting;
 
-pub use wayland_client;
+pub mod idle;
 
-pub mod client {
-  pub use wayland_client::*;
-}
+pub mod client;
 
 #[cfg(feature = "server")]
 pub mod server {
@@ -51,7 +52,7 @@ impl LocalWayland {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -66,3 +67,14 @@ pub fn connect<ConnectionService: Connections>()
 -> impl Effect<client::Connection, client::ConnectError, ConnectionService> {
   ConnectionService::connect
 }
+
+#[cfg(feature = "color-transform")]
+pub mod color_transform;
+
+#[cfg(feature = "lock-notify")]
+pub mod lock_notify;
+
+#[cfg(feature = "thumbnails")]
+mod toplevel_mapping;
+#[cfg(feature = "thumbnails")]
+pub mod thumbnails;

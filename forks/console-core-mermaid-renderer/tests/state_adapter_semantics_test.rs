@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -61,8 +62,8 @@ fn state_elk_preserves_parallel_self_loop_paths_and_labels_without_dagre_dummy_n
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path") && node.attribute("data-id") == Some(id)
+                .reject(|node| {
+                    !node.has_tag_name("path") || node.attribute("data-id") != Some(id)
                 })
                 .count(),
             1,
@@ -70,7 +71,7 @@ fn state_elk_preserves_parallel_self_loop_paths_and_labels_without_dagre_dummy_n
         );
         let labels: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("g") && node.attribute("data-id") == Some(id))
+            .reject(|node| !node.has_tag_name("g") || node.attribute("data-id") != Some(id))
             .collect();
         assert_eq!(labels.len(), 1, "one logical label for {id}");
         assert!(
@@ -99,15 +100,15 @@ fn state_elk_normalizes_breaks_before_markdown_block_parsing() {
         .descendants()
         .find(|node| node.has_tag_name("span") && node.attribute("class") == Some("edgeLabel"))
         .expect("edge label");
-    let elements: Vec<_> = label.children().filter(|node| node.is_element()).collect();
+    let elements: Vec<_> = label.children().reject(|node| !node.is_element()).collect();
     assert_eq!(elements.len(), 1);
     assert!(elements[0].has_tag_name("p"));
     assert_eq!(elements[0].text(), Some("Hello"));
     assert!(!elements[0].children().any(|node| node.is_element()));
     let trailing: String = label
         .children()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect();
     assert_eq!(
         trailing.split_whitespace().collect::<Vec<_>>(),

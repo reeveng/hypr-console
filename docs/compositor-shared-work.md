@@ -1,6 +1,8 @@
 # Console vs Hyprland with more surfaces and windows
 
-16 December 2026 · [Criterion estimates, intervals and CPU](compositor-shared-work.csv) · [Companion measurements](compositor-shared-work-companion.csv) · [Previous comparison](compositor-criterion.md)
+16 December 2026
+
+[Criterion estimates, intervals and CPU](compositor-shared-work.csv), [Companion measurements](compositor-shared-work-companion.csv), [Previous comparison](compositor-criterion.md)
 
 **Seven workloads took less client time and server CPU than the previous
 Console build in all three rounds.** These were the one- and 16-commit
@@ -194,7 +196,7 @@ pending state for output membership and pixel updates.
 ## Reproducing the comparison
 
 Follow the [private host setup](compositor-comparison.md#how-to-repeat-the-measurements)
-and [Criterion commands and CPU observer](../crates/console-compositor-service-wayland/README.md#comparing-with-hyprland-and-other-compositors).
+and [Criterion commands and CPU observer](../crates/console-compositor-wayland-service/README.md#comparing-with-hyprland-and-other-compositors).
 The previous build is the measured Console binary from the
 [earlier Criterion comparison](compositor-criterion.md). All three servers
 ran the same new release client. They ran one at a time in three orders.

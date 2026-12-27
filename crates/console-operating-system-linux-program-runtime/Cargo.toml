@@ -1,0 +1,46 @@
+[package]
+name = "console-operating-system-linux-program-runtime"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Run program effects with Linux time, processes, and event arrivals."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-concurrency.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-effect = { workspace = true, features = ["host"] }
+console-core-external-programs.workspace = true
+console-core-internal-programs.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-processes.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-operating-system-linux-events.workspace = true
+console-operating-system-linux-files.workspace = true
+console-operating-system-linux-interprocess-communication.workspace = true
+console-operating-system-linux-notifications.workspace = true
+console-operating-system-linux-systemd.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-unix.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-program-contract.workspace = true
+console-program-lifetime.workspace = true
+console-program-runtime = { workspace = true, features = ["background-jobs"] }
+console-response-times.workspace = true
+console-waiting.workspace = true
+rustix.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+console-core-bytes = { workspace = true, features = ["alloc"] }
+console-core-temporary-directories.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true

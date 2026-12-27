@@ -10,6 +10,7 @@ description = "Library diagnostics with a process-wide output chosen by the host
 std = ["dep:console-operating-system-error-reporting"]
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-operating-system-error-reporting = { workspace = true, optional = true }

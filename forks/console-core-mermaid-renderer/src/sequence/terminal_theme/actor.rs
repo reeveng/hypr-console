@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use crate::diagram_theme::SvgShadowEffect;
 
@@ -117,7 +118,7 @@ impl SequencePreparedActorTheme {
         let stroke_width = style
             .as_ref()
             .and_then(|s| s.stroke_width())
-            .filter(|_| !width_overridden);
+            .reject(|_| width_overridden);
         let radius = style.as_ref().and_then(|s| s.radius());
         let default_effect_resolution = Default::default();
         let effect_resolution = style

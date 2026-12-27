@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::presentation::PresentationConfig;
 use merman_render::LayoutOptions;
@@ -101,7 +102,7 @@ fn marker_references(svg: &str) -> Vec<String> {
 fn marker_references_in(document: &roxmltree::Document<'_>) -> Vec<String> {
     document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .flat_map(|path| [path.attribute("marker-start"), path.attribute("marker-end")])
         .flatten()
         .map(str::to_owned)
@@ -126,7 +127,7 @@ fn unused_marker_defs_do_not_create_theme_occurrences() {
             assert!(
                 document
                     .descendants()
-                    .filter(|node| node.has_tag_name("marker"))
+                    .reject(|node| !node.has_tag_name("marker"))
                     .count()
                     >= 6
             );

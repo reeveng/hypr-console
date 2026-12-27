@@ -1,5 +1,6 @@
 //! Data and actions for the activity dashboard.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,7 +51,7 @@ pub struct Period {
 
 impl Period {
   pub fn seconds(self) -> Result<u64, Never> {
-    Ok(self.end.saturating_sub(self.start))
+    Ok(self.end.within_limits_subtract(self.start))
   }
 }
 

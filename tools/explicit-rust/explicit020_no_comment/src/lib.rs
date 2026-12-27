@@ -50,6 +50,8 @@
 //! test build and a `#[cfg(test)] mod` inside a library is not, so the same
 //! comment would be legal in one file and not in the other.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 extern crate rustc_ast;
 extern crate rustc_errors;
 extern crate rustc_lexer;
@@ -137,7 +139,7 @@ fn runs(text: &str) -> Vec<Run> {
 
     for token in rustc_lexer::tokenize(text, FrontmatterAllowed::Yes) {
         let from = at;
-        let to = at.saturating_add(token.len);
+        let to = at.within_limits_add(token.len);
         at = to;
         let said = text.get(from as usize..to as usize).unwrap_or_default();
 
@@ -220,7 +222,7 @@ fn line_comment_fix(text: &str, run: &Run) -> Option<(u32, u32, String)> {
     }
     let newlines = text[start as usize..end as usize]
         .bytes()
-        .filter(|&byte| byte == b'\n')
+        .reject(|&byte| byte != b'\n')
         .count();
     Some((start, end, "\n".repeat(newlines)))
 }

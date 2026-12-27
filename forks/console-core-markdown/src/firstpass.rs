@@ -1,6 +1,7 @@
 //! The first pass resolves all block structure, generating an AST. Within a block, items
 //! are in a linear chain with potential inline markup identified.
 
+use console_core_iteration::reject::*;
 use std::cmp::max;
 use std::ops::Range;
 
@@ -237,8 +238,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             .map(|cur| (self.tree[cur].child, &mut self.tree[cur].item))
                     })
                     .flatten()
-                    .filter(|(_, item)| {
-                        matches!(
+                    .reject(|(_, item)| {
+                        !matches!(
                             item,
                             Item {
                                 body: ItemBody::Paragraph

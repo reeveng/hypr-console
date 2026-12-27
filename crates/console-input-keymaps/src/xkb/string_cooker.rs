@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::code::display_text;
 use crate::xkb::code_map::CodeMap;
@@ -46,21 +47,35 @@ impl std::fmt::Display for StringCookerError {
         let Ok(text) = display_text(written);
         write!(f, "Unterminated unicode escape sequence {:?}", text)
       }
-      StringCookerError::UnopenedUnicodeEscape => {
-        f.write_str("Unicode escape sequence doesn't start with a `{`")
-      }
-      StringCookerError::InvalidUnicodeEscapeRepresentation(written) => {
-        let Ok(text) = display_text(written);
-        write!(
-          f,
-          "Unicode escape sequence contains invalid representation {:?}",
-          text
-        )
-      }
-      StringCookerError::InvalidUnicodeCodepoint(point) => {
-        write!(f, "Code point is not valid: U+{point:X}")
-      }
+      StringCookerError::UnopenedUnicodeEscape
+      | StringCookerError::InvalidUnicodeEscapeRepresentation(_)
+      | StringCookerError::InvalidUnicodeCodepoint(_) => write_unicode_fault(self, f),
     }
+  }
+}
+
+fn write_unicode_fault(
+  error: &StringCookerError,
+  f: &mut std::fmt::Formatter<'_>,
+) -> std::fmt::Result {
+  match error {
+    StringCookerError::UnopenedUnicodeEscape => {
+      f.write_str("Unicode escape sequence doesn't start with a `{`")
+    }
+    StringCookerError::InvalidUnicodeEscapeRepresentation(written) => {
+      let Ok(text) = display_text(written);
+      write!(
+        f,
+        "Unicode escape sequence contains invalid representation {:?}",
+        text
+      )
+    }
+    StringCookerError::InvalidUnicodeCodepoint(point) => {
+      write!(f, "Code point is not valid: U+{point:X}")
+    }
+    StringCookerError::OctalOverflow
+    | StringCookerError::UnknownSequence(_)
+    | StringCookerError::UnterminatedUnicodeEscape(_) => Ok(()),
   }
 }
 
@@ -105,12 +120,12 @@ impl StringCooker {
       Entry::Occupied(known) => *known.get(),
       Entry::Vacant(first) => {
         let Ok(uncooked) = interner.get(string);
-        let cooked = match Membership::from(uncooked.contains(&b'\\')) {
-          Membership::Excluded => string,
-          Membership::Included => {
+        let cooked = match uncooked.iter().find(|byte| **byte == b'\\') {
+          Some(b'\\') => {
             let Ok(unescaped) = unescaped(map, diagnostics, interner, interned);
             unescaped
           }
+          _ => string,
         };
 
         *first.insert(cooked)
@@ -129,7 +144,7 @@ fn unescaped(
   let Ok(length) = fitted::<_, u32>(uncooked.len());
   let cooking = Cooking {
     uncooked,
-    lo: interned.span.lo.saturating_add(1),
+    lo: interned.span.lo.within_limits_add(1),
     length,
   };
   let Ok(walked) = cooking.walk();
@@ -199,8 +214,8 @@ impl Cooking<'_> {
 
   fn span(&self, of: Range<u32>) -> Result<Span, Never> {
     Ok(Span {
-      lo: self.lo.saturating_add(of.start),
-      hi: self.lo.saturating_add(of.end),
+      lo: self.lo.within_limits_add(of.start),
+      hi: self.lo.within_limits_add(of.end),
     })
   }
 
@@ -225,33 +240,28 @@ impl Cooking<'_> {
     Ok(match rest {
       [] => None,
       [b'\\', escape, after @ ..] => {
-        let Ok(step) = self.escape(at.saturating_add(1), *escape, after);
+        let Ok(step) = self.escape(at.within_limits_add(1), *escape, after);
         Some(step)
       }
       [byte, ..] => Some(Step {
         piece: Piece::Byte(*byte),
-        next: at.saturating_add(1),
+        next: at.within_limits_add(1),
       }),
     })
   }
 
   fn escape(&self, at: u32, escape: u8, after: &[u8]) -> Result<Step, Never> {
-    let next = at.saturating_add(1);
+    let next = at.within_limits_add(1);
     let plain = |byte| Step {
       piece: Piece::Byte(byte),
       next,
     };
 
     Ok(match escape {
-      b'\\' => plain(b'\\'),
-      b'n' => plain(b'\n'),
-      b't' => plain(b'\t'),
-      b'r' => plain(b'\r'),
-      b'b' => plain(b'\x08'),
-      b'f' => plain(b'\x0c'),
-      b'v' => plain(b'\x0b'),
-      b'e' => plain(b'\x1b'),
-      b'"' => plain(b'"'),
+      b'\\' | b'n' | b't' | b'r' | b'b' | b'f' | b'v' | b'e' | b'"' => {
+        let Ok(byte) = plain_escape(escape);
+        plain(byte)
+      }
       b'0'..=b'7' => {
         let Ok(step) = self.octal(at, escape, after);
         step
@@ -285,10 +295,10 @@ impl Cooking<'_> {
             value
               .wrapping_mul(8)
               .wrapping_add(u32::from(digit.wrapping_sub(b'0'))),
-            digits.saturating_add(1),
+            digits.within_limits_add(1),
           )
         });
-    let next = at.saturating_add(digits);
+    let next = at.within_limits_add(digits);
     let piece = match u8::try_from(value) {
       Ok(byte) => Piece::Byte(byte),
       Err(_past_a_byte) => {
@@ -305,13 +315,13 @@ impl Cooking<'_> {
   }
 
   fn unicode(&self, at: u32) -> Result<Step, Never> {
-    let opening = at.saturating_add(1);
+    let opening = at.within_limits_add(1);
     let Ok(after) = self.rest(opening);
     let found = (opening..).zip(after).find(|(_, byte)| **byte == b'}');
 
     Ok(match found {
       None => {
-        let escape = at.saturating_sub(1)..self.length;
+        let escape = at.within_limits_subtract(1)..self.length;
         let Ok(written) = self.written(escape.clone());
         let Ok(piece) = self.fault(
           DiagnosticKind::UnterminatedUnicodeEscape,
@@ -327,7 +337,7 @@ impl Cooking<'_> {
         let Ok(piece) = self.braced(after, opening..closing);
         Step {
           piece,
-          next: closing.saturating_add(1),
+          next: closing.within_limits_add(1),
         }
       }
     })
@@ -342,13 +352,21 @@ impl Cooking<'_> {
         return self.fault(
           DiagnosticKind::UnopenedUnicodeEscape,
           StringCookerError::UnopenedUnicodeEscape,
-          opening..opening.saturating_add(1),
+          opening..opening.within_limits_add(1),
         );
       }
     }
 
-    let digits = opening.saturating_add(1)..between.end;
+    let digits = opening.within_limits_add(1)..between.end;
     let Ok(written) = self.written(digits.clone());
+    self.braced_digits(written, digits)
+  }
+
+  fn braced_digits(
+    &self,
+    written: CodeSlice<'static>,
+    digits: Range<u32>,
+  ) -> Result<Piece, Never> {
     let codepoint = match u32::from_bytes_hex(&written) {
       Some(codepoint) => codepoint,
       None => {
@@ -371,16 +389,36 @@ impl Cooking<'_> {
   }
 }
 
-enum Membership {
-  Included,
-  Excluded,
+fn plain_escape(escape: u8) -> Result<u8, Never> {
+  Ok(match escape {
+    b'\\' => b'\\',
+    b'n' => b'\n',
+    b't' => b'\t',
+    b'r' => b'\r',
+    _ => {
+      let Ok(byte) = plain_escape_rest(escape);
+      byte
+    }
+  })
 }
 
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
+fn plain_escape_rest(escape: u8) -> Result<u8, Never> {
+  Ok(match escape {
+    b'b' => b'\x08',
+    b'f' => b'\x0c',
+    b'v' => b'\x0b',
+    b'e' | b'"' => {
+      let Ok(byte) = plain_escape_last(escape);
+      byte
     }
-  }
+    _ => escape,
+  })
+}
+
+fn plain_escape_last(escape: u8) -> Result<u8, Never> {
+  Ok(match escape {
+    b'e' => b'\x1b',
+    b'"' => b'"',
+    _ => escape,
+  })
 }

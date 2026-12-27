@@ -40,6 +40,8 @@
 //! one left of it and the one above and to its right, so every one is drawn --
 //! but the loop filter leaves alone the macroblocks right of the part.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -258,12 +260,12 @@ pub(crate) fn decoded(
   let last_kept = kept
     .origin
     .y
-    .saturating_add(kept.size.height)
+    .within_limits_add(kept.size.height)
     .min(size.height)
-    .saturating_sub(1);
+    .within_limits_subtract(1);
   let below_the_kept = last_kept
-    .wrapping_div(ROUND.saturating_mul(16))
-    .saturating_add(2);
+    .wrapping_div(ROUND.within_limits_multiply(16))
+    .within_limits_add(2);
   let layout = Layout {
     size,
     columns,
@@ -273,12 +275,12 @@ pub(crate) fn decoded(
     kept,
   };
   let macroblocks =
-    u64::from(columns).saturating_mul(u64::from(layout.bands.min(HELD).saturating_mul(ROUND)));
-  let luma_area = macroblocks.saturating_mul(256);
-  let chroma_area = macroblocks.saturating_mul(64);
-  let luma_line = u64::from(columns).saturating_mul(16);
-  let chroma_line = u64::from(columns).saturating_mul(8);
-  let line = u64::from(kept.size.width).saturating_mul(4);
+    u64::from(columns).within_limits_multiply(u64::from(layout.bands.min(HELD).within_limits_multiply(ROUND)));
+  let luma_area = macroblocks.within_limits_multiply(256);
+  let chroma_area = macroblocks.within_limits_multiply(64);
+  let luma_line = u64::from(columns).within_limits_multiply(16);
+  let chroma_line = u64::from(columns).within_limits_multiply(8);
+  let line = u64::from(kept.size.width).within_limits_multiply(4);
 
   let coloured_rows = match destination {
     Destination::Picture => size.height,
@@ -293,7 +295,7 @@ pub(crate) fn decoded(
     luma: luma_line,
     chroma: chroma_line,
   })?;
-  let rgba = crate::filled(u64::from(coloured_rows).saturating_mul(line), 0u8)?;
+  let rgba = crate::filled(u64::from(coloured_rows).within_limits_multiply(line), 0u8)?;
   let mut decoding = Decoding {
     parsing,
     planes,
@@ -304,7 +306,7 @@ pub(crate) fn decoded(
     held_from: 0,
   };
 
-  for round in 0..layout.bands.saturating_add(BEHIND) {
+  for round in 0..layout.bands.within_limits_add(BEHIND) {
     let Ok(()) = moved_up(&mut decoding, (layout, round));
     let Ok(tasks) = tasks(
       &mut decoding,
@@ -333,10 +335,10 @@ fn carve_planes(
   let (layout, held_from) = held;
   let Ok(luma_cuts) = cuts(stages, (layout, 16));
   let Ok(chroma_cuts) = cuts(stages, (layout, 8));
-  let luma_stride = layout.columns.saturating_mul(16);
-  let chroma_stride = layout.columns.saturating_mul(8);
-  let luma_first = held_from.saturating_mul(16);
-  let chroma_first = held_from.saturating_mul(8);
+  let luma_stride = layout.columns.within_limits_multiply(16);
+  let chroma_stride = layout.columns.within_limits_multiply(8);
+  let luma_first = held_from.within_limits_multiply(16);
+  let chroma_first = held_from.within_limits_multiply(8);
 
   let Ok(luma) = carved(&mut planes.luma, (luma_stride, luma_cuts, luma_first));
   let Ok(blue) = carved(&mut planes.blue, (chroma_stride, chroma_cuts, chroma_first));
@@ -366,7 +368,7 @@ fn tasks<'a>(
     alpha,
     held_from,
   } = decoding;
-  let held = held_from.saturating_mul(ROUND);
+  let held = held_from.within_limits_multiply(ROUND);
   let Ok(reading) = within(Some(round), layout);
   let Ok(drawing) = within(round.checked_sub(1), layout);
   let Ok(smoothing) = within(round.checked_sub(2), layout);
@@ -396,8 +398,8 @@ fn tasks<'a>(
 
   match reading {
     Some(band) => {
-      let first_row = band.saturating_mul(ROUND);
-      let count = layout.rows.saturating_sub(first_row).min(ROUND);
+      let first_row = band.within_limits_multiply(ROUND);
+      let count = layout.rows.within_limits_subtract(first_row).min(ROUND);
 
       work.push(Work::Read {
         reading: parsing,
@@ -419,7 +421,7 @@ fn tasks<'a>(
 
   match drawing {
     Some(band) => {
-      let rows = (band.saturating_mul(ROUND), layout.columns);
+      let rows = (band.within_limits_multiply(ROUND), layout.columns);
 
       work.push(Work::Predicted {
         layer: Component::Luma(Lines {
@@ -450,23 +452,23 @@ fn tasks<'a>(
   match (smoothing, layout.filter) {
     (None, _) | (_, Filter::Off) => {}
     (Some(band), filter) => {
-      let first_row = band.saturating_mul(ROUND);
+      let first_row = band.within_limits_multiply(ROUND);
 
       let rows = match band {
         0 => (0, 0),
         _ => (first_row, ABOVE_AN_EDGE),
       };
 
-      let right = layout.kept.origin.x.saturating_add(layout.kept.size.width);
-      let luma_reach = right.saturating_add(3).div_ceil(16).min(layout.columns);
+      let right = layout.kept.origin.x.within_limits_add(layout.kept.size.width);
+      let luma_reach = right.within_limits_add(3).div_ceil(16).min(layout.columns);
       let chroma_reach = right
         .div_ceil(2)
-        .saturating_add(4)
+        .within_limits_add(4)
         .div_ceil(8)
         .min(layout.columns);
       let luma_filter = Smoothed::Luma(Plane {
         pixels: luma.smoothed,
-        stride: layout.columns.saturating_mul(16),
+        stride: layout.columns.within_limits_multiply(16),
       });
 
       work.push(Work::Smoothed {
@@ -478,7 +480,7 @@ fn tasks<'a>(
 
       match filter {
         Filter::Normal => {
-          let stride = layout.columns.saturating_mul(8);
+          let stride = layout.columns.within_limits_multiply(8);
           let chroma = Smoothed::Chroma(
             Plane {
               pixels: blue.smoothed,
@@ -505,15 +507,15 @@ fn tasks<'a>(
   match colouring {
     Some(band) => {
       let Ok((first_row, _)) = kept_rows(band, layout);
-      let Ok(line) = index(layout.kept.size.width.saturating_mul(4));
+      let Ok(line) = index(layout.kept.size.width.within_limits_multiply(4));
       let Ok(wide) = index(layout.size.width);
-      let Ok(round_rows) = index(ROUND.saturating_mul(16));
+      let Ok(round_rows) = index(ROUND.within_limits_multiply(16));
       let Ok(band_at) = index(band);
       let Ok(top) = index(first_row);
 
       let into = match destination {
         Destination::Picture => match rgba
-          .chunks_mut(line.saturating_mul(round_rows).max(1))
+          .chunks_mut(line.within_limits_multiply(round_rows).max(1))
           .nth(band_at)
         {
           Some(rgba_2) => Rows::Picture(rgba_2),
@@ -522,7 +524,7 @@ fn tasks<'a>(
         Destination::Bands(receiver, _) => Rows::Streamed(rgba, &mut **receiver),
       };
 
-      let alpha_4 = match alpha_from.get(top.saturating_mul(wide)..) {
+      let alpha_4 = match alpha_from.get(top.within_limits_multiply(wide)..) {
         Some(alpha_3) => alpha_3,
         None => &[],
       };
@@ -534,12 +536,12 @@ fn tasks<'a>(
 
       let luma_plane = Luma {
         pixels: luma.coloured,
-        stride: layout.columns.saturating_mul(16),
+        stride: layout.columns.within_limits_multiply(16),
       };
       let chroma = Chroma {
         blue: blue.coloured,
         red: red.coloured,
-        stride: layout.columns.saturating_mul(8),
+        stride: layout.columns.within_limits_multiply(8),
         origin: chroma_origin,
       };
 
@@ -565,15 +567,15 @@ fn tasks<'a>(
 fn moved_up(decoding: &mut Decoding<'_>, at: (Layout, u32)) -> Result<(), Never> {
   let (layout, round) = at;
 
-  match round.saturating_sub(decoding.held_from).cmp(&HELD) {
+  match round.within_limits_subtract(decoding.held_from).cmp(&HELD) {
     Ordering::Greater => {}
     Ordering::Less | Ordering::Equal => return Ok(()),
   }
 
-  let keep_from = round.saturating_sub(BEHIND.saturating_add(1));
+  let keep_from = round.within_limits_subtract(BEHIND.within_limits_add(1));
   let dropped = keep_from
-    .saturating_sub(decoding.held_from)
-    .saturating_mul(ROUND);
+    .within_limits_subtract(decoding.held_from)
+    .within_limits_multiply(ROUND);
   let planes = &mut decoding.planes;
 
   for (plane, side) in [
@@ -582,8 +584,8 @@ fn moved_up(decoding: &mut Decoding<'_>, at: (Layout, u32)) -> Result<(), Never>
     (planes.red.as_mut_slice(), 8),
   ] {
     let Ok(from) = index(
-      u64::from(dropped.saturating_mul(side))
-        .saturating_mul(u64::from(layout.columns.saturating_mul(side))),
+      u64::from(dropped.within_limits_multiply(side))
+        .within_limits_multiply(u64::from(layout.columns.within_limits_multiply(side))),
     );
 
     plane.copy_within(from.min(plane.len()).., 0);
@@ -595,19 +597,19 @@ fn moved_up(decoding: &mut Decoding<'_>, at: (Layout, u32)) -> Result<(), Never>
 }
 
 fn kept_rows(band: u32, layout: Layout) -> Result<(u32, u32), Never> {
-  let tall = ROUND.saturating_mul(16);
+  let tall = ROUND.within_limits_multiply(16);
   let top = layout.kept.origin.y;
   let bottom = top
-    .saturating_add(layout.kept.size.height)
+    .within_limits_add(layout.kept.size.height)
     .min(layout.size.height);
-  let from = band.saturating_mul(tall).max(top);
-  let to = band.saturating_add(1).saturating_mul(tall).min(bottom);
+  let from = band.within_limits_multiply(tall).max(top);
+  let to = band.within_limits_add(1).within_limits_multiply(tall).min(bottom);
 
   Ok((from, to.max(from)))
 }
 
 fn within(band: Option<u32>, layout: Layout) -> Result<Option<u32>, Never> {
-  Ok(band.filter(|placed| *placed < layout.bands))
+  Ok(band.reject(|placed| *placed >= layout.bands))
 }
 
 fn cuts(
@@ -616,21 +618,21 @@ fn cuts(
 ) -> Result<Cuts, Never> {
   let (drawing, smoothing, colouring) = bands;
   let (layout, side) = plane;
-  let tall = ROUND.saturating_mul(side);
-  let lines = layout.rows.saturating_mul(side);
+  let tall = ROUND.within_limits_multiply(side);
+  let lines = layout.rows.within_limits_multiply(side);
 
   let drawn = match drawing {
     Some(band) => (
-      band.saturating_mul(tall),
-      band.saturating_add(1).saturating_mul(tall).min(lines),
+      band.within_limits_multiply(tall),
+      band.within_limits_add(1).within_limits_multiply(tall).min(lines),
     ),
     None => (lines, lines),
   };
 
   let smoothed = match smoothing {
     Some(band) => (
-      band.saturating_mul(tall).saturating_sub(ABOVE_AN_EDGE),
-      band.saturating_add(1).saturating_mul(tall).min(lines),
+      band.within_limits_multiply(tall).within_limits_subtract(ABOVE_AN_EDGE),
+      band.within_limits_add(1).within_limits_multiply(tall).min(lines),
     ),
     None => (drawn.0, drawn.0),
   };
@@ -646,10 +648,10 @@ fn cuts(
 
       match to.cmp(&from) {
         Ordering::Greater => (
-          from.wrapping_shr(1).saturating_sub(1),
-          to.saturating_sub(1)
+          from.wrapping_shr(1).within_limits_subtract(1),
+          to.within_limits_subtract(1)
             .wrapping_shr(1)
-            .saturating_add(2)
+            .within_limits_add(2)
             .min(lines),
         ),
         Ordering::Less | Ordering::Equal => (from.wrapping_shr(1), from.wrapping_shr(1)),
@@ -676,7 +678,7 @@ fn carved(plane: &mut [u8], cutting: (u32, Cuts, u32)) -> Result<Carved<'_>, Nev
     held,
   ) = cutting;
   let line = u64::from(stride);
-  let at = |line_at: u32| u64::from(line_at.saturating_sub(held)).saturating_mul(line);
+  let at = |line_at: u32| u64::from(line_at.within_limits_subtract(held)).within_limits_multiply(line);
   let Ok(coloured_from) = index(at(coloured.0));
   let Ok(coloured_to) = index(at(coloured.1));
   let Ok(smoothed_from) = index(at(smoothed.0));
@@ -686,14 +688,14 @@ fn carved(plane: &mut [u8], cutting: (u32, Cuts, u32)) -> Result<Carved<'_>, Nev
 
   let (below, drawing) = plane.split_at_mut(drawn_from.min(plane.len()));
 
-  let drawn_3 = match drawing.get_mut(..drawn_to.saturating_sub(drawn_from)) {
+  let drawn_3 = match drawing.get_mut(..drawn_to.within_limits_subtract(drawn_from)) {
     Some(drawn_2) => drawn_2,
     None => &mut [],
   };
 
   let (above, smoothing) = below.split_at_mut(smoothed_from.min(below.len()));
 
-  let smoothed_3 = match smoothing.get_mut(..smoothed_to.saturating_sub(smoothed_from)) {
+  let smoothed_3 = match smoothing.get_mut(..smoothed_to.within_limits_subtract(smoothed_from)) {
     Some(smoothed_2) => smoothed_2,
     None => &mut [],
   };

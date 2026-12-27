@@ -1,5 +1,6 @@
 //! Shared native State label geometry for layout and SVG emission.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::{borrow::Cow, sync::Arc};
 
 use crate::text::{MermaidMarkdownWordType, TextMetrics, WrapMode, svg_markdown_word_style};
@@ -271,7 +272,7 @@ impl StateNativeLabelGeometry {
         } else {
             let additional_height_px = metrics.height - first_line_bbox_height_px;
             let measured_line_height_px =
-                additional_height_px / metrics.line_count.saturating_sub(1) as f64;
+                additional_height_px / metrics.line_count.within_limits_subtract(1) as f64;
 
             if measured_line_height_px.is_finite() && measured_line_height_px > 0.0 {
                 measured_line_height_px

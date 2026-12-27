@@ -9,6 +9,7 @@
 //! Luma and chroma are drawn apart, each from the same macroblocks, since
 //! neither reads the other.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -46,8 +47,8 @@ pub(crate) fn drawn(
 ) -> Result<(), Never> {
   let (first, columns) = rows;
   let Ok(wide) = index(columns);
-  let Ok(luma_band) = index(columns.saturating_mul(256));
-  let Ok(chroma_band) = index(columns.saturating_mul(64));
+  let Ok(luma_band) = index(columns.within_limits_multiply(256));
+  let Ok(chroma_band) = index(columns.within_limits_multiply(64));
   let lines = (first..).zip(macroblocks.chunks_exact(wide.max(1)));
 
   match layer {
@@ -90,7 +91,7 @@ pub(crate) fn drawn(
 
 fn luma_row(strip: Lines<'_>, line: &[Macroblock], at: (u32, u32)) -> Result<(), Never> {
   let (row, columns) = at;
-  let stride = columns.saturating_mul(16);
+  let stride = columns.within_limits_multiply(16);
   let mut work = LUMA_WORK;
 
   for (column, macroblock) in (0u32..).zip(line) {
@@ -113,7 +114,7 @@ fn chroma_row(
   at: (u32, u32),
 ) -> Result<(), Never> {
   let (row, columns) = at;
-  let stride = columns.saturating_mul(8);
+  let stride = columns.within_limits_multiply(8);
   let (mut blue, mut red) = strips;
   let mut blue_work = CHROMA_WORK;
   let mut red_work = CHROMA_WORK;
@@ -259,7 +260,7 @@ fn bordered<const SIDE: usize>(
   } = at;
   let Ok(work_stride) = index(STRIDE);
   let Ok(side) = fitted::<_, u32>(SIDE);
-  let Ok(left) = index(column.saturating_mul(side));
+  let Ok(left) = index(column.within_limits_multiply(side));
 
   let mut lines = work.chunks_exact_mut(work_stride.max(1));
 
@@ -299,9 +300,9 @@ fn bordered<const SIDE: usize>(
         None => ABOVE_THE_PICTURE,
       };
 
-      let right = match column.saturating_add(1).cmp(&columns) {
+      let right = match column.within_limits_add(1).cmp(&columns) {
         Ordering::Less => match above_line
-          .get(left.saturating_add(SIDE)..)
+          .get(left.within_limits_add(SIDE)..)
           .and_then(<[u8]>::first_chunk::<4>)
         {
           Some(right) => *right,
@@ -344,7 +345,7 @@ fn laid_down<const SIDE: usize>(
   let Ok(stride) = index(plane_stride);
   let Ok(work_stride) = index(STRIDE);
   let Ok(side) = fitted::<_, u32>(SIDE);
-  let Ok(left) = index(column.saturating_mul(side));
+  let Ok(left) = index(column.within_limits_multiply(side));
 
   for (line, plane_row) in work
     .chunks_exact(work_stride.max(1))

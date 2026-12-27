@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod theme;
 
 pub(crate) use theme::{CynefinSurfaceReceipt, CynefinTextRole, CynefinTypographyThemePlan};
@@ -89,7 +91,7 @@ pub(crate) fn cynefin_layout_settings(
         .get("cynefin")
         .and_then(|config| config.get("seed"))
         .and_then(serde_json::Value::as_f64)
-        .filter(|value| value.is_finite() && !::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero));
+        .reject(|value| !value.is_finite() || ::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero));
     CynefinLayoutSettings {
         width: match config_f64(effective_config, &["cynefin", "width"]) {
             ::core::option::Option::Some(present) => present,
@@ -114,7 +116,7 @@ pub(crate) fn cynefin_layout_settings(
             ::core::option::Option::None => true,
         },
         boundary_amplitude: match config_f64(effective_config, &["cynefin", "boundaryAmplitude"])
-            .filter(|value| value.is_finite()) {
+            .reject(|value| !value.is_finite()) {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 8.0,
         },

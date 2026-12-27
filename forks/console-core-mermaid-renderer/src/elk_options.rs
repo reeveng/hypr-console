@@ -3,6 +3,7 @@
 //! Layer assignment keys follow Mermaid 12's `createRootElkGraph`:
 //! https://github.com/mermaid-js/mermaid/blob/21f72f07ea22c0af48a3149c550654e80d8e40cb/packages/mermaid/src/rendering-util/layout-algorithms/elk/render.ts
 
+use console_core_iteration::reject::*;
 use crate::config::{config_bool, config_string, value_at};
 use merman_layout_elk as elk;
 
@@ -11,10 +12,10 @@ fn elk_integer(value: &serde_json::Value) -> Option<i32> {
         serde_json::Value::String(value) => value.parse().ok(),
         serde_json::Value::Number(value) => value
             .as_f64()
-            .filter(|value| {
-                value.fract() == 0.0
-                    && *value >= f64::from(i32::MIN)
-                    && *value <= f64::from(i32::MAX)
+            .reject(|value| {
+                value.fract() != 0.0
+                    || !(*value >= f64::from(i32::MIN))
+                    || !(*value <= f64::from(i32::MAX))
             })
             .map(|value| value as i32),
         _ => None,
@@ -35,7 +36,7 @@ fn explicit_option<'a>(
     config: &'a serde_json::Value,
     path: &[&str],
 ) -> Option<&'a serde_json::Value> {
-    value_at(config, path).filter(|value| !value.is_null())
+    value_at(config, path).reject(|value| value.is_null())
 }
 
 pub(crate) fn orient_feedback_edges(effective_config: &serde_json::Value) -> bool {

@@ -15,15 +15,11 @@ pub fn insert_dotted_circles(
   repha_category: Option<u8>,
   dottedcircle_position: Option<u8>,
 ) -> Result<GlyphChange, console_core_never::Never> {
-  match crate::explicit_answers::Membership::from(
-    buffer
-      .flags
-      .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE),
-  ) {
-    crate::explicit_answers::Membership::Included => {
+  match buffer.flags.includes(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE) {
+    Ok(crate::explicit_answers::Membership::Included) => {
       return Ok(GlyphChange::from(false));
     }
-    crate::explicit_answers::Membership::Excluded => {}
+    Ok(crate::explicit_answers::Membership::Excluded) => {}
   }
 
   match console_core_computer_concepts::Equality::from(

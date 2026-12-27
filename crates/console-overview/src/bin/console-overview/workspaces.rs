@@ -11,7 +11,7 @@ use console_compositor::native::{self, WorkspaceUpdate};
 use console_compositor::workspace_snapshot::{self, QueryPlan, Snapshot};
 use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
 use console_core_never::Never;
-use console_operating_system_linux::unix_stream::LocalSocket;
+use console_operating_system::unix_stream::LocalSocket;
 
 pub(super) struct Workspaces {
   pub(super) changes: UnixStream,

@@ -59,41 +59,103 @@ fn placement(rules: &LaunchRules) -> Result<Placement, Never> {
   let mut size = None;
 
   for (key, value) in &rules.0 {
-    match (key.as_str(), value.as_deref()) {
-      ("tag", Some(tag)) => policy.tag = Some(tag.trim_start_matches('+').to_owned()),
-      ("workspace", Some(name)) => {
-        let selector = match name.strip_suffix(" silent") {
-          Some(workspace) => workspace,
-          None => name,
-        };
-        policy.workspace = match selector.parse::<ControlWorkspace>() {
-          Ok(ControlWorkspace::Absolute(id)) => Some(AbsoluteWorkspace(id)),
-          Ok(ControlWorkspace::Relative(_)) => None,
-          Err(fault) => {
-            console_core_logging::warn!("ignoring invalid launch workspace {selector}: {fault}");
+    let Ok(()) = applied_rule(&mut policy, &mut position, &mut size, key, value);
+  }
 
-            None
-          }
-        };
-      }
-      ("monitor", Some(name)) => policy.monitor = Some(name.to_owned()),
-      ("float", _) => policy.floating = Some(true),
-      ("pin", _) => policy.pinned = Some(true),
-      ("fullscreenstate", Some(state)) => policy.fullscreen = Some(state == "2"),
-      ("fullscreen", _) => policy.fullscreen = Some(true),
-      ("move", Some(at)) => {
-        let Ok(parsed) = pair(at);
-        position = parsed;
-      }
-      ("size", Some(extent)) => {
-        let Ok(parsed) = pair(extent);
-        size = parsed;
-      }
-      _ => {}
+  let Ok(geometry) = placed_geometry(policy.floating, position, size);
+  policy.geometry = geometry;
+  Ok(policy)
+}
+
+fn applied_rule(
+  policy: &mut Placement,
+  position: &mut Option<(i32, i32)>,
+  size: &mut Option<(i32, i32)>,
+  key: &str,
+  value: &Option<String>,
+) -> Result<(), Never> {
+  match (key, value.as_deref()) {
+    ("tag", Some(tag)) => policy.tag = Some(tag.trim_start_matches('+').to_owned()),
+    ("workspace", Some(name)) => {
+      let Ok(workspace) = launch_workspace(name);
+      policy.workspace = workspace;
+    }
+    ("monitor", Some(name)) => policy.monitor = Some(name.to_owned()),
+    ("float", _) => policy.floating = Some(true),
+    ("pin" | "fullscreen" | "fullscreenstate" | "move" | "size", _)
+    | (_, _) => {
+      let Ok(()) = applied_rule_later(policy, position, size, key, value);
     }
   }
 
-  policy.geometry = match (policy.floating, position, size) {
+  Ok(())
+}
+
+fn applied_rule_later(
+  policy: &mut Placement,
+  position: &mut Option<(i32, i32)>,
+  size: &mut Option<(i32, i32)>,
+  key: &str,
+  value: &Option<String>,
+) -> Result<(), Never> {
+  match (key, value.as_deref()) {
+    ("pin", _) => policy.pinned = Some(true),
+    ("fullscreen", _) => policy.fullscreen = Some(true),
+    ("fullscreenstate", Some(state)) => policy.fullscreen = Some(state == "2"),
+    ("move", Some(at)) => {
+      let Ok(parsed) = pair(at);
+      *position = parsed;
+    }
+    ("size", Some(_))
+    | ("tag" | "workspace" | "monitor" | "float", _)
+    | ("fullscreenstate" | "move", None)
+    | (_, _) => {
+      let Ok(()) = applied_size(size, key, value);
+    }
+  }
+
+  Ok(())
+}
+
+fn applied_size(
+  size: &mut Option<(i32, i32)>,
+  key: &str,
+  value: &Option<String>,
+) -> Result<(), Never> {
+  match (key, value.as_deref()) {
+    ("size", Some(extent)) => {
+      let Ok(parsed) = pair(extent);
+      *size = parsed;
+    }
+    _ => {}
+  }
+
+  Ok(())
+}
+
+fn launch_workspace(name: &str) -> Result<Option<AbsoluteWorkspace>, Never> {
+  let selector = match name.strip_suffix(" silent") {
+    Some(workspace) => workspace,
+    None => name,
+  };
+
+  Ok(match selector.parse::<ControlWorkspace>() {
+    Ok(ControlWorkspace::Absolute(id)) => Some(AbsoluteWorkspace(id)),
+    Ok(ControlWorkspace::Relative(_)) => None,
+    Err(fault) => {
+      console_core_logging::warn!("ignoring invalid launch workspace {selector}: {fault}");
+
+      None
+    }
+  })
+}
+
+fn placed_geometry(
+  floating: Option<bool>,
+  position: Option<(i32, i32)>,
+  size: Option<(i32, i32)>,
+) -> Result<Option<Geometry>, Never> {
+  Ok(match (floating, position, size) {
     (Some(true), Some((x, y)), Some((width @ 1.., height @ 1..))) => Some(Geometry {
       x,
       y,
@@ -101,8 +163,7 @@ fn placement(rules: &LaunchRules) -> Result<Placement, Never> {
       height,
     }),
     _ => None,
-  };
-  Ok(policy)
+  })
 }
 
 #[cfg(test)]

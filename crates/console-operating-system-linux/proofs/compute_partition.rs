@@ -1,5 +1,6 @@
 //! Prove the address mapping used by portable CPU partitions.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::super::WordAt;
 use super::*;
 
@@ -83,5 +84,5 @@ fn a_partition_maps_linear_items_to_unique_active_grid_points() {
     x == other_x && y == other_y && z == other_z,
     first == second
   );
-  assert!(layout.output.contains(&origin.saturating_add(first)));
+  assert!(layout.output.contains(&origin.within_limits_add(first)));
 }

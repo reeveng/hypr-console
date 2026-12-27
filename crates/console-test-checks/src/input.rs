@@ -29,6 +29,7 @@
 //! drawn, and all three are right to. `fresh` is what makes the answer mean
 //! "at rest".
 
+use console_core_iteration::reject::*;
 use console_test_stages::checking::{Body, Check, CheckResult, empty, failed};
 use console_test_stages::device::{Device, comm};
 
@@ -57,14 +58,14 @@ fn owned(stage: &mut Device) -> CheckResult {
   let holding: Vec<&str> = said
     .lines()
     .map(str::trim)
-    .filter(|line| !line.is_empty())
+    .reject(|line| line.is_empty())
     .collect();
 
   let Ok(ours_is) = comm(APPLICATION);
 
   let ours = holding
     .iter()
-    .filter_map(|line| line.split_whitespace().next())
+    .flat_map(|line| line.split_whitespace().next())
     .any(|name| name == ours_is);
 
   match console_test_stages::device::Ready::from(ours) {
@@ -80,7 +81,7 @@ fn owned(stage: &mut Device) -> CheckResult {
   let strangers: Vec<&str> = holding
     .iter()
     .copied()
-    .filter(|line| match line.split_whitespace().next() {
+    .reject(|line| !match line.split_whitespace().next() {
       Some(name) => !ALLOWED.iter().any(|allowed| {
         let Ok(allowed_2) = comm(allowed);
 

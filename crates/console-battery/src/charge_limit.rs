@@ -1,5 +1,6 @@
 //! The charge ceiling presented by a battery and the values accepted by the UI.
 
+use console_core_iteration::reject::*;
 use alloc::string::String;
 
 use console_core_never::Never;
@@ -25,6 +26,6 @@ pub fn percent(text: &str) -> Result<Option<u8>, Never> {
       ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
       ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
     }
-    .filter(|value| (1..=100).contains(value)),
+    .reject(|value| !(1..=100).contains(value)),
   )
 }

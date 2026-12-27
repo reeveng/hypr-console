@@ -1,5 +1,7 @@
 //! Resolves symbolic script data into the compact autohint tables.
 
+use console_core_iteration::reject::*;
+
 mod data;
 
 use data::{FEATURES, SCRIPTS};
@@ -127,7 +129,7 @@ fn collect_coverage(coverage: &mut BTreeMap<u32, Coverage>, script: &Script, sty
   }
   for &(first, last) in script.non_base {
     for code in first..=last {
-      if let Some(existing) = coverage.get_mut(&code).filter(|entry| entry.style == style) {
+      if let Some(existing) = coverage.get_mut(&code).reject(|entry| entry.style != style) {
         existing.kind = Kind::NonBase;
       }
     }

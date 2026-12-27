@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use kurbo::bezier;
 
 use core::cmp::Ordering;
@@ -249,7 +250,7 @@ pub fn chop_cubic_at_max_curvature(src: &[Point; 4], dst: &mut [Point; 13]) -> R
         match available.next() {
           Some(output) => {
             *output = parameter;
-            count = count.saturating_add(1);
+            count = count.within_limits_add(1);
           }
           None => break,
         }
@@ -265,7 +266,7 @@ pub fn chop_cubic_at_max_curvature(src: &[Point; 4], dst: &mut [Point; 13]) -> R
   };
   let Ok(()) = chop_cubic_at(src, parts, dst);
 
-  Ok(count.saturating_add(1))
+  Ok(count.within_limits_add(1))
 }
 
 pub fn chop_mono_cubic(

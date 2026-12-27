@@ -123,6 +123,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 extern crate alloc;
 
 mod policy;
@@ -697,7 +698,7 @@ impl Process {
 
 impl Kernel {
   pub fn boot(memory: ByteCount) -> Result<Boot, HandleError> {
-    let least = OBJECT_COST.0.saturating_add(HANDLE_COST.0);
+    let least = OBJECT_COST.0.within_limits_add(HANDLE_COST.0);
     let objects = memory
       .0
       .checked_div(least)
@@ -1484,7 +1485,7 @@ impl Kernel {
     )]
     let mut pending = Vec::new();
     let Ok(objects) = fixed_index(self.objects.len());
-    let limit = objects.saturating_mul(2).saturating_add(1);
+    let limit = objects.within_limits_multiply(2).within_limits_add(1);
     let mut next = first;
 
     for _ in 0..limit {
@@ -1778,7 +1779,7 @@ impl Kernel {
               paid_by,
             },
           );
-          steps = steps.saturating_add(found.steps);
+          steps = steps.within_limits_add(found.steps);
         }
         Err(fault) => {
           failure = Some(fault);
@@ -1992,7 +1993,7 @@ impl Kernel {
   ) -> Result<(), HandleError> {
     let entry = self.entry(object)?;
 
-    entry.references = entry.references.saturating_sub(1);
+    entry.references = entry.references.within_limits_subtract(1);
 
     match (entry.references, &entry.object) {
       (0, Object::Endpoint(_)) => self.hung_up(object, waiting),

@@ -196,7 +196,7 @@ pub(super) fn subtag_matches(
     [_, ..] => {}
   }
 
-  for rest in language_2.iter().enumerate().filter_map(|(i, _)| {
+  for rest in language_2.iter().enumerate().flat_map(|(i, _)| {
     {
       let checked_value = language_2.get(i..)?;
       checked_value

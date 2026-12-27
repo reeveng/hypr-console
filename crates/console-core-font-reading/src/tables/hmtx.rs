@@ -1,5 +1,6 @@
 //! Horizontal metrics retain compressed advances and optional trailing bearings.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontReadWithArgs, ReadArgs, ReadError};
 use console_core_font_types::{BigEndian, FixedSize, GlyphId, Tag};
@@ -51,10 +52,10 @@ impl<'a> Metrics<'a> {
     let long = data.read_array(0..long_end)?;
     let Ok(length) = data.len();
     let bearing_bytes = length
-      .saturating_sub(long_end)
+      .within_limits_subtract(long_end)
       .wrapping_div(2)
       .wrapping_mul(2);
-    let end = long_end.saturating_add(bearing_bytes);
+    let end = long_end.within_limits_add(bearing_bytes);
     let bearings = data.read_array(long_end..end)?;
     let Ok(minimum) = data.slice(..end);
     let minimum_2 = minimum.ok_or(ReadError::OutOfBounds)?;
@@ -93,7 +94,7 @@ impl<'a> Metrics<'a> {
         Ok(Some(bearing))
       }
       None => {
-        let offset = u64::from(glyph_2).saturating_sub(u64::from(self.count));
+        let offset = u64::from(glyph_2).within_limits_subtract(u64::from(self.count));
         let Ok(at_2) = index(offset);
 
         Ok(self.bearings.get(at_2).map(|bearing| {

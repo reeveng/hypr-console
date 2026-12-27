@@ -6,6 +6,7 @@ use console_core_state_machine::{
 };
 
 use super::Live;
+use crate::SetupFailure;
 use crate::Unresumed;
 
 pub(super) struct ModeChange;
@@ -54,42 +55,68 @@ impl SingleEffectMachine for ModeChange {
   }
 
   fn handle(state: State, reply: Reply) -> Result<SingleTransition<State, Effect>, Never> {
-    Ok(match (state, reply) {
-      (State::Applying, Reply::Applied(Ok(()))) => SingleTransition {
-        state: State::Verifying,
-        effect: Some(Effect::VerifyPreferred),
-      },
-      (State::Verifying, Reply::Ready(Ok(Some(live)))) => return finished(Ok(Some(live))),
-      (State::Applying, Reply::Applied(Err(Unresumed::DisplaysChanged)))
-      | (State::Verifying, Reply::Ready(Err(Unresumed::DisplaysChanged))) => {
-        return finished(Err(Unresumed::DisplaysChanged));
-      }
-      (State::Applying, Reply::Applied(Err(fault)))
-      | (State::Verifying, Reply::Ready(Err(fault))) => SingleTransition {
-        state: State::Restoring,
-        effect: Some(Effect::Restore(Some(fault))),
-      },
-      (State::Verifying, Reply::Ready(Ok(None))) => SingleTransition {
-        state: State::Restoring,
-        effect: Some(Effect::Restore(None)),
-      },
-      (State::Restoring, Reply::Applied(Ok(()))) => SingleTransition {
-        state: State::VerifyingRestore,
-        effect: Some(Effect::VerifyRestore),
-      },
-      (State::Restoring, Reply::Applied(Err(fault)))
-      | (State::VerifyingRestore, Reply::Ready(Err(fault))) => return finished(Err(fault)),
-      (State::VerifyingRestore, Reply::Ready(Ok(Some(_)))) => return finished(Ok(None)),
-      (State::VerifyingRestore, Reply::Ready(Ok(None))) => {
-        return finished(Err(Unresumed::ApplyingSetup(
-          "could not restore the display's original mode".to_owned(),
-        )));
-      }
-      (state_2, _) => SingleTransition {
-        state: state_2,
+    match (state, reply) {
+      (State::Applying, Reply::Applied(result)) => applied(result),
+      (State::Verifying, Reply::Ready(result)) => verified(result),
+      (State::Restoring, Reply::Applied(result)) => restored(result),
+      (State::VerifyingRestore, Reply::Ready(result)) => verified_restore(result),
+      (unchanged, _) => Ok(SingleTransition {
+        state: unchanged,
         effect: None,
-      },
-    })
+      }),
+    }
+  }
+}
+
+fn applied(result: Result<(), Unresumed>) -> Result<SingleTransition<State, Effect>, Never> {
+  match result {
+    Ok(()) => Ok(SingleTransition {
+      state: State::Verifying,
+      effect: Some(Effect::VerifyPreferred),
+    }),
+    Err(fault) => recover(Some(fault)),
+  }
+}
+
+fn verified(
+  result: Result<Option<Live>, Unresumed>,
+) -> Result<SingleTransition<State, Effect>, Never> {
+  match result {
+    Ok(Some(live)) => finished(Ok(Some(live))),
+    Ok(None) => recover(None),
+    Err(fault) => recover(Some(fault)),
+  }
+}
+
+fn recover(failure: Option<Unresumed>) -> Result<SingleTransition<State, Effect>, Never> {
+  match failure {
+    Some(fault @ Unresumed::Setup(SetupFailure::DisplaysChanged)) => finished(Err(fault)),
+    other @ (Some(_) | None) => Ok(SingleTransition {
+      state: State::Restoring,
+      effect: Some(Effect::Restore(other)),
+    }),
+  }
+}
+
+fn restored(result: Result<(), Unresumed>) -> Result<SingleTransition<State, Effect>, Never> {
+  match result {
+    Ok(()) => Ok(SingleTransition {
+      state: State::VerifyingRestore,
+      effect: Some(Effect::VerifyRestore),
+    }),
+    Err(fault) => finished(Err(fault)),
+  }
+}
+
+fn verified_restore(
+  result: Result<Option<Live>, Unresumed>,
+) -> Result<SingleTransition<State, Effect>, Never> {
+  match result {
+    Err(fault) => finished(Err(fault)),
+    Ok(Some(_)) => finished(Ok(None)),
+    Ok(None) => finished(Err(Unresumed::Setup(SetupFailure::ApplyingSetup(
+      "could not restore the display's original mode".to_owned(),
+    )))),
   }
 }
 
@@ -125,11 +152,13 @@ mod tests {
   #[test]
   fn a_changed_display_set_stops_the_transaction_before_rollback() {
     let Ok(applied) = ModeChange::handle(State::Applying, Reply::Applied(Ok(())));
-    let Ok(changed) =
-      ModeChange::handle(applied.state, Reply::Ready(Err(Unresumed::DisplaysChanged)));
+    let Ok(changed) = ModeChange::handle(
+      applied.state,
+      Reply::Ready(Err(Unresumed::Setup(SetupFailure::DisplaysChanged))),
+    );
     assert!(matches!(
       changed.state,
-      State::Finished(Err(Unresumed::DisplaysChanged))
+      State::Finished(Err(Unresumed::Setup(SetupFailure::DisplaysChanged)))
     ));
     assert!(changed.effect.is_none());
   }

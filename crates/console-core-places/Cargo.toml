@@ -10,10 +10,11 @@ name = "console_core_places"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-never.workspace = true
 console-core-words.workspace = true
-rustix.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
 
 [lints]
 workspace = true

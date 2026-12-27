@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use merman_model::families::sequence::{SequenceMessage, SequenceMessageKind};
 use std::collections::BTreeMap;
 
@@ -74,7 +75,7 @@ impl SequenceActivationState {
                 }
 
                 let depth = self.depths.entry(idx).or_default();
-                *depth = depth.saturating_add(1);
+                *depth = depth.within_limits_add(1);
                 true
             }
             SequenceMessageKind::ActivationEnd => {
@@ -98,7 +99,7 @@ impl SequenceActivationState {
 
                 match self.depths.get_mut(&idx) {
                     Some(depth) => {
-                        *depth = depth.saturating_sub(1);
+                        *depth = depth.within_limits_subtract(1);
                     },
                     ::core::option::Option::None => {},
                 }

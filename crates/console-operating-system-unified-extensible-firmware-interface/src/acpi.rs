@@ -54,13 +54,18 @@ pub(super) fn high_precision_event_timer_address() -> impl Effect<Option<u64>, E
       Some(_) | None => return Err(Error::Length),
     };
 
-    let aligned =
-      ::core::primitive::bool::then_some(address != 0 && address.is_multiple_of(4096), ());
+    checked_timer_address(space, address)
+  }
+}
 
-    match (space, aligned) {
-      (0, ::core::option::Option::Some(())) => Ok(Some(address)),
-      _ => Err(Error::Address),
-    }
+#[cfg(feature = "native-ipc-benchmark")]
+fn checked_timer_address(space: u8, address: u64) -> Result<Option<u64>, Error> {
+  let aligned =
+    ::core::primitive::bool::then_some(address != 0 && address.is_multiple_of(4096), ());
+
+  match (space, aligned) {
+    (0, ::core::option::Option::Some(())) => Ok(Some(address)),
+    _ => Err(Error::Address),
   }
 }
 
@@ -116,24 +121,47 @@ impl Root {
       _ => return Err(Error::Signature),
     };
 
-    let short_checksum = rsdp.get(..20).ok_or(Error::Length);
-    let legacy = short_checksum?;
-    let () = checksum(legacy)?;
+    legacy_root(rsdp)?;
 
+    self.checked_root(wanted, revision, length, address)
+  }
+
+  fn checked_root(
+    self,
+    wanted: &[u8; 4],
+    revision: u8,
+    length: u32,
+    address: u64,
+  ) -> Result<Option<&'static [u8]>, Error> {
     match revision {
       2.. => {}
       _ => return Err(Error::Signature),
     }
 
     let full_checksum = bytes(self.0, length);
-    let extended = full_checksum?;
-    let () = checksum(extended)?;
-    let (signature, xsdt) = table(address)?;
+    extended_root(wanted, address, full_checksum)
+  }
+}
 
-    match signature {
-      [b'X', b'S', b'D', b'T'] => find_table(xsdt, wanted),
-      _ => Err(Error::Signature),
-    }
+fn legacy_root(rsdp: &[u8]) -> Result<(), Error> {
+  let short_checksum = rsdp.get(..20).ok_or(Error::Length);
+  let legacy = short_checksum?;
+  let () = checksum(legacy)?;
+  Ok(())
+}
+
+fn extended_root(
+  wanted: &[u8; 4],
+  address: u64,
+  full_checksum: Result<&[u8], Error>,
+) -> Result<Option<&'static [u8]>, Error> {
+  let extended = full_checksum?;
+  let () = checksum(extended)?;
+  let (signature, xsdt) = table(address)?;
+
+  match signature {
+    [b'X', b'S', b'D', b'T'] => find_table(xsdt, wanted),
+    _ => Err(Error::Signature),
   }
 }
 
@@ -147,6 +175,13 @@ fn find_table(bytes: &[u8], wanted: &[u8; 4]) -> Result<Option<&'static [u8]>, E
     _ => return Err(Error::Length),
   }
 
+  find_signature(wanted, addresses)
+}
+
+fn find_signature(
+  wanted: &[u8; 4],
+  addresses: &[[u8; 8]],
+) -> Result<Option<&'static [u8]>, Error> {
   for encoded in addresses {
     let address = u64::from_le_bytes(*encoded);
     let prefix = bytes_at(address, 4)?;

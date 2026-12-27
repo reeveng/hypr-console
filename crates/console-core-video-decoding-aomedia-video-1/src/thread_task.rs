@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::include::common::bitdepth::BitDepth8;
 #[cfg(feature = "bitdepth_16")]
 use crate::include::common::bitdepth::BitDepth16;
@@ -256,7 +258,7 @@ fn reset_task_cur(
     .reset_task_cur
     .swap(None, Ordering::SeqCst)
     .map(|encoded| encoded.get().wrapping_sub(1))
-    .filter(|&frame| frame >= first);
+    .reject(|&frame| frame < first);
   let Ok(current) = ttd.cur.get();
   let Ok(first_index) = console_core_number_conversion::index(first);
   let first_frame = match c.fc.get(first_index) {
@@ -486,7 +488,7 @@ fn stage_pending_tasks(
   let final_length = retained.checked_add(additional).ok_or(ENOMEM)?;
   let start = u32::try_from(retained).map_err(|_queue_capacity| ENOMEM)?;
   let end = u32::try_from(final_length).map_err(|_queue_capacity| ENOMEM)?;
-  let Ok(extra) = console_core_number_conversion::index(final_length.saturating_sub(current));
+  let Ok(extra) = console_core_number_conversion::index(final_length.within_limits_subtract(current));
   tasks
     .try_reserve(extra.min(pending.len()))
     .map_err(|_allocation| ENOMEM)?;
@@ -886,7 +888,7 @@ pub(crate) fn rav1d_task_create_tile_sbrow(
     let mut pending = tasks.pending_tasks.lock();
     pending
       .items
-      .try_reserve(tiles.len().saturating_add(1))
+      .try_reserve(tiles.len().within_limits_add(1))
       .map_err(|_allocation| ENOMEM)?;
     let Ok(stage_progress) = stage.state_slot(&frame.task_thread.stage_completion);
     stage_progress.store(FrameStageProgress::Pending, Ordering::SeqCst);

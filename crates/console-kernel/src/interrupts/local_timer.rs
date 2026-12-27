@@ -1,5 +1,6 @@
 //! Writable register addresses used by the local interrupt controller timer.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 
 use super::{Address, LocalController};
@@ -16,13 +17,20 @@ pub enum Register {
 
 impl Register {
   fn offset(self) -> Result<u32, Never> {
+    match self {
+      Self::TaskPriority => Ok(0x80),
+      Self::EndOfInterrupt => Ok(0xb0),
+      Self::SpuriousVector => Ok(0xf0),
+      Self::TimerEntry | Self::InitialCount | Self::Divide => self.timer_offset(),
+    }
+  }
+
+  fn timer_offset(self) -> Result<u32, Never> {
     Ok(match self {
-      Self::TaskPriority => 0x80,
-      Self::EndOfInterrupt => 0xb0,
-      Self::SpuriousVector => 0xf0,
       Self::TimerEntry => 0x320,
       Self::InitialCount => 0x380,
       Self::Divide => 0x3e0,
+      Self::TaskPriority | Self::EndOfInterrupt | Self::SpuriousVector => 0,
     })
   }
 }
@@ -43,10 +51,10 @@ pub fn write_target(
   let Ok(offset) = register.offset();
   Ok(match controller {
     LocalController::MemoryMapped(base) => {
-      WriteTarget::Memory(Address(base.0.saturating_add(u64::from(offset))))
+      WriteTarget::Memory(Address(base.0.within_limits_add(u64::from(offset))))
     }
     LocalController::RegisterMapped => {
-      WriteTarget::Register(REGISTER_BASE.saturating_add(offset.unbounded_shr(4)))
+      WriteTarget::Register(REGISTER_BASE.within_limits_add(offset.unbounded_shr(4)))
     }
     LocalController::Disabled => WriteTarget::Disabled,
   })
@@ -77,6 +85,7 @@ mod proofs {
       Register::InitialCount => 0x380,
       Register::Divide => 0x3e0,
     };
+
     match (controller, target) {
       (LocalController::MemoryMapped(base), WriteTarget::Memory(address)) => {
         assert!(base.0 & 0xfff == 0);

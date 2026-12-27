@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::languages::{Language, Locale, Made, Names, generation_state};
 use console_application_settings_controls::rows::{Chosen, leading, running, the_language};
 use console_application_settings_controls::words::Word;
@@ -100,7 +101,7 @@ pub fn language_picker_rows(
       Equality::Unequal => "",
     };
     let Ok(at_2) = console_core_number_conversion::fitted::<_, u32>(at);
-    let Ok(opens) = opening(at_2.saturating_add(first), &language.language);
+    let Ok(opens) = opening(at_2.within_limits_add(first), &language.language);
     let Ok(row) = Row::new(&language.says, Aside(mark), opens);
     let Ok(row_2) = row.opening();
 
@@ -144,9 +145,9 @@ pub fn place_rows_with<P: crate::LanguageSettings>(
       Equality::Unequal => String::new(),
     };
     let Ok(region) = names.where_(locale);
-    let says = match Emptiness::from(region.is_empty()) {
-      Emptiness::Empty => language.says.clone(),
-      Emptiness::Nonempty => region,
+    let says = match region.as_str() {
+      "" => language.says.clone(),
+      _ => region,
     };
 
     let Ok(made) = generation_state(generated, locale);
@@ -168,18 +169,4 @@ pub fn place_rows_with<P: crate::LanguageSettings>(
   }
 
   Ok(rows)
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }

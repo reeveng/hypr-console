@@ -1,6 +1,7 @@
 //! Metadata review keeps the recording list, local matches, and online matches
 //! in separate views. A lookup changes only its recording's results.
 
+use console_core_iteration::reject::*;
 use console_panel_user_interface::page::{PagePosition, Subject};
 
 use super::catalog::{action, catalog_watch, manage};
@@ -225,7 +226,7 @@ fn library_matches(held: &Panel, file: &FoundTrack) -> Result<Vec<Row>, Never> {
   let Ok(local) = suggestions::LocalMetadata::run(suggestions::local_results());
   let mut rows = vec![heading];
 
-  for proposal in local.iter().filter(|proposal| proposal.file == *file) {
+  for proposal in local.iter().reject(|proposal| proposal.file != *file) {
     let Ok(row) = proposal_row(held, proposal);
     rows.push(row);
   }
@@ -283,15 +284,15 @@ fn proposal_row(held: &Panel, proposal: &Proposal) -> Result<Row, Never> {
 
   match proposal.tags.album.as_str() {
     "" => {}
-    release => detail.push_str(&format!(" · {release}")),
+    release => detail.push_str(&format!(", {release}")),
   }
 
-  let subject = format!("{} · {detail}", proposal.tags.title);
+  let subject = format!("{} by {detail}", proposal.tags.title);
 
   match proposal.source {
     Source::Audio | Source::Filename => {
       let Ok(evidence) = proposal.source.label();
-      detail.push_str(&format!(" · {evidence}"));
+      detail.push_str(&format!(", {evidence}"));
     }
     Source::MusicBrainz => {}
   }

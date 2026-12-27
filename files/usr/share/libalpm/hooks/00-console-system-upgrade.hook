@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Action]
+Description = Preparing the system upgrade
+When = PreTransaction
+Exec = /usr/local/bin/console-update --guard-system-upgrade
+AbortOnFail = true

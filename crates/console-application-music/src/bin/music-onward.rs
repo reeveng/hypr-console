@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use console_application_music::player;
+use console_music_client::player;
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError, read};
 
 const SONG_URI: Flag = Flag {

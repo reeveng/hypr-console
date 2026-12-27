@@ -2,6 +2,8 @@
 //!
 //! This module intentionally mirrors Mermaid behavior (including quirks) for parity.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{
     DeterministicTextMeasurer, TextMeasurer, TextStyle, trim_end_html_collapsible_ascii_whitespace,
     trim_html_collapsible_ascii_whitespace,
@@ -90,7 +92,7 @@ pub(super) fn visit_grapheme_lines_to_width<'a, E>(
     for (index, grapheme) in graphemes.map(|(index, grapheme)| (index as usize, grapheme)) {
         #[cfg(test)]
         {
-            stats.grapheme_visits = stats.grapheme_visits.saturating_add(1);
+            stats.grapheme_visits = stats.grapheme_visits.within_limits_add(1);
         }
         let candidate_end = (::core::num::Wrapping(index) + ::core::num::Wrapping(grapheme.len())).0;
         let candidate_width_px = measure_candidate(
@@ -106,7 +108,7 @@ pub(super) fn visit_grapheme_lines_to_width<'a, E>(
             let completed = &token[line_start..index];
             #[cfg(test)]
             {
-                stats.partitioned_bytes = stats.partitioned_bytes.saturating_add(completed.len());
+                stats.partitioned_bytes = stats.partitioned_bytes.within_limits_add(completed.len());
             }
 
             if !emit_line(completed) {
@@ -130,7 +132,7 @@ pub(super) fn visit_grapheme_lines_to_width<'a, E>(
     let tail = &token[line_start..];
     #[cfg(test)]
     {
-        stats.partitioned_bytes = stats.partitioned_bytes.saturating_add(tail.len());
+        stats.partitioned_bytes = stats.partitioned_bytes.within_limits_add(tail.len());
     }
     Ok(GraphemeLineVisit {
         tail,
@@ -398,7 +400,7 @@ fn try_wrap_label_like_mermaid_lines<E>(
     }
 
 
-    let words: Vec<&str> = label.split(' ').filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = label.split(' ').reject(|w| w.is_empty()).collect();
 
     if words.is_empty() {
         return Ok(vec![label.to_string()]);
@@ -436,7 +438,7 @@ fn try_wrap_label_like_mermaid_lines<E>(
     }
 
     checkpoint()?;
-    Ok(completed.into_iter().filter(|l| !l.is_empty()).collect())
+    Ok(completed.into_iter().reject(|l| l.is_empty()).collect())
 }
 
 #[must_use]

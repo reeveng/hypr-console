@@ -28,6 +28,7 @@
 
 #![no_std]
 
+use console_core_arithmetic::WithinLimitsAdd;
 extern crate alloc;
 
 mod classes;
@@ -269,7 +270,7 @@ pub(crate) fn forwards_from(
     Some(held) => place.position..held.end,
     None => 0..0,
   };
-  let later = match runs.get(run.saturating_add(1)..) {
+  let later = match runs.get(run.within_limits_add(1)..) {
     Some(later) => later,
     None => &[],
   };

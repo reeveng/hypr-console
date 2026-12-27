@@ -6,8 +6,8 @@ use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_computer_concepts::Equality;
 use console_core_state_machine::Never;
 use console_core_time::{Duration, MonotonicClock, monotonic_time};
-use console_notifications::serving;
-use console_operating_system_linux::run_shared;
+use console_notifications_client::requests;
+use console_operating_system::run_shared;
 
 const SCREENSAVER: &str = "org.freedesktop.ScreenSaver";
 const TIMEOUT: Duration = Duration::from_millis(500);
@@ -37,11 +37,11 @@ impl Holds {
     move |session: &mut Session| {
       acquire(
         &mut self.notifications,
-        serving::NOTIFICATIONS,
+        requests::NOTIFICATIONS,
         session,
         clock,
         |owner| {
-          let Ok(request) = serving::hold_quiet(owner);
+          let Ok(request) = requests::hold_quiet(owner);
 
           Ok((request, ""))
         },

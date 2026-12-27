@@ -14,8 +14,9 @@ name = "console-application-notes"
 path = "src/bin/notes.rs"
 
 [dependencies]
-console-notifications.workspace = true
-console-application-books.workspace = true
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
+console-notifications-client.workspace = true
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-color.workspace = true
@@ -35,8 +36,8 @@ console-core-logging = { workspace = true, features = ["std"] }
 console-core-scalable-vector-graphics = { workspace = true, features = ["text", "system-fonts"] }
 console-core-scalable-vector-graphics-rasterizer = { workspace = true, features = ["raster-images"] }
 console-applications.workspace = true
-console-operating-system-linux.workspace = true
-console-input-keyboard = { path = "../console-input-keyboard", default-features = false }
+console-operating-system.workspace = true
+console-input-keyboard-client.workspace = true
 console-input-text.workspace = true
 console-panel-user-interface.workspace = true
 console-program-lifetime.workspace = true

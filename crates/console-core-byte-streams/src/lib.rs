@@ -19,6 +19,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::SignedValue;
 use std::{cmp::Ordering, io};
 
 use console_core_application_programming_interface_compatibility::NativeSize;
@@ -362,7 +363,7 @@ pub trait SeekBuffered {
 
   fn seek_buffered_rev(&mut self, delta: u64) -> Result<(), Never> {
     let Ok(back) = fitted::<u64, i64>(delta);
-    let _position = self.seek_buffered_rel(back.saturating_neg());
+    let _position = self.seek_buffered_rel(back.within_limits_reverse_sign());
 
     Ok(())
   }

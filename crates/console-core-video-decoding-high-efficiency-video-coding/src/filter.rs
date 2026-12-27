@@ -4,6 +4,7 @@
 //! Row r is deblocked once rows 0..=r+1 are decoded (row r+1 still needs the unfiltered bottom samples
 //! of row r for intra prediction); SAO of row r runs once row r+1 is deblocked; then row r is final.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::picture::{ColMv, FrameRow};
 use crate::places::{read, write};
 use crate::slicedec::{F_CODED, F_INTRA, PicState, ReferencePrediction, SliceInfo};
@@ -93,7 +94,7 @@ fn publish_row(picture: &mut PicState, band: u64) -> Result<(), Never> {
   let last = first.wrapping_add(side).min(height);
   let width = picture.width;
   let width16 = width.div_ceil(16);
-  let rows = last.saturating_sub(first).div_ceil(16);
+  let rows = last.within_limits_subtract(first).div_ceil(16);
   let Ok(capacity) = index(width16.wrapping_mul(rows));
   let mut motion = vec![ColMv::default(); capacity.min(4224)];
 

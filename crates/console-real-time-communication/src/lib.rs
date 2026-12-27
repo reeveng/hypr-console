@@ -1,13 +1,16 @@
 //! Network effects for a persistent line and negotiated, encrypted media.
 //! The application supplies signalling and decides when audio is permitted.
+//! Linux hosts run media requests through `console_operating_system::real_time_communication`.
 
 #![forbid(unsafe_code)]
-#![cfg(target_os = "linux")]
 
 use console_core_effect::portable::Effect;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Service};
 use std::io;
+
+pub mod screen;
+pub mod sound;
 
 pub trait Transport {
   type Connection: Channel;
@@ -29,8 +32,6 @@ pub trait Channel {
 pub trait Peer {
   fn configure(&mut self, change: Set<'_>) -> io::Result<()>;
 }
-
-pub struct Linux;
 
 #[must_use]
 pub struct Connect<'a> {
@@ -120,6 +121,3 @@ impl<Host: Peer> Effect<(), io::Error, Host> for Set<'_> {
     host.configure(self)
   }
 }
-
-pub mod screen;
-pub mod sound;

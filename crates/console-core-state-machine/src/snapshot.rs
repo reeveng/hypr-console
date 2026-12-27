@@ -50,6 +50,16 @@ pub fn snapshot<M: SerializableMachine>(state: &M::State) -> Result<Bytes, Never
 }
 
 pub fn restore<M: SerializableMachine>(bytes: &[u8]) -> Result<M::State, ParseError> {
+  let held = checked_body(bytes)?;
+  let Ok(mut decoder) = Decoder::new(held);
+  marked(&mut decoder)?;
+  let state = decoded::<M>(&mut decoder)?;
+  decoder.finish()?;
+
+  Ok(state)
+}
+
+fn checked_body(bytes: &[u8]) -> Result<&[u8], ParseError> {
   let (held, sum) = match bytes.split_last_chunk::<4>() {
     Some(split) => split,
     None => return Err(ParseError::Truncated),
@@ -57,26 +67,26 @@ pub fn restore<M: SerializableMachine>(bytes: &[u8]) -> Result<M::State, ParseEr
   let Ok(computed) = crc32::of(held);
 
   match computed.cmp(&u32::from_be_bytes(*sum)) {
-    Ordering::Equal => {}
-    Ordering::Less | Ordering::Greater => return Err(ParseError::Corrupt),
+    Ordering::Equal => Ok(held),
+    Ordering::Less | Ordering::Greater => Err(ParseError::Corrupt),
   }
+}
 
-  let Ok(mut decoder) = Decoder::new(held);
-  let mark = u32::decode(&mut decoder)?;
+fn marked(decoder: &mut Decoder<'_>) -> Result<(), ParseError> {
+  let mark = u32::decode(decoder)?;
 
   match mark.to_be_bytes() {
-    MARK => {}
-    _ => return Err(ParseError::NotASnapshot),
+    MARK => Ok(()),
+    _ => Err(ParseError::NotASnapshot),
   }
+}
 
+fn decoded<M: SerializableMachine>(decoder: &mut Decoder<'_>) -> Result<M::State, ParseError> {
   let written = decoder.byte()?;
   let version = Version(written);
-  let state = match version.0.cmp(&M::VERSION.0) {
-    Ordering::Equal => M::State::decode(&mut decoder),
-    Ordering::Less | Ordering::Greater => M::migrate(version, &mut decoder),
-  }?;
 
-  decoder.finish()?;
-
-  Ok(state)
+  match version.0.cmp(&M::VERSION.0) {
+    Ordering::Equal => M::State::decode(decoder),
+    Ordering::Less | Ordering::Greater => M::migrate(version, decoder),
+  }
 }

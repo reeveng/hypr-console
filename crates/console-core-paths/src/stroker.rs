@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::{FiniteF32, Path, Point, Transform};
 use crate::{StrictNormalized, StrictNum};
 use alloc::vec::Vec;
@@ -417,8 +418,8 @@ impl PathStroker {
 
     let Ok(()) = self.outer.clear();
     let Ok(()) = self.outer.reserve(CapacityHint {
-      verbs: verbs.saturating_mul(3),
-      points: points.saturating_mul(3),
+      verbs: verbs.within_limits_multiply(3),
+      points: points.within_limits_multiply(3),
     });
 
     let Ok(()) = self.cusper.clear();
@@ -432,7 +433,7 @@ impl PathStroker {
     let Ok(mut iter) = path.segments();
     let Ok(()) = iter.set_auto_close(crate::ContourClosure::AddClosingLine);
 
-    for _ in 0..verbs.saturating_mul(2) {
+    for _ in 0..verbs.within_limits_multiply(2) {
       let segment = match iter.next() {
         Some(segment) => segment,
         None => break,
@@ -2457,8 +2458,8 @@ fn pt_to_line(
   let Ok(denom) = dxy.dot(dxy);
   let t = numer / denom;
 
-  Ok(match RangeMembership::from((0.0..=1.0).contains(&t)) {
-    RangeMembership::Within => {
+  Ok(match console_core_arithmetic::checked_in(t, 0.0..=1.0) {
+    Ok(_) => {
       let Ok(hit) = Point::from_xy(
         line_start.x * (1.0 - t) + line_end.x * t,
         line_start.y * (1.0 - t) + line_end.y * t,
@@ -2467,7 +2468,7 @@ fn pt_to_line(
 
       distance_to_sqd
     }
-    RangeMembership::Outside => {
+    Err(_) => {
       let Ok(distance_to_sqd) = pt.distance_to_sqd(line_start);
 
       distance_to_sqd
@@ -2673,7 +2674,7 @@ fn check_cubic_linear(
           None => break,
         };
         *slot = point;
-        count = count.saturating_add(1);
+        count = count.within_limits_add(1);
       }
       (Equality::Equal, _) | (_, Equality::Equal) => {}
     }
@@ -2732,20 +2733,6 @@ fn verify_cubic_controls(probes: &[LineProbe<'_>]) -> Result<crate::CubicInLineA
   });
 
   Ok(crate::CubicInLineAnswer::from(all_on_line))
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
 }
 
 #[cfg(test)]

@@ -11,8 +11,8 @@ path = "src/lib.rs"
 
 [features]
 default = ["programs", "std"]
-programs = ["dep:console-program-contract", "dep:console-core-iteration", "console-core-state-machine/alloc"]
-std = ["console-program-contract?/std"]
+programs = ["dep:console-core-iteration", "console-core-state-machine/alloc"]
+std = ["console-program-contract/std"]
 background-jobs = ["programs", "std", "console-core-effect/host"]
 
 [[test]]
@@ -24,8 +24,9 @@ name = "the_simulation"
 required-features = ["programs"]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-time.workspace = true
-console-program-contract = { path = "../console-program-contract", default-features = false, optional = true }
+console-program-contract = { path = "../console-program-contract", default-features = false }
 console-core-effect.workspace = true
 console-core-iteration = { workspace = true, optional = true }
 console-core-never.workspace = true

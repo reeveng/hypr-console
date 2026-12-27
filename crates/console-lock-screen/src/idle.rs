@@ -1,5 +1,6 @@
 //! Inactivity preferences shared by Settings and the idle service.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_battery::PowerSource;
 use console_core_atomic_writes::Effect;
 use console_core_never::Never;
@@ -52,7 +53,7 @@ impl Delay {
   }
 
   pub fn milliseconds(self) -> Result<Option<u32>, Never> {
-    Ok(self.0.map(|seconds| seconds.saturating_mul(1000)))
+    Ok(self.0.map(|seconds| seconds.within_limits_multiply(1000)))
   }
 
   pub fn custom(text: &str) -> Result<Self, InvalidDelay> {

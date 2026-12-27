@@ -1,5 +1,6 @@
 //! Flowchart render configuration preparation.
 
+use console_core_iteration::reject::*;
 use crate::flowchart::FlowchartConfigView;
 use crate::text::{TextStyle, WrapMode};
 
@@ -193,7 +194,7 @@ pub(crate) fn flowchart_node_label_fill_config_override(
     let node_text_color = theme_variables
         .and_then(|variables| variables.get("nodeTextColor"))
         .and_then(serde_json::Value::as_str)
-        .filter(|color| !color.is_empty());
+        .reject(|color| color.is_empty());
 
     let owns = |path| effective_config.config_paint_overrides_typed_default(path);
 
@@ -221,6 +222,6 @@ pub(crate) fn flowchart_node_label_fill_config_override(
     theme_variables
         .and_then(|variables| variables.get("primaryTextColor"))
         .and_then(serde_json::Value::as_str)
-        .filter(|primary_text_color| *primary_text_color == node_text_color_2)
+        .reject(|primary_text_color| *primary_text_color != node_text_color_2)
         .is_some_and(|_| owns(PRIMARY_TEXT_COLOR))
 }

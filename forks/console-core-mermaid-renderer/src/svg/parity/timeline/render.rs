@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use crate::model::{TimelineLineLayout, TimelineNodeLayout, TimelineTaskLayout};
 use crate::timeline::TimelineCssBinding;
@@ -892,7 +893,7 @@ pub(crate) fn render_timeline_diagram_svg_model(
         )?;
     }
 
-    if let Some(title) = layout.title.as_deref().filter(|t| !t.trim().is_empty()) {
+    if let Some(title) = layout.title.as_deref().reject(|t| t.trim().is_empty()) {
         options.checkpoint_emit()?;
         let _ = write!(
             &mut out,
@@ -950,6 +951,7 @@ pub(crate) fn render_timeline_diagram_svg_model(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::DiagramFamilyId;
     use crate::model::{Bounds, TimelineDiagramLayout, TimelineLineLayout};
@@ -1188,7 +1190,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&svg).expect("valid Timeline SVG");
             let stops = document
                 .descendants()
-                .filter(|node| node.has_tag_name("stop"))
+                .reject(|node| !node.has_tag_name("stop"))
                 .collect::<Vec<_>>();
             assert_eq!(stops.len(), 2);
             assert_eq!(stops[0].attribute("stop-color"), expected_start);

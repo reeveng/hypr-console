@@ -1,3 +1,6 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::diagrams::scan::{
@@ -497,7 +500,7 @@ fn parse_journey_semantic_source(
                 let rest = after_header.trim_start();
 
                 if !rest.is_empty() {
-                    let start = header_start.wrapping_add("journey".len()).wrapping_add(after_header.len().saturating_sub(rest.len()));
+                    let start = header_start.wrapping_add("journey".len()).wrapping_add(after_header.len().within_limits_subtract(rest.len()));
                     first_error.get_or_insert_with(|| {
                         Error::diagram_parse_exact(
                             diagram_type.to_string(),
@@ -527,7 +530,7 @@ fn parse_journey_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("title");
                     if let Some(value) = spanned_keyword_value(line, line_start, "title") {
@@ -550,7 +553,7 @@ fn parse_journey_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accTitle");
                     if let Some(value) = spanned_colon_value(line, line_start, "accTitle") {
@@ -573,7 +576,7 @@ fn parse_journey_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accDescr");
                     if let Some(value) = spanned_colon_value(line, line_start, "accDescr") {
@@ -598,7 +601,7 @@ fn parse_journey_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accDescr");
                     push_journey_payload_fact_spanned(
@@ -639,7 +642,7 @@ fn parse_journey_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                     && let Some(value) = spanned_keyword_value(line, line_start, "section")
                 {
                     let section_text = value.text.split(':').next().unwrap_or("").trim();
@@ -682,7 +685,7 @@ fn parse_journey_semantic_source(
         #[cfg(feature = "editor-facts")]
         if let Some(facts) = editor_facts
             .as_mut()
-            .filter(|_| editor_demand.captures_rich())
+            .reject(|_| !editor_demand.captures_rich())
         {
             let task_start = line_start + task_name_source.find(task_name).unwrap_or(0);
             let task_end = task_start + task_name.len();
@@ -727,12 +730,12 @@ fn parse_journey_semantic_source(
         #[cfg(feature = "editor-facts")]
         if let Some(facts) = editor_facts
             .as_mut()
-            .filter(|_| editor_demand.captures_rich())
+            .reject(|_| !editor_demand.captures_rich())
         {
             let rest_source = &stripped[colon + ':'.len_utf8()..];
             let rest = rest_source.trim_start();
             let rest_start =
-                line_start + colon + ':'.len_utf8() + rest_source.len().saturating_sub(rest.len());
+                line_start + colon + ':'.len_utf8() + rest_source.len().within_limits_subtract(rest.len());
             let score_end = rest.find(':').unwrap_or(rest.len());
             let score_text = rest[..score_end].trim();
             if !score_text.is_empty() {

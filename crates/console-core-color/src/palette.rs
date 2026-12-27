@@ -1,5 +1,6 @@
 //! Parse a palette, apply a theme, and extract the colors a surface needs.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -14,15 +15,15 @@ pub fn read(said: &str) -> Result<BTreeMap<String, String>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| line.trim_end().split_once('='))
-      .filter(|(name, _)| {
-        !name.is_empty()
-          && name
+      .flat_map(|line| line.trim_end().split_once('='))
+      .reject(|(name, _)| {
+        name.is_empty()
+          || !name
             .chars()
             .all(|letter| letter.is_alphanumeric() || letter == '_')
       })
-      .filter(|(_, color)| {
-        color.len() == 6 && color.chars().all(|letter| letter.is_ascii_hexdigit())
+      .reject(|(_, color)| {
+        color.len() != 6 || !color.chars().all(|letter| letter.is_ascii_hexdigit())
       })
       .map(|(name, color)| (name.to_string(), color.to_lowercase()))
       .collect(),
@@ -111,15 +112,8 @@ pub struct Wearing {
 
 impl Wearing {
   pub fn out_of(spent: &BTreeMap<String, String>) -> Result<Wearing, PaletteError> {
-    let panel = find_color(spent, "panel")?;
-    let text = find_color(spent, "text")?;
-    let edge = find_color(spent, "edge")?;
-    let soft = find_color(spent, "soft")?;
-    let coral = find_color(spent, "coral")?;
-    let ground = find_color(spent, "ground")?;
-    let fill = find_color(spent, "fill")?;
-    let night = find_color(spent, "night")?;
-    let pink = find_color(spent, "pink")?;
+    let (panel, text, edge, soft, coral) = leading_colors(spent)?;
+    let (ground, fill, night, pink) = trailing_colors(spent)?;
 
     Ok(Wearing {
       panel,
@@ -139,6 +133,29 @@ impl Wearing {
 
     Self::out_of(&spent).map_err(WearingError::Palette)
   }
+}
+
+fn leading_colors(
+  spent: &BTreeMap<String, String>,
+) -> Result<(Oklch, Oklch, Oklch, Oklch, Oklch), PaletteError> {
+  let panel = find_color(spent, "panel")?;
+  let text = find_color(spent, "text")?;
+  let edge = find_color(spent, "edge")?;
+  let soft = find_color(spent, "soft")?;
+  let coral = find_color(spent, "coral")?;
+
+  Ok((panel, text, edge, soft, coral))
+}
+
+fn trailing_colors(
+  spent: &BTreeMap<String, String>,
+) -> Result<(Oklch, Oklch, Oklch, Oklch), PaletteError> {
+  let ground = find_color(spent, "ground")?;
+  let fill = find_color(spent, "fill")?;
+  let night = find_color(spent, "night")?;
+  let pink = find_color(spent, "pink")?;
+
+  Ok((ground, fill, night, pink))
 }
 
 pub fn find_color(

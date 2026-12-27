@@ -1009,6 +1009,7 @@ impl Iterator for Lexer<'_> {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::Lexer;
 
     #[test]
@@ -1032,7 +1033,7 @@ mod tests {
             .take(16)
             .collect();
         assert!(events.len() < 16, "EOF must terminate after its diagnostic");
-        assert_eq!(events.iter().filter(|event| event.is_err()).count(), 1);
+        assert_eq!(events.iter().reject(|event| !event.is_err()).count(), 1);
     }
 
     #[test]
@@ -1044,7 +1045,7 @@ mod tests {
             events.len() < 32,
             "recovery must consume the rejected brace"
         );
-        assert_eq!(events.iter().filter(|event| event.is_err()).count(), 1);
+        assert_eq!(events.iter().reject(|event| !event.is_err()).count(), 1);
         assert!(
             events.iter().any(|event| {
                 matches!(event, Ok((_, super::Tok::Name(name), _)) if name == "B")

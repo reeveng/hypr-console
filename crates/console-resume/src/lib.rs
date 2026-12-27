@@ -73,23 +73,10 @@ pub const SAVE_EVERY: Flag = Flag {
 #[derive(Debug)]
 pub enum Unresumed {
   InvalidName(String),
-  Making(std::path::PathBuf, std::io::Error),
-  Unwritten(console_core_atomic_writes::Unwritten),
-  Read(std::path::PathBuf, String),
-  Unparsed(std::path::PathBuf, serde_json::Error),
-  Removing(std::path::PathBuf, std::io::Error),
-  Query(console_compositor::HyprctlError),
-  Unsaid(String, std::io::Error),
-  SaidNothing(String),
-  Untitled(String),
-  StillOpen,
-  WindowCheckpoint,
-  WindowCommands(console_concurrency::Error),
-  Ending(String),
-  NoSetup(std::path::PathBuf),
-  NoDisplays,
-  DisplaysChanged,
-  ApplyingSetup(String),
+  File(FileFailure),
+  Process(ProcessFailure),
+  Windows(WindowsFailure),
+  Setup(SetupFailure),
 }
 
 impl std::fmt::Display for Unresumed {
@@ -98,36 +85,101 @@ impl std::fmt::Display for Unresumed {
       Unresumed::InvalidName(name) => {
         write!(to, "session name {name:?} must be one path component")
       }
-      Unresumed::Making(at, fault) => write!(to, "{}: making it: {fault}", at.display()),
-      Unresumed::Unwritten(fault) => write!(to, "{fault}"),
-      Unresumed::Read(at, fault) => {
+      Self::File(fault) => fault.fmt(to),
+      Self::Process(fault) => fault.fmt(to),
+      Self::Windows(fault) => fault.fmt(to),
+      Self::Setup(fault) => fault.fmt(to),
+    }
+  }
+}
+
+#[derive(Debug)]
+pub enum FileFailure {
+  Making(std::path::PathBuf, std::io::Error),
+  Unwritten(console_core_atomic_writes::Unwritten),
+  Read(std::path::PathBuf, String),
+  Unparsed(std::path::PathBuf, serde_json::Error),
+  Removing(std::path::PathBuf, std::io::Error),
+}
+
+impl std::fmt::Display for FileFailure {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Making(at, fault) => write!(to, "{}: making it: {fault}", at.display()),
+      Self::Unwritten(fault) => write!(to, "{fault}"),
+      Self::Read(at, fault) => {
         write!(to, "{}: reading it: {fault}", at.display())
       }
-      Unresumed::Unparsed(at, fault) => {
+      Self::Unparsed(at, fault) => {
         write!(to, "{}: reading it: {fault}", at.display())
       }
-      Unresumed::Removing(at, fault) => {
+      Self::Removing(at, fault) => {
         write!(to, "{}: removing it: {fault}", at.display())
       }
-      Unresumed::Query(fault) => write!(to, "{fault}"),
-      Unresumed::Unsaid(at, fault) => write!(to, "{at}: {fault}"),
-      Unresumed::SaidNothing(at) => write!(to, "{at}: it is empty"),
-      Unresumed::Untitled(at) => write!(to, "{at}: it points at nothing with a name"),
-      Unresumed::StillOpen => write!(
+    }
+  }
+}
+
+#[derive(Debug)]
+pub enum ProcessFailure {
+  Unsaid(String, std::io::Error),
+  SaidNothing(String),
+  Untitled(String),
+  WindowCommands(console_concurrency::Error),
+}
+
+impl std::fmt::Display for ProcessFailure {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Unsaid(at, fault) => write!(to, "{at}: {fault}"),
+      Self::SaidNothing(at) => write!(to, "{at}: it is empty"),
+      Self::Untitled(at) => write!(to, "{at}: it points at nothing with a name"),
+      Self::WindowCommands(fault) => write!(to, "reading open window commands: {fault}"),
+    }
+  }
+}
+
+#[derive(Debug)]
+pub enum WindowsFailure {
+  Query(console_compositor::HyprctlError),
+  StillOpen,
+  WindowCheckpoint,
+  Ending(String),
+}
+
+impl std::fmt::Display for WindowsFailure {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Query(fault) => write!(to, "{fault}"),
+      Self::StillOpen => write!(
         to,
         "something would not close, so what was saved is not put back"
       ),
-      Unresumed::WindowCheckpoint => write!(to, "could not save the open windows"),
-      Unresumed::WindowCommands(fault) => write!(to, "reading open window commands: {fault}"),
-      Unresumed::Ending(why) => write!(to, "ending the session: {why}"),
-      Unresumed::NoSetup(at) => {
+      Self::WindowCheckpoint => write!(to, "could not save the open windows"),
+      Self::Ending(why) => write!(to, "ending the session: {why}"),
+    }
+  }
+}
+
+#[derive(Debug)]
+pub enum SetupFailure {
+  NoSetup(std::path::PathBuf),
+  NoDisplays,
+  DisplaysChanged,
+  ApplyingSetup(String),
+}
+
+impl std::fmt::Display for SetupFailure {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::NoSetup(at) => {
         write!(to, "{}: no setup for the connected displays", at.display())
       }
-      Unresumed::NoDisplays => write!(to, "there are no active displays to save"),
-      Unresumed::DisplaysChanged => {
+      Self::NoDisplays => write!(to, "there are no active displays to save"),
+      Self::DisplaysChanged => {
         write!(to, "the connected displays changed during the operation")
       }
-      Unresumed::ApplyingSetup(fault) => write!(to, "restoring the display setup: {fault}"),
+      Self::ApplyingSetup(fault) => write!(to, "restoring the display setup: {fault}"),
     }
   }
 }
@@ -136,6 +188,6 @@ impl std::error::Error for Unresumed {}
 
 impl From<console_compositor::HyprctlError> for Unresumed {
   fn from(fault: console_compositor::HyprctlError) -> Self {
-    Unresumed::Query(fault)
+    Unresumed::Windows(WindowsFailure::Query(fault))
   }
 }

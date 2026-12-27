@@ -6,6 +6,7 @@
 //! it is, so a table that cannot be built is a fault the caller of `try_new`
 //! meets and not a panic the first time a packet reaches it.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use core::cmp::Ordering;
 
 use console_core_byte_streams::ReadBitsLtr;
@@ -629,11 +630,11 @@ fn signed_value(digits: (u16, u16)) -> Sure<f32> {
 
   match half.cmp(&digit) {
     Ordering::Greater => {
-      let Ok(magnitude) = iquant(half.saturating_sub(digit));
+      let Ok(magnitude) = iquant(half.within_limits_subtract(digit));
 
       Ok(-magnitude)
     }
-    Ordering::Less | Ordering::Equal => iquant(digit.saturating_sub(half)),
+    Ordering::Less | Ordering::Equal => iquant(digit.within_limits_subtract(half)),
   }
 }
 

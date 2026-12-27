@@ -1,6 +1,9 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use super::{Error, ImageRef, ImageRefMut, PixelPosition, pixel_offset};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
@@ -332,20 +335,20 @@ impl Shade<'_> {
     let Ok(row) = AxisPosition::classify([position.y, self.size.height]);
     let Ok(stencil) = Stencil::for_edges([column, row]);
     let xs = [
-      position.x.saturating_sub(1),
+      position.x.within_limits_subtract(1),
       position.x,
       position
         .x
-        .saturating_add(1)
-        .min(self.size.width.saturating_sub(1)),
+        .within_limits_add(1)
+        .min(self.size.width.within_limits_subtract(1)),
     ];
     let ys = [
-      position.y.saturating_sub(1),
+      position.y.within_limits_subtract(1),
       position.y,
       position
         .y
-        .saturating_add(1)
-        .min(self.size.height.saturating_sub(1)),
+        .within_limits_add(1)
+        .min(self.size.height.within_limits_subtract(1)),
     ];
     let mut horizontal = 0_i16;
     let mut vertical = 0_i16;
@@ -356,16 +359,16 @@ impl Shade<'_> {
           (0, 0) => {}
           _ => {
             let Ok(alpha) = self.input.alpha_at(PixelPosition { x, y });
-            horizontal = horizontal.saturating_add(wx.saturating_mul(alpha));
-            vertical = vertical.saturating_add(wy.saturating_mul(alpha));
+            horizontal = horizontal.within_limits_add(wx.within_limits_multiply(alpha));
+            vertical = vertical.within_limits_add(wy.within_limits_multiply(alpha));
           }
         }
       }
     }
 
     let gradient = [
-      f32::from(horizontal.saturating_neg()),
-      f32::from(vertical.saturating_neg()),
+      f32::from(horizontal.within_limits_reverse_sign()),
+      f32::from(vertical.within_limits_reverse_sign()),
     ];
     let [x, y] = gradient;
 
@@ -447,7 +450,7 @@ enum AxisPosition {
 
 impl AxisPosition {
   fn classify([position, span]: [u32; 2]) -> Result<Self, Never> {
-    Ok(match (position, position == span.saturating_sub(1)) {
+    Ok(match (position, position == span.within_limits_subtract(1)) {
       (0, _) => Self::Start,
       (_, true) => Self::End,
       (_, false) => Self::Interior,

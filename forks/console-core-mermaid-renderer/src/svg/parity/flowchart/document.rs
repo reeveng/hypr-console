@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::SvgDiagramId;
 use super::super::root_svg;
 use super::super::util::escape_xml_into;
@@ -63,13 +64,13 @@ pub(super) fn prepare_flowchart_svg_document(
         .acc_title
         .as_deref()
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty());
+        .reject(|s| s.is_empty());
     let acc_descr = request
         .model
         .acc_descr
         .as_deref()
         .map(|s| s.trim_end_matches('\n'))
-        .filter(|s| !s.trim().is_empty());
+        .reject(|s| s.trim().is_empty());
     FlowchartSvgDocument {
         diagram_id: request.diagram_id,
         diagram_type: request.diagram_type,

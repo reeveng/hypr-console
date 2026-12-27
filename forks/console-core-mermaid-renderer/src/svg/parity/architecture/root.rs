@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::fmt::Write as _;
 
 use super::super::{SvgDiagramId, SvgOutput, escape_attr_display, escape_xml_display, root_svg};
@@ -16,16 +17,16 @@ pub(super) fn architecture_a11y_nodes(
 ) -> ArchitectureA11y {
     let aria_labelledby = acc_title
         .map(str::trim)
-        .filter(|t| !t.is_empty())
+        .reject(|t| t.is_empty())
         .map(|_| format!("chart-title-{diagram_id}"));
     let aria_describedby = acc_descr
         .map(str::trim)
-        .filter(|t| !t.is_empty())
+        .reject(|t| t.is_empty())
         .map(|_| format!("chart-desc-{diagram_id}"));
 
     let mut nodes = String::new();
 
-    match acc_title.map(str::trim).filter(|t| !t.is_empty()) {
+    match acc_title.map(str::trim).reject(|t| t.is_empty()) {
         Some(t) => {
             let _ = write!(
                 &mut nodes,
@@ -37,7 +38,7 @@ pub(super) fn architecture_a11y_nodes(
         ::core::option::Option::None => {},
     }
 
-    match acc_descr.map(str::trim).filter(|t| !t.is_empty()) {
+    match acc_descr.map(str::trim).reject(|t| t.is_empty()) {
         Some(d) => {
             let _ = write!(
                 &mut nodes,

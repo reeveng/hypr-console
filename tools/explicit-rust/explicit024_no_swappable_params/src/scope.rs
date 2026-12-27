@@ -1,4 +1,5 @@
 //! Check the source that can name a private item, including disabled code.
+use console_core_arithmetic::WithinLimitsSubtract;
 use clippy_utils::macros::macro_backtrace;
 use clippy_utils::visitors::for_each_expr_without_closures;
 use rustc_hir::{
@@ -388,7 +389,7 @@ fn lint_cfg(tokens: &[&str]) -> bool {
             false
         }
         ")" => {
-            nesting = nesting.saturating_sub(1);
+            nesting = nesting.within_limits_subtract(1);
             false
         }
         "," => nesting == 0,

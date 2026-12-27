@@ -83,7 +83,7 @@ fn promises(path: &str) -> Option<&'static str> {
         ),
         "unchecked_add" | "unchecked_sub" | "unchecked_mul" | "unchecked_neg" | "unchecked_shl"
         | "unchecked_shr" | "unchecked_div" | "unchecked_rem" => Some(
-            "arithmetic with the overflow declared away; `checked_*`, `saturating_*` and `wrapping_*` each name a policy",
+            "arithmetic with the overflow declared away; `checked_*`, `within_limits_*` and `wrapping_*` each name a policy",
         ),
         _ => None,
     }

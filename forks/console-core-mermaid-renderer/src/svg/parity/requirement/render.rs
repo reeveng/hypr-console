@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::roughjs_common::RoughRectSpec;
 use super::super::roughjs_common::parse_hex_color_to_srgba as roughjs_parse_hex_color_to_srgba;
 use super::super::*;
@@ -410,7 +411,7 @@ pub(crate) fn render_requirement_diagram_svg_model(
         };
     let diagram_title_2 = diagram_title
         .map(str::trim)
-        .filter(|title| !title.is_empty());
+        .reject(|title| title.is_empty());
     let title_position = diagram_title_2.map(|title| {
         let x = (content_bounds.min_x + content_bounds.max_x) / 2.0;
         let y = -render_settings.title_top_margin;
@@ -441,7 +442,7 @@ pub(crate) fn render_requirement_diagram_svg_model(
         .acc_title
         .as_deref()
         .map(str::trim)
-        .filter(|t| !t.is_empty())
+        .reject(|t| t.is_empty())
     {
         aria_labelledby = Some(format!("chart-title-{diagram_id}"));
         let _ = write!(
@@ -456,7 +457,7 @@ pub(crate) fn render_requirement_diagram_svg_model(
         .acc_descr
         .as_deref()
         .map(str::trim)
-        .filter(|d| !d.is_empty())
+        .reject(|d| d.is_empty())
     {
         aria_describedby = Some(format!("chart-desc-{diagram_id}"));
         let _ = write!(
@@ -504,7 +505,7 @@ pub(crate) fn render_requirement_diagram_svg_model(
 
             if let Some(label) = prepared_edges
                 .get(&edge_identity(edge))
-                .filter(|label| label.has_label)
+                .reject(|label| !label.has_label)
             {
                 expected_text_terminals.push(crate::requirement::RequirementTextTerminalId::edge(
                     &label.rendered_id,
@@ -1401,6 +1402,7 @@ fn push_requirement_shadow_defs(out: &mut impl SvgOutput, diagram_id: &str, floo
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::super::*;
     use crate::DiagramFamilyId;
     use crate::environment::{RenderEnvironment, TextMeasurementPhase};
@@ -2115,9 +2117,9 @@ mod tests {
         let document = crate::xml_dom::Document::parse(&svg).expect("valid Requirement SVG");
         let edge_label_max_widths = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("div")
-                    && node
+            .reject(|node| {
+                !node.has_tag_name("div")
+                    || !node
                         .attribute("class")
                         .unwrap_or_default()
                         .split_whitespace()

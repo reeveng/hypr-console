@@ -2,6 +2,7 @@
 //!
 //! Mainly for internal use. Do not rely on it!
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::{Point, Transform};
 use crate::{StrictNormalized, StrictNum};
 use console_core_computer_concepts::Equality;
@@ -864,7 +865,7 @@ impl Conic {
         ::core::option::Option::Some(::core::cmp::Ordering::Greater)
         | ::core::option::Option::None => {
           error *= 0.25;
-          depth = depth.saturating_add(1);
+          depth = depth.within_limits_add(1);
         }
       }
     }
@@ -887,7 +888,7 @@ impl Conic {
       }
 
       conics = next;
-      count = count.saturating_mul(2);
+      count = count.within_limits_multiply(2);
     }
 
     let [start, rest @ ..] = points;
@@ -917,7 +918,7 @@ impl Conic {
           *end = original_control;
         }
 
-        let Ok(last) = index(u64::from(count.saturating_sub(1)));
+        let Ok(last) = index(u64::from(count.within_limits_subtract(1)));
 
         {
           match pairs.get_mut(last) {
@@ -1086,7 +1087,7 @@ impl Conic {
     let count = match (partial, output.next()) {
       (Some(conic), Some(slot)) => {
         *slot = conic;
-        quadrant.saturating_add(1)
+        quadrant.within_limits_add(1)
       }
       (None, _) | (Some(_), None) => quadrant,
     };
@@ -1132,9 +1133,9 @@ fn arc_quadrant(Point { x, y }: Point) -> Result<u8, Never> {
 fn partial_arc([start, end]: [Point; 2]) -> Result<Option<Conic>, Never> {
   let Ok(dot) = start.dot(end);
 
-  match RangeMembership::from((0.0..1.0).contains(&dot)) {
-    RangeMembership::Within => {}
-    RangeMembership::Outside => return Ok(None),
+  match console_core_arithmetic::checked_in(dot, 0.0..1.0) {
+    Ok(_) => {}
+    Err(_) => return Ok(None),
   }
 
   let mut control = start + end;
@@ -1187,20 +1188,6 @@ impl AutoConicToQuads {
       points: output,
       len,
     }))
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }
 

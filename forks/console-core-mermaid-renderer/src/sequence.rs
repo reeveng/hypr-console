@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::Result;
 use crate::model::{LayoutCluster, LayoutNode, SequenceDiagramLayout};
 use crate::resources::OperationWorkMeter;
@@ -376,7 +378,7 @@ fn sequence_text_work_units_controlled(
     let mut label_index = 0usize;
     let mut include = |label_work: Option<usize>| -> Result<bool> {
         checkpoints.checkpoint_loop(label_index)?;
-        label_index = label_index.saturating_add(1);
+        label_index = label_index.within_limits_add(1);
 
         let label_work_2 = match label_work {
             Some(matched_label_work) => matched_label_work,
@@ -485,7 +487,7 @@ fn sequence_layout_work_units_controlled(
     for sequence_box in &model.boxes {
         for _ in &sequence_box.actor_keys {
             checkpoints.checkpoint_loop(membership_index)?;
-            membership_index = membership_index.saturating_add(1);
+            membership_index = membership_index.within_limits_add(1);
 
             let next = {
                 let optional_next = box_memberships.checked_add(1);
@@ -980,7 +982,7 @@ pub(crate) fn sequence_render_title<'a>(
     diagram_title: Option<&'a str>,
 ) -> Option<&'a str> {
     if model_title.is_none_or(|t| t.trim().is_empty())
-        && let Some(title) = diagram_title.map(str::trim).filter(|t| !t.is_empty())
+        && let Some(title) = diagram_title.map(str::trim).reject(|t| t.is_empty())
     {
         return Some(title);
     }
@@ -1113,7 +1115,7 @@ mod resource_tests {
         let controls = model
             .messages
             .iter()
-            .filter_map(|message| {
+            .flat_map(|message| {
                 message
                     .control_semantics()
                     .map(|semantics| (message, semantics))

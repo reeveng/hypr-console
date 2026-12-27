@@ -1,5 +1,10 @@
 //! Operation-owned render services and deterministic policy.
 
+use console_core_iteration::reject::*;
+
+#[cfg(test)]
+use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::diagram_theme::{
     DiagramTheme, FontCatalog, FontCatalogFingerprint, FontSourcePolicy, ResolvedThemeAdmission,
     ThemeAdmissionError, ThemeAdmissionPolicy, ThemeHostAdmissionReport,
@@ -358,14 +363,14 @@ impl BuiltinHtmlLineWidth {
     pub(crate) fn push_text(&mut self, text: &str) {
         #[cfg(test)]
         {
-            self.pushed_chunks = self.pushed_chunks.saturating_add(1);
+            self.pushed_chunks = self.pushed_chunks.within_limits_add(1);
         }
 
         match &mut self.source {
             BuiltinHtmlLineWidthSource::Heuristic(line) => line.push_text(text),
             BuiltinHtmlLineWidthSource::Uniform { char_count, .. } => {
                 *char_count =
-                    char_count.saturating_add(text.chars().filter(|ch| *ch != '\u{00ad}').count());
+                    char_count.within_limits_add(text.chars().reject(|ch| *ch == '\u{00ad}').count());
             }
         }
     }
@@ -496,7 +501,7 @@ impl BuiltinInlineRawLineWidth {
             let next_charge = state
                 .grapheme_input_byte_charge
                 .get()
-                .saturating_add(state.pending_grapheme.len().saturating_mul(2));
+                .within_limits_add(state.pending_grapheme.len().within_limits_multiply(2));
             state.grapheme_input_byte_charge.set(next_charge);
         }
 
@@ -677,7 +682,7 @@ impl TextMeasurementRecorder {
     ) {
         let counter = &self.counts[Self::slot(phase, operation, outcome)];
         let _ = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-            Some(count.saturating_add(1))
+            Some(count.within_limits_add(1))
         });
     }
 
@@ -1697,7 +1702,7 @@ fn valid_metrics(request: &HostTextMeasurementRequest<'_>, metrics: &TextMetrics
         && metrics.width >= 0.0
         && metrics.height >= 0.0
         && metrics.line_count > 0
-        && metrics.line_count <= request.text.len().saturating_add(1)
+        && metrics.line_count <= request.text.len().within_limits_add(1)
 }
 
 #[must_use]
@@ -2343,7 +2348,7 @@ impl RenderSession {
             TrustedThemeLane::ALL
                 .iter()
                 .copied()
-                .filter(|lane| usage & lane.usage_mask() != 0),
+                .reject(|lane| usage & lane.usage_mask() == 0),
         )
     }
 

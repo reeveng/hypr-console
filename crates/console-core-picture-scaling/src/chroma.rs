@@ -5,6 +5,7 @@
 //! including an odd width.
 //! WebP rounds halfway samples up. JPEG alternates the direction by column.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,11 +42,11 @@ impl core::error::Error for MismatchedChromaRows {}
 #[inline]
 #[must_use]
 pub fn chroma_2x_rows(row: u32, source_height: u32) -> (u32, u32) {
-  let last = source_height.saturating_sub(1);
+  let last = source_height.within_limits_subtract(1);
   let near = row.wrapping_shr(1);
   let far = match row & 1 {
-    0 => near.saturating_sub(1),
-    _odd_row => near.saturating_add(1),
+    0 => near.within_limits_subtract(1),
+    _odd_row => near.within_limits_add(1),
   };
   (near.min(last), far.min(last))
 }

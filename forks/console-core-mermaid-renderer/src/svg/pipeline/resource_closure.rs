@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use cssparser::{BasicParseErrorKind, Parser, SourceLocation, Token};
 use std::collections::BTreeSet;
 
@@ -66,7 +68,7 @@ impl SvgResourceClosureBuilder {
     }
 
     pub(crate) fn observe_inline_data_resource(&mut self) {
-        self.inline_data_resources = self.inline_data_resources.saturating_add(1);
+        self.inline_data_resources = self.inline_data_resources.within_limits_add(1);
     }
 
     pub(crate) fn observe_inline_css_urls(&mut self, css: &str) -> Result<(), String> {
@@ -173,7 +175,7 @@ fn collect_css_urls<'i>(
                         nested,
                         resources,
                         scope,
-                        depth.saturating_add(1),
+                        depth.within_limits_add(1),
                         error_location,
                     )
                 })?;
@@ -200,7 +202,7 @@ fn observe_url(resources: &mut SvgResourceClosureBuilder, url: &str, scope: CssR
 
     if let Some(fragment) = url_2
         .strip_prefix('#')
-        .filter(|fragment| !fragment.is_empty())
+        .reject(|fragment| fragment.is_empty())
     {
         match scope {
             CssReferenceScope::Concrete => resources.observe_parsed_fragment_reference(fragment),

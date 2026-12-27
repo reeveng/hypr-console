@@ -14,6 +14,8 @@ name = "console_core_character_maps"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-bytes.workspace = true
 console-core-deflate.workspace = true
 console-core-never.workspace = true

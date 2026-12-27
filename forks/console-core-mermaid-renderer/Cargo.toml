@@ -110,6 +110,8 @@ math = [
 ]
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 console-core-time = { path = "../../crates/console-core-time" }
 console-core-bytes = { path = "../../crates/console-core-bytes", features = ["alloc"] }
 console-core-geometry = { path = "../../crates/console-core-geometry" }

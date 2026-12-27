@@ -47,6 +47,8 @@
 //! short panel check could finish first and the daemon would arrive during
 //! teardown. Panel descriptions run alone without the desktop services.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 mod panel_cycles;
 
 use console_core_atomic_writes::LocalFiles;
@@ -58,8 +60,8 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::Duration;
-use console_operating_system_linux::systemd::LocalSystemd;
-use console_operating_system_linux::systemd::{Wrapped, in_a_scope_of_its_own, nothing_left_in};
+use console_operating_system::systemd::LocalSystemd;
+use console_operating_system::systemd::{Wrapped, in_a_scope_of_its_own, nothing_left_in};
 use console_program_lifetime::{Detached, LocalChildren, let_go};
 use console_waiting::clock::{Clock, LiveClock};
 use console_waiting::{Ready, Schedule, until_handed};
@@ -68,7 +70,7 @@ use std::path::PathBuf;
 use std::process::{ChildStderr, ExitCode, ExitStatus, Stdio};
 
 use console_core_arguments::{
-  Flag, Operands, Presence, Subcommand, Takes, ValidationError, read_with,
+  CommandLine, Flag, Operands, Presence, Subcommand, Takes, ValidationError, read_with,
 };
 use console_core_words::Words;
 use console_test_desktop::connection::{Inside, Instance, Outcome};
@@ -259,74 +261,127 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
   let Ok(operands) = line.operands();
   let seconds = line.parsed::<f64>(SECONDS)?;
   let settle = line.parsed::<f64>(SETTLE)?;
-  let path = |flag: Flag| {
-    let Ok(said) = line.value(flag);
 
-    said.map(PathBuf::from)
-  };
-  let word = |flag: Flag| {
-    let Ok(said) = line.value(flag);
+  finish_asked(&line, doing, operands, seconds, settle)
+}
 
-    said.map(str::to_string)
-  };
-  let Ok(open) = line.values(OPEN);
-  let Ok(sample) = line.values(SAMPLE);
-  let Ok(window) = line.presence(WINDOW);
-  let Ok(bare) = line.presence(BARE);
+fn finish_asked(
+  line: &CommandLine<Verb>,
+  doing: Option<Verb>,
+  operands: &[String],
+  seconds: Option<f64>,
+  settle: Option<f64>,
+) -> Result<Arguments, ValidationError> {
   let command = match doing {
     Some(doing_2) => doing_2,
     None => Verb::Run,
   };
+  let Ok(script) = line.value(PRESS);
+  let mut press: Vec<Press> = script
+    .map(str::to_string)
+    .into_iter()
+    .map(Press::Script)
+    .collect();
+  let () = add_program(line, &mut press)?;
 
-  let mut press: Vec<Press> = word(PRESS).into_iter().map(Press::Script).collect();
+  assemble(
+    line,
+    operands,
+    AskedParts {
+      command,
+      seconds,
+      settle,
+      press,
+    },
+  )
+}
 
-  match word(PRESS_ARGV) {
-    Some(value) => {
-      let invalid = || {
-        let Ok(reason) = line.refusal(console_core_arguments::Reason::InvalidValue {
-          of: PRESS_ARGV.spelling,
-          value: value.clone(),
-        });
-        reason
-      };
-      let words_2: Vec<String> = serde_json::from_str(&value).map_err(|_| invalid())?;
-      let (name, arguments) = words_2
-        .split_first()
-        .filter(|(name, _)| !name.is_empty())
-        .ok_or_else(invalid)?;
-      press.push(Press::Program {
-        name: name.clone(),
-        arguments: arguments.to_vec(),
-      });
-    }
-    None => {}
+struct AskedParts {
+  command: Verb,
+  seconds: Option<f64>,
+  settle: Option<f64>,
+  press: Vec<Press>,
+}
+
+fn add_program(line: &CommandLine<Verb>, press: &mut Vec<Press>) -> Result<(), ValidationError> {
+  match line.value(PRESS_ARGV) {
+    Ok(Some(value)) => push_program(line, press, value.to_string()),
+    Ok(None) => Ok(()),
   }
+}
+
+fn push_program(
+  line: &CommandLine<Verb>,
+  press: &mut Vec<Press>,
+  value: String,
+) -> Result<(), ValidationError> {
+  let invalid = || {
+    let Ok(reason) = line.refusal(console_core_arguments::Reason::InvalidValue {
+      of: PRESS_ARGV.spelling,
+      value: value.clone(),
+    });
+
+    reason
+  };
+  let words = serde_json::from_str::<Vec<String>>(&value).map_err(|_| invalid())?;
+  let (name, arguments) = words
+    .split_first()
+    .reject(|(name, _)| name.is_empty())
+    .ok_or_else(invalid)?;
+  press.push(Press::Program {
+    name: name.clone(),
+    arguments: arguments.to_vec(),
+  });
+
+  Ok(())
+}
+
+fn assemble(
+  line: &CommandLine<Verb>,
+  operands: &[String],
+  parts: AskedParts,
+) -> Result<Arguments, ValidationError> {
+  let Ok(open) = line.values(OPEN);
+  let Ok(sample) = line.values(SAMPLE);
+  let Ok(window) = line.presence(WINDOW);
+  let Ok(bare) = line.presence(BARE);
+  let count = line.parsed::<NonZeroU64>(PRESS_COUNT)?;
+  let Ok(press_count) = chosen_count(count);
+  let Ok(screen) = screen_of(window);
+  let Ok(until) = line.value(UNTIL);
+  let Ok(clients) = line.value(CLIENTS);
+  let Ok(monitors) = line.value(MONITORS);
+  let Ok(then) = line.value(THEN);
 
   Ok(Arguments {
-    command,
+    command: parts.command,
     file: operands.first().map(PathBuf::from),
-    seconds,
-    settle,
-    until: path(UNTIL),
-    clients: path(CLIENTS),
-    monitors: path(MONITORS),
+    seconds: parts.seconds,
+    settle: parts.settle,
+    until: until.map(PathBuf::from),
+    clients: clients.map(PathBuf::from),
+    monitors: monitors.map(PathBuf::from),
     open: open.to_vec(),
-    press,
-    then: word(THEN),
-    press_count: {
-      let match_value = { line.parsed::<NonZeroU64>(PRESS_COUNT)? };
-
-      match match_value {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => NonZeroU64::MIN,
-      }
-    },
+    press: parts.press,
+    then: then.map(str::to_string),
+    press_count,
     sample: sample.to_vec(),
-    screen: match window {
-      Presence::Present => Screen::InAWindow,
-      Presence::Absent => Screen::Headless,
-    },
+    screen,
     bare: bare == Presence::Present,
+  })
+}
+
+fn chosen_count(count: Option<NonZeroU64>) -> Result<NonZeroU64, Never> {
+  Ok(match count {
+    Some(present) => present,
+    None => NonZeroU64::MIN,
+  })
+}
+
+fn screen_of(window: Presence) -> Result<Screen, Never> {
+  Ok(match window {
+    Presence::Present => Screen::InAWindow,
+    Presence::Absent => Screen::Headless,
   })
 }
 
@@ -356,47 +411,81 @@ impl From<DesktopCompletion> for ExitCode {
 }
 
 fn main() -> ExitCode {
+  let Ok(early) = early_exit();
+
+  match early {
+    Some(code) => code,
+    None => {
+      let Ok(code) = desktop_exit();
+      code
+    }
+  }
+}
+
+fn early_exit() -> Result<Option<ExitCode>, Never> {
   let invoked_as = std::env::args_os().next().map(PathBuf::from);
 
   match invoked_as
     .as_deref()
-    .filter(|at| at.file_name().is_some_and(|name| name == nested::START))
+    .reject(|at| !at.file_name().is_some_and(|name| name == nested::START))
   {
     Some(at) => {
       let Ok(code) = report_helper(nested::start_session(at));
-      return code;
-    }
-    None => {}
-  }
 
+      Ok(Some(code))
+    }
+    None => panel_cycles_exit(),
+  }
+}
+
+fn panel_cycles_exit() -> Result<Option<ExitCode>, Never> {
   let words: Vec<String> = std::env::args().skip(1).collect();
 
-  match words.as_slice() {
-    [verb, count, saved, program, arguments @ ..] => match verb.as_str() {
-      "panel-cycles" => {
-        let Ok(code) = report_helper(panel_cycles::run(panel_cycles::Request {
-          count,
-          save_to: saved.as_ref(),
-          program,
-          arguments,
-        }));
-        return code;
-      }
-      _ => {}
-    },
-    _ => {}
-  }
+  let panel_request = words
+    .split_first()
+    .reject(|(verb, _)| *verb != "panel-cycles")
+    .map(|(_, rest)| rest);
 
+  match panel_request {
+    Some([count, saved, program, arguments @ ..]) => {
+      let Ok(code) = report_helper(panel_cycles::run(panel_cycles::Request {
+        count,
+        save_to: saved.as_ref(),
+        program,
+        arguments,
+      }));
+
+      Ok(Some(code))
+    }
+    Some(_) | None => Ok(None),
+  }
+}
+
+fn desktop_exit() -> Result<ExitCode, Never> {
+  let words: Vec<String> = std::env::args().skip(1).collect();
   let asked = match asked(&words) {
     Ok(asked) => asked,
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return ExitCode::from(code);
+      return Ok(ExitCode::from(code));
     }
   };
+  let done = dispatch(&asked);
+  let finished = finish_stage(&asked, done);
 
-  let done = match asked.command {
+  Ok(match finished {
+    Ok(completion) => ExitCode::from(completion),
+    Err(why) => {
+      eprintln!("{why}");
+
+      ExitCode::FAILURE
+    }
+  })
+}
+
+fn dispatch(asked: &Arguments) -> Result<DesktopCompletion, Unnested> {
+  match asked.command {
     Verb::Clean => clean(),
     Verb::Stage => stage_desktop(
       Verbosity::Aloud,
@@ -406,38 +495,50 @@ fn main() -> ExitCode {
     )
     .map(|_| DesktopCompletion::Completed),
     Verb::Verify => verify(),
-    Verb::Probe => run(&asked, None, Action::Probing),
-    Verb::Describe => run(&asked, None, Action::Describing),
-    Verb::Pressing => press_file(&asked),
-    Verb::Shot => match asked.file.clone() {
-      Some(file) => run(&asked, Some(file), Action::Running),
-      None => Err(Unnested::NowhereToWrite),
-    },
-    Verb::Run => run(&asked, None, Action::Running),
-  };
+    Verb::Probe => run(asked, None, Action::Probing),
+    Verb::Describe => run(asked, None, Action::Describing),
+    Verb::Pressing => press_file(asked),
+    Verb::Shot => shot_file(asked),
+    Verb::Run => run(asked, None, Action::Running),
+  }
+}
 
-  let finished = match asked.command {
+fn shot_file(asked: &Arguments) -> Result<DesktopCompletion, Unnested> {
+  match asked.file.clone() {
+    Some(file) => run(asked, Some(file), Action::Running),
+    None => Err(Unnested::NowhereToWrite),
+  }
+}
+
+fn finish_stage(
+  asked: &Arguments,
+  done: Result<DesktopCompletion, Unnested>,
+) -> Result<DesktopCompletion, Unnested> {
+  match asked.command {
     Verb::Stage | Verb::Pressing => done,
     Verb::Run | Verb::Shot | Verb::Describe | Verb::Verify | Verb::Probe | Verb::Clean => {
-      match stage() {
-        Ok(here) => match session::remove_tree(&here) {
-          Ok(()) => done,
-          Err(fault) => {
-            eprintln!("console-desktop: clearing {}: {fault}", here.display());
-
-            done.and(Ok(DesktopCompletion::CleanupFailed))
-          }
-        },
-        Err(fault) => Err(fault),
-      }
+      clear_stage(done)
     }
-  };
+  }
+}
 
-  match finished {
-    Ok(completion) => ExitCode::from(completion),
-    Err(why) => {
-      eprintln!("{why}");
-      ExitCode::FAILURE
+fn clear_stage(done: Result<DesktopCompletion, Unnested>) -> Result<DesktopCompletion, Unnested> {
+  match stage() {
+    Ok(here) => removed_stage(&here, done),
+    Err(cause) => Err(cause),
+  }
+}
+
+fn removed_stage(
+  here: &std::path::Path,
+  done: Result<DesktopCompletion, Unnested>,
+) -> Result<DesktopCompletion, Unnested> {
+  match session::remove_tree(here) {
+    Ok(()) => done,
+    Err(cause) => {
+      eprintln!("console-desktop: clearing {}: {cause}", here.display());
+
+      done.and(Ok(DesktopCompletion::CleanupFailed))
     }
   }
 }
@@ -453,63 +554,106 @@ fn report_helper(done: std::io::Result<()>) -> Result<ExitCode, Never> {
 }
 
 fn press_file(asked: &Arguments) -> Result<DesktopCompletion, Unnested> {
+  let (at, command) = press_target(asked)?;
+  let Ok(()) = note_draw(at, command);
+  let Ok(()) = note_keyboard(at, command);
+
+  heard_press(asked, at, command)
+}
+
+fn press_target<'a>(asked: &'a Arguments) -> Result<(&'a std::path::Path, &'a str), Unnested> {
   let at = match &asked.file {
     Some(at) => at,
     None => return Err(Unnested::NothingToPress),
   };
 
-  let command = match &asked.then {
-    Some(command) => command,
-    None => return Err(Unnested::NothingToPress),
-  };
+  match &asked.then {
+    Some(command) => Ok((at, command)),
+    None => Err(Unnested::NothingToPress),
+  }
+}
 
+fn note_draw(at: &std::path::Path, command: &str) -> Result<(), Never> {
   let Ok(drew) = session::wait_for_written(at, session::A_LINE);
 
   match drew {
-    session::Wrote::Some => {}
-    session::Wrote::None => eprintln!(
-      "console-desktop: nothing had drawn to {} in {}s, and {command} is pressed anyway",
-      at.display(),
-      session::A_LINE.as_secs()
-    ),
-  }
+    session::Wrote::Some => Ok(()),
+    session::Wrote::None => {
+      eprintln!(
+        "console-desktop: nothing had drawn to {} in {}s, and {command} is pressed anyway",
+        at.display(),
+        session::A_LINE.as_secs()
+      );
 
+      Ok(())
+    }
+  }
+}
+
+fn note_keyboard(at: &std::path::Path, command: &str) -> Result<(), Never> {
   let Ok(listening) = session::wait_for_the_keyboard(at, session::A_LINE);
 
   match listening {
-    session::Wrote::Some => {}
-    session::Wrote::None => eprintln!(
-      "console-desktop: whoever writes {} never held the keyboard in {}s, and {command} is pressed anyway",
-      at.display(),
-      session::A_LINE.as_secs()
-    ),
+    session::Wrote::Some => Ok(()),
+    session::Wrote::None => {
+      eprintln!(
+        "console-desktop: whoever writes {} never held the keyboard in {}s, and {command} is pressed anyway",
+        at.display(),
+        session::A_LINE.as_secs()
+      );
+
+      Ok(())
+    }
   }
+}
 
+fn heard_press(
+  asked: &Arguments,
+  at: &std::path::Path,
+  command: &str,
+) -> Result<DesktopCompletion, Unnested> {
   let Ok(before) = session::presses(at);
+  let pressed = run_press_command(command)?;
+  let Ok(()) = note_code(command, &pressed);
+  let last = before.within_limits_add(asked.press_count.get().within_limits_subtract(1));
+  let Ok(again) = session::wait_for_presses_past(at, last, session::A_LINE);
 
+  press_result(again, at, command)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit082_no_built_shell_line",
+  expect(
+    explicit082_no_built_shell_line,
+    reason = "the test driver accepts a shell program explicitly from its command-line input and executes that program as supplied"
+  )
+)]
+fn run_press_command(command: &str) -> Result<std::process::ExitStatus, Unnested> {
   let Ok(mut asking) = Program::Sh.command();
 
-  #[cfg_attr(
-    dylint_lib = "explicit082_no_built_shell_line",
-    expect(
-      explicit082_no_built_shell_line,
-      reason = "the test driver accepts a shell program explicitly from its command-line input and executes that program as supplied"
-    )
-  )]
-  let pressed = console_program_lifetime::Effect::run(
+  console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     asking.args(["-c", command]),
   )
-  .map_err(Unnested::Machine)?;
+  .map_err(Unnested::Machine)
+}
 
+fn note_code(command: &str, pressed: &std::process::ExitStatus) -> Result<(), Never> {
   match pressed.code() {
-    Some(0) => {}
-    Some(_) | None => eprintln!("console-desktop: {command}: {pressed}"),
+    Some(0) => Ok(()),
+    Some(_) | None => {
+      eprintln!("console-desktop: {command}: {pressed}");
+
+      Ok(())
+    }
   }
+}
 
-  let last = before.saturating_add(asked.press_count.get().saturating_sub(1));
-  let Ok(again) = session::wait_for_presses_past(at, last, session::A_LINE);
-
+fn press_result(
+  again: session::Wrote,
+  at: &std::path::Path,
+  command: &str,
+) -> Result<DesktopCompletion, Unnested> {
   Ok(match again {
     session::Wrote::Some => DesktopCompletion::Completed,
     session::Wrote::None => {
@@ -568,16 +712,27 @@ fn verify() -> Result<DesktopCompletion, Unnested> {
     Services::Desktop,
   )?;
   let Ok(mut asking) = console_compositor::session::verify_configuration(&nested);
-
   let environment = environment()?;
+  let () = apply_environment(&mut asking, environment)?;
 
+  checked(&mut asking)
+}
+
+fn apply_environment(
+  asking: &mut std::process::Command,
+  environment: Vec<(String, String)>,
+) -> Result<(), Unnested> {
   for (name, value) in environment {
     asking.env(name, value);
   }
 
+  Ok(())
+}
+
+fn checked(asking: &mut std::process::Command) -> Result<DesktopCompletion, Unnested> {
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    &mut asking,
+    asking,
   )
   .map_err(Unnested::Machine)?;
   let Ok(said) = process_text(&done.stdout, "Hyprland stdout");
@@ -589,6 +744,7 @@ fn verify() -> Result<DesktopCompletion, Unnested> {
       stdout => stdout,
     }
   );
+
   Ok(DesktopCompletion::CheckedConfiguration(done.status))
 }
 
@@ -630,39 +786,36 @@ fn start_nested(
     console_compositor::session::launch_arguments(&config.display().to_string());
   let Ok((wrapped, scoped_arguments)) =
     LocalSystemd::run(in_a_scope_of_its_own(scope, &arguments));
-
-  match wrapped {
-    Wrapped::InAScope => {}
-    Wrapped::AsItWasHandedIn => eprintln!(
-      "console-desktop: no user manager here, so what this session starts \
-             outlives it"
-    ),
-  }
-
+  let Ok(()) = note_scope(wrapped);
   let (program, rest) = match scoped_arguments.split_first() {
     Some(said) => said,
     None => return Err(Unnested::NoCompositor),
   };
 
-  let (mut compositor, instance) = {
-    let Ok(_held) = session::Starting::now();
-    let Ok(running) = session::instances();
-    let Ok(mut asking) = console_core_external_programs::command_for(program);
+  launch_compositor(program, rest, environment, scope)
+}
 
-    asking
-      .args(rest)
-      .env_remove(console_compositor::session::SIGNATURE);
+fn note_scope(wrapped: Wrapped) -> Result<(), Never> {
+  match wrapped {
+    Wrapped::InAScope => Ok(()),
+    Wrapped::AsItWasHandedIn => {
+      eprintln!(
+        "console-desktop: no user manager here, so what this session starts \
+             outlives it"
+      );
 
-    for (name, value) in environment {
-      asking.env(name, value);
+      Ok(())
     }
+  }
+}
 
-    let started =
-      console_program_lifetime::Effect::run(let_go(), &mut asking).map_err(Unnested::Machine)?;
-    let Ok(came) = session::wait_for_one(&running);
-
-    (started, came)
-  };
+fn launch_compositor(
+  program: &str,
+  rest: &[String],
+  environment: &[(String, String)],
+  scope: Option<&str>,
+) -> Result<(Detached, session::Came), Unnested> {
+  let (mut compositor, instance) = spawn_compositor(program, rest, environment)?;
 
   match instance {
     Some(came) => Ok((compositor, came)),
@@ -675,87 +828,217 @@ fn start_nested(
   }
 }
 
+fn spawn_compositor(
+  program: &str,
+  rest: &[String],
+  environment: &[(String, String)],
+) -> Result<(Detached, Option<session::Came>), Unnested> {
+  let Ok(_held) = session::Starting::now();
+  let Ok(running) = session::instances();
+  let Ok(mut asking) = console_core_external_programs::command_for(program);
+  asking
+    .args(rest)
+    .env_remove(console_compositor::session::SIGNATURE);
+
+  for (name, value) in environment {
+    asking.env(name, value);
+  }
+
+  let started =
+    console_program_lifetime::Effect::run(let_go(), &mut asking).map_err(Unnested::Machine)?;
+  let Ok(came) = session::wait_for_one(&running);
+
+  Ok((started, came))
+}
+
 fn run(
   asked: &Arguments,
   shot: Option<PathBuf>,
   probe: Action,
 ) -> Result<DesktopCompletion, Unnested> {
-  let showing = match (asked.screen, &shot, probe) {
+  let Ok(showing) = shown_screen(asked.screen, &shot, probe);
+  let ended = Ended::from(shot.is_none() && asked.seconds.is_none() && probe == Action::Running);
+  let Ok(wallpaper) = wallpaper_for(ended, probe);
+  let Ok(services) = services_for(probe);
+  let nested = stage_desktop(Verbosity::Quietly, showing, wallpaper, services)?;
+
+  bring_up(
+    asked,
+    Launch {
+      shot,
+      probe,
+      ended,
+      wallpaper,
+      nested,
+    },
+  )
+}
+
+struct Launch {
+  shot: Option<PathBuf>,
+  probe: Action,
+  ended: Ended,
+  wallpaper: Wallpaper,
+  nested: PathBuf,
+}
+
+fn shown_screen(screen: Screen, shot: &Option<PathBuf>, probe: Action) -> Result<Screen, Never> {
+  Ok(match (screen, shot, probe) {
     (Screen::Headless, Some(_), Action::Probing | Action::Running | Action::Describing)
     | (Screen::Headless, None, Action::Describing) => Screen::Headless,
     (Screen::Headless, None, Action::Probing | Action::Running) | (Screen::InAWindow, _, _) => {
       Screen::InAWindow
     }
-  };
-  let ended = Ended::from(shot.is_none() && asked.seconds.is_none() && probe == Action::Running);
-  let Ok(wallpaper) = wallpaper_for(ended, probe);
-  let services = match probe {
+  })
+}
+
+fn services_for(probe: Action) -> Result<Services, Never> {
+  Ok(match probe {
     Action::Describing => Services::Panel,
     Action::Running | Action::Probing => Services::Desktop,
-  };
-  let nested = stage_desktop(Verbosity::Quietly, showing, wallpaper, services)?;
+  })
+}
+
+fn bring_up(asked: &Arguments, launch: Launch) -> Result<DesktopCompletion, Unnested> {
   let where_ = environment()?;
   let Ok(()) = out_of_the_way();
   let here = stage()?;
   let Ok(named) = scope_of(&here);
   let go = screen()?;
-  let (
-    mut compositor,
-    session::Came {
-      display: socket,
-      signature,
-    },
-  ) = start_nested(&nested, &where_, named.as_deref())?;
+  let (compositor, came) = start_nested(&launch.nested, &where_, named.as_deref())?;
+
+  after_start(SessionRun {
+    asked,
+    shot: launch.shot,
+    probe: launch.probe,
+    ended: launch.ended,
+    wallpaper: launch.wallpaper,
+    here,
+    where_,
+    named,
+    go,
+    compositor,
+    came,
+  })
+}
+
+struct SessionRun<'a> {
+  asked: &'a Arguments,
+  shot: Option<PathBuf>,
+  probe: Action,
+  ended: Ended,
+  wallpaper: Wallpaper,
+  here: PathBuf,
+  where_: Vec<(String, String)>,
+  named: Option<String>,
+  go: console_screen::Screen,
+  compositor: Detached,
+  came: session::Came,
+}
+
+fn after_start(mut session: SessionRun<'_>) -> Result<DesktopCompletion, Unnested> {
+  let socket = session.came.display.clone();
+  let signature = session.came.signature.clone();
 
   eprintln!("the desktop is on {socket}");
 
-  match ended {
-    Ended::ByTheCompositor => {
-      let done = LocalChildren::run(compositor.wait()).map_err(Unnested::Machine);
-      let Ok(()) = session::left_behind(&signature);
-      let Ok(()) = nothing_left(named.as_deref());
-
-      return done.map(DesktopCompletion::CompositorExited);
-    }
-    Ended::ByThis => {}
+  match session.ended {
+    Ended::ByTheCompositor => compositor_finished(
+      &mut session.compositor,
+      &signature,
+      session.named.as_deref(),
+    ),
+    Ended::ByThis => drive(
+      session,
+      Instance {
+        socket: &socket,
+        signature: &signature,
+      },
+    ),
   }
+}
 
-  let Ok(inside) = Inside::new(
-    where_,
-    Instance {
-      socket: &socket,
-      signature: &signature,
-    },
-  );
+fn compositor_finished(
+  compositor: &mut Detached,
+  signature: &str,
+  named: Option<&str>,
+) -> Result<DesktopCompletion, Unnested> {
+  let done = LocalChildren::run(compositor.wait()).map_err(Unnested::Machine);
+  let Ok(()) = session::left_behind(signature);
+  let Ok(()) = nothing_left(named);
 
-  let Ok(looked_at) = looked_at(asked);
+  done.map(DesktopCompletion::CompositorExited)
+}
 
-  let Ok(made) = match asked.screen {
-    Screen::Headless => inside.make_the_screen(&go),
+fn drive(
+  mut session: SessionRun<'_>,
+  instance: Instance<'_>,
+) -> Result<DesktopCompletion, Unnested> {
+  let signature = instance.signature;
+  let where_ = std::mem::take(&mut session.where_);
+  let Ok(inside) = Inside::new(where_, instance);
+  let () = prepare_screen(&mut session, &inside, signature)?;
+  let () = wait_screen(&mut session, &inside, signature)?;
+  let Ok(daemon) = start_daemon(&inside, session.wallpaper, &session.here);
+  let Ok(()) = paint_if_needed(&inside, session.asked, session.wallpaper, &session.here);
+
+  finish_run(&mut session, &inside, signature, daemon)
+}
+
+fn prepare_screen(
+  session: &mut SessionRun<'_>,
+  inside: &Inside,
+  signature: &str,
+) -> Result<(), Unnested> {
+  let Ok(made) = match session.asked.screen {
+    Screen::Headless => inside.make_the_screen(&session.go),
     Screen::InAWindow => Ok(Outcome::Happened),
   };
 
   match made {
-    Outcome::Happened => {}
+    Outcome::Happened => Ok(()),
     Outcome::RanOut => {
-      let Ok(()) = stop(&mut compositor, &signature, &inside, named.as_deref());
+      let Ok(()) = stop(
+        &mut session.compositor,
+        signature,
+        inside,
+        session.named.as_deref(),
+      );
 
-      return Err(Unnested::NoScreen);
+      Err(Unnested::NoScreen)
     }
   }
+}
 
-  let Ok(waited) = LiveClock::run(inside.wait_for_screen(looked_at, &mut LocalPrograms));
+fn wait_screen(
+  session: &mut SessionRun<'_>,
+  inside: &Inside,
+  signature: &str,
+) -> Result<(), Unnested> {
+  let Ok(looked) = looked_at(session.asked);
+  let Ok(waited) = LiveClock::run(inside.wait_for_screen(looked, &mut LocalPrograms));
 
   match waited {
+    Outcome::Happened => Ok(()),
     Outcome::RanOut => {
-      let Ok(()) = stop(&mut compositor, &signature, &inside, named.as_deref());
+      let Ok(()) = stop(
+        &mut session.compositor,
+        signature,
+        inside,
+        session.named.as_deref(),
+      );
 
-      return Err(Unnested::NoScreen);
+      Err(Unnested::NoScreen)
     }
-    Outcome::Happened => {}
   }
+}
 
-  let daemon = match wallpaper {
+fn start_daemon(
+  inside: &Inside,
+  wallpaper: Wallpaper,
+  here: &std::path::Path,
+) -> Result<Option<console_operating_system::program_lifetime::BoundToParent>, Never> {
+  Ok(match wallpaper {
     Wallpaper::Started => {
       let Ok(daemon) = LiveClock::run(inside.start_the_wallpaper(
         &here.join("usr/local/lib/console/palette.sh"),
@@ -765,49 +1048,113 @@ fn run(
       daemon
     }
     Wallpaper::LeftOut => None,
-  };
+  })
+}
 
+fn paint_if_needed(
+  inside: &Inside,
+  asked: &Arguments,
+  wallpaper: Wallpaper,
+  here: &std::path::Path,
+) -> Result<(), Never> {
   match (asked.bare, wallpaper) {
-    (false, Wallpaper::Started) => {
-      let Ok(()) = LiveClock::run(inside.paint_the_background(
-        &here.join("usr/share/backgrounds/console.webp"),
-        &mut LocalPrograms,
-      ));
-    }
-    (true, Wallpaper::Started | Wallpaper::LeftOut) | (false, Wallpaper::LeftOut) => {}
+    (false, Wallpaper::Started) => LiveClock::run(inside.paint_the_background(
+      &here.join("usr/share/backgrounds/console.webp"),
+      &mut LocalPrograms,
+    )),
+    (true, Wallpaper::Started | Wallpaper::LeftOut) | (false, Wallpaper::LeftOut) => Ok(()),
   }
+}
 
-  let Ok(opened) = open_requested(asked, &inside, probe);
-  let Ok(probe_status) = run_probe(asked, &inside, probe);
-  let Ok(monitors) = record_clients(asked, &inside);
-
-  match &shot {
-    Some(file) => match screenshot(asked, &inside, file, &monitors, &go) {
-      Ok(()) => {}
-      Err(fault) => {
-        let Ok(()) = LiveClock::run(inside.stop_the_wallpaper(daemon, &mut LocalPrograms));
-        let Ok(()) = stop(&mut compositor, &signature, &inside, named.as_deref());
-        let Ok(()) = nothing_left_running(opened);
-
-        return Err(fault);
-      }
+fn finish_run(
+  session: &mut SessionRun<'_>,
+  inside: &Inside,
+  signature: &str,
+  daemon: Option<console_operating_system::program_lifetime::BoundToParent>,
+) -> Result<DesktopCompletion, Unnested> {
+  let Ok(opened) = open_requested(session.asked, inside, session.probe);
+  let Ok(probe_status) = run_probe(session.asked, inside, session.probe);
+  let Ok(monitors) = record_clients(session.asked, inside);
+  let held = keep_shot(
+    session,
+    inside,
+    signature,
+    HeldRun {
+      daemon,
+      opened,
+      monitors,
     },
-    None => {}
-  }
+  )?;
+  let Ok(()) = pause_seconds(session.asked);
+  let Ok(()) = LiveClock::run(inside.stop_the_wallpaper(held.daemon, &mut LocalPrograms));
+  let Ok(()) = stop(
+    &mut session.compositor,
+    signature,
+    inside,
+    session.named.as_deref(),
+  );
+  let Ok(()) = nothing_left_running(held.opened);
 
+  Ok(probe_status)
+}
+
+struct HeldRun {
+  daemon: Option<console_operating_system::program_lifetime::BoundToParent>,
+  opened: Vec<(String, Detached)>,
+  monitors: String,
+}
+
+fn keep_shot(
+  session: &mut SessionRun<'_>,
+  inside: &Inside,
+  signature: &str,
+  held: HeldRun,
+) -> Result<HeldRun, Unnested> {
+  match session.shot.clone() {
+    Some(file) => saved_shot(session, inside, signature, held, &file),
+    None => Ok(held),
+  }
+}
+
+fn saved_shot(
+  session: &mut SessionRun<'_>,
+  inside: &Inside,
+  signature: &str,
+  held: HeldRun,
+  file: &std::path::Path,
+) -> Result<HeldRun, Unnested> {
+  match screenshot(
+    session.asked,
+    inside,
+    file,
+    &held.monitors,
+    &session.go,
+  ) {
+    Ok(()) => Ok(held),
+    Err(cause) => {
+      let Ok(()) = LiveClock::run(inside.stop_the_wallpaper(held.daemon, &mut LocalPrograms));
+      let Ok(()) = stop(
+        &mut session.compositor,
+        signature,
+        inside,
+        session.named.as_deref(),
+      );
+      let Ok(()) = nothing_left_running(held.opened);
+
+      Err(cause)
+    }
+  }
+}
+
+fn pause_seconds(asked: &Arguments) -> Result<(), Never> {
   match asked.seconds {
     Some(seconds) => {
       let pause = Duration::from_secs_f64(seconds);
-      let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(pause));
+
+      LiveClock::run(|clock: &mut LiveClock| clock.pause(pause))
     }
-    None => {}
+    None => Ok(()),
   }
-
-  let Ok(()) = LiveClock::run(inside.stop_the_wallpaper(daemon, &mut LocalPrograms));
-  let Ok(()) = stop(&mut compositor, &signature, &inside, named.as_deref());
-  let Ok(()) = nothing_left_running(opened);
-
-  Ok(probe_status)
 }
 
 fn wallpaper_for(ended: Ended, action: Action) -> Result<Wallpaper, Never> {
@@ -837,51 +1184,104 @@ fn open_requested(
   let mut opened: Vec<(String, Detached)> = asked
     .open
     .iter()
-    .filter_map(|command| {
-      let Ok(mut asking) = inside.command("sh");
+    .flat_map(|command| {
+      let Ok(opened) = start_open(inside, command);
 
-      #[cfg_attr(
-        dylint_lib = "explicit082_no_built_shell_line",
-        expect(
-          explicit082_no_built_shell_line,
-          reason = "each --open argument explicitly contains a shell program for the test driver"
-        )
-      )]
-      let started = match console_program_lifetime::Effect::run(
-        let_go(),
-        asking
-          .args(["-c", command])
-          .stdout(Stdio::piped())
-          .stderr(Stdio::piped()),
-      ) {
-        Ok(started) => started,
-        Err(fault) => {
-          eprintln!("console-desktop: {command}: {fault}");
-
-          return None;
-        }
-      };
-
-      Some((command.clone(), started))
+      opened
     })
     .collect();
-
-  match (opened.is_empty(), action) {
-    (true, _) | (false, Action::Describing) => {}
-    (false, Action::Running | Action::Probing) => {
-      let Ok(waited) = LiveClock::run(inside.wait_for_something(&was, &mut LocalPrograms));
-
-      match waited {
-        Outcome::RanOut => eprintln!("nothing that was asked for reached the screen"),
-        Outcome::Happened => {}
-      }
-
-      let Ok(()) = inside.show_a_window();
-      let Ok(()) = say_what_died(&mut opened);
-    }
-  }
+  let Ok(()) = show_opened(inside, &was, &mut opened, action);
 
   Ok(opened)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit082_no_built_shell_line",
+  expect(
+    explicit082_no_built_shell_line,
+    reason = "each --open argument explicitly contains a shell program for the test driver"
+  )
+)]
+#[must_use]
+fn start_open(inside: &Inside, command: &str) -> Result<Option<(String, Detached)>, Never> {
+  let Ok(mut asking) = inside.command("sh");
+  let started = match console_program_lifetime::Effect::run(
+    let_go(),
+    asking
+      .args(["-c", command])
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped()),
+  ) {
+    Ok(started) => started,
+    Err(cause) => {
+      eprintln!("console-desktop: {command}: {cause}");
+
+      return Ok(None);
+    }
+  };
+
+  Ok(Some((command.to_string(), started)))
+}
+
+fn show_opened(
+  inside: &Inside,
+  was: &std::collections::BTreeSet<String>,
+  opened: &mut Vec<(String, Detached)>,
+  action: Action,
+) -> Result<(), Never> {
+  match (opened.is_empty(), action) {
+    (true, _) | (false, Action::Describing) => Ok(()),
+    (false, Action::Running | Action::Probing) => reveal(inside, was, opened),
+  }
+}
+
+fn reveal(
+  inside: &Inside,
+  was: &std::collections::BTreeSet<String>,
+  opened: &mut Vec<(String, Detached)>,
+) -> Result<(), Never> {
+  let Ok(waited) = LiveClock::run(inside.wait_for_something(was, &mut LocalPrograms));
+
+  match waited {
+    Outcome::RanOut => eprintln!("nothing that was asked for reached the screen"),
+    Outcome::Happened => {}
+  }
+
+  let Ok(()) = inside.show_a_window();
+
+  say_what_died(opened)
+}
+
+fn run_presses(inside: &Inside, presses: &[Press]) -> Result<DesktopCompletion, Never> {
+  let mut completion = DesktopCompletion::Completed;
+
+  for press in presses {
+    let Ok(()) = one_press(inside, press, &mut completion);
+  }
+
+  Ok(completion)
+}
+
+fn one_press(
+  inside: &Inside,
+  press: &Press,
+  completion: &mut DesktopCompletion,
+) -> Result<(), Never> {
+  let Ok((program, arguments)) = press_command(press);
+  let Ok(mut asking) = inside.command(program);
+
+  match console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    asking.args(arguments),
+  ) {
+    Ok(done) => note_press(program, &done, completion),
+    Err(cause) => {
+      eprintln!("console-desktop: {program}: {cause}");
+      *completion = DesktopCompletion::PressFailed;
+
+      Ok(())
+    }
+  }
 }
 
 #[cfg_attr(
@@ -891,40 +1291,31 @@ fn open_requested(
     reason = "the explicit --press script argument is code supplied by the caller and is passed verbatim without interpolation"
   )
 )]
-fn run_presses(inside: &Inside, presses: &[Press]) -> Result<DesktopCompletion, Never> {
-  let mut completion = DesktopCompletion::Completed;
+fn press_command(press: &Press) -> Result<(&str, Vec<&str>), Never> {
+  Ok(match press {
+    Press::Script(script) => {
+      let Ok(sh) = Program::Sh.name();
 
-  for press in presses {
-    let (program, arguments): (&str, Vec<&str>) = match press {
-      Press::Script(script) => {
-        let Ok(sh) = Program::Sh.name();
-        (sh, vec!["-c", script])
-      }
-      Press::Program { name, arguments } => {
-        (name, arguments.iter().map(String::as_str).collect())
-      }
-    };
-    let Ok(mut asking) = inside.command(program);
+      (sh, vec!["-c", script])
+    }
+    Press::Program { name, arguments } => (name, arguments.iter().map(String::as_str).collect()),
+  })
+}
 
-    match console_program_lifetime::Effect::run(
-      console_program_lifetime::wait_for_exit(),
-      asking.args(arguments),
-    ) {
-      Ok(done) => match done.code() {
-        Some(0) => {}
-        Some(_) | None => {
-          eprintln!("console-desktop: {program}: {done}");
-          completion = DesktopCompletion::PressFailed;
-        }
-      },
-      Err(fault) => {
-        eprintln!("console-desktop: {program}: {fault}");
-        completion = DesktopCompletion::PressFailed;
-      }
+fn note_press(
+  program: &str,
+  done: &std::process::ExitStatus,
+  completion: &mut DesktopCompletion,
+) -> Result<(), Never> {
+  match done.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => {
+      eprintln!("console-desktop: {program}: {done}");
+      *completion = DesktopCompletion::PressFailed;
+
+      Ok(())
     }
   }
-
-  Ok(completion)
 }
 
 fn run_probe(
@@ -932,107 +1323,158 @@ fn run_probe(
   inside: &Inside,
   probe: Action,
 ) -> Result<DesktopCompletion, Never> {
+  let Ok(()) = print_probe(inside, probe);
+  let Ok(()) = wait_until(asked);
+  let Ok(()) = settle_presses(inside, asked, probe);
+  let Ok(status) = run_presses(inside, &asked.press);
+  let Ok(()) = after_presses(inside, asked, probe);
+
+  probe_status(asked, probe, status)
+}
+
+fn print_probe(inside: &Inside, probe: Action) -> Result<(), Never> {
   match probe {
-    Action::Probing => {
-      use console_compositor::Query;
+    Action::Probing => print_questions(inside),
+    Action::Running | Action::Describing => Ok(()),
+  }
+}
 
-      for question in [Query::Monitors, Query::Workspaces, Query::Clients] {
-        let Ok(words) = question.words();
-        let heading = match words.first() {
-          Some(heading) => heading,
-          None => &"query",
-        };
-        println!("== {heading}");
-        let Ok(said) = inside.query_text(question);
+fn print_questions(inside: &Inside) -> Result<(), Never> {
+  use console_compositor::Query;
 
-        println!("{}", said.chars().take(1200).collect::<String>());
-      }
-    }
-    Action::Running | Action::Describing => {}
+  for question in [Query::Monitors, Query::Workspaces, Query::Clients] {
+    let Ok(()) = print_question(inside, question);
   }
 
+  Ok(())
+}
+
+fn print_question(inside: &Inside, question: console_compositor::Query) -> Result<(), Never> {
+  let Ok(words) = question.words();
+  let heading = match words.first() {
+    Some(heading) => heading,
+    None => &"query",
+  };
+  println!("== {heading}");
+  let Ok(said) = inside.query_text(question);
+  println!("{}", said.chars().take(1200).collect::<String>());
+
+  Ok(())
+}
+
+fn wait_until(asked: &Arguments) -> Result<(), Never> {
   match &asked.until {
-    Some(at) => {
-      let Ok(wrote) = session::wait_for_written(at, session::A_LINE);
-
-      match wrote {
-        session::Wrote::Some => {}
-        session::Wrote::None => {
-          eprintln!(
-            "console-desktop: nothing wrote a line to {} in {}s",
-            at.display(),
-            session::A_LINE.as_secs()
-          );
-        }
-      }
-    }
-    None => {}
+    Some(at) => waited_line(at),
+    None => Ok(()),
   }
+}
 
+fn waited_line(at: &std::path::Path) -> Result<(), Never> {
+  let Ok(wrote) = session::wait_for_written(at, session::A_LINE);
+
+  match wrote {
+    session::Wrote::Some => Ok(()),
+    session::Wrote::None => {
+      eprintln!(
+        "console-desktop: nothing wrote a line to {} in {}s",
+        at.display(),
+        session::A_LINE.as_secs()
+      );
+
+      Ok(())
+    }
+  }
+}
+
+fn settle_presses(inside: &Inside, asked: &Arguments, probe: Action) -> Result<(), Never> {
   match (asked.press.is_empty(), probe) {
-    (true, _) => {}
+    (true, _) => Ok(()),
     (false, Action::Running | Action::Probing) => {
       let Ok(_settled) = LiveClock::run(inside.wait_for_a_still_screen(&mut LocalPrograms));
+
+      Ok(())
     }
-    (false, Action::Describing) => {
-      let Ok(()) = inside.focus_a_window();
-    }
+    (false, Action::Describing) => inside.focus_a_window(),
   }
+}
 
-  let Ok(status) = run_presses(inside, &asked.press);
-
+fn after_presses(inside: &Inside, asked: &Arguments, probe: Action) -> Result<(), Never> {
   match (asked.settle, probe) {
     (Some(seconds), Action::Probing | Action::Running | Action::Describing) => {
       let pause = Duration::from_secs_f64(seconds);
-      let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(pause));
+
+      LiveClock::run(|clock: &mut LiveClock| clock.pause(pause))
     }
-    (None, Action::Describing) => {}
+    (None, Action::Describing) => Ok(()),
     (None, Action::Probing | Action::Running) => {
       let Ok(_still) = LiveClock::run(inside.wait_for_a_still_screen(&mut LocalPrograms));
+
+      Ok(())
     }
   }
+}
 
-  Ok(match probe {
-    Action::Describing => status,
-    Action::Probing | Action::Running => {
-      match Equality::from(
-        asked
-          .press
-          .iter()
-          .any(|press| matches!(press, Press::Program { .. })),
-      ) {
-        Equality::Equal => status,
-        Equality::Unequal => DesktopCompletion::Completed,
-      }
-    }
+fn probe_status(
+  asked: &Arguments,
+  probe: Action,
+  status: DesktopCompletion,
+) -> Result<DesktopCompletion, Never> {
+  match probe {
+    Action::Describing => Ok(status),
+    Action::Probing | Action::Running => program_press_status(asked, status),
+  }
+}
+
+fn program_press_status(
+  asked: &Arguments,
+  status: DesktopCompletion,
+) -> Result<DesktopCompletion, Never> {
+  let program = asked
+    .press
+    .iter()
+    .any(|press| matches!(press, Press::Program { .. }));
+
+  Ok(match Equality::from(program) {
+    Equality::Equal => status,
+    Equality::Unequal => DesktopCompletion::Completed,
   })
 }
 
 fn record_clients(asked: &Arguments, inside: &Inside) -> Result<String, Never> {
+  let Ok(()) = write_clients(asked, inside);
+  let Ok(monitors) = inside.query_text(console_compositor::Query::Monitors);
+  let Ok(()) = write_optional(&asked.monitors, monitors.as_bytes());
+
+  Ok(monitors)
+}
+
+fn write_clients(asked: &Arguments, inside: &Inside) -> Result<(), Never> {
   match &asked.clients {
     Some(at) => {
       let Ok(said) = inside.query_text(console_compositor::Query::Clients);
 
-      match LocalFiles::run(console_core_atomic_writes::whole(at, said.as_bytes())) {
-        Ok(()) => {}
-        Err(fault) => eprintln!("console-desktop: {}: {fault}", at.display()),
-      }
+      write_whole(at, said.as_bytes())
     }
-    None => {}
+    None => Ok(()),
   }
+}
 
-  let Ok(monitors) = inside.query_text(console_compositor::Query::Monitors);
-
-  match &asked.monitors {
-    Some(at) => match LocalFiles::run(console_core_atomic_writes::whole(at, monitors.as_bytes()))
-    {
-      Ok(()) => {}
-      Err(fault) => eprintln!("console-desktop: {}: {fault}", at.display()),
-    },
-    None => {}
+fn write_optional(at: &Option<PathBuf>, bytes: &[u8]) -> Result<(), Never> {
+  match at {
+    Some(at_2) => write_whole(at_2, bytes),
+    None => Ok(()),
   }
+}
 
-  Ok(monitors)
+fn write_whole(at: &std::path::Path, bytes: &[u8]) -> Result<(), Never> {
+  match LocalFiles::run(console_core_atomic_writes::whole(at, bytes)) {
+    Ok(()) => Ok(()),
+    Err(cause) => {
+      eprintln!("console-desktop: {}: {cause}", at.display());
+
+      Ok(())
+    }
+  }
 }
 
 fn looked_at(asked: &Arguments) -> Result<&'static str, Never> {
@@ -1079,69 +1521,121 @@ fn asked_to_stop(process: &Detached) -> Result<(), Never> {
   let Ok(pid) = process.id();
   let Ok(which) = fitted(pid);
 
-  console_operating_system_process_supervision_local::LocalSignals::run(
-    console_operating_system_process_supervision_local::signal(
+  console_operating_system::program_lifetime::LocalSignals::run(
+    console_operating_system::program_lifetime::signal(
       which,
-      rustix::process::Signal::TERM,
+      console_program_lifetime::Insistence::Ask,
     ),
   )
 }
 
 fn kill_and_reap(process: &mut Detached, what: &str) -> Result<(), Never> {
   match LocalChildren::run(process.kill()) {
-    Ok(()) => match LocalChildren::run(process.wait()) {
-      Ok(_) => {}
-      Err(fault) => eprintln!("console-desktop: waiting for {what}: {fault}"),
-    },
-    Err(fault) => match LocalChildren::run(process.try_wait()) {
-      Ok(Some(_exited)) => return Ok(()),
-      Ok(None) => eprintln!("console-desktop: could not kill {what}: {fault}"),
-      Err(wait_fault) => {
-        eprintln!("console-desktop: could not kill {what}: {fault}. Checking exit: {wait_fault}");
-      }
-    },
+    Ok(()) => wait_killed(process, what),
+    Err(cause) => already_gone(process, what, &cause),
   }
+}
 
-  Ok(())
+fn wait_killed(process: &mut Detached, what: &str) -> Result<(), Never> {
+  match LocalChildren::run(process.wait()) {
+    Ok(_) => Ok(()),
+    Err(cause) => {
+      eprintln!("console-desktop: waiting for {what}: {cause}");
+
+      Ok(())
+    }
+  }
+}
+
+fn already_gone(
+  process: &mut Detached,
+  what: &str,
+  cause: &impl std::fmt::Display,
+) -> Result<(), Never> {
+  match LocalChildren::run(process.try_wait()) {
+    Ok(Some(_exited)) => Ok(()),
+    Ok(None) => {
+      eprintln!("console-desktop: could not kill {what}: {cause}");
+
+      Ok(())
+    }
+    Err(wait_cause) => {
+      eprintln!("console-desktop: could not kill {what}: {cause}. Checking exit: {wait_cause}");
+
+      Ok(())
+    }
+  }
 }
 
 fn nothing_left_running(opened: Vec<(String, Detached)>) -> Result<(), Never> {
   let mut going: Vec<(String, Detached)> = Vec::new();
 
-  for (command, mut process) in opened {
-    match LocalChildren::run(process.try_wait()) {
-      Ok(Some(_)) => {}
-      Ok(None) => {
-        let Ok(()) = asked_to_stop(&process);
-
-        going.push((command, process));
-      }
-      Err(_unasked) => {
-        let Ok(()) = asked_to_stop(&process);
-
-        going.push((command, process));
-      }
-    }
+  for (command, process) in opened {
+    let Ok(()) = stop_if_running(&mut going, command, process);
   }
 
   let Ok(patience) = Schedule::asking_every(GOING, Duration::from_millis(100));
   let Ok(all_gone) =
-    console_waiting::clock::LiveClock::run(until_handed(patience, &mut going, |going_2| {
-      going_2.retain_mut(|(_, process)| {
-        !matches!(LocalChildren::run(process.try_wait()), Ok(Some(_)))
-      });
+    console_waiting::clock::LiveClock::run(until_handed(patience, &mut going, still_going));
 
-      Ok(match going_2.len() {
-        0 => Ready::Yes,
-        1.. => Ready::NotYet,
-      })
-    }));
+  reap_stragglers(all_gone, going)
+}
 
-  match all_gone {
-    Outcome::Happened => return Ok(()),
-    Outcome::RanOut => {}
+fn stop_if_running(
+  going: &mut Vec<(String, Detached)>,
+  command: String,
+  mut process: Detached,
+) -> Result<(), Never> {
+  let Ok(running) = retained(&mut process);
+
+  match running {
+    StillHere::No => Ok(()),
+    StillHere::Yes => {
+      let Ok(()) = asked_to_stop(&process);
+      going.push((command, process));
+
+      Ok(())
+    }
   }
+}
 
+enum StillHere {
+  Yes,
+  No,
+}
+
+fn retained(process: &mut Detached) -> Result<StillHere, Never> {
+  Ok(match LocalChildren::run(process.try_wait()) {
+    Ok(Some(_)) => StillHere::No,
+    Ok(None) => StillHere::Yes,
+    Err(_unasked) => StillHere::Yes,
+  })
+}
+
+fn still_going(going: &mut Vec<(String, Detached)>) -> Result<Ready, Never> {
+  going.retain_mut(|(_, process)| {
+    let Ok(running) = retained(process);
+
+    match running {
+      StillHere::Yes => true,
+      StillHere::No => false,
+    }
+  });
+
+  Ok(match going.len() {
+    0 => Ready::Yes,
+    1.. => Ready::NotYet,
+  })
+}
+
+fn reap_stragglers(all_gone: Outcome, going: Vec<(String, Detached)>) -> Result<(), Never> {
+  match all_gone {
+    Outcome::Happened => Ok(()),
+    Outcome::RanOut => reap_each(going),
+  }
+}
+
+fn reap_each(going: Vec<(String, Detached)>) -> Result<(), Never> {
   for (command, mut process) in going {
     eprintln!("console-desktop: {command} did not stop after SIGTERM");
     let Ok(()) = kill_and_reap(&mut process, &command);
@@ -1166,10 +1660,10 @@ fn stop(
   let Ok(()) = inside.stop_the_bar();
   let Ok(pid) = compositor.id();
   let Ok(which) = fitted(pid);
-  let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
-    console_operating_system_process_supervision_local::signal(
+  let Ok(()) = console_operating_system::program_lifetime::LocalSignals::run(
+    console_operating_system::program_lifetime::signal(
       which,
-      rustix::process::Signal::TERM,
+      console_program_lifetime::Insistence::Ask,
     ),
   );
 
@@ -1201,61 +1695,61 @@ fn stop(
 
 fn say_what_died(opened: &mut [(String, Detached)]) -> Result<(), Never> {
   for (command, process) in opened {
-    let ended = match LocalChildren::run(process.try_wait()) {
-      Ok(Some(ended)) => ended,
-      Ok(None) => continue,
-      Err(_unasked) => continue,
-    };
-
-    let Ok(stderr) = process.take_stderr();
-    let Ok(said) = match stderr {
-      Some(voice) => stderr_excerpt(voice),
-      None => Ok(String::new()),
-    };
-
-    eprintln!(
-      "{command} ended with {}: {}",
-      match ended.code() {
-        Some(code) => code,
-        None => KILLED_BY_A_SIGNAL,
-      },
-      match said.as_str() {
-        "" => "nothing said",
-        detail => detail,
-      }
-    );
+    let Ok(()) = report_if_dead(command, process);
   }
 
   Ok(())
 }
 
+fn report_if_dead(command: &str, process: &mut Detached) -> Result<(), Never> {
+  let ended = match LocalChildren::run(process.try_wait()) {
+    Ok(Some(ended)) => ended,
+    Ok(None) => return Ok(()),
+    Err(_unasked) => return Ok(()),
+  };
+  let Ok(stderr) = process.take_stderr();
+  let Ok(said) = match stderr {
+    Some(voice) => stderr_excerpt(voice),
+    None => Ok(String::new()),
+  };
+
+  eprintln!(
+    "{command} ended with {}: {}",
+    match ended.code() {
+      Some(code) => code,
+      None => KILLED_BY_A_SIGNAL,
+    },
+    match said.as_str() {
+      "" => "nothing said",
+      detail => detail,
+    }
+  );
+
+  Ok(())
+}
+
 fn stderr_excerpt(voice: ChildStderr) -> Result<String, Never> {
-  use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-  use rustix::io::Errno;
 
   let nonblocking =
-    fcntl_getfl(&voice).and_then(|flags| fcntl_setfl(&voice, flags | OFlags::NONBLOCK));
+    console_operating_system_descriptors::nonblocking(&voice);
 
   match nonblocking {
-    Ok(()) => {}
-    Err(fault) => return Ok(format!("could not set stderr nonblocking: {fault}")),
+    Ok(()) => read_excerpt(&voice),
+    Err(cause) => Ok(format!("could not set stderr nonblocking: {cause}")),
   }
+}
+
+fn read_excerpt(voice: &ChildStderr) -> Result<String, Never> {
 
   let mut excerpt = [0u8; 65_536];
-  let ::core::result::Result::Ok(length) =
-    ::console_core_number_conversion::fixed_index(match rustix::io::read(&voice, &mut excerpt) {
-      Ok(length) => length,
-      Err(Errno::AGAIN | Errno::INTR) => return Ok(String::new()),
-      Err(fault) => return Ok(format!("could not read stderr: {fault}")),
-    });
 
-  match excerpt.get(
-    ..match ::console_core_number_conversion::index(length) {
-      ::core::result::Result::Ok(native_position) => native_position,
+  match console_operating_system_descriptors::read_available(voice, &mut excerpt) {
+    Ok(length) => match excerpt.get(..length) {
+      Some(bytes) => process_text(bytes, "child stderr"),
+      None => Ok(String::from("invalid stderr length")),
     },
-  ) {
-    Some(bytes) => process_text(bytes, "child stderr"),
-    None => Ok(String::from("invalid stderr length")),
+    Err(fault) if matches!(fault.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => Ok(String::new()),
+    Err(cause) => Ok(format!("could not read stderr: {cause}")),
   }
 }
 
@@ -1286,45 +1780,72 @@ fn say_the_colors(
   go: &console_screen::Screen,
 ) -> Result<(), Never> {
   match sample.len() {
-    0 => return Ok(()),
-    1.. => {}
+    0 => Ok(()),
+    1.. => sample_colors(shot, sample, monitors, go),
   }
+}
 
+fn sample_colors(
+  shot: &std::path::Path,
+  sample: &[String],
+  monitors: &str,
+  go: &console_screen::Screen,
+) -> Result<(), Never> {
   let Ok(logical) = live(monitors, go);
-
   let picture = match Picture::read(shot) {
     Ok(picture) => picture,
     Err(_unreadable) => return Ok(()),
   };
 
+  sample_each(&picture, sample, logical)
+}
+
+fn sample_each(picture: &Picture, sample: &[String], logical: Size<u32>) -> Result<(), Never> {
   for place in sample {
-    match Equality::from(place == "most") {
-      Equality::Equal => {
-        let Ok(most) = picture.most_common();
+    let Ok(()) = sample_place(picture, place, logical);
+  }
 
-        println!("  most of it   #{most}");
-        continue;
-      }
-      Equality::Unequal => {}
+  Ok(())
+}
+
+fn sample_place(picture: &Picture, place: &str, logical: Size<u32>) -> Result<(), Never> {
+  match Equality::from(place == "most") {
+    Equality::Equal => {
+      let Ok(most) = picture.most_common();
+      println!("  most of it   #{most}");
+
+      Ok(())
     }
+    Equality::Unequal => sample_point(picture, place, logical),
+  }
+}
 
-    let (written_across, written_down) = match place.split_once(',') {
-      Some(both) => both,
-      None => continue,
-    };
+fn sample_point(picture: &Picture, place: &str, logical: Size<u32>) -> Result<(), Never> {
+  let both = match place.split_once(',') {
+    Some(both) => both,
+    None => return Ok(()),
+  };
 
-    let (across, down) = match (
-      written_across.trim().parse::<FiniteF64>(),
-      written_down.trim().parse::<FiniteF64>(),
-    ) {
-      (Ok(read_across), Ok(read_down)) => (f64::from(read_across), f64::from(read_down)),
-      (Err(_not_a_finite_number), _) | (_, Err(_not_a_finite_number)) => continue,
-    };
+  print_point(picture, place, both, logical)
+}
 
-    match where_(&picture, Point { x: across, y: down }, logical) {
-      Ok(color) => println!("  {:<12} #{color}", format!("{across},{down}")),
-      Err(why) => eprintln!("  {place}: {why}"),
-    }
+fn print_point(
+  picture: &Picture,
+  place: &str,
+  both: (&str, &str),
+  logical: Size<u32>,
+) -> Result<(), Never> {
+  let (across, down) = match (
+    both.0.trim().parse::<FiniteF64>(),
+    both.1.trim().parse::<FiniteF64>(),
+  ) {
+    (Ok(read_across), Ok(read_down)) => (f64::from(read_across), f64::from(read_down)),
+    (Err(_not_a_finite_number), _) | (_, Err(_not_a_finite_number)) => return Ok(()),
+  };
+
+  match where_(picture, Point { x: across, y: down }, logical) {
+    Ok(color) => println!("  {:<12} #{color}", format!("{across},{down}")),
+    Err(why) => eprintln!("  {place}: {why}"),
   }
 
   Ok(())

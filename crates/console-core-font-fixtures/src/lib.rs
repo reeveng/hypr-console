@@ -223,6 +223,7 @@ pub mod cff2 {
 }
 
 pub mod colrv1_json {
+  use console_core_arithmetic::WithinLimitsAdd;
   use alloc::format;
   use alloc::string::String;
   use alloc::string::ToString;
@@ -245,7 +246,7 @@ pub mod colrv1_json {
     set_name: &str,
     settings: &[(&str, f32)],
   ) -> Result<&'static str, MissingExpectedData> {
-    let mut key_parts = Vec::with_capacity(settings.len().saturating_add(1));
+    let mut key_parts = Vec::with_capacity(settings.len().within_limits_add(1));
     key_parts.push("colrv1_".to_string() + &set_name.to_ascii_lowercase());
     key_parts.extend(settings.iter().map(|(t, v)| format!("{t}_{v}")));
     let key = key_parts.join("_");

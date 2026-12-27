@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::{
   BudgetOutcome, Buffer, EndToEndFeedback, FeedbackTimestamps, Frames, INPUT_FEEDBACK_BUDGET,
   Painting,
@@ -14,11 +15,11 @@ fn earliest_input_timestamp_is_never_masked_by_later_input() {
   kani::assume(commit_delta_ns <= 10_000_000);
 
   let first = Duration::from_nanos(first_ns);
-  let later = Duration::from_nanos(first_ns.saturating_add(delta_ns));
+  let later = Duration::from_nanos(first_ns.within_limits_add(delta_ns));
   let commit = Duration::from_nanos(
     first_ns
-      .saturating_add(delta_ns)
-      .saturating_add(commit_delta_ns),
+      .within_limits_add(delta_ns)
+      .within_limits_add(commit_delta_ns),
   );
 
   let Ok(mut frames) = Frames::shown_at("ui", None);
@@ -29,10 +30,10 @@ fn earliest_input_timestamp_is_never_masked_by_later_input() {
 
   assert_eq!(committed.and_then(|frame| frame.input), Some(first));
   assert_eq!(summary.commits, 1);
-  assert_eq!(summary.slowest, commit.saturating_sub(first));
+  assert_eq!(summary.slowest, commit.within_limits_subtract(first));
   assert_eq!(
     summary.over_budget == 1,
-    commit.saturating_sub(first) > INPUT_FEEDBACK_BUDGET
+    commit.within_limits_subtract(first) > INPUT_FEEDBACK_BUDGET
   );
 }
 
@@ -47,7 +48,7 @@ fn every_input_turn_is_conserved_as_feedback_or_unanswered() {
   for _ in 0..4 {
     let step: u64 = kani::any();
     kani::assume(step <= 2_000_000);
-    now_ns = now_ns.saturating_add(step);
+    now_ns = now_ns.within_limits_add(step);
     let now = Duration::from_nanos(now_ns);
     let action: u8 = kani::any();
     kani::assume(action < 4);
@@ -55,7 +56,7 @@ fn every_input_turn_is_conserved_as_feedback_or_unanswered() {
     match action {
       0 => {
         if !turn_open {
-          opened_turns = opened_turns.saturating_add(1);
+          opened_turns = opened_turns.within_limits_add(1);
           turn_open = true;
         }
         let Ok(()) = frames.handled_input_at(Some(now));
@@ -80,7 +81,7 @@ fn every_input_turn_is_conserved_as_feedback_or_unanswered() {
   let Ok(summary) = frames.feedback_summary();
 
   assert_eq!(
-    summary.commits.saturating_add(summary.without_frame),
+    summary.commits.within_limits_add(summary.without_frame),
     opened_turns
   );
   assert!(summary.over_budget <= summary.commits);
@@ -106,11 +107,11 @@ fn first_feedback_in_a_turn_is_measured_once() {
   kani::assume(second_delta_ns <= 5_000_000);
 
   let start = Duration::from_nanos(start_ns);
-  let first = Duration::from_nanos(start_ns.saturating_add(first_delta_ns));
+  let first = Duration::from_nanos(start_ns.within_limits_add(first_delta_ns));
   let second = Duration::from_nanos(
     start_ns
-      .saturating_add(first_delta_ns)
-      .saturating_add(second_delta_ns),
+      .within_limits_add(first_delta_ns)
+      .within_limits_add(second_delta_ns),
   );
   let dismiss_first: bool = kani::any();
 
@@ -174,7 +175,7 @@ fn end_to_end_stages_partition_total_under_1ms_budget() {
   assert_eq!(stages.delivery, Duration::from_nanos(delivery_ns));
   assert_eq!(stages.client, Duration::from_nanos(client_ns));
   assert_eq!(stages.compositing, Duration::from_nanos(compositing_ns));
-  assert_eq!(total, output.saturating_sub(input));
+  assert_eq!(total, output.within_limits_subtract(input));
 
   match outcome {
     BudgetOutcome::WithinBudget => {

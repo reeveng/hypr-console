@@ -4,6 +4,8 @@
 
 
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 mod attr;
 mod cascade;
 mod context;
@@ -67,7 +69,7 @@ pub(crate) fn foreign_object_label_fallback_svg_text_controlled(
         &mut |projected_bytes, generated_elements| {
             execution.preflight_svg_byte_count(projected_bytes)?;
             execution
-                .preflight_svg_element_count(structure.elements.saturating_add(generated_elements))
+                .preflight_svg_element_count(structure.elements.within_limits_add(generated_elements))
         },
         &mut |message| {
             Err(crate::Error::SvgPostprocess {
@@ -129,7 +131,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
 
     while let Some(lt_rel) = find_with_checkpoints(&svg[i..], "<", checkpoint)? {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
         let lt = i.wrapping_add(lt_rel);
         out.push_str(&svg[i..lt]);
 
@@ -254,7 +256,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                     .find(|(property, _)| property == "transform")
                     .map(|(_, value)| value);
                 let effective_tag = if let Some(css_transform_2) =
-                    css_transform.filter(|value| !value.contains("px") && !value.contains('%'))
+                    css_transform.reject(|value| value.contains("px") || value.contains('%'))
                 {
                     let escaped = escape_xml_attr_with_checkpoints(css_transform_2, checkpoint)?;
                     format!(r#"<g transform="{escaped}"/>"#)
@@ -454,7 +456,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                             "{}-foreignobject-label-{fallback_index}",
                             namespace.as_deref().unwrap_or("merman")
                         );
-                        fallback_index = fallback_index.saturating_add(1);
+                        fallback_index = fallback_index.within_limits_add(1);
 
                         if identifiers.insert(candidate.clone()) {
                             break 'inner_loop_2 candidate;
@@ -468,7 +470,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                             r#"<g data-merman-foreignobject="fallback"{source_attr} class="merman-foreignobject-fallback"{source_classes_attr}{transform_attr}{metadata}{occurrence_attr} style="{escaped_paint}">"#
                         ),
                         1,
-                        svg.len().saturating_add(instance_bytes),
+                        svg.len().within_limits_add(instance_bytes),
                         &mut generated_elements,
                         preflight_generated,
                     )?;
@@ -491,7 +493,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                             typography.font_size,
                         ),
                         1,
-                        svg.len().saturating_add(instance_bytes),
+                        svg.len().within_limits_add(instance_bytes),
                         &mut generated_elements,
                         preflight_generated,
                     )?;
@@ -505,7 +507,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                 r#"<rect x="0" y="0" width="{width}" height="{height}" fill="none" style="fill: none; stroke: none; opacity: 0; display: inline; transform: none;"/>"#
                             ),
                             1,
-                            svg.len().saturating_add(instance_bytes),
+                            svg.len().within_limits_add(instance_bytes),
                             &mut generated_elements,
                             preflight_generated,
                         )?;
@@ -521,7 +523,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                     r#"<rect x="0" y="0" width="{width}" height="{height}" {FALLBACK_OCCURRENCE_DATA_ATTR}="{occurrence}" fill="{fill}" style="fill:{fill} !important; fill-opacity:1; stroke:none; opacity:1; display:inline; visibility:inherit; clip-path:none; mask:none; filter:none; transform:none;"/>"#
                                 , occurrence = occurrence_2, fill = fill_2),
                                 1,
-                                svg.len().saturating_add(instance_bytes),
+                                svg.len().within_limits_add(instance_bytes),
                                 &mut generated_elements,
                                 preflight_generated,
                             )?;
@@ -536,7 +538,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                         r#"<rect x="0" y="0" width="{width}" height="{height}" fill="{escaped_label_bkg}" style="fill:{escaped_label_bkg}; fill-opacity:1; stroke:none; opacity:1; display:inline; visibility:inherit; clip-path:none; mask:none; filter:none; transform:none;"/>"#
                                     ),
                                     1,
-                                    svg.len().saturating_add(instance_bytes),
+                                    svg.len().within_limits_add(instance_bytes),
                                     &mut generated_elements,
                                     preflight_generated,
                                 )?;
@@ -554,7 +556,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                 &mut overlays,
                                 format_args!("<g{filter_attr}>"),
                                 1,
-                                svg.len().saturating_add(instance_bytes),
+                                svg.len().within_limits_add(instance_bytes),
                                 &mut generated_elements,
                                 preflight_generated,
                             )?;
@@ -595,7 +597,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                     r##"<text x="{line_x}" y="{y_line}" text-anchor="{anchor}" dominant-baseline="central" alignment-baseline="central" fill="{escaped_fill}"{text_attributes} xml:space="preserve" style="{escaped_style}">"##
                                 , line_x = line_x_2, y_line = y_line_2),
                                 1,
-                                svg.len().saturating_add(instance_bytes),
+                                svg.len().within_limits_add(instance_bytes),
                                 &mut generated_elements,
                                 preflight_generated,
                             )?;
@@ -616,7 +618,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                     &mut overlays,
                                     format_args!(r#"<tspan style="{style}">{text}</tspan>"#, style = style_2),
                                     1,
-                                    svg.len().saturating_add(instance_bytes),
+                                    svg.len().within_limits_add(instance_bytes),
                                     &mut generated_elements,
                                     preflight_generated,
                                 )?;
@@ -626,7 +628,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                 &mut overlays,
                                 format_args!("</text>"),
                                 0,
-                                svg.len().saturating_add(instance_bytes),
+                                svg.len().within_limits_add(instance_bytes),
                                 &mut generated_elements,
                                 preflight_generated,
                             )?;
@@ -640,7 +642,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                 r##"<text x="{line_x}" y="{y_line}" text-anchor="{anchor}" dominant-baseline="central" alignment-baseline="central" fill="{escaped_fill}"{text_attributes} xml:space="preserve" style="{escaped_style}">{text}</text>"##
                             , line_x = line_x_2, y_line = y_line_2),
                             1,
-                            svg.len().saturating_add(instance_bytes),
+                            svg.len().within_limits_add(instance_bytes),
                             &mut generated_elements,
                             preflight_generated,
                         )?;
@@ -652,7 +654,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                 &mut overlays,
                                 format_args!("</g>"),
                                 0,
-                                svg.len().saturating_add(instance_bytes),
+                                svg.len().within_limits_add(instance_bytes),
                                 &mut generated_elements,
                                 preflight_generated,
                             )?;
@@ -664,7 +666,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                         &mut overlays,
                         format_args!("</svg>"),
                         0,
-                        svg.len().saturating_add(instance_bytes),
+                        svg.len().within_limits_add(instance_bytes),
                         &mut generated_elements,
                         preflight_generated,
                     )?;
@@ -683,9 +685,9 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                         let marker = format!(r#" {FALLBACK_CSS_RESIDUAL_DATA_ATTR}="true""#);
                         preflight_generated(
                             svg.len()
-                                .saturating_add(instance_bytes)
-                                .saturating_add(overlays.len())
-                                .saturating_add(marker.len()),
+                                .within_limits_add(instance_bytes)
+                                .within_limits_add(overlays.len())
+                                .within_limits_add(marker.len()),
                             generated_elements,
                         )?;
                         overlays.insert_str(overlay_start.wrapping_add("<g".len()), &marker);
@@ -729,16 +731,16 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                             &mut overlays,
                             format_args!("</g>"),
                             0,
-                            svg.len().saturating_add(instance_bytes),
+                            svg.len().within_limits_add(instance_bytes),
                             &mut generated_elements,
                             preflight_generated,
                         )?;
                         let projected_bytes = instance_bytes
-                            .saturating_add(overlays.len().saturating_sub(overlay_start));
+                            .within_limits_add(overlays.len().within_limits_subtract(overlay_start));
                         preflight_generated(
                             svg.len()
-                                .saturating_add(overlay_start)
-                                .saturating_add(projected_bytes),
+                                .within_limits_add(overlay_start)
+                                .within_limits_add(projected_bytes),
                             generated_elements,
                         )?;
                         instance_bytes = projected_bytes;
@@ -775,21 +777,21 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                         &mut overlays,
                         format_args!("{isolated}"),
                         2,
-                        svg.len().saturating_add(instance_bytes),
+                        svg.len().within_limits_add(instance_bytes),
                         &mut generated_elements,
                         preflight_generated,
                     )?;
                     let instance = format!(
                         r##"{wrapper}<use x="{x}" y="{y}" href="#{identifier}" style="opacity: 1; display: inline; visibility: inherit; clip-path: none; mask: none; filter: none; transform: none;"/></g>"##
                     );
-                    let projected_instance_bytes = instance_bytes.saturating_add(instance.len());
+                    let projected_instance_bytes = instance_bytes.within_limits_add(instance.len());
                     preflight_generated(
                         svg.len()
-                            .saturating_add(overlays.len())
-                            .saturating_add(projected_instance_bytes),
-                        generated_elements.saturating_add(1),
+                            .within_limits_add(overlays.len())
+                            .within_limits_add(projected_instance_bytes),
+                        generated_elements.within_limits_add(1),
                     )?;
-                    generated_elements = generated_elements.saturating_add(1);
+                    generated_elements = generated_elements.within_limits_add(1);
                     instance_bytes = projected_instance_bytes;
                     out.push_str(&instance);
                 }
@@ -832,10 +834,10 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
             && !is_self_closing(tag)
         {
             if source_stack_overflow_depth > 0 {
-                source_stack_overflow_depth = source_stack_overflow_depth.saturating_add(1);
+                source_stack_overflow_depth = source_stack_overflow_depth.within_limits_add(1);
             } else if source_stack.len() >= cascade::MAX_SELECTOR_ANCESTRY_DEPTH {
                 selector_limit(
-                    source_stack.len().saturating_add(1),
+                    source_stack.len().within_limits_add(1),
                     cascade::MAX_SELECTOR_ANCESTRY_DEPTH,
                 )?;
                 source_stack_overflow_depth = 1;
@@ -867,7 +869,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
     if !overlays.is_empty()
         && let Some(close) = rfind_with_checkpoints(&out, "</svg>", checkpoint)?
     {
-        preflight_generated(out.len().saturating_add(overlays.len()), generated_elements)?;
+        preflight_generated(out.len().within_limits_add(overlays.len()), generated_elements)?;
         out.insert_str(close, &overlays);
     }
 
@@ -895,9 +897,9 @@ fn collect_svg_ids<E>(
 
                         namespace = id
                             .as_deref()
-                            .filter(|id_2| {
-                                !id_2.is_empty()
-                                    && id_2
+                            .reject(|id_2| {
+                                id_2.is_empty()
+                                    || !id_2
                                         .bytes()
                                         .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
                             })
@@ -926,7 +928,7 @@ struct FmtByteCounter {
 
 impl Write for FmtByteCounter {
     fn write_str(&mut self, value: &str) -> fmt::Result {
-        self.bytes = self.bytes.saturating_add(value.len());
+        self.bytes = self.bytes.within_limits_add(value.len());
         Ok(())
     }
 }
@@ -944,9 +946,9 @@ fn push_generated_fmt<E>(
         .write_fmt(arguments)
         .expect("counting formatted SVG bytes cannot fail");
     let projected_bytes = source_bytes
-        .saturating_add(output.len())
-        .saturating_add(counter.bytes);
-    let projected_elements = generated_elements.saturating_add(added_elements);
+        .within_limits_add(output.len())
+        .within_limits_add(counter.bytes);
+    let projected_elements = generated_elements.within_limits_add(added_elements);
     preflight_generated(projected_bytes, projected_elements)?;
     output.reserve(counter.bytes);
     output
@@ -995,7 +997,7 @@ fn writer_owned_fallback_text_filter<'a, E>(
 
     checkpoint()?;
     let div = document.root_element();
-    let mut children = div.children().filter(|node| node.is_element());
+    let mut children = div.children().reject(|node| !node.is_element());
 
     let span = {
         let optional_span = children.next();
@@ -1015,7 +1017,7 @@ fn writer_owned_fallback_text_filter<'a, E>(
         return Ok(None);
     }
 
-    let mut children_2 = span.children().filter(|node| node.is_element());
+    let mut children_2 = span.children().reject(|node| !node.is_element());
 
     let paragraph = {
         let optional_paragraph = children_2.next();
@@ -1241,6 +1243,7 @@ fn is_start_switch_tag(tag: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::foreign_object_label_fallback_svg_text as render_fallback;
     use crate::text::{DeterministicTextMeasurer, TextMeasurer, TextMetrics, TextStyle};
     use std::cell::RefCell;
@@ -1396,8 +1399,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             text.descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<String>(),
             "Alpha Beta Gamma אבגד"
         );
@@ -1451,11 +1454,11 @@ mod tests {
         let document = crate::xml_dom::Document::parse(&output).unwrap();
         let rows = document
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .map(|node| {
                 node.descendants()
-                    .filter(|child| child.is_text())
-                    .filter_map(|child| child.text())
+                    .reject(|child| !child.is_text())
+                    .flat_map(|child| child.text())
                     .collect::<String>()
             })
             .collect::<Vec<_>>();
@@ -1465,19 +1468,19 @@ mod tests {
     #[test]
     fn rich_text_fallback_keeps_repeated_words_and_selected_hyphen_styles() {
         let measurer = DeterministicTextMeasurer::default().with_width_callback(|text, _| {
-            text.chars().filter(|ch| *ch != '\u{00ad}').count() as f64 * 10.0
+            text.chars().reject(|ch| *ch == '\u{00ad}').count() as f64 * 10.0
         });
         let svg = r#"<svg><foreignObject width='40' height='100'><div style="max-width:40px"><b>aa&#173;bb</b> aa <i>aa</i></div></foreignObject></svg>"#;
         let output = render_fallback(svg, measurer.as_ref());
         let document = crate::xml_dom::Document::parse(&output).unwrap();
         let rows = document
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .collect::<Vec<_>>();
         let content = |node: crate::xml_dom::Node<'_, '_>| {
             node.descendants()
-                .filter(|child| child.is_text())
-                .filter_map(|child| child.text())
+                .reject(|child| !child.is_text())
+                .flat_map(|child| child.text())
                 .collect::<String>()
         };
         assert_eq!(
@@ -1541,7 +1544,7 @@ mod tests {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .count(),
             1,
             "{output}"
@@ -1614,7 +1617,7 @@ mod tests {
             assert_eq!(
                 document
                     .descendants()
-                    .filter(|node| node.has_tag_name("text"))
+                    .reject(|node| !node.has_tag_name("text"))
                     .count(),
                 1,
                 "{output}"
@@ -1630,7 +1633,7 @@ mod tests {
         assert!(!output.contains(super::FALLBACK_CSS_RESIDUAL_DATA_ATTR));
         let spans = document
             .descendants()
-            .filter(|node| node.has_tag_name("tspan"))
+            .reject(|node| !node.has_tag_name("tspan"))
             .collect::<Vec<_>>();
         assert_eq!(spans.len(), 2);
         for span in spans {
@@ -2191,8 +2194,8 @@ mod tests {
             assert_eq!(
                 fallback
                     .descendants()
-                    .filter(crate::xml_dom::Node::is_text)
-                    .filter_map(|node| node.text())
+                    .reject(|item| !crate::xml_dom::Node::is_text(item))
+                    .flat_map(|node| node.text())
                     .collect::<String>(),
                 "Root"
             );
@@ -3096,7 +3099,7 @@ mod tests {
         use crate::text::{TextStyle, WrapMode};
 
         let measurer = DeterministicTextMeasurer::default().with_width_callback(|text, _| {
-            text.chars().filter(|ch| *ch != '\u{200b}').count() as f64 * 10.0
+            text.chars().reject(|ch| *ch == '\u{200b}').count() as f64 * 10.0
         });
         for (label, limit, expected_rows) in [
             ("alpha-beta", 60.0, vec!["alpha-", "beta"]),
@@ -3132,9 +3135,9 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&output).expect("valid fallback SVG");
             let rows: Vec<_> = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("text")
-                        && node.attribute("class") == Some("merman-foreignobject-fallback-text")
+                .reject(|node| {
+                    !node.has_tag_name("text")
+                        || node.attribute("class") != Some("merman-foreignobject-fallback-text")
                 })
                 .map(|node| node.text().unwrap_or(""))
                 .collect();
@@ -3144,7 +3147,7 @@ mod tests {
             assert!(
                 document
                     .descendants()
-                    .filter(|node| node.has_tag_name("text"))
+                    .reject(|node| !node.has_tag_name("text"))
                     .all(
                         |node| node.attribute(("http://www.w3.org/XML/1998/namespace", "space"))
                             == Some("preserve")
@@ -3179,7 +3182,7 @@ mod tests {
                     crate::xml_dom::Document::parse(&output).expect("valid fallback SVG");
                 let rows: Vec<_> = document
                     .descendants()
-                    .filter(|node| node.has_tag_name("text"))
+                    .reject(|node| !node.has_tag_name("text"))
                     .map(|node| node.text().unwrap_or(""))
                     .collect();
                 assert_eq!(
@@ -3210,7 +3213,7 @@ mod tests {
                     crate::xml_dom::Document::parse(&output).expect("valid fallback SVG");
                 let rows: Vec<_> = document
                     .descendants()
-                    .filter(|node| node.has_tag_name("text"))
+                    .reject(|node| !node.has_tag_name("text"))
                     .collect();
                 assert_eq!(
                     rows.iter()
@@ -3263,7 +3266,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .map(|node| node.text().unwrap_or(""))
                 .collect();
             assert_eq!(rows, ["  a  ", "", " b "], "mode={mode}");
@@ -3283,7 +3286,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .collect();
             assert_eq!(rows.len(), 2);
             assert_eq!(rows[0].text(), Some("a\u{2002}"));
@@ -3295,7 +3298,7 @@ mod tests {
     fn foreign_object_overlay_materializes_selected_soft_hyphens() {
         use crate::text::{TextStyle, WrapMode};
         let measurer = DeterministicTextMeasurer::default().with_width_callback(|text, _| {
-            text.chars().filter(|ch| *ch != '\u{00ad}').count() as f64 * 10.0
+            text.chars().reject(|ch| *ch == '\u{00ad}').count() as f64 * 10.0
         });
         for label in ["alpha\u{00ad}beta", "alpha&amp;shy;beta"] {
             let svg = format!(
@@ -3305,7 +3308,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .map(|node| node.text().unwrap_or(""))
                 .collect();
             assert_eq!(rows, ["alpha-", "beta"]);
@@ -3357,7 +3360,7 @@ mod tests {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .count(),
             2
         );
@@ -3390,7 +3393,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .map(|node| node.text().unwrap_or(""))
                 .collect();
             assert_eq!(rows, expected);
@@ -3432,7 +3435,7 @@ mod tests {
         let document = crate::xml_dom::Document::parse(&output).unwrap();
         let rows: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .collect();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].text(), Some("a<br>  b"));
@@ -3442,7 +3445,7 @@ mod tests {
     #[test]
     fn foreign_object_overlay_distinguishes_space_hyphen_and_character_boundaries() {
         let measurer = DeterministicTextMeasurer::default().with_width_callback(|text, _| {
-            text.chars().filter(|ch| *ch != '\u{00ad}').count() as f64 * 10.0
+            text.chars().reject(|ch| *ch == '\u{00ad}').count() as f64 * 10.0
         });
         for (parent, label, width, expected) in [
             (
@@ -3489,7 +3492,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .map(|node| node.text().unwrap_or(""))
                 .collect();
             assert_eq!(rows, expected, "parent={parent}, label={label}");

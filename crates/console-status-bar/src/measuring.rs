@@ -6,6 +6,7 @@
 //! out of `showing` -- the desktop's, and the one over the way in -- and a width
 //! asked two ways is two bars that disagree about where a thumb lands.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_draw_painting::{CUT, Lines, Run, at_most, text};
@@ -59,12 +60,12 @@ pub fn compact(slots: &mut [Measured], fitting: Fitting, width: u32) -> Result<(
         Fit::No => break 'inner_for_2,
       }
 
-      kept = kept.saturating_add(1);
+      kept = kept.within_limits_add(1);
 
       match span.face {
         Face::SideClock | Face::SideReading => {}
         Face::Icon | Face::Clock | Face::Reading | Face::Small => {
-          remaining = remaining.saturating_sub(size.width.saturating_add(fitting.between));
+          remaining = remaining.within_limits_subtract(size.width.within_limits_add(fitting.between));
         }
       }
     }
@@ -152,6 +153,6 @@ fn measure(said: &str, face: Face, fitting: Fitting) -> Result<MeasuredRun, Neve
 
   Ok(MeasuredRun {
     width: size.width,
-    twice_ink_center: ink.map_or(line_height, |(top, bottom)| top.saturating_add(bottom)),
+    twice_ink_center: ink.map_or(line_height, |(top, bottom)| top.within_limits_add(bottom)),
   })
 }

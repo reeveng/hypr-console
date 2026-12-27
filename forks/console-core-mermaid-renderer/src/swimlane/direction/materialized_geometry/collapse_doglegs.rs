@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::common::*;
 use crate::Result;
 use crate::swimlane::direction::LayoutWorkBudget;
@@ -15,14 +16,14 @@ fn candidate_is_safe(
 ) -> Result<bool> {
     let candidate_segments = segments_for(candidate);
 
-    if candidate_segments.len() != candidate.len().saturating_sub(1) {
+    if candidate_segments.len() != candidate.len().within_limits_subtract(1) {
         return Ok(false);
     }
 
     work_budget.charge(
         candidate_segments
             .len()
-            .saturating_mul(real_node_rects.len().saturating_add(label_rects.len())),
+            .within_limits_multiply(real_node_rects.len().within_limits_add(label_rects.len())),
     )?;
 
     if path_hits_rects(
@@ -35,7 +36,7 @@ fn candidate_is_safe(
         return Ok(false);
     }
 
-    work_budget.charge(edges.len().saturating_sub(1))?;
+    work_budget.charge(edges.len().within_limits_subtract(1))?;
 
     for (other_index, other) in edges.iter().enumerate() {
         if other_index == edge_index || other.points.len() < 2 {

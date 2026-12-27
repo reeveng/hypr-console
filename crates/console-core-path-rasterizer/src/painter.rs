@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::*;
 use alloc::borrow::Cow;
 use console_core_computer_concepts::Equality;
@@ -913,15 +914,15 @@ impl Iterator for DrawTiler {
     let width = self
       .extent
       .width
-      .saturating_sub(position.x)
+      .within_limits_subtract(position.x)
       .min(Self::MAX_DIMENSIONS);
     let height = self
       .extent
       .height
-      .saturating_sub(position.y)
+      .within_limits_subtract(position.y)
       .min(Self::MAX_DIMENSIONS);
-    let right = position.x.saturating_add(width);
-    let bottom = position.y.saturating_add(height);
+    let right = position.x.within_limits_add(width);
+    let bottom = position.y.within_limits_add(height);
     let Ok(tile) = ScreenIntRect::new(position, Size { width, height });
     self.next = match (right < self.extent.width, bottom < self.extent.height, tile) {
       (true, _, Some(_)) => Some(PixelPosition {

@@ -1,5 +1,6 @@
 //! Text-only filter plans share measured paint bounds with the viewport and label writers.
 
+use console_core_iteration::reject::*;
 use console_core_perfect_hash::collections::{FixedMap, FixedSet};
 
 use super::*;
@@ -644,7 +645,7 @@ fn plain_html_shadow_bounds(
 
     if document
         .descendants()
-        .filter(|node| node.is_element())
+        .reject(|node| !node.is_element())
         .any(|node| {
             !matches!(node.tag_name().name(), "span" | "p" | "br")
                 || node.attributes().len() != 0
@@ -661,13 +662,13 @@ fn plain_html_shadow_bounds(
         let mut children = document
             .root_element()
             .children()
-            .filter(|node| node.is_element());
+            .reject(|node| !node.is_element());
 
         if !children.next().is_some_and(|node| node.has_tag_name("p"))
             || children.next().is_some()
             || document
                 .descendants()
-                .filter(|node| node.has_tag_name("p"))
+                .reject(|node| !node.has_tag_name("p"))
                 .count()
                 != 1
             || document.root_element().children().any(|node| {

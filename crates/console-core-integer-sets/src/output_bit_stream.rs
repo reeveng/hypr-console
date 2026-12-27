@@ -5,6 +5,7 @@
 //! when the next place would not fit in a byte, so the overflow that would have
 //! been a fault is the signal to start the next one.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use alloc::vec::Vec;
 use console_core_never::Never;
 
@@ -32,7 +33,7 @@ impl OutputBitStream {
       BranchFactor::ThirtyTwo => 3,
     };
     let header = match height {
-      0..=31 => height.saturating_mul(4) | id,
+      0..=31 => height.within_limits_multiply(4) | id,
       _too_tall => return Err(EncodingError::HeightTooLarge(height)),
     };
     let data = alloc::vec![header];
@@ -72,7 +73,7 @@ impl OutputBitStream {
       Packing::Packed { mask, span } => {
         let [node, _, _, _] = (bits & mask).to_le_bytes();
 
-        self.pending |= node.saturating_mul(self.place);
+        self.pending |= node.within_limits_multiply(self.place);
 
         match self.place.checked_mul(span) {
           Some(next) => self.place = next,

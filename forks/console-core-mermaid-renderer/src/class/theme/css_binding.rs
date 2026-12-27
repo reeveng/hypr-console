@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -37,9 +38,9 @@ impl ClassCssThemeBinding {
                 Value::Number(value_3) => Some(value_3.to_string()),
                 _ => None,
             })
-            .filter(|look| {
-                !look.is_empty()
-                    && look
+            .reject(|look| {
+                look.is_empty()
+                    || !look
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
             }) {
@@ -53,7 +54,7 @@ impl ClassCssThemeBinding {
             let backgrounds = config
                 .pointer("/themeVariables/bkgColorArray")
                 .and_then(Value::as_array)
-                .filter(|colors| !colors.is_empty());
+                .reject(|colors| colors.is_empty());
             let color = |value: &Value| {
                 value
                     .as_str()

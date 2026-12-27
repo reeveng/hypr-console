@@ -46,9 +46,9 @@ pub fn about(of: Size<u32>, bytes: u64) -> Result<String, Never> {
 
   Ok(match megapixels.partial_cmp(&1.0) {
     Some(Ordering::Greater) | Some(Ordering::Equal) => {
-      format!("{shape} · {megapixels:.0} megapixels · {held}")
+      format!("{shape}, {megapixels:.0} megapixels, {held}")
     }
-    Some(Ordering::Less) | None => format!("{shape} · {held}"),
+    Some(Ordering::Less) | None => format!("{shape}, {held}"),
   })
 }
 
@@ -83,7 +83,7 @@ pub fn under(kind: Kind, of: Size<u32>, bytes: u64, along: Along) -> Result<Stri
 
       said.push(held);
 
-      Ok(said.join(" · "))
+      Ok(said.join(", "))
     }
   }
 }

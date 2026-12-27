@@ -1,6 +1,8 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_iteration::reject::*;
+
 extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_lexer;
@@ -650,8 +652,8 @@ fn keep_operand_evaluation<'tcx>(
         let suffix = map
             .span_to_snippet(question.span.with_lo(value.span.hi()))
             .ok()?;
-        let open = prefix.chars().filter(|c| !c.is_whitespace());
-        let mut close = suffix.chars().filter(|c| !c.is_whitespace());
+        let open = prefix.chars().reject(|c| c.is_whitespace());
+        let mut close = suffix.chars().reject(|c| c.is_whitespace());
         if !open.clone().all(|c| c == '(')
             || close.next() != Some('?')
             || !close.clone().all(|c| c == ')')

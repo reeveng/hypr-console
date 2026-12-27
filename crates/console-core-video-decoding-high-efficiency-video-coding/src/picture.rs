@@ -1,5 +1,6 @@
 //! Once-published CTB rows hold filtered samples and the compressed temporal motion field.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::sync::{Arc, OnceLock};
 
 use console_core_geometry::{Point, Size};
@@ -323,7 +324,7 @@ impl Frame {
 
   pub fn neutral_row(&self, r: u64) -> Result<FrameRow, Never> {
     let ctb = 1u64.wrapping_shl(self.log2_ctb);
-    let lines = self.height.saturating_sub(r.wrapping_mul(ctb)).min(ctb);
+    let lines = self.height.within_limits_subtract(r.wrapping_mul(ctb)).min(ctb);
     let Ok(y) = index(self.width.wrapping_mul(lines));
     let Ok(chroma) = index(self.cwidth.wrapping_mul(lines.div_ceil(2)));
     let Ok(motion) = index(self.width.div_ceil(16).wrapping_mul(lines.div_ceil(16)));

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -70,8 +71,8 @@ fn flowchart_container_palette_follows_preorder_across_collapsed_and_reordered_r
                 .unwrap_or_else(|| panic!("missing {id}"));
             assert_eq!(node.attribute("data-color-id"), Some(slot), "{id}");
         }
-        for node in document.descendants().filter(|node| {
-            node.attribute("data-et") == Some("node") && node.attribute("data-id") != Some("ChildA")
+        for node in document.descendants().reject(|node| {
+            node.attribute("data-et") != Some("node") || node.attribute("data-id") == Some("ChildA")
         }) {
             assert_eq!(
                 node.attribute("data-color-id"),

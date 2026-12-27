@@ -1,7 +1,9 @@
 //! Compare the viewer's two frame preparation and Wayland presentation paths.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::cmp::Ordering;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,7 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_film_decoding::{Effect, Picture, Pictures, Seconds};
-use console_operating_system_linux::program_runtime::compute::Vulkan;
+use console_operating_system::program_runtime::compute::Vulkan;
 use console_panel_user_interface::ui::painting::{Frame, over_picture};
 use console_panel_user_interface::ui::surface::standing::DmaBufSupport;
 use console_panel_user_interface::ui::surface::{
@@ -142,7 +144,7 @@ impl Presentation<'_> {
       None => self.start,
     };
     wait_until(surface, before)?;
-    let grace = deadline(due, self.frame.saturating_mul(2))?;
+    let grace = deadline(due, self.frame.within_limits_multiply(2))?;
 
     match {
       let Ok(now) =
@@ -152,7 +154,7 @@ impl Presentation<'_> {
     .cmp(&grace)
     {
       Ordering::Greater => {
-        measurement.skipped = measurement.skipped.saturating_add(1);
+        measurement.skipped = measurement.skipped.within_limits_add(1);
       }
       Ordering::Less | Ordering::Equal => {
         let Ok(preparing) =
@@ -190,7 +192,7 @@ fn warm_up(
   }
 
   let Ok(now) = SystemMonotonicClock::observe();
-  let settle = deadline(now, frame.saturating_mul(4))?;
+  let settle = deadline(now, frame.within_limits_multiply(4))?;
   wait_until(surface, settle)
 }
 
@@ -256,10 +258,10 @@ fn run(
   )?;
   wait_until(surface, settle_2)?;
   let Ok(after) = surface.presentations();
-  let committed = after.committed.saturating_sub(before.committed);
-  let presented = after.presented.saturating_sub(before.presented);
-  let discarded = after.discarded.saturating_sub(before.discarded);
-  let unconfirmed = committed.saturating_sub(presented.saturating_add(discarded));
+  let committed = after.committed.within_limits_subtract(before.committed);
+  let presented = after.presented.within_limits_subtract(before.presented);
+  let discarded = after.discarded.within_limits_subtract(before.discarded);
+  let unconfirmed = committed.within_limits_subtract(presented.within_limits_add(discarded));
   let (median, p95) = percentiles(&mut ready)?;
   let name = match backend {
     Backend::Cpu => "CPU / shared memory",
@@ -269,7 +271,7 @@ fn run(
     "{name:<21} ready p50 {:6.2} ms  p95 {:6.2} ms  scheduled {:3}  presented {:3}  late {:3}  discarded {:3}  unconfirmed {:3}",
     median.as_secs_f64() * 1000.0,
     p95.as_secs_f64() * 1000.0,
-    committed.saturating_add(skipped),
+    committed.within_limits_add(skipped),
     presented,
     skipped,
     discarded,
@@ -290,9 +292,9 @@ fn run(
 fn percentiles(ready: &mut [Duration]) -> Result<(Duration, Duration), Failure> {
   ready.sort_unstable();
   let Ok(count) = fitted::<_, u64>(ready.len());
-  let Ok(mid) = index(count.saturating_div(2));
-  let rank = count.saturating_sub(count.saturating_div(20));
-  let Ok(percentile) = index(rank.saturating_sub(1));
+  let Ok(mid) = index(count.within_limits_divide(2));
+  let rank = count.within_limits_subtract(count.within_limits_divide(20));
+  let Ok(percentile) = index(rank.within_limits_subtract(1));
   let median = ready.get(mid).ok_or("every frame was skipped")?;
   let p95 = ready
     .get(percentile)
@@ -350,8 +352,8 @@ fn main() -> Result<(), Failure> {
       )));
     }
   };
-  let x = i32::try_from(margin_width.saturating_div(2))?;
-  let y = i32::try_from(margin_height.saturating_div(2))?;
+  let x = i32::try_from(margin_width.within_limits_divide(2))?;
+  let y = i32::try_from(margin_height.within_limits_divide(2))?;
   let part = Part {
     at: Point { x, y },
     size,

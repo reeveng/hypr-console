@@ -1,6 +1,7 @@
 //! Controlled browser measurements isolate the endpoint renderer from font/layout drift.
 //! The companion integration test runs the provider; xtask binds this matrix to source hashes.
 
+use console_core_iteration::reject::*;
 use super::FlowchartEdgeStylePlan;
 use super::svg_emit::{FlowchartSvgModelRequest, render_flowchart_svg_model};
 use crate::environment::RenderEnvironment;
@@ -60,7 +61,7 @@ impl BrowserLabelBoxes {
     fn svg_text_box(&self, text: &str, style: &TextStyle) -> &BrowserSvgTextBox {
         self.svg_faces
             .iter()
-            .filter(|face| face.matches(style))
+            .reject(|face| !face.matches(style))
             .flat_map(|face| &face.texts)
             .find(|probe| probe.text == text)
             .unwrap_or_else(|| {
@@ -356,7 +357,7 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
         for measured in fixture["nodes"].as_array().unwrap() {
             let id = measured["id"].as_str().unwrap();
             if let Some(center) = measured["center"].as_array() {
-                for node in layout.nodes.iter_mut().filter(|n| n.id == id) {
+                for node in layout.nodes.iter_mut().reject(|n| n.id != id) {
                     node.x = center[0].as_f64().unwrap();
                     node.y = center[1].as_f64().unwrap();
                     if let Some(size) = measured["size"].as_array() {
@@ -550,7 +551,7 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
         let expected = crate::xml_dom::Document::parse(&reference).unwrap();
         let mut actual_node_ids = actual
             .descendants()
-            .filter(|node| node.attribute("data-et") == Some("node"))
+            .reject(|node| node.attribute("data-et") != Some("node"))
             .map(|node| node.attribute("data-id").expect("semantic node id"))
             .collect::<Vec<_>>();
         actual_node_ids.sort_unstable();
@@ -560,7 +561,7 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
         );
         let actual_edge_count = actual
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .count();
         assert_eq!(
             actual_edge_count, semantic_edge_count,
@@ -569,11 +570,11 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
         for (tag, label) in [("marker", "markers"), ("filter", "filters")] {
             let actual_count = actual
                 .descendants()
-                .filter(|node| node.has_tag_name(tag))
+                .reject(|node| !node.has_tag_name(tag))
                 .count();
             let expected_count = expected
                 .descendants()
-                .filter(|node| node.has_tag_name(tag))
+                .reject(|node| !node.has_tag_name(tag))
                 .count();
             assert_eq!(actual_count, expected_count, "{name}: {label}");
         }
@@ -581,14 +582,14 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
             let labels = |document: &crate::xml_dom::Document<'_>| {
                 document
                     .descendants()
-                    .filter(|n| n.has_tag_name("text"))
+                    .reject(|n| !n.has_tag_name("text"))
                     .map(|text| {
                         text.children()
-                            .filter(|n| n.is_element())
+                            .reject(|n| !n.is_element())
                             .map(|line| {
                                 line.descendants()
-                                    .filter(|n| n.is_text())
-                                    .filter_map(|n| n.text())
+                                    .reject(|n| !n.is_text())
+                                    .flat_map(|n| n.text())
                                     .collect::<String>()
                             })
                             .collect::<Vec<_>>()
@@ -609,7 +610,7 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
         }
         for edge in expected
             .descendants()
-            .filter(|n| n.attribute("data-edge") == Some("true"))
+            .reject(|n| n.attribute("data-edge") != Some("true"))
         {
             let id = edge.attribute("data-id").unwrap();
             let observed = actual
@@ -644,7 +645,7 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
                 n.attribute("d")
                     .unwrap()
                     .chars()
-                    .filter(char::is_ascii_uppercase)
+                    .reject(|item| !char::is_ascii_uppercase(item))
                     .collect::<String>()
             };
             let coordinates = |n: crate::xml_dom::Node<'_, '_>| {

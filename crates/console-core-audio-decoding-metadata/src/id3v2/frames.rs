@@ -16,6 +16,7 @@
 //! count as one per tag where the standard says so, without their contents
 //! being taken apart.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::id3v2_fields::frame_flags::{
   COMPRESSED, DATA_LENGTH_INDICATOR, ENCRYPTED, GROUPED, UNSYNCHRONISED, normalised,
 };
@@ -498,7 +499,7 @@ fn body(
     (Some(_), Wrapping::Plain) => {
       let Ok(left) = content_reader.left();
 
-      whole_2.saturating_sub(left)
+      whole_2.within_limits_subtract(left)
     }
     (Some(_), Wrapping::Wrapped) | (None, Wrapping::Plain | Wrapping::Wrapped) => whole_2,
   };

@@ -16,11 +16,11 @@ use console_core_places::{LocalPlaces, Locations};
 use console_core_shapes::{Font, Pixels};
 use console_core_time::MonotonicClock;
 use console_draw_painting::Run;
-use console_draw_surface::{Connections, LocalWayland};
-use console_events::subscription::{CallbackService, LocalSubscriptions};
-use console_operating_system_linux::descriptor_wait::{LocalPolling, Polling};
-use console_operating_system_linux::latch::{LocalWakeups, Wakeups};
-use console_operating_system_linux::unix_datagram::{Datagrams, LocalDatagrams};
+use console_draw_surface::{SurfaceProvider, LocalSurfaces};
+use console_events_client::subscription::{CallbackService, LocalSubscriptions};
+use console_operating_system::descriptor_wait::{LocalPolling, Polling};
+use console_operating_system::latch::{LocalWakeups, Wakeups};
+use console_operating_system::unix_datagram::{Datagrams, LocalDatagrams};
 use console_panel_user_interface::pictures::{self, Side};
 use console_panel_user_interface::running;
 use console_panel_user_interface::ui::theme::{LocalPalette, spent};
@@ -30,7 +30,7 @@ pub(super) trait Services {
   type Places: Locations;
   type Files: FileSystem + Reader + Writer;
   type Compositor: Connection;
-  type Wayland: Connections;
+  type Surfaces: SurfaceProvider;
   type Sockets: Datagrams;
   type Events: CallbackService;
   type Wakeups: Wakeups;
@@ -43,7 +43,7 @@ pub(super) trait Services {
 
   fn compositor(&mut self) -> &mut Self::Compositor;
 
-  fn wayland(&mut self) -> &mut Self::Wayland;
+  fn surfaces(&mut self) -> &mut Self::Surfaces;
 
   fn sockets(&mut self) -> &mut Self::Sockets;
 
@@ -77,7 +77,7 @@ pub(super) trait Services {
 pub(super) struct LocalHost {
   storage: (LocalPlaces, LocalFiles),
   compositor: LocalCompositor,
-  wayland: LocalWayland,
+  surfaces: LocalSurfaces,
   sockets: LocalDatagrams,
   events: LocalSubscriptions,
   wakeups: LocalWakeups,
@@ -92,7 +92,7 @@ impl Default for LocalHost {
     Self {
       storage: (LocalPlaces, LocalFiles),
       compositor: LocalCompositor::default(),
-      wayland: LocalWayland,
+      surfaces: LocalSurfaces,
       sockets: LocalDatagrams,
       events: LocalSubscriptions,
       wakeups: LocalWakeups,
@@ -108,7 +108,7 @@ impl Services for LocalHost {
   type Places = LocalPlaces;
   type Files = LocalFiles;
   type Compositor = LocalCompositor;
-  type Wayland = LocalWayland;
+  type Surfaces = LocalSurfaces;
   type Sockets = LocalDatagrams;
   type Events = LocalSubscriptions;
   type Wakeups = LocalWakeups;
@@ -125,8 +125,8 @@ impl Services for LocalHost {
     &mut self.compositor
   }
 
-  fn wayland(&mut self) -> &mut Self::Wayland {
-    &mut self.wayland
+  fn surfaces(&mut self) -> &mut Self::Surfaces {
+    &mut self.surfaces
   }
 
   fn sockets(&mut self) -> &mut Self::Sockets {

@@ -7,6 +7,7 @@
 //! - Mermaid `packages/mermaid/src/rendering-util/layout-algorithms/elk/geometry.ts` `outsideNode` / `replaceEndpoint`
 //!   endpoint semantics.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::super::*;
 use super::{BoundaryNode, boundary_for_node, intersect_for_layout_shape};
 
@@ -217,7 +218,7 @@ fn finish_endpoint_adapters(
     };
     adapters.source = points.len() > 2 && same_port(source_port.as_ref(), 1);
     adapters.target =
-        points.len() > 2 && same_port(target_port.as_ref(), points.len().saturating_sub(2));
+        points.len() > 2 && same_port(target_port.as_ref(), points.len().within_limits_subtract(2));
     adapters
 }
 

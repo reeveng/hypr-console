@@ -1,7 +1,9 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_places::Locations;
 use console_core_time::Duration;
-use console_operating_system_linux::{Effect, run_shared, unix_datagram};
+use console_operating_system::{Effect, run_shared, unix_datagram};
 use console_palette::worn;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -26,7 +28,7 @@ use console_draw_surface::{
   Activation, Activity, Anchor, CachedFrame, Closed, Keyboard, KeyboardEvent, Keysym, Margin,
   PointerEvent, Room, Surface, SurfaceError, Under, Wanted,
 };
-use console_events::ipc::{Client, ConnectionService, Reply, Request, Trace, Workspace};
+use console_events_client::ipc::{Client, ConnectionService, Reply, Request, Trace, Workspace};
 use console_onscreen::{OVERVIEW, OVERVIEW_EDGE};
 use console_overview::{
   Choosing, Chose, Divider, Dragged, EDGE, Hit, Key, Measure, Overview, Painting, PlaceId, Scene,
@@ -104,7 +106,7 @@ enum Command {
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
-  let Ok(code) = launch(&words).run(&mut LocalHost::default());
+  let Ok(code) = launch::<LocalHost>(&words).provide_default().run(&mut ());
 
   code
 }
@@ -141,7 +143,7 @@ fn launch_with(words: &[String], services: &mut impl Services) -> Result<ExitCod
     }
   };
 
-  let mut surface = match Surface::connect().run(services.wayland()) {
+  let mut surface = match Surface::connect().run(services.surfaces()) {
     Ok(surface) => surface,
     Err(why) => {
       eprintln!("console-overview: {why}");
@@ -414,7 +416,7 @@ fn turned(
     (Command::Show, Showing::Edge { .. }) => Some(Next::Open(Keyboard::Takes)),
     (Command::Show, Showing::Open { .. }) | (Command::None, _) => None,
   };
-  let pressed = keys.into_iter().filter_map(|KeyboardEvent::Down { key }| {
+  let pressed = keys.into_iter().flat_map(|KeyboardEvent::Down { key }| {
     let Ok(pressed) = key_of(key);
 
     pressed
@@ -643,7 +645,7 @@ fn refreshed(
     Showing::Edge { .. } => false,
   };
 
-  match session.previews.as_mut().filter(|_| missing) {
+  match session.previews.as_mut().reject(|_| !missing) {
     Some(worker) => {
       let Ok(()) = worker.opened(&mut showing_2, surface);
     }
@@ -987,7 +989,7 @@ fn open(
     .cards
     .iter()
     .flat_map(|card| card.tiles.iter())
-    .fold(0_u64, |many, _| many.saturating_add(1));
+    .fold(0_u64, |many, _| many.within_limits_add(1));
   let Ok(()) = waiting.counted("windows", windows);
   let key = (laid.clone(), front);
   let pictures = BTreeMap::new();
@@ -1106,6 +1108,7 @@ fn paint(surface: &mut Surface, shapes: &Painting<'_>) -> Result<(), SurfaceErro
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   #[test]
@@ -1120,7 +1123,7 @@ mod tests {
     let Ok(nexts) = stepped(&mut showing, None, pointer, std::iter::empty());
     let opened: Vec<&str> = nexts
       .iter()
-      .filter(|next| matches!(next, Next::Open(Keyboard::OnDemand)))
+      .reject(|next| !matches!(next, Next::Open(Keyboard::OnDemand)))
       .map(|_| "open")
       .collect();
 
@@ -1191,7 +1194,7 @@ mod tests {
     let Ok(after) = stepped(&mut showing, None, Vec::new(), keys.into_iter());
     let drawn: Vec<&str> = after
       .iter()
-      .filter(|next| matches!(next, Next::Redraw))
+      .reject(|next| !matches!(next, Next::Redraw))
       .map(|_| "drawn")
       .collect();
 

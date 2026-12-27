@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-content-types.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-navigation = { path = "../console-application-settings-navigation" }
@@ -26,7 +28,7 @@ console-default-applications.workspace = true
 console-defaults.workspace = true
 console-input-mapping.workspace = true
 console-manifest-engine.workspace = true
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 console-repository.workspace = true

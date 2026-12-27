@@ -54,6 +54,8 @@
 //! would be a list of the same decision thirty times. The root is what has to
 //! be declared, or be a word English already has.
 
+use console_core_iteration::reject::*;
+
 pub mod counting;
 pub mod declared;
 pub mod elsewhere;
@@ -199,8 +201,8 @@ pub fn undeclared<'a>(
   Ok(
     measured
       .iter()
-      .filter(|word| word.uses >= A_HABIT)
-      .filter(|word| match word.times {
+      .reject(|word| word.uses < A_HABIT)
+      .reject(|word| !match word.times {
         Some(times) => {
           let Ok(further) = times.past(TOO_FAR);
 
@@ -208,10 +210,10 @@ pub fn undeclared<'a>(
         }
         None => true,
       })
-      .filter(|word| {
+      .reject(|word| {
         let Ok(known) = known(&word.word, vocabulary);
 
-        known == Known::Nowhere
+        known != Known::Nowhere
       })
       .collect(),
   )
@@ -242,10 +244,10 @@ pub fn outside(counted: &Counted, declared: &Declared) -> Result<Vec<Outside>, N
     };
     let written: Vec<String> = written_in
       .into_iter()
-      .filter(|at| {
+      .reject(|at| {
         let Ok(belonging) = belonging(at, &only);
 
-        belonging == Belonging::Elsewhere
+        belonging != Belonging::Elsewhere
       })
       .collect();
 

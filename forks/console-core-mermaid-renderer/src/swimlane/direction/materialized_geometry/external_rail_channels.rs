@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::common::*;
 use crate::Result;
 use crate::swimlane::direction::{LayoutWorkBudget, unordered_pair_count};
@@ -45,7 +46,7 @@ fn external_rail_for_segment(
     segment: &OrthogonalSegment,
     work_budget: &mut LayoutWorkBudget,
 ) -> Result<Option<ExternalRail>> {
-    if segment.index == 0 || segment.index.wrapping_add(1) >= points.len().saturating_sub(1) {
+    if segment.index == 0 || segment.index.wrapping_add(1) >= points.len().within_limits_subtract(1) {
         return Ok(None);
     }
 
@@ -193,7 +194,7 @@ fn unique_coordinates_for(
     }
 
     while coordinates.len() < component.len() {
-        work_budget.charge(coordinates.len().saturating_mul(2))?;
+        work_budget.charge(coordinates.len().within_limits_multiply(2))?;
         let minimum = coordinates.iter().copied().fold(f64::INFINITY, f64::min);
         let maximum = coordinates
             .iter()
@@ -228,7 +229,7 @@ fn visit_permutations(
             .zip(current)
             .any(|(candidate, existing)| (candidate - existing).abs() >= EPSILON)
         {
-            work_budget.charge(1usize.saturating_add(next.len()))?;
+            work_budget.charge(1usize.within_limits_add(next.len()))?;
             assignments.push(next.clone());
         }
 
@@ -273,7 +274,7 @@ fn coordinate_assignments_for(
 
     for first in 0..current.len() {
         for second in first.wrapping_add(1)..current.len() {
-            work_budget.charge(1usize.saturating_add(current.len()))?;
+            work_budget.charge(1usize.within_limits_add(current.len()))?;
             let mut assignment = current.clone();
             assignment.swap(first, second);
             assignments.push(assignment);
@@ -317,7 +318,7 @@ fn replacements_for_assignment(
         work_budget.charge(points.len())?;
         let simplified = simplify_polyline(&dedupe_consecutive_points(&points, EPSILON));
 
-        if segments_for(&simplified).len() != simplified.len().saturating_sub(1) {
+        if segments_for(&simplified).len() != simplified.len().within_limits_subtract(1) {
             return Ok(None);
         }
 
@@ -338,8 +339,8 @@ fn candidate_is_safe(
         work_budget.charge(
             points
                 .len()
-                .saturating_sub(1)
-                .saturating_mul(real_node_rects.len().saturating_add(label_rects.len())),
+                .within_limits_subtract(1)
+                .within_limits_multiply(real_node_rects.len().within_limits_add(label_rects.len())),
         )?;
 
         if path_hits_rects(
@@ -409,11 +410,11 @@ pub(in crate::swimlane::direction) fn reassign_crossing_external_rail_channels(
 
         work_budget.charge(layout.original_edges.len())?;
         let edge_point_work = layout.original_edges.iter().fold(0usize, |total, edge| {
-            total.saturating_add(edge.points.len())
+            total.within_limits_add(edge.points.len())
         });
         work_budget.charge(edge_point_work)?;
         let external_rails = collect_external_rails(layout, work_budget)?;
-        work_budget.charge(external_rails.len().saturating_mul(external_rails.len()))?;
+        work_budget.charge(external_rails.len().within_limits_multiply(external_rails.len()))?;
 
         for component in connected_components(&external_rails, work_budget)? {
             'over_assignment_3: for assignment in coordinate_assignments_for(&component, work_budget)? {

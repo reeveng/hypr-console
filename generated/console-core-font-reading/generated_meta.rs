@@ -72,28 +72,28 @@ impl<'a> MetadataTable<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn data_maps_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -103,7 +103,7 @@ impl<'a> MetadataTable<'a> {
         let start = previous.end;
         let Ok(value_2) = transforms::to_u64(data_maps_count);
 
-        let end = start.saturating_add(value_2.saturating_mul(DataMapRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_2.within_limits_multiply(DataMapRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

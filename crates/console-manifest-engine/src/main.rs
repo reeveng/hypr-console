@@ -1,4 +1,5 @@
-//! This machine, brought to match /etc/console/desktop.conf.
+//! The desktop under one name: the machine as desktop.conf says it should be,
+//! and every command that already has a console- name of its own.
 //!
 //!     console list      what the desktop is made of
 //!     console check     where the machine has drifted from it
@@ -6,11 +7,18 @@
 //!     console apply     bring the machine back to it
 //!     console room      whether there is room on the disk for the next apply
 //!     console save      take a file edited in place back into the source
+//!     console update    the same as console-update
+//!     console brightness get
+//!                       the same as console-brightness get
 //!
 //! The manifest is the source of truth and this is only the engine that reads
 //! it. Anything installed or enabled outside it is invisible here, which is the
 //! point: a desktop assembled by hand is one no one can put back together.
+//! The other words are forwarded: `console` starts the program that already
+//! owns them, so a unit and a person at a prompt still name `console-update`.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 mod alone;
 mod boots;
 mod build;
@@ -20,6 +28,7 @@ mod confirmation;
 use confirmation::LocalConfirmation;
 mod device_command;
 mod enough;
+mod forward;
 mod going;
 mod health;
 mod install;
@@ -40,7 +49,7 @@ mod units;
 mod up_to_date;
 
 use console_manifest_engine::{generations, machines, manifest, modes, unapplied};
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io;
@@ -52,7 +61,7 @@ use building::Names;
 use buttons::{CapabilitiesReport, RouterFile};
 use console_concurrency::{Effect, HostWorkers, Worker, Workers};
 use console_core_arguments::{
-  Command, Flag, Operands, Presence, Reason, Subcommand, Takes, ValidationError, read_with,
+  Command, Flag, Operands, Presence, Reason, Subcommand, Takes, ValidationError, read_with, usage,
 };
 use console_core_atomic_writes::{LocalFiles, Stored, filesystem};
 use console_core_external_programs::{LocalPrograms, Program};
@@ -65,10 +74,10 @@ use console_core_words::Words;
 use console_manifest_migrations::done::Outstanding;
 use console_manifest_migrations::sweeping::Timing;
 use console_operating_system_battery::charge;
-use console_operating_system_battery_local::LocalBattery;
+use console_operating_system::battery::LocalBattery;
 use console_operating_system_dependency_check::Invocation;
-use console_operating_system_linux::program_runtime::{Cores, for_each};
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system::program_runtime::{Cores, for_each};
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_package_manager::system::{self, PacmanOutput};
 use console_terminal_progress::Progress;
 use laying::{Deploy, Put};
@@ -260,7 +269,7 @@ const SWITCH_FROM: Flag = Flag {
 
 const COMMAND: Command = Command {
   name: "console",
-  about: "the machine as desktop.conf says it should be",
+  about: "the desktop: the machine as desktop.conf says it should be, and the commands that already have a console- name",
   flags: &[TREE, PENDING, PREBUILT, SWITCH_FROM],
   operands: Operands::Any("PATH"),
 };
@@ -382,8 +391,48 @@ fn main() -> ExitCode {
       return ExitCode::from(2);
     }
   };
+
+  match words.as_slice() {
+    [help] => match help.as_str() {
+      "--help" | "-h" => {
+        let Ok(engine) = usage::<Action>(&COMMAND);
+        let Ok(commands) = forward::help();
+
+        println!("{engine}\n\n{commands}");
+
+        return ExitCode::SUCCESS;
+      }
+      _ => {}
+    },
+    _ => {}
+  }
+
+  let Ok(forwarded) = forwarded(&words);
+
+  match forwarded {
+    Some(status) => return status,
+    None => {}
+  }
+
   let Ok(status) = manifest_command(&words);
   status
+}
+
+fn forwarded(words: &[String]) -> Result<Option<ExitCode>, Never> {
+  let (word, arguments) = match words.split_first() {
+    Some(pair) => pair,
+    None => return Ok(None),
+  };
+  let Ok(found) = forward::program(word);
+
+  match found {
+    Some(program) => {
+      let Ok(code) = forward::run(program, arguments);
+
+      Ok(Some(code))
+    }
+    None => Ok(None),
+  }
 }
 
 #[must_use]
@@ -422,6 +471,10 @@ fn manifest_command(words: &[String]) -> Result<ExitCode, Never> {
     }
   };
 
+  execute_manifest(asked)
+}
+
+fn execute_manifest(asked: Arguments) -> Result<ExitCode, Never> {
   let boot = match asked.action {
     Action::BootStarted => Some(boots::Event::Started),
     Action::BootComplete => Some(boots::Event::Complete),
@@ -602,7 +655,7 @@ struct StatusLine<'a> {
 fn line(color: &str, said: StatusLine<'_>) -> Result<(), Never> {
   let StatusLine { state, about } = said;
   let Ok(written) = fitted::<_, u32>(state.chars().count());
-  let Ok(short) = console_core_number_conversion::index(COLUMN.saturating_sub(written));
+  let Ok(short) = console_core_number_conversion::index(COLUMN.within_limits_subtract(written));
   let pad = " ".repeat(short);
 
   println!("  {color}{state}{OFF}{pad}  {about}");
@@ -661,7 +714,7 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
         unmet.iter().map(String::as_str).collect();
       unlisted
         .into_iter()
-        .filter(|name| !unmet_names.contains(name))
+        .reject(|name| unmet_names.contains(name))
         .collect()
     }
     Err(fault) => {
@@ -730,7 +783,7 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
 
     drift_2
   })
-  .fold(0_u32, u32::saturating_add);
+  .fold(0_u32, u32::within_limits_add);
 
   let Ok(home) = home();
   let Ok(standing) = buttons::check_buttons(root, &home);
@@ -781,7 +834,7 @@ fn left_drift(root: &Path, manifest: &Manifest, whoever: &str) -> Result<u32, Ne
   let showing: Vec<&(pruning::Left, pruning::Standing)> = pending
     .left
     .iter()
-    .filter(|(_, stands)| *stands != pruning::Standing::Gone)
+    .reject(|(_, stands)| *stands == pruning::Standing::Gone)
     .collect();
 
   match (showing.as_slice(), pending.unread.as_slice()) {
@@ -803,7 +856,7 @@ fn left_drift(root: &Path, manifest: &Manifest, whoever: &str) -> Result<u32, Ne
 
     let color = match stands {
       pruning::Standing::Left => {
-        drift = drift.saturating_add(1);
+        drift = drift.within_limits_add(1);
 
         RED
       }
@@ -983,6 +1036,10 @@ fn front(standing: &buttons::Standing) -> Result<(), Never> {
     }
   }
 
+  front_continued(standing)
+}
+
+fn front_continued(standing: &buttons::Standing, ) -> Result<(), Never> {
   match standing.moved {
     1.. => {
       let many = standing.moved;
@@ -1026,11 +1083,11 @@ fn under<T>(
     entries
       .into_iter()
       .map(state)
-      .filter(|(ok, said, about)| {
+      .reject(|(ok, said, about)| {
         let Ok(color) = status_color(*ok);
         let Ok(()) = line(color, StatusLine { state: said, about });
 
-        *ok == UpToDate::No
+        *ok != UpToDate::No
       })
       .count(),
   );
@@ -1173,7 +1230,7 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
     console_core_atomic_writes::Stored::Text(said) => {
       standing.midway = said
         .lines()
-        .filter_map(|line| line.split_once(' '))
+        .flat_map(|line| line.split_once(' '))
         .map(|(_, at)| at.to_string())
         .collect();
     }
@@ -1350,21 +1407,26 @@ fn health(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
       return Ok(ExitCode::FAILURE);
     }
   };
+
+  report_health(standing)
+}
+
+fn report_health(standing: health::Standing) -> Result<ExitCode, Never> {
   let kind = "health";
 
   let Ok(card) =
-    console_core_places::LocalPlaces::run(console_notifications::saying::StatePath::new(kind));
+    console_core_places::LocalPlaces::run(console_notifications_client::saying::StatePath::new(kind));
 
   let Ok(said) = standing.problem();
 
   let (summary, body) = match said {
     Some((summary, body)) => (summary, body),
     None => {
-      let Ok(()) = console_notifications::LocalNotifications::run(
-        console_notifications::saying::withdraw(&card),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::saying::withdraw(&card),
       );
       let Ok(counting) = console_core_places::LocalPlaces::run(
-        console_notifications::saying::StatePath::counting(kind),
+        console_notifications_client::saying::StatePath::counting(kind),
       );
       let Ok(()) = console_core_atomic_writes::LocalFiles::run(counting.forget());
 
@@ -1378,22 +1440,22 @@ fn health(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
 
   println!("{RED}{summary}{OFF}\n{body}");
 
-  let Ok(said_2) = console_notifications::saying::for_the_journal(
+  let Ok(said_2) = console_notifications_client::saying::for_the_journal(
     kind,
-    console_notifications::saying::Content {
+    console_notifications_client::saying::Content {
       summary: &summary,
       body: &body,
     },
   );
-  let Ok(()) = console_notifications::LocalNotifications::run(
-    console_notifications::saying::journal(&said_2),
+  let Ok(()) = console_notifications_client::LocalNotifications::run(
+    console_notifications_client::saying::journal(&said_2),
   );
   let Ok(counting) = console_core_places::LocalPlaces::run(
-    console_notifications::saying::StatePath::counting(kind),
+    console_notifications_client::saying::StatePath::counting(kind),
   );
   let Ok(again) = console_core_atomic_writes::LocalFiles::run(counting.again());
-  let Ok(once) = console_notifications::saying::once(
-    console_notifications::saying::Content {
+  let Ok(once) = console_notifications_client::saying::once(
+    console_notifications_client::saying::Content {
       summary: &summary,
       body: &body,
     },
@@ -1402,8 +1464,8 @@ fn health(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
 
   match once {
     Some(notification) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(
-        console_notifications::saying::raise_kept(notification, &card),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::saying::raise_kept(notification, &card),
       );
     }
     None => {}
@@ -1414,38 +1476,42 @@ fn health(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
 
 fn migrate(pending: Presence) -> Result<(), Unapplied> {
   match pending {
-    Presence::Present => {
-      let pending_2 = migrating::outstanding()?;
+    Presence::Present => list_migrations(),
+    Presence::Absent => apply_migrations(),
+  }
+}
 
-      match pending_2 {
-        Outstanding::Run(migrations) => {
-          for migration in migrations {
-            println!("{} {}", migration.moment, migration.says);
-          }
-        }
-        Outstanding::Remember(_every_one_of_them) => {
-          println!(
-            "this machine has never applied. The first apply skips historical sweeps and \
-                         runs initial setup after installation"
-          );
-        }
+fn list_migrations() -> Result<(), Unapplied> {
+  let pending = migrating::outstanding()?;
+
+  match pending {
+    Outstanding::Run(migrations) => {
+      for migration in migrations {
+        println!("{} {}", migration.moment, migration.says);
       }
-
-      Ok(())
     }
-    Presence::Absent => {
-      let Ok(root_is) = nix_is_root();
-
-      match root_is {
-        Root::No => return Err(Unapplied::AsRoot("migrate")),
-        Root::Yes => {}
-      }
-
-      let Ok(whoever) = machine::whoever();
-
-      migrating::run(User(whoever), Timing::BeforeDeployment)
+    Outstanding::Remember(_every_one_of_them) => {
+      println!(
+        "this machine has never applied. The first apply skips historical sweeps and \
+                     runs initial setup after installation"
+      );
     }
   }
+
+  Ok(())
+}
+
+fn apply_migrations() -> Result<(), Unapplied> {
+  let Ok(root_is) = nix_is_root();
+
+  match root_is {
+    Root::No => return Err(Unapplied::AsRoot("migrate")),
+    Root::Yes => {}
+  }
+
+  let Ok(whoever) = machine::whoever();
+
+  migrating::run(User(whoever), Timing::BeforeDeployment)
 }
 
 struct Laying {
@@ -1619,6 +1685,10 @@ fn switch_checkout(root: &Path, candidate: &Path, managed: &Path) -> Result<(), 
     },
   }
 
+  exchange_checkouts(root, candidate)
+}
+
+fn exchange_checkouts(root: &Path, candidate: &Path) -> Result<(), Unapplied> {
   let Ok(mut exchange) = Program::Mv.command();
   let exchanged = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
@@ -1813,6 +1883,10 @@ fn on_the_ordinary_root() -> Result<(), Unapplied> {
 fn enough_to_apply(root: &Path) -> Result<(), Unapplied> {
   on_the_ordinary_root()?;
 
+  enough_to_apply_continued(root)
+}
+
+fn enough_to_apply_continued(root: &Path, ) -> Result<(), Unapplied> {
   let Ok(charge) = the_battery();
   let Ok(levels) = the_levels();
   let Ok(enough) = enough::enough(charge, levels);
@@ -1822,6 +1896,10 @@ fn enough_to_apply(root: &Path) -> Result<(), Unapplied> {
     enough::Enough::Yes => {}
   }
 
+  enough_to_apply_continued_continued(root)
+}
+
+fn enough_to_apply_continued_continued(root: &Path, ) -> Result<(), Unapplied> {
   let Ok(left) = the_room(root);
   let Ok(room) = match left {
     room::Left::Reported(free) => {
@@ -1888,7 +1966,7 @@ fn packages_held(
 
         match said {
           PacmanOutput::Downloading(name) => {
-            progress.done = progress.done.saturating_add(1);
+            progress.done = progress.done.within_limits_add(1);
 
             let Ok(far) = installing::fetched(Progress {
               done: progress.done,
@@ -1951,6 +2029,7 @@ fn told_the_rest(
   root: &Path,
 ) -> Result<(), Never> {
   let Ok(()) = going.through(going::ADD_ON, || {
+    let Ok(()) = worn_theme();
     let Ok(()) = packed_the_add_on();
   });
   let Ok(()) = going.through(going::BROWSERS, || {
@@ -1964,6 +2043,14 @@ fn told_the_rest(
       None => {}
     }
   });
+  told_the_rest_continued(going, manifest, root)
+}
+
+fn told_the_rest_continued(
+  going: &mut going::Going,
+  manifest: &Manifest,
+  root: &Path,
+) -> Result<(), Never> {
   let Ok(()) = going.through(going::SCREEN, || {
     let Ok(files) = manifest.of(Section::Files);
 
@@ -2116,6 +2203,10 @@ fn undone(
     }
   }
 
+  restart_after_undo(written, asked_to_run)
+}
+
+fn restart_after_undo(written: &[String], asked_to_run: &[&String]) -> Result<(), Never> {
   match UserUnits::from(written.iter().any(|path| path.contains("/systemd/"))) {
     UserUnits::Modified => {
       let Ok(_) = machine::user_systemctl(&["daemon-reload"]);
@@ -2199,6 +2290,19 @@ fn told_what_there_is_to_come_back_to(was: &[snapshot::Snapshot]) -> Result<(), 
           },
         );
       }
+    }
+  }
+
+  Ok(())
+}
+
+fn worn_theme() -> Result<(), Never> {
+  let Ok(home) = home();
+
+  match console_operating_system_palette::wear::onto(Path::new(&home), Path::new("/")) {
+    Ok(()) => {}
+    Err(fault) => {
+      console_core_logging::warn!("wearing the current theme: {fault}");
     }
   }
 
@@ -2315,8 +2419,13 @@ fn restarted_by(source: &Path, unit: &str, written: &BTreeSet<&str>) -> Result<R
     Ok(from) => from,
     Err(_invalid_unit_path) => return Ok(Restart::Wanted),
   };
+
+  restart_for_program(written, &from)
+}
+
+fn restart_for_program(written: &BTreeSet<&str>, from: &Path) -> Result<Restart, Never> {
   let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::read_text(&from),
+    console_core_atomic_writes::read_text(from),
   ) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(Restart::Wanted),
@@ -2347,7 +2456,7 @@ fn fallen(cores: Cores, units: &[&String]) -> Result<Vec<String>, Never> {
   Ok(
     checked
       .into_iter()
-      .filter_map(|Ok(failed)| failed)
+      .flat_map(|Ok(failed)| failed)
       .collect(),
   )
 }
@@ -2439,11 +2548,11 @@ fn changed_artifacts(
     names
       .iter()
       .copied()
-      .filter(|name| {
+      .reject(|name| {
         let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, *name));
         let Ok(settled) = state.up_to_date();
 
-        settled == UpToDate::No
+        settled != UpToDate::No
       })
       .map(|name| {
         let Ok(live) = build::live(name);
@@ -2715,17 +2824,21 @@ fn rebuttoned(_root: &Path, _manifest: &Manifest) -> Result<(), Unapplied> {
 
 fn save(root: &Path, manifest: &Manifest, asked: &[String]) -> Result<(), Unapplied> {
   let _alone = alone::LocalSocket::run(alone::taking())?;
+  save_continued(root, manifest, asked)
+}
+
+fn save_continued(root: &Path, manifest: &Manifest, asked: &[String], ) -> Result<(), Unapplied> {
   let source = root.join("files");
   let Ok(whoever) = machine::whoever();
   let Ok(files) = manifest.of(Section::Files);
   let wanted: Vec<String> = match asked {
     [] => files
       .iter()
-      .filter(|path| {
+      .reject(|path| {
         let Ok(written) = manifest.write_policy(path);
         let Ok(state) = install::state(&source, path, User(whoever), written);
 
-        state == install::State::Differs
+        state != install::State::Differs
       })
       .cloned()
       .collect(),

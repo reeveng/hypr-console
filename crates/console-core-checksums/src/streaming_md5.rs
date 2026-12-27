@@ -3,6 +3,7 @@
 //! Adapted from Symphonia, copyright 2019-2022 The Project Symphonia
 //! Developers, under the Mozilla Public License 2.0 kept beside this crate.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use core::num::NonZeroU32;
 
 use console_core_never::Never;
@@ -149,7 +150,7 @@ impl Md5 {
       _partial => {}
     }
 
-    let Ok(wanted) = index(BLOCK.saturating_sub(held));
+    let Ok(wanted) = index(BLOCK.within_limits_subtract(held));
     let (taken, rest) = match bytes.split_at_checked(wanted) {
       Some(parts) => parts,
       None => (bytes, b"".as_slice()),

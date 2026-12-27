@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_geometry::Size;
 use console_core_never::Never;
 
@@ -39,7 +40,7 @@ struct AxisSpan {
 impl AxisSpan {
   fn fit(self) -> Result<Fit, Never> {
     Ok(match (u32::try_from(self.start), self.length) {
-      (Ok(offset), 1..) => match self.length.cmp(&self.parent.saturating_sub(offset)) {
+      (Ok(offset), 1..) => match self.length.cmp(&self.parent.within_limits_subtract(offset)) {
         std::cmp::Ordering::Greater => Fit::Outside,
         std::cmp::Ordering::Equal | std::cmp::Ordering::Less => Fit::Inside,
       },

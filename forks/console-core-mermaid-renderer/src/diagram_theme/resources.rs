@@ -796,7 +796,7 @@ impl ThemeResourcePolicy {
         ThemeResourceLimitId::ALL
             .iter()
             .copied()
-            .filter_map(|id| self.explicit_override(id).map(|value| (id, value)))
+            .flat_map(|id| self.explicit_override(id).map(|value| (id, value)))
     }
 
     pub fn apply_override(
@@ -1177,6 +1177,7 @@ const fn loosens_ceiling(ceiling: Option<usize>, requested: Option<usize>) -> bo
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use std::collections::HashSet;
 
@@ -1324,7 +1325,7 @@ mod tests {
         for descriptor in THEME_RESOURCE_LIMIT_DESCRIPTORS
             .iter()
             .copied()
-            .filter(|descriptor| descriptor.overridable)
+            .reject(|descriptor| !descriptor.overridable)
         {
             let host = ThemeResourcePolicy::interactive();
             let ceiling = host

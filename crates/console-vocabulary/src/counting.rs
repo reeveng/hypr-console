@@ -20,6 +20,7 @@
 //! inside of a literal that spans lines is read as code; it is prose in there
 //! either way, and the floor under [`crate::A_HABIT`] is what absorbs the rest.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -163,11 +164,11 @@ fn add_words(into: &mut Counted, words: &[String], at: &str) -> Result<(), Never
   for word in words {
     let held = into.words.entry(word.clone()).or_default();
 
-    held.uses = Uses(held.uses.0.saturating_add(1));
+    held.uses = Uses(held.uses.0.within_limits_add(1));
 
     let _ = held.written_in.insert(at.to_string());
 
-    into.total = Uses(into.total.0.saturating_add(1));
+    into.total = Uses(into.total.0.within_limits_add(1));
   }
 
   Ok(())
@@ -306,7 +307,7 @@ pub fn words_of_a_sentence(line: &str) -> Result<Vec<String>, Never> {
   for part in line.split(SPAN).step_by(2) {
     let said = part.split(|letter: char| !letter.is_alphabetic());
 
-    found.extend(said.filter_map(|word| {
+    found.extend(said.flat_map(|word| {
       let Ok(kept) = countable_word(&word.to_lowercase());
 
       kept
@@ -356,7 +357,7 @@ pub fn split(said: &str) -> Result<Vec<String>, Never> {
   Ok(
     found
       .into_iter()
-      .filter_map(|word| {
+      .flat_map(|word| {
         let Ok(kept) = countable_word(&word);
 
         kept

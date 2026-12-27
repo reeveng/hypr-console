@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_video_inverse_transforms::{
   StrideError, av1, inverse_walsh_hadamard4, transform_strided,
 };
@@ -45,7 +46,7 @@ fn av1_adst_keeps_the_fixed_point_rounding_and_intermediate_clipping()
 #[test]
 fn walsh_hadamard_preserves_the_samples_between_lane_positions() {
   let mut samples = [4, -1, 8, -1, 12, -1, 16, -1];
-  let stride = NonZeroUsize::MIN.saturating_add(1);
+  let stride = NonZeroUsize::MIN.within_limits_add(1);
   assert_eq!(
     transform_strided(&mut samples, stride, inverse_walsh_hadamard4),
     Ok(())
@@ -76,7 +77,7 @@ fn an_invalid_lane_leaves_the_buffer_unmodified() {
     inverse_walsh_hadamard4(input)
   };
   assert_eq!(
-    transform_strided(&mut samples, NonZeroUsize::MIN.saturating_add(1), transform),
+    transform_strided(&mut samples, NonZeroUsize::MIN.within_limits_add(1), transform),
     Err(StrideError::BufferTooShort),
   );
   assert_eq!(

@@ -1,5 +1,7 @@
 //! Embedded JBIG2 streams decoded to pixels: the four generic-region templates against recorded rows, and the streams that once went wrong.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_black_and_white_images::{Color, DecodeError, Decoder, Image};
 use console_core_never::Never;
 
@@ -17,7 +19,7 @@ impl Decoder for Pixels {
   }
 
   fn push_pixel_chunk(&mut self, color: Color, chunk_count: u32) -> Result<(), Never> {
-    for _pixel in 0..chunk_count.saturating_mul(8) {
+    for _pixel in 0..chunk_count.within_limits_multiply(8) {
       let Ok(()) = self.push_pixel(color);
     }
 
@@ -25,7 +27,7 @@ impl Decoder for Pixels {
   }
 
   fn next_line(&mut self) -> Result<(), Never> {
-    self.rows = self.rows.saturating_add(1);
+    self.rows = self.rows.within_limits_add(1);
 
     Ok(())
   }
@@ -74,8 +76,8 @@ fn all_arithmetic_templates_preserve_the_document_bitmap()
 
     let expected_pixels: Vec<u8> = expected
       .iter()
-      .filter(|byte| **byte != b'\n')
-      .map(|byte| byte.saturating_sub(b'0'))
+      .reject(|byte| **byte == b'\n')
+      .map(|byte| byte.within_limits_subtract(b'0'))
       .collect();
     let first = decoded(bytes)?;
     let again = decoded(bytes)?;

@@ -12,7 +12,7 @@ use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{FileSystem, read_text};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_notifications::saying::{Content, Notification};
+use console_notifications_client::saying::{Content, Notification};
 
 pub const GRACE: Duration = Duration::from_secs(15);
 
@@ -28,29 +28,25 @@ pub enum Stop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Resume<'a>(pub &'a str);
 
-enum Hibernation {
-  Supported,
-  Unavailable,
-}
-
-impl From<bool> for Hibernation {
-  fn from(supported: bool) -> Self {
-    match supported {
-      true => Self::Supported,
-      false => Self::Unavailable,
-    }
-  }
-}
-
 impl Stop {
-  pub fn of(state: &str, resume: Resume<'_>) -> Result<Self, Never> {
-    let can = state.split_whitespace().any(|word| word == "disk");
-    let somewhere = !matches!(resume.0.trim(), "" | "0:0");
-
-    Ok(match Hibernation::from(can && somewhere) {
-      Hibernation::Supported => Stop::Hibernate,
-      Hibernation::Unavailable => Stop::PowerOff,
+  fn emergency_message(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Hibernate => "Hibernating now.",
+      Self::Suspend => "Sleeping now. Plug in to keep your session.",
+      Self::PowerOff => "Shutting down now. Unsaved work will be lost.",
     })
+  }
+
+  pub fn of(state: &str, resume: Resume<'_>) -> Result<Self, Never> {
+    Ok(
+      match (
+        resume.0.trim(),
+        state.split_whitespace().find(|mode| *mode == "disk"),
+      ) {
+        ("" | "0:0", _) | (_, None) => Self::PowerOff,
+        (_, Some(_)) => Self::Hibernate,
+      },
+    )
   }
 
   pub fn arguments(self) -> Result<Vec<String>, Never> {
@@ -133,14 +129,10 @@ pub fn card(action: Action, charge: i32, stop: Stop) -> Result<Notification, Nev
     }
     Configured(Step::Protect) => stopping(charge, stop),
     Emergency => {
-      let action_2 = match stop {
-        Stop::Hibernate => "Hibernating now.",
-        Stop::Suspend => "Sleeping now. Plug in to keep your session.",
-        Stop::PowerOff => "Shutting down now. Unsaved work will be lost.",
-      };
+      let Ok(message) = stop.emergency_message();
       let Ok(notification) = Notification::new(Content {
         summary: "Critical Battery",
-        body: &format!("{left} {action}", action = action_2),
+        body: &format!("{left} {message}"),
       });
       let Ok(urgent) = notification.urgent();
       let Ok(staying) = urgent.staying();
@@ -268,7 +260,7 @@ mod tests {
 
   #[test]
   fn only_the_first_card_takes_itself_away() {
-    use console_notifications::saying::Expiry;
+    use console_notifications_client::saying::Expiry;
 
     let Ok(low) = card(Configured(Step::Low), 25, Stop::PowerOff);
     let Ok(lower) = card(Configured(Step::Lower), 10, Stop::PowerOff);

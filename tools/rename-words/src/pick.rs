@@ -10,6 +10,8 @@
 //! The terminal is driven with `stty` and ANSI escapes rather than a library:
 //! a screen that redraws on every key is all this needs.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -54,7 +56,7 @@ pub fn open_lines(text: &str) -> Vec<Open> {
             .trim_start_matches(PICK)
             .split('|')
             .map(str::trim)
-            .filter(|option| !option.is_empty())
+            .reject(|option| option.is_empty())
             .map(str::to_string)
             .collect();
         let line = note.trim().split(':').next().and_then(|number| number.trim().parse::<usize>().ok());
@@ -173,8 +175,8 @@ fn key() -> std::io::Result<Key> {
 
 fn draw(root: &Path, open: &Open, here: usize, all: &[Open], chosen: usize) -> std::io::Result<()> {
     let mut screen = String::from("\x1b[2J\x1b[H");
-    let same = all.iter().filter(|other| other.word == open.word).count();
-    let nth = all.iter().take(here + 1).filter(|other| other.word == open.word).count();
+    let same = all.iter().reject(|other| other.word != open.word).count();
+    let nth = all.iter().take(here + 1).reject(|other| other.word != open.word).count();
 
     screen.push_str(&format!(
         "\x1b[1m{}\x1b[0m  {nth} of {same} for this word   {} of {} open   {chosen} answered this run\r\n",
@@ -186,8 +188,8 @@ fn draw(root: &Path, open: &Open, here: usize, all: &[Open], chosen: usize) -> s
 
     let source = std::fs::read_to_string(root.join(&open.file)).unwrap_or_default();
     let lines: Vec<&str> = source.lines().collect();
-    let target = open.line.unwrap_or(1).saturating_sub(1);
-    let from = target.saturating_sub(4);
+    let target = open.line.unwrap_or(1).within_limits_subtract(1);
+    let from = target.within_limits_subtract(4);
     let to = (target + 9).min(lines.len());
 
     for (number, text) in lines.iter().enumerate().take(to).skip(from) {
@@ -241,7 +243,7 @@ pub fn pick(root: &Path) -> std::io::Result<std::process::ExitCode> {
             Key::Option(n) => open.options.get(n).map(|name| (vec![open.at], name.clone())),
             Key::All => match key()? {
                 Key::Option(n) => open.options.get(n).map(|name| {
-                    (all.iter().filter(|other| other.word == open.word).map(|other| other.at).collect(), name.clone())
+                    (all.iter().reject(|other| other.word != open.word).map(|other| other.at).collect(), name.clone())
                 }),
                 _ => None,
             },
@@ -261,11 +263,11 @@ pub fn pick(root: &Path) -> std::io::Result<std::process::ExitCode> {
             }
             Key::Keep => Some((vec![open.at], KEEP.to_string())),
             Key::Next => {
-                here = (here + 1).min(all.len().saturating_sub(1));
+                here = (here + 1).min(all.len().within_limits_subtract(1));
                 None
             }
             Key::Back => {
-                here = here.saturating_sub(1);
+                here = here.within_limits_subtract(1);
                 None
             }
             Key::Quit => break,
@@ -279,7 +281,7 @@ pub fn pick(root: &Path) -> std::io::Result<std::process::ExitCode> {
             write(root, &text)?;
             chosen += lines.len();
             all = open_lines(&text);
-            here = here.min(all.len().saturating_sub(1));
+            here = here.min(all.len().within_limits_subtract(1));
             match all.is_empty() {
                 true => break,
                 false => {}

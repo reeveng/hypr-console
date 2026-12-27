@@ -1,6 +1,8 @@
 //! Operation outcomes need named states for success, failure, and additional cases.
 #![feature(rustc_private)]
 
+use console_core_iteration::reject::*;
+
 extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
@@ -44,7 +46,7 @@ fn outcome_name(name: &str) -> bool {
       .any(|outcome| word.eq_ignore_ascii_case(outcome))
   };
 
-  let words = name.split('_').filter(|word| !word.is_empty());
+  let words = name.split('_').reject(|word| word.is_empty());
   if words.clone().next().is_some_and(is_outcome) {
     return true;
   }

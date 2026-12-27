@@ -8,29 +8,45 @@ use crate::Never;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Service {
   Audio,
+  Authority,
   BlockDevice,
   Bluetooth,
+  Boot,
+  Channels,
   Clipboard,
   Clock,
   Compositor,
   Compute,
   Configuration,
   Console,
+  Devices,
+  Diagnostics,
   Display,
   Events,
   FileSystem,
+  Firmware,
+  Identity,
   Input,
+  Installation,
   MediaPlayer,
+  Memory,
   Network,
   Notifications,
   Panels,
+  Peers,
   Power,
   Process,
+  RemoteDesktop,
+  Resources,
+  Scheduler,
   Session,
+  Software,
   Terminal,
+  WorkQueue,
 }
 
 pub trait EffectDependencies {
+  #[doc = "Uses no services."]
   fn services(&self) -> Result<&'static [Service], Never>;
 }
 

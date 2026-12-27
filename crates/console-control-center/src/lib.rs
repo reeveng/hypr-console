@@ -34,6 +34,9 @@
 //! which is drawn in nothing, and a strip drawn in nothing is not in anybody's
 //! screenshot.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 pub mod selection;
 
 use console_core_color::palette::Wearing;
@@ -92,21 +95,21 @@ pub struct Sheet {
 pub fn sheet(room: Size<u32>, wearing: &Wearing) -> Result<Sheet, Never> {
   let wide = room
     .width
-    .saturating_sub(MARGIN.saturating_mul(2))
+    .within_limits_subtract(MARGIN.within_limits_multiply(2))
     .min(WIDEST);
   let Ok(room_wide) = fitted::<u32, i32>(room.width);
   let Ok(card_wide) = fitted::<u32, i32>(wide);
   let Ok(margin) = fitted::<u32, i32>(MARGIN);
   let Ok(padding) = fitted::<u32, i32>(PADDING);
-  let left = room_wide.saturating_sub(card_wide).saturating_div(2);
+  let left = room_wide.within_limits_subtract(card_wide).within_limits_divide(2);
 
   let card = Panel {
     at: Point { x: left, y: margin },
     size: Size {
       width: wide,
       height: BUTTON_TALL
-        .saturating_mul(3)
-        .saturating_add(PADDING.saturating_mul(4)),
+        .within_limits_multiply(3)
+        .within_limits_add(PADDING.within_limits_multiply(4)),
     },
     round: Round(CARD_ROUND),
     fill: wearing.panel,
@@ -117,13 +120,13 @@ pub fn sheet(room: Size<u32>, wearing: &Wearing) -> Result<Sheet, Never> {
   };
 
   let button_wide = wide
-    .saturating_sub(PADDING.saturating_mul(3))
-    .saturating_div(2);
-  let Ok(step) = fitted::<u32, i32>(button_wide.saturating_add(PADDING));
-  let first = left.saturating_add(padding);
-  let down = margin.saturating_add(padding);
+    .within_limits_subtract(PADDING.within_limits_multiply(3))
+    .within_limits_divide(2);
+  let Ok(step) = fitted::<u32, i32>(button_wide.within_limits_add(PADDING));
+  let first = left.within_limits_add(padding);
+  let down = margin.within_limits_add(padding);
 
-  let Ok(row_step) = fitted::<u32, i32>(BUTTON_TALL.saturating_add(PADDING));
+  let Ok(row_step) = fitted::<u32, i32>(BUTTON_TALL.within_limits_add(PADDING));
   let button = |across: i32, top: i32| Panel {
     at: Point { x: across, y: top },
     size: Size {
@@ -138,15 +141,15 @@ pub fn sheet(room: Size<u32>, wearing: &Wearing) -> Result<Sheet, Never> {
   Ok(Sheet {
     card,
     screenshot: button(first, down),
-    screenshot_area: button(first.saturating_add(step), down),
-    capture_text: button(first, down.saturating_add(row_step)),
-    close: button(first.saturating_add(step), down.saturating_add(row_step)),
+    screenshot_area: button(first.within_limits_add(step), down),
+    capture_text: button(first, down.within_limits_add(row_step)),
+    close: button(first.within_limits_add(step), down.within_limits_add(row_step)),
     task_manager: Panel {
       size: Size {
-        width: wide.saturating_sub(PADDING.saturating_mul(2)),
+        width: wide.within_limits_subtract(PADDING.within_limits_multiply(2)),
         height: BUTTON_TALL,
       },
-      ..button(first, down.saturating_add(row_step.saturating_mul(2)))
+      ..button(first, down.within_limits_add(row_step.within_limits_multiply(2)))
     },
   })
 }
@@ -229,11 +232,11 @@ fn label(button: Panel, label: Size<u32>, said: &str, wearing: &Wearing) -> Resu
   let across = button
     .at
     .x
-    .saturating_add(button_wide.saturating_sub(label_wide).saturating_div(2));
+    .within_limits_add(button_wide.within_limits_subtract(label_wide).within_limits_divide(2));
   let down = button
     .at
     .y
-    .saturating_add(button_tall.saturating_sub(label_tall).saturating_div(2));
+    .within_limits_add(button_tall.within_limits_subtract(label_tall).within_limits_divide(2));
 
   Ok(Shape::Text(Text {
     at: Point { x: across, y: down },

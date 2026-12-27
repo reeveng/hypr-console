@@ -121,9 +121,7 @@ impl fmt::Display for Error {
         command,
         status,
         stderr,
-      } => {
-        write!(to, "{host}: {command}: {status}: {stderr}")
-      }
+      } => write!(to, "{host}: {command}: {status}: {stderr}"),
       Error::Scratch(fault) => write!(to, "{fault}"),
       Error::Unwritten(fault) => write!(to, "{fault}"),
       Error::NoPointer(at) => write!(
@@ -142,15 +140,13 @@ impl fmt::Display for Error {
         "a bus of this check's own never listened on {}",
         at.display()
       ),
-      Error::TookNoPicture(last) => {
-        write!(to, "the nested desktop took no picture: {last}")
-      }
+      Error::TookNoPicture(last) => write!(to, "the nested desktop took no picture: {last}"),
       Error::NestedPictureGone => {
         write!(to, "the nested desktop took a picture and then had none")
       }
-      Error::NoScreenSaid(at, fault) => write!(
+      Error::NoScreenSaid(at, reported) => write!(
         to,
-        "{}: the nested desktop said nothing about its screen: {fault}",
+        "{}: the nested desktop said nothing about its screen: {reported}",
         at.display()
       ),
       Error::NoScreenAtAll(at) => write!(
@@ -161,17 +157,17 @@ impl fmt::Display for Error {
       Error::NoSize(at, named) => {
         write!(to, "{} says nothing about how big {named} is", at.display())
       }
-      Error::NoWindowsSaid(at, fault) => write!(
+      Error::NoWindowsSaid(at, reported) => write!(
         to,
-        "{}: the nested desktop said no windows: {fault}",
+        "{}: the nested desktop said no windows: {reported}",
         at.display()
       ),
-      Error::Query(fault) => write!(to, "{fault}"),
-      Error::Pressing(fault) => write!(to, "{fault}"),
-      Error::Layers(fault) => write!(to, "layers: {fault}"),
-      Error::Read(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Error::NotAPicture(at, fault) => {
-        write!(to, "{} is not a picture: {fault}", at.display())
+      Error::Query(reported) => write!(to, "{reported}"),
+      Error::Pressing(reported) => write!(to, "{reported}"),
+      Error::Layers(reported) => write!(to, "layers: {reported}"),
+      Error::Read(at, reported) => write!(to, "{}: {reported}", at.display()),
+      Error::NotAPicture(at, reported) => {
+        write!(to, "{} is not a picture: {reported}", at.display())
       }
       Error::OffTheEdge(spot, room) => write!(
         to,
@@ -181,16 +177,12 @@ impl fmt::Display for Error {
       Error::Hostless => write!(
         to,
         "CONSOLE_HOST is not set, so there is no device to talk to. \
-                  Set it to the device, as in CONSOLE_HOST=root@handheld."
+                Set it to the device, as in CONSOLE_HOST=root@handheld."
       ),
-      Error::Unnamed(fault) => write!(to, "{fault}"),
-      Error::DeviceWroteNoPicture => {
-        write!(to, "the device never wrote a picture to /tmp")
-      }
-      Error::DevicePictureGone => {
-        write!(to, "the device took a picture and then had none")
-      }
-      Error::Undeclared(fault) => write!(to, "{fault}"),
+      Error::Unnamed(reported) => write!(to, "{reported}"),
+      Error::DeviceWroteNoPicture => write!(to, "the device never wrote a picture to /tmp"),
+      Error::DevicePictureGone => write!(to, "the device took a picture and then had none"),
+      Error::Undeclared(reported) => write!(to, "{reported}"),
       Error::NotInside(spot, panel) => {
         write!(to, "({}, {}) is not a place inside {panel}", spot.x, spot.y)
       }
@@ -198,24 +190,26 @@ impl fmt::Display for Error {
       Error::NotBuilt(at) => write!(
         to,
         "{} is not in target/debug, so there would be nothing to open: \
-                 cargo build --workspace",
+               cargo build --workspace",
         at.display()
       ),
       Error::Stale(at) => write!(
         to,
         "{} was built before console-panel was last edited, so this would hold \
-                 today's rules against yesterday's panel: cargo build --workspace",
+               today's rules against yesterday's panel: cargo build --workspace",
         at.display()
       ),
-      Error::SaidNothingDrawn(program, fault, why) => write!(
-        to,
-        "{program} said nothing about what it drew ({fault}):\n{why}"
-      ),
+      Error::SaidNothingDrawn(program, reported, why) => {
+        write!(
+          to,
+          "{program} said nothing about what it drew ({reported}):\n{why}"
+        )
+      }
       Error::NotNested(program, why) => write!(
         to,
         "the desktop {program} was opened in did not come up as it was asked to:\n{why}"
       ),
-      Error::RenderError(fault) => write!(to, "{fault}"),
+      Error::RenderError(reported) => write!(to, "{reported}"),
       Error::DrewNothing(program) => write!(to, "{program} drew nothing at all"),
       Error::OfferUnanswered(panel, missing) => write!(
         to,
@@ -234,9 +228,7 @@ impl fmt::Display for Error {
         "{panel} draws these where a hand cannot land, in a room of {room:?}: {}",
         off.join(", ")
       ),
-      Error::NoWayOut(panel, tab) => {
-        write!(to, "{panel} draws no way out, on the {tab} tab")
-      }
+      Error::NoWayOut(panel, tab) => write!(to, "{panel} draws no way out, on the {tab} tab"),
       Error::Hidden(panel, missing) => {
         write!(
           to,

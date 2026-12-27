@@ -11,6 +11,7 @@
 //! one worth reading: run `just words` and the words at the top are the tree's
 //! own accent, in order.
 
+use console_core_iteration::reject::*;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -86,12 +87,12 @@ fn a_word_written_far_out_of_proportion_is_a_word_this_tree_declared()
   let Ok(top) = index(TOP);
   let unheard: Vec<&Measured> = measured
     .iter()
-    .filter(|word| word.times.is_none())
+    .reject(|word| word.times.is_some())
     .take(top)
     .collect();
   let mut leant_on: Vec<&Measured> = measured
     .iter()
-    .filter(|word| match word.times {
+    .reject(|word| !match word.times {
       Some(times) => {
         let Ok(further) = times.past(LEANING_ON);
 
@@ -163,7 +164,7 @@ fn nothing_is_declared_that_this_tree_never_writes() -> Result<(), Box<dyn Error
 
   let unwritten: Vec<String> = every
     .iter()
-    .filter(|(word, _)| !counted.words.contains_key(*word))
+    .reject(|(word, _)| counted.words.contains_key(*word))
     .map(|(word, under)| format!("  {word} under [{under}]\n"))
     .collect();
 

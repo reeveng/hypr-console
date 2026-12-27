@@ -138,35 +138,35 @@ impl<'a> Cpal<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_palette_entries_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_palettes_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.num_palette_entries_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_color_records_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.num_palettes_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn color_records_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.num_color_records_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -176,7 +176,7 @@ impl<'a> Cpal<'a> {
         let start = previous.end;
         let Ok(value_2) = transforms::to_u64(num_palettes);
 
-        let end = start.saturating_add(value_2.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_2.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -188,7 +188,7 @@ impl<'a> Cpal<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -203,7 +203,7 @@ impl<'a> Cpal<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -218,7 +218,7 @@ impl<'a> Cpal<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };

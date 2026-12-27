@@ -32,6 +32,7 @@
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 extern crate alloc;
 use alloc::vec::Vec;
 use console_core_geometry::{Rectangle, Size};
@@ -132,7 +133,7 @@ impl Scaling {
     let Ok(width) = index(self.width);
     let Ok(left) = index(self.region.origin.x);
     let top = self.region.origin.y;
-    let bottom = top.saturating_add(self.region.size.height);
+    let bottom = top.within_limits_add(self.region.size.height);
 
     for line in rgba.as_chunks::<4>().0.chunks_exact(width.max(1)) {
       match Scanline::from(self.next >= top && self.next < bottom) {
@@ -155,7 +156,7 @@ impl Scaling {
         Scanline::Clipped => {}
       }
 
-      self.next = self.next.saturating_add(1);
+      self.next = self.next.within_limits_add(1);
     }
 
     Ok(())
@@ -343,7 +344,7 @@ fn planed<const WIDEST: usize>(plane: Plane<'_>, taps: Both<'_>) -> Result<Vec<u
 #[inline(always)]
 fn descaled_one(sum: i32) -> Result<u8, Never> {
   let [low, ..] = sum
-    .wrapping_add(1i32.wrapping_shl(WEIGHT_BITS.saturating_sub(1)))
+    .wrapping_add(1i32.wrapping_shl(WEIGHT_BITS.within_limits_subtract(1)))
     .wrapping_shr(WEIGHT_BITS)
     .clamp(0, 255)
     .to_le_bytes();
@@ -382,7 +383,7 @@ fn descaled(sum: [i32; 4]) -> Result<[u8; 4], Never> {
   Ok(sum.map(|channel| {
     let Ok(value) = fitted::<i32, u8>(
       channel
-        .wrapping_add(1i32.wrapping_shl(WEIGHT_BITS.saturating_sub(1)))
+        .wrapping_add(1i32.wrapping_shl(WEIGHT_BITS.within_limits_subtract(1)))
         .wrapping_shr(WEIGHT_BITS),
     );
 
@@ -401,7 +402,7 @@ fn taps(span: Span) -> Result<Vec<Taps>, Never> {
         let Ok(first) = toward_zero_u32(middle - reach);
         let right = middle + reach;
         let Ok(whole) = toward_zero_u32(right);
-        let last = whole.saturating_add(u32::from(f64::from(whole) < right));
+        let last = whole.within_limits_add(u32::from(f64::from(whole) < right));
         let last_2 = last.min(span.from);
 
         let near: Vec<f64> = (first..last_2)

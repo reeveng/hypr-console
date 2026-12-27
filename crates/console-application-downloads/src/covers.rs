@@ -22,7 +22,7 @@ use console_core_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_joint_photographic_experts_group_files::{JpegError, Quality};
 use console_core_never::Never;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use console_pictures::{LocalPictureSources, PictureError, PictureSources};
 use console_program_lifetime::{Effect, wait_for_exit};
 
@@ -54,7 +54,12 @@ pub struct LocalCovers(LocalPictureSources);
 
 impl LocalCovers {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self(LocalPictureSources))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self(LocalPictureSources))
   }
 }
 

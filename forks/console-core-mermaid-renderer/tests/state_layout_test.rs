@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::families::state::{
     StateDiagramRenderEdge, StateDiagramRenderModel, StateDiagramRenderNode,
@@ -228,7 +229,7 @@ fn state_direct_model_preserves_note_group_merges_and_authored_labels() {
     let RenderSemanticModel::State(model) = presentation.model() else {
         panic!("expected State model");
     };
-    for node in model.nodes.iter().filter(|node| !node.is_group) {
+    for node in model.nodes.iter().reject(|node| node.is_group) {
         assert_eq!(node.label.as_ref().unwrap(), "Repeated label");
     }
 }

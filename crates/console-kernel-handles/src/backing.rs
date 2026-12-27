@@ -5,6 +5,8 @@
 //! The byte buffer initializes the reserved storage as claims reach it.
 //! Released spans no longer occupy bytes, so adjacent gaps are reusable.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::alloc::Layout;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
@@ -89,7 +91,7 @@ impl Backing {
     let mut before = live;
 
     for (position, span) in (0..live).zip(&self.live) {
-      match ::core::cmp::PartialOrd::partial_cmp(&(span.start.saturating_sub(start)), &(length)) {
+      match ::core::cmp::PartialOrd::partial_cmp(&(span.start.within_limits_subtract(start)), &(length)) {
         Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
           before = position;
 
@@ -101,7 +103,7 @@ impl Backing {
 
     let end = start
       .checked_add(length)
-      .filter(|end| *end <= self.byte_limit.0)
+      .reject(|end| *end > self.byte_limit.0)
       .ok_or(HandleError::NoResources)?;
     let span = Span { start, end };
     self.clear_claimed(span)?;

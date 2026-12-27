@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::common::*;
 use crate::Result;
 use crate::swimlane::direction::LayoutWorkBudget;
@@ -30,11 +32,11 @@ fn blocking_rects<'a>(
 ) -> ::core::result::Result<Vec<&'a RectEntry>, ::core::convert::Infallible> {
     ::core::result::Result::Ok(real_node_rects
         .iter()
-        .filter(|entry| entry.id != edge.from && entry.id != edge.to)
-        .filter(|entry| {
+        .reject(|entry| entry.id == edge.from || entry.id == edge.to)
+        .reject(|entry| {
             let rect = entry.rect;
 
-            if rail.horizontal {
+            !if rail.horizontal {
                 overlap_length(rail.a.x, rail.b.x, rect.left, rect.right) >= MINIMUM_SHARED_LENGTH
                     && rail.a.y >= rect.top - BUFFER
                     && rail.a.y <= rect.bottom + BUFFER
@@ -66,7 +68,7 @@ fn candidate_by_moving_rail(
     }
 
     let simplified = simplify_polyline(&dedupe_consecutive_points(&candidate, EPSILON));
-    (segments_for(&simplified).len() == simplified.len().saturating_sub(1)).then_some(simplified)
+    (segments_for(&simplified).len() == simplified.len().within_limits_subtract(1)).then_some(simplified)
 }
 
 fn candidate_is_safe(
@@ -80,14 +82,14 @@ fn candidate_is_safe(
 ) -> Result<bool> {
     let candidate_segments = segments_for(candidate);
 
-    if candidate_segments.len() != candidate.len().saturating_sub(1) {
+    if candidate_segments.len() != candidate.len().within_limits_subtract(1) {
         return Ok(false);
     }
 
     work_budget.charge(
         candidate_segments
             .len()
-            .saturating_mul(real_node_rects.len().saturating_add(label_rects.len())),
+            .within_limits_multiply(real_node_rects.len().within_limits_add(label_rects.len())),
     )?;
 
     if path_hits_rects(
@@ -100,7 +102,7 @@ fn candidate_is_safe(
         return Ok(false);
     }
 
-    work_budget.charge(edges.len().saturating_sub(1))?;
+    work_budget.charge(edges.len().within_limits_subtract(1))?;
 
     for (other_index, other) in edges.iter().enumerate() {
         if other_index == edge_index {
@@ -153,7 +155,7 @@ pub(in crate::swimlane::direction) fn lift_obstacle_hugging_same_side_rails(
                 continue 'inner_for_2;
             }
 
-            work_budget.charge(blockers.len().saturating_mul(2))?;
+            work_budget.charge(blockers.len().within_limits_multiply(2))?;
             let coordinates = if rail.horizontal {
                 [
                     blockers

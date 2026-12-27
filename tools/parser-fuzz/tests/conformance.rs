@@ -2,7 +2,7 @@ use std::io::{Cursor, Read, Write};
 
 use console_concurrency::for_each;
 use console_core_extensible_markup::{Document, Dtd, ParsingOptions};
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
@@ -154,7 +154,7 @@ fn xml_element_order_matches_quick_xml() -> Result<(), Failure> {
     let ours = Document::parse(text)?;
     let Ok(descendants) = ours.descendants();
     let our_names: Vec<_> = descendants
-      .filter_map(|node| {
+      .flat_map(|node| {
         let Ok(tag) = node.tag_name();
         let Ok(name) = tag.name();
         (!name.is_empty()).then(|| name.to_owned())

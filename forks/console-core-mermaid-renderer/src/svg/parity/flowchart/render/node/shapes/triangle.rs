@@ -1,5 +1,6 @@
 //! Flowchart v2 triangle (Extract).
 
+use console_core_iteration::reject::*;
 use crate::svg::parity::flowchart::escape_attr;
 use crate::svg::parity::util;
 
@@ -28,7 +29,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_triangle_extract(
         });
 
         if let Some((fill_d, stroke_d)) =
-            rough_paths.filter(|(fill_d, stroke_d)| !fill_d.is_empty() && !stroke_d.is_empty())
+            rough_paths.reject(|(fill_d, stroke_d)| fill_d.is_empty() || stroke_d.is_empty())
         {
             let _ = write!(
                 out,
@@ -65,7 +66,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_triangle_extract(
                 common.hand_drawn_seed,
             )
         })
-        .filter(|(fill_d, stroke_d)| !fill_d.is_empty() && !stroke_d.is_empty())
+        .reject(|(fill_d, stroke_d)| fill_d.is_empty() || stroke_d.is_empty())
     {
         let _ = write!(
             out,

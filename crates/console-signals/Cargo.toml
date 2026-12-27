@@ -10,12 +10,7 @@ name = "console_signals"
 path = "src/lib.rs"
 
 [dependencies]
-console-core-never.workspace = true
-rustix.workspace = true
+console-operating-system-signals = { path = "../console-operating-system-signals" }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-console-core-internal-programs = { workspace = true, features = ["std"] }
-console-program-lifetime.workspace = true

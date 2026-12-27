@@ -97,6 +97,8 @@
 //! five disagreements are still five, they are just all on the screen now,
 //! each one written at the site that holds the opinion.
 
+use console_core_iteration::reject::*;
+
 pub mod session;
 
 use std::ffi::OsString;
@@ -128,7 +130,7 @@ impl LocalPlaces {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -142,7 +144,7 @@ impl Locations for LocalPlaces {
   }
 
   fn user_id(&mut self) -> Result<u32, Never> {
-    Ok(rustix::process::getuid().as_raw())
+    console_operating_system_files::transactions::real_user_id()
   }
 
   fn user_directories(&mut self, at: &Path) -> Result<Stored, Never> {
@@ -239,7 +241,7 @@ pub fn runtime<LocationService: Locations>()
   |locations: &mut LocationService| {
     let Ok(said) = locations.variable_text("XDG_RUNTIME_DIR");
 
-    Ok(said.map(PathBuf::from).filter(|at| at.is_absolute()))
+    Ok(said.map(PathBuf::from).reject(|at| !at.is_absolute()))
   }
 }
 
@@ -303,7 +305,7 @@ impl Base {
     home: Option<&Path>,
     said: Option<&str>,
   ) -> Result<Option<PathBuf>, Never> {
-    let told = said.map(Path::new).filter(|at| at.is_absolute());
+    let told = said.map(Path::new).reject(|at| !at.is_absolute());
 
     match told {
       Some(configured) => Ok(Some(configured.to_path_buf())),
@@ -399,7 +401,7 @@ impl Folder {
     let found = held
       .lines()
       .map(str::trim)
-      .filter(|line| !line.starts_with('#'))
+      .reject(|line| line.starts_with('#'))
       .find_map(|line| line.strip_prefix(&wanted));
 
     let found_3 = match found {
@@ -541,7 +543,7 @@ fn shared_directories<'a>(
   configured: Option<&'a str>,
   default: &'a str,
 ) -> Result<impl Iterator<Item = PathBuf> + 'a, Never> {
-  let said = match configured.filter(|value| !value.is_empty()) {
+  let said = match configured.reject(|value| value.is_empty()) {
     Some(said) => said,
     None => default,
   };
@@ -549,7 +551,7 @@ fn shared_directories<'a>(
   Ok(
     said
       .split(':')
-      .filter(|at| !at.is_empty())
+      .reject(|at| at.is_empty())
       .map(PathBuf::from),
   )
 }
@@ -803,7 +805,7 @@ mod tests {
   fn each_base_is_where_the_standard_says_it_is() {
     let every: Vec<PathBuf> = Base::EVERY
       .into_iter()
-      .filter_map(|base| {
+      .flat_map(|base| {
         let Ok(at) = base.resolve(Some(Path::new(HOME)), None);
 
         at

@@ -38,7 +38,7 @@ use reading::{Failure, missing, naming, read};
 const EXCUSED: [&str; 7] = [
   "console-operating-system-processes",
   "console-program-lifetime",
-  "console-operating-system-process-supervision-linux",
+  "console-operating-system-linux-process-supervision",
   "console-test-desktop",
   "console-core-cascading-style-sheets",
   "console-core-base-media-boxes",
@@ -62,8 +62,8 @@ fn nothing_holds_a_child_without_saying_how_long_for() -> Result<(), Failure> {
 #[test]
 fn the_lifetime_types_still_declare_their_guarantees() -> Result<(), Failure> {
   let said = read("crates/console-program-lifetime/src/process.rs")?;
-  let native = read("crates/console-operating-system-process-supervision-linux/src/lib.rs")?;
-  let forks = read("crates/console-operating-system-process-supervision-linux/src/forks.rs")?;
+  let native = read("crates/console-operating-system-linux-process-supervision/src/lib.rs")?;
+  let forks = read("crates/console-operating-system-linux-process-supervision/src/forks.rs")?;
 
   assert!(
     native.contains("pub struct BoundToParent"),

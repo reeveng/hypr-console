@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd};
 use std::fmt;
 use std::path::Path;
 
@@ -80,30 +82,50 @@ struct Snapshot {
 
 impl Snapshot {
   fn plan(&self, placement: Placement) -> Result<Option<Move>, Never> {
+    let Ok(moving) = self.moving_tile();
+    let moving_2 = match moving {
+      Some(tile) => tile,
+      None => return Ok(None),
+    };
+    let Ok(anchor) = self.chosen_anchor(moving_2, placement);
+
+    Ok(anchor.map(|tile| Move {
+      moving: moving_2.address.clone(),
+      anchor: tile.address.clone(),
+      workspace: moving_2.workspace.id,
+      edge: placement.edge,
+    }))
+  }
+
+  fn moving_tile(&self) -> Result<Option<&Tile>, Never> {
     let address = match &self.focus {
       Focus::Window { address } => address,
       Focus::Empty(Unfocused {}) => return Ok(None),
     };
     let focused = self.clients.iter().find(|tile| &tile.address == address);
-    let eligible = focused.filter(|tile| {
-      tile.fullscreen == 0
-        && tile.grouped.is_empty()
-        && self
+    let Ok(eligible) = self.eligible_tile(focused);
+
+    Ok(eligible)
+  }
+
+  fn eligible_tile<'a>(&'a self, focused: Option<&'a Tile>) -> Result<Option<&'a Tile>, Never> {
+    Ok(focused.reject(|tile| {
+      tile.fullscreen != 0
+        || !tile.grouped.is_empty()
+        || !self
           .workspaces
           .iter()
           .any(|space| space.id == tile.workspace.id && space.layout == "dwindle")
-    });
-    let moving = match eligible {
-      Some(tile) => tile,
-      None => return Ok(None),
-    };
+    }))
+  }
 
-    let candidates = self.clients.iter().filter(|tile| {
-      tile.workspace.id == moving.workspace.id
-        && tile.mapped
-        && !tile.hidden
-        && !tile.floating
-        && tile.fullscreen == 0
+  fn chosen_anchor(&self, moving: &Tile, placement: Placement) -> Result<Option<&Tile>, Never> {
+    let candidates = self.clients.iter().reject(|tile| {
+      tile.workspace.id != moving.workspace.id
+        || !tile.mapped
+        || tile.hidden
+        || tile.floating
+        || tile.fullscreen != 0
     });
     let outer = candidates
       .clone()
@@ -113,25 +135,31 @@ impl Snapshot {
         column
       })
       .min();
-    let anchor = candidates
-      .filter(|tile| {
+    let Ok(anchor) = outer_anchor(candidates, moving, placement, outer);
+
+    Ok(anchor)
+  }
+}
+
+fn outer_anchor<'a>(
+  candidates: impl Iterator<Item = &'a Tile>,
+  moving: &Tile,
+  placement: Placement,
+  outer: Option<i64>,
+) -> Result<Option<&'a Tile>, Never> {
+  Ok(
+    candidates
+      .reject(|tile| {
         let Ok(column) = tile.column(placement.column);
 
-        tile.address != moving.address && Some(column) == outer
+        tile.address == moving.address || Some(column) != outer
       })
       .min_by_key(|tile| {
         let Ok(edge) = tile.edge(placement.edge);
 
         edge
-      });
-
-    Ok(anchor.map(|tile| Move {
-      moving: moving.address.clone(),
-      anchor: tile.address.clone(),
-      workspace: moving.workspace.id,
-      edge: placement.edge,
-    }))
-  }
+      }),
+  )
 }
 
 impl Tile {
@@ -142,8 +170,8 @@ impl Tile {
     Ok(match column {
       TileColumn::Left => i64::from(x),
       TileColumn::Right => i64::from(x)
-        .saturating_add(i64::from(width))
-        .saturating_neg(),
+        .within_limits_add(i64::from(width))
+        .within_limits_reverse_sign(),
     })
   }
 
@@ -154,8 +182,8 @@ impl Tile {
     Ok(match edge {
       TileEdge::Above => i64::from(y),
       TileEdge::Below => i64::from(y)
-        .saturating_add(i64::from(height))
-        .saturating_neg(),
+        .within_limits_add(i64::from(height))
+        .within_limits_reverse_sign(),
     })
   }
 }
@@ -241,12 +269,9 @@ impl SingleEffectMachine for Position {
   fn handle(state: State, reply: Reply) -> Result<SingleTransition<State, Effect>, Never> {
     let (next, effect) = match (state, reply) {
       (State::Reading(placement), Reply::Read(Ok(snapshot))) => {
-        let Ok(plan) = snapshot.plan(placement);
+        let Ok(planned) = planned_move(snapshot, placement);
 
-        match plan {
-          Some(target) => (State::Moving, Some(Effect::Move(target))),
-          None => (State::Finished(DispatchResult::Success), None),
-        }
+        planned
       }
       (State::Reading(_), Reply::Read(Err(fault))) => (
         State::Finished(DispatchResult::Failure(fault.to_string())),
@@ -264,6 +289,18 @@ impl SingleEffectMachine for Position {
       effect,
     })
   }
+}
+
+fn planned_move(
+  snapshot: Snapshot,
+  placement: Placement,
+) -> Result<(State, Option<Effect>), Never> {
+  let Ok(plan) = snapshot.plan(placement);
+
+  Ok(match plan {
+    Some(target) => (State::Moving, Some(Effect::Move(target))),
+    None => (State::Finished(DispatchResult::Success), None),
+  })
 }
 
 enum ObservationFault {
@@ -334,7 +371,7 @@ pub(crate) fn anchor(
   use console_core_number_conversion::fitted;
   let clients_2 = clients
     .iter()
-    .filter(|client| client.workspace == moving.workspace)
+    .reject(|client| client.workspace != moving.workspace)
     .map(|client| {
       let Ok(x) = fitted(client.at.0);
       let Ok(y) = fitted(client.at.1);

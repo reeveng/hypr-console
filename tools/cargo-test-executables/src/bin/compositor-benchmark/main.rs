@@ -1,5 +1,7 @@
 //! Matched comparisons of compositor release builds using a common integration client.
 
+use console_core_iteration::reject::*;
+
 mod cpu;
 mod metrics;
 mod run;
@@ -51,7 +53,7 @@ fn build() -> Result<BTreeMap<String, PathBuf>> {
       "--locked",
       "--release",
       "-p",
-      "console-compositor-service-wayland",
+      "console-compositor-wayland-service",
       "-p",
       "console-panel-user-interface",
       "--lib",
@@ -89,7 +91,7 @@ fn build() -> Result<BTreeMap<String, PathBuf>> {
 
 fn toolchain() -> Result<Value> {
   let flags: BTreeMap<_, _> = env::vars()
-    .filter(|(k, _)| k.ends_with("RUSTFLAGS") || k.starts_with("CARGO_PROFILE_RELEASE_"))
+    .reject(|(k, _)| !k.ends_with("RUSTFLAGS") && !k.starts_with("CARGO_PROFILE_RELEASE_"))
     .collect();
   Ok(json!({"rustc": output(Command::new("rustc").arg("-Vv"))?, "flags": flags}))
 }

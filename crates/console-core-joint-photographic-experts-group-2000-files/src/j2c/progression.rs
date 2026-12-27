@@ -4,6 +4,7 @@
 //! (`layer_num`, resolution, component, precinct) in a specific order that
 //! determines in which order the data appears in the codestream.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec;
 
 use super::tile::{ComponentTile, ResolutionTile, Tile};
@@ -171,13 +172,13 @@ fn position_progression_common<'a>(
   let Ok(component_tiles) = input.tile.component_tiles();
 
   let Ok(min_component) = index(input.components.start);
-  let Ok(component_count) = index(input.components.end.saturating_sub(input.components.start));
+  let Ok(component_count) = index(input.components.end.within_limits_subtract(input.components.start));
   let Ok(min_resolution) = index(input.resolutions.start);
   let Ok(resolution_count) = index(
     input
       .resolutions
       .end
-      .saturating_sub(input.resolutions.start),
+      .within_limits_subtract(input.resolutions.start),
   );
 
   for (component_idx, component) in component_tiles

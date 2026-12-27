@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
   Alternatives, Flag, GlyphMatch, LowerBound, Movement, PatternMatch, Presence, UpperBound,
 };
@@ -1405,7 +1407,7 @@ impl<'a> ParsedRule<'a> {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(glyph_count);
       migrated_value
     })
-    .saturating_sub(1)
+    .within_limits_subtract(1)
     .wrapping_mul(u16::RAW_BYTE_LEN)
     .wrapping_add(4);
     let records_end = (::core::num::Wrapping(input_end)
@@ -1466,7 +1468,7 @@ impl<'a> ParsedRule<'a> {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(input_count);
         migrated_value
       })
-      .saturating_sub(1)
+      .within_limits_subtract(1)
       .wrapping_mul(u16::RAW_BYTE_LEN),
     );
     let lookahead_count: u16 = match match data.read_at(input_end) {
@@ -1831,17 +1833,17 @@ fn apply_context_rules<'a, 'b, R: ContextRule<'a>>(
       let Ok(rules_items_3) = rules.iter();
 
       for rule in rules_items_3
-        .filter_map(|r| {
+        .flat_map(|r| {
           match r {
             Ok(value_) => Some(value_),
             Err(_unreadable_font_data) => None,
           }
           .map(|r_2| r_2.parse())
         })
-        .filter(|r| {
+        .reject(|r| {
           let Ok(fixed_index) = console_core_number_conversion::fixed_index(r.input.len());
 
-          fixed_index <= 1
+          !(fixed_index <= 1)
         })
       {
         let Ok(rule_apply) = rule.apply(ctx, &match_func);
@@ -1882,7 +1884,7 @@ fn apply_context_rules<'a, 'b, R: ContextRule<'a>>(
     let Ok(value) = rules.iter();
     value
   })
-  .filter_map(|r| match r {
+  .flat_map(|r| match r {
     Ok(value_) => Some(value_),
     Err(_unreadable_font_data) => None,
   });
@@ -2155,17 +2157,17 @@ fn apply_chain_context_rules<
       let Ok(rules_items_3) = rules.iter();
 
       for rule in rules_items_3
-        .filter_map(|r| {
+        .flat_map(|r| {
           match r {
             Ok(value_) => Some(value_),
             Err(_unreadable_font_data) => None,
           }
           .map(|r_2| r_2.parse())
         })
-        .filter(|r| {
+        .reject(|r| {
           let Ok(fixed_index) = console_core_number_conversion::fixed_index(r.input.len());
 
-          fixed_index <= 1 && r.lookahead.is_empty()
+          !(fixed_index <= 1) || !r.lookahead.is_empty()
         })
       {
         let Ok(apply_chain_with_sequences_4) =
@@ -2221,7 +2223,7 @@ fn apply_chain_context_rules<
     let Ok(value) = rules.iter();
     value
   })
-  .filter_map(|r| match r {
+  .flat_map(|r| match r {
     Ok(value_) => Some(value_),
     Err(_unreadable_font_data) => None,
   });

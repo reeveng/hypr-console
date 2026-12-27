@@ -3,6 +3,8 @@
 //! Applications come out in the order you actually use them: the ones you open
 //! most, most often, and everything else alphabetically after them.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use std::collections::BTreeMap;
 
@@ -26,7 +28,7 @@ pub fn read(said: &str) -> Result<BTreeMap<String, u64>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| {
+      .flat_map(|line| {
         let (number, name) = line.split_once(' ')?;
 
         match (number.parse(), name.is_empty()) {
@@ -52,7 +54,7 @@ pub fn increment(
   name: &str,
 ) -> Result<BTreeMap<String, u64>, Never> {
   let count = counts.entry(name.to_string()).or_insert(0);
-  *count = count.saturating_add(1);
+  *count = count.within_limits_add(1);
 
   Ok(counts)
 }
@@ -61,8 +63,8 @@ pub fn order(names: &[String], counts: &BTreeMap<String, u64>) -> Result<Vec<Str
   let installed: std::collections::BTreeSet<&str> = names.iter().map(String::as_str).collect();
   let previous: BTreeMap<&str, u64> = RENAMED
     .into_iter()
-    .filter(|(old, _)| !installed.contains(old))
-    .filter_map(|(old, new)| counts.get(old).map(|count| (new, *count)))
+    .reject(|(old, _)| installed.contains(old))
+    .flat_map(|(old, new)| counts.get(old).map(|count| (new, *count)))
     .collect();
   let mut order: Vec<String> = names.to_vec();
   order.sort_by_key(|name| {
@@ -70,7 +72,7 @@ pub fn order(names: &[String], counts: &BTreeMap<String, u64>) -> Result<Vec<Str
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => NEVER_OPENED,
     };
-    let opened_2 = opened.saturating_add(match previous.get(name.as_str()).copied() {
+    let opened_2 = opened.within_limits_add(match previous.get(name.as_str()).copied() {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => NEVER_OPENED,
     });

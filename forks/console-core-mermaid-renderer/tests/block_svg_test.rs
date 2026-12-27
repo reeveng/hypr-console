@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use base64::Engine as _;
@@ -392,12 +394,12 @@ fn matched_block_node_stroke_width(document: &roxmltree::Document<'_>, id: &str)
         .and_then(|node| node.text())
         .expect("Block stylesheet");
     css.split('}')
-        .filter_map(|rule| rule.split_once('{'))
+        .flat_map(|rule| rule.split_once('{'))
         .find(|(selectors, _)| selectors.split(',').any(|part| part.trim() == selector))
         .expect("CSS rule matching the actual Block shell")
         .1
         .split(';')
-        .filter_map(|declaration| declaration.split_once(':'))
+        .flat_map(|declaration| declaration.split_once(':'))
         .find(|(property, _)| property.trim() == "stroke-width")
         .expect("matched node stroke-width declaration")
         .1
@@ -441,7 +443,7 @@ fn global_foreign_object_bounds(foreign_object: roxmltree::Node<'_, '_>) -> (f64
         .expect("numeric foreignObject y");
 
     let (mut tx, mut ty) = (x, y);
-    for ancestor in foreign_object.ancestors().filter(|node| node.is_element()) {
+    for ancestor in foreign_object.ancestors().reject(|node| !node.is_element()) {
         if let Some(transform) = ancestor.attribute("transform") {
             let (ancestor_x, ancestor_y) = parse_translate(transform);
             tx += ancestor_x;
@@ -458,7 +460,7 @@ fn global_path_geometry_bounds(path: roxmltree::Node<'_, '_>) -> (f64, f64, f64,
         .expect("path geometry bounds")
         .bounds;
     let (mut tx, mut ty) = (0.0, 0.0);
-    for ancestor in path.ancestors().filter(|node| node.is_element()) {
+    for ancestor in path.ancestors().reject(|node| !node.is_element()) {
         if let Some(transform) = ancestor.attribute("transform") {
             let (ancestor_x, ancestor_y) = parse_translate(transform);
             tx += ancestor_x;
@@ -1417,8 +1419,8 @@ fn block_label_source_ownership_matches_structural_class_and_paint_domains() {
                     assert_eq!(
                         terminal
                             .descendants()
-                            .filter(|node| node.is_text())
-                            .filter_map(|node| node.text())
+                            .reject(|node| !node.is_text())
+                            .flat_map(|node| node.text())
                             .collect::<String>(),
                         label,
                     );
@@ -1738,7 +1740,7 @@ fn terminal_shell_styles(svg: &str, node_id: &str) -> Vec<(String, String)> {
         .unwrap_or_else(|| panic!("missing Block node {node_id}: {svg}"));
 
     node.descendants()
-        .filter_map(|shell| {
+        .flat_map(|shell| {
             if !shell.is_element() {
                 return None;
             }
@@ -1767,8 +1769,8 @@ fn terminal_node_has_class(svg: &str, node_id: &str, expected_class: &str) -> bo
 fn terminal_stroke(style: &str) -> Option<&str> {
     style
         .split(';')
-        .filter_map(|declaration| declaration.trim().split_once(':'))
-        .filter(|(property, _)| property.trim().eq_ignore_ascii_case("stroke"))
+        .flat_map(|declaration| declaration.trim().split_once(':'))
+        .reject(|(property, _)| !property.trim().eq_ignore_ascii_case("stroke"))
         .map(|(_, value)| value.trim())
         .next_back()
 }
@@ -1776,8 +1778,8 @@ fn terminal_stroke(style: &str) -> Option<&str> {
 fn terminal_fill(style: &str) -> Option<&str> {
     style
         .split(';')
-        .filter_map(|declaration| declaration.trim().split_once(':'))
-        .filter(|(property, _)| property.trim().eq_ignore_ascii_case("fill"))
+        .flat_map(|declaration| declaration.trim().split_once(':'))
+        .reject(|(property, _)| !property.trim().eq_ignore_ascii_case("fill"))
         .map(|(_, value)| value.trim())
         .next_back()
 }
@@ -2949,10 +2951,10 @@ block
 
     let text_content = document
         .descendants()
-        .filter(|node| node.has_tag_name("text"))
+        .reject(|node| !node.has_tag_name("text"))
         .flat_map(|node| {
             node.descendants()
-                .filter_map(|descendant| descendant.text())
+                .flat_map(|descendant| descendant.text())
         })
         .collect::<String>();
     assert!(
@@ -2964,7 +2966,7 @@ block
 
     for label in document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("label"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("label"))
     {
         let (x, _) = translated_center(label);
         assert_eq!(x, 0.0, "SVG text is already horizontally centered: {svg}");
@@ -3085,7 +3087,7 @@ fn block_svg_edge_background_uses_operation_text_bounds() {
         assert!(edge_y - 22.0 >= view_y && edge_y + 22.0 <= view_y + view_h);
         let rows = label
             .descendants()
-            .filter(|node| node.attribute("class") == Some("row text-outer-tspan"))
+            .reject(|node| node.attribute("class") != Some("row text-outer-tspan"))
             .count();
         assert_eq!(rows, 2);
     }
@@ -3159,7 +3161,7 @@ fn block_stadium_renders_rough_outer_path_and_clips_edge() {
         .expect("rendered stadium outer-path group");
     let paths = outer_path
         .children()
-        .filter(|node| node.has_tag_name("path"))
+        .reject(|node| !node.has_tag_name("path"))
         .collect::<Vec<_>>();
     assert_eq!(
         paths.len(),
@@ -3242,8 +3244,8 @@ fn block_absent_text_rules_exclude_metadata_and_noncomposite_labels() {
                             .split_ascii_whitespace()
                             .any(|class| matches!(class, "flowchartTitleText" | "cluster-label"))
                     }));
-                    for cluster in document.descendants().filter(|node| {
-                        node.attribute("class")
+                    for cluster in document.descendants().reject(|node| {
+                        !node.attribute("class")
                             .unwrap_or("")
                             .split_ascii_whitespace()
                             .any(|class| class == "cluster")
@@ -3497,7 +3499,7 @@ fn block_edge_static_paint_is_written_only_to_visible_edge_paths() {
                 let document = roxmltree::Document::parse(rendered.svg()).unwrap();
                 let edges = document
                     .descendants()
-                    .filter(|node| node.attribute("data-edge") == Some("true"))
+                    .reject(|node| node.attribute("data-edge") != Some("true"))
                     .collect::<Vec<_>>();
                 assert_eq!(edges.len(), 2);
                 for edge in edges {
@@ -3511,7 +3513,7 @@ fn block_edge_static_paint_is_written_only_to_visible_edge_paths() {
                 }
                 for marker in document
                     .descendants()
-                    .filter(|node| node.has_tag_name("marker"))
+                    .reject(|node| !node.has_tag_name("marker"))
                 {
                     assert!(marker.descendants().all(|node| {
                         node.attribute("style")
@@ -3521,7 +3523,7 @@ fn block_edge_static_paint_is_written_only_to_visible_edge_paths() {
                 assert!(
                     !document
                         .descendants()
-                        .filter(|node| node.has_tag_name("style"))
+                        .reject(|node| !node.has_tag_name("style"))
                         .any(|node| node.text().unwrap_or("").contains(css))
                 );
                 let evidence =
@@ -3680,7 +3682,7 @@ fn block_edge_invisible_self_loop_keeps_rendering_without_applied_paint() {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.attribute("data-edge") == Some("true"))
+                .reject(|node| node.attribute("data-edge") != Some("true"))
                 .count(),
             if mixed { 2 } else { 1 }
         );
@@ -3746,7 +3748,7 @@ fn block_edge_invisible_self_loop_preserves_semantic_ordinals() {
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let edges = document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .collect::<Vec<_>>();
         assert_eq!(edges.len(), 2);
         assert!(
@@ -3825,7 +3827,7 @@ fn block_cluster_label_scalar_reaches_only_the_composite_label_writer() {
                 assert_eq!(
                     terminal
                         .descendants()
-                        .filter_map(|node| node.text().filter(|_| node.is_text()))
+                        .flat_map(|node| node.text().reject(|_| !node.is_text()))
                         .collect::<String>(),
                     "Group"
                 );
@@ -4112,13 +4114,13 @@ fn block_cluster_static_paint_reaches_only_composite_shells() {
                     .unwrap()
                     .contains(&format!("fill:{css};stroke:{css};"))
             );
-            let ordinary = document.descendants().filter(|node| {
-                node.has_tag_name("rect")
-                    && node
+            let ordinary = document.descendants().reject(|node| {
+                !node.has_tag_name("rect")
+                    || !node
                         .attribute("class")
                         .unwrap_or("")
                         .contains("label-container")
-                    && *node != cluster
+                    || *node == cluster
             });
             assert!(
                 ordinary
@@ -4284,13 +4286,13 @@ fn block_cluster_class_source_and_config_masks_are_property_local() {
         } else {
             "stroke:#2468ac;"
         }));
-        let ordinary = document.descendants().filter(|node| {
-            node.has_tag_name("rect")
-                && node
+        let ordinary = document.descendants().reject(|node| {
+            !node.has_tag_name("rect")
+                || !node
                     .attribute("class")
                     .unwrap_or("")
                     .contains("label-container")
-                && *node != cluster
+                || *node == cluster
         });
         assert!(ordinary.into_iter().all(|node| {
             node.attribute("style")
@@ -4437,11 +4439,11 @@ fn referenced_block_marker_shapes<'a, 'input>(
 ) -> Vec<roxmltree::Node<'a, 'input>> {
     document
         .descendants()
-        .filter(|node| node.attribute("data-edge") == Some("true"))
+        .reject(|node| node.attribute("data-edge") != Some("true"))
         .flat_map(|edge| {
             ["marker-start", "marker-end"]
                 .into_iter()
-                .filter_map(move |property| {
+                .flat_map(move |property| {
                     let reference = edge.attribute(property)?;
                     let id = reference.strip_prefix("url(#")?.strip_suffix(')')?;
                     let marker = document
@@ -4466,8 +4468,8 @@ fn marker_style_property(shape: roxmltree::Node<'_, '_>, property: &str) -> Opti
         .attribute("style")
         .unwrap_or("")
         .split(';')
-        .filter_map(|part| part.split_once(':'))
-        .filter(|(key, _)| key.trim() == property)
+        .flat_map(|part| part.split_once(':'))
+        .reject(|(key, _)| key.trim() != property)
         .map(|(_, value)| value.trim().to_string())
         .next_back()
 }
@@ -4544,7 +4546,7 @@ fn block_marker_static_paint_uses_independent_real_facets() {
                 }
                 for edge in document
                     .descendants()
-                    .filter(|node| node.attribute("data-edge") == Some("true"))
+                    .reject(|node| node.attribute("data-edge") != Some("true"))
                 {
                     assert!(!edge.attribute("style").unwrap_or("").contains("#167bc1"));
                 }
@@ -4598,7 +4600,7 @@ fn block_marker_stroke_does_not_reuse_the_legacy_fill_projection() {
     assert!(
         document
             .descendants()
-            .filter(|node| node.has_tag_name("style"))
+            .reject(|node| !node.has_tag_name("style"))
             .all(|node| !node.text().unwrap_or("").contains("#167bc1"))
     );
 }
@@ -4696,7 +4698,7 @@ fn block_look_resources_precede_markers_and_follow_theme_configuration() {
         let diagram_id = root.attribute("id").expect("diagram id");
         let children = root
             .children()
-            .filter(|node| node.is_element())
+            .reject(|node| !node.is_element())
             .collect::<Vec<_>>();
         let marker_index = children
             .iter()
@@ -4709,7 +4711,7 @@ fn block_look_resources_precede_markers_and_follow_theme_configuration() {
             let id = format!("{diagram_id}-{suffix}");
             let matches = root
                 .descendants()
-                .filter(|node| node.attribute("id") == Some(id.as_str()))
+                .reject(|node| node.attribute("id") != Some(id.as_str()))
                 .collect::<Vec<_>>();
             assert_eq!(matches.len(), 1, "look resources must have unique ids");
             let filter = matches[0];
@@ -4739,7 +4741,7 @@ fn block_look_resources_precede_markers_and_follow_theme_configuration() {
             assert!(children.iter().position(|child| child == node).unwrap() < marker_index);
             let stops = node
                 .children()
-                .filter(|node| node.has_tag_name("stop"))
+                .reject(|node| !node.has_tag_name("stop"))
                 .collect::<Vec<_>>();
             assert_eq!(stops.len(), 2);
             assert_eq!(stops[0].attribute("stop-color"), Some("#123456"));
@@ -4812,14 +4814,14 @@ fn block_flat_records_preserve_nested_dom_order_and_directives() {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let nodes = document
         .descendants()
-        .filter(|node| {
-            node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.attribute("class").is_some_and(|classes| {
                 classes
                     .split_ascii_whitespace()
                     .any(|class| class == "node")
             })
         })
-        .filter_map(|node| node.attribute("id"))
+        .flat_map(|node| node.attribute("id"))
         .collect::<Vec<_>>();
     assert_eq!(
         nodes,
@@ -5004,8 +5006,8 @@ fn block_html_source_font_longhands_measure_the_emitted_terminal() {
         assert_eq!(terminal.text(), Some("Alpha"));
         let styled_ancestors: Vec<_> = terminal
             .ancestors()
-            .filter(|node| {
-                node.attribute("style")
+            .reject(|node| {
+                !node.attribute("style")
                     .is_some_and(|style| style.contains("font-size:"))
             })
             .collect();

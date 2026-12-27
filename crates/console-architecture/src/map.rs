@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::filesystem::DirectoryEntry;
 use console_core_never::Never;
 use console_manifest_engine::manifest::{Manifest, Section};
 use console_manifest_engine::unapplied::Unapplied;
@@ -66,37 +67,78 @@ fn unit_files(at: &Path) -> Result<Vec<Unit>, Unread> {
   let mut units = Vec::new();
 
   for found in listed {
-    let entry = found.map_err(|fault| Unread::Read(at.to_path_buf(), fault))?;
-    let path = entry.path();
-    let metadata = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&path),
-    ) {
-      Ok(metadata) => metadata,
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => continue,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          return Err(Unread::Read(path, fault));
-        }
-      },
-    };
-
-    match RegularFile::from(metadata.is_file()) {
-      RegularFile::Regular => {
-        let name = entry
-          .file_name()
-          .into_string()
-          .map_err(|_not_text| Unread::UnitName(path.clone()))?;
-        let said = text(&path)?;
-
-        units.push(Unit { name, text: said });
-      }
-      RegularFile::Other => {}
-    }
+    take_unit(&mut units, at, found)?;
   }
 
   units.sort();
 
   Ok(units)
+}
+
+fn take_unit(
+  units: &mut Vec<Unit>,
+  at: &Path,
+  found: Result<DirectoryEntry, std::io::Error>,
+) -> Result<(), Unread> {
+  let entry = found.map_err(|fault| Unread::Read(at.to_path_buf(), fault))?;
+  let path = entry.path();
+  let seen = metadata_of(&path)?;
+
+  match seen {
+    Seen::Found(metadata) => keep_if_file(units, entry, path, metadata),
+    Seen::Missing => Ok(()),
+  }
+}
+
+enum Seen {
+  Found(std::fs::Metadata),
+  Missing,
+}
+
+fn metadata_of(path: &Path) -> Result<Seen, Unread> {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(path),
+  ) {
+    Ok(metadata) => Ok(Seen::Found(metadata)),
+    Err(fault) => missing_or_fault(path, fault),
+  }
+}
+
+fn missing_or_fault(path: &Path, fault: std::io::Error) -> Result<Seen, Unread> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => Ok(Seen::Missing),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      Err(Unread::Read(path.to_path_buf(), fault))
+    }
+  }
+}
+
+fn keep_if_file(
+  units: &mut Vec<Unit>,
+  entry: DirectoryEntry,
+  path: PathBuf,
+  metadata: std::fs::Metadata,
+) -> Result<(), Unread> {
+  match RegularFile::from(metadata.is_file()) {
+    RegularFile::Regular => keep_unit(units, entry, path),
+    RegularFile::Other => Ok(()),
+  }
+}
+
+fn keep_unit(
+  units: &mut Vec<Unit>,
+  entry: DirectoryEntry,
+  path: PathBuf,
+) -> Result<(), Unread> {
+  let name = entry
+    .file_name()
+    .into_string()
+    .map_err(|_not_text| Unread::UnitName(path.clone()))?;
+  let said = text(&path)?;
+
+  units.push(Unit { name, text: said });
+
+  Ok(())
 }
 
 impl Architecture {

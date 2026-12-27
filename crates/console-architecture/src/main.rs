@@ -6,6 +6,7 @@
 //! file, because a crate the check did not reach is a crate the map would say
 //! does nothing -- the one answer that looks exactly like a right one.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -26,12 +27,27 @@ enum MapError {
   Rootless(console_repository::NotFound),
   Cargo(std::io::Error),
   Metadata(serde_json::Error),
+  Input(InputError),
+  Output(OutputError),
+}
+
+#[derive(Debug)]
+enum InputError {
   FactFileName(String),
   WrongFacts(String),
   Unvisited(Vec<String>),
-  HostAccess(BTreeSet<String>),
+  Access(BTreeSet<String>),
+  Source(SourceError),
+}
+
+#[derive(Debug)]
+enum SourceError {
   ReadFile(PathBuf, std::io::Error),
   Facts(console_architecture::facts::Unread),
+}
+
+#[derive(Debug)]
+enum OutputError {
   #[cfg(not(feature = "map"))]
   MapUnavailable,
   #[cfg(feature = "map")]
@@ -50,47 +66,74 @@ impl std::fmt::Display for MapError {
       MapError::Rootless(fault) => write!(to, "{fault}"),
       MapError::Cargo(fault) => write!(to, "cargo metadata: {fault}"),
       MapError::Metadata(fault) => write!(to, "could not read cargo metadata: {fault}"),
-      MapError::FactFileName(name) => write!(to, "invalid filename for compiler facts: {name:?}"),
-      MapError::WrongFacts(package) => write!(
+      MapError::Input(error) => error.fmt(to),
+      MapError::Output(error) => error.fmt(to),
+    }
+  }
+}
+
+impl std::fmt::Display for InputError {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::FactFileName(name) => write!(to, "invalid filename for compiler facts: {name:?}"),
+      Self::WrongFacts(package) => write!(
         to,
         "compiler facts do not describe the expected library for {package}"
       ),
-      MapError::Unvisited(missing) => write!(
+      Self::Unvisited(missing) => write!(
         to,
         "missing compiler facts for {}. Collect fresh facts with the architecture lint in a dedicated target directory",
         missing.join(", ")
       ),
-      MapError::HostAccess(found) => {
-        writeln!(
-          to,
-          "portable packages reached host services. Pass the service in at the application boundary."
-        )?;
+      Self::Access(found) => write_host_access(found, to),
+      Self::Source(error) => error.fmt(to),
+    }
+  }
+}
 
-        for access in found {
-          writeln!(to, "  {access}")?;
-        }
+impl std::fmt::Display for SourceError {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::ReadFile(at, fault) => write!(to, "{}: {fault}", at.display()),
+      Self::Facts(fault) => write!(to, "{fault}"),
+    }
+  }
+}
 
-        Ok(())
-      }
-      MapError::ReadFile(at, fault) => write!(to, "{}: {fault}", at.display()),
-      MapError::Facts(fault) => write!(to, "{fault}"),
+impl std::fmt::Display for OutputError {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
       #[cfg(not(feature = "map"))]
-      MapError::MapUnavailable => {
-        write!(to, "enable the map feature to draw the architecture map")
-      }
+      Self::MapUnavailable => write!(to, "enable the map feature to draw the architecture map"),
       #[cfg(feature = "map")]
-      MapError::Read(fault) => write!(to, "{fault}"),
+      Self::Read(fault) => write!(to, "{fault}"),
       #[cfg(feature = "map")]
-      MapError::Elements(fault) => write!(
+      Self::Elements(fault) => write!(
         to,
         "the page's elements would not be written as JSON: {fault}"
       ),
       #[cfg(feature = "map")]
-      MapError::OperatingSystem(fault) => write!(to, "{fault}"),
+      Self::OperatingSystem(fault) => write!(to, "{fault}"),
       #[cfg(feature = "map")]
-      MapError::Writing(fault) => write!(to, "{fault}"),
+      Self::Writing(fault) => write!(to, "{fault}"),
     }
   }
+}
+
+fn write_host_access(
+  found: &BTreeSet<String>,
+  to: &mut std::fmt::Formatter<'_>,
+) -> std::fmt::Result {
+  writeln!(
+    to,
+    "portable packages reached host services. Pass the service in at the application boundary."
+  )?;
+
+  for access in found {
+    writeln!(to, "  {access}")?;
+  }
+
+  Ok(())
 }
 
 impl std::error::Error for MapError {}
@@ -108,10 +151,9 @@ impl FactFileName {
   fn for_target(target: &Built) -> Result<Self, MapError> {
     let name = format!("{}.{}.jsonl", target.package, target.target);
 
-    match Membership::from(name.contains(['/', '\\', '\0'])) {
-      Membership::Included => Err(MapError::FactFileName(name)),
-      Membership::Excluded => Ok(Self(name)),
-    }
+    name.find(['/', '\\', '\0'])
+      .map_or(Ok(()), |_| Err(MapError::Input(InputError::FactFileName(name.clone()))))?;
+    Ok(Self(name))
   }
 }
 
@@ -122,7 +164,7 @@ impl AsRef<Path> for FactFileName {
 }
 
 fn targets_of(package: &Package) -> Result<impl Iterator<Item = Built> + '_, Never> {
-  Ok(package.targets.iter().filter_map(|target| {
+  Ok(package.targets.iter().flat_map(|target| {
     let name = match target.kind.first() {
       Some(
         TargetKind::Lib
@@ -180,30 +222,43 @@ fn expected(root: &Path) -> Result<Workspace, MapError> {
   let mut portable = BTreeSet::new();
 
   for package in &metadata.packages {
-    match package.metadata.get("console") {
-      Some(console) => {
-        let declared: ConsoleMetadata =
-          serde_json::from_value(console.clone()).map_err(MapError::Metadata)?;
-
-        match Membership::from(declared.portable) {
-          Membership::Included => {
-            let _ = portable.insert(package.name.to_string());
-          }
-          Membership::Excluded => {}
-        }
-      }
-      None => {}
-    }
-
-    let Ok(targets) = targets_of(package);
-
-    built.extend(targets);
+    note_package(package, &mut built, &mut portable)?;
   }
 
   Ok(Workspace {
     targets: built,
     portable,
   })
+}
+
+fn note_package(
+  package: &Package,
+  built: &mut BTreeSet<Built>,
+  portable: &mut BTreeSet<String>,
+) -> Result<(), MapError> {
+  match package.metadata.get("console") {
+    Some(console) => note_portable(package, console, portable)?,
+    None => {}
+  }
+
+  let Ok(targets) = targets_of(package);
+
+  built.extend(targets);
+
+  Ok(())
+}
+
+fn note_portable(
+  package: &Package,
+  console: &serde_json::Value,
+  portable: &mut BTreeSet<String>,
+) -> Result<(), MapError> {
+  let declared: ConsoleMetadata =
+    serde_json::from_value(console.clone()).map_err(MapError::Metadata)?;
+
+  portable.extend(declared.portable.then(|| package.name.to_string()));
+
+  Ok(())
 }
 
 fn gather<'a>(
@@ -214,23 +269,49 @@ fn gather<'a>(
   let mut missing = Vec::new();
 
   for one in built {
-    let name = FactFileName::for_target(one)?;
-    let at = into.join(name);
-
-    match LocalFiles::run(console_core_atomic_writes::filesystem::read_text(&at)) {
-      Ok(facts) => said.push_str(&facts),
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => missing.push(format!("{} ({})", one.package, one.target)),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          return Err(MapError::ReadFile(at, fault));
-        }
-      },
-    }
+    gather_one(into, one, &mut said, &mut missing)?;
   }
 
   match missing.len() {
     0 => Ok(said),
-    1.. => Err(MapError::Unvisited(missing)),
+    1.. => Err(MapError::Input(InputError::Unvisited(missing))),
+  }
+}
+
+fn gather_one(
+  into: &Path,
+  one: &Built,
+  said: &mut String,
+  missing: &mut Vec<String>,
+) -> Result<(), MapError> {
+  let name = FactFileName::for_target(one)?;
+  let at = into.join(name);
+
+  match LocalFiles::run(console_core_atomic_writes::filesystem::read_text(&at)) {
+    Ok(facts) => {
+      said.push_str(&facts);
+
+      Ok(())
+    }
+    Err(fault) => missing_or_read(one, at, fault, missing),
+  }
+}
+
+fn missing_or_read(
+  one: &Built,
+  at: PathBuf,
+  fault: std::io::Error,
+  missing: &mut Vec<String>,
+) -> Result<(), MapError> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => {
+      missing.push(format!("{} ({})", one.package, one.target));
+
+      Ok(())
+    }
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(MapError::Input(
+      InputError::Source(SourceError::ReadFile(at, fault)),
+    )),
   }
 }
 
@@ -238,52 +319,100 @@ fn portable_facts(into: &Path, workspace: &Workspace) -> Result<Vec<facts::Fact>
   let libraries: BTreeMap<&str, &Built> = workspace
     .targets
     .iter()
-    .filter(|built| built.target == LIBRARY)
+    .reject(|built| built.target != LIBRARY)
     .map(|built| (built.crate_name.as_str(), built))
     .collect();
   let mut visited: BTreeSet<&Built> = libraries
     .values()
     .copied()
-    .filter(|built| workspace.portable.contains(&built.package))
+    .reject(|built| !workspace.portable.contains(&built.package))
     .collect();
   let mut pending: VecDeque<&Built> = visited.iter().copied().collect();
   let mut collected = Vec::new();
 
   for _ in libraries.keys() {
-    let built = match pending.pop_front() {
-      Some(built) => built,
-      None => break,
-    };
-    let said = gather(into, [built])?;
-    let mut known = facts::read(&said).map_err(MapError::Facts)?;
-    let own_build = known.iter().any(|fact| {
+    let step = next_built(&mut pending)?;
+
+    match step {
+      Visit::Done => break,
+      Visit::One(built) => {
+        let mut walk = PortableWalk {
+          into,
+          libraries: &libraries,
+          visited: &mut visited,
+          pending: &mut pending,
+          collected: &mut collected,
+        };
+        visit_built(&mut walk, built)?;
+      }
+    }
+  }
+
+  Ok(collected)
+}
+
+enum Visit<'a> {
+  Done,
+  One(&'a Built),
+}
+
+fn next_built<'a>(pending: &mut VecDeque<&'a Built>) -> Result<Visit<'a>, MapError> {
+  Ok(match pending.pop_front() {
+    Some(built) => Visit::One(built),
+    None => Visit::Done,
+  })
+}
+
+struct PortableWalk<'a, 'b> {
+  into: &'b Path,
+  libraries: &'b BTreeMap<&'b str, &'a Built>,
+  visited: &'b mut BTreeSet<&'a Built>,
+  pending: &'b mut VecDeque<&'a Built>,
+  collected: &'b mut Vec<facts::Fact>,
+}
+
+fn visit_built<'a>(walk: &mut PortableWalk<'a, '_>, built: &'a Built) -> Result<(), MapError> {
+  let said = gather(walk.into, [built])?;
+  let mut known = facts::read(&said)
+    .map_err(|error| MapError::Input(InputError::Source(SourceError::Facts(error))))?;
+  verify_build(&known, built)?;
+
+  let Ok(()) = queue_dependencies(&known, walk.libraries, walk.visited, walk.pending);
+
+  walk.collected.append(&mut known);
+
+  Ok(())
+}
+
+fn verify_build(known: &[facts::Fact], built: &Built) -> Result<(), MapError> {
+  known
+    .iter()
+    .find(|fact| {
       fact.kind == facts::Kind::Builds
         && fact.package == built.package
         && fact.target == built.target
         && fact.what == built.crate_name
-    });
+    })
+    .map(|_| ())
+    .ok_or_else(|| MapError::Input(InputError::WrongFacts(built.package.clone())))
+}
 
-    match Membership::from(own_build) {
-      Membership::Included => {}
-      Membership::Excluded => return Err(MapError::WrongFacts(built.package.clone())),
-    }
+fn queue_dependencies<'a>(
+  known: &[facts::Fact],
+  libraries: &BTreeMap<&str, &'a Built>,
+  visited: &mut BTreeSet<&'a Built>,
+  pending: &mut VecDeque<&'a Built>,
+) -> Result<(), Never> {
+  let dependencies = known
+    .iter()
+    .reject(|fact| !matches!(fact.kind, facts::Kind::Links | facts::Kind::DirectLink))
+    .flat_map(|fact| libraries.get(fact.what.as_str()).copied());
 
-    let dependencies = known
-      .iter()
-      .filter(|fact| matches!(fact.kind, facts::Kind::Links | facts::Kind::DirectLink))
-      .filter_map(|fact| libraries.get(fact.what.as_str()).copied());
-
-    for dependency in dependencies {
-      match Membership::from(visited.insert(dependency)) {
-        Membership::Included => pending.push_back(dependency),
-        Membership::Excluded => {}
-      }
-    }
-
-    collected.append(&mut known);
+  for dependency in dependencies {
+    pending.extend(visited.insert(dependency).then_some(dependency));
   }
 
-  Ok(collected)
+  Ok(())
 }
 
 fn checked_facts(
@@ -294,20 +423,25 @@ fn checked_facts(
   let workspace = expected(root)?;
 
   match check {
-    Presence::Present => {}
-    Presence::Absent => {
-      let said = gather(into, &workspace.targets)?;
-
-      return facts::read(&said).map_err(MapError::Facts);
-    }
+    Presence::Present => checked_portable(into, &workspace),
+    Presence::Absent => checked_all(into, &workspace),
   }
+}
 
+fn checked_all(into: &Path, workspace: &Workspace) -> Result<Vec<facts::Fact>, MapError> {
+  let said = gather(into, &workspace.targets)?;
+
+  facts::read(&said)
+    .map_err(|error| MapError::Input(InputError::Source(SourceError::Facts(error))))
+}
+
+fn checked_portable(into: &Path, workspace: &Workspace) -> Result<Vec<facts::Fact>, MapError> {
   let collected = portable_facts(into, &workspace)?;
   let Ok(violations) = facts::portable_violations(&collected, &workspace.portable);
 
   match violations.len() {
     0 => Ok(collected),
-    1.. => Err(MapError::HostAccess(violations)),
+    1.. => Err(MapError::Input(InputError::Access(violations))),
   }
 }
 
@@ -322,44 +456,48 @@ fn draw_map(root: &Path, collected: Vec<facts::Fact>) -> Result<(), MapError> {
     &root.join(FACTS),
     written.as_bytes(),
   ))
-  .map_err(MapError::Writing)?;
+  .map_err(|error| MapError::Output(OutputError::Writing(error)))?;
 
-  let architecture = Architecture::read(root).map_err(MapError::Read)?;
+  let architecture =
+    Architecture::read(root).map_err(|error| MapError::Output(OutputError::Read(error)))?;
   let Ok(map) = architecture.render();
-  let page = architecture.page().map_err(MapError::Elements)?;
+  let page = architecture
+    .page()
+    .map_err(|error| MapError::Output(OutputError::Elements(error)))?;
 
   LocalFiles::run(console_core_atomic_writes::whole(
     &root.join(MAP),
     map.as_bytes(),
   ))
-  .map_err(MapError::Writing)?;
+  .map_err(|error| MapError::Output(OutputError::Writing(error)))?;
   LocalFiles::run(console_core_atomic_writes::whole(
     &root.join(PAGE),
     page.as_bytes(),
   ))
-  .map_err(MapError::Writing)
+  .map_err(|error| MapError::Output(OutputError::Writing(error)))
 }
 
 #[cfg(not(feature = "map"))]
 fn draw_map(_root: &Path, _collected: Vec<facts::Fact>) -> Result<(), MapError> {
-  Err(MapError::MapUnavailable)
+  Err(MapError::Output(OutputError::MapUnavailable))
 }
 
 #[cfg(feature = "map")]
 fn draw_operating_system(root: &Path) -> Result<(), MapError> {
   let metadata = workspace_metadata(root)?;
-  let document = operating_system::render(&metadata).map_err(MapError::OperatingSystem)?;
+  let document = operating_system::render(&metadata)
+    .map_err(|error| MapError::Output(OutputError::OperatingSystem(error)))?;
 
   LocalFiles::run(console_core_atomic_writes::whole(
     &root.join(operating_system::PATH),
     document.as_bytes(),
   ))
-  .map_err(MapError::Writing)
+  .map_err(|error| MapError::Output(OutputError::Writing(error)))
 }
 
 #[cfg(not(feature = "map"))]
 fn draw_operating_system(_root: &Path) -> Result<(), MapError> {
-  Err(MapError::MapUnavailable)
+  Err(MapError::Output(OutputError::MapUnavailable))
 }
 
 const FACTS_AT: [&str; 1] = ["FACTS"];
@@ -394,22 +532,33 @@ fn request(said: &[String]) -> Result<Request, ValidationError> {
   let Ok(operating_system) = line.presence(OPERATING_SYSTEM);
 
   match (operating_system, check) {
-    (Presence::Present, Presence::Absent) => {
-      let [] = line.exactly([])?;
-      Ok(Request::OperatingSystem)
-    }
+    (Presence::Present, Presence::Absent) => operating_request(&line),
     (Presence::Present, Presence::Present) => {
       let Ok(refusal) = line.refusal(Reason::ExtraArgument(CHECK_PORTABLE.spelling.to_string()));
       Err(refusal)
     }
-    (Presence::Absent, desktop_check) => {
-      let [into] = line.exactly(FACTS_AT)?;
-      Ok(Request::Desktop {
-        facts: PathBuf::from(into),
-        check: desktop_check,
-      })
-    }
+    (Presence::Absent, desktop_check) => desktop_request(&line, desktop_check),
   }
+}
+
+fn operating_request(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+) -> Result<Request, ValidationError> {
+  let [] = line.exactly([])?;
+
+  Ok(Request::OperatingSystem)
+}
+
+fn desktop_request(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+  check: Presence,
+) -> Result<Request, ValidationError> {
+  let [into] = line.exactly(FACTS_AT)?;
+
+  Ok(Request::Desktop {
+    facts: PathBuf::from(into),
+    check,
+  })
 }
 
 fn run(request: Request) -> Result<(), MapError> {
@@ -418,14 +567,16 @@ fn run(request: Request) -> Result<(), MapError> {
 
   match request {
     Request::OperatingSystem => draw_operating_system(&root),
-    Request::Desktop { facts, check } => {
-      let collected = checked_facts(&root, &facts, check)?;
+    Request::Desktop { facts, check } => run_desktop(&root, &facts, check),
+  }
+}
 
-      match check {
-        Presence::Present => Ok(()),
-        Presence::Absent => draw_map(&root, collected),
-      }
-    }
+fn run_desktop(root: &Path, facts: &Path, check: Presence) -> Result<(), MapError> {
+  let collected = checked_facts(root, facts, check)?;
+
+  match check {
+    Presence::Present => Ok(()),
+    Presence::Absent => draw_map(root, collected),
   }
 }
 
@@ -434,18 +585,4 @@ fn main() -> ExitCode {
   let Ok(code) = run_main(&COMMAND, &said, request, run);
 
   code
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

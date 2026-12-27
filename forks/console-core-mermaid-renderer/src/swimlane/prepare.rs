@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::config::{DEFAULT_LANE_ID, DEFAULT_LANE_PADDING, GROUP_PADDING};
 use super::lanes::LaneModel;
 use super::working::{ProducerLaneRole, WorkingEdge, WorkingLayout, WorkingNode, WorkingNodeKind};
@@ -516,7 +517,7 @@ pub(super) fn prepare(
 
     let used_groups: HashSet<&str> = nodes
         .values()
-        .filter_map(|node| node.parent_id.as_deref())
+        .flat_map(|node| node.parent_id.as_deref())
         .chain(
             model_2
                 .edges
@@ -526,7 +527,7 @@ pub(super) fn prepare(
         .collect();
     let removed: HashSet<String> = emptied
         .into_iter()
-        .filter(|id| !used_groups.contains(id))
+        .reject(|id| used_groups.contains(id))
         .map(str::to_string)
         .collect();
     nodes.retain(|id, _| !removed.contains(id));
@@ -547,7 +548,7 @@ pub(super) fn prepare(
 
     let loose_ids: Vec<String> = nodes
         .values()
-        .filter(|node| !node.is_group() && node.parent_id.is_none())
+        .reject(|node| node.is_group() || node.parent_id.is_some())
         .map(|node| node.id.clone())
         .collect();
 
@@ -664,7 +665,7 @@ pub(super) fn prepare(
     let lane_indices: HashMap<&str, f64> = model_2
         .subgraphs
         .iter()
-        .filter_map(|subgraph| {
+        .flat_map(|subgraph| {
             let checked_value = subgraph.metadata.as_ref()?;
             let checked_value_2 = checked_value.get("laneIndex")?;
             let index = checked_value_2.as_f64()?;

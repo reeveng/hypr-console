@@ -1,6 +1,7 @@
 //! Own the active graphical login and replace its compositor on request.
 
 use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_core_iteration::{Step, iterate};
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fs::TryLockError;
@@ -17,16 +18,14 @@ use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_places::LocalPlaces;
 use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_core_time::Duration;
-use console_operating_system_linux::descriptor_wait::{LocalPolling, PollFd, PollFlags, Wake};
-use console_operating_system_linux::files::open_nonblocking_lock_file;
-use console_operating_system_linux::unix_stream::{self, LocalSocket};
-use console_operating_system_process_supervision_local::{
-  BoundToParent, LocalSignals, alongside,
+use console_operating_system::descriptor_wait::{LocalPolling, WatchSource, Conditions, Wake};
+use console_operating_system::files::open_nonblocking_lock_file;
+use console_operating_system::unix_stream::{self, LocalSocket};
+use console_operating_system::program_lifetime::{
+  BoundToParent, LocalSignals, Shutdown, alongside,
 };
 use console_program_lifetime::{Effect, LocalChildren, capture_output, wait_for_exit};
 use console_session::switching_compositor;
-use console_signals::Signal;
-use console_waiting::clock::LiveClock;
 
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -50,31 +49,10 @@ struct Login<'options> {
 
 impl<'options> Login<'options> {
   fn read(options: &'options [OsString]) -> Result<Self, Failure> {
-    let (config, requested_card, initial) = match options {
-      [config] => (config, None, Backend::Hyprland),
-      [config, mode, card] => match mode.to_str() {
-        Some("--native-kms") => (config, Some(card), Backend::Hyprland),
-        Some(_) | None => return Err(Failure::from(USAGE)),
-      },
-      [config, mode, card, initial] => match (mode.to_str(), initial.to_str()) {
-        (Some("--native-kms"), Some("--initial-console")) => {
-          (config, Some(card), Backend::Console)
-        }
-        (Some(_) | None, Some(_) | None) => return Err(Failure::from(USAGE)),
-      },
-      _ => return Err(Failure::from(USAGE)),
-    };
-    let hyprland = Path::new(config);
-    let card = requested_card.map(Path::new);
+    let parsed = parse_options(options);
+    let (config, requested_card, initial) = parsed?;
 
-    match (hyprland.is_absolute(), card.is_none_or(Path::is_absolute)) {
-      (true, true) => Ok(Self {
-        hyprland,
-        card,
-        initial,
-      }),
-      _ => Err(Failure::from(USAGE)),
-    }
+    absolute_login(config, requested_card, initial)
   }
 
   fn command(&self, backend: Backend) -> Result<Command, Failure> {
@@ -180,18 +158,73 @@ impl AsRef<Path> for CardName {
   }
 }
 
+fn parse_options(
+  options: &[OsString],
+) -> Result<(&OsString, Option<&OsString>, Backend), Failure> {
+  match options {
+    [config] => Ok((config, None, Backend::Hyprland)),
+    [config, mode, card] => card_option(config, mode, card),
+    [config, mode, card, initial] => console_option(config, mode, card, initial),
+    _ => Err(Failure::from(USAGE)),
+  }
+}
+
+fn card_option<'a>(
+  config: &'a OsString,
+  mode: &'a OsString,
+  card: &'a OsString,
+) -> Result<(&'a OsString, Option<&'a OsString>, Backend), Failure> {
+  match mode.to_str() {
+    Some("--native-kms") => Ok((config, Some(card), Backend::Hyprland)),
+    Some(_) | None => Err(Failure::from(USAGE)),
+  }
+}
+
+fn console_option<'a>(
+  config: &'a OsString,
+  mode: &'a OsString,
+  card: &'a OsString,
+  initial: &'a OsString,
+) -> Result<(&'a OsString, Option<&'a OsString>, Backend), Failure> {
+  match (mode.to_str(), initial.to_str()) {
+    (Some("--native-kms"), Some("--initial-console")) => {
+      Ok((config, Some(card), Backend::Console))
+    }
+    (Some(_) | None, Some(_) | None) => Err(Failure::from(USAGE)),
+  }
+}
+
+fn absolute_login<'options>(
+  config: &'options OsString,
+  requested_card: Option<&'options OsString>,
+  initial: Backend,
+) -> Result<Login<'options>, Failure> {
+  let hyprland = Path::new(config);
+  let card = requested_card.map(Path::new);
+
+  match (hyprland.is_absolute(), card.is_none_or(Path::is_absolute)) {
+    (true, true) => Ok(Login {
+      hyprland,
+      card,
+      initial,
+    }),
+    (false, _) | (true, false) => Err(Failure::from(USAGE)),
+  }
+}
+
 fn sole_card(
   entries: impl IntoIterator<Item = io::Result<OsString>>,
 ) -> io::Result<Option<PathBuf>> {
   let mut cards = entries
     .into_iter()
-    .filter_map(|entry| match entry {
-      Ok(name) => {
-        let Ok(card) = CardName::from_directory_entry(name);
+    .flat_map(|entry| {
+      entry
+        .map(|name| {
+          let Ok(card) = CardName::from_directory_entry(name);
 
-        card.map(Ok)
-      }
-      Err(fault) => Some(Err(fault)),
+          card
+        })
+        .transpose()
     })
     .fuse();
   let first = cards.next().transpose()?;
@@ -207,21 +240,27 @@ fn fallback_card(requested: Option<&Path>) -> io::Result<Option<PathBuf>> {
   let default = Path::new("/dev/dri/card0");
 
   match requested.cmp(&Some(default)) {
-    Ordering::Equal => {}
-    Ordering::Less | Ordering::Greater => return Ok(None),
+    Ordering::Equal => absent_default(),
+    Ordering::Less | Ordering::Greater => Ok(None),
   }
+}
 
-  let directory = match LocalFiles::run(filesystem::metadata(default)) {
-    Ok(_) => return Ok(None),
-    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-      Ordering::Equal => Path::new("/dev/dri"),
-      Ordering::Less | Ordering::Greater => return Err(fault),
-    },
-  };
+fn absent_default() -> io::Result<Option<PathBuf>> {
+  match LocalFiles::run(filesystem::metadata(Path::new("/dev/dri/card0"))) {
+    Ok(_) => Ok(None),
+    Err(fault) => directory_of(fault),
+  }
+}
 
-  let entries = LocalFiles::run(filesystem::read_directory(directory))?;
+fn directory_of(fault: io::Error) -> io::Result<Option<PathBuf>> {
+  match fault.kind().cmp(&io::ErrorKind::NotFound) {
+    Ordering::Equal => {
+      let entries = LocalFiles::run(filesystem::read_directory(Path::new("/dev/dri")))?;
 
-  sole_card(entries.map(|entry| entry.map(|held| held.file_name())))
+      sole_card(entries.map(|entry| entry.map(|held| held.file_name())))
+    }
+    Ordering::Less | Ordering::Greater => Err(fault),
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -229,46 +268,115 @@ pub(super) fn start(options: &[OsString]) -> impl Effect<(), Failure, LocalPlace
   move |places: &mut LocalPlaces| start_with(options, places)
 }
 
-fn start_with(options: &[OsString], places: &mut LocalPlaces) -> Result<(), Failure> {
-  let mut login = Login::read(options)?;
-  let fallback = match fallback_card(login.card) {
-    Ok(card) => card,
+fn read_fallback(card: Option<&Path>) -> Result<Option<PathBuf>, Never> {
+  Ok(match fallback_card(card) {
+    Ok(found) => found,
     Err(fault) => {
       console_core_logging::warn!("session-start: looking for the display card: {fault}");
+
       None
     }
-  };
+  })
+}
 
-  match fallback.as_deref() {
+fn apply_fallback<'a>(login: &mut Login<'a>, card: Option<&'a Path>) -> Result<(), Never> {
+  Ok(match card {
     None => {}
-    Some(card) => {
+    Some(found) => {
       console_core_logging::info!(
         "session-start: using {} because /dev/dri/card0 is absent",
-        card.display()
+        found.display()
       );
-      login.card = Some(card);
+      login.card = Some(found);
+    }
+  })
+}
+
+fn runtime_root(places: &mut LocalPlaces) -> Result<PathBuf, Failure> {
+  let Ok(runtime) = console_core_places::runtime().run(places);
+  let root = runtime.ok_or("XDG_RUNTIME_DIR must be an absolute path for the graphical login");
+
+  root.map_err(Failure::from)
+}
+
+fn take_lock(lock: &std::fs::File) -> Result<(), Failure> {
+  match run_shared(filesystem::try_lock(), lock) {
+    Ok(()) => Ok(()),
+    Err(TryLockError::WouldBlock) => {
+      Err(Failure::from("a Console graphical login is already active"))
+    }
+    Err(TryLockError::Error(fault)) => Err(Failure::from(fault)),
+  }
+}
+
+fn pack_command(command: &mut Command) -> Result<(), Failure> {
+  let packed = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    command,
+  );
+
+  match packed {
+    Ok(_) => {}
+    Err(fault) => {
+      console_core_logging::warn!("session-start: packing the browser add-on: {fault}");
     }
   }
 
-  let Ok(runtime) = console_core_places::runtime().run(places);
-  let root = runtime.ok_or("XDG_RUNTIME_DIR must be an absolute path for the graphical login")?;
+  Ok(())
+}
+
+fn pack_browser() -> Result<(), Failure> {
+  match console_core_internal_programs::LocalInternalPrograms::run(
+    console_core_internal_programs::InternalProgram::Web.command(),
+  ) {
+    Ok(mut command) => pack_command(&mut command),
+    Err(fault) => {
+      console_core_logging::warn!("session-start: packing the browser add-on: {fault}");
+
+      Ok(())
+    }
+  }
+}
+
+fn wear_and_pack() -> Result<(), Failure> {
+  match console_operating_system_palette::wear::here() {
+    Ok(()) => {}
+    Err(fault) => {
+      console_core_logging::warn!("session-start: wearing the theme: {fault}");
+    }
+  }
+
+  pack_browser()
+}
+
+fn held_boot(login: &Login<'_>, root: &Path) -> Result<(), Failure> {
   let lock = LocalFiles::run(open_nonblocking_lock_file(
     &root.join("console-desktop-login.lock"),
   ))?;
+  let locked = take_lock(&lock);
 
-  match run_shared(filesystem::try_lock(), &lock) {
-    Ok(()) => {}
-    Err(TryLockError::WouldBlock) => {
-      return Err(Failure::from("a Console graphical login is already active"));
-    }
-    Err(TryLockError::Error(fault)) => return Err(Failure::from(fault)),
-  }
+  let () = locked?;
+
+  let worn = wear_and_pack();
+
+  let () = worn?;
 
   let stop = console_signals::stop_pipe()?;
-  let result = boot(&login, &root, stop.as_fd());
+  let result = boot(login, root, stop.as_fd());
   let cleared = manager(&["unset-environment", switching_compositor::SOCKET]);
 
   result.and(cleared)
+}
+
+fn start_with(options: &[OsString], places: &mut LocalPlaces) -> Result<(), Failure> {
+  let mut login = Login::read(options)?;
+  let Ok(fallback) = read_fallback(login.card);
+
+  let Ok(()) = apply_fallback(&mut login, fallback.as_deref());
+
+  let root = runtime_root(places)?;
+
+  held_boot(&login, &root)
 }
 
 enum SessionEnd {
@@ -303,27 +411,46 @@ impl Backend {
       (Self::Hyprland, SessionEnd::Switch) => Session::start(Self::Console),
       (Self::Console, SessionEnd::Switch) => Session::start(Self::Hyprland),
       (_, SessionEnd::Logout) => Session::finish(Ok(())),
-      (current, SessionEnd::Exited { status, activation }) => match status.code() {
-        Some(0) => Session::finish(Ok(())),
-        Some(_) | None => match (current, activation) {
-          (Self::Hyprland, _) => {
-            Session::finish(Err(Failure::from(format!("Hyprland exited ({status})"))))
-          }
-          (Self::Console, Activation::Starting) => {
-            Session::recover(Launch::RecoverAfterExit(status))
-          }
-          (Self::Console, Activation::ReadyOrUnknown) => Session::finish(Err(Failure::from(
-            format!("the Console compositor exited ({status})"),
-          ))),
-        },
-      },
-      (Self::Hyprland, SessionEnd::Unavailable(fault)) => {
-        Session::finish(Err(Failure::from(fault)))
-      }
-      (Self::Console, SessionEnd::Unavailable(fault)) => {
-        Session::recover(Launch::RecoverAfterFailure(fault))
-      }
+      (current, SessionEnd::Exited { status, activation }) => exited(current, status, activation),
+      (current, SessionEnd::Unavailable(fault)) => unavailable(current, fault),
     }
+  }
+}
+
+fn unavailable(
+  current: Backend,
+  fault: io::Error,
+) -> Result<SingleTransition<Session, Launch>, Never> {
+  match current {
+    Backend::Hyprland => Session::finish(Err(Failure::from(fault))),
+    Backend::Console => Session::recover(Launch::RecoverAfterFailure(fault)),
+  }
+}
+
+fn exited(
+  current: Backend,
+  status: ExitStatus,
+  activation: Activation,
+) -> Result<SingleTransition<Session, Launch>, Never> {
+  match status.code() {
+    Some(0) => Session::finish(Ok(())),
+    Some(_) | None => exited_badly(current, status, activation),
+  }
+}
+
+fn exited_badly(
+  current: Backend,
+  status: ExitStatus,
+  activation: Activation,
+) -> Result<SingleTransition<Session, Launch>, Never> {
+  match (current, activation) {
+    (Backend::Hyprland, _) => {
+      Session::finish(Err(Failure::from(format!("Hyprland exited ({status})"))))
+    }
+    (Backend::Console, Activation::Starting) => Session::recover(Launch::RecoverAfterExit(status)),
+    (Backend::Console, Activation::ReadyOrUnknown) => Session::finish(Err(Failure::from(
+      format!("the Console compositor exited ({status})"),
+    ))),
   }
 }
 
@@ -383,40 +510,141 @@ impl SingleEffectMachine for Session {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit054_no_loop",
-  expect(
-    explicit054_no_loop,
-    reason = "each turn waits for logout, a compositor switch, or a child exit"
-  )
-)]
-fn boot(login: &Login<'_>, runtime: &Path, stop: BorrowedFd<'_>) -> Result<(), Failure> {
-  let Ok(mut turn) = Session::initialize(&login.initial, None);
+enum Booted {
+  Again,
+  Done(Result<(), Failure>),
+}
 
-  loop {
-    let backend = match turn.effect {
-      Some(Launch::Start(backend)) => backend,
-      Some(Launch::RecoverAfterExit(status)) => {
-        console_core_logging::warn!(
-          "the Console compositor exited ({status}). Starting Hyprland."
-        );
-        Backend::Hyprland
-      }
-      Some(Launch::RecoverAfterFailure(fault)) => {
-        console_core_logging::warn!("the Console compositor failed: {fault}. Starting Hyprland.");
-        Backend::Hyprland
-      }
-      None => {
-        return match turn.state {
-          Session::Finished(outcome) => outcome,
-          Session::Active(_) => Err(Failure::from("missing compositor launch")),
-        };
-      }
-    };
-    let result = run_backend(login, backend, runtime, stop)?;
-    let Ok(next) = Session::handle(turn.state, result);
-    turn = next;
+fn boot(login: &Login<'_>, runtime: &Path, stop: BorrowedFd<'_>) -> Result<(), Failure> {
+  let Ok(turn) = Session::initialize(&login.initial, None);
+
+  iterate(turn, |mut current| {
+    Ok(match step(&mut current, login, runtime, stop) {
+      Ok(Booted::Again) => Step::Again(current),
+      Ok(Booted::Done(outcome)) => Step::Halt(outcome),
+      Err(fault) => Step::Halt(Err(fault)),
+    })
+  })?
+}
+
+fn step(
+  turn: &mut SingleTransition<Session, Launch>,
+  login: &Login<'_>,
+  runtime: &Path,
+  stop: BorrowedFd<'_>,
+) -> Result<Booted, Failure> {
+  match turn.effect.take() {
+    Some(launch) => launched(turn, login, runtime, stop, launch),
+    None => {
+      let state = std::mem::replace(&mut turn.state, Session::Finished(Ok(())));
+
+      Ok(Booted::Done(finished(state)))
+    }
   }
+}
+
+fn finished(state: Session) -> Result<(), Failure> {
+  match state {
+    Session::Finished(outcome) => outcome,
+    Session::Active(_) => Err(Failure::from("missing compositor launch")),
+  }
+}
+
+fn launched(
+  turn: &mut SingleTransition<Session, Launch>,
+  login: &Login<'_>,
+  runtime: &Path,
+  stop: BorrowedFd<'_>,
+  launch: Launch,
+) -> Result<Booted, Failure> {
+  let backend = match launch {
+    Launch::Start(backend) => backend,
+    Launch::RecoverAfterExit(status) => {
+      console_core_logging::warn!(
+        "the Console compositor exited ({status}). Starting Hyprland."
+      );
+
+      Backend::Hyprland
+    }
+    Launch::RecoverAfterFailure(fault) => {
+      console_core_logging::warn!("the Console compositor failed: {fault}. Starting Hyprland.");
+
+      Backend::Hyprland
+    }
+  };
+  let result = run_backend(login, backend, runtime, stop)?;
+  let state = std::mem::replace(&mut turn.state, Session::Finished(Ok(())));
+  let Ok(next) = Session::handle(state, result);
+
+  *turn = next;
+
+  Ok(Booted::Again)
+}
+
+fn bound_switch(login: &Login<'_>, runtime: &Path) -> Result<Option<Switch>, Never> {
+  match login.card.map(filesystem::metadata) {
+    Some(probe) => match LocalFiles::run(probe) {
+      Ok(_available_card) => bound_or_warn(runtime),
+      Err(_unavailable_card) => Ok(None),
+    },
+    None => Ok(None),
+  }
+}
+
+fn bound_or_warn(runtime: &Path) -> Result<Option<Switch>, Never> {
+  Ok(match Switch::bind(runtime) {
+    Ok(switch) => Some(switch),
+    Err(fault) => {
+      console_core_logging::warn!("compositor switching is unavailable: {fault}");
+
+      None
+    }
+  })
+}
+
+fn arm_socket(command: &mut Command, request: Option<&Switch>) -> Result<(), Never> {
+  Ok(match request {
+    Some(switch) => {
+      command.env(switching_compositor::SOCKET, &switch.path);
+    }
+    None => {
+      command.env_remove(switching_compositor::SOCKET);
+    }
+  })
+}
+
+fn stop_backend(backend: Backend, child: &mut BoundToParent) -> Result<(), Failure> {
+  match backend {
+    Backend::Hyprland => {
+      let cleaned = manager(&["stop", console_session::TARGET]);
+      let stopped = stop_child(child);
+
+      cleaned.and(stopped)
+    }
+    Backend::Console => {
+      let stopped = stop_child(child);
+      let cleaned = manager(&["stop", super::rust_compositor::TARGET]);
+
+      stopped.and(cleaned)
+    }
+  }
+}
+
+fn finish_child(
+  backend: Backend,
+  stop: BorrowedFd<'_>,
+  request: Option<Switch>,
+  child: &mut BoundToParent,
+) -> Result<SessionEnd, Failure> {
+  let outcome = observe(child, stop, backend, request.as_ref());
+
+  drop(request);
+
+  let stopped = stop_backend(backend, child);
+
+  let () = stopped?;
+
+  outcome
 }
 
 fn run_backend(
@@ -425,61 +653,23 @@ fn run_backend(
   runtime: &Path,
   stop: BorrowedFd<'_>,
 ) -> Result<SessionEnd, Failure> {
-  let request = match login.card.map(filesystem::metadata) {
-    Some(probe) => match LocalFiles::run(probe) {
-      Ok(_available_card) => match Switch::bind(runtime) {
-        Ok(switch) => Some(switch),
-        Err(fault) => {
-          console_core_logging::warn!("compositor switching is unavailable: {fault}");
-          None
-        }
-      },
-      Err(_unavailable_card) => None,
-    },
-    None => None,
-  };
+  let Ok(request) = bound_switch(login, runtime);
   let mut command = login.command(backend)?;
+
   command.stdin(Stdio::null());
+  let Ok(()) = arm_socket(&mut command, request.as_ref());
 
-  match &request {
-    Some(switch) => {
-      command.env(switching_compositor::SOCKET, &switch.path);
-    }
-    None => {
-      command.env_remove(switching_compositor::SOCKET);
-    }
+  match alongside().run(&mut command) {
+    Ok(mut child) => finish_child(backend, stop, request, &mut child),
+    Err(fault) => Ok(SessionEnd::Unavailable(fault)),
   }
-
-  let mut child = match alongside().run(&mut command) {
-    Ok(child) => child,
-    Err(fault) => return Ok(SessionEnd::Unavailable(fault)),
-  };
-  let outcome = observe(&mut child, stop, backend, request.as_ref());
-  drop(request);
-
-  match backend {
-    Backend::Hyprland => {
-      let cleaned = manager(&["stop", console_session::TARGET]);
-      let stopped = stop_child(&mut child);
-      cleaned.and(stopped)?;
-    }
-    Backend::Console => {
-      let stopped = stop_child(&mut child);
-      let cleaned = manager(&["stop", super::rust_compositor::TARGET]);
-      stopped.and(cleaned)?;
-    }
-  }
-
-  outcome
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit054_no_loop",
-  expect(
-    explicit054_no_loop,
-    reason = "a refused switch leaves the supervisor listening for the next login event"
-  )
-)]
+enum Heard {
+  Again,
+  Ended(SessionEnd),
+}
+
 fn observe(
   child: &mut BoundToParent,
   stop: BorrowedFd<'_>,
@@ -487,36 +677,69 @@ fn observe(
   switch: Option<&Switch>,
 ) -> Result<SessionEnd, Failure> {
   let exited = LocalSignals::run(child.exit_descriptor())?;
-  let signal = PollFd::from_borrowed_fd(stop, PollFlags::IN);
-  let exit = PollFd::new(&exited, PollFlags::IN);
+  let signal = WatchSource::borrowed(stop, Conditions::READABLE);
+  let exit = WatchSource::new(&exited, Conditions::READABLE);
   let mut watching = vec![signal, exit];
-  watching.extend(switch.map(|request| PollFd::new(&request.listener, PollFlags::IN)));
 
-  loop {
-    let reason = wait(&mut watching)?;
+  watching.extend(switch.map(|request| WatchSource::new(&request.listener, Conditions::READABLE)));
 
-    match (reason, switch) {
-      (Ready::Logout, _) => return Ok(SessionEnd::Logout),
-      (Ready::Switch, Some(request)) => match approve_switch(backend, request) {
-        Ok(Permission::Granted) => return Ok(SessionEnd::Switch),
-        Ok(Permission::Declined) => {}
-        Err(fault) => console_core_logging::warn!("compositor switch declined: {fault}"),
-      },
-      (Ready::Switch, None) => {
-        return Err(Failure::from("an absent switch listener became readable"));
-      }
-      (Ready::Exited, request) => {
-        let observed = LocalChildren::run(child.try_wait())?;
-        let status = observed.ok_or("the compositor exit descriptor woke before exit")?;
-        let activation = match (backend, request.map(Switch::control)) {
-          (Backend::Console, Some(Ok(None))) => Activation::Starting,
-          _ => Activation::ReadyOrUnknown,
-        };
+  iterate((watching, child), |(mut descriptors, process)| {
+    let heard = match wait(&mut descriptors) {
+      Ok(reason) => react(reason, switch, backend, process),
+      Err(fault) => Err(Failure::from(fault)),
+    };
 
-        return Ok(SessionEnd::Exited { status, activation });
-      }
+    Ok(match heard {
+      Ok(Heard::Again) => Step::Again((descriptors, process)),
+      Ok(Heard::Ended(ended)) => Step::Halt(Ok(ended)),
+      Err(fault) => Step::Halt(Err(fault)),
+    })
+  })?
+}
+
+fn react(
+  reason: Ready,
+  switch: Option<&Switch>,
+  backend: Backend,
+  child: &mut BoundToParent,
+) -> Result<Heard, Failure> {
+  match (reason, switch) {
+    (Ready::Logout, _) => Ok(Heard::Ended(SessionEnd::Logout)),
+    (Ready::Switch, Some(request)) => switch_answer(backend, request),
+    (Ready::Switch, None) => Err(Failure::from("an absent switch listener became readable")),
+    (Ready::Exited, request) => child_exited(child, backend, request),
+  }
+}
+
+fn switch_answer(backend: Backend, request: &Switch) -> Result<Heard, Failure> {
+  match approve_switch(backend, request) {
+    Ok(Permission::Granted) => Ok(Heard::Ended(SessionEnd::Switch)),
+    Ok(Permission::Declined) => Ok(Heard::Again),
+    Err(fault) => {
+      console_core_logging::warn!("compositor switch declined: {fault}");
+
+      Ok(Heard::Again)
     }
   }
+}
+
+fn child_exited(
+  child: &mut BoundToParent,
+  backend: Backend,
+  request: Option<&Switch>,
+) -> Result<Heard, Failure> {
+  let observed = LocalChildren::run(child.try_wait())?;
+  let status = observed.ok_or("the compositor exit descriptor woke before exit")?;
+  let Ok(activation) = activation_of(backend, request);
+
+  Ok(Heard::Ended(SessionEnd::Exited { status, activation }))
+}
+
+fn activation_of(backend: Backend, request: Option<&Switch>) -> Result<Activation, Never> {
+  Ok(match (backend, request.map(Switch::control)) {
+    (Backend::Console, Some(Ok(None))) => Activation::Starting,
+    (Backend::Hyprland, _) | (Backend::Console, _) => Activation::ReadyOrUnknown,
+  })
 }
 
 enum Permission {
@@ -524,10 +747,25 @@ enum Permission {
   Declined,
 }
 
+enum LockState {
+  Inactive,
+  Active,
+}
+
 fn approve_switch(backend: Backend, request: &Switch) -> Result<Permission, Failure> {
   let (connection, _peer) = LocalSocket::run(unix_stream::accept(&request.listener))?;
+
   drop(connection);
 
+  let inactive = lock_inactive()?;
+
+  match inactive {
+    LockState::Inactive => backend_unlocked(backend, request),
+    LockState::Active => Ok(Permission::Declined),
+  }
+}
+
+fn lock_inactive() -> Result<LockState, Failure> {
   let Ok(mut command) = manager_command(&[
     "show",
     "--property=ActiveState",
@@ -536,38 +774,45 @@ fn approve_switch(backend: Backend, request: &Switch) -> Result<Permission, Fail
   ]);
   let lock = checked_stdout(&mut command)?;
 
-  match lock.trim() {
-    "inactive" => {}
-    _ => return Ok(Permission::Declined),
-  }
+  Ok(match lock.trim() {
+    "inactive" => LockState::Inactive,
+    _ => LockState::Active,
+  })
+}
 
+fn backend_unlocked(backend: Backend, request: &Switch) -> Result<Permission, Failure> {
   match backend {
     Backend::Hyprland => hyprland_unlocked(),
-    Backend::Console => {
-      let control = request.control()?;
-      let at = match control {
-        Some(at) => at,
-        None => return Ok(Permission::Declined),
-      };
-      let state =
-        console_compositor::native::LocalDatagrams::run(native::stop_when_unlocked(&at))?;
-
-      Ok(match state {
-        Protection::Unlocked => Permission::Granted,
-        Protection::Securing | Protection::Locked => Permission::Declined,
-      })
-    }
+    Backend::Console => console_unlocked(request),
   }
+}
+
+fn console_unlocked(request: &Switch) -> Result<Permission, Failure> {
+  let control = request.control()?;
+
+  match control {
+    Some(at) => protection_at(&at),
+    None => Ok(Permission::Declined),
+  }
+}
+
+fn protection_at(at: &Path) -> Result<Permission, Failure> {
+  let state = console_compositor::native::LocalDatagrams::run(native::stop_when_unlocked(at))?;
+
+  Ok(match state {
+    Protection::Unlocked => Permission::Granted,
+    Protection::Securing | Protection::Locked => Permission::Declined,
+  })
 }
 
 fn hyprland_unlocked() -> Result<Permission, Failure> {
   let Ok(mut command) = manager_command(&["show-environment"]);
   let environment = checked_stdout(&mut command)?;
-  let instance = environment.lines().find_map(|line| {
-    let (name, value) = line.split_once('=')?;
-
-    (name == console_compositor::session::SIGNATURE && !value.is_empty()).then_some(value)
-  });
+  let instance = environment
+    .lines()
+    .flat_map(|line| line.split_once('='))
+    .find(|(name, value)| *name == console_compositor::session::SIGNATURE && !value.is_empty())
+    .map(|(_, value)| value);
   let signature = instance.ok_or("the user manager has no Hyprland instance")?;
   let Ok(mut control) = console_compositor::session::control();
   let state = checked_stdout(control.args(["-i", signature, "locked"]))?;
@@ -600,43 +845,41 @@ enum Ready {
   Switch,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit054_no_loop",
-  expect(
-    explicit054_no_loop,
-    reason = "continue polling the login descriptors after an interrupted wait"
-  )
-)]
-fn wait(watching: &mut [PollFd<'_>]) -> io::Result<Ready> {
-  loop {
-    let wake = console_operating_system_linux::descriptor_wait::wait(watching, None)
-      .run(&mut LocalPolling)?;
+fn ready_event(watching: &[WatchSource<'_>]) -> io::Result<Ready> {
+  let mut ready = watching.iter().map(|event| !event.observed().is_empty());
 
-    match wake {
-      Wake::Interrupted => continue,
-      Wake::TimedOut => return Err(io::Error::other("the graphical login wait timed out")),
-      Wake::Ready => {}
-    }
-
-    let mut ready = watching.iter().map(|event| !event.revents().is_empty());
-    return match (ready.next(), ready.next(), ready.next()) {
-      (Some(true), _, _) => Ok(Ready::Logout),
-      (_, Some(true), _) => Ok(Ready::Exited),
-      (_, _, Some(true)) => Ok(Ready::Switch),
-      _ => Err(io::Error::other("no graphical login descriptor was ready")),
-    };
+  match (ready.next(), ready.next(), ready.next()) {
+    (Some(true), _, _) => Ok(Ready::Logout),
+    (_, Some(true), _) => Ok(Ready::Exited),
+    (_, _, Some(true)) => Ok(Ready::Switch),
+    (Some(false) | None, _, _) => Err(io::Error::other("no graphical login descriptor was ready")),
   }
 }
 
+fn wait(watching: &mut [WatchSource<'_>]) -> io::Result<Ready> {
+  iterate(watching, |descriptors| {
+    let wake = console_operating_system::descriptor_wait::wait(descriptors, None)
+      .run(&mut LocalPolling);
+
+    Ok(match wake {
+      Ok(Wake::Interrupted) => Step::Again(descriptors),
+      Ok(Wake::Ready) => Step::Halt(ready_event(descriptors)),
+      Ok(Wake::TimedOut) => {
+        Step::Halt(Err(io::Error::other("the graphical login wait timed out")))
+      }
+      Err(fault) => Step::Halt(Err(fault)),
+    })
+  })
+  .map_err(io::Error::other)?
+}
+
 fn stop_child(child: &mut BoundToParent) -> Result<(), Failure> {
-  match LocalSignals::run(child.interrupt_and_wait(Signal::TERM, Duration::from_secs(8))) {
-    Ok(_status) => Ok(()),
-    Err(fault) => {
-      console_core_logging::warn!("stopping the graphical login: {fault}");
-      let _status = LiveClock::run(child.terminate_within(Duration::from_secs(3)))?;
-      Ok(())
-    }
-  }
+  let _status = LocalSignals::run(child.shutdown(Shutdown {
+    grace: Duration::from_secs(8),
+    reap: Duration::from_secs(3),
+  }))?;
+
+  Ok(())
 }
 
 fn manager(arguments: &[&str]) -> Result<(), Failure> {

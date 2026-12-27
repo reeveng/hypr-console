@@ -809,7 +809,7 @@ impl<'a> LayoutTable<'a> {
           let Ok(value) = conditions.iter();
           value
         })
-        .filter_map(Result::ok)
+        .flat_map(Result::ok)
         .all(|cond| match cond {
           Condition::Format1AxisRange(format1) => {
             let coord = match coords

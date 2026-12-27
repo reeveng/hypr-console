@@ -1,6 +1,8 @@
 # Console and Hyprland frame costs
 
-17 December 2026 · [All nine runs](compositor-frame-costs.csv) · [Earlier comparison](compositor-shared-work.md)
+17 December 2026
+
+[All nine runs](compositor-frame-costs.csv), [Earlier comparison](compositor-shared-work.md)
 
 **Four of 20 measurements reached 10× against Hyprland in every round.**
 Console used about one-sixteenth of Hyprland's idle process memory.
@@ -113,13 +115,13 @@ Run the two isolated benchmarks with the default features on Linux.
 
 ```sh
 for case in benchmark_handheld_scanout_rotation benchmark_stationary_focus; do
-  cargo test --release --locked -p console-compositor-service-wayland \
+  cargo test --release --locked -p console-compositor-wayland-service \
     --bin console-compositor-service "$case" -- --ignored --nocapture
 done
 ```
 
 For the cross-compositor workloads, use the [private host setup](compositor-comparison.md#how-to-repeat-the-measurements)
-and [release benchmark client](../crates/console-compositor-service-wayland/README.md#comparing-with-hyprland-and-other-compositors).
+and [release benchmark client](../crates/console-compositor-wayland-service/README.md#comparing-with-hyprland-and-other-compositors).
 Each round used a fresh virtual KWin host on a Ryzen 7 PRO 8840U with
 Radeon 780M. Each compositor ran separately with one verified 800 × 480
 output at scale 1 and 60 Hz. Both Console builds used the default nested

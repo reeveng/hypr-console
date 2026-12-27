@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::slice_storage::SliceStorage;
 use crate::storage::BufferRegion;
 
@@ -95,7 +96,7 @@ impl<'a, H> PacketBuffer<'a, H> {
       (_, core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) => Ok(()),
       (1, core::cmp::Ordering::Less) => Err(Full),
       (2.., core::cmp::Ordering::Less) => {
-        match window.saturating_sub(contiguous).cmp(&size) {
+        match window.within_limits_subtract(contiguous).cmp(&size) {
           core::cmp::Ordering::Less => return Err(Full),
           core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
         }

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman::svg::SvgRenderOptions;
 use merman::{OperationControl, ParseOptions, RenderOutput, RenderRequest, Renderer, SvgRequest};
 use serde::Deserialize;
@@ -130,7 +131,7 @@ impl CapabilityReport {
             .insert(stage, StageStatus::Failed(reason.into()));
         for later in CapabilityStage::LOCAL
             .into_iter()
-            .filter(|candidate| *candidate > stage)
+            .reject(|candidate| !(*candidate > stage))
         {
             self.stages
                 .insert(later, StageStatus::Blocked { by: stage });

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(feature = "layout-elk")]
 use crate::elk_options::layout_options as class_elk_layout_options;
 use crate::entities::decode_entities_minimal;
@@ -306,7 +308,7 @@ impl<'a> ClassClusterHierarchy<'a> {
         let mut stack = parent
             .iter()
             .enumerate()
-            .filter_map(|(index, parent_2)| parent_2.is_none().then_some(index))
+            .flat_map(|(index, parent_2)| parent_2.is_none().then_some(index))
             .collect::<Vec<_>>();
 
         for index in stack.iter().copied() {
@@ -320,7 +322,7 @@ impl<'a> ClassClusterHierarchy<'a> {
 
             for child in graph
                 .children_iter(ids[index])
-                .filter_map(|id| index_by_id.get(id).copied())
+                .flat_map(|id| index_by_id.get(id).copied())
             {
                 depth[child] = ::core::primitive::usize::wrapping_add(depth[index], 1);
                 root[child] = root[index];
@@ -477,8 +479,8 @@ fn class_cluster_candidates(graph: &Graph<NodeLabel, EdgeLabel, GraphLabel>) -> 
         .iter()
         .copied()
         .enumerate()
-        .filter(|(index, id)| {
-            graph.children_iter(id).next().is_some() && boundary_crossings[*index] == 0
+        .reject(|(index, id)| {
+            graph.children_iter(id).next().is_none() || boundary_crossings[*index] != 0
         })
         .map(|(_, id)| id.to_string())
         .collect()
@@ -1187,7 +1189,7 @@ fn layout_prepared_node(
                 .graph
                 .node_ids()
                 .into_iter()
-                .filter(|id| id != &root_id && prepared.graph.parent(id).is_none())
+                .reject(|id| id == &root_id || prepared.graph.parent(id).is_some())
                 .collect();
 
             for id in top_level_ids {
@@ -1353,10 +1355,10 @@ fn layout_prepared_node(
         .collect();
     let cluster_ids = class_nodes_in_hierarchy_order(&prepared.graph)
         .into_iter()
-        .filter(|id| {
-            !dummy_nodes.contains(*id)
-                && prepared.graph.child_count(id) > 0
-                && !prepared.extracted.contains_key(*id)
+        .reject(|id| {
+            dummy_nodes.contains(*id)
+                || !(prepared.graph.child_count(id) > 0)
+                || prepared.extracted.contains_key(*id)
         })
         .map(str::to_owned)
         .collect();
@@ -1575,7 +1577,7 @@ pub(crate) fn class_svg_label_visible_style_facts(
 fn class_label_parent_owns_color(css_style: &str) -> bool {
     css_style
         .split(';')
-        .filter_map(crate::mermaid_style::parse_style_declaration)
+        .flat_map(crate::mermaid_style::parse_style_declaration)
         .any(|declaration| matches!(declaration.property(), "color" | "fill"))
 }
 
@@ -1583,7 +1585,7 @@ fn class_label_parent_owns_color(css_style: &str) -> bool {
 fn class_node_styles_own_color(styles: &[String]) -> bool {
     styles
         .iter()
-        .filter_map(|style| crate::mermaid_style::parse_style_declaration(style))
+        .flat_map(|style| crate::mermaid_style::parse_style_declaration(style))
         .any(|declaration| declaration.property() == "color")
 }
 
@@ -1818,7 +1820,7 @@ fn class_box_dimensions(
                     cut = (::core::num::Wrapping(cut) + ::core::num::Wrapping(1)).0;
                 }
 
-                cut = cut.saturating_sub(1).max(1);
+                cut = cut.within_limits_subtract(1).max(1);
                 let head: String = chars[..cut].iter().collect();
                 let tail: String = chars[cut..].iter().collect();
                 lines.push(head);
@@ -2520,22 +2522,22 @@ impl ClassNodeLabelPlan {
             Self::RowMetrics(rows) => (
                 rows.members
                     .capacity()
-                    .saturating_add(rows.methods.capacity())
-                    .saturating_mul(std::mem::size_of::<crate::text::TextMetrics>()),
+                    .within_limits_add(rows.methods.capacity())
+                    .within_limits_multiply(std::mem::size_of::<crate::text::TextMetrics>()),
                 &mut rows._retained_reservation,
             ),
             Self::PreparedHtml(labels) => {
                 let row_bytes = labels
                     .members
                     .capacity()
-                    .saturating_add(labels.methods.capacity())
-                    .saturating_mul(std::mem::size_of::<ClassPreparedHtmlLabel>());
+                    .within_limits_add(labels.methods.capacity())
+                    .within_limits_multiply(std::mem::size_of::<ClassPreparedHtmlLabel>());
                 let heap_bytes = std::iter::once(&labels.title)
                     .chain(labels.annotation.iter())
                     .chain(labels.members.iter())
                     .chain(labels.methods.iter())
                     .fold(row_bytes, |bytes, label| {
-                        bytes.saturating_add(label.xhtml.capacity())
+                        bytes.within_limits_add(label.xhtml.capacity())
                     });
                 (heap_bytes, &mut labels._retained_reservation)
             }
@@ -2543,11 +2545,11 @@ impl ClassNodeLabelPlan {
 
 
         let bytes = std::mem::size_of::<(String, Arc<Self>)>()
-            .saturating_add(std::mem::size_of::<usize>())
-            .saturating_add(id_capacity)
-            .saturating_add(std::mem::size_of::<Self>())
-            .saturating_add(std::mem::size_of::<usize>().wrapping_mul(2))
-            .saturating_add(heap_bytes);
+            .within_limits_add(std::mem::size_of::<usize>())
+            .within_limits_add(id_capacity)
+            .within_limits_add(std::mem::size_of::<Self>())
+            .within_limits_add(std::mem::size_of::<usize>().wrapping_mul(2))
+            .within_limits_add(heap_bytes);
         *reservation = Some({ let checked_value = work_control.reserve_prepared_text_retained_bytes(bytes)?; checked_value });
         Ok(())
     }
@@ -2560,9 +2562,9 @@ impl ClassPreparedSvgTitle {
         work_control: &OperationLayoutWorkControl,
     ) -> Result<()> {
         let bytes = std::mem::size_of::<(String, Self)>()
-            .saturating_add(std::mem::size_of::<usize>())
-            .saturating_add(id.len())
-            .saturating_add(self.label.label.retained_heap_bytes());
+            .within_limits_add(std::mem::size_of::<usize>())
+            .within_limits_add(id.len())
+            .within_limits_add(self.label.label.retained_heap_bytes());
         self._retained_reservation =
             Some({ let checked_value = work_control.reserve_prepared_text_retained_bytes(bytes)?; checked_value });
         Ok(())
@@ -2740,16 +2742,16 @@ impl ClassSvgLabel {
             self.analysis
                 .lines
                 .capacity()
-                .saturating_mul(std::mem::size_of::<
+                .within_limits_multiply(std::mem::size_of::<
                     Vec<(String, crate::text::MermaidMarkdownWordType)>,
                 >()),
             |bytes, line| {
                 line.iter().fold(
-                    bytes.saturating_add(line.capacity().saturating_mul(std::mem::size_of::<(
+                    bytes.within_limits_add(line.capacity().within_limits_multiply(std::mem::size_of::<(
                         String,
                         crate::text::MermaidMarkdownWordType,
                     )>())),
-                    |bytes_2, (word, _)| bytes_2.saturating_add(word.capacity()),
+                    |bytes_2, (word, _)| bytes_2.within_limits_add(word.capacity()),
                 )
             },
         )
@@ -3372,9 +3374,9 @@ fn measure_class_diagram(
         match prepared {
             Some(label) => {
                 let bytes = std::mem::size_of::<(String, ClassPreparedSvgEdgeLabel)>()
-                    .saturating_add(std::mem::size_of::<usize>())
-                    .saturating_add(rel.id.len())
-                    .saturating_add(label.retained_heap_bytes());
+                    .within_limits_add(std::mem::size_of::<usize>())
+                    .within_limits_add(rel.id.len())
+                    .within_limits_add(label.retained_heap_bytes());
                 let retained_reservation = work_control
                     .map(|work_control| work_control.reserve_prepared_text_retained_bytes(bytes))
                     .transpose()?;
@@ -3643,8 +3645,8 @@ pub fn debug_build_class_diagram_dagre_graph(
 fn class_layout_parent<'a>(model: &ClassDiagramModel, parent: Option<&'a str>) -> Option<&'a str> {
     parent
         .map(str::trim)
-        .filter(|parent_2| !parent_2.is_empty())
-        .filter(|parent_3| model.namespace(parent_3).is_some())
+        .reject(|parent_2| parent_2.is_empty())
+        .reject(|parent_3| model.namespace(parent_3).is_none())
 }
 
 fn validate_class_namespace_hierarchy(model: &ClassDiagramModel) -> Result<()> {
@@ -3721,7 +3723,7 @@ fn validate_class_namespace_hierarchy(model: &ClassDiagramModel) -> Result<()> {
                         message: format!("class namespace parent cycle involving {}", ids[index]),
                     });
                 }
-                COMPLETE => break 'inner_loop_2 Some(depth[index].saturating_add(1)),
+                COMPLETE => break 'inner_loop_2 Some(depth[index].within_limits_add(1)),
                 _ => unreachable!("Class namespace traversal state is internal"),
             }
         };
@@ -3744,7 +3746,7 @@ fn validate_class_namespace_hierarchy(model: &ClassDiagramModel) -> Result<()> {
 
             depth[index] = next_depth;
             state[index] = COMPLETE;
-            next_depth = next_depth.saturating_add(1);
+            next_depth = next_depth.within_limits_add(1);
         }
     }
 
@@ -3871,7 +3873,7 @@ fn class_measured_to_elk_graph(
                     .map(|meta| {
                         elk::TerminalLabelKey::ALL
                             .into_iter()
-                            .filter_map(|key| {
+                            .flat_map(|key| {
                                 let (width, height) = class_terminal_metrics(meta, key)?;
 
 
@@ -4007,7 +4009,7 @@ fn class_layout_from_elk(
         .graph
         .edges
         .iter()
-        .filter_map(|((_, _, id), edge)| edge.terminals.as_ref().map(|meta| (id.as_str(), meta)))
+        .flat_map(|((_, _, id), edge)| edge.terminals.as_ref().map(|meta| (id.as_str(), meta)))
         .collect::<HashMap<_, _>>();
 
     let mut edges = Vec::with_capacity(layout.edges.len());
@@ -4023,8 +4025,8 @@ fn class_layout_from_elk(
             work.charge_adapter(
                 edge.points
                     .len()
-                    .saturating_add(edge.labels.len())
-                    .saturating_add(2),
+                    .within_limits_add(edge.labels.len())
+                    .within_limits_add(2),
             )?;
         }
         let points = edge
@@ -4107,11 +4109,11 @@ fn class_layout_from_elk(
             to: source.target.clone(),
             from_cluster: node_by_id
                 .get(source.source.as_str())
-                .filter(|node| node.is_cluster)
+                .reject(|node| !node.is_cluster)
                 .map(|node| node.id.clone()),
             to_cluster: node_by_id
                 .get(source.target.as_str())
-                .filter(|node| node.is_cluster)
+                .reject(|node| !node.is_cluster)
                 .map(|node| node.id.clone()),
             points: routed_points,
             label,
@@ -4257,7 +4259,7 @@ fn class_layout_from_elk(
             edge_ids: edges.iter().map(|edge| edge.id.clone()).collect(),
             items: nodes
                 .iter()
-                .filter(|node| !node.is_cluster)
+                .reject(|node| node.is_cluster)
                 .map(|node| ClassRenderItem::Node(node.id.clone()))
                 .collect(),
         }],
@@ -4451,6 +4453,7 @@ fn compute_bounds(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use dugong::graphlib::{Graph, GraphOptions};
     use dugong::{EdgeLabel, GraphLabel, NodeLabel};
     use merman_core::{MermaidEngine, ParseOptions};
@@ -5200,8 +5203,8 @@ mod tests {
                 let constrained = graph
                     .nodes
                     .iter()
-                    .filter(|node| {
-                        node.layer_constraint == Some(super::elk::LayerConstraint::First)
+                    .reject(|node| {
+                        node.layer_constraint != Some(super::elk::LayerConstraint::First)
                     })
                     .map(|node| node.id.as_str())
                     .collect::<Vec<_>>();
@@ -5691,9 +5694,9 @@ mod tests {
         };
         graph
             .nodes()
-            .filter(|id| graph.children_iter(id).next().is_some())
-            .filter(|id| {
-                graph.edges().all(|edge| {
+            .reject(|id| graph.children_iter(id).next().is_none())
+            .reject(|id| {
+                !graph.edges().all(|edge| {
                     edge.v == *id
                         || edge.w == *id
                         || is_strict_descendant(&edge.v, id) == is_strict_descendant(&edge.w, id)

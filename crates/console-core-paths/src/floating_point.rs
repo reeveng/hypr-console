@@ -92,12 +92,12 @@ pub(crate) const FLOAT_PI: f32 = core::f32::consts::PI;
 const MAX_I32_FITS_IN_F32: f32 = 2147483520.0;
 const MIN_I32_FITS_IN_F32: f32 = -MAX_I32_FITS_IN_F32;
 
-pub trait SaturateCast<T>: Sized {
-  fn saturate_from(n: T) -> Self;
+pub trait WithinLimitsConvert<T>: Sized {
+  fn within_limits_from(n: T) -> Self;
 }
 
-impl SaturateCast<f32> for i32 {
-  fn saturate_from(mut x: f32) -> Self {
+impl WithinLimitsConvert<f32> for i32 {
+  fn within_limits_from(mut x: f32) -> Self {
     x = match ::core::cmp::PartialOrd::partial_cmp(
       &::core::convert::identity(x),
       &::core::convert::identity(MAX_I32_FITS_IN_F32),
@@ -124,8 +124,8 @@ impl SaturateCast<f32> for i32 {
   }
 }
 
-impl SaturateCast<f64> for i32 {
-  fn saturate_from(mut x: f64) -> Self {
+impl WithinLimitsConvert<f64> for i32 {
+  fn within_limits_from(mut x: f64) -> Self {
     x = match ::core::cmp::PartialOrd::partial_cmp(
       &::core::convert::identity(x),
       &::core::convert::identity(f64::from(i32::MAX)),
@@ -152,25 +152,25 @@ impl SaturateCast<f64> for i32 {
   }
 }
 
-pub trait SaturateRound<T>: SaturateCast<T> {
-  fn saturate_floor(n: T) -> Self;
+pub trait WithinLimitsRound<T>: WithinLimitsConvert<T> {
+  fn within_limits_round_down(n: T) -> Self;
 
-  fn saturate_ceil(n: T) -> Self;
+  fn within_limits_round_up(n: T) -> Self;
 
-  fn saturate_round(n: T) -> Self;
+  fn within_limits_round(n: T) -> Self;
 }
 
-impl SaturateRound<f32> for i32 {
-  fn saturate_floor(x: f32) -> Self {
-    Self::saturate_from(x.floor())
+impl WithinLimitsRound<f32> for i32 {
+  fn within_limits_round_down(x: f32) -> Self {
+    Self::within_limits_from(x.floor())
   }
 
-  fn saturate_ceil(x: f32) -> Self {
-    Self::saturate_from(x.ceil())
+  fn within_limits_round_up(x: f32) -> Self {
+    Self::within_limits_from(x.ceil())
   }
 
-  fn saturate_round(x: f32) -> Self {
-    Self::saturate_from(x.floor() + 0.5)
+  fn within_limits_round(x: f32) -> Self {
+    Self::within_limits_from(x.floor() + 0.5)
   }
 }
 

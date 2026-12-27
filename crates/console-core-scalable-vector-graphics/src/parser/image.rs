@@ -69,24 +69,7 @@ impl ImageHrefResolver<'_> {
   pub fn default_data_resolver() -> Result<ImageHrefDataResolverFn<'static>, Never> {
     Ok(Box::new(
       |mime: &str, data: Arc<Vec<u8>>, options: &Options| {
-        let format = match mime {
-          "image/jpg" | "image/jpeg" => Some(ImageFormat::Jpeg),
-          "image/png" => Some(ImageFormat::Png),
-          "image/gif" => Some(ImageFormat::Gif),
-          "image/webp" => Some(ImageFormat::Webp),
-          "image/svg+xml" => Some(ImageFormat::Svg),
-          "text/plain" => {
-            let Ok(detected) = get_image_data_format(&data);
-
-            Some(match detected {
-              Some(detected_format) => detected_format,
-              None => ImageFormat::Svg,
-            })
-          }
-          _ => None,
-        };
-        let source_format = format?;
-        let Ok(image) = decode_image(source_format, data, options);
+        let Ok(image) = resolve_default_data(mime, data, options);
 
         image
       },
@@ -115,23 +98,11 @@ fn read_local_image<Dependency: filesystem::FileSystem>(
   options: &Options<'_>,
 ) -> impl Effect<Option<ImageKind>, Never, Dependency> {
   move |files: &mut Dependency| {
-    let Ok(path) = options.get_abs_path(std::path::Path::new(href));
-    let data = match filesystem::read(&path).run(files) {
-      Ok(data) => data,
-      Err(problem) => {
-        match problem.kind().cmp(&ErrorKind::NotFound) {
-          ::core::cmp::Ordering::Equal => {
-            console_core_logging::warn!("'{}' is not a path to an image.", href)
-          }
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            console_core_logging::warn!("Failed to load '{}'. {}.", href, problem)
-          }
-        }
-
-        return Ok(None);
-      }
+    let loaded = match local_image_bytes(href, options, files) {
+      Ok(None) => return Ok(None),
+      Ok(Some(loaded)) => loaded,
     };
-    let Ok(detected) = get_image_file_format(&path, &data);
+    let Ok(detected) = get_image_file_format(&loaded.path, &loaded.data);
     let format = match detected {
       Some(format) => format,
       None => {
@@ -140,7 +111,93 @@ fn read_local_image<Dependency: filesystem::FileSystem>(
       }
     };
 
-    decode_image(format, Arc::new(data), options)
+    decode_image(format, Arc::new(loaded.data), options)
+  }
+}
+
+struct LocalImageFile {
+  path: std::path::PathBuf,
+  data: Vec<u8>,
+}
+
+fn local_image_bytes<Dependency: filesystem::FileSystem>(
+  href: &str,
+  options: &Options<'_>,
+  files: &mut Dependency,
+) -> Result<Option<LocalImageFile>, Never> {
+  let Ok(path) = options.get_abs_path(std::path::Path::new(href));
+  let data = match filesystem::read(&path).run(files) {
+    Ok(data) => data,
+    Err(problem) => {
+      match problem.kind().cmp(&ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {
+          console_core_logging::warn!("'{}' is not a path to an image.", href)
+        }
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          console_core_logging::warn!("Failed to load '{}'. {}.", href, problem)
+        }
+      }
+
+      return Ok(None);
+    }
+  };
+
+  Ok(Some(LocalImageFile { path, data }))
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "A nested SVG image must enter DocumentDepth before resolving its own images"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "The resolver transfers the immutable encoded image handle directly to the image node"
+  )
+)]
+fn resolve_default_data(
+  mime: &str,
+  data: Arc<Vec<u8>>,
+  options: &Options,
+) -> Result<Option<ImageKind>, Never> {
+  let source_format = match mime_format(mime, &data) {
+    Ok(None) => return Ok(None),
+    Ok(Some(format)) => format,
+  };
+
+  decode_image(source_format, data, options)
+}
+
+fn mime_format(mime: &str, data: &[u8]) -> Result<Option<ImageFormat>, Never> {
+  Ok(match mime {
+    "image/jpg" | "image/jpeg" => Some(ImageFormat::Jpeg),
+    "image/png" => Some(ImageFormat::Png),
+    "image/gif" => Some(ImageFormat::Gif),
+    "image/webp" => Some(ImageFormat::Webp),
+    _ => {
+      let Ok(format) = other_mime_format(mime, data);
+
+      format
+    }
+  })
+}
+
+fn other_mime_format(mime: &str, data: &[u8]) -> Result<Option<ImageFormat>, Never> {
+  match mime {
+    "image/svg+xml" => Ok(Some(ImageFormat::Svg)),
+    "text/plain" => {
+      let Ok(detected) = get_image_data_format(data);
+
+      Ok(Some(match detected {
+        Some(detected_format) => detected_format,
+        None => ImageFormat::Svg,
+      }))
+    }
+    _ => Ok(None),
   }
 }
 
@@ -209,6 +266,22 @@ pub(crate) fn convert(
     None => return Ok(None),
   };
 
+  paint_image(node, state, cache, parent, kind)
+}
+
+struct ImagePaint {
+  kind: ImageKind,
+  visibility: Visibility,
+  rendering_mode: ImageRendering,
+}
+
+fn paint_image(
+  node: SvgNode,
+  state: &converter::State,
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+  kind: ImageKind,
+) -> Result<Option<()>, Never> {
   let Ok(specified_visibility) = node.find_attribute(AId::Visibility);
   let visibility = match specified_visibility {
     Some(visibility) => visibility,
@@ -219,20 +292,71 @@ pub(crate) fn convert(
     Some(mode) => mode,
     None => state.opt.image_rendering,
   };
-  let id = match Emptiness::from(state.parent_markers.is_empty()) {
-    Emptiness::Empty => {
+
+  size_image(
+    node,
+    state,
+    cache,
+    parent,
+    ImagePaint {
+      kind,
+      visibility,
+      rendering_mode,
+    },
+  )
+}
+
+struct PreparedImage {
+  kind: ImageKind,
+  id: String,
+  visibility: Visibility,
+  rendering_mode: ImageRendering,
+  actual_size: Size,
+}
+
+fn size_image(
+  node: SvgNode,
+  state: &converter::State,
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+  paint: ImagePaint,
+) -> Result<Option<()>, Never> {
+  let id = match state.parent_markers.len() {
+    0 => {
       let Ok(element_id) = node.element_id();
       element_id.to_owned()
     }
-    Emptiness::Nonempty => String::new(),
+    1.. => String::new(),
   };
-
-  let Ok(intrinsic_size) = kind.actual_size();
+  let Ok(intrinsic_size) = paint.kind.actual_size();
   let actual_size = match intrinsic_size {
     Some(size) => size,
     None => return Ok(None),
   };
-  let Ok(rectangle) = image_rectangle(node, state, actual_size);
+
+  frame_image(
+    node,
+    state,
+    cache,
+    parent,
+    PreparedImage {
+      kind: paint.kind,
+      id,
+      visibility: paint.visibility,
+      rendering_mode: paint.rendering_mode,
+      actual_size,
+    },
+  )
+}
+
+fn frame_image(
+  node: SvgNode,
+  state: &converter::State,
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+  prepared: PreparedImage,
+) -> Result<Option<()>, Never> {
+  let Ok(rectangle) = image_rectangle(node, state, prepared.actual_size);
   let rect = match rectangle
     .log_none(|| console_core_logging::warn!("Image has an invalid size. Skipped."))
   {
@@ -247,12 +371,12 @@ pub(crate) fn convert(
 
   convert_inner(
     ImagePlan {
-      kind,
-      id,
-      visibility,
-      rendering_mode,
+      kind: prepared.kind,
+      id: prepared.id,
+      visibility: prepared.visibility,
+      rendering_mode: prepared.rendering_mode,
       aspect,
-      actual_size,
+      actual_size: prepared.actual_size,
       rect,
     },
     cache,
@@ -319,6 +443,8 @@ pub(crate) fn convert_inner(
     Some(bounds) => bounds,
     None => return Ok(None),
   };
+  let aspect = plan.aspect;
+  let rect = plan.rect;
   let Ok(mut group) = Group::empty();
   group.id = plan.id;
   group.transform = placement;
@@ -334,11 +460,21 @@ pub(crate) fn convert_inner(
   })));
   let Ok(_bounds) = group.calculate_bounding_boxes();
 
-  let Ok(fit) = plan.aspect.fit();
+  attach_image(group, aspect, rect, cache, parent)
+}
+
+fn attach_image(
+  group: Group,
+  aspect: AspectRatio,
+  rect: NonZeroRect,
+  cache: &mut converter::Cache,
+  parent: &mut Group,
+) -> Result<Option<()>, Never> {
+  let Ok(fit) = aspect.fit();
 
   match fit {
     AspectFit::Slice => {
-      let Ok(clipped) = clip_sliced_image(group, plan.rect, cache, parent.abs_transform);
+      let Ok(clipped) = clip_sliced_image(group, rect, cache, parent.abs_transform);
 
       match clipped {
         Some(group_2) => parent.children.push(Node::Group(Box::new(group_2))),
@@ -475,17 +611,24 @@ fn get_image_file_format(
 }
 
 fn get_image_data_format(data: &[u8]) -> Result<Option<ImageFormat>, Never> {
-  Ok(
-    match match console_core_picture_sizes::format(data) {
-      Ok(format) => format,
-      Err(_not_a_supported_raster_format) => return Ok(None),
-    } {
-      console_core_picture_sizes::PictureFormat::Gif => Some(ImageFormat::Gif),
-      console_core_picture_sizes::PictureFormat::Jpeg => Some(ImageFormat::Jpeg),
-      console_core_picture_sizes::PictureFormat::Png => Some(ImageFormat::Png),
-      console_core_picture_sizes::PictureFormat::Webp => Some(ImageFormat::Webp),
-    },
-  )
+  let detected = match console_core_picture_sizes::format(data) {
+    Ok(format) => format,
+    Err(_not_a_supported_raster_format) => return Ok(None),
+  };
+  let Ok(format) = raster_format(detected);
+
+  Ok(Some(format))
+}
+
+fn raster_format(
+  format: console_core_picture_sizes::PictureFormat,
+) -> Result<ImageFormat, Never> {
+  Ok(match format {
+    console_core_picture_sizes::PictureFormat::Gif => ImageFormat::Gif,
+    console_core_picture_sizes::PictureFormat::Jpeg => ImageFormat::Jpeg,
+    console_core_picture_sizes::PictureFormat::Png => ImageFormat::Png,
+    console_core_picture_sizes::PictureFormat::Webp => ImageFormat::Webp,
+  })
 }
 
 #[cfg_attr(
@@ -517,19 +660,5 @@ fn fit_view_box(
     (Align::None, _) => Ok(Some(target)),
     (_, AspectFit::Slice) => size.expand_to(target),
     (_, AspectFit::Meet) => size.scale_to(target),
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

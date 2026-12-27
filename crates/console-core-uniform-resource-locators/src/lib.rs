@@ -4,6 +4,7 @@
 
 #![no_std]
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "std")]
 extern crate std;
 
@@ -306,7 +307,7 @@ fn plain_chunk(remaining: &[u8]) -> Result<Part<'_>, Never> {
   };
 
   Ok(
-    match remaining.split_at_checked(tail.len().saturating_add(1)) {
+    match remaining.split_at_checked(tail.len().within_limits_add(1)) {
       Some((chunk, after)) => Part::Chunk(chunk, after),
       None => Part::End,
     },

@@ -16,11 +16,11 @@ use console_concurrency::{Cores, HostWorkers};
 use console_core_never::Never;
 use console_core_parallel_execution::Workers;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_music_service::{
+use console_music_playback::{
   loudness::{self, LocalLoudness},
   tags,
 };
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::wall_clock::SystemWallClock;
 use console_waiting::clock::LiveClock;
 
 struct IndexServices {
@@ -344,7 +344,7 @@ fn decode_argument<T: serde::de::DeserializeOwned>(argument: &str) -> std::io::R
 #[must_use = "this effect does nothing until it is run"]
 fn run(words: &[String]) -> impl portable::Effect<ExitCode, io::Error, IndexServices> {
   move |services: &mut IndexServices| {
-    use console_operating_system_linux::program_runtime::background_job::queue;
+    use console_operating_system::program_runtime::background_job::queue;
     use console_program_contract::background_job::Work;
 
     match words {

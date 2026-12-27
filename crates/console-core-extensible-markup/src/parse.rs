@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::{vec, vec::Vec};
@@ -446,7 +447,7 @@ impl LoopDetector {
           ..MAX_ENTITY_REFERENCES => {}
         }
 
-        self.references = self.references.saturating_add(1);
+        self.references = self.references.within_limits_add(1);
         Ok(())
       }
     }
@@ -1393,11 +1394,11 @@ fn _normalize_attribute<'input>(
   let Ok(fragment) = text.as_str();
   let Ok(length) = console_core_number_conversion::fitted::<_, u64>(fragment.len());
   let Ok(source_length) = console_core_number_conversion::fitted::<_, u64>(ctx.doc.text.len());
-  let maximum_expansions = u64::from(MAX_ENTITY_REFERENCES).saturating_add(2);
+  let maximum_expansions = u64::from(MAX_ENTITY_REFERENCES).within_limits_add(2);
   let budget = length
     .max(1)
-    .saturating_mul(source_length.saturating_add(2))
-    .saturating_mul(maximum_expansions);
+    .within_limits_multiply(source_length.within_limits_add(2))
+    .within_limits_multiply(maximum_expansions);
   let Ok(range) = text.range();
   let stream = Stream::from_substr(ctx.doc.text, range)?;
   let mut frames = vec![Frame {
@@ -1647,10 +1648,7 @@ impl TextBuffer {
 
   #[inline]
   fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
-    Ok(match self.buffer.as_slice() {
-      [] => crate::Emptiness::Empty,
-      [_, ..] => crate::Emptiness::NonEmpty,
-    })
+    crate::Emptiness::of_slice(&self.buffer)
   }
 
   fn finish(&mut self) -> Result<String> {

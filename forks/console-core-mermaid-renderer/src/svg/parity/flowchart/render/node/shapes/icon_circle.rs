@@ -1,5 +1,6 @@
 //! Flowchart v2 icon circle shape.
 
+use console_core_iteration::reject::*;
 use crate::svg::parity::flowchart::escape_attr;
 use crate::svg::parity::{fmt, fmt_display};
 
@@ -15,7 +16,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_icon_circle(
 ) -> crate::Result<super::super::emission::FlowchartNodeLabelEmissionReceipt> {
     let (top_label, icon_size, label_bbox_w, label_bbox_h, diameter, outer_w, outer_h, icon_dy) =
         prepare_icon_circle_geometry(ctx, common, label);
-    let icon_name = common.node_icon.filter(|icon| !icon.trim().is_empty());
+    let icon_name = common.node_icon.reject(|icon| icon.trim().is_empty());
     let (fill_d, stroke_d) =
         match super::super::helpers::timed_node_roughjs(common.timing, details, || {
             super::super::roughjs::roughjs_paths_for_circle(

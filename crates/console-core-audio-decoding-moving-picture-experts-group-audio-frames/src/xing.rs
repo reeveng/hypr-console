@@ -8,6 +8,7 @@
 //! like one is only a candidate until it has been read, and nothing in a tag
 //! that is not understood is an error, since the frame is then just a frame.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, Result};
@@ -77,7 +78,7 @@ fn info_candidate<'a>(
   buf: &'a [u8],
   header: &FrameHeader,
 ) -> Infallible<Option<(&'a [u8], &'a [u8])>> {
-  let Ok(offset) = index(header.side_info_len.saturating_add(MPEG_HEADER_LEN));
+  let Ok(offset) = index(header.side_info_len.within_limits_add(MPEG_HEADER_LEN));
 
   let Ok(shortest) = index(MIN_XING_TAG_LEN);
 
@@ -156,7 +157,7 @@ fn tag_crc(
   encoder: Encoder,
 ) -> Result<Option<u16>> {
   let Ok(inner) = reader.inner();
-  let required = LAME_EXT_LEN.saturating_sub(MIN_LAME_EXT_LEN);
+  let required = LAME_EXT_LEN.within_limits_subtract(MIN_LAME_EXT_LEN);
 
   match inner.bytes_available().cmp(&required) {
     Ordering::Less => Ok(None),
@@ -194,8 +195,8 @@ fn read_lame(reader: &mut Monitored<'_>, header: &FrameHeader) -> Result<Option<
       let encoder_kind = Encoder::from(encoder);
       let (enc_delay, enc_padding) = match encoder_kind {
         Encoder::Lame | Encoder::Lavf | Encoder::Lavc => (
-          529u32.saturating_add(trim.wrapping_shr(12)),
-          (trim & 0xfff).saturating_sub(529),
+          529u32.within_limits_add(trim.wrapping_shr(12)),
+          (trim & 0xfff).within_limits_subtract(529),
         ),
         Encoder::Other => (0, 0),
       };

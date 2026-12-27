@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
@@ -18,14 +20,11 @@ use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::MonotonicClock;
-use console_operating_system_linux::gio::Gio;
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system::gio::Gio;
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_repository::RelativePath;
 use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
-use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 const PASSED: &str = "CONSOLE_BROWSER_CHECK=passed";
 const VM_COMMANDS: &str =
@@ -34,6 +33,9 @@ const PAUSE: Duration = Duration::from_millis(20);
 const WAIT_WAKEUPS: u32 = 65_536;
 const FIRST_DOWNLOAD: &[u8] = b"the first report\n";
 const SECOND_DOWNLOAD: &[u8] = b"the second report\n";
+
+#[path = "../../../../generated/console-browser-scripts/check.rs"]
+mod check;
 
 const PAGE: &[u8] = br#"<!doctype html>
 <html lang="en">
@@ -55,55 +57,8 @@ const PAGE: &[u8] = br#"<!doctype html>
     <h1>Console Browser</h1>
     <p>This page reloads after the content process is replaced.</p>
     <input aria-label="Browser test input">
-    <a href="/download/first">Download report</a>
-    <script>
-      function ready() {
-        if (new Date().getTimezoneOffset() !== 0)
-          return 'Browser exposed the host time zone';
-        if (navigator.language.toLowerCase() !== 'en-us' ||
-            navigator.languages.some(language => !['en-us', 'en'].includes(language.toLowerCase())))
-          return 'Browser exposed the host language preferences';
-        if (document.createElement('canvas').getContext('webgl'))
-          return 'Browser exposed WebGL';
-        if (document.cookie.includes('console_fixture=') || localStorage.console_fixture)
-          return 'Browser reused storage from another tab or worker';
-        document.cookie = 'console_fixture=1; Path=/';
-        localStorage.console_fixture = '1';
-        if (!document.cookie.includes('console_fixture=1') || localStorage.console_fixture !== '1')
-          return 'Browser could not use first-party storage';
-        if (!innerWidth || !innerHeight || innerWidth % 200 || innerHeight % 100)
-          return 'Browser exposed the exact viewport size';
-        if (navigator.userAgent.includes('HeadlessChrome/')) {
-          const canvas = document.createElement('canvas');
-          const context = canvas.getContext('2d');
-          context.fillRect(0, 0, 1, 1);
-          try {
-            context.getImageData(0, 0, 1, 1);
-            return 'Chromium exposed readable canvas pixels';
-          } catch (error) {
-            if (error.name !== 'SecurityError') throw error;
-          }
-        }
-        return 'Console browser test';
-      }
-      if (getComputedStyle(document.querySelector('h1')).color === 'rgb(1, 2, 3)') {
-        try { document.title = ready(); }
-        catch (error) { document.title = String(error); }
-      }
-      const field = document.querySelector('input');
-      field.addEventListener('click', () => {
-        if (document.activeElement === field)
-          document.title = 'Console browser input focused';
-      });
-      field.addEventListener('input', () => {
-        if (field.value === 'z')
-          document.title = 'Console browser input typed';
-      });
-      window.addEventListener('scroll', () => {
-        if (field.value === 'z' && window.scrollY >= 100)
-          document.title = 'Console browser scrolled down';
-      });
-    </script>
+    <a href="/download/first?utm_source=fixture&amp;gclid=discard">Download report</a>
+    <script src="/check"></script>
   </body>
 </html>
 "#;
@@ -121,11 +76,11 @@ fn deadline(now: Instant, duration: Duration) -> io::Result<Instant> {
     .ok_or_else(|| io::Error::other("browser fixture interval is too large"))
 }
 
-fn timeout(until: Instant, now: Instant, action: &str) -> io::Result<Timespec> {
+fn timeout(until: Instant, now: Instant, action: &str) -> io::Result<console_core_time::Duration> {
   let Ok(expired) = timed_out(action);
   let time = until.checked_duration_since(now).ok_or(expired)?;
 
-  Timespec::try_from(time).map_err(io::Error::other)
+  Ok(time)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,126 +89,135 @@ enum Visit {
   Page,
 }
 
-enum HeaderEnd {
-  Pending,
-  Reached,
+struct PageRequest {
+  path: String,
+  language: String,
 }
 
-fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
-  use console_core_bounded_reads::{Effect, Line, LineEnding};
+impl PageRequest {
+  fn read(connection: &mut TcpStream) -> io::Result<Option<Self>> {
+    const REQUEST_LIMIT: u32 = 16 * 1024;
+    const REQUEST_BYTES: u64 =
+      console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u64, REQUEST_LIMIT);
+    let input = BufReader::new(connection.take(REQUEST_BYTES));
+    let Ok(mut lines) = console_core_bounded_reads::text_lines(input, REQUEST_LIMIT);
+    let first = lines.next().transpose()?;
+    let path = first.as_deref().map_or(Ok(None), request_path)?;
 
-  const REQUEST_LIMIT: u32 = 16 * 1024;
-  const REQUEST_BYTES: u64 =
-    console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u64, REQUEST_LIMIT);
-
-  connection.set_read_timeout(Some(Duration::from_secs(2)))?;
-  connection.set_write_timeout(Some(Duration::from_secs(2)))?;
-  let mut incoming = BufReader::new((&mut connection).take(REQUEST_BYTES));
-  let Ok(mut request_line) = Line::new(REQUEST_LIMIT, LineEnding::OptionalAtEof);
-  let next_line = request_line.read().run(&mut incoming)?;
-  let line = match next_line {
-    Some(bytes) => {
-      let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
-
-      text.to_owned()
+    match path {
+      Some(route) => Self::headers(route, lines),
+      None => Ok(None),
     }
-    None => return Ok(None),
-  };
-  let mut parts = line.split_ascii_whitespace();
-  let path = match (parts.next(), parts.next(), parts.next()) {
-    (Some("GET"), Some(path), Some(_version)) => path,
-    _ => return Ok(None),
-  };
-  let mut header_end = HeaderEnd::Pending;
-  let mut language = None;
-  let Ok(mut header) = Line::new(REQUEST_LIMIT, LineEnding::OptionalAtEof);
+  }
 
-  for _ in 0..REQUEST_LIMIT {
-    let next = header.read().run(&mut incoming)?;
-    let header_text = match next {
-      Some(bytes) => std::str::from_utf8(bytes).map_err(io::Error::other)?,
-      None => break,
-    };
+  fn headers(
+    path: String,
+    lines: impl Iterator<Item = io::Result<String>>,
+  ) -> io::Result<Option<Self>> {
+    let mut language = String::new();
 
-    match header_text {
-      "" | "\r" => {
-        header_end = HeaderEnd::Reached;
-        break;
-      }
-      _ => {
-        let parsed = header_text
-          .split_once(':')
-          .filter(|(name, _)| name.eq_ignore_ascii_case("Accept-Language"));
+    for next in lines {
+      let line = next?;
 
-        match parsed {
-          Some((_, value)) => language = Some(value.trim().to_owned()),
-          None => {}
+      match line.as_str() {
+        "" => return Ok(Some(Self { path, language })),
+        header => {
+          let value = header
+            .split_once(':')
+            .reject(|(name, _)| !name.eq_ignore_ascii_case("Accept-Language"));
+          language = value.map_or(language, |(_, content)| content.trim().to_owned());
         }
       }
     }
 
-    let Ok(()) = header.clear();
+    Ok(None)
   }
 
-  match header_end {
-    HeaderEnd::Reached => {}
-    HeaderEnd::Pending => return Ok(None),
+  fn reply(&self, connection: &mut TcpStream) -> io::Result<Option<Visit>> {
+    match self.path.as_str() {
+      "/start" => redirect(connection, "/page").map(|()| Some(Visit::Start)),
+      "/page" | "/allowed" => self.page(connection),
+      "/tracker-redirect" => tracker_redirect(connection),
+      other => resource(connection, other),
+    }
   }
+
+  fn page(&self, connection: &mut TcpStream) -> io::Result<Option<Visit>> {
+    let primary = self.language.split(',').next();
+    let () = primary
+      .is_some_and(|tag| tag.eq_ignore_ascii_case("en-US"))
+      .then_some(())
+      .ok_or_else(|| {
+        io::Error::other(format!("unexpected Accept-Language {:?}", self.language))
+      })?;
+    body(connection, "text/html; charset=utf-8", PAGE)?;
+    Ok((self.path == "/page").then_some(Visit::Page))
+  }
+}
+
+fn request_path(line: &str) -> io::Result<Option<String>> {
+  let mut parts = line.split_ascii_whitespace();
+
+  match (parts.next(), parts.next(), parts.next()) {
+    (_, Some("/blocked"), _) => Err(io::Error::other(
+      "a tracker request reached the local fixture",
+    )),
+    (Some("GET"), Some(path), Some(_version)) => Ok(Some(path.to_owned())),
+    _ => Ok(None),
+  }
+}
+
+fn tracker_redirect(connection: &mut TcpStream) -> io::Result<Option<Visit>> {
+  let local = connection.local_addr()?;
+  let destination = format!(
+    "http://measurements.google-analytics.com:{}/blocked",
+    local.port()
+  );
+  redirect(connection, &destination).map(|()| None)
+}
+
+fn redirect(connection: &mut TcpStream, destination: &str) -> io::Result<()> {
+  write!(
+    connection,
+    "HTTP/1.1 302 Found\r\nLocation: {destination}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+  )
+}
+
+fn resource(connection: &mut TcpStream, path: &str) -> io::Result<Option<Visit>> {
+  const REPORT: &str =
+    "application/octet-stream\r\nContent-Disposition: attachment; filename=report.txt";
 
   match path {
-    "/start" => {
-      connection.write_all(b"HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+    "/check" => body(
+      connection,
+      "text/javascript; charset=utf-8",
+      check::SCRIPT.as_bytes(),
+    ),
+    "/download/first" => body(connection, REPORT, FIRST_DOWNLOAD),
+    "/download/second" => body(connection, REPORT, SECOND_DOWNLOAD),
+    _ => connection
+      .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+  }
+  .map(|()| None)
+}
 
-      Ok(Some(Visit::Start))
-    }
-    "/page" => {
-      let language_2 = match language.as_deref() {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => "",
-      };
-      let primary = match language_2.split(',').next() {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => "",
-      };
+fn body(connection: &mut TcpStream, content_type: &str, data: &[u8]) -> io::Result<()> {
+  write!(
+    connection,
+    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+    data.len()
+  )?;
+  connection.write_all(data)
+}
 
-      let () = primary
-        .eq_ignore_ascii_case("en-US")
-        .then_some(())
-        .ok_or_else(|| {
-          io::Error::other(format!(
-            "unexpected Accept-Language {language:?}",
-            language = language_2
-          ))
-        })?;
+fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
+  connection.set_read_timeout(Some(Duration::from_secs(2)))?;
+  connection.set_write_timeout(Some(Duration::from_secs(2)))?;
+  let incoming = PageRequest::read(&mut connection)?;
 
-      write!(
-        connection,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        PAGE.len()
-      )?;
-      connection.write_all(PAGE)?;
-
-      Ok(Some(Visit::Page))
-    }
-    "/download/first" | "/download/second" => {
-      let body = match path {
-        "/download/first" => FIRST_DOWNLOAD,
-        _ => SECOND_DOWNLOAD,
-      };
-      write!(
-        connection,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=report.txt\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-      )?;
-      connection.write_all(body)?;
-      Ok(None)
-    }
-    _ => {
-      connection
-        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
-
-      Ok(None)
-    }
+  match incoming {
+    Some(request) => request.reply(&mut connection),
+    None => Ok(None),
   }
 }
 
@@ -261,20 +225,31 @@ fn process_descriptor(child: &BoundToParent) -> io::Result<OwnedFd> {
   let Ok(id) = child.id();
   let native = i32::try_from(id).map_err(io::Error::other)?;
   let pid =
-    Pid::from_raw(native).ok_or_else(|| io::Error::other("the fixture process has no PID"))?;
+    std::num::NonZeroI32::new(native).ok_or_else(|| io::Error::other("the fixture process has no PID"))?;
 
-  pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)
+  console_operating_system::processes::observe_exit(pid)
 }
 
 fn record(listener: &TcpListener, visits: &mut Vec<Visit>) -> io::Result<()> {
-  let connection = match listener.accept() {
-    Ok((connection, _)) => connection,
-    Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-      std::cmp::Ordering::Equal => return Ok(()),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
-    },
-  };
+  let next = accept(listener)?;
 
+  match next {
+    Some(connection) => respond(connection, visits),
+    None => Ok(()),
+  }
+}
+
+fn accept(listener: &TcpListener) -> io::Result<Option<TcpStream>> {
+  match listener.accept() {
+    Ok((connection, _)) => Ok(Some(connection)),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      std::cmp::Ordering::Equal => Ok(None),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
+    },
+  }
+}
+
+fn respond(connection: TcpStream, visits: &mut Vec<Visit>) -> io::Result<()> {
   match response(connection) {
     Ok(Some(visit)) => visits.push(visit),
     Ok(None) => {}
@@ -319,88 +294,143 @@ fn check_in(
   clock: &impl MonotonicClock<Instant = Instant>,
   cache: &Path,
 ) -> io::Result<()> {
-  let home = cache.join("home");
-  let data = home.join(".local/share");
-  LocalFiles::run(filesystem::create_folders(&data))?;
-  let listener = TcpListener::bind("127.0.0.1:0")?;
-  listener.set_nonblocking(true)?;
-  let local = listener.local_addr()?;
-  let address = format!("http://{local}/start");
-  let Ok(mut command) = console_core_external_programs::command_for(check.browser);
-  let Ok(()) = console_core_places::set_home(&mut command, &home);
-  command
-    .args(check.arguments)
-    .arg(address)
-    .env("NO_PROXY", "127.0.0.1")
-    .env("no_proxy", "127.0.0.1")
-    .env("XDG_CACHE_HOME", cache)
-    .env("XDG_DATA_HOME", &data)
-    .env("LANGUAGE", "fr_BE:de_DE")
-    .env("TZ", "Pacific/Honolulu")
-    .env_remove("CONSOLE_BROWSER_CHECK_TRASH_ROOT")
-    .env("CONSOLE_BROWSER_CHECK", "1")
-    .env(
-      "CONSOLE_BROWSER_CHECK_TIMEOUT",
-      check.seconds.saturating_sub(5).to_string(),
-    );
-  let Ok(available) = Gio::run(service::available());
-  let trash = match available {
-    Availability::Available => TrashCheck::Move,
-    Availability::Unavailable => TrashCheck::Retain,
-  };
-
-  match trash {
-    TrashCheck::Move => {
-      command.env(
-        "CONSOLE_BROWSER_CHECK_TRASH_ROOT",
-        home.join("Downloads/Console Browser"),
-      );
-    }
-    TrashCheck::Retain => {}
-  }
-
-  let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)?;
-  let process = process_descriptor(&child)?;
+  let fixture = Fixture::open(cache)?;
+  let mut run = fixture.launch(&check, cache)?;
   let Ok(now) = clock.now();
   let until = deadline(now, Duration::from_secs(check.seconds))?;
-  let mut visits = Vec::new();
-  let status = wait_for_browser(&mut child, &process, &listener, &mut visits, until, clock)?;
+  let status = run.wait(&fixture.listener, until, clock)?;
+  run.verify(status, check.pages)?;
+  fixture.downloads()
+}
 
-  let () = (status.success()).then_some(()).ok_or_else(|| {
-    io::Error::other(format!(
-      "Console browser exited with {status} after {visits:?}"
-    ))
-  })?;
+struct Fixture {
+  home: PathBuf,
+  data: PathBuf,
+  listener: TcpListener,
+  trash: TrashCheck,
+}
 
-  let reached = match visits.as_slice() {
-    [Visit::Start, pages @ ..] => {
-      let Ok(count) = fitted::<_, u32>(pages.len());
+impl Fixture {
+  fn open(cache: &Path) -> io::Result<Self> {
+    let home = cache.join("home");
+    let data = home.join(".local/share");
+    LocalFiles::run(filesystem::create_folders(&data))?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let Ok(available) = Gio::run(service::available());
+    let trash = match available {
+      Availability::Available => TrashCheck::Move,
+      Availability::Unavailable => TrashCheck::Retain,
+    };
 
-      count == check.pages && pages.iter().all(|visit| *visit == Visit::Page)
-    }
-    _ => false,
-  };
-
-  let () = (reached).then_some(()).ok_or_else(|| {
-    io::Error::other(format!(
-      "expected /start followed by {} /page visits, got {visits:?}",
-      check.pages
-    ))
-  })?;
-
-  println!("The redirected URL reopened with fresh first-party storage in a new worker and tab.");
-  verify_downloads(&home, &data, trash)?;
-
-  match trash {
-    TrashCheck::Move => println!(
-      "The selected download and its metadata moved to Trash. The other ID stayed in Downloads."
-    ),
-    TrashCheck::Retain => {
-      println!("Two downloads named report.txt kept separate IDs and contents.")
-    }
+    Ok(Self {
+      home,
+      data,
+      listener,
+      trash,
+    })
   }
 
-  Ok(())
+  fn launch(&self, check: &Check<'_>, cache: &Path) -> io::Result<BrowserRun> {
+    let local = self.listener.local_addr()?;
+    let address = format!(
+      "http://ordinary.test:{}/start?utm_campaign=fixture&fbclid=discard",
+      local.port()
+    );
+    let Ok(mut command) = console_core_external_programs::command_for(check.browser);
+    let Ok(()) = console_core_places::set_home(&mut command, &self.home);
+    command
+      .args(check.arguments)
+      .arg(address)
+      .env("NO_PROXY", "*")
+      .env("no_proxy", "*")
+      .env("XDG_CACHE_HOME", cache)
+      .env("XDG_DATA_HOME", &self.data)
+      .env("LANGUAGE", "fr_BE:de_DE")
+      .env("TZ", "Pacific/Honolulu")
+      .env_remove("CONSOLE_BROWSER_CHECK_TRASH_ROOT")
+      .env("CONSOLE_BROWSER_CHECK", "1")
+      .env(
+        "CONSOLE_BROWSER_CHECK_TIMEOUT",
+        check.seconds.within_limits_subtract(5).to_string(),
+      );
+
+    match self.trash {
+      TrashCheck::Move => {
+        command.env(
+          "CONSOLE_BROWSER_CHECK_TRASH_ROOT",
+          self.home.join("Downloads/Console Browser"),
+        );
+      }
+      TrashCheck::Retain => {}
+    }
+
+    let child = console_operating_system::Effect::run(alongside(), &mut command)?;
+    let process = process_descriptor(&child)?;
+    Ok(BrowserRun {
+      child,
+      process,
+      visits: Vec::new(),
+    })
+  }
+
+  fn downloads(&self) -> io::Result<()> {
+    verify_downloads(&self.home, &self.data, self.trash)?;
+
+    match self.trash {
+      TrashCheck::Move => println!(
+        "The selected download and its metadata moved to Trash. The other ID stayed in Downloads."
+      ),
+      TrashCheck::Retain => {
+        println!("Two downloads named report.txt kept separate IDs and contents.")
+      }
+    }
+
+    Ok(())
+  }
+}
+
+struct BrowserRun {
+  child: BoundToParent,
+  process: OwnedFd,
+  visits: Vec<Visit>,
+}
+
+impl BrowserRun {
+  fn verify(&self, status: ExitStatus, pages: u32) -> io::Result<()> {
+    let visits = &self.visits;
+    let () = (status.success()).then_some(()).ok_or_else(|| {
+      io::Error::other(format!(
+        "Console browser exited with {status} after {visits:?}"
+      ))
+    })?;
+
+    self.verify_visits(pages)?;
+    println!(
+      "The redirected URL reopened with fresh first-party storage in a new worker and tab."
+    );
+    println!("Tracker requests were blocked and a lookalike domain loaded.");
+    Ok(())
+  }
+
+  fn verify_visits(&self, expected: u32) -> io::Result<()> {
+    let visits = &self.visits;
+    let reached = match visits.as_slice() {
+      [Visit::Start, pages @ ..] => {
+        let Ok(count) = fitted::<_, u32>(pages.len());
+
+        count == expected && pages.iter().all(|visit| *visit == Visit::Page)
+      }
+      _ => false,
+    };
+
+    (reached).then_some(()).ok_or_else(|| {
+      io::Error::other(format!(
+        "expected /start followed by {} /page visits, got {visits:?}",
+        expected
+      ))
+    })
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -418,50 +448,64 @@ fn download_id(name: &std::ffi::OsStr) -> io::Result<Id> {
 
 fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<()> {
   let root = home.join("Downloads/Console Browser");
-  let mut contents = Vec::new();
-  let dir = LocalFiles::run(filesystem::read_directory(&root))?;
-
-  for entry in dir {
-    let found = entry?;
-    let name = found.file_name();
-
-    match name.to_str() {
-      Some(".partial") => {
-        let mut staging = LocalFiles::run(filesystem::read_directory(found.path()))?;
-
-        staging.next().map_or(Ok(()), |_| {
-          Err(io::Error::other(
-            "a closed tab left download staging behind",
-          ))
-        })?;
-      }
-      Some(_) | None => {
-        let _id = download_id(&name)?;
-        let bytes = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::read(found.path().join("report.txt")),
-        )?;
-        contents.push(bytes);
-      }
-    }
-  }
+  let mut contents = saved_reports(&root)?;
 
   match trash {
-    TrashCheck::Move => {
-      match contents.as_slice() {
-        [_] => {}
-        [] | [_, _, ..] => {
-          return Err(io::Error::other(
-            "one download should remain after Move to Trash",
-          ));
-        }
-      }
-
-      let recovered = trashed_report(data, &root)?;
-      contents.push(recovered);
-    }
+    TrashCheck::Move => recover_report(&mut contents, data, &root)?,
     TrashCheck::Retain => {}
   }
 
+  compare_reports(contents)
+}
+
+fn saved_reports(root: &Path) -> io::Result<Vec<Vec<u8>>> {
+  let mut contents = Vec::new();
+  let dir = LocalFiles::run(filesystem::read_directory(root))?;
+
+  for entry in dir {
+    let found = entry?;
+    let report = saved_report(&found)?;
+    contents.extend(report);
+  }
+
+  Ok(contents)
+}
+
+fn saved_report(entry: &filesystem::DirectoryEntry) -> io::Result<Option<Vec<u8>>> {
+  let name = entry.file_name();
+
+  match name.to_str() {
+    Some(".partial") => {
+      let mut staging = LocalFiles::run(filesystem::read_directory(entry.path()))?;
+      staging.next().map_or(Ok(None), |_| {
+        Err(io::Error::other(
+          "a closed tab left download staging behind",
+        ))
+      })
+    }
+    Some(_) | None => {
+      let _id = download_id(&name)?;
+      LocalFiles::run(filesystem::read(entry.path().join("report.txt"))).map(Some)
+    }
+  }
+}
+
+fn recover_report(contents: &mut Vec<Vec<u8>>, data: &Path, root: &Path) -> io::Result<()> {
+  match contents.as_slice() {
+    [_] => {}
+    [] | [_, _, ..] => {
+      return Err(io::Error::other(
+        "one download should remain after Move to Trash",
+      ));
+    }
+  }
+
+  let recovered = trashed_report(data, root)?;
+  contents.push(recovered);
+  Ok(())
+}
+
+fn compare_reports(mut contents: Vec<Vec<u8>>) -> io::Result<()> {
   contents.sort_unstable();
 
   match contents.as_slice() {
@@ -476,111 +520,135 @@ fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<(
 
 fn trashed_report(data: &Path, root: &Path) -> io::Result<Vec<u8>> {
   let trash = data.join("Trash");
-  let dir = LocalFiles::run(filesystem::read_directory(trash.join("files")))?;
-  let entries = dir.collect::<io::Result<Vec<_>>>()?;
-  let entry = match entries.as_slice() {
-    [single] => single,
-    [] | [_, _, ..] => {
-      return Err(io::Error::other(
-        "expected one recoverable download in Trash",
-      ));
-    }
-  };
-
-  let id = download_id(&entry.file_name())?;
-  let Ok(id_text) = id.as_str();
-  let record = entry.path();
+  let id = single_trashed_id(&trash)?;
+  let record = trash.join("files").join(&id);
   let details = LocalFiles::run(filesystem::metadata(record.join(".download.json")))?;
   let original = root.join(&id);
-  let info_name = format!("{id_text}.trashinfo");
-  let information = RelativePath::new(Path::new(&info_name)).map_err(io::Error::other)?;
-  let info = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(trash.join("info").join(information)),
-  )?;
-  let Ok(path) = console_core_file_uniform_resource_locators::escaped(&original);
-  let location = format!("Path={path}");
-  let original_removed = match LocalFiles::run(filesystem::metadata(&original)) {
-    Ok(_) => false,
-    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-      std::cmp::Ordering::Equal => true,
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
-    },
-  };
+  verify_removed(&original)?;
+  verify_trash_location(&trash, &id, &original)?;
+  details
+    .is_file()
+    .then_some(())
+    .ok_or_else(|| io::Error::other("Trash did not preserve the download metadata"))?;
+  LocalFiles::run(filesystem::read(record.join("report.txt")))
+}
 
-  match TrashRecord::from(
-    details.is_file() && original_removed && info.lines().any(|line| line == location),
-  ) {
-    TrashRecord::Complete => console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(record.join("report.txt")),
-    ),
-    TrashRecord::Incomplete => Err(io::Error::other(
-      "Trash did not preserve the complete download and its restore location",
+fn single_trashed_id(trash: &Path) -> io::Result<Id> {
+  let dir = LocalFiles::run(filesystem::read_directory(trash.join("files")))?;
+  let entries = dir.collect::<io::Result<Vec<_>>>()?;
+
+  match entries.as_slice() {
+    [single] => download_id(&single.file_name()),
+    [] | [_, _, ..] => Err(io::Error::other(
+      "expected one recoverable download in Trash",
     )),
   }
 }
 
-fn wait_for_browser(
-  child: &mut BoundToParent,
-  process: &OwnedFd,
-  listener: &TcpListener,
-  visits: &mut Vec<Visit>,
-  until: Instant,
-  clock: &impl MonotonicClock<Instant = Instant>,
-) -> io::Result<ExitStatus> {
-  for _ in 0..WAIT_WAKEUPS {
-    let status = console_program_lifetime::LocalChildren::run(child.try_wait())?;
+fn verify_trash_location(trash: &Path, id: &Id, original: &Path) -> io::Result<()> {
+  let Ok(id_text) = id.as_str();
+  let info_name = format!("{id_text}.trashinfo");
+  let information = RelativePath::new(Path::new(&info_name)).map_err(io::Error::other)?;
+  let info = LocalFiles::run(filesystem::read_text(trash.join("info").join(information)))?;
+  let Ok(path) = console_core_file_uniform_resource_locators::escaped(original);
+  let location = format!("Path={path}");
 
-    match status {
-      Some(status_2) => return Ok(status_2),
-      None => {}
+  info
+    .lines()
+    .any(|line| line == location)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("Trash did not preserve the download restore location"))
+}
+
+fn verify_removed(original: &Path) -> io::Result<()> {
+  match LocalFiles::run(filesystem::metadata(original)) {
+    Ok(_) => Err(io::Error::other(
+      "Trashed download still present in Downloads",
+    )),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
+    },
+  }
+}
+
+impl BrowserRun {
+  fn wait(
+    &mut self,
+    listener: &TcpListener,
+    until: Instant,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> io::Result<ExitStatus> {
+    for _ in 0..WAIT_WAKEUPS {
+      let status = console_program_lifetime::LocalChildren::run(self.child.try_wait())?;
+
+      match status {
+        Some(exit) => return Ok(exit),
+        None => self.next_request(listener, until, clock)?,
+      }
     }
 
+    Err(io::Error::other(
+      "the browser fixture exceeded its readiness wakeup limit",
+    ))
+  }
+
+  fn next_request(
+    &mut self,
+    listener: &TcpListener,
+    until: Instant,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> io::Result<()> {
     let Ok(now) = clock.now();
     let wait = timeout(until, now, "Console browser")?;
     let mut watched = [
-      PollFd::new(process, PollFlags::IN),
-      PollFd::new(listener, PollFlags::IN),
+      WatchSource::new(&self.process, Conditions::READABLE),
+      WatchSource::new(listener, Conditions::READABLE),
     ];
 
-    match poll(&mut watched, Some(&wait)) {
+    match wait_sources(&mut watched, Some(&wait)) {
       Ok(_) => {}
-      Err(Errno::INTR) => continue,
-      Err(fault) => return Err(io::Error::from(fault)),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::Interrupted) {
+        std::cmp::Ordering::Equal => return Ok(()),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(io::Error::from(fault)),
+      },
     }
 
-    let [process_event, listener_event] = watched;
-
-    match BrowserChild::from(
-      process_event
-        .revents()
-        .intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR),
-    ) {
-      BrowserChild::Exited => continue,
-      BrowserChild::Running => {}
-    }
-
-    match FixtureListener::from(listener_event.revents().contains(PollFlags::IN)) {
-      FixtureListener::Ready => record(listener, visits)?,
-      FixtureListener::Idle => {}
-    }
-
-    const MAX_VISITS: u32 = 32;
-    let Ok(count) = fitted::<_, u32>(visits.len());
-
-    let () = (count <= MAX_VISITS)
-      .then_some(())
-      .ok_or_else(|| io::Error::other("browser fixture exceeded its visit limit"))?;
+    let [process, connection] = watched;
+    self.ready(listener, process.observed(), connection.observed())
   }
 
-  Err(io::Error::other(
-    "the browser fixture exceeded its readiness wakeup limit",
-  ))
+  fn ready(
+    &mut self,
+    listener: &TcpListener,
+    process: Conditions,
+    connection: Conditions,
+  ) -> io::Result<()> {
+    match BrowserChild::from(process.intersects(Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED))
+    {
+      BrowserChild::Exited => Ok(()),
+      BrowserChild::Running => match FixtureListener::from(connection.contains(Conditions::READABLE)) {
+        FixtureListener::Ready => self.record(listener),
+        FixtureListener::Idle => Ok(()),
+      },
+    }
+  }
+
+  fn record(&mut self, listener: &TcpListener) -> io::Result<()> {
+    record(listener, &mut self.visits)?;
+    const MAX_VISITS: u32 = 32;
+    let Ok(count) = fitted::<_, u32>(self.visits.len());
+
+    (count <= MAX_VISITS)
+      .then_some(())
+      .ok_or_else(|| io::Error::other("browser fixture exceeded its visit limit"))
+  }
 }
 
 enum GuestRenderer<'a> {
   Chromium,
   WebKit,
-  Servo(&'a str),
+  Servo(Option<&'a str>),
 }
 
 fn guest_display() -> io::Result<PathBuf> {
@@ -605,32 +673,34 @@ fn wait_for_display(
   clock: &impl MonotonicClock<Instant = Instant>,
   waiter: &mut impl Clock,
 ) -> io::Result<()> {
-  let address = SocketAddrUnix::new(path)?;
   let Ok(started) = clock.now();
   let until = deadline(started, Duration::from_secs(20))?;
-  let Ok(expired) = timed_out("Weston");
+  poll_display(path, until, clock, waiter)
+}
 
+fn poll_display(
+  address: &Path,
+  until: Instant,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  waiter: &mut impl Clock,
+) -> io::Result<()> {
   for _ in 0..1000 {
     let Ok(now) = clock.now();
-    let remaining = match until.checked_duration_since(now) {
-      Some(remaining) => remaining,
-      None => return Err(expired),
-    };
-    let probe = socket_with(
-      AddressFamily::UNIX,
-      SocketType::STREAM,
-      SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
-      None,
-    )?;
+    let remaining = until.checked_duration_since(now).ok_or_else(|| {
+      let Ok(problem) = timed_out("Weston");
+      problem
+    })?;
+    let ready = console_operating_system::sockets::availability(address)?;
 
-    match connect(&probe, &address) {
-      Ok(()) => return Ok(()),
-      Err(Errno::NOENT | Errno::CONNREFUSED | Errno::AGAIN | Errno::INPROGRESS) => {
+    match ready {
+      console_operating_system::sockets::Availability::Connected => return Ok(()),
+      console_operating_system::sockets::Availability::Starting => {
         let Ok(()) = waiter.pause(PAUSE.min(remaining));
       }
-      Err(fault) => return Err(io::Error::from(fault)),
     }
   }
+
+  let Ok(expired) = timed_out("Weston");
 
   Err(expired)
 }
@@ -638,43 +708,41 @@ fn wait_for_display(
 fn guest(browser: &Path, renderer: GuestRenderer<'_>) -> io::Result<()> {
   let _ = LocalFiles::run(filesystem::read_text("/etc/console-test-vm"))
     .map_err(|_| io::Error::other(VM_COMMANDS))?;
-  let display = guest_display()?;
   let clock = SystemMonotonicClock;
+  let display = guest_display()?;
   let Ok(mut waiter) = LiveClock::started();
   wait_for_display(&display, &clock, &mut waiter)?;
-
-  match renderer {
-    GuestRenderer::WebKit => check(
-      Check {
-        browser,
-        arguments: &["--webkit-test"],
-        pages: 4,
-        seconds: 175,
-      },
-      &clock,
-    )?,
-    GuestRenderer::Chromium => check(
-      Check {
-        browser,
-        arguments: &["--smoke-test"],
-        pages: 3,
-        seconds: 125,
-      },
-      &clock,
-    )?,
-    GuestRenderer::Servo(worker) => check(
-      Check {
-        browser,
-        arguments: &["--servo-test", "--servo-worker", worker],
-        pages: 4,
-        seconds: 175,
-      },
-      &clock,
-    )?,
-  }
+  check_guest(browser, renderer, &clock)?;
 
   println!("{PASSED}");
   Ok(())
+}
+
+fn check_guest(
+  browser: &Path,
+  renderer: GuestRenderer<'_>,
+  clock: &impl MonotonicClock<Instant = Instant>,
+) -> io::Result<()> {
+  let custom;
+  let (arguments, pages, seconds): (&[&str], u32, u64) = match renderer {
+    GuestRenderer::WebKit => (&["--webkit-test"], 4, 175),
+    GuestRenderer::Chromium => (&["--smoke-test"], 3, 125),
+    GuestRenderer::Servo(None) => (&["--servo-test"], 4, 175),
+    GuestRenderer::Servo(Some(worker)) => {
+      custom = ["--servo-test", "--servo-worker", worker];
+      (&custom, 4, 175)
+    }
+  };
+
+  check(
+    Check {
+      browser,
+      arguments,
+      pages,
+      seconds,
+    },
+    clock,
+  )
 }
 
 fn run() -> io::Result<()> {
@@ -684,7 +752,10 @@ fn run() -> io::Result<()> {
   match words.as_slice() {
     ["--guest-webkit", browser] => guest(Path::new(browser), GuestRenderer::WebKit),
     ["--guest-chromium", browser] => guest(Path::new(browser), GuestRenderer::Chromium),
-    ["--guest-servo", browser, worker] => guest(Path::new(browser), GuestRenderer::Servo(worker)),
+    ["--guest-servo", browser] => guest(Path::new(browser), GuestRenderer::Servo(None)),
+    ["--guest-servo", browser, worker] => {
+      guest(Path::new(browser), GuestRenderer::Servo(Some(worker)))
+    }
     _ => Err(io::Error::other(VM_COMMANDS)),
   }
 }
@@ -709,20 +780,6 @@ impl From<bool> for FixtureRead {
     match value {
       true => Self::PeerFinished,
       false => Self::Failed,
-    }
-  }
-}
-
-enum TrashRecord {
-  Complete,
-  Incomplete,
-}
-
-impl From<bool> for TrashRecord {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Complete,
-      false => Self::Incomplete,
     }
   }
 }

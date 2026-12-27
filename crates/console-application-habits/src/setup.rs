@@ -11,6 +11,7 @@ use std::process::{ExitStatus, Stdio};
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::{self, AppendFile};
+use console_core_iteration::RejectSome;
 use console_core_external_programs::{Effect, Program};
 use console_program_lifetime::{let_go, wait_for_exit};
 
@@ -27,17 +28,13 @@ pub fn shell_word(path: &Path) -> Result<String> {
 
 fn quoted(path: &Path) -> Result<String> {
   let text = path.to_str().ok_or("installation path must be UTF-8")?;
-
-  match Membership::from(text.contains(['\n', '\r'])) {
-    Membership::Included => {
-      return Err(Box::from("installation path contains a newline"));
-    }
-    Membership::Excluded => {}
-  }
+  let single_line = Some(text)
+    .reject(|value| value.contains(['\n', '\r']))
+    .ok_or("installation path contains a newline")?;
 
   Ok(format!(
     "\"{}\"",
-    text
+    single_line
       .replace('\\', "\\\\")
       .replace('"', "\\\"")
       .replace('%', "%%")
@@ -169,19 +166,5 @@ pub fn open<Launcher: RecorderLauncher, Dashboard: DashboardServices>(
   move |(launcher, desktop): &mut (Launcher, Dashboard)| {
     start_recorder(paths, launcher)?;
     dashboard::open(paths).run(desktop)
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

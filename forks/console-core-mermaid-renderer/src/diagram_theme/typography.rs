@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -249,7 +250,7 @@ impl TextStyle {
         ThemeTypographyProperty::ALL
             .iter()
             .copied()
-            .filter(|property| self.is_specified(*property))
+            .reject(|property| !self.is_specified(*property))
     }
 
     #[must_use]

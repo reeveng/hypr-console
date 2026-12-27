@@ -1,5 +1,6 @@
 //! Choose an explicitly preferred XDG terminal and prepare its launch command.
 
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use std::ffi::OsString;
 use std::io::ErrorKind;
@@ -137,7 +138,7 @@ fn preference_names(desktop: Option<&str>) -> Result<Vec<PreferenceName>, Never>
     desktop
       .into_iter()
       .flat_map(|names| names.split(':'))
-      .filter_map(|name| {
+      .flat_map(|name| {
         let Ok(preference) = PreferenceName::for_desktop(name);
 
         preference
@@ -158,7 +159,7 @@ fn preferred_in(
 
   Ok(
     paths
-      .filter_map(|at| {
+      .flat_map(|at| {
         let Ok(said) = read(&at);
 
         said
@@ -214,7 +215,7 @@ fn configured(preference: &str, roots: &[PathBuf]) -> Result<Option<Terminal>, N
   };
   let id = match desktop
     .strip_suffix(".desktop")
-    .filter(|id| !id.is_empty() && !id.starts_with(['#', '+', '-']) && !id.contains('/'))
+    .reject(|id| id.is_empty() || id.starts_with(['#', '+', '-']) || id.contains('/'))
   {
     Some(id) => ApplicationId(id),
     None => return Ok(None),
@@ -344,7 +345,7 @@ fn command_for(
     None => return Ok(None),
   };
   let Ok(alacritty) = Program::Alacritty.name();
-  let directory = match directory_flag.filter(|flag| !flag.is_empty()) {
+  let directory = match directory_flag.reject(|flag| flag.is_empty()) {
     Some(flag) => Some(flag),
     None => {
       (Path::new(program).file_name() == Some(alacritty.as_ref())).then_some(ALACRITTY_DIRECTORY)

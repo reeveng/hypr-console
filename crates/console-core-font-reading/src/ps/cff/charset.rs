@@ -3,6 +3,8 @@
 use crate::ps::string::Sid;
 use crate::{FontData, FontRead, GlyphId, ReadError};
 
+use console_core_arithmetic::WithinLimitsAdd;
+
 pub use super::v1::CustomCharset;
 
 pub type Format0<'a> = super::v1::CharsetFormat0<'a>;
@@ -27,14 +29,7 @@ impl<'a> Charset<'a> {
       0 => CharsetKind::IsoAdobe,
       1 => CharsetKind::Expert,
       2 => CharsetKind::ExpertSubset,
-      _ => {
-        let Ok(value_1) = cff_data.split_off(charset_offset);
-
-        let data = value_1.ok_or(ReadError::OutOfBounds)?;
-        let read = CustomCharset::read(data)?;
-
-        CharsetKind::Custom(read)
-      }
+      _ => custom_charset_kind(cff_data, charset_offset)?,
     };
     Ok(Self { kind, num_glyphs })
   }
@@ -76,47 +71,7 @@ impl<'a> Charset<'a> {
       ::core::cmp::Ordering::Less => {}
     }
 
-    match &self.kind {
-      CharsetKind::IsoAdobe => match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(gid),
-        &::core::convert::identity(228),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(Sid::new({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(gid);
-          migrated_value
-        })),
-        ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
-      },
-      CharsetKind::Expert => {
-        let Ok(value_14) = console_core_number_conversion::index({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(gid);
-          migrated_value
-        });
-
-        EXPERT_CHARSET
-          .get(value_14)
-          .copied()
-          .ok_or(ReadError::OutOfBounds)
-          .map(Sid::new)
-      }
-      CharsetKind::ExpertSubset => {
-        let Ok(value_19) = console_core_number_conversion::index({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(gid);
-          migrated_value
-        });
-
-        EXPERT_SUBSET_CHARSET
-          .get(value_19)
-          .copied()
-          .ok_or(ReadError::OutOfBounds)
-          .map(Sid::new)
-      }
-      CharsetKind::Custom(custom) => match custom {
-        CustomCharset::Format0(fmt) => fmt.string_id(glyph_id),
-        CustomCharset::Format1(fmt) => fmt.string_id(glyph_id),
-        CustomCharset::Format2(fmt) => fmt.string_id(glyph_id),
-      },
-    }
+    charset_string_id(&self.kind, gid, glyph_id)
   }
 
   pub fn glyph_id(&self, string_id: Sid) -> Result<GlyphId, ReadError> {
@@ -124,44 +79,7 @@ impl<'a> Charset<'a> {
 
     let sid = value_13;
 
-    match &self.kind {
-      CharsetKind::IsoAdobe => match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(sid),
-        &::core::convert::identity(228),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(GlyphId::from(sid)),
-        ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
-      },
-      CharsetKind::Expert => EXPERT_CHARSET
-        .iter()
-        .position(|n| *n == sid)
-        .map(|pos| {
-          let Ok(value_17) = GlyphId::new({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(pos);
-            migrated_value
-          });
-
-          value_17
-        })
-        .ok_or(ReadError::OutOfBounds),
-      CharsetKind::ExpertSubset => EXPERT_SUBSET_CHARSET
-        .iter()
-        .position(|n| *n == sid)
-        .map(|pos| {
-          let Ok(value_18) = GlyphId::new({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(pos);
-            migrated_value
-          });
-
-          value_18
-        })
-        .ok_or(ReadError::OutOfBounds),
-      CharsetKind::Custom(custom) => match custom {
-        CustomCharset::Format0(fmt) => fmt.glyph_id(string_id),
-        CustomCharset::Format1(fmt) => fmt.glyph_id(string_id),
-        CustomCharset::Format2(fmt) => fmt.glyph_id(string_id),
-      },
-    }
+    charset_glyph_id(&self.kind, sid, string_id)
   }
 
   #[must_use]
@@ -260,7 +178,7 @@ impl Format0<'_> {
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(n);
             migrated_value
           })
-          .saturating_add(1),
+          .within_limits_add(1),
         )
       })
       .ok_or(ReadError::OutOfBounds)
@@ -312,31 +230,32 @@ fn string_id_from_ranges<T: CharsetRange>(
   let mut end = 0u32;
 
   for range in ranges {
-    let next_end = end
+    let next = end
       .checked_add(::core::primitive::u32::wrapping_add(range.n_left(), 1))
       .ok_or(ReadError::OutOfBounds)?;
 
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(gid),
-      &::core::convert::identity(next_end),
-    ) {
+    match gid.cmp(&next) {
       ::core::cmp::Ordering::Less => {
-        return ::core::primitive::u32::wrapping_sub(gid, end)
-          .checked_add(range.first())
-          .and_then(|sid| match sid.try_into() {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-          })
-          .ok_or(ReadError::OutOfBounds)
-          .map(Sid::new);
-      }
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-    }
+        let offset = gid.checked_sub(end).ok_or(ReadError::OutOfBounds)?;
 
-    end = next_end;
+        return sid_from_range_offset(offset, range);
+      }
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => end = next,
+    }
   }
 
   Err(ReadError::OutOfBounds)
+}
+
+fn sid_from_range_offset<T: CharsetRange>(offset: u32, range: &T) -> Result<Sid, ReadError> {
+  offset
+    .checked_add(range.first())
+    .and_then(|sid| match sid.try_into() {
+      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
+      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
+    })
+    .ok_or(ReadError::OutOfBounds)
+    .map(Sid::new)
 }
 
 fn glyph_id_from_ranges<T: CharsetRange>(
@@ -442,20 +361,15 @@ impl Iterator for Iter<'_> {
   fn next(&mut self) -> Option<Self::Item> {
     match &mut self.0 {
       IterKind::Simple(charset, cur) => {
-        let Ok(value_16) = GlyphId::new(*cur);
+        let Ok(gid) = GlyphId::new(*cur);
+        let sid = match charset.string_id(gid) {
+          Ok(sid) => sid,
+          Err(_unreadable_font_data) => return None,
+        };
+        let next = cur.checked_add(1)?;
+        *cur = next;
 
-        let gid = value_16;
-        let value_9 = gid;
-
-        let sid = match charset.string_id(value_9) {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
-        let checked_value = cur.checked_add(1)?;
-        *cur = checked_value;
-        let value_10 = gid;
-
-        Some((value_10, sid))
+        Some((gid, sid))
       }
       IterKind::Custom1(custom) => {
         let Ok(next) = custom.next();
@@ -593,6 +507,110 @@ where
     let Ok(value_12) = GlyphId::new(::core::primitive::u32::wrapping_add(gid, 1));
 
     Ok(Some((value_12, Sid::new(sid))))
+  }
+}
+
+fn custom_charset_kind(
+  cff_data: FontData<'_>,
+  charset_offset: u64,
+) -> Result<CharsetKind<'_>, ReadError> {
+  let Ok(value_1) = cff_data.split_off(charset_offset);
+  let data = value_1.ok_or(ReadError::OutOfBounds)?;
+  let read = CustomCharset::read(data)?;
+
+  Ok(CharsetKind::Custom(read))
+}
+
+fn charset_string_id(
+  kind: &CharsetKind<'_>,
+  gid: u32,
+  glyph_id: GlyphId,
+) -> Result<Sid, ReadError> {
+  match kind {
+    CharsetKind::IsoAdobe => iso_adobe_string_id(gid),
+    CharsetKind::Expert => predefined_string_id(EXPERT_CHARSET, gid),
+    CharsetKind::ExpertSubset => predefined_string_id(EXPERT_SUBSET_CHARSET, gid),
+    CharsetKind::Custom(custom) => custom_string_id(custom, glyph_id),
+  }
+}
+
+fn iso_adobe_string_id(gid: u32) -> Result<Sid, ReadError> {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(gid),
+    &::core::convert::identity(228),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(Sid::new({
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(gid);
+      migrated_value
+    })),
+    ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
+  }
+}
+
+fn predefined_string_id(table: &[u16], gid: u32) -> Result<Sid, ReadError> {
+  let Ok(value_14) = console_core_number_conversion::index({
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(gid);
+    migrated_value
+  });
+
+  table
+    .get(value_14)
+    .copied()
+    .ok_or(ReadError::OutOfBounds)
+    .map(Sid::new)
+}
+
+fn custom_string_id(custom: &CustomCharset<'_>, glyph_id: GlyphId) -> Result<Sid, ReadError> {
+  match custom {
+    CustomCharset::Format0(fmt) => fmt.string_id(glyph_id),
+    CustomCharset::Format1(fmt) => fmt.string_id(glyph_id),
+    CustomCharset::Format2(fmt) => fmt.string_id(glyph_id),
+  }
+}
+
+fn charset_glyph_id(
+  kind: &CharsetKind<'_>,
+  sid: u16,
+  string_id: Sid,
+) -> Result<GlyphId, ReadError> {
+  match kind {
+    CharsetKind::IsoAdobe => iso_adobe_glyph_id(sid),
+    CharsetKind::Expert => predefined_glyph_id(EXPERT_CHARSET, sid),
+    CharsetKind::ExpertSubset => predefined_glyph_id(EXPERT_SUBSET_CHARSET, sid),
+    CharsetKind::Custom(custom) => custom_glyph_id(custom, string_id),
+  }
+}
+
+fn iso_adobe_glyph_id(sid: u16) -> Result<GlyphId, ReadError> {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(sid),
+    &::core::convert::identity(228),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(GlyphId::from(sid)),
+    ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
+  }
+}
+
+fn predefined_glyph_id(table: &[u16], sid: u16) -> Result<GlyphId, ReadError> {
+  table
+    .iter()
+    .position(|n| *n == sid)
+    .map(|pos| {
+      let Ok(value_17) = GlyphId::new({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(pos);
+        migrated_value
+      });
+
+      value_17
+    })
+    .ok_or(ReadError::OutOfBounds)
+}
+
+fn custom_glyph_id(custom: &CustomCharset<'_>, string_id: Sid) -> Result<GlyphId, ReadError> {
+  match custom {
+    CustomCharset::Format0(fmt) => fmt.glyph_id(string_id),
+    CustomCharset::Format1(fmt) => fmt.glyph_id(string_id),
+    CustomCharset::Format2(fmt) => fmt.glyph_id(string_id),
   }
 }
 

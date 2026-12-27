@@ -83,7 +83,7 @@ fn members(code: &str, start: usize, end: usize) -> Vec<(usize, &str)> {
     }
     pieces.push((from, end));
 
-    pieces.into_iter().filter_map(|(from, to)| member(code, from, to)).collect()
+    pieces.into_iter().flat_map(|(from, to)| member(code, from, to)).collect()
 }
 
 fn member(code: &str, from: usize, to: usize) -> Option<(usize, &str)> {

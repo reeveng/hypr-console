@@ -1,6 +1,9 @@
 //! The walkthrough's local text renderer. It paints into the lent frame and
 //! clips to the visible viewport. The address arrives through a bounded channel.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 
@@ -12,7 +15,10 @@ use console_kernel_handles::{ByteCount, HandleError};
 use crate::screen::{DOTS, glyph};
 
 const SCALE: u64 = 2;
-const CELL: u64 = 8_u64.saturating_mul(SCALE);
+const CELL: u64 = {
+  let Ok(value) = WithinLimits(8_u64).multiply(SCALE);
+  value
+};
 const MARGIN: u64 = CELL;
 const PAPER: [u8; 4] = [255; 4];
 const INK: [u8; 4] = [0, 0, 0, 255];
@@ -60,22 +66,27 @@ pub(super) fn decode(address: &str) -> Result<Vec<u8>, HandleError> {
   let Ok(mime) = url.mime_type();
   let Ok((media_type, subtype)) = mime.essence();
   let Ok(charset) = mime.get_parameter("charset");
-
-  (!(media_type != "text" || subtype != "plain"))
+  (media_type == "text" && subtype == "plain")
     .then_some(())
     .ok_or(HandleError::BadState)?;
-
   let (body, _fragment) = url.decode_to_vec().map_err(|_| HandleError::BadState)?;
+  decode_charset(charset, body)
+}
 
+fn decode_charset(charset: Option<&str>, body: Vec<u8>) -> Result<Vec<u8>, HandleError> {
   match charset {
     None => Ok(body),
-    Some(name) => match CharsetSupport::from(
-      name.eq_ignore_ascii_case("utf-8")
-        || (name.eq_ignore_ascii_case("us-ascii") && body.is_ascii()),
-    ) {
-      CharsetSupport::Supported => Ok(body),
-      CharsetSupport::Unsupported => Err(HandleError::BadState),
-    },
+    Some(name) => decode_named(name, body),
+  }
+}
+
+fn decode_named(name: &str, body: Vec<u8>) -> Result<Vec<u8>, HandleError> {
+  match CharsetSupport::from(
+    name.eq_ignore_ascii_case("utf-8")
+      || (name.eq_ignore_ascii_case("us-ascii") && body.is_ascii()),
+  ) {
+    CharsetSupport::Supported => Ok(body),
+    CharsetSupport::Unsupported => Err(HandleError::BadState),
   }
 }
 
@@ -86,18 +97,14 @@ pub(super) fn paint(
 ) -> Result<(), HandleError> {
   let width = u64::from(size.width);
   let height = u64::from(size.height);
-  let length = u64::try_from(pixels.len()).map_err(|_wide| HandleError::NoResources)?;
-
-  (width.checked_mul(height) == Some(length))
-    .then_some(())
-    .ok_or(HandleError::BadState)?;
+  check_dimensions(pixels, Size { width, height })?;
 
   pixels.fill(PAPER);
   let columns = width
-    .saturating_sub(MARGIN.saturating_mul(2))
+    .within_limits_subtract(MARGIN.within_limits_multiply(2))
     .div_euclid(CELL);
   let rows = height
-    .saturating_sub(MARGIN.saturating_mul(2))
+    .within_limits_subtract(MARGIN.within_limits_multiply(2))
     .div_euclid(CELL);
 
   match (columns, rows) {
@@ -105,52 +112,103 @@ pub(super) fn paint(
     (_, _) => {}
   }
 
-  let mut column = 0_u64;
-  let mut row = 0_u64;
+  paint_text(
+    pixels,
+    width,
+    Size {
+      width: columns,
+      height: rows,
+    },
+    text,
+  )
+}
 
-  for character in text.chars() {
-    match ::core::cmp::PartialOrd::partial_cmp(&(row), &(rows)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
-      Some(::core::cmp::Ordering::Less) | None => {}
-    }
+struct Cursor {
+  column: u64,
+  row: u64,
+}
 
+impl Cursor {
+  fn position(
+    &mut self,
+    character: char,
+    columns: u64,
+  ) -> Result<Option<char>, console_core_never::Never> {
     match character {
       '\n' => {
-        column = 0;
-        row = row.saturating_add(1);
-        continue;
+        self.column = 0;
+        self.row = self.row.within_limits_add(1);
+        Ok(None)
       }
-      '\r' => continue,
-      _ => {}
-    }
+      '\r' => Ok(None),
+      other => {
+        match Equality::from(self.column == columns) {
+          Equality::Equal => {
+            self.column = 0;
+            self.row = self.row.within_limits_add(1);
+          }
+          Equality::Unequal => {}
+        }
 
-    match Equality::from(column == columns) {
-      Equality::Equal => {
-        column = 0;
-        row = row.saturating_add(1);
+        Ok(Some(other))
       }
-      Equality::Unequal => {}
+    }
+  }
+}
+
+fn paint_text(
+  pixels: &mut [[u8; 4]],
+  width: u64,
+  grid: Size<u64>,
+  text: &str,
+) -> Result<(), HandleError> {
+  let mut cursor = Cursor { column: 0, row: 0 };
+
+  for character in text.chars() {
+    let Ok(visible) = cursor.position(character, grid.width);
+
+    match (visible, cursor.row.cmp(&grid.height)) {
+      (_, core::cmp::Ordering::Greater | core::cmp::Ordering::Equal) => break,
+      (None, core::cmp::Ordering::Less) => continue,
+      (Some(letter), core::cmp::Ordering::Less) => {
+        paint_character(pixels, width, &cursor, letter)?
+      }
     }
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(row), &(rows)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
-      Some(::core::cmp::Ordering::Less) | None => {}
-    }
-
-    let left = MARGIN.saturating_add(column.saturating_mul(CELL));
-    let top = MARGIN.saturating_add(row.saturating_mul(CELL));
-    let visible = match character {
-      '\t' => ' ',
-      other => match Character::from(other.is_control()) {
-        Character::Control => '\u{fffd}',
-        Character::Printable => other,
-      },
-    };
-    let Ok(scanlines) = glyph(visible);
-    paint_glyph(pixels, width, Cell { left, top }, scanlines)?;
-    column = column.saturating_add(1);
+    cursor.column = cursor.column.within_limits_add(1);
   }
 
+  Ok(())
+}
+
+fn check_dimensions(
+  pixels: &mut [[u8; 4]],
+  Size { width, height }: Size<u64>,
+) -> Result<(), HandleError> {
+  let length = u64::try_from(pixels.len()).map_err(|_wide| HandleError::NoResources)?;
+  (width.checked_mul(height) == Some(length))
+    .then_some(())
+    .ok_or(HandleError::BadState)?;
+  Ok(())
+}
+
+fn paint_character(
+  pixels: &mut [[u8; 4]],
+  width: u64,
+  cursor: &Cursor,
+  character: char,
+) -> Result<(), HandleError> {
+  let left = MARGIN.within_limits_add(cursor.column.within_limits_multiply(CELL));
+  let top = MARGIN.within_limits_add(cursor.row.within_limits_multiply(CELL));
+  let visible = match character {
+    '\t' => ' ',
+    other => match Character::from(other.is_control()) {
+      Character::Control => '\u{fffd}',
+      Character::Printable => other,
+    },
+  };
+  let Ok(scanlines) = glyph(visible);
+  paint_glyph(pixels, width, Cell { left, top }, scanlines)?;
   Ok(())
 }
 
@@ -166,15 +224,15 @@ fn paint_glyph(
   scanlines: [u8; 8],
 ) -> Result<(), HandleError> {
   for (y, scanline) in (0_u64..).zip(scanlines) {
-    for (x, _) in (0_u64..).zip(DOTS).filter(|(_, dot)| scanline & dot != 0) {
-      let left = cell.left.saturating_add(x.saturating_mul(SCALE));
-      let top = cell.top.saturating_add(y.saturating_mul(SCALE));
+    for (x, _) in (0_u64..).zip(DOTS).reject(|(_, dot)| scanline & dot == 0) {
+      let left = cell.left.within_limits_add(x.within_limits_multiply(SCALE));
+      let top = cell.top.within_limits_add(y.within_limits_multiply(SCALE));
 
       for down in 0..SCALE {
         let start = top
-          .saturating_add(down)
-          .saturating_mul(width)
-          .saturating_add(left);
+          .within_limits_add(down)
+          .within_limits_multiply(width)
+          .within_limits_add(left);
         ink(pixels, start)?;
       }
     }
@@ -192,7 +250,7 @@ fn paint_glyph(
 )]
 fn ink(pixels: &mut [[u8; 4]], start: u64) -> Result<(), HandleError> {
   let first = usize::try_from(start).map_err(|_wide| HandleError::NoResources)?;
-  let end = first.saturating_add(2);
+  let end = first.within_limits_add(2);
   let run = pixels.get_mut(first..end).ok_or(HandleError::BadState)?;
   run.fill(INK);
 

@@ -98,26 +98,33 @@ fn ours() -> Result<Vec<KeyBinding>, Never> {
 fn handed(stage: &mut Device) -> CheckResult {
   let Ok(said) = stage.compositor_text(console_compositor::Query::Binds);
 
-  let holding = match console_compositor::read(console_compositor::Binds, &said) {
-    Ok(holding) => holding,
-    Err(fault) => return failed(fault.to_string()),
-  };
+  match console_compositor::read(console_compositor::Binds, &said) {
+    Ok(holding) => compared(holding),
+    Err(cause) => failed(cause.to_string()),
+  }
+}
+
+fn compared(holding: Vec<console_compositor::BoundKey>) -> CheckResult {
   let Ok(wanted) = ours();
   let Ok(standing) = binds::compare(&wanted, &binds::Holding::These(holding.clone()));
 
   match standing.missing {
-    0 => {}
-    many => {
-      return failed(format!(
-        "the table says {} keys and the compositor is holding {}, {many} of ours among \
+    0 => extra(&standing, &wanted, &holding),
+    many => failed(format!(
+      "the table says {} keys and the compositor is holding {}, {many} of ours among \
                  them reaching it from nowhere. Is the daemon up, and did the compositor take \
                  what it was sent?",
-        wanted.len(),
-        holding.len()
-      ));
-    }
+      wanted.len(),
+      holding.len()
+    )),
   }
+}
 
+fn extra(
+  standing: &binds::Standing,
+  wanted: &[KeyBinding],
+  holding: &[console_compositor::BoundKey],
+) -> CheckResult {
   match standing.over {
     0 => Ok(()),
     many => failed(format!(
@@ -171,9 +178,12 @@ fn a_key(stage: &mut Device) -> CheckResult {
     Ready::NotYet => {}
   }
 
+  press_settings(stage)
+}
+
+fn press_settings(stage: &mut Device) -> CheckResult {
   let Ok(table) = Table::ours();
   let Ok(bound) = table.bindings(THE_SETTINGS);
-
   let row = match bound.iter().find(|binding| binding.on == Input::Keyboard) {
     Some(row) => row,
     None => {
@@ -183,27 +193,29 @@ fn a_key(stage: &mut Device) -> CheckResult {
     }
   };
 
+  chord(stage, row)
+}
+
+fn chord<'row>(stage: &mut Device, row: &'row Binding) -> CheckResult {
   let held: Vec<&str> = row.held.iter().map(String::as_str).collect();
-
-  stage.press_chord(&held, &row.pressed)?;
-
+  let () = stage.press_chord(&held, &row.pressed)?;
   let Ok(came) = stage.until(settings_open, PATIENCE);
 
   match came {
-    Outcome::Happened => {}
+    Outcome::Happened => {
+      let Ok(gone) = console_put_away(stage);
+
+      happened(gone, || "the settings would not close again".to_string())
+    }
     Outcome::RanOut => {
       let Ok(said) = describe_binding(row);
 
-      return failed(format!(
+      failed(format!(
         "{said} opened nothing. The bind is the table's, so either it was never handed \
                  over or what it runs is not what the row says"
-      ));
+      ))
     }
   }
-
-  let Ok(gone) = console_put_away(stage);
-
-  happened(gone, || "the settings would not close again".to_string())
 }
 
 fn last_press(stage: &mut Device) -> CheckResult {

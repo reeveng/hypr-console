@@ -78,6 +78,7 @@
 //! the desktop exactly as it was before any of this: slower, and working. It
 //! says so once and goes on.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, read};
 use console_core_never::Never;
@@ -146,7 +147,12 @@ impl Default for LocalBoost {
 
 impl LocalBoost {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -389,7 +395,7 @@ impl HighPowerMode {
     let mut hints = Vec::new();
 
     for hint in reading
-      .filter_map(Result::ok)
+      .flat_map(Result::ok)
       .map(|entry| entry.path().join(HINT))
     {
       match filesystem::metadata(&hint).run(files) {
@@ -508,7 +514,7 @@ fn words_in(held: &str) -> Result<(Entries, Error), Never> {
   let mut words = Vec::new();
   let mut torn = Vec::new();
 
-  for line in held.lines().filter(|line| !line.is_empty()) {
+  for line in held.lines().reject(|line| line.is_empty()) {
     match line.split_once('\t') {
       Some((was, hint)) => words.push((PathBuf::from(hint), was.to_string())),
       None => torn.push(line.to_string()),

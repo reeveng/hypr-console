@@ -72,21 +72,21 @@ impl<'a> Dsig<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_signatures_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.num_signatures_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(PermissionFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(PermissionFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -96,7 +96,7 @@ impl<'a> Dsig<'a> {
         let start = previous.end;
         let Ok(value_2) = transforms::to_u64(num_signatures);
 
-        let end = start.saturating_add(value_2.saturating_mul(SignatureRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_2.within_limits_multiply(SignatureRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -514,21 +514,21 @@ impl<'a> SignatureBlockFormat1<'a> {
 
     pub fn _reserved1_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved1_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn signature_length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved2_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -538,7 +538,7 @@ impl<'a> SignatureBlockFormat1<'a> {
         let start = previous.end;
         let Ok(value_12) = transforms::to_u64(signature_length);
 
-        let end = start.saturating_add(value_12.saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_12.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

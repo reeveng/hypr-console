@@ -8,6 +8,7 @@
 //! ones Symphonia's own tests carried, and the transcripts are what the
 //! readers said as they were carried out of it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::fmt::{Debug, Write};
 
 use console_core_byte_streams::vlc::{
@@ -133,7 +134,7 @@ fn drained<B>(bits: &mut B, reads: &Reads<B>) -> Result<String, Failure> {
 
   for _ in 0..256 {
     match (reads.field)(bits, 29) {
-      Ok(_field) => read = read.saturating_add(1),
+      Ok(_field) => read = read.within_limits_add(1),
       Err(fault) => {
         writeln!(out, "after {read}: {:?} {fault}", fault.kind())?;
 

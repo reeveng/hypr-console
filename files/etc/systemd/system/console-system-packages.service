@@ -1,0 +1,9 @@
+[Unit]
+Description=Update system software
+Wants=network-online.target
+After=network-online.target
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/console-update --system-packages

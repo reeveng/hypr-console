@@ -9,6 +9,7 @@
 //! sending the request. Stand-ins can instead set CONSOLE_PANEL_COMPLETION
 //! to a fresh path for this request and observe one milestone per line there.
 
+use console_core_iteration::reject::*;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -65,7 +66,7 @@ pub fn where_to<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, 
 
     Ok(
       configured
-        .filter(|value| !value.is_empty())
+        .reject(|value| value.is_empty())
         .map(PathBuf::from),
     )
   }

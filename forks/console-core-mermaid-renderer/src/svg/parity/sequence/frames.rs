@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use super::SequenceEmitCheckpoints;
 use super::geometry::node_left_top;
@@ -131,7 +132,7 @@ pub(super) fn render_sequence_box_frames_and_rect_blocks(
             fill = escape_xml_display(&b.fill),
         );
 
-        if let Some(name) = box_layout.label.as_deref().filter(|name| !name.is_empty()) {
+        if let Some(name) = box_layout.label.as_deref().reject(|name| name.is_empty()) {
             let cx = x + (w / 2.0);
 
 

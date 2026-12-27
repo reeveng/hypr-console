@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use merman_model::presentation::PresentationConfig;
@@ -56,7 +57,7 @@ impl ArchitectureSurfaceThemePlan {
                     .family_mechanism_routes()
                     .iter()
                     .copied()
-                    .filter(|route| mechanism_target(route.mechanism()) == Some(ThemeTarget::Title))
+                    .reject(|route| mechanism_target(route.mechanism()) != Some(ThemeTarget::Title))
                     .map(|route| theme_2.family_mechanism_key(route))
                     .collect::<BTreeSet<_>>()
                     .into_iter()

@@ -61,9 +61,13 @@
 //! machine and is drawn the same way, as shapes placed by arithmetic that
 //! `console_application_books::grid` does with no screen in the room.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_atomic_writes::LocalFiles;
 use console_core_time::Duration;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -75,7 +79,7 @@ use console_application_books::annotating::{
   Annotating, AnnotationEffect, AnnotationEvent, Annotations, Gesture, Made, RAIL, Rail, Target,
   Tool, Touch, Typed, Typing, Visible, VisibleLine,
 };
-use console_application_books::appearance::{
+use console_panel_user_interface::reading::appearance::{
   self, Appearance, READING_EDGE, TextScale, TextSize,
 };
 use console_application_books::flow::{self, Block, Relative};
@@ -98,10 +102,10 @@ use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_state_machine::{Machine, Transition};
-use console_events::subscription::Received;
-use console_input_keyboard::remote::{self, AutomaticAction};
+use console_events_client::subscription::Received;
+use console_input_keyboard_client::remote::{self, AutomaticAction};
 use console_input_text::{InputDeletion, TextField};
-use console_operating_system_process_supervision_local::BoundToParent;
+use console_operating_system::program_lifetime::BoundToParent;
 use console_panel_user_interface::page::ActionOutcome;
 use console_panel_user_interface::pictures::{self, Side};
 use console_panel_user_interface::ui::canvas::{Area, AreaLayout, Canvas, Interaction};
@@ -435,8 +439,8 @@ impl Document for App {
 
   fn drive(&mut self, surface: &mut Surface, session: &mut Session) -> Result<(), SurfaceError> {
     let Ok(shelf) = library::books_folder(&self.library.home);
-    let Ok(changes) = console_events::subscription::LocalSubscriptions::run(
-      console_events::subscription::connect(&[EventGroup::Path(shelf)]),
+    let Ok(changes) = console_events_client::subscription::LocalSubscriptions::run(
+      console_events_client::subscription::connect(&[EventGroup::Path(shelf)]),
     );
     let Ok(arriving) = changes.received();
 
@@ -1086,7 +1090,7 @@ impl App {
     let Ok(count) = fitted::<_, u32>(visible.len());
     let selection = Selection {
       index: self.library.selected,
-      count: count.saturating_add(1),
+      count: count.within_limits_add(1),
     };
     let Ok(selected) = grid::step_selection(selection, grid.columns, direction);
     let Ok(scroll) = grid::scroll_offset(grid, selected, self.library.scroll);
@@ -1192,7 +1196,7 @@ impl App {
         let Ok(written) = key_2.char();
 
         written
-          .filter(|letter| !letter.is_control())
+          .reject(|letter| letter.is_control())
           .map(Typed::Letter)
       }
     };
@@ -1585,7 +1589,7 @@ impl App {
       grid,
       at,
       Viewport {
-        count: count.saturating_add(1),
+        count: count.within_limits_add(1),
         scroll: self.library.scroll,
       },
     );
@@ -1694,10 +1698,10 @@ struct Viewport {
 
 fn visible_range(grid: Grid, viewport: Viewport) -> Result<std::ops::Range<u32>, Never> {
   let ScrollOffset(first_row) = viewport.scroll;
-  let from = first_row.saturating_mul(grid.columns.get());
-  let rows = grid.rows_seen.get().saturating_add(1);
+  let from = first_row.within_limits_multiply(grid.columns.get());
+  let rows = grid.rows_seen.get().within_limits_add(1);
   let past = from
-    .saturating_add(rows.saturating_mul(grid.columns.get()))
+    .within_limits_add(rows.within_limits_multiply(grid.columns.get()))
     .min(viewport.count);
 
   Ok(from..past)
@@ -1796,9 +1800,9 @@ fn control_at(at: Point<i32>, room: Size<u32>) -> Result<Option<Control>, Never>
 
 fn rail_button(room: Size<u32>, index: u32) -> Result<Panel, Never> {
   let Ok(column) = appearance::column(room);
-  let Ok(across) = fitted::<u32, i32>(column.left.saturating_sub(RAIL_BUTTON).saturating_div(2));
+  let Ok(across) = fitted::<u32, i32>(column.left.within_limits_subtract(RAIL_BUTTON).within_limits_divide(2));
   let Ok(down) = fitted::<u32, i32>(
-    RAIL_TOP.saturating_add(index.saturating_mul(RAIL_BUTTON.saturating_add(RAIL_GAP))),
+    RAIL_TOP.within_limits_add(index.within_limits_multiply(RAIL_BUTTON.within_limits_add(RAIL_GAP))),
   );
 
   Ok(Panel {
@@ -1807,7 +1811,7 @@ fn rail_button(room: Size<u32>, index: u32) -> Result<Panel, Never> {
       width: RAIL_BUTTON,
       height: RAIL_BUTTON,
     },
-    round: Round(RAIL_BUTTON.saturating_div(2)),
+    round: Round(RAIL_BUTTON.within_limits_divide(2)),
     fill: Oklch::BLACK,
     edge: Edge::None,
   })
@@ -1834,23 +1838,23 @@ fn zoom_button(zoom: Zoom) -> Result<Panel, Never> {
 
 fn turn_bar(room: Size<u32>, turn: Turn) -> Result<Panel, Never> {
   let Ok(column) = appearance::column(room);
-  let inset = column.left.saturating_sub(TURN_BAR.width).saturating_div(2);
+  let inset = column.left.within_limits_subtract(TURN_BAR.width).within_limits_divide(2);
   let across = match turn {
     Turn::Back => inset,
     Turn::Forward => room
       .width
-      .saturating_sub(inset)
-      .saturating_sub(TURN_BAR.width),
+      .within_limits_subtract(inset)
+      .within_limits_subtract(TURN_BAR.width),
   };
   let Ok(across_2) = fitted::<u32, i32>(across);
   let centered = room
     .height
-    .saturating_sub(TURN_BAR.height)
-    .saturating_div(2);
+    .within_limits_subtract(TURN_BAR.height)
+    .within_limits_divide(2);
   let Ok(rail) = fitted::<_, u32>(RAIL.len());
   let under_the_rail = RAIL_TOP
-    .saturating_add(rail.saturating_mul(RAIL_BUTTON.saturating_add(RAIL_GAP)))
-    .saturating_add(TURN_BAR.height.saturating_div(2));
+    .within_limits_add(rail.within_limits_multiply(RAIL_BUTTON.within_limits_add(RAIL_GAP)))
+    .within_limits_add(TURN_BAR.height.within_limits_divide(2));
   let Ok(down) = fitted::<u32, i32>(centered.max(under_the_rail));
 
   Ok(Panel {
@@ -1868,21 +1872,21 @@ fn turn_bar(room: Size<u32>, turn: Turn) -> Result<Panel, Never> {
 fn turn_target(room: Size<u32>, turn: Turn) -> Result<Panel, Never> {
   let Ok(column) = appearance::column(room);
   let Ok(bar) = turn_bar(room, turn);
-  let tall = TURN_BAR.height.saturating_mul(2);
-  let Ok(lift) = fitted::<u32, i32>(TURN_BAR.height.saturating_div(2));
+  let tall = TURN_BAR.height.within_limits_multiply(2);
+  let Ok(lift) = fitted::<u32, i32>(TURN_BAR.height.within_limits_divide(2));
   let across = match turn {
     Turn::Back => 0,
-    Turn::Forward => column.left.saturating_add(column.width),
+    Turn::Forward => column.left.within_limits_add(column.width),
   };
   let Ok(across_2) = fitted::<u32, i32>(across);
 
   Ok(Panel {
     at: Point {
       x: across_2,
-      y: bar.at.y.saturating_sub(lift),
+      y: bar.at.y.within_limits_subtract(lift),
     },
     size: Size {
-      width: room.width.saturating_sub(column.width).saturating_div(2),
+      width: room.width.within_limits_subtract(column.width).within_limits_divide(2),
       height: tall,
     },
     ..bar
@@ -1893,8 +1897,8 @@ fn text_height(room: Size<u32>) -> Result<u32, Never> {
   Ok(
     room
       .height
-      .saturating_sub(READING_EDGE.saturating_mul(2))
-      .saturating_sub(24),
+      .within_limits_subtract(READING_EDGE.within_limits_multiply(2))
+      .within_limits_subtract(24),
   )
 }
 
@@ -1972,11 +1976,11 @@ fn through_page(pages: &[Page], page: u32) -> Result<u32, Never> {
 
         match at.cmp(&page_2) {
           core::cmp::Ordering::Less => (
-            before.saturating_add(letters),
-            total.saturating_add(letters),
+            before.within_limits_add(letters),
+            total.within_limits_add(letters),
           ),
           core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-            (before, total.saturating_add(letters))
+            (before, total.within_limits_add(letters))
           }
         }
       });
@@ -2068,7 +2072,7 @@ impl Reader {
 
     let Ok(sections) = reader.sections();
 
-    reader.section = section.min(sections.saturating_sub(1));
+    reader.section = section.min(sections.within_limits_subtract(1));
 
     Ok(reader)
   }
@@ -2146,12 +2150,12 @@ impl Reader {
 
     self.page = match self.restore {
       Restore::None | Restore::Edge(End::First) => 0,
-      Restore::Edge(End::Last) => pages.saturating_sub(1),
+      Restore::Edge(End::Last) => pages.within_limits_subtract(1),
       Restore::Fraction(fraction) => {
         let Ok(letters) = self.letters();
         let Ok(page) = progress::page_holding(fraction, &letters);
 
-        page.min(pages.saturating_sub(1))
+        page.min(pages.within_limits_subtract(1))
       }
     };
 
@@ -2201,7 +2205,7 @@ impl Reader {
       Content::PortableDocument { .. } | Content::Comic(_) => Ok(0),
     };
     let Ok(read) = progress::fraction(Position {
-      index: self.page.saturating_add(1),
+      index: self.page.within_limits_add(1),
       count: pages,
     });
     let Ok(percent) = progress::percent(
@@ -2245,8 +2249,8 @@ fn offset(at: Point<i32>, by: Point<u32>) -> Result<Point<i32>, Never> {
   let Ok(down) = fitted::<u32, i32>(by.y);
 
   Ok(Point {
-    x: at.x.saturating_add(across),
-    y: at.y.saturating_add(down),
+    x: at.x.within_limits_add(across),
+    y: at.y.within_limits_add(down),
   })
 }
 
@@ -2277,12 +2281,12 @@ fn centered_lines(
       },
       &font,
     );
-    let left = box_wide.saturating_sub(measured.width).saturating_div(2);
+    let left = box_wide.within_limits_subtract(measured.width).within_limits_divide(2);
     let Ok(at) = offset(
       box_at,
       Point {
         x: left,
-        y: row.saturating_mul(line),
+        y: row.within_limits_multiply(line),
       },
     );
 
@@ -2321,12 +2325,12 @@ enum Highlight {
 fn highlight_shape(grid: Grid, at: Point<i32>, fill: Oklch) -> Result<Shape, Never> {
   Ok(Shape::Panel(Panel {
     at: Point {
-      x: at.x.saturating_sub(5),
-      y: at.y.saturating_sub(5),
+      x: at.x.within_limits_subtract(5),
+      y: at.y.within_limits_subtract(5),
     },
     size: Size {
-      width: grid.cover.width.saturating_add(10),
-      height: grid.cover.height.saturating_add(10),
+      width: grid.cover.width.within_limits_add(10),
+      height: grid.cover.height.within_limits_add(10),
     },
     round: Round(10),
     fill,
@@ -2403,16 +2407,16 @@ fn title_band(
   let style = TextStyle {
     size: 13,
     weight: Weight::Bold,
-    width: grid.cover.width.saturating_sub(12),
+    width: grid.cover.width.within_limits_subtract(12),
   };
   let Ok(font) = font(SANS, style.size);
   let Ok(line) = line_height_of(&font, style.weight);
-  let band = line.saturating_mul(TITLE_LINES).saturating_add(12);
+  let band = line.within_limits_multiply(TITLE_LINES).within_limits_add(12);
   let Ok(band_at) = offset(
     drawing.at,
     Point {
       x: 0,
-      y: grid.cover.height.saturating_sub(band),
+      y: grid.cover.height.within_limits_subtract(band),
     },
   );
   let mut shapes = vec![Shape::Panel(Panel {
@@ -2433,7 +2437,7 @@ fn title_band(
       &text,
       at,
       TextStyle {
-        width: style.width.saturating_add(8),
+        width: style.width.within_limits_add(8),
         ..style
       },
       colors.text,
@@ -2503,12 +2507,12 @@ fn store_tile(
     ..panel
   }));
 
-  let middle = grid.cover.height.saturating_div(2);
+  let middle = grid.cover.height.within_limits_divide(2);
   let Ok(plus_at) = offset(
     at,
     Point {
       x: 0,
-      y: middle.saturating_sub(60),
+      y: middle.within_limits_subtract(60),
     },
   );
   let Ok(plus) = centered_lines(
@@ -2525,7 +2529,7 @@ fn store_tile(
     at,
     Point {
       x: 0,
-      y: middle.saturating_add(8),
+      y: middle.within_limits_add(8),
     },
   );
   let named_style = TextStyle {
@@ -2650,7 +2654,7 @@ impl Library {
 fn request_missing_covers(visible: &[&Book], side: Side) -> Result<(), Never> {
   let wanted: Vec<String> = visible
     .iter()
-    .filter_map(|book| book.cover.as_ref())
+    .flat_map(|book| book.cover.as_ref())
     .map(|cover| cover.display().to_string())
     .collect();
   let Ok(missing) = pictures::missing_at(&wanted, side);
@@ -2671,7 +2675,7 @@ fn library_shapes(app: &App, room: Size<u32>, device: Size<u32>) -> Result<Vec<S
   let Ok(()) = request_missing_covers(&visible, side);
   let Ok(mut shapes) = header(library, room, colors);
   let viewport = Viewport {
-    count: count.saturating_add(1),
+    count: count.within_limits_add(1),
     scroll: library.scroll,
   };
   let Ok(range) = visible_range(grid, viewport);
@@ -2714,7 +2718,7 @@ fn library_shapes(app: &App, room: Size<u32>, device: Size<u32>) -> Result<Vec<S
 }
 
 fn cover_pixel_size(grid: Grid, room: Size<u32>, device: Size<u32>) -> Result<Side, Never> {
-  let tall = u64::from(grid.cover.height).saturating_mul(u64::from(device.height));
+  let tall = u64::from(grid.cover.height).within_limits_multiply(u64::from(device.height));
   let scaled = tall.checked_div(u64::from(room.height)).map(u32::try_from);
 
   Ok(Side(match scaled {
@@ -2968,8 +2972,8 @@ impl Reader {
       },
       room,
     );
-    let Ok(across) = fitted::<u32, i32>(room.width.saturating_sub(size.width).saturating_div(2));
-    let Ok(down) = fitted::<u32, i32>(room.height.saturating_sub(size.height).saturating_div(2));
+    let Ok(across) = fitted::<u32, i32>(room.width.within_limits_subtract(size.width).within_limits_divide(2));
+    let Ok(down) = fitted::<u32, i32>(room.height.within_limits_subtract(size.height).within_limits_divide(2));
 
     Ok(Some(Panel {
       at: Point { x: across, y: down },
@@ -2984,13 +2988,13 @@ impl Reader {
     let Ok(frame) = self.picture_frame(room);
 
     Ok(frame.map(|frame_2| Point {
-      x: f64::from(at.x.saturating_sub(frame_2.at.x)) / f64::from(frame_2.size.width.max(1)),
-      y: f64::from(at.y.saturating_sub(frame_2.at.y)) / f64::from(frame_2.size.height.max(1)),
+      x: f64::from(at.x.within_limits_subtract(frame_2.at.x)) / f64::from(frame_2.size.width.max(1)),
+      y: f64::from(at.y.within_limits_subtract(frame_2.at.y)) / f64::from(frame_2.size.height.max(1)),
     }))
   }
 
   fn heading(&self) -> Result<String, Never> {
-    let number = self.section.saturating_add(1);
+    let number = self.section.within_limits_add(1);
 
     Ok(match &self.content {
       Content::Publication { blocks, .. } => match blocks.iter().find_map(|block| match block {
@@ -3021,12 +3025,12 @@ impl Reader {
     };
 
     let Ok(origin) = line_origin(line_3, room);
-    let Ok(letter) = letter_at(line_3, at.x.saturating_sub(origin.x), self.appearance);
+    let Ok(letter) = letter_at(line_3, at.x.within_limits_subtract(origin.x), self.appearance);
 
     Ok(Some(Spot {
       section: self.section,
       block: line_3.block,
-      start: line_3.start.saturating_add(letter),
+      start: line_3.start.within_limits_add(letter),
     }))
   }
 
@@ -3058,7 +3062,7 @@ impl Reader {
             VisibleLine {
               block: line.block,
               start: line.start,
-              end: line.start.saturating_add(wide),
+              end: line.start.within_limits_add(wide),
             }
           })
           .collect();
@@ -3239,7 +3243,7 @@ impl Reader {
     };
 
     let Ok(origin) = self.origin_on_page(spot, room);
-    let Ok(far) = fitted::<u32, i32>(now.saturating_mul(8));
+    let Ok(far) = fitted::<u32, i32>(now.within_limits_multiply(8));
 
     Ok(
       match (
@@ -3348,8 +3352,8 @@ impl Reader {
         && spot.start
           < line
             .start
-            .saturating_add(wide)
-            .max(line.start.saturating_add(1))
+            .within_limits_add(wide)
+            .max(line.start.within_limits_add(1))
     });
 
     let line = match found {
@@ -3357,7 +3361,7 @@ impl Reader {
       None => return Ok(None),
     };
 
-    let Ok(into) = console_core_number_conversion::index(spot.start.saturating_sub(line.start));
+    let Ok(into) = console_core_number_conversion::index(spot.start.within_limits_subtract(line.start));
     let before = match line.text.get(..into) {
       Some(before) => before,
       None => "",
@@ -3429,7 +3433,7 @@ impl Reader {
             let Ok(tall) = self.appearance.line_height(line_2.style);
             let Ok(tall_2) = fitted::<u32, i32>(tall);
 
-            Ok::<bool, Never>(origin.y <= at.y && at.y <= origin.y.saturating_add(tall_2))
+            Ok::<bool, Never>(origin.y <= at.y && at.y <= origin.y.within_limits_add(tall_2))
           }
           None => Ok(false),
         };
@@ -3458,7 +3462,7 @@ impl Reader {
 
     for (index, note) in (0_u32..)
       .zip(notes.iter())
-      .filter(|(_, note)| note.spot.section == self.section)
+      .reject(|(_, note)| note.spot.section != self.section)
     {
       let Ok(origin) = self.origin_on_page(note.spot, room);
 
@@ -3478,8 +3482,8 @@ impl Reader {
                 );
 
                 Point {
-                  x: f64::from(grown.x.saturating_add(origin_2.x)),
-                  y: f64::from(grown.y.saturating_add(origin_2.y)),
+                  x: f64::from(grown.x.within_limits_add(origin_2.x)),
+                  y: f64::from(grown.y.within_limits_add(origin_2.y)),
                 }
               })
               .collect();
@@ -3487,7 +3491,7 @@ impl Reader {
 
             placed
               .windows(2)
-              .filter_map(|pair| match pair {
+              .flat_map(|pair| match pair {
                 [from, to] => Some([*from, *to]),
                 _ => None,
               })
@@ -3523,7 +3527,7 @@ impl Reader {
 
 impl Reader {
   fn run_place(&self, spot: Spot, end: u32, room: Size<u32>) -> Result<Option<RunPlace>, Never> {
-    let Ok(aside) = fitted::<u32, i32>(NOTE_ICON.saturating_add(8));
+    let Ok(aside) = fitted::<u32, i32>(NOTE_ICON.within_limits_add(8));
     let Ok(icon) = fitted::<u32, i32>(NOTE_ICON);
 
     match &self.content {
@@ -3531,12 +3535,12 @@ impl Reader {
         let Ok(lines) = self.page_lines();
         let covering: Vec<&pages::Line> = lines
           .iter()
-          .filter(|line| {
+          .reject(|line| {
             let Ok(wide) = length(&line.text);
 
-            line.block == spot.block
-              && spot.start < line.start.saturating_add(wide)
-              && line.start < end
+            line.block != spot.block
+              || !(spot.start < line.start.within_limits_add(wide))
+              || !(line.start < end)
           })
           .collect();
 
@@ -3552,10 +3556,10 @@ impl Reader {
 
         Ok(Some(RunPlace {
           top: top.y,
-          bottom: bottom.y.saturating_add(tall_2),
+          bottom: bottom.y.within_limits_add(tall_2),
           left: top.x,
           icon: Point {
-            x: top.x.saturating_sub(aside),
+            x: top.x.within_limits_subtract(aside),
             y: top.y,
           },
         }))
@@ -3586,12 +3590,12 @@ impl Reader {
           console_core_number_conversion::whole_i32(first.top.0 * f64::from(frame_3.size.height));
 
         Ok(Some(RunPlace {
-          top: frame_3.at.y.saturating_add(top),
+          top: frame_3.at.y.within_limits_add(top),
           bottom: to.y,
           left: from.x,
           icon: Point {
-            x: to.x.saturating_add(4),
-            y: to.y.saturating_sub(icon),
+            x: to.x.within_limits_add(4),
+            y: to.y.within_limits_subtract(icon),
           },
         }))
       }
@@ -3613,8 +3617,8 @@ fn relative(stroke: &Stroke, origin: Point<i32>, scale: Scale) -> Result<Stroke,
       .map(|at| {
         let Ok(kept) = notes::scaled(
           Point {
-            x: at.x.saturating_sub(origin.x),
-            y: at.y.saturating_sub(origin.y),
+            x: at.x.within_limits_subtract(origin.x),
+            y: at.y.within_limits_subtract(origin.y),
           },
           scale,
         );
@@ -4010,9 +4014,9 @@ struct LocalRecognition;
 
 impl LocalRecognition {
   fn run<Value, Error>(
-    effect: impl console_operating_system_linux::Effect<Value, Error, Self>,
+    effect: impl console_operating_system::Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    console_operating_system::Effect::run(effect.provide_service(Self), &mut ())
   }
 }
 
@@ -4025,8 +4029,8 @@ impl RecognitionServices for LocalRecognition {
   }
 
   fn start(&mut self, command: &mut std::process::Command) -> std::io::Result<BoundToParent> {
-    console_operating_system_linux::Effect::run(
-      console_operating_system_process_supervision_local::alongside(),
+    console_operating_system::Effect::run(
+      console_operating_system::program_lifetime::alongside(),
       command,
     )
   }
@@ -4034,7 +4038,7 @@ impl RecognitionServices for LocalRecognition {
 
 #[must_use = "this effect does nothing until it is run"]
 fn installed_languages<Dependency: RecognitionServices>()
--> impl console_operating_system_linux::Effect<Vec<String>, Never, Dependency> {
+-> impl console_operating_system::Effect<Vec<String>, Never, Dependency> {
   |recognizer: &mut Dependency| {
     let Ok(mut asking) = Program::Tesseract.command();
 
@@ -4088,7 +4092,7 @@ fn text_layer<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
 #[must_use = "this effect does nothing until it is run"]
 fn recognize<Dependency: RecognitionServices>(
   asked: Recognition<'_>,
-) -> impl console_operating_system_linux::Effect<Option<BoundToParent>, Never, Dependency> {
+) -> impl console_operating_system::Effect<Option<BoundToParent>, Never, Dependency> {
   move |recognizer: &mut Dependency| recognize_text(asked, recognizer)
 }
 
@@ -4156,7 +4160,7 @@ fn page_text(lines: &[pages::Line]) -> Result<String, Never> {
 fn line_origin(line: &pages::Line, room: Size<u32>) -> Result<Point<i32>, Never> {
   let Ok(column) = appearance::column(room);
   let Ok(left) = fitted::<u32, i32>(column.left);
-  let Ok(down) = fitted::<u32, i32>(READING_EDGE.saturating_add(line.top));
+  let Ok(down) = fitted::<u32, i32>(READING_EDGE.within_limits_add(line.top));
 
   Ok(Point { x: left, y: down })
 }
@@ -4170,9 +4174,9 @@ fn nearest_line(
   Ok(lines.iter().min_by_key(|line| {
     let Ok(origin) = line_origin(line, room);
     let Ok(tall) = appearance.line_height(line.style);
-    let Ok(half) = fitted::<u32, i32>(tall.saturating_div(2));
+    let Ok(half) = fitted::<u32, i32>(tall.within_limits_divide(2));
 
-    origin.y.saturating_add(half).abs_diff(at.y)
+    origin.y.within_limits_add(half).abs_diff(at.y)
   }))
 }
 
@@ -4228,8 +4232,8 @@ fn centered_picture(pixels: Pixels, area: Size<u32>) -> Result<Shape, Never> {
     },
     area,
   );
-  let Ok(across) = fitted::<u32, i32>(area.width.saturating_sub(size.width).saturating_div(2));
-  let Ok(down) = fitted::<u32, i32>(area.height.saturating_sub(size.height).saturating_div(2));
+  let Ok(across) = fitted::<u32, i32>(area.width.within_limits_subtract(size.width).within_limits_divide(2));
+  let Ok(down) = fitted::<u32, i32>(area.height.within_limits_subtract(size.height).within_limits_divide(2));
 
   let Ok(picture) = Picture::rectangular(Point { x: across, y: down }, size, pixels);
   Ok(Shape::Picture(picture))
@@ -4247,11 +4251,11 @@ fn text_page_shapes(
 
   for line in lines {
     let Ok((font, weight)) = appearance.styled(line.style);
-    let Ok(down) = fitted::<u32, i32>(READING_EDGE.saturating_add(line.top));
+    let Ok(down) = fitted::<u32, i32>(READING_EDGE.within_limits_add(line.top));
 
     shapes.push(Shape::Text(Text {
       at: Point { x: left, y: down },
-      width: column.width.saturating_add(READING_EDGE),
+      width: column.width.within_limits_add(READING_EDGE),
       said: line.text.clone(),
       weight,
       font,
@@ -4336,8 +4340,8 @@ fn highlight_runs(
   let mut runs: Vec<(u32, std::ops::Range<u32>, Underline)> = annotations
     .notes
     .iter()
-    .filter(|note| note.spot.section == reader.section)
-    .filter_map(|note| match note.mark {
+    .reject(|note| note.spot.section != reader.section)
+    .flat_map(|note| match note.mark {
       Mark::Highlight { end } => Some((note.spot.block, note.spot.start..end, Underline::Filled)),
       Mark::Text { end, .. } => Some((note.spot.block, note.spot.start..end, Underline::Ruled)),
       Mark::Handwriting { .. } => None,
@@ -4377,14 +4381,14 @@ fn highlight_shapes(
 
   for line in lines {
     let Ok(wide) = length(&line.text);
-    let ends = line.start..line.start.saturating_add(wide);
+    let ends = line.start..line.start.within_limits_add(wide);
 
-    for (_, run, underline) in runs.iter().filter(|(block, _, _)| *block == line.block) {
+    for (_, run, underline) in runs.iter().reject(|(block, _, _)| *block != line.block) {
       let Ok(from) = console_core_number_conversion::index(
-        run.start.max(ends.start).saturating_sub(line.start),
+        run.start.max(ends.start).within_limits_subtract(line.start),
       );
       let Ok(to) =
-        console_core_number_conversion::index(run.end.min(ends.end).saturating_sub(line.start));
+        console_core_number_conversion::index(run.end.min(ends.end).within_limits_subtract(line.start));
 
       match (from < to, line.text.get(..from), line.text.get(..to)) {
         (true, Some(before), Some(through)) => {
@@ -4395,7 +4399,7 @@ fn highlight_shapes(
           let Ok(at) = offset(origin, Point { x: left, y: 0 });
 
           let size = Size {
-            width: right.saturating_sub(left),
+            width: right.within_limits_subtract(left),
             height: tall,
           };
           let Ok(shape) = marked_line_shape(underline, at, size, look);
@@ -4429,7 +4433,7 @@ fn marked_line_shape(
         at,
         Point {
           x: 0,
-          y: size.height.saturating_sub(2),
+          y: size.height.within_limits_subtract(2),
         },
       );
       let Ok(end) = offset(
@@ -4509,15 +4513,15 @@ fn on_the_frame(area: live_text::Area, frame: Panel) -> Result<(Point<i32>, Poin
   let Ok(left) = console_core_number_conversion::whole_i32(area.left.0 * wide);
   let Ok(right) = console_core_number_conversion::whole_i32((area.left.0 + area.width.0) * wide);
   let Ok(under) = console_core_number_conversion::whole_i32((area.top.0 + area.height.0) * tall);
-  let down = frame.at.y.saturating_add(under).saturating_add(2);
+  let down = frame.at.y.within_limits_add(under).within_limits_add(2);
 
   Ok((
     Point {
-      x: frame.at.x.saturating_add(left),
+      x: frame.at.x.within_limits_add(left),
       y: down,
     },
     Point {
-      x: frame.at.x.saturating_add(right),
+      x: frame.at.x.within_limits_add(right),
       y: down,
     },
   ))
@@ -4532,13 +4536,13 @@ fn cursor_shapes(
 ) -> Result<Vec<Shape>, Never> {
   let mut shapes = Vec::new();
 
-  for line in lines.iter().filter(|line| Some(line.block) == cursor) {
+  for line in lines.iter().reject(|line| Some(line.block) != cursor) {
     let Ok(origin) = line_origin(line, room);
     let Ok(tall) = reader.appearance.line_height(line.style);
 
     shapes.push(Shape::Panel(Panel {
       at: Point {
-        x: origin.x.saturating_sub(12),
+        x: origin.x.within_limits_subtract(12),
         y: origin.y,
       },
       size: Size {
@@ -4559,8 +4563,8 @@ fn segments(stroke: &Stroke, origin: Point<i32>, color: Oklch) -> Result<Vec<Sha
     .0
     .iter()
     .map(|at| Point {
-      x: at.x.saturating_add(origin.x),
-      y: at.y.saturating_add(origin.y),
+      x: at.x.within_limits_add(origin.x),
+      y: at.y.within_limits_add(origin.y),
     })
     .collect();
 
@@ -4575,7 +4579,7 @@ fn segments(stroke: &Stroke, origin: Point<i32>, color: Oklch) -> Result<Vec<Sha
     )],
     points_2 => points_2
       .windows(2)
-      .filter_map(|pair| match pair {
+      .flat_map(|pair| match pair {
         [from, to] => Some(Shape::Line(
           console_panel_user_interface::ui::shapes::Line {
             from: *from,
@@ -4602,7 +4606,7 @@ fn stroke_shapes(
   for note in annotations
     .notes
     .iter()
-    .filter(|note| note.spot.section == reader.section)
+    .reject(|note| note.spot.section != reader.section)
   {
     let Ok(origin) = match note.mark {
       Mark::Handwriting { .. } => reader.origin_on_page(note.spot, room),
@@ -4653,7 +4657,7 @@ fn note_font() -> Result<(Font, u32), Never> {
   let Ok(font) = font(SANS, NOTE_TEXT);
   let Ok(tall) = line_height_of(&font, Weight::Plain);
 
-  Ok((font, tall.saturating_mul(5).saturating_div(4)))
+  Ok((font, tall.within_limits_multiply(5).within_limits_divide(4)))
 }
 
 fn card_lines(text: &str, writing: Typing, wide: u32) -> Result<Vec<String>, Never> {
@@ -4697,7 +4701,7 @@ fn note_frames(
   for note in annotations
     .notes
     .iter()
-    .filter(|note| note.spot.section == reader.section)
+    .reject(|note| note.spot.section != reader.section)
   {
     let (end, text, popup) = match &note.mark {
       Mark::Text { end, text, popup } => (*end, text, *popup),
@@ -4724,7 +4728,7 @@ fn note_frames(
           width: NOTE_ICON,
           height: NOTE_ICON,
         },
-        round: Round(NOTE_ICON.saturating_div(2)),
+        round: Round(NOTE_ICON.within_limits_divide(2)),
         fill: Oklch::BLACK,
         edge: Edge::None,
       }),
@@ -4745,27 +4749,27 @@ fn note_frames(
 }
 
 fn card(text: &str, writing: Typing, place: RunPlace, room: Size<u32>) -> Result<Shown, Never> {
-  let wide = NOTE_WIDE.min(room.width.saturating_sub(READING_EDGE.saturating_mul(2)));
-  let close = NOTE_ICON.saturating_add(4);
+  let wide = NOTE_WIDE.min(room.width.within_limits_subtract(READING_EDGE.within_limits_multiply(2)));
+  let close = NOTE_ICON.within_limits_add(4);
   let Ok(lines) = card_lines(
     text,
     writing,
     wide
-      .saturating_sub(NOTE_PADDING.saturating_mul(2))
-      .saturating_sub(close),
+      .within_limits_subtract(NOTE_PADDING.within_limits_multiply(2))
+      .within_limits_subtract(close),
   );
   let Ok((_, line)) = note_font();
   let Ok(count) = fitted::<_, u32>(lines.len());
   let tall = NOTE_PADDING
-    .saturating_mul(2)
-    .saturating_add(line.saturating_mul(count.max(1)));
-  let Ok(across) = fitted::<u32, i32>(room.width.saturating_sub(wide));
+    .within_limits_multiply(2)
+    .within_limits_add(line.within_limits_multiply(count.max(1)));
+  let Ok(across) = fitted::<u32, i32>(room.width.within_limits_subtract(wide));
   let Ok(high) = fitted::<u32, i32>(tall);
-  let Ok(floor) = fitted::<u32, i32>(room.height.saturating_sub(8));
-  let below = place.bottom.saturating_add(6);
-  let down = match below.saturating_add(high).cmp(&floor) {
+  let Ok(floor) = fitted::<u32, i32>(room.height.within_limits_subtract(8));
+  let below = place.bottom.within_limits_add(6);
+  let down = match below.within_limits_add(high).cmp(&floor) {
     core::cmp::Ordering::Less | core::cmp::Ordering::Equal => below,
-    core::cmp::Ordering::Greater => place.top.saturating_sub(6).saturating_sub(high).max(0),
+    core::cmp::Ordering::Greater => place.top.within_limits_subtract(6).within_limits_subtract(high).max(0),
   };
   let at = Point {
     x: place.left.min(across).max(0),
@@ -4774,7 +4778,7 @@ fn card(text: &str, writing: Typing, place: RunPlace, room: Size<u32>) -> Result
   let Ok(close_at) = offset(
     at,
     Point {
-      x: wide.saturating_sub(close).saturating_sub(4),
+      x: wide.within_limits_subtract(close).within_limits_subtract(4),
       y: 4,
     },
   );
@@ -4796,7 +4800,7 @@ fn card(text: &str, writing: Typing, place: RunPlace, room: Size<u32>) -> Result
         width: close,
         height: close,
       },
-      round: Round(close.saturating_div(2)),
+      round: Round(close.within_limits_divide(2)),
       fill: Oklch::BLACK,
       edge: Edge::None,
     },
@@ -4847,8 +4851,8 @@ fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
         let Ok(at) = offset(
           icon.at,
           Point {
-            x: NOTE_ICON.saturating_sub(measured.width).saturating_div(2),
-            y: NOTE_ICON.saturating_sub(measured.height).saturating_div(2),
+            x: NOTE_ICON.within_limits_subtract(measured.width).within_limits_divide(2),
+            y: NOTE_ICON.within_limits_subtract(measured.height).within_limits_divide(2),
           },
         );
 
@@ -4881,13 +4885,13 @@ fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
             x: close
               .size
               .width
-              .saturating_sub(measured.width)
-              .saturating_div(2),
+              .within_limits_subtract(measured.width)
+              .within_limits_divide(2),
             y: close
               .size
               .height
-              .saturating_sub(measured.height)
-              .saturating_div(2),
+              .within_limits_subtract(measured.height)
+              .within_limits_divide(2),
           },
         );
 
@@ -4913,7 +4917,7 @@ fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
             card.at,
             Point {
               x: NOTE_PADDING,
-              y: NOTE_PADDING.saturating_add(row.saturating_mul(line)),
+              y: NOTE_PADDING.within_limits_add(row.within_limits_multiply(line)),
             },
           );
 
@@ -4922,7 +4926,7 @@ fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
             width: card
               .size
               .width
-              .saturating_sub(NOTE_PADDING.saturating_mul(2)),
+              .within_limits_subtract(NOTE_PADDING.within_limits_multiply(2)),
             said: said.clone(),
             weight: Weight::Plain,
             font: words.clone(),
@@ -4972,10 +4976,10 @@ fn rail_shapes(tools: Tools, room: Size<u32>, look: Look) -> Result<Vec<Shape>, 
     let Ok(at) = offset(
       button.at,
       Point {
-        x: RAIL_BUTTON.saturating_sub(measured.width).saturating_div(2),
+        x: RAIL_BUTTON.within_limits_subtract(measured.width).within_limits_divide(2),
         y: RAIL_BUTTON
-          .saturating_sub(measured.height)
-          .saturating_div(2),
+          .within_limits_subtract(measured.height)
+          .within_limits_divide(2),
       },
     );
 
@@ -5004,7 +5008,7 @@ fn footer(reader: &Reader, room: Size<u32>, look: Look) -> Result<Vec<Shape>, Ne
   let Ok(location) = reader.location();
   let Ok(column) = appearance::column(room);
   let Ok(left) = fitted::<u32, i32>(column.left);
-  let Ok(down) = fitted::<u32, i32>(room.height.saturating_sub(34));
+  let Ok(down) = fitted::<u32, i32>(room.height.within_limits_subtract(34));
   let reading = match &reader.live {
     LiveText::Recognizing { section, .. } => match section.cmp(&reader.section) {
       core::cmp::Ordering::Equal => "    Reading the page\u{2026}",
@@ -5073,13 +5077,13 @@ fn turn_bar_shapes(bar: Panel, turn: Turn, look: Look) -> Result<Vec<Shape>, Nev
       x: bar
         .size
         .width
-        .saturating_sub(measured.width)
-        .saturating_div(2),
+        .within_limits_subtract(measured.width)
+        .within_limits_divide(2),
       y: bar
         .size
         .height
-        .saturating_sub(measured.height)
-        .saturating_div(2),
+        .within_limits_subtract(measured.height)
+        .within_limits_divide(2),
     },
   );
   let Ok(arrow_2) = text_shape(arrow, at, style, look.ink);
@@ -5119,8 +5123,8 @@ fn zoom_shapes(look: Look) -> Result<Vec<Shape>, Never> {
     let Ok(at) = offset(
       button.at,
       Point {
-        x: CORNER.saturating_sub(measured.width).saturating_div(2),
-        y: CORNER.saturating_sub(measured.height).saturating_div(2),
+        x: CORNER.within_limits_subtract(measured.width).within_limits_divide(2),
+        y: CORNER.within_limits_subtract(measured.height).within_limits_divide(2),
       },
     );
     let Ok(letter) = text_shape(LETTER, at, style, look.ink);
@@ -5149,17 +5153,20 @@ struct Tools {
 fn look(wearing: &Wearing, appearance: Appearance) -> Result<Look, Never> {
   let Ok(ground) = appearance.ground(wearing);
   let Ok(ink) = appearance.ink(wearing);
+  let highlight = match appearance.background {
+    appearance::Paint::Desktop => wearing.fill,
+    appearance::Paint::Chosen(_) => {
+      let Ok(tint) = wearing.fill.at(ground.lightness * 0.8 + wearing.fill.lightness * 0.2);
+      tint
+    }
+  };
 
   Ok(Look {
     chrome: *wearing,
     ground,
     ink,
     pen: wearing.pink,
-    highlight: Oklch {
-      lightness: ground.lightness * 0.8 + 0.12,
-      chroma: 0.09,
-      hue: console_core_color::Hue(95.0),
-    },
+    highlight,
   })
 }
 
@@ -5222,8 +5229,9 @@ fn draw(app: &mut App, surface: &mut Surface) -> Result<(), SurfaceError> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
   use super::*;
-  use console_application_books::appearance::Paint;
+  use console_panel_user_interface::reading::appearance::Paint;
 
   #[test]
   fn a_book_that_lands_in_books_while_the_library_is_open_is_on_the_shelf()
@@ -5336,6 +5344,8 @@ mod tests {
     let Ok(on_the_desktop) = look(&wearing, Appearance::default());
 
     assert_eq!((on_sepia.ground, on_sepia.ink), (sepia, brown));
+    assert_eq!(on_the_desktop.highlight, wearing.fill);
+    assert_eq!(on_sepia.highlight.hue, wearing.fill.hue);
     assert_eq!(
       (on_the_desktop.ground, on_the_desktop.ink),
       (wearing.ground, wearing.text),
@@ -5356,13 +5366,13 @@ mod tests {
     let Ok(back) = turn_target(room, Turn::Back);
     let Ok(forward) = turn_target(room, Turn::Forward);
     let Ok(left) = fitted::<u32, i32>(column.left);
-    let Ok(middle) = fitted::<u32, i32>(room.height.saturating_div(2));
+    let Ok(middle) = fitted::<u32, i32>(room.height.within_limits_divide(2));
     let Ok(page_middle) =
-      fitted::<u32, i32>(column.left.saturating_add(column.width.saturating_div(2)));
-    let Ok(right_edge) = fitted::<u32, i32>(room.width.saturating_sub(4));
+      fitted::<u32, i32>(column.left.within_limits_add(column.width.within_limits_divide(2)));
+    let Ok(right_edge) = fitted::<u32, i32>(room.width.within_limits_subtract(4));
     let Ok(back_bar) = turn_bar(room, Turn::Back);
-    let Ok(half) = fitted::<u32, i32>(TURN_BAR.height.saturating_div(2));
-    let beside_the_rail = back_bar.at.y.saturating_add(half);
+    let Ok(half) = fitted::<u32, i32>(TURN_BAR.height.within_limits_divide(2));
+    let beside_the_rail = back_bar.at.y.within_limits_add(half);
 
     assert_eq!(
       back.covers(Point {
@@ -5380,7 +5390,7 @@ mod tests {
     );
     assert_eq!(
       back.covers(Point {
-        x: left.saturating_add(10),
+        x: left.within_limits_add(10),
         y: middle
       }),
       Ok(console_panel_user_interface::ui::shapes::Covers::No),
@@ -5392,7 +5402,7 @@ mod tests {
       "the bar is not the whole height"
     );
     assert!(
-      back.size.height < room.height.saturating_div(4),
+      back.size.height < room.height.within_limits_divide(4),
       "the bar is small"
     );
 
@@ -5426,7 +5436,7 @@ mod tests {
         let Ok(button) = rail_button(short, index);
 
         assert!(
-          button.at.y.saturating_add(36) < bar.at.y,
+          button.at.y.within_limits_add(36) < bar.at.y,
           "the rail stands clear of the bar that turns back"
         );
       }
@@ -5580,7 +5590,7 @@ mod tests {
     let Ok(at) = offset(
       origin,
       Point {
-        x: across.saturating_add(3),
+        x: across.within_limits_add(3),
         y: 10,
       },
     );
@@ -5683,8 +5693,8 @@ mod tests {
     let Ok(_update) = app.press(Rail::Tool(Tool::Pen), ROOM);
     let from = letter_on_the_page(&app, "money")?;
     let to = Point {
-      x: from.x.saturating_add(80),
-      y: from.y.saturating_add(4),
+      x: from.x.within_limits_add(80),
+      y: from.y.within_limits_add(4),
     };
     let Ok(()) = drag(&mut app, from, to);
     let written = kept(&app)?;
@@ -5762,7 +5772,7 @@ mod tests {
       &mut app,
       from,
       Point {
-        x: from.x.saturating_add(40),
+        x: from.x.within_limits_add(40),
         y: from.y,
       },
     );
@@ -5789,8 +5799,8 @@ mod tests {
     let Ok(drawn) = stroke_shapes(after, &app.annotations, ROOM, look);
     let Ok(offset) = notes::scaled(
       Point {
-        x: from.x.saturating_sub(was_2.x),
-        y: from.y.saturating_sub(was_2.y),
+        x: from.x.within_limits_subtract(was_2.x),
+        y: from.y.within_limits_subtract(was_2.y),
       },
       Scale {
         written: 22,
@@ -5809,8 +5819,8 @@ mod tests {
         | Shape::Clip(_) => None,
       }),
       Some(Some(Point {
-        x: now_2.x.saturating_add(offset.x),
-        y: now_2.y.saturating_add(offset.y)
+        x: now_2.x.within_limits_add(offset.x),
+        y: now_2.y.within_limits_add(offset.y)
       })),
       "the stroke starts where it did beside the word, grown with the text"
     );
@@ -5905,7 +5915,7 @@ mod tests {
     let Ok(_update) = app.press(Rail::Tool(Tool::Pen), ROOM);
     let from = letter_on_the_page(&app, "money")?;
     let to = Point {
-      x: from.x.saturating_add(80),
+      x: from.x.within_limits_add(80),
       y: from.y,
     };
     let Ok(()) = drag(&mut app, from, to);
@@ -5917,8 +5927,8 @@ mod tests {
 
     let Ok(_update) = app.press(Rail::Tool(Tool::Eraser), ROOM);
     let away = Point {
-      x: from.x.saturating_add(200),
-      y: from.y.saturating_sub(60),
+      x: from.x.within_limits_add(200),
+      y: from.y.within_limits_subtract(60),
     };
     let Ok(()) = drag(&mut app, away, away);
 
@@ -5931,8 +5941,8 @@ mod tests {
     let Ok(()) = drag(
       &mut app,
       Point {
-        x: from.x.saturating_add(40),
-        y: from.y.saturating_add(3),
+        x: from.x.within_limits_add(40),
+        y: from.y.within_limits_add(3),
       },
       word,
     );
@@ -6021,8 +6031,8 @@ mod tests {
     offset(
       panel.at,
       Point {
-        x: panel.size.width.saturating_div(2),
-        y: panel.size.height.saturating_div(2),
+        x: panel.size.width.within_limits_divide(2),
+        y: panel.size.height.within_limits_divide(2),
       },
     )
   }
@@ -6205,8 +6215,8 @@ mod tests {
     let Ok(top) = console_core_number_conversion::whole_i32(area.top.0 * f64::from(tall));
 
     Ok(Point {
-      x: left.x.saturating_add(4),
-      y: frame_2.at.y.saturating_add(top).saturating_add(6),
+      x: left.x.within_limits_add(4),
+      y: frame_2.at.y.within_limits_add(top).within_limits_add(6),
     })
   }
 

@@ -75,18 +75,10 @@ impl Ord for Name<'_> {
 impl<'a> Name<'a> {
   #[inline]
   pub fn new(data: &'a [u8]) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    Ok(match Membership::from(data.contains(&b'#')) {
-      Membership::Excluded => {
-        let Ok(name) = Self::new_unescaped(data);
-
-        Some(name)
-      }
-      Membership::Included => {
-        let Ok(name) = Self::new_escaped(data);
-
-        name
-      }
-    })
+    match data.iter().find(|byte| **byte == b'#') {
+      Some(b'#') => Self::new_escaped(data),
+      _ => Self::new_unescaped(data).map(Some),
+    }
   }
 
   #[inline]
@@ -219,20 +211,6 @@ pub(crate) fn skip_name_like(
       Ok(Some(()))
     }
     NameSyntax::Bare => r.forward_while_1(name_byte),
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }
 

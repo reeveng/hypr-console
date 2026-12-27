@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::fmt;
 use std::ops::Range;
 
@@ -217,7 +218,7 @@ impl<S: SvgOutput> fmt::Write for XmlTextOutput<'_, S> {
 
         while start < bytes.len() {
             let mut end = start
-                .saturating_add(MAX_PLAIN_FRAGMENT_BYTES)
+                .within_limits_add(MAX_PLAIN_FRAGMENT_BYTES)
                 .min(bytes.len());
 
             while !value.is_char_boundary(end) {
@@ -475,7 +476,7 @@ impl<'a> BoundedSvgOutput<'a> {
             ::core::cmp::Ordering::Less => {},
         }
 
-        self.work_until_observation = self.work_until_observation.saturating_sub(bytes);
+        self.work_until_observation = self.work_until_observation.within_limits_subtract(bytes);
         Ok(())
     }
 
@@ -593,7 +594,7 @@ mod tests {
     #[test]
     fn xml_text_output_matches_scalar_normalization_across_unicode_and_fragments() {
         let mut logical = String::from("]]\0> &< ]\u{fffe}]\u{ffff}> ");
-        logical.extend((0..=0x10ffff).filter_map(char::from_u32));
+        logical.extend((0..=0x10ffff).flat_map(char::from_u32));
         logical.push_str("]]\u{1f}> &<");
         let expected = crate::xml::strip_forbidden_xml_1_0_chars(&logical)
             .replace('&', "&amp;")

@@ -10,6 +10,7 @@
 //! The capture is the device's own answer -- `just capture` writes it off the
 //! machine -- so asking it here is the last moment that drift is cheap.
 
+use console_core_iteration::reject::*;
 use console_input_gamepad::GamepadError;
 use console_input_gamepad::capture::load_capture;
 use console_input_gamepad::targets::ASKED;
@@ -51,7 +52,7 @@ fn nothing_else_on_the_device_is_wearing_a_targets_numbers() -> Result<(), Gamep
 
     let wearing: Vec<&str> = every
       .values()
-      .filter(|told| told.vendor == identity.vendor && told.product == identity.product)
+      .reject(|told| told.vendor != identity.vendor || told.product != identity.product)
       .map(|told| told.name.as_str())
       .collect();
 

@@ -32,6 +32,10 @@
 //! for one: `console-machine` takes one value or two by which setting it is
 //! told, and `console-sound-effect` a sound or `--list`.
 //!
+//! Subcommands can return a `Reason` for invalid input, including a named
+//! `Operand` and the value it rejected. `CommandLine::validate` supplies the
+//! same program name and usage as `exactly` for those failures.
+//!
 //! `run_main` is a program's edge, written once. A program's `main` reads its
 //! words, hands them to the function that decides what they ask, and runs
 //! what that answers; a refusal is printed with the usage under it and is the
@@ -49,6 +53,8 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
+
+use console_core_iteration::reject::*;
 
 extern crate alloc;
 #[cfg(feature = "std")]
@@ -145,6 +151,15 @@ pub enum Presence {
   Absent,
 }
 
+impl From<bool> for Presence {
+  fn from(supplied: bool) -> Self {
+    match supplied {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reason {
   HelpRequest,
@@ -156,6 +171,17 @@ pub enum Reason {
   MissingFlag(Vec<&'static str>),
   MissingOperands(Vec<&'static str>),
   InvalidValue { of: &'static str, value: String },
+}
+
+pub struct Operand(pub &'static str);
+
+impl Operand {
+  pub fn invalid<T>(self, value: &str) -> Result<T, Reason> {
+    Err(Reason::InvalidValue {
+      of: self.0,
+      value: value.to_string(),
+    })
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -408,12 +434,7 @@ impl<S: Copy> CommandLine<S> {
   }
 
   pub fn presence(&self, flag: Flag) -> Result<Presence, Never> {
-    Ok(
-      match Membership::from(self.values.contains_key(flag.spelling)) {
-        Membership::Included => Presence::Present,
-        Membership::Excluded => Presence::Absent,
-      },
-    )
+    Ok(Presence::from(self.values.contains_key(flag.spelling)))
   }
 
   pub fn value(&self, flag: Flag) -> Result<Option<&str>, Never> {
@@ -451,7 +472,7 @@ impl<S: Copy> CommandLine<S> {
   pub fn one_of(&self, choices: &[Flag]) -> Result<Flag, ValidationError> {
     let mut present = choices
       .iter()
-      .filter(|flag| self.values.contains_key(flag.spelling));
+      .reject(|flag| !self.values.contains_key(flag.spelling));
 
     let choice = match (present.next(), present.next()) {
       (Some(flag), None) => Ok(*flag),
@@ -461,11 +482,7 @@ impl<S: Copy> CommandLine<S> {
       )),
     };
 
-    choice.map_err(|reason| {
-      let Ok(refusal) = self.refusal(reason);
-
-      refusal
-    })
+    self.validate(choice)
   }
 
   pub fn exactly<const N: usize>(
@@ -480,11 +497,7 @@ impl<S: Copy> CommandLine<S> {
       )),
     };
 
-    count.map_err(|reason| {
-      let Ok(refusal) = self.refusal(reason);
-
-      refusal
-    })
+    self.validate(count)
   }
 
   pub fn parsed<T: FromStr>(&self, flag: Flag) -> Result<Option<T>, ValidationError> {
@@ -504,6 +517,14 @@ impl<S: Copy> CommandLine<S> {
         }
       },
     }
+  }
+
+  pub fn validate<T>(&self, result: Result<T, Reason>) -> Result<T, ValidationError> {
+    result.map_err(|reason| {
+      let Ok(refusal) = self.refusal(reason);
+
+      refusal
+    })
   }
 
   pub fn refusal(&self, reason: Reason) -> Result<ValidationError, Never> {
@@ -634,7 +655,7 @@ pub fn usage<S: Subcommand>(command: &Command) -> Result<String, Never> {
       flag_rows,
     ]
     .into_iter()
-    .filter(|part| !part.is_empty())
+    .reject(|part| part.is_empty())
     .collect::<Vec<String>>()
     .join("\n\n"),
   )
@@ -715,20 +736,6 @@ impl ::core::convert::From<bool> for PrefixMatch {
     match prefix_matches {
       true => Self::Found,
       false => Self::NotFound,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

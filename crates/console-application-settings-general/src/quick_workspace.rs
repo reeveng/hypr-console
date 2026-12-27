@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use console_compositor::DispatchResult;
 use console_compositor::quick_workspace::{
   self, AppSelection, Applications, Assignment, WorkspaceServices,
@@ -7,7 +8,7 @@ use console_core_controls::Switch;
 
 use console_core_never::Never;
 
-use console_notifications::{Application, notify, saying::Delivery};
+use console_notifications_client::{Application, notify, saying::Delivery};
 use console_panel_user_interface::page::{Aside, Handler, Row};
 
 use console_application_settings_controls::rows::Chosen;
@@ -51,7 +52,7 @@ pub fn rows_with<P: crate::General>(
     .chain(
       workspaces
         .keys()
-        .filter(|name| name.as_str() != quick_workspace::NAME)
+        .reject(|name| name.as_str() == quick_workspace::NAME)
         .cloned(),
     )
     .collect::<std::collections::BTreeSet<_>>();

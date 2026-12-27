@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagram_theme::{
@@ -135,14 +136,14 @@ impl ClassRelationThemePlan {
         )?;
         let static_winner_rules = style
             .winner_rule_properties()
-            .filter(|(property, _)| {
-                (!matches!(
+            .reject(|(property, _)| {
+                !(!matches!(
                     property,
                     ResolvedStyleProperty::Fill | ResolvedStyleProperty::Stroke
                 ) || !mermaid_owns_stroke)
-                    && (*property != ResolvedStyleProperty::StrokeWidth
+                    || !(*property != ResolvedStyleProperty::StrokeWidth
                         || !mermaid_owns_stroke_width)
-                    && (*property != ResolvedStyleProperty::Fill
+                    || !(*property != ResolvedStyleProperty::Fill
                         || matches!(
                             style.stroke_resolution().specified(),
                             Specified::Unspecified
@@ -153,7 +154,7 @@ impl ClassRelationThemePlan {
         node_plan.resolve_static(theme_2, work_meter)?;
         let ordinal_rule_targets = theme_2
             .family_rules()
-            .filter_map(|(_, rule)| rule.ordinal().is_some().then_some(rule.target()))
+            .flat_map(|(_, rule)| rule.ordinal().is_some().then_some(rule.target()))
             .collect::<BTreeSet<_>>();
         let mut ordinal_winner_rules = BTreeSet::new();
 

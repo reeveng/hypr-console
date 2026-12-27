@@ -12,6 +12,27 @@ pub(crate) struct Cabac<'a> {
   ctx: [u8; 1024],
 }
 
+fn initialized_context(
+  qp: i32,
+  InitializedContextArguments { slope, intercept }: InitializedContextArguments,
+) -> std::result::Result<u8, Never> {
+  let pre = i32::from(slope)
+    .wrapping_mul(qp)
+    .wrapping_shr(4)
+    .wrapping_add(i32::from(intercept))
+    .clamp(1, 126);
+  let state = match pre {
+    1..=63 => 63_i32.wrapping_sub(pre).wrapping_shl(1),
+    _ => pre.wrapping_sub(64).wrapping_shl(1) | 1,
+  };
+  wrapped::<_, u8>(state)
+}
+
+struct InitializedContextArguments {
+  slope: i8,
+  intercept: i8,
+}
+
 impl<'a> Cabac<'a> {
   pub(crate) fn new(
     data: &'a [u8],
@@ -28,16 +49,7 @@ impl<'a> Cabac<'a> {
     let qp = slice_qp.clamp(0, 51);
 
     for (context, &(slope, intercept)) in ctx.iter_mut().zip(table) {
-      let pre = i32::from(slope)
-        .wrapping_mul(qp)
-        .wrapping_shr(4)
-        .wrapping_add(i32::from(intercept))
-        .clamp(1, 126);
-      let state = match pre {
-        1..=63 => 63_i32.wrapping_sub(pre).wrapping_shl(1),
-        _ => pre.wrapping_sub(64).wrapping_shl(1) | 1,
-      };
-      let Ok(value) = wrapped::<_, u8>(state);
+      let Ok(value) = initialized_context(qp, self::InitializedContextArguments { slope, intercept });
       *context = value;
     }
 
@@ -95,6 +107,17 @@ impl<'a> Cabac<'a> {
 mod tests {
   use super::*;
 
+  fn context_at(ctx: &[u8; 1024], at: u32) -> ::core::result::Result<u8, crate::error::Error> {
+    let Ok(position) = index(at);
+
+    match ctx.get(position) {
+      Some(indexed_value) => Ok(*indexed_value),
+      None => Err(crate::error::Error::Invalid(
+        ::core::convert::From::from("index or range outside the buffer"),
+      )),
+    }
+  }
+
   #[test]
   fn context_init_formula() -> ::core::result::Result<(), crate::error::Error> {
     let c = Cabac::new(&[0, 0, 0, 0], BytePosition(0), 26, 3)?;
@@ -106,27 +129,11 @@ mod tests {
       u8::wrapping_shl(46, 1_u32)
     );
 
-    assert_eq!(
-      *match <[_]>::get(&c.ctx, 60) {
-        ::core::option::Option::Some(indexed_value) => indexed_value,
-        ::core::option::Option::None =>
-          return ::core::result::Result::Err(crate::error::Error::Invalid(
-            ::core::convert::From::from("index or range outside the buffer")
-          )),
-      },
-      u8::wrapping_shl(22, 1_u32)
-    );
+    let context_60 = context_at(&c.ctx, 60)?;
+    assert_eq!(context_60, u8::wrapping_shl(22, 1_u32));
 
-    assert_eq!(
-      *match <[_]>::get(&c.ctx, 70) {
-        ::core::option::Option::Some(indexed_value) => indexed_value,
-        ::core::option::Option::None =>
-          return ::core::result::Result::Err(crate::error::Error::Invalid(
-            ::core::convert::From::from("index or range outside the buffer")
-          )),
-      },
-      u8::wrapping_shl(52, 1_u32)
-    );
+    let context_70 = context_at(&c.ctx, 70)?;
+    assert_eq!(context_70, u8::wrapping_shl(52, 1_u32));
     ::core::result::Result::Ok(())
   }
 

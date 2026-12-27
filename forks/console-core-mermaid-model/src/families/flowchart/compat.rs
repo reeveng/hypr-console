@@ -1,5 +1,6 @@
 //! Pure Mermaid-compatible JSON projection of declared family data.
 
+use console_core_iteration::reject::*;
 use super::{FlowEdge, FlowchartModel};
 use crate::presentation::compat::{CompatJsonMetadata, CompatProjectionError};
 use crate::warnings::{FLOWCHART_EXPLICIT_DIRECTION_WARNING_RULE_ID, legacy_warning_messages};
@@ -14,7 +15,7 @@ pub fn project(
     let step_duration = match flowchart_config
         .and_then(|config| config.get("stepDuration"))
         .and_then(Value::as_f64)
-        .filter(|duration| duration.is_finite() && *duration > 0.0) {
+        .reject(|duration| !duration.is_finite() || !(*duration > 0.0)) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 1.0,
     };
@@ -44,7 +45,7 @@ pub fn project(
                         if let Some(step) = edge_2
                             .get("step")
                             .and_then(Value::as_f64)
-                            .filter(|step| FlowEdge::is_valid_step(*step))
+                            .reject(|step| !FlowEdge::is_valid_step(*step))
                         {
                             edge_2.insert("step".to_string(), positive_number(step));
                             edge_2.insert("stepCount".to_string(), positive_number(step_count));

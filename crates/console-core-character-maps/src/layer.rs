@@ -7,6 +7,7 @@
 //! missing answer: a file that decides a code and has nothing to say about it
 //! is not asked again below.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -38,7 +39,7 @@ pub(crate) struct Layer {
 }
 
 fn bucket(buckets: &[Vec<Span<Cid>>; 4], width: u8) -> Result<Option<&[Span<Cid>]>, Never> {
-  let Ok(at) = index(width.saturating_sub(1));
+  let Ok(at) = index(width.within_limits_subtract(1));
 
   Ok(match width {
     0 => None,
@@ -63,7 +64,7 @@ fn bucket_mut(
   buckets: &mut [Vec<Span<Cid>>; 4],
   width: u8,
 ) -> Result<Option<&mut Vec<Span<Cid>>>, Never> {
-  let Ok(at) = index(width.saturating_sub(1));
+  let Ok(at) = index(width.within_limits_subtract(1));
 
   Ok(match width {
     0 => None,

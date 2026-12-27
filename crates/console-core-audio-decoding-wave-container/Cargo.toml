@@ -10,6 +10,7 @@ name = "console_core_audio_decoding_wave_container"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 extended = "0.1.0"
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
 console-core-audio-decoding-metadata = { workspace = true, features = ["playback"] }

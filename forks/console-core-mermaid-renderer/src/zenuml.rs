@@ -1,5 +1,7 @@
 //! Headless ZenUML geometry derived from the selected ZenUML Core SVG pipeline.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 mod theme;
 
 use crate::Result;
@@ -62,8 +64,8 @@ pub(crate) fn resolve_zenuml_title<'a>(
     model
         .title
         .as_deref()
-        .filter(|title| !title.is_empty())
-        .or_else(|| diagram_title.filter(|title| !title.is_empty()))
+        .reject(|title| title.is_empty())
+        .or_else(|| diagram_title.reject(|title| title.is_empty()))
 }
 
 #[derive(Debug, Default)]
@@ -83,7 +85,7 @@ impl ZenumlTypography {
             font_size: config
                 .get("fontSize")
                 .and_then(crate::config::json_f64_css_px)
-                .filter(|size| *size > 0.0),
+                .reject(|size| !(*size > 0.0)),
         }
     }
 
@@ -1063,9 +1065,9 @@ fn frame_padding(frame: &FragmentFrame) -> (f64, f64) {
         let child_depth = match frame
             .children
             .iter()
-            .filter(|child| {
+            .reject(|child| {
                 let child_edge = if left { &child.left } else { &child.right };
-                child_edge == edge
+                child_edge != edge
             })
             .map(|child| longest_path(child, left))
             .max() {
@@ -1131,7 +1133,7 @@ fn fragment_frame(statement: &ZenumlStatement, positions: &HashMap<String, f64>)
 
     let mut ordered = names
         .into_iter()
-        .filter_map(|name| positions.get(&name).copied().map(|x| (x, name)))
+        .flat_map(|name| positions.get(&name).copied().map(|x| (x, name)))
         .collect::<Vec<_>>();
     ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
     FragmentFrame {
@@ -1194,8 +1196,8 @@ fn self_message_extra_width(
     collect_message_constraints(&model.statements, &mut constraints);
     constraints
         .into_iter()
-        .filter(|constraint| constraint.from == constraint.to)
-        .filter_map(
+        .reject(|constraint| constraint.from != constraint.to)
+        .flat_map(
             |MessageConstraint {
                  from,
                  label,
@@ -1314,7 +1316,7 @@ impl VerticalLayoutBuilder<'_> {
         }
 
         let mut cursor = start_top + STATEMENT_MARGIN;
-        let mut separators = Vec::with_capacity(statements.len().saturating_sub(1));
+        let mut separators = Vec::with_capacity(statements.len().within_limits_subtract(1));
 
         for (index, statement) in statements.iter().enumerate() {
             match index {
@@ -1361,7 +1363,7 @@ impl VerticalLayoutBuilder<'_> {
         });
         let comment_index = parsed_comment
             .as_ref()
-            .filter(|comment| !comment.text.is_empty())
+            .reject(|comment| comment.text.is_empty())
             .map(|comment| {
                 let fragment_comment = matches!(
                     &statement.kind,
@@ -1577,7 +1579,7 @@ impl VerticalLayoutBuilder<'_> {
                 if *fragment_kind == ZenumlFragmentKind::Parallel {
                     let left_name = names
                         .iter()
-                        .filter(|name| self.positions.contains_key(*name))
+                        .reject(|name| !self.positions.contains_key(*name))
                         .min_by(|left, right| self.position(left).total_cmp(&self.position(right)));
                     let inset = match left_name
                         .map(|name| padding.0 + self.half_width(name)) {
@@ -1772,7 +1774,7 @@ impl VerticalLayoutBuilder<'_> {
         };
         self.leave_occurrence(to);
 
-        match assignment.filter(|_| !is_self) {
+        match assignment.reject(|_| is_self) {
             Some(assignment_2) => {
                 cursor += ASSIGNMENT_RETURN_HEIGHT;
                 let (return_from_x, return_to_x) = self.sync_assignment_return_endpoints(
@@ -1945,7 +1947,7 @@ impl VerticalLayoutBuilder<'_> {
     ) -> (f64, f64) {
         let mut participant_names = names
             .iter()
-            .filter(|name| self.positions.contains_key(*name))
+            .reject(|name| !self.positions.contains_key(*name))
             .map(String::as_str)
             .collect::<Vec<_>>();
 
@@ -1977,7 +1979,7 @@ impl VerticalLayoutBuilder<'_> {
             .strip_prefix('[')
             .and_then(|label_3| label_3.strip_suffix(']'))
             .map(str::trim)
-            .filter(|label_4| !label_4.is_empty() && *label_4 != "else")
+            .reject(|label_4| label_4.is_empty() || *label_4 == "else")
             .map(str::to_string);
         let inner_label_width = inner_label.as_ref().map(|label_5| {
             let label_6 = resolve_zenuml_emojis_in_text(label_5);
@@ -1987,7 +1989,7 @@ impl VerticalLayoutBuilder<'_> {
         });
         let (keyword, detail) = label
             .split_once(' ')
-            .filter(|_| !label.starts_with('[') && !label.starts_with("finally"))
+            .reject(|_| label.starts_with('[') || label.starts_with("finally"))
             .map_or((None, None), |(keyword, detail)| {
                 (Some(keyword.to_string()), Some(detail.to_string()))
             });
@@ -2045,7 +2047,7 @@ impl VerticalLayoutBuilder<'_> {
         {
             match self.active_occurrences.get_mut(participant) {
                 Some(depth) => {
-                    *depth = depth.saturating_sub(1);
+                    *depth = depth.within_limits_subtract(1);
                     if *depth == 0 {
                         self.active_occurrences.remove(participant);
                     }
@@ -2082,7 +2084,7 @@ impl VerticalLayoutBuilder<'_> {
             raw_from + sender_depth as f64 * OCCURRENCE_BAR_SIDE_WIDTH
         } else {
             raw_from - OCCURRENCE_BAR_SIDE_WIDTH
-                + sender_depth.saturating_sub(1) as f64 * OCCURRENCE_BAR_SIDE_WIDTH
+                + sender_depth.within_limits_subtract(1) as f64 * OCCURRENCE_BAR_SIDE_WIDTH
         };
         let to_x = match style {
             ZenumlMessageStyle::Synchronous => {
@@ -2137,7 +2139,7 @@ impl VerticalLayoutBuilder<'_> {
                     raw_from
                 },
                 _ => {
-                    raw_from + from_layers.saturating_sub(1) as f64 * OCCURRENCE_BAR_SIDE_WIDTH
+                    raw_from + from_layers.within_limits_subtract(1) as f64 * OCCURRENCE_BAR_SIDE_WIDTH
                         - OCCURRENCE_BAR_SIDE_WIDTH
                 },
             }
@@ -2149,7 +2151,7 @@ impl VerticalLayoutBuilder<'_> {
         } else if to_layers == 0 {
             raw_to
         } else {
-            raw_to + to_layers.saturating_sub(1) as f64 * OCCURRENCE_BAR_SIDE_WIDTH
+            raw_to + to_layers.within_limits_subtract(1) as f64 * OCCURRENCE_BAR_SIDE_WIDTH
                 - OCCURRENCE_BAR_SIDE_WIDTH
         };
         (from_x, to_x)
@@ -2207,7 +2209,7 @@ impl VerticalLayoutBuilder<'_> {
                 sender_x
             },
             _ => {
-                let nested_offset = sender_depth.saturating_sub(1) as f64 * OCCURRENCE_BAR_SIDE_WIDTH;
+                let nested_offset = sender_depth.within_limits_subtract(1) as f64 * OCCURRENCE_BAR_SIDE_WIDTH;
                 sender_x
                     + nested_offset
                     + if left_to_right {
@@ -2301,7 +2303,7 @@ fn layout_groups(participants: &[ZenumlParticipantLayout], height: f64) -> Vec<Z
 
     grouped
         .into_iter()
-        .filter_map(|(name, members)| {
+        .flat_map(|(name, members)| {
             let left = members
                 .iter()
                 .map(|participant| participant.x - participant.width / 2.0)
@@ -2335,7 +2337,7 @@ fn parse_comment(raw: &str) -> ParsedComment {
         .collect::<HashSet<_>>();
     let common_styles = common
         .iter()
-        .filter(|value| !is_colon_emoji(value) && !common_emoji_names.contains(value.as_str()))
+        .reject(|value| is_colon_emoji(value) || common_emoji_names.contains(value.as_str()))
         .map(String::as_str)
         .collect::<Vec<_>>();
     let mut comment_style = BTreeMap::new();
@@ -2428,7 +2430,7 @@ fn parse_comment_style_prefix(input: &str) -> (Vec<String>, Vec<String>, Vec<Str
             input[::core::primitive::usize::wrapping_add(cursor, 1)..end]
                 .split(',')
                 .map(str::trim)
-                .filter(|value| !value.is_empty())
+                .reject(|value| value.is_empty())
                 .map(str::to_string),
         );
         cursor = end.wrapping_add(1);
@@ -2478,7 +2480,7 @@ fn is_zenuml_css_color(value: &str) -> bool {
 fn resolve_bracket_emojis(values: &[String]) -> Vec<(String, &'static str)> {
     values
         .iter()
-        .filter_map(|value| {
+        .flat_map(|value| {
             let forced = is_colon_emoji(value);
             let name = if forced {
                 &value[1..value.len().wrapping_sub(1)]
@@ -2513,7 +2515,7 @@ pub(crate) fn resolve_zenuml_emojis_in_text(text: &str) -> String {
         let values = raw
             .split(',')
             .map(str::trim)
-            .filter(|value| !value.is_empty())
+            .reject(|value| value.is_empty())
             .map(str::to_string)
             .collect::<Vec<_>>();
         let emojis = resolve_bracket_emojis(&values);

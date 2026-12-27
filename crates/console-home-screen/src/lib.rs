@@ -20,6 +20,8 @@
 //! answers the empty square that asks for one. All three are held to what this
 //! says.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -114,6 +116,27 @@ fn save_layout(
   let Ok(there) = file(home, other);
   let Ok(held) = console_core_atomic_writes::read(&there).run(files);
 
+  let saving = Saving {
+    home,
+    other,
+    there: &there,
+    layout,
+  };
+  follow_other(saving, held, files)
+}
+
+struct Saving<'a> {
+  home: &'a Path,
+  other: console_screen::Shape,
+  there: &'a Path,
+  layout: &'a HomeScreen,
+}
+
+fn follow_other(
+  saving: Saving<'_>,
+  held: Stored,
+  files: &mut (impl Reader + Writer),
+) -> Result<(), Unkept> {
   let theirs = match held {
     Stored::Text(said) => {
       let Ok(theirs) = HomeScreen::read(&said);
@@ -121,9 +144,21 @@ fn save_layout(
       theirs
     }
     Stored::Absent => return Ok(()),
-    Stored::Failed(fault) => return Err(Unkept::Unread(there, fault)),
+    Stored::Failed(fault) => return Err(Unkept::Unread(saving.there.to_path_buf(), fault)),
   };
 
+  write_followed(saving, theirs, files)
+}
+
+fn write_followed(
+  saving: Saving<'_>,
+  theirs: HomeScreen,
+  files: &mut (impl Reader + Writer),
+) -> Result<(), Unkept> {
+  let home = saving.home;
+  let other = saving.other;
+  let there = saving.there;
+  let layout = saving.layout;
   let mut current = theirs.clone();
   let Ok(()) =
     current.update_application_names(|name| layout.where_(name).is_ok_and(|spot| spot.is_some()));
@@ -132,7 +167,7 @@ fn save_layout(
 
   match LayoutChange::from(followed == theirs) {
     LayoutChange::Unchanged => Ok(()),
-    LayoutChange::Different => written(&there, &followed, files),
+    LayoutChange::Different => written(there, &followed, files),
   }
 }
 
@@ -326,40 +361,62 @@ pub fn moved(spot: Spot, way: Way, panes: u32, shape: Shape) -> Result<Spot, Nev
 
   Ok(match way {
     Way::Up => Spot {
-      row: spot.row.saturating_sub(1),
+      row: spot.row.within_limits_subtract(1),
       ..spot
     },
     Way::Down => Spot {
-      row: spot.row.saturating_add(1).min(rows.saturating_sub(1)),
+      row: spot.row.within_limits_add(1).min(rows.within_limits_subtract(1)),
       ..spot
     },
-    Way::Left => match (spot.column, spot.pane) {
-      (0, 0) => spot,
-      (0, pane) => Spot {
-        pane: pane.saturating_sub(1),
-        column: columns.saturating_sub(1),
-        ..spot
-      },
-      (column, _) => Spot {
-        column: column.saturating_sub(1),
-        ..spot
-      },
-    },
-    Way::Right => {
-      let at = spot.column.saturating_add(1);
-      let after = spot.pane.saturating_add(1);
+    Way::Left => {
+      let Ok(moved) = moved_left(spot, columns);
 
-      match (at >= columns, after >= panes) {
-        (true, true) => spot,
-        (true, false) => Spot {
-          pane: after,
-          column: 0,
-          ..spot
-        },
-        (false, true) | (false, false) => Spot { column: at, ..spot },
-      }
+      moved
+    }
+    Way::Right => {
+      let Ok(moved) = moved_right(spot, self::MovedRightArguments { columns, panes });
+
+      moved
     }
   })
+}
+
+fn moved_left(spot: Spot, columns: u32) -> Result<Spot, Never> {
+  Ok(match (spot.column, spot.pane) {
+    (0, 0) => spot,
+    (0, pane) => Spot {
+      pane: pane.within_limits_subtract(1),
+      column: columns.within_limits_subtract(1),
+      ..spot
+    },
+    (column, _) => Spot {
+      column: column.within_limits_subtract(1),
+      ..spot
+    },
+  })
+}
+
+fn moved_right(
+  spot: Spot,
+  MovedRightArguments { columns, panes }: MovedRightArguments,
+) -> Result<Spot, Never> {
+  let at = spot.column.within_limits_add(1);
+  let after = spot.pane.within_limits_add(1);
+
+  Ok(match (at >= columns, after >= panes) {
+    (true, true) => spot,
+    (true, false) => Spot {
+      pane: after,
+      column: 0,
+      ..spot
+    },
+    (false, true) | (false, false) => Spot { column: at, ..spot },
+  })
+}
+
+struct MovedRightArguments {
+  columns: u32,
+  panes: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -370,8 +427,8 @@ pub enum Along {
 
 pub fn paned(spot: Spot, along: Along, panes: u32) -> Result<Spot, Never> {
   let pane = match along {
-    Along::Before => spot.pane.saturating_sub(1),
-    Along::After => spot.pane.saturating_add(1).min(panes.saturating_sub(1)),
+    Along::Before => spot.pane.within_limits_subtract(1),
+    Along::After => spot.pane.within_limits_add(1).min(panes.within_limits_subtract(1)),
   };
 
   Ok(Spot { pane, ..spot })
@@ -443,33 +500,47 @@ impl HomeScreen {
     let mut placed = BTreeMap::new();
 
     for line in said.lines() {
-      let mut fields = line.split('\t');
+      let Ok(()) = read_line(&mut placed, line);
+    }
 
-      let (pane, row, column, name) =
-        match (fields.next(), fields.next(), fields.next(), fields.next()) {
-          (Some(pane), Some(row), Some(column), Some(name)) => (pane, row, column, name),
-          (None, _, _, _) | (_, None, _, _) | (_, _, None, _) | (_, _, _, None) => {
-            continue;
-          }
-        };
+    Ok(HomeScreen { placed })
+  }
+}
 
-      let (pane_3, row_3, column_3) = match (
-        pane.trim().parse::<u32>(),
-        row.trim().parse::<u32>(),
-        column.trim().parse::<u32>(),
-      ) {
-        (Ok(pane_2), Ok(row_2), Ok(column_2)) => (pane_2, row_2, column_2),
-        (Err(_not_a_number), _, _) | (_, Err(_not_a_number), _) | (_, _, Err(_not_a_number)) => {
-          continue;
-        }
-      };
+fn read_line(placed: &mut BTreeMap<Spot, String>, line: &str) -> Result<(), Never> {
+  let mut fields = line.split('\t');
+  let Ok(fields_2) = four_fields(&mut fields);
 
+  match fields_2 {
+    Some(values) => read_numbers(placed, values),
+    None => Ok(()),
+  }
+}
+
+fn four_fields<'a>(
+  fields: &mut impl Iterator<Item = &'a str>,
+) -> Result<Option<(&'a str, &'a str, &'a str, &'a str)>, Never> {
+  Ok(match (fields.next(), fields.next(), fields.next(), fields.next()) {
+    (Some(pane), Some(row), Some(column), Some(name)) => Some((pane, row, column, name)),
+    (None, _, _, _) | (_, None, _, _) | (_, _, None, _) | (_, _, _, None) => None,
+  })
+}
+
+fn read_numbers(
+  placed: &mut BTreeMap<Spot, String>,
+  (pane, row, column, name): (&str, &str, &str, &str),
+) -> Result<(), Never> {
+  match (
+    pane.trim().parse::<u32>(),
+    row.trim().parse::<u32>(),
+    column.trim().parse::<u32>(),
+  ) {
+    (Ok(pane_2), Ok(row_2), Ok(column_2)) => {
       let spot = Spot {
-        pane: pane_3,
-        row: row_3,
-        column: column_3,
+        pane: pane_2,
+        row: row_2,
+        column: column_2,
       };
-
       let name_2 = name.trim();
 
       match name_2.len() {
@@ -478,11 +549,14 @@ impl HomeScreen {
           placed.insert(spot, name_2.to_string());
         }
       }
+
+      Ok(())
     }
-
-    Ok(HomeScreen { placed })
+    (Err(_not_a_number), _, _) | (_, Err(_not_a_number), _) | (_, _, Err(_not_a_number)) => Ok(()),
   }
+}
 
+impl HomeScreen {
   pub fn serialize(&self) -> Result<String, Never> {
     Ok(
       self
@@ -503,7 +577,7 @@ impl HomeScreen {
   ) -> Result<(), Never> {
     let renamed: BTreeMap<&str, &str> = console_applications::counts::RENAMED
       .into_iter()
-      .filter(|(old, new)| !installed(old) && installed(new))
+      .reject(|(old, new)| installed(old) || !installed(new))
       .collect();
 
     for name in self.placed.values_mut() {
@@ -531,34 +605,15 @@ impl HomeScreen {
     let mut adrift: Vec<String> = Vec::new();
 
     for (spot, name) in &self.placed {
-      let on = spot.on_the_grid(shape)?;
-
-      match on {
-        On::TheGrid => kept.push((*spot, name.clone())),
-        On::OutsideGrid => adrift.push(name.clone()),
-      }
+      let Ok(()) = sort_spot(&mut kept, &mut adrift, *spot, name, shape);
     }
 
     match adrift.len() {
-      0 => {
-        return Ok(HomeScreen {
-          placed: self.placed.clone(),
-        });
-      }
-      1.. => {}
+      0 => Ok(HomeScreen {
+        placed: self.placed.clone(),
+      }),
+      1.. => place_adrift(kept, adrift, shape),
     }
-
-    let mut home = HomeScreen {
-      placed: kept.into_iter().collect(),
-    };
-
-    for name in adrift {
-      let spot = home.first_free(shape)?;
-
-      home.place(spot, &name)?;
-    }
-
-    Ok(home)
   }
 
   pub fn remove(&mut self, spot: Spot) -> Result<(), Never> {
@@ -566,6 +621,44 @@ impl HomeScreen {
 
     Ok(())
   }
+}
+
+fn sort_spot(
+  kept: &mut Vec<(Spot, String)>,
+  adrift: &mut Vec<String>,
+  spot: Spot,
+  name: &str,
+  shape: Shape,
+) -> Result<(), Never> {
+  let on = spot.on_the_grid(shape)?;
+
+  match on {
+    On::TheGrid => kept.push((spot, name.to_string())),
+    On::OutsideGrid => adrift.push(name.to_string()),
+  }
+
+  Ok(())
+}
+
+fn place_adrift(
+  kept: Vec<(Spot, String)>,
+  adrift: Vec<String>,
+  shape: Shape,
+) -> Result<HomeScreen, Never> {
+  let mut home = HomeScreen {
+    placed: kept.into_iter().collect(),
+  };
+
+  for name in adrift {
+    let spot = home.first_free(shape)?;
+
+    home.place(spot, &name)?;
+  }
+
+  Ok(home)
+}
+
+impl HomeScreen {
 
   pub fn every(&self) -> Result<impl Iterator<Item = (Spot, &str)>, Never> {
     Ok(
@@ -581,16 +674,12 @@ impl HomeScreen {
     let ours = APPLICATION.iter().map(|said| said.to_string());
     let rest = order
       .iter()
-      .filter(|name| !APPLICATION.contains(&name.as_str()))
+      .reject(|name| APPLICATION.contains(&name.as_str()))
       .cloned();
-    #[cfg_attr(
-      dylint_lib = "explicit028_no_search_in_a_loop",
-      allow(
-        explicit028_no_search_in_a_loop,
-        reason = "what is walked is `OURS`, which is this desktop's own programs and is written out above; the `let` is what hides that from the rule rather than anything about the length"
-      )
-    )]
-    let names = ours.filter(|name| order.contains(name)).chain(rest);
+    let ordered: BTreeSet<&str> = order.iter().map(String::as_str).collect();
+    let names = ours
+      .reject(|name| !ordered.contains(name.as_str()))
+      .chain(rest);
     let Ok(round) = Ring::round(shape.columns);
 
     let ring = match round {
@@ -608,7 +697,7 @@ impl HomeScreen {
 
       let spot = Spot {
         pane: 0,
-        row: at.saturating_div(columns),
+        row: at.within_limits_divide(columns),
         column,
       };
 
@@ -623,7 +712,7 @@ impl HomeScreen {
       match self
         .placed
         .keys()
-        .map(|spot| spot.pane.saturating_add(1))
+        .map(|spot| spot.pane.within_limits_add(1))
         .max()
       {
         Some(panes) => panes,
@@ -633,20 +722,14 @@ impl HomeScreen {
   }
 
   pub fn first_free(&self, shape: Shape) -> Result<Spot, Never> {
-    let (columns, rows) = (shape.columns, shape.rows);
-
     let panes = self.panes()?;
 
     for pane in 0..panes {
-      for row in 0..rows {
-        for column in 0..columns {
-          let spot = Spot { pane, row, column };
+      let Ok(found) = self.free_on_pane(pane, shape);
 
-          match Holding::from(self.placed.contains_key(&spot)) {
-            Holding::Occupied => {}
-            Holding::Empty => return Ok(spot),
-          }
-        }
+      match found {
+        Some(spot) => return Ok(spot),
+        None => {}
       }
     }
 
@@ -655,6 +738,13 @@ impl HomeScreen {
       row: 0,
       column: 0,
     })
+  }
+
+  fn free_on_pane(&self, pane: u32, shape: Shape) -> Result<Option<Spot>, Never> {
+    let mut spots = (0..shape.rows)
+      .flat_map(|row| (0..shape.columns).map(move |column| Spot { pane, row, column }));
+
+    Ok(spots.find(|spot| !self.placed.contains_key(spot)))
   }
 
   pub fn where_(&self, name: &str) -> Result<Option<Spot>, Never> {
@@ -679,7 +769,7 @@ impl HomeScreen {
       placed: self
         .placed
         .iter()
-        .filter(|(_, name)| wanted.contains(name.as_str()))
+        .reject(|(_, name)| !wanted.contains(name.as_str()))
         .map(|(spot, name)| (*spot, name.clone()))
         .collect(),
     };
@@ -688,7 +778,7 @@ impl HomeScreen {
     for name in leading
       .placed
       .values()
-      .filter(|name| !held.contains(name.as_str()))
+      .reject(|name| held.contains(name.as_str()))
     {
       let spot = home.first_free(shape)?;
 
@@ -720,6 +810,7 @@ impl From<bool> for Holding {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use std::io;
 
@@ -882,8 +973,8 @@ mod tests {
 
     let last = Spot {
       pane: 2,
-      row: ROWS.saturating_sub(1),
-      column: COLUMNS.saturating_sub(1),
+      row: ROWS.within_limits_subtract(1),
+      column: COLUMNS.within_limits_subtract(1),
     };
     assert_eq!(moved(last, Way::Down, 3, GRID), Ok(last));
     assert_eq!(
@@ -898,7 +989,7 @@ mod tests {
     let last = Spot {
       pane: 0,
       row: 1,
-      column: COLUMNS.saturating_sub(1),
+      column: COLUMNS.within_limits_subtract(1),
     };
     let first = Spot {
       pane: 1,
@@ -915,7 +1006,7 @@ mod tests {
     let edge = Spot {
       pane: 1,
       row: 0,
-      column: COLUMNS.saturating_sub(1),
+      column: COLUMNS.within_limits_subtract(1),
     };
     assert_eq!(moved(edge, Way::Right, 2, GRID), Ok(edge));
     assert_eq!(
@@ -1286,7 +1377,7 @@ mod tests {
     let Ok(every) = home.every();
     let panes: Vec<u32> = every.map(|(spot, _)| spot.pane).collect();
 
-    assert_eq!(u32::try_from(panes.len()), Ok(ROWS.saturating_mul(COLUMNS)));
+    assert_eq!(u32::try_from(panes.len()), Ok(ROWS.within_limits_multiply(COLUMNS)));
     assert!(panes.iter().all(|pane| *pane == 0));
   }
 
@@ -1327,9 +1418,9 @@ mod tests {
       })
     );
 
-    let pane_of = ROWS.saturating_mul(COLUMNS);
+    let pane_of = ROWS.within_limits_multiply(COLUMNS);
 
-    for (at, name) in (0..pane_of.saturating_mul(2)).map(|at| (at, format!("App {at}"))) {
+    for (at, name) in (0..pane_of.within_limits_multiply(2)).map(|at| (at, format!("App {at}"))) {
       let pane = at.div_euclid(pane_of);
       let left = at.rem_euclid(pane_of);
       let Ok(()) = home.place(

@@ -2,6 +2,7 @@
 
 #![cfg(all(feature = "svg", feature = "png"))]
 
+use console_core_iteration::reject::*;
 use merman::svg::{
     CanvasPaint, DiagramThemeCompiler, DiagramThemeSpec, ThemePreset, ThemeRule, ThemeRuleSet,
     ThemeStylePatch, ThemeTarget,
@@ -78,11 +79,11 @@ fn native_marker_pixels_follow_the_public_edge_paint() {
         let mut removals = Vec::new();
         for edge in xml
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
         {
             for attr in edge
                 .attributes()
-                .filter(|attr| matches!(attr.name(), "marker-start" | "marker-end"))
+                .reject(|attr| !matches!(attr.name(), "marker-start" | "marker-end"))
             {
                 removals.push(attr.range());
             }

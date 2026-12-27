@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::sync::Arc;
 
 use merman_core::{MermaidEngine, ParseOptions};
@@ -310,7 +311,7 @@ fn wardley_text_and_node_label_rules_prove_only_their_visible_consumers() {
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     for node in document
         .descendants()
-        .filter(|node| node.has_tag_name("text"))
+        .reject(|node| !node.has_tag_name("text"))
     {
         let expected = if has_class(node, "wardley-node-label") {
             "#aabbcc"
@@ -813,7 +814,7 @@ fn wardley_typed_font_stack_drives_measurement_group_inheritance_and_terminal_ev
     assert_eq!(map.attribute("font-family"), Some(expected_font.as_str()));
     assert!(
         map.descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .all(|node| node.attribute("font-family").is_none()),
         "Wardley text terminals must inherit from the single family group writer"
     );
@@ -1028,7 +1029,7 @@ fn wardley_typography_only_theme_preserves_plain_paint() {
     let paint = |document: &roxmltree::Document<'_>| {
         document
             .descendants()
-            .filter(|node| node.is_element())
+            .reject(|node| !node.is_element())
             .map(|node| {
                 ["fill", "stroke", "color"]
                     .map(|property| node.attribute(property).map(str::to_owned))
@@ -1079,7 +1080,7 @@ fn wardley_non_paint_themes_preserve_authored_palette_paint() {
             let paint = |document: &roxmltree::Document<'_>| {
                 document
                     .descendants()
-                    .filter(|node| node.is_element())
+                    .reject(|node| !node.is_element())
                     .map(|node| {
                         ["fill", "stroke", "color"]
                             .map(|property| node.attribute(property).map(str::to_owned))
@@ -1169,7 +1170,7 @@ fn wardley_compiled_paints_reach_components_title_axes_links_and_markers() {
     let components = element_with_class(&document, "g", "wardley-nodes");
     for shape in components
         .descendants()
-        .filter(|node| node.has_tag_name("circle") || node.has_tag_name("rect"))
+        .reject(|node| !node.has_tag_name("circle") && !node.has_tag_name("rect"))
     {
         assert_eq!(shape.attribute("fill"), Some("#123456"));
         assert_eq!(shape.attribute("stroke"), Some("#654321"));
@@ -1187,7 +1188,7 @@ fn wardley_compiled_paints_reach_components_title_axes_links_and_markers() {
         );
     }
     let axes = element_with_class(&document, "g", "wardley-axes");
-    for axis in axes.children().filter(|node| node.has_tag_name("line")) {
+    for axis in axes.children().reject(|node| !node.has_tag_name("line")) {
         assert_eq!(axis.attribute("stroke"), Some("#445566"));
     }
     for class in [
@@ -1203,7 +1204,7 @@ fn wardley_compiled_paints_reach_components_title_axes_links_and_markers() {
     }
     for marker in document
         .descendants()
-        .filter(|node| node.has_tag_name("marker"))
+        .reject(|node| !node.has_tag_name("marker"))
     {
         let path = marker
             .children()
@@ -1241,7 +1242,7 @@ fn wardley_component_palette_follows_semantic_node_order_including_hidden_anchor
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let groups = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && has_class(*node, "wardley-node"))
+        .reject(|node| !node.has_tag_name("g") || !has_class(*node, "wardley-node"))
         .collect::<Vec<_>>();
     assert_eq!(groups.len(), 3);
     assert!(
@@ -1464,7 +1465,7 @@ fn wardley_marker_fallback_keeps_the_actual_edge_ordinal_domain() {
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let links = document
             .descendants()
-            .filter(|node| node.has_tag_name("line") && has_class(*node, "wardley-link"))
+            .reject(|node| !node.has_tag_name("line") || !has_class(*node, "wardley-link"))
             .collect::<Vec<_>>();
         assert_eq!(links.len(), 1);
         assert_eq!(

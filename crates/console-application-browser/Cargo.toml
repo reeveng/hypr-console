@@ -19,8 +19,9 @@ path = "src/bin/console-browser-check.rs"
 required-features = ["checks"]
 
 [dependencies]
-console-operating-system-process-supervision-local.workspace = true
-console-notifications.workspace = true
+console-core-file-names.workspace = true
+console-core-arithmetic.workspace = true
+console-notifications-client.workspace = true
 console-browser-downloads = { path = "../console-browser-downloads" }
 console-browser-renderer = { path = "../console-browser-renderer" }
 console-concurrency.workspace = true
@@ -50,12 +51,12 @@ console-default-applications = { path = "../console-default-applications" }
 console-applications.workspace = true
 console-input-key-symbols.workspace = true
 console-input-text.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-panel-user-interface.workspace = true
 console-program-lifetime.workspace = true
 console-repository.workspace = true
 console-waiting.workspace = true
-rustix = { workspace = true, features = ["net"] }
+console-operating-system-descriptors.workspace = true
 serde_json = "1"
 
 [dev-dependencies]

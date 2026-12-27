@@ -1,4 +1,5 @@
 //! Fixed-width slice iterators can hand their loop an array of element references.
+use console_core_iteration::reject::*;
 use super::counted::place;
 use super::fixes::{clean, function_source, position};
 use clippy_utils::{higher::ForLoop, msrvs::Msrv, sym, visitors::for_each_expr};
@@ -122,7 +123,7 @@ fn chunk<'tcx>(
         {
             return ControlFlow::Break(());
         }
-        let Some(index) = position(at, 8).map(usize::from).filter(|&at| at < width) else {
+        let Some(index) = position(at, 8).map(usize::from).reject(|&at| !(at < width)) else {
             return ControlFlow::Break(());
         };
         let name = format!("{}_{}", ident.name, index);

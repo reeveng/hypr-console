@@ -62,19 +62,24 @@ impl Family {
     Family::FilmGrain,
   ];
 
-  pub const fn name(self) -> core::result::Result<&'static str, console_core_never::Never> {
-    Ok({
-      match self {
-        Family::Itx => "itx",
-        Family::McPut => "mc_put",
-        Family::McPrep => "mc_prep",
-        Family::McOther => "mc_other",
-        Family::Cdef => "cdef",
-        Family::LoopFilter => "loopfilter",
-        Family::LoopRestoration => "looprestoration",
-        Family::IntraPred => "ipred",
-        Family::FilmGrain => "filmgrain",
-      }
+  pub fn name(self) -> core::result::Result<&'static str, console_core_never::Never> {
+    const NAMES: [&str; 9] = [
+      "itx",
+      "mc_put",
+      "mc_prep",
+      "mc_other",
+      "cdef",
+      "loopfilter",
+      "looprestoration",
+      "ipred",
+      "filmgrain",
+    ];
+    let mut names = Family::ALL.iter().copied().zip(NAMES);
+    let found = names.find(|(family, _)| *family == self);
+
+    Ok(match found {
+      Some((_, name)) => name,
+      None => "filmgrain",
     })
   }
 

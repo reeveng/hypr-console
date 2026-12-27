@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -35,7 +36,7 @@ fn relation_points(node: roxmltree::Node<'_, '_>) -> [(f64, f64); 2] {
         .attribute("d")
         .expect("relation path")
         .split(|ch: char| ch.is_ascii_alphabetic() || ch.is_ascii_whitespace() || ch == ',')
-        .filter(|value| !value.is_empty())
+        .reject(|value| value.is_empty())
         .map(|value| value.parse().expect("path coordinate"))
         .collect();
     assert_eq!(coordinates.len(), 6, "C4 relation uses M and Q");
@@ -103,9 +104,9 @@ fn c4_rectangular_relations_follow_center_rays_in_every_family_and_direction() {
             let document = roxmltree::Document::parse(&svg).unwrap();
             let lines: Vec<_> = document
                 .descendants()
-                .filter(|node| {
-                    node.attribute("marker-end").is_some()
-                        || node.attribute("marker-start").is_some()
+                .reject(|node| {
+                    node.attribute("marker-end").is_none()
+                        && node.attribute("marker-start").is_none()
                 })
                 .collect();
             assert_eq!(lines.len(), 8);
@@ -165,7 +166,7 @@ fn c4_dynamic_return_relation_keeps_the_upstream_nearly_horizontal_path() {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let relation = document
         .descendants()
-        .filter(|node| node.attribute("marker-end").is_some())
+        .reject(|node| node.attribute("marker-end").is_none())
         .nth(1)
         .unwrap();
     assert!(relation.has_tag_name("path"));
@@ -215,7 +216,7 @@ fn c4_person_relations_follow_the_sampled_silhouette_in_all_octants() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let lines: Vec<_> = document
             .descendants()
-            .filter(|node| node.attribute("marker-end").is_some())
+            .reject(|node| node.attribute("marker-end").is_none())
             .collect();
         let from = shape(&layout, "n4");
         for (index, line) in lines.iter().enumerate() {
@@ -257,7 +258,7 @@ fn c4_database_and_queue_vertical_relations_preserve_the_cap_axis() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let lines = document
             .descendants()
-            .filter(|node| node.attribute("marker-end").is_some());
+            .reject(|node| node.attribute("marker-end").is_none());
         for (relation, line) in layout.rels.iter().zip(lines) {
             let [start, end] = relation_points(line);
             let from = shape(&layout, &relation.from);
@@ -311,7 +312,7 @@ Rel(boundary, person, "Contains")
     let document = roxmltree::Document::parse(&svg).expect("valid coincident C4 SVG");
     let relations: Vec<_> = document
         .descendants()
-        .filter(|node| node.attribute("marker-end").is_some())
+        .reject(|node| node.attribute("marker-end").is_none())
         .collect();
     assert_eq!(relations.len(), 2);
     assert!(!svg.contains("NaN"));

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 
 use super::ThemeTarget;
@@ -130,7 +131,7 @@ impl ThemeWireSources {
         let canvas_base = design
             .canvas
             .as_ref()
-            .filter(|canvas| canvas.base.is_some())
+            .reject(|canvas| canvas.base.is_none())
             .map(|_| ThemeStyleSource::authored("/canvas/base".to_owned()));
         Self::Design {
             styles,

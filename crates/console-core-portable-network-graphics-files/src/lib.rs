@@ -33,6 +33,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 extern crate alloc;
 
 use alloc::vec;
@@ -222,10 +223,10 @@ fn packed(filtered: &[u8]) -> Result<Vec<u8>, PngError> {
 }
 
 fn affordable(header: &Header, filtered: u64) -> Result<u64, PngError> {
-  let area = u64::from(header.size.width).saturating_mul(u64::from(header.size.height));
-  let rgba = area.saturating_mul(u64::from(BYTES_PER_PIXEL));
+  let area = u64::from(header.size.width).within_limits_multiply(u64::from(header.size.height));
+  let rgba = area.within_limits_multiply(u64::from(BYTES_PER_PIXEL));
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(rgba.saturating_add(filtered)), &(MOST_BYTES)) {
+  match ::core::cmp::PartialOrd::partial_cmp(&(rgba.within_limits_add(filtered)), &(MOST_BYTES)) {
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Ok(rgba),
     Some(::core::cmp::Ordering::Greater) | None => Err(PngError::TooLarge),
   }

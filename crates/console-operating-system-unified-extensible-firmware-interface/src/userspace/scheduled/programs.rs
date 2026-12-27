@@ -9,14 +9,15 @@ use console_kernel::interrupts::USER_SYSCALL;
 use console_kernel::memory::PAGE;
 
 use console_kernel::interprocess_communication::system_call::{
-  CALL, CANCEL, COMMIT, EXIT, HEARTBEAT, RECEIVE, REPLY, REPLY_AND_RECEIVE, REQUEST_LIVE, SUBMIT,
-  TAKE,
+  CALL, CANCEL, EXIT, HEARTBEAT, RESTART, SUBMIT, TAKE, WAIT_FOR_WITHDRAWAL,
 };
+pub(super) use console_kernel::interprocess_communication::system_call::{
+  DOCUMENT_DENIED, MISSING, OK, OPEN_DOCUMENT, PEER_EXITED, REJECTED,
+};
+#[cfg(feature = "native-ipc-benchmark")]
+use console_kernel::interprocess_communication::system_call::{RECEIVE, REPLY_AND_RECEIVE};
 
-pub(super) const OK: u64 = 0;
 pub(super) const CANCELLED: u64 = 1;
-pub(super) const PEER_EXITED: u64 = 2;
-pub(super) const REJECTED: u64 = 3;
 pub(super) const STOP: u64 = 4;
 
 pub(super) const SAVE_OPERATION: u64 = 9001;
@@ -71,20 +72,6 @@ fn instruction_address(label: *const u8, base: u64) -> Result<u64, super::Error>
 }
 
 impl Program {
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "the resident assembly supplies both labels for the bounded user program"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit096_no_unchecked_memory",
-    expect(
-      explicit096_no_unchecked_memory,
-      reason = "the linker labels enclose one initialized program and the driver checks its page bound before borrowing it"
-    )
-  )]
   pub(super) fn bytes(self) -> Result<&'static [u8], super::Error> {
     let (start, end) = match self {
       Self::Client => (
@@ -102,6 +89,18 @@ impl Program {
         &raw const scheduled_worker_end,
       ),
       #[cfg(feature = "native-ipc-benchmark")]
+      Self::Benchmark | Self::BenchmarkExit => return self.benchmark_bytes(),
+    };
+    program_slice(start, end)
+  }
+
+  #[cfg(feature = "native-ipc-benchmark")]
+  fn benchmark_bytes(self) -> Result<&'static [u8], super::Error> {
+    let (start, end) = match self {
+      Self::Client | Self::Server | Self::Worker => return Err(super::Error::Program),
+      #[cfg(feature = "native-hibernation")]
+      Self::Hibernate => return Err(super::Error::Program),
+      #[cfg(feature = "native-ipc-benchmark")]
       Self::Benchmark => (&raw const ipc_benchmark_start, &raw const ipc_benchmark_end),
       #[cfg(feature = "native-ipc-benchmark")]
       Self::BenchmarkExit => (
@@ -109,42 +108,62 @@ impl Program {
         &raw const ipc_benchmark_exit_end,
       ),
     };
-    let Ok(first) = fixed_index(start.addr());
-    let Ok(past_last) = fixed_index(end.addr());
-    let length = past_last.checked_sub(first).ok_or(super::Error::Program)?;
-
-    match length {
-      1..=PAGE => {}
-      _invalid => return Err(super::Error::Program),
-    }
-
-    let Ok(length_index) = index(length);
-
-    // SAFETY: the two assembly labels delimit initialized bytes in one resident code section.
-    Ok(unsafe { core::slice::from_raw_parts(start, length_index) })
+    program_slice(start, end)
   }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "the resident assembly supplies both labels for the bounded user program"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit096_no_unchecked_memory",
+  expect(
+    explicit096_no_unchecked_memory,
+    reason = "the linker labels enclose one initialized program and the driver checks its page bound before borrowing it"
+  )
+)]
+fn program_slice(start: *const u8, end: *const u8) -> Result<&'static [u8], super::Error> {
+  let Ok(first) = fixed_index(start.addr());
+  let Ok(past_last) = fixed_index(end.addr());
+  let length = past_last.checked_sub(first).ok_or(super::Error::Program)?;
+
+  match length {
+    1..=PAGE => {}
+    _invalid => return Err(super::Error::Program),
+  }
+
+  let Ok(length_index) = index(length);
+
+  // SAFETY: the two assembly labels delimit initialized bytes in one resident code section.
+  Ok(unsafe { core::slice::from_raw_parts(start, length_index) })
 }
 
 global_asm!(
   include_str!("programs.S"),
+  concat!(".incbin \"", env!("OUT_DIR"), "/native-storage.bin\", 0, {storage_bytes}"),
+  "scheduled_server_end:",
+  storage_bytes = const include_bytes!(concat!(env!("OUT_DIR"), "/native-storage.bin")).len(),
   syscall = const USER_SYSCALL.0,
   exit = const EXIT,
   call = const CALL,
   submit = const SUBMIT,
   take = const TAKE,
   cancel = const CANCEL,
-  receive = const RECEIVE,
-  reply = const REPLY,
-  reply_and_receive = const REPLY_AND_RECEIVE,
-  commit = const COMMIT,
   heartbeat = const HEARTBEAT,
-  request_live = const REQUEST_LIVE,
+  restart = const RESTART,
   ok = const OK,
   cancelled = const CANCELLED,
   peer_exited = const PEER_EXITED,
   rejected = const REJECTED,
   stop = const STOP,
   operation = const SAVE_OPERATION,
+  open_document = const OPEN_DOCUMENT,
+  document_denied = const DOCUMENT_DENIED,
+  wait_for_withdrawal = const WAIT_FOR_WITHDRAWAL,
   contents = const u64::from_le_bytes(DOCUMENT_BYTES),
   revision = const REVISION,
 );

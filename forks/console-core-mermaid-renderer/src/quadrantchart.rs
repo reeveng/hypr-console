@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::Result;
 use crate::model::{
     QuadrantChartAxisLabelData, QuadrantChartBorderLineData, QuadrantChartDiagramLayout,
@@ -74,11 +75,11 @@ pub(crate) fn layout_quadrantchart_diagram_typed(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         })
         .unwrap_or("");
     let show_title = !title_text.is_empty();

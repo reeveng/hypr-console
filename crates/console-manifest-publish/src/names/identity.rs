@@ -22,7 +22,7 @@ pub struct LocalIdentity;
 
 impl LocalIdentity {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -51,6 +51,60 @@ pub fn forbidden_names<Dependency: IdentityServices>(
   move |services: &mut Dependency| collect_identities(repository, services)
 }
 
+fn reported(
+  received: std::sync::mpsc::Receiver<[Reading; 2]>,
+  host_probes: [Probe; 2],
+) -> Result<[Reading; 2], Never> {
+  match received.try_recv() {
+    Ok(readings) => Ok(readings),
+    Err(fault) => Ok(host_probes.map(|probe| (probe, Err(Unavailable::NoWorkerReport(fault))))),
+  }
+}
+
+fn joined(
+  services: &mut impl IdentityServices,
+  worker: Worker,
+  received: std::sync::mpsc::Receiver<[Reading; 2]>,
+  host_probes: [Probe; 2],
+) -> Result<[Reading; 2], Never> {
+  match services.join(worker) {
+    Ok(()) => reported(received, host_probes),
+    Err(console_concurrency::Failed) => {
+      Ok(host_probes.map(|probe| (probe, Err(Unavailable::WorkerPanicked))))
+    }
+  }
+}
+
+fn host_readings<Missed>(
+  host: Result<Worker, Missed>,
+  services: &mut impl IdentityServices,
+  received: std::sync::mpsc::Receiver<[Reading; 2]>,
+  repository: &Path,
+  host_probes: [Probe; 2],
+) -> Result<[Reading; 2], Never> {
+  match host {
+    Ok(worker) => joined(services, worker, received, host_probes),
+    Err(_could_not_start) => read(repository, host_probes, services),
+  }
+}
+
+fn keep_reading(
+  names: &mut Vec<Watched>,
+  missing: &mut Vec<String>,
+  probe: Probe,
+  reading: Result<Option<String>, Unavailable>,
+) -> Result<(), Never> {
+  let Ok(what) = probe.label();
+
+  Ok(match reading {
+    Ok(Some(name)) => {
+      let Ok(()) = push(names, Watched { name, what });
+    }
+    Ok(None) => {}
+    Err(fault) => missing.push(format!("Could not check {what}. {fault}")),
+  })
+}
+
 fn collect_identities(
   repository: &Path,
   services: &mut impl IdentityServices,
@@ -64,35 +118,14 @@ fn collect_identities(
     let _closed = report.send(local);
   });
   let Ok(git) = read(repository, [Probe::GitName, Probe::GitEmail], services);
-  let Ok(local) = match host {
-    Ok(worker) => match services.join(worker) {
-      Ok(()) => match received.try_recv() {
-        Ok(readings) => Ok(readings),
-        Err(fault) => {
-          Ok(host_probes.map(|probe| (probe, Err(Unavailable::NoWorkerReport(fault)))))
-        }
-      },
-      Err(console_concurrency::Failed) => {
-        Ok(host_probes.map(|probe| (probe, Err(Unavailable::WorkerPanicked))))
-      }
-    },
-    Err(_could_not_start) => read(repository, host_probes, services),
-  };
+  let Ok(local) = host_readings(host, services, received, repository, host_probes);
 
   let readings = local.into_iter().chain(git);
   let mut names = Vec::new();
   let mut missing = Vec::new();
 
   for (probe, reading) in readings {
-    let Ok(what) = probe.label();
-
-    match reading {
-      Ok(Some(name)) => {
-        let Ok(()) = push(&mut names, Watched { name, what });
-      }
-      Ok(None) => {}
-      Err(fault) => missing.push(format!("Could not check {what}. {fault}")),
-    }
+    let Ok(()) = keep_reading(&mut names, &mut missing, probe, reading);
   }
 
   Ok((names, missing))
@@ -128,35 +161,44 @@ impl Probe {
     })
   }
 
+  fn command_of(self) -> Result<(Program, &'static [&'static str]), Never> {
+    Ok(match self {
+      Self::Account => (Program::Id, &["-un"]),
+      Self::Hostname => (Program::Hostname, &[]),
+      Self::GitName => (Program::Git, &["config", "--get", "user.name"]),
+      Self::GitEmail => (Program::Git, &["config", "--get", "user.email"]),
+    })
+  }
+
+  fn captured(self, stdout: &[u8]) -> Result<Option<String>, Unavailable> {
+    let value = std::str::from_utf8(stdout).map_err(Unavailable::Output)?;
+
+    self.value(value.trim())
+  }
+
+  fn read_identity(self, reply: Output) -> Result<Option<String>, Unavailable> {
+    match (self, reply.status.code()) {
+      (_, Some(0)) => self.captured(&reply.stdout),
+      (Self::GitName | Self::GitEmail, Some(1)) => Ok(None),
+      (_, _) => Err(Unavailable::Exit(reply.status)),
+    }
+  }
+
   fn observe(
     self,
     repository: &Path,
     services: &mut impl IdentityServices,
   ) -> Result<Option<String>, Unavailable> {
-    let (program, args): (Program, &[&str]) = match self {
-      Self::Account => (Program::Id, &["-un"]),
-      Self::Hostname => (Program::Hostname, &[]),
-      Self::GitName => (Program::Git, &["config", "--get", "user.name"]),
-      Self::GitEmail => (Program::Git, &["config", "--get", "user.email"]),
-    };
+    let Ok((program, args)) = self.command_of();
     let Ok(name) = program.name();
     let Ok(mut timeout) = Program::Timeout.command();
     timeout
       .current_dir(repository)
       .args(["--kill-after=2s", "3s", name])
       .args(args);
-    let output = services.capture(&mut timeout).map_err(Unavailable::Launch);
-    let reply = output?;
+    let reply = services.capture(&mut timeout).map_err(Unavailable::Launch)?;
 
-    match (self, reply.status.code()) {
-      (_, Some(0)) => {
-        let text = std::str::from_utf8(&reply.stdout).map_err(Unavailable::Output);
-        let value = text?;
-        self.value(value.trim())
-      }
-      (Self::GitName | Self::GitEmail, Some(1)) => Ok(None),
-      (_, _) => Err(Unavailable::Exit(reply.status)),
-    }
+    self.read_identity(reply)
   }
 
   fn value(self, text: &str) -> Result<Option<String>, Unavailable> {
@@ -184,9 +226,9 @@ impl std::fmt::Display for Unavailable {
       Self::Output(fault) => write!(out, "The command returned invalid UTF-8. {fault}"),
       Self::Exit(status) => write!(out, "The command reported {status}."),
       Self::Empty => out.write_str("The command returned an empty identity."),
-      Self::WorkerPanicked => out.write_str("The local identity worker panicked."),
-      Self::NoWorkerReport(fault) => {
-        write!(out, "The local identity worker did not report. {fault}")
+      Unavailable::WorkerPanicked => out.write_str("The local identity worker panicked."),
+      Unavailable::NoWorkerReport(why) => {
+        write!(out, "The local identity worker did not report. {why}")
       }
     }
   }

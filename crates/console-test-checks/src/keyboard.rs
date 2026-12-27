@@ -1,12 +1,14 @@
 //! The on-screen keyboard: X brings it up, X puts it away, and it has depth.
 
+use console_core_iteration::reject::*;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
 use console_test_stages::checking::{Body, Check, CheckResult, empty, failed, happened};
 use console_test_stages::desktop::Desktop;
-use console_test_stages::device::{Device, Outcome, Ready};
+use console_test_stages::device::{Device, Outcome, Ready, shell_quote};
 use console_test_stages::palette::palette;
 
 pub const KEYBOARD: Check = Check {
@@ -60,9 +62,13 @@ fn there(stage: &mut Device) -> CheckResult {
 
 fn draws(stage: &mut Desktop) -> CheckResult {
   let Ok(wanted) = palette();
+  let () = stage.open("keyboard-toggle")?;
+  let there = slab(stage)?;
 
-  stage.open("keyboard-toggle")?;
+  missing_shades(&wanted, &there)
+}
 
+fn slab(stage: &mut Desktop) -> Result<BTreeSet<String>, console_test_stages::checking::Why> {
   let mut there = BTreeSet::new();
   let Ok(across_by) = console_core_number_conversion::index(ACROSS.2);
   let Ok(down_by) = console_core_number_conversion::index(DOWN.2);
@@ -77,11 +83,41 @@ fn draws(stage: &mut Desktop) -> CheckResult {
     }
   }
 
+  Ok(there)
+}
+
+enum Shade {
+  Missing,
+  Present,
+}
+
+fn shade_of(
+  wanted: &std::collections::BTreeMap<String, String>,
+  there: &BTreeSet<String>,
+  name: &str,
+) -> Result<Shade, Never> {
+  Ok(match wanted.get(name) {
+    Some(color) => match Equality::from(there.contains(color)) {
+      Equality::Equal => Shade::Present,
+      Equality::Unequal => Shade::Missing,
+    },
+    None => Shade::Missing,
+  })
+}
+
+fn missing_shades(
+  wanted: &std::collections::BTreeMap<String, String>,
+  there: &BTreeSet<String>,
+) -> CheckResult {
   let missing: Vec<&str> = SHADES
     .into_iter()
-    .filter(|name| match wanted.get(*name) {
-      Some(color) => !there.contains(color),
-      None => true,
+    .reject(|name| {
+      let Ok(shade) = shade_of(wanted, there, name);
+
+      !match shade {
+        Shade::Missing => true,
+        Shade::Present => false,
+      }
     })
     .collect();
 
@@ -119,50 +155,54 @@ fn routing(stage: &mut Device) -> Result<Ready, Never> {
 
 fn every_time(stage: &mut Device) -> CheckResult {
   for round in 1..=RESTARTS {
-    let Ok(_) = stage.user("systemctl --user restart console.target");
-    let Ok(up) = stage.until(routing, UP);
-
-    happened(up, || {
-      format!(
-        "round {round} of {RESTARTS}: the controller never loaded the router, so nothing \
-                 here has been asked yet. journalctl --user -u console-input-controller says why."
-      )
-    })?;
-
-    let Ok(already) = stage.keyboard();
-
-    match already {
-      Ready::Yes => {
-        let Ok(()) = stage.press("x");
-        let Ok(_) = stage.until(away, ANSWERS);
-      }
-      Ready::NotYet => {}
-    }
-
-    let Ok(()) = stage.press("x");
-    let Ok(came) = stage.until(Device::keyboard, ANSWERS);
-
-    happened(came, || {
-      format!(
-        "round {round} of {RESTARTS}: X did not raise the keyboard. Either the daemon \
-                 never saw the key -- X arrives on the keyboard InputPlumber publishes, not on \
-                 the pad -- or the keyboard could not take the devices when its surface went up. \
-                 journalctl --user -u console-input-keyboard says which."
-      )
-    })?;
-
-    let Ok(()) = stage.press("x");
-    let Ok(went) = stage.until(away, ANSWERS);
-
-    happened(went, || {
-      format!(
-        "round {round} of {RESTARTS}: X raised the keyboard and would not put it away, \
-                 which is one pad read twice rather than none read at all."
-      )
-    })?;
+    let () = one_restart(stage, round)?;
   }
 
   Ok(())
+}
+
+fn one_restart(stage: &mut Device, round: u32) -> CheckResult {
+  let Ok(_) = stage.user("systemctl --user restart console.target");
+  let Ok(up) = stage.until(routing, UP);
+  let () = happened(up, || {
+    format!(
+      "round {round} of {RESTARTS}: the controller never loaded the router, so nothing \
+                 here has been asked yet. journalctl --user -u console-input-controller says why."
+    )
+  })?;
+  let Ok(already) = stage.keyboard();
+
+  match already {
+    Ready::Yes => {
+      let Ok(()) = stage.press("x");
+      let Ok(_) = stage.until(away, ANSWERS);
+    }
+    Ready::NotYet => {}
+  }
+
+  raised(stage, round)
+}
+
+fn raised(stage: &mut Device, round: u32) -> CheckResult {
+  let Ok(()) = stage.press("x");
+  let Ok(came) = stage.until(Device::keyboard, ANSWERS);
+  let () = happened(came, || {
+    format!(
+      "round {round} of {RESTARTS}: X did not raise the keyboard. Either the daemon \
+                 never saw the key -- X arrives on the keyboard InputPlumber publishes, not on \
+                 the pad -- or the keyboard could not take the devices when its surface went up. \
+                 journalctl --user -u console-input-keyboard says which."
+    )
+  })?;
+  let Ok(()) = stage.press("x");
+  let Ok(went) = stage.until(away, ANSWERS);
+
+  happened(went, || {
+    format!(
+      "round {round} of {RESTARTS}: X raised the keyboard and would not put it away, \
+                 which is one pad read twice rather than none read at all."
+    )
+  })
 }
 
 pub const IN_A_PAGE: Check = Check {
@@ -173,13 +213,12 @@ pub const IN_A_PAGE: Check = Check {
   bodies: &[Body::Device(in_a_page)],
 };
 
+#[path = "../../../generated/console-browser-scripts/keyboard.rs"]
+mod keyboard;
+
 const PAGE: &str = r#"<!doctype html><title>keyboard-check</title>
 <input id=i autofocus style="font-size:32px;width:90%">
-<script>
-var i = document.getElementById("i");
-i.focus();
-i.addEventListener("input", function () { document.title = "GOT[" + i.value + "]"; });
-</script>"#;
+<script>"#;
 
 const TYPED: &str = "hello";
 
@@ -196,8 +235,9 @@ fn titled(stage: &mut Device, part: &str) -> Result<Ready, Never> {
 fn in_a_page(stage: &mut Device) -> CheckResult {
   let Ok(home) = stage.home();
   let at = format!("{home}/.cache/console-keyboard-check.html");
+  let Ok(page) = shell_quote(&format!("{PAGE}{}</script>", keyboard::SCRIPT));
   let Ok(_) = stage.user(&format!(
-    "mkdir -p {home}/.cache && printf %s '{PAGE}' > {at}"
+    "mkdir -p {home}/.cache && printf %s {page} > {at}"
   ));
   let Ok(ours) = stage.opening(&format!("librewolf --new-window file://{at}"), OPENS);
 
@@ -221,14 +261,14 @@ fn type_into_page(stage: &mut Device) -> Result<CheckResult, Never> {
   let Ok(page) = stage.until(|stage_2| titled(stage_2, "keyboard-check"), OPENS);
 
   match page {
-    Outcome::Happened => {}
-    Outcome::RanOut => {
-      return Ok(failed(
-        "the browser came up on something other than the page this check wrote".to_string(),
-      ));
-    }
+    Outcome::Happened => raise_over(stage),
+    Outcome::RanOut => Ok(failed(
+      "the browser came up on something other than the page this check wrote".to_string(),
+    )),
   }
+}
 
+fn raise_over(stage: &mut Device) -> Result<CheckResult, Never> {
   let Ok(already) = stage.keyboard();
 
   match already {
@@ -243,23 +283,23 @@ fn type_into_page(stage: &mut Device) -> Result<CheckResult, Never> {
   let Ok(over) = stage.until(Device::keyboard, ARRIVES);
 
   match over {
-    Outcome::Happened => {}
-    Outcome::RanOut => {
-      return Ok(failed(
-                "X did not raise the keyboard over the browser, though it does over everything \
+    Outcome::Happened => typed(stage),
+    Outcome::RanOut => Ok(failed(
+      "X did not raise the keyboard over the browser, though it does over everything \
                  else. The browser is a layer surface away from the pad, not a profile away from it."
-                    .to_string(),
-            ));
-    }
+        .to_string(),
+    )),
   }
+}
 
+fn typed(stage: &mut Device) -> Result<CheckResult, Never> {
   match stage.types(TYPED) {
     Ok(_) => {}
-    Err(fault) => {
+    Err(cause) => {
       return Ok(Err(
         <::console_test_stages::checking::Why as ::core::convert::From<
           ::console_test_stages::Error,
-        >>::from(fault),
+        >>::from(cause),
       ));
     }
   }

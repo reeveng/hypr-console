@@ -6,6 +6,9 @@
 //! the order of their x, one amplitude per step of a table that is the same
 //! for every stream.
 
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -58,7 +61,7 @@ pub(crate) struct Floor1 {
 
 fn read_class(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Class, Error> {
   let dimensions_raw = bs.bits_u8(3)?;
-  let dimensions = dimensions_raw.saturating_add(1);
+  let dimensions = dimensions_raw.within_limits_add(1);
   let subclass_bits = bs.bits_u8(2)?;
   let mainbook = match subclass_bits {
     0 => None,
@@ -108,7 +111,7 @@ fn read_partitions(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Vec<Clas
   }
 
   let classes_wanted = match class_list.iter().max() {
-    Some(highest) => u32::from(*highest).saturating_add(1),
+    Some(highest) => u32::from(*highest).within_limits_add(1),
     None => 0,
   };
   let mut classes = Vec::new();
@@ -148,7 +151,7 @@ fn read_x_list(bs: &mut BitReaderRtl<'_>, partitions: &[Class]) -> Result<Vec<u3
     let Ok(held) = fitted::<_, u32>(x_list.len());
 
     match held
-      .saturating_add(u32::from(class.dimensions))
+      .within_limits_add(u32::from(class.dimensions))
       .cmp(&MOST_POINTS)
     {
       Ordering::Greater => return decode_error("vorbis: floor1, x_list too long"),
@@ -193,9 +196,9 @@ fn neighborhood<'a>(
 }
 
 fn render_point(low: Point, high: Point, x: u32) -> Result<i32, Error> {
-  let dy = high.y.saturating_sub(low.y);
-  let adx = high.x.saturating_sub(low.x);
-  let err = dy.unsigned_abs().saturating_mul(x.saturating_sub(low.x));
+  let dy = high.y.within_limits_subtract(low.y);
+  let adx = high.x.within_limits_subtract(low.x);
+  let err = dy.unsigned_abs().within_limits_multiply(x.within_limits_subtract(low.x));
   let off = match err.checked_div(adx) {
     Some(off) => off,
     None => return decode_error("vorbis: floor1 points share a position"),
@@ -203,8 +206,8 @@ fn render_point(low: Point, high: Point, x: u32) -> Result<i32, Error> {
   let Ok(off_2) = fitted::<u32, i32>(off);
 
   Ok(match dy.cmp(&0) {
-    Ordering::Less => low.y.saturating_sub(off_2),
-    Ordering::Equal | Ordering::Greater => low.y.saturating_add(off_2),
+    Ordering::Less => low.y.within_limits_subtract(off_2),
+    Ordering::Equal | Ordering::Greater => low.y.within_limits_add(off_2),
   })
 }
 
@@ -216,41 +219,41 @@ fn inverse_db(y: i32) -> Result<f32, Error> {
 }
 
 fn render_line(from: Point, to: Point, n: u32, v: &mut [f32]) -> Result<(), Error> {
-  let Ok(adx) = fitted::<u32, i32>(to.x.saturating_sub(from.x));
-  let dy = to.y.saturating_sub(from.y);
+  let Ok(adx) = fitted::<u32, i32>(to.x.within_limits_subtract(from.x));
+  let dy = to.y.within_limits_subtract(from.y);
   let base = match dy.checked_div(adx) {
     Some(base) => base,
     None => return decode_error("vorbis: floor1 points share a position"),
   };
   let sy = match dy.cmp(&0) {
-    Ordering::Less => base.saturating_sub(1),
-    Ordering::Equal | Ordering::Greater => base.saturating_add(1),
+    Ordering::Less => base.within_limits_subtract(1),
+    Ordering::Equal | Ordering::Greater => base.within_limits_add(1),
   };
   let ady = dy
-    .saturating_abs()
-    .saturating_sub(base.saturating_abs().saturating_mul(adx));
+    .within_limits_absolute_value()
+    .within_limits_subtract(base.within_limits_absolute_value().within_limits_multiply(adx));
   let first = entry_mut(v, from.x)?;
 
   let level = inverse_db(from.y)?;
 
   *first = level;
 
-  let begin = from.x.saturating_add(1);
+  let begin = from.x.within_limits_add(1);
   let end = n.min(to.x);
   let Ok(skipped) = index(begin);
-  let Ok(taken) = index(end.saturating_sub(begin));
+  let Ok(taken) = index(end.within_limits_subtract(begin));
   let mut y = from.y;
   let mut err = 0i32;
 
   for slot in v.iter_mut().skip(skipped).take(taken) {
-    err = err.saturating_add(ady);
+    err = err.within_limits_add(ady);
 
     y = match err.cmp(&adx) {
       Ordering::Equal | Ordering::Greater => {
-        err = err.saturating_sub(adx);
-        y.saturating_add(sy)
+        err = err.within_limits_subtract(adx);
+        y.within_limits_add(sy)
       }
-      Ordering::Less => y.saturating_add(base),
+      Ordering::Less => y.within_limits_add(base),
     };
 
     let level_2 = inverse_db(y)?;
@@ -331,7 +334,7 @@ impl Floor1 {
 
     Ok(Floor1 {
       partitions,
-      multiplier: multiplier.saturating_add(1),
+      multiplier: multiplier.within_limits_add(1),
       range,
       floor_y: vec![0; x_list.len()],
       final_y: Vec::new(),
@@ -352,20 +355,20 @@ struct Prediction {
 
 fn corrected(val: i32, prediction: Prediction) -> Result<i32, Never> {
   let Prediction { predicted, range } = prediction;
-  let highroom = range.saturating_sub(predicted);
+  let highroom = range.within_limits_subtract(predicted);
   let lowroom = predicted;
-  let room = 2i32.saturating_mul(highroom.min(lowroom));
+  let room = 2i32.within_limits_multiply(highroom.min(lowroom));
 
   Ok(match (val.cmp(&room), highroom.cmp(&lowroom), val & 1) {
     (Ordering::Equal | Ordering::Greater, Ordering::Greater, _) => {
-      val.saturating_sub(lowroom).saturating_add(predicted)
+      val.within_limits_subtract(lowroom).within_limits_add(predicted)
     }
     (Ordering::Equal | Ordering::Greater, Ordering::Less | Ordering::Equal, _) => predicted
-      .saturating_sub(val)
-      .saturating_add(highroom)
-      .saturating_sub(1),
-    (Ordering::Less, _, 1) => predicted.saturating_sub(val.saturating_add(1).wrapping_shr(1)),
-    (Ordering::Less, _, _) => predicted.saturating_add(val.wrapping_shr(1)),
+      .within_limits_subtract(val)
+      .within_limits_add(highroom)
+      .within_limits_subtract(1),
+    (Ordering::Less, _, 1) => predicted.within_limits_subtract(val.within_limits_add(1).wrapping_shr(1)),
+    (Ordering::Less, _, _) => predicted.within_limits_add(val.wrapping_shr(1)),
   })
 }
 
@@ -394,7 +397,7 @@ impl Floor1 {
       Bit::One => {}
     }
 
-    let Ok(range_bits) = ilog(self.range.saturating_sub(1));
+    let Ok(range_bits) = ilog(self.range.within_limits_subtract(1));
     let mut slots = self.floor_y.iter_mut();
 
     for slot in slots.by_ref().take(2) {
@@ -405,7 +408,7 @@ impl Floor1 {
 
     for class in &self.partitions {
       let bits = u32::from(class.subclass_bits);
-      let mask = 1u32.wrapping_shl(bits).saturating_sub(1);
+      let mask = 1u32.wrapping_shl(bits).within_limits_subtract(1);
       let Ok(dimensions) = index(u32::from(class.dimensions));
       let mut cval = class.read_main(bs, codebooks)?;
 
@@ -506,7 +509,7 @@ impl Floor1 {
     let first_y = copied(&self.final_y, first)?;
     let mut low = Point {
       x: 0,
-      y: first_y.saturating_mul(self.multiplier),
+      y: first_y.within_limits_multiply(self.multiplier),
     };
     let mut high = Point { x: 0, y: 0 };
 
@@ -520,7 +523,7 @@ impl Floor1 {
 
           high = Point {
             x,
-            y: y.saturating_mul(self.multiplier),
+            y: y.within_limits_multiply(self.multiplier),
           };
 
           render_line(low, high, n, floor)?;

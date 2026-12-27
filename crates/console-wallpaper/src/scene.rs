@@ -67,17 +67,11 @@ pub fn selected<Dependency: WallpaperFiles>(
   move |wallpapers: &mut Dependency| selected_scene(wanted, wallpapers)
 }
 
-fn selected_scene(
-  wanted: &Wanted,
+fn runnable(
+  name: &str,
+  at: &Path,
   wallpapers: &mut impl WallpaperFiles,
 ) -> Result<Option<PathBuf>, Never> {
-  let Ok(selection) = wanted.scene();
-  let Ok(folder) = directory(wallpapers.places());
-
-  let (name, at) = match (selection, folder) {
-    (Some(name), Some(at)) => (name, at),
-    (None, _) | (Some(_), None) => return Ok(None),
-  };
   let checked = match Name::new(name) {
     Ok(checked) => checked,
     Err(_invalid_name) => return Ok(None),
@@ -91,9 +85,105 @@ fn selected_scene(
   })
 }
 
+fn selected_scene(
+  wanted: &Wanted,
+  wallpapers: &mut impl WallpaperFiles,
+) -> Result<Option<PathBuf>, Never> {
+  let Ok(selection) = wanted.scene();
+  let Ok(folder) = directory(wallpapers.places());
+  let (name, at) = match (selection, folder) {
+    (Some(name), Some(at)) => (name, at),
+    (None, _) | (Some(_), None) => return Ok(None),
+  };
+
+  runnable(name, &at, wallpapers)
+}
+
 #[must_use = "run this effect to list the installed scenes"]
 pub fn every<Dependency: WallpaperFiles>() -> impl Effect<Vec<String>, Never, Dependency> {
   |wallpapers: &mut Dependency| list(wallpapers)
+}
+
+fn missing_directory(at: &Path, fault: std::io::Error) -> Result<(), Never> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      console_core_logging::warn!("{}: {fault}", at.display());
+    }
+  }
+
+  Ok(())
+}
+
+fn opened(
+  at: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Option<filesystem::ReadDir>, Never> {
+  match filesystem::read_directory(at).run(files) {
+    Ok(entries) => Ok(Some(entries)),
+    Err(fault) => {
+      let Ok(()) = missing_directory(at, fault);
+
+      Ok(None)
+    }
+  }
+}
+
+fn keep_executable(
+  name: String,
+  path: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Option<String>, Never> {
+  let _checked = match Name::new(&name) {
+    Ok(checked) => checked,
+    Err(_invalid_name) => return Ok(None),
+  };
+  let Ok(execution) = executable(path, files);
+
+  Ok(match execution {
+    Execution::Executable => Some(name),
+    Execution::Unavailable => None,
+  })
+}
+
+fn accepted(
+  at: &Path,
+  received: std::io::Result<filesystem::DirectoryEntry>,
+  files: &mut impl FileSystem,
+) -> Result<Option<String>, Never> {
+  let entry = match received {
+    Ok(entry) => entry,
+    Err(fault) => {
+      console_core_logging::warn!("{}: {fault}", at.display());
+
+      return Ok(None);
+    }
+  };
+  let name = match entry.file_name().into_string() {
+    Ok(name) => name,
+    Err(_not_utf8) => return Ok(None),
+  };
+
+  keep_executable(name, &entry.path(), files)
+}
+
+fn named(
+  at: &Path,
+  entries: filesystem::ReadDir,
+  files: &mut impl FileSystem,
+) -> Result<Vec<String>, Never> {
+  let mut names = Vec::new();
+
+  for received in entries {
+    let Ok(name) = accepted(at, received, files);
+
+    match name {
+      Some(name_2) => names.push(name_2),
+      None => {}
+    }
+  }
+
+  Ok(names)
 }
 
 fn list(wallpapers: &mut impl WallpaperFiles) -> Result<Vec<String>, Never> {
@@ -102,47 +192,12 @@ fn list(wallpapers: &mut impl WallpaperFiles) -> Result<Vec<String>, Never> {
     Some(at) => at,
     None => return Ok(Vec::new()),
   };
-  let files = wallpapers.files();
-  let entries = match filesystem::read_directory(&at).run(files) {
-    Ok(entries) => entries,
-    Err(fault) => {
-      match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        std::cmp::Ordering::Equal => {}
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          console_core_logging::warn!("{}: {fault}", at.display());
-        }
-      }
-
-      return Ok(Vec::new());
-    }
+  let Ok(opened) = opened(&at, wallpapers.files());
+  let entries = match opened {
+    Some(entries) => entries,
+    None => return Ok(Vec::new()),
   };
-
-  let mut names = Vec::new();
-
-  for received in entries {
-    let entry = match received {
-      Ok(entry) => entry,
-      Err(fault) => {
-        console_core_logging::warn!("{}: {fault}", at.display());
-
-        continue;
-      }
-    };
-    let name = match entry.file_name().into_string() {
-      Ok(name) => name,
-      Err(_not_utf8) => continue,
-    };
-    let _checked = match Name::new(&name) {
-      Ok(checked) => checked,
-      Err(_invalid_name) => continue,
-    };
-    let Ok(execution) = executable(&entry.path(), files);
-
-    match execution {
-      Execution::Executable => names.push(name),
-      Execution::Unavailable => {}
-    }
-  }
+  let Ok(mut names) = named(&at, entries, wallpapers.files());
 
   names.sort();
 

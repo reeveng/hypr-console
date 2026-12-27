@@ -1,5 +1,6 @@
 //! Read the Linux log with a fixed limit per record.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -33,7 +34,7 @@ fn sleep_in_tail(
 ) -> io::Result<Option<console_resource_usage::Sleep>> {
   const LIMIT: u64 = 256 * 1024;
   let end = log.seek(SeekFrom::End(0))?;
-  let start = end.saturating_sub(LIMIT);
+  let start = end.within_limits_subtract(LIMIT);
   log.seek(SeekFrom::Start(start))?;
   let bound = end.min(LIMIT);
   let Ok(length) = console_core_number_conversion::index(bound);

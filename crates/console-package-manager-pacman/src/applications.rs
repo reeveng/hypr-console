@@ -1,5 +1,6 @@
 //! Local package ownership, repository catalogues, and interactive transactions.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,12 @@ use console_core_never::Never;
 use crate::{Effect, PacmanService};
 
 const SYSTEM_BIN: &str = "/usr/bin";
+
+pub fn interactive_aur_install(package: &str) -> Result<Command, Never> {
+  let Ok(mut yay) = Program::Yay.command_from(Path::new(SYSTEM_BIN));
+  yay.args(["-S", "--aur", "--needed", "--", package]);
+  Ok(yay)
+}
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn availability<Packages: PacmanService>() -> impl Effect<Installed, Never, Packages> {
@@ -48,10 +55,7 @@ fn regular_file(path: &Path, programs: &mut impl Programs) -> Result<Installed, 
     Err(_unavailable) => return Ok(Installed::No),
   };
 
-  Ok(match RegularFile::from(metadata.is_file()) {
-    RegularFile::Regular => Installed::Yes,
-    RegularFile::Other => Installed::No,
-  })
+  Ok(Installed::from(metadata.is_file()))
 }
 
 fn query(arguments: &[&str], manager: &mut impl PacmanService) -> io::Result<String> {
@@ -102,9 +106,9 @@ fn size_field(text: &str, field: SizeField) -> io::Result<String> {
   };
   text
     .lines()
-    .filter_map(|line| line.split_once(':'))
+    .flat_map(|line| line.split_once(':'))
     .find_map(|(key, value)| (key.trim_end() == label).then_some(value.trim()))
-    .filter(|value| !value.is_empty())
+    .reject(|value| value.is_empty())
     .map(str::to_owned)
     .ok_or_else(|| io::Error::other(format!("Pacman did not report {label}")))
 }
@@ -118,7 +122,7 @@ pub fn installed_versions<Packages: PacmanService>()
     Ok(
       text
         .lines()
-        .filter_map(|line| {
+        .flat_map(|line| {
           let (name, version) = line.split_once(' ')?;
 
           Some((name.to_owned(), version.to_owned()))
@@ -137,13 +141,13 @@ pub fn desktop_entries<Packages: PacmanService>()
     Ok(
       files
         .lines()
-        .filter_map(|line| {
+        .flat_map(|line| {
           let (package, filename) = line.split_once(' ')?;
           Some((package, Path::new(filename)))
         })
-        .filter(|(_, path)| {
-          path.starts_with("/usr/share/applications")
-            && path
+        .reject(|(_, path)| {
+          !path.starts_with("/usr/share/applications")
+            || !path
               .extension()
               .is_some_and(|extension| extension == "desktop")
         })
@@ -188,78 +192,14 @@ pub fn change<Packages: PacmanService>(
   package: &str,
   operation: Change,
 ) -> impl Effect<(), io::Error, Packages> {
-  move |manager: &mut Packages| {
-    let Ok(pacman) = Program::Pacman.command_from(Path::new(SYSTEM_BIN));
-    let Ok(mut pkexec) = Program::Pkexec.command_from(Path::new(SYSTEM_BIN));
-    let options: &[&str] = match operation {
-      Change::Install => &["-S", "--needed", "--noconfirm", "--"],
-      Change::Remove => &["-R", "--noconfirm", "--"],
-    };
-    let output = manager.programs().capture(
-      pkexec
-        .arg("--disable-internal-agent")
-        .arg(pacman.get_program())
-        .args(options)
-        .arg(package)
-        .stdin(Stdio::null()),
-    )?;
-
-    match output.status.code() {
-      Some(126) => Err(io::Error::new(
-        io::ErrorKind::Interrupted,
-        "Authentication was canceled.",
-      )),
-      Some(_) | None => {
-        let _diagnostics = checked(output)?;
-
-        Ok(())
-      }
-    }
-  }
+  move |manager: &mut Packages| apply_change(package, operation, manager)
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn aur_search<Packages: PacmanService>(
   words: &[&str],
 ) -> impl Effect<Vec<String>, io::Error, Packages> {
-  move |manager: &mut Packages| {
-    let mut yay = Program::Yay.provide().run(manager.programs())?;
-    let response = manager.query_output(
-      yay
-        .env("LC_ALL", "C")
-        .args(["-Ssaq", "--color", "never", "--"])
-        .args(words),
-    )?;
-    let problem = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
-
-    (!(problem.contains("Error during AUR search")))
-      .then_some(())
-      .ok_or_else(|| io::Error::other(problem.trim().to_owned()))?;
-
-    match (
-      response.status.code(),
-      response.stdout.is_empty(),
-      response.stderr.is_empty(),
-    ) {
-      (Some(1), true, true) => Ok(Vec::new()),
-      _ => {
-        let listing = checked(response)?;
-
-        Ok(
-          listing
-            .lines()
-            .filter(|name| {
-              !name.is_empty()
-                && name.bytes().all(|byte| {
-                  byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"@._+-".contains(&byte)
-                })
-            })
-            .map(str::to_owned)
-            .collect(),
-        )
-      }
-    }
-  }
+  move |manager: &mut Packages| search_aur(words, manager)
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -284,54 +224,150 @@ pub fn aur_install<Packages: PacmanService>(
   package: &str,
   mut terminal: Command,
 ) -> impl Effect<(), io::Error, Packages> {
-  move |manager: &mut Packages| {
-    let yay = Program::Yay.provide().run(manager.programs())?;
-    let output = manager.programs().capture(
-      terminal
-        .arg(yay.get_program())
-        .args(["-S", "--aur", "--needed", "--"])
-        .arg(package),
-    )?;
-    let _diagnostics = checked(output)?;
-    let installed = installed_versions().run(manager)?;
+  move |manager: &mut Packages| install_aur(package, &mut terminal, manager)
+}
 
-    match Membership::from(installed.contains_key(package)) {
-      Membership::Included => Ok(()),
-      Membership::Excluded => Err(io::Error::other(
-        "The AUR install ended without installing the package.",
-      )),
-    }
+fn apply_change<Packages: PacmanService>(
+  package: &str,
+  operation: Change,
+  manager: &mut Packages,
+) -> Result<(), io::Error> {
+  let output = captured_change(package, operation, manager)?;
+
+  change_result(output)
+}
+
+fn captured_change<Packages: PacmanService>(
+  package: &str,
+  operation: Change,
+  manager: &mut Packages,
+) -> io::Result<Output> {
+  let Ok(pacman) = Program::Pacman.command_from(Path::new(SYSTEM_BIN));
+  let Ok(mut pkexec) = Program::Pkexec.command_from(Path::new(SYSTEM_BIN));
+  let options: &[&str] = match operation {
+    Change::Install => &["-S", "--needed", "--noconfirm", "--"],
+    Change::Remove => &["-R", "--noconfirm", "--"],
+  };
+
+  manager.programs().capture(
+    pkexec
+      .arg("--disable-internal-agent")
+      .arg(pacman.get_program())
+      .args(options)
+      .arg(package)
+      .stdin(Stdio::null()),
+  )
+}
+
+fn change_result(output: Output) -> io::Result<()> {
+  match output.status.code() {
+    Some(126) => Err(io::Error::new(
+      io::ErrorKind::Interrupted,
+      "Authentication was canceled.",
+    )),
+    Some(_) | None => accepted(output),
   }
+}
+
+fn accepted(output: Output) -> io::Result<()> {
+  let _diagnostics = checked(output)?;
+
+  Ok(())
+}
+
+fn search_aur<Packages: PacmanService>(
+  words: &[&str],
+  manager: &mut Packages,
+) -> io::Result<Vec<String>> {
+  let mut yay = Program::Yay.provide().run(manager.programs())?;
+  let response = manager.query_output(
+    yay
+      .env("LC_ALL", "C")
+      .args(["-Ssaq", "--color", "never", "--"])
+      .args(words),
+  )?;
+  let problem = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
+  let _clear = aur_search_clear(&problem)?;
+
+  aur_listing(response)
+}
+
+fn aur_search_clear(problem: &str) -> io::Result<()> {
+  match AurFault::from(problem.contains("Error during AUR search")) {
+    AurFault::Reported => Err(io::Error::other(problem.trim().to_owned())),
+    AurFault::Clear => Ok(()),
+  }
+}
+
+fn aur_listing(response: Output) -> io::Result<Vec<String>> {
+  match (
+    response.status.code(),
+    response.stdout.is_empty(),
+    response.stderr.is_empty(),
+  ) {
+    (Some(1), true, true) => Ok(Vec::new()),
+    _ => named_packages(response),
+  }
+}
+
+fn named_packages(response: Output) -> io::Result<Vec<String>> {
+  let listing = checked(response)?;
+
+  Ok(
+    listing
+      .lines()
+      .reject(|name| {
+        name.is_empty() || name.bytes().any(|byte| {
+          !matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'@' | b'.' | b'_' | b'+' | b'-')
+        })
+      })
+      .map(str::to_owned)
+      .collect(),
+  )
+}
+
+fn install_aur<Packages: PacmanService>(
+  package: &str,
+  terminal: &mut Command,
+  manager: &mut Packages,
+) -> io::Result<()> {
+  let yay = Program::Yay.provide().run(manager.programs())?;
+  let output = manager.programs().capture(
+    terminal
+      .arg(yay.get_program())
+      .args(["-S", "--aur", "--needed", "--"])
+      .arg(package),
+  )?;
+  let _diagnostics = checked(output)?;
+
+  confirm_installed(package, manager)
+}
+
+fn confirm_installed<Packages: PacmanService>(
+  package: &str,
+  manager: &mut Packages,
+) -> io::Result<()> {
+  let installed = installed_versions().run(manager)?;
+
+  installed.get(package).map(|_| ()).ok_or_else(|| {
+    io::Error::other("The AUR install ended without installing the package.")
+  })
 }
 
 fn checked(output: Output) -> io::Result<String> {
   console_core_external_programs::checked_text("Package command", output)
 }
 
-enum RegularFile {
-  Regular,
-  Other,
+enum AurFault {
+  Reported,
+  Clear,
 }
 
-impl ::core::convert::From<bool> for RegularFile {
-  fn from(regular: bool) -> Self {
-    match regular {
-      true => Self::Regular,
-      false => Self::Other,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
+impl From<bool> for AurFault {
+  fn from(reported: bool) -> Self {
+    match reported {
+      true => Self::Reported,
+      false => Self::Clear,
     }
   }
 }

@@ -35,6 +35,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 extern crate alloc;
 
 mod codes;
@@ -179,7 +180,7 @@ pub fn decode(
 fn most_lines(context: &DecoderContext, reader: &BitReader<'_>) -> Result<u64, Never> {
   let Ok(left) = reader.bits_left();
 
-  Ok(left.saturating_add(1).max(u64::from(context.settings.rows)))
+  Ok(left.within_limits_add(1).max(u64::from(context.settings.rows)))
 }
 
 fn group3(

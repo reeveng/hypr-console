@@ -27,6 +27,25 @@ which stable cannot do; `rust-toolchain.toml` pins the nightly and the
 
 ## Writing Explicit Rust
 
+Use [console-core-arithmetic](../../crates/console-core-arithmetic/src/lib.rs)
+when a result should stop at the nearest limit. Import the matching trait
+and write `count.within_limits_subtract(removed)` or
+`width.within_limits_multiply(height)`. Three minus five gives zero for a
+count and negative two for a signed coordinate. Division requires a nonzero divisor.
+For constants, import `console_core_arithmetic::WithinLimits` and write
+`let Ok(width) = WithinLimits(WIDTH).add(1);`. Rust can evaluate these
+methods at compile time.
+
+For durations, import `console_core_time::DurationArithmetic` and use the
+same arithmetic names. Import `console_core_time::ElapsedTime` to write
+`end.time_since_or_zero(start)` when a reversed clock should give zero.
+
+Import `console_core_iteration::Reject` for iterators and
+`console_core_iteration::RejectSome` for optional values. A true predicate
+discards the item, so `words.reject(|word| word.is_empty())` keeps nonempty
+words. Use `flat_map` when a mapping returns an optional value. EXPLICIT114
+checks both method calls and qualified references to the standard adapters.
+
 1. Trace the behavior from its normal entry point before editing. Find the type
    or crate that owns the decision and reuse its variants, error types, and
    boundary APIs. Before changing a signature, check its callers, trait
@@ -43,6 +62,10 @@ which stable cannot do; `rust-toolchain.toml` pins the nightly and the
    `Result<T, Never>` with `let Ok(value) = compute();`. Put error propagation
    on its own statement, as in `let value = read()?;` (EXPLICIT001–008,
    016–017, 019, 023, 033, 038).
+   For `unwrap_or`, `unwrap_or_else`, and `unwrap_or_default`, check the receiver.
+   [EXPLICIT001](explicit001_fallible_result/src/lib.rs) covers `Result` and
+   [EXPLICIT033](explicit033_no_unnamed_absence/src/lib.rs) covers `Option`.
+   Match the error or the missing value where the fallback policy is decided.
 3. Choose bounds and numeric policies before changing operations. Use `get`
    and decide what an absent index means. Name the conversion target and
    choose the arithmetic policy from the valid range and overflow behavior.
@@ -65,6 +88,11 @@ which stable cannot do; `rust-toolchain.toml` pins the nightly and the
 
 ### State machines and effects
 
+Run `cargo x solutions list` for tested examples and `cargo x solutions
+search retry` to search their contents. For example, `cargo x solutions
+show message-storage` demonstrates how to supply storage to a portable
+effect. Run `cargo test -p console-development-tasks --doc` to check the examples.
+
 If several fields describe mutually exclusive states, use an enum with each
 variant's data on that variant. Keep state changes behind methods on the owning
 type. Reuse the machine that owns the lifecycle. For a new lifecycle, use
@@ -86,6 +114,10 @@ method can suffice for a synchronous update (EXPLICIT048, 076).
   deterministic and infallible. Reuse existing events and effects from the
   [program contract](../../crates/console-program-contract/src/lib.rs)
   (EXPLICIT039, 041, 044, 077, 105).
+- For a machine that produces at most one effect, use
+  `SingleEffectMachine::apply_to` to update owned state that implements
+  `Default`. Use `observe` when the machine itself is a small `Copy` state.
+  Both commit the transition before handing the effect to the driver.
 - Service entry points return a typed effect. Use the hosted
   `Effect<Value, Error, Dependency>` for work driven by the asynchronous
   runtime and `impl portable::Effect<Value, Error, Dependency>` for work that
@@ -100,7 +132,38 @@ method can suffice for a synchronous update (EXPLICIT048, 076).
   Exercise the normal driver entry point when the change depends on how a
   request arrives or how an effect runs.
 
+### Reviewing a decision
+
+Follow a fact from observation to the action it authorizes. When multiple
+callers combine the same facts, give one owner the complete decision. A
+two-arm match is worth tracing when its result immediately feeds another
+branch. Count the facts and the possible outcomes before choosing a type.
+
+For a finite policy, write down the input dimensions, precedence, default
+action and boundary values. Use exhaustive patterns for the combinations.
+Check the implementation against independently expressed rules. Include
+the cases where no action is allowed and fail on competing actions. The
+[Wi-Fi policy](../../crates/console-application-settings-network/src/wifi/roaming.rs)
+checks computed signal thresholds against the allowed reasons to change
+networks over the full signal range.
+
+For decisions with memory, use a row per event and a column per starting
+state. Assert the next state and the emitted effects together. Include
+repeated requests, failures, deadlines and replies after shutdown. The
+[sampling tests](../../crates/console-status-bar/src/bin/console-bar/readings.rs)
+check this table and exercise coalesced reads through the worker driver.
+
 ### Checking effect contracts
+
+Choose the boundary by what the caller receives. A value describes data.
+An ordinary calculation reports its outcome with `Result<T, E>` (including
+`Result<T, Never>` under EXPLICIT002). A transition contains the next state
+and data describing the requested actions. An `Effect<T, E, R>` defers work
+until the driver supplies `R`. Running a portable effect returns a `Result`.
+The hosted runtime returns an `Exit` after cleanup, preserving interruption
+and defects as well as typed errors. Keep the provider call that actually
+does the work inside the interpreter. Constructing another effect around
+an already completed call cannot defer it.
 
 Use [`verify`](../../crates/console-core-state-machine/src/transcript.rs)
 when a property must hold after every request. Its callback sees initialization
@@ -110,6 +173,21 @@ path clones the prior state. The [Downloads search tests](../../crates/console-a
 check the same contract over each FIFO interleaving. A stale completion must
 leave state unchanged and emit nothing, even when a later completion would
 make the final state look correct.
+
+For a rule that must hold for arbitrary inputs, state the condition on the
+old state, request, new state and emitted work in a separate `proofs/` file.
+Call the production transition through its public interface. Give the
+verifier symbolic inputs, state the assumptions about the provider, and
+cover the branches that could otherwise pass vacuously. Keep these checks
+outside the normal build with `#[cfg(kani)]`. The [save laws](../../crates/console-program-contract/proofs/save.rs)
+check individual transitions, including restart with a different observed
+revision of the same file. The [sharing law](../../crates/console-program-contract/proofs/sharing.rs)
+checks one reconnect with one queued write and symbolic grant IDs. A
+reply for another grant must leave the write pending. Storage durability
+and the authenticity of replies require separate provider checks.
+Run `just kani-laws console-program-contract`
+to check those laws. An invariant over arbitrary histories also needs an
+initial-state proof and preservation across every admitted transition.
 
 Declare the services each effect may use in `EffectDependencies::services`.
 For example, Downloads needs both `Process` and `Panels` to launch a search
@@ -134,9 +212,14 @@ mod cache;
 ```
 
 Each function must respect its own limit and every enclosing module limit.
+A trait method's limit also applies to every implementation checked by the
+lint, including implementations in other crates. A method cannot widen
+the trait's limit. The decision methods on `Machine` and `SingleEffectMachine`
+and the `EffectDependencies::services` declaration use no services. A handler
+may return a read action. The driver owns the call to the file provider.
 On a function, the line also exports the complete set of services callers
 must declare. Rust carries it in crate metadata even when the caller cannot
-inspect the body. See [LocalFiles::run](../../crates/console-core-atomic-writes/src/lib.rs)
+inspect the body. See [LocalFiles::run](../../crates/console-operating-system-atomic-writes/src/lib.rs)
 and [frames::tell](../../crates/console-panel-user-interface/src/frames.rs).
 The lint cannot infer the work of dynamic calls, deferred closures, external
 helpers without summaries, or payload-dependent service declarations.
@@ -166,7 +249,7 @@ the rank can go on the lock field. Use a named payload when the guard
 itself needs to remain live across another acquisition. The
 [AV1 scheduler](../../crates/console-core-video-decoding-aomedia-video-1/src/internal.rs)
 uses both forms.
-[Music](../../crates/console-music-service/src/sounding.rs) takes the
+[Music](../../crates/console-music-playback/src/sounding.rs) takes the
 playback state lock before the sleep inhibitor lock and releases both
 before requesting an inhibitor. The [compiler fixtures](explicit112_blocking_scope/examples/critical.rs)
 exercise moves, branches, explicit release, and reversed acquisitions.
@@ -184,12 +267,12 @@ For a fallback that must finish synchronously, call
 directly in `Drop`. Pass the release effect, `self`, and a nonempty
 literal explaining the lifetime guarantee. A method taking `&mut self` and
 returning a `Result` already implements the portable effect interface, as in
-the [camera stream](../../crates/console-operating-system-linux/src/camera.rs).
+the [camera stream](../../crates/console-operating-system-linux-camera/src/lib.rs).
 The runner returns the effect's result to the owner. EXPLICIT112 still
 checks other calls in the destructor, indirect calls to the runner, and
 waits under a guard.
 
-Use [TemporaryPath](../../crates/console-core-atomic-writes/src/filesystem/temporary_path.rs)
+Use [TemporaryPath](../../crates/console-operating-system-atomic-writes/src/filesystem/temporary_path.rs)
 for an exclusively owned file or scratch directory. Call `moved` immediately
 after a successful rename. Run `cleanup()` with the filesystem to report
 failures through the owner's callback, or call `remove` to handle a deletion
@@ -373,6 +456,16 @@ process, and login boundaries.
     EXPLICIT110  store operation outcomes as named states or typed results
     EXPLICIT111  a service missing from an effect declaration or outside a declared limit
     EXPLICIT112  a blocking destructor, a wait under a guard, or an unordered lock acquisition
+    EXPLICIT113  cyclomatic complexity past six or parameters past five, including the receiver
+    EXPLICIT114  use reject for exclusions and flat_map for optional results
+
+EXPLICIT113 holds a function to Orbit's blocking scores: cyclomatic
+complexity at six, and five parameters with the receiver among them.
+Complexity starts at one; each match arm, loop, `?`, `&&` and `||` adds a
+point. EXPLICIT019 already refuses `if` and match guards. Nested functions
+keep their own scores, and a closure counts toward the function that wrote
+it. EXPLICIT075 still holds nesting and eight parameters, and EXPLICIT050
+still holds a body to a screen.
 
 EXPLICIT110 checks boolean fields and bindings named for operation outcomes,
 including atomic flags. It also checks bindings, assignments, and struct
@@ -392,10 +485,10 @@ configure an `OpenOptions` to pass to the filesystem provider.
 | Files and directories | `console-core-atomic-writes`, with `console-core-directory-listing` for recursive traversal |
 | Executable selection | `console-core-external-programs` and `console-core-internal-programs` |
 | Child execution and capture | `console-core-processes` and `console-program-lifetime` |
-| Unix sockets | `console-operating-system-linux::unix_stream` and `unix_datagram` |
+| Unix sockets | `console_operating_system::unix_stream` and `unix_datagram` |
 | Environment locations and temporary paths | `console-core-places` for user and session locations, `console-core-external-programs` for executable `PATH`, and `console-core-temporary-directories` for `TMPDIR` and directory creation |
-| Clocks and sleeping | `console-core-time` and `console-waiting` for monotonic time and scheduled polling. `console-operating-system-wall-clock` for the shared wall-clock effect, and `console-operating-system-wall-clock-local` for its hosted provider |
-| Threads and queues | `console-concurrency` and `console-program-lifetime`, with `console-core-parallel-execution::Workers` for an injected executor. Request a worker limit through `console-operating-system-processor-budget` and run it with the target-selected provider from `console-operating-system-processor-budget-local` |
+| Clocks and sleeping | `console-core-time` and `console-waiting` for monotonic time and scheduled polling. `console-operating-system-wall-clock` for the shared wall-clock effect, and `console_operating_system::wall_clock` for its hosted provider |
+| Threads and queues | `console-concurrency` and `console-program-lifetime`, with `console-core-parallel-execution::Workers` for an injected executor. Request a worker limit through `console-operating-system-processor-budget` and run it with the target-selected provider from `console_operating_system::processor_budget` |
 | Entropy | `console-core-randomness` |
 | Library diagnostics | `console-core-logging`, with `Effect::Print` for output through the program contract |
 | Program arguments | Read at the executable entry point and parse with `console-core-arguments` |
@@ -531,7 +624,7 @@ thing in a language with no contexts in it. What it found was one question
 repeated rather than a list of independently wrong lines, which is why it stood
 warned for as long as it did and why it then came out in one pass. Some of the
 sites were an iterator word standing in for a loop -- a `try_for_each` over
-something that writes, a `filter` that inserts as it goes, a `map` that asks a
+something that writes, a `reject` that inserts as it goes, a `map` that asks a
 machine -- and those became the `for` they always were, where what is written
 is a statement rather than a capture. The rest were the functions that take a
 closure and hand it nothing: a wait, a stretch of an apply, the sentence a
@@ -610,7 +703,7 @@ that is weaker than the type it is standing in for. The backlog carries the rest
 of that argument.
 
 028 and 029 grew a half at the same time and for the same reason. Both stopped
-climbing at a closure, which meant `wanted.iter().filter(|one| held.contains(one))`
+climbing at a closure, which meant `wanted.iter().reject(|one| !held.contains(one))`
 and `named.iter().map(|one| Command::new(one))` were the loop each rule is
 against, spelled as a word, getting past. They now ask what the closure was
 handed to: the iterator words that run a body once per item carry the climb over
@@ -689,40 +782,52 @@ pair rather than between them, and an attribute is read the same way.
 
 ### Converting booleans to named outcomes
 
-When a predicate has two outcomes with domain-specific meanings, define an
-enum that names them. Implement `From<bool>` for the conversion, call it where
-the predicate is evaluated, and match exhaustively on the named variants.
-Use the enum as the outcome type in APIs that expose the decision.
+Start with what the caller needs to do. Match the structure directly when it
+already answers the question. Use slice patterns for empty input, an entry
+for lookup followed by insertion, and `console_core_arithmetic::checked_in`
+when a caller needs a value within bounds. Pass an existing outcome through
+unchanged when it already describes the answer.
+
+Put a shared decision on the type that owns the facts. For example, the
+descriptor layer selects the ready conditions, and collection APIs can return
+`console_core_iteration::Emptiness`. Avoid a private copy of a generic enum
+that just translates a predicate into a second decision.
+
+When the next action depends on past requests, deadlines or outstanding
+work, follow [State machines and effects](#state-machines-and-effects).
+Check for an existing machine first. For example, `refresh::Refresh` owns
+coalescing and outstanding reads. A polling policy can use its activity
+without keeping another flag for whether a worker is busy.
+
+If a boolean API is the only source of a domain decision, convert it once at
+that boundary and expose the named outcome to callers.
 
 ```rust
-enum Threshold {
-  Above,
-  AtOrBelow,
+enum Access {
+  Granted,
+  Denied,
 }
 
-impl From<bool> for Threshold {
-  fn from(above: bool) -> Self {
-    match above {
-      true => Self::Above,
-      false => Self::AtOrBelow,
+impl From<bool> for Access {
+  fn from(allowed: bool) -> Self {
+    match allowed {
+      true => Self::Granted,
+      false => Self::Denied,
     }
   }
 }
 
-let reading = 120;
-let limit = 100;
-let label = match Threshold::from(reading > limit) {
-  Threshold::Above => "above limit",
-  Threshold::AtOrBelow => "within limit",
+let label = match Access::from(policy.allows(request)) {
+  Access::Granted => "allowed",
+  Access::Denied => "forbidden",
 };
 ```
 
-Use the same conversion when a decision only checks for the presence of an
-`Option`, including matches on `Some(_)` or `Some(())` and `None`. Match
-on the `Option` directly when a pattern needs to extract or inspect its payload.
-
-The optimizer can eliminate the temporary enum when it sees both the
-conversion and the match.
+Match an `Option` directly to extract or inspect its payload. If a caller
+only needs a default or an error, use the operation on `Option` that supplies
+it. For a presence decision with domain meaning, return that outcome from
+the owner. EXPLICIT019 flags a private boolean conversion used once in a
+match that only renames the two outcomes as variants of another enum.
 
 ### Applying automatic fixes
 
@@ -1175,7 +1280,7 @@ edit stays short even when the array is large.
 
 **015** is about the one behavior in the language that differs by build
 profile: bare `+`, `-`, `*` and the shifts panic in debug and wrap in release,
-and `/` and `%` panic on zero in both. `checked_*`, `saturating_*` and
+and `/` and `%` panic on zero in both. `checked_*`, `within_limits_*` and
 `wrapping_*` each name a policy at the site. Const contexts are left alone --
 arithmetic the compiler evaluates fails the build, which is a failure with a
 name, at the right time -- and a negated literal with them, because `-1` is how
@@ -1209,7 +1314,7 @@ index or offset update is available, the fix uses it for machine-width places.
 Unproven division and remainder still need a policy at their call sites.
 
 Adopting it everywhere else said one thing worth writing down. Nearly every
-site wanted `saturating_*`, because nearly every number in this tree is a size,
+site wanted `within_limits_*`, because nearly every number in this tree is a size,
 a coordinate or a count, and the nearest one that can be drawn is a better
 answer to a value off the end than a panic in one profile and a wrap in the
 other. Where it wanted something else, it wanted it for a reason that had to
@@ -1227,9 +1332,12 @@ something else instead: do not read somebody else's open enum wide. The
 question a catch-all over `io::ErrorKind` is really asking is whether the kind
 is one particular kind, and that is an answer with two names --
 `match fault.kind() == NotFound { true => …, false => … }`. Where the wide
-reading is the job, which on this desktop is a Wayland protocol event and
-nothing else, the site carries the allow and the reason says why nothing else
-could. A guarded arm was left alone here once, on the argument that the
+reading is the job, which on this desktop is a Wayland protocol event, the
+allow stays on the conversion and nowhere else. `console-wayland`'s `heard`
+and `heard_server` name every event this desktop acts on and answer `Other`
+for the rest, because the compiler still demands an arm for the events this
+version of the protocol has not heard of, and a caller matches that enum.
+A guarded arm was left alone here once, on the argument that the
 unguarded arm it falls through to answers for the rest; 019 denies the guard
 itself now, so there is nothing left to exempt.
 
@@ -1620,7 +1728,7 @@ type per function would have been a type no one could name twice.
 
 **025** arrived denied, which almost nothing does. The tree was already keeping
 it, and 015 is why: a rule that makes arithmetic name its policy sends every
-clamp to `saturating_*` and leaves nowhere for a hand-written `MAX` to be.
+clamp to `within_limits_*` and leaves nowhere for a hand-written `MAX` to be.
 
 **026** is the format rule said about ambient state. A `.desktop` file is read
 in one crate and `desktop.conf` in another because a second reading of one
@@ -1942,16 +2050,16 @@ stages called in order. 051 is denied with it, ahead of the tree: it is in
 every crate, and goes the way 002 did, a crate at a time, with the gate red
 until the last one is answered. `just explicit` prints the rest.
 
-**052 is the kernel asked through rustix.** libc spells a system call the C
-way -- an `int` for a file, `-1` and a global number for a failure, and every call
-`unsafe` because the signature says nothing about what it touches -- and
-rustix asks the same kernel with an `OwnedFd`, a `Result` and a borrow. The
-one call rustix will not make beneath glibc is installing a signal handler,
-because the kernel returns from one through a restorer glibc supplies; that
-call is `console-signals`, which declares glibc's `signal` itself rather than
-depending on the `libc` crate for one symbol. It arrived warned, with the
-handler installers carrying allows, and was denied once they had moved there
-and the programs that used signals to talk to each other had stopped.
+**052 keeps system calls in platform adapters.** Only the adapters listed in
+`RUSTIX_ADAPTERS` use Rustix. Their callers request operations such as waiting
+for a descriptor or stopping a supervised child. Portable interfaces keep
+Rustix types out of their signatures and re-exports. The hosted
+`console-operating-system` facade selects the Linux provider on Linux.
+
+Rustix represents ownership with `OwnedFd` and reports errors through `Result`.
+Signal handler installation needs the return restorer supplied by glibc.
+`console-operating-system-signals` declares that one symbol and supplies
+the implementation behind `console-signals`.
 
 **053 is the `if` at the head of a loop.** A `while` asks a question every
 time round and leaves on the false answer, and that answer is written nowhere:

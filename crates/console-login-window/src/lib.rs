@@ -30,10 +30,10 @@ pub use authentication::{
   AuthenticationFiles, Availability, LocalAuthenticationFiles, Verification,
 };
 pub mod fingerprint;
-mod foreign;
+use console_operating_system::login::foreign;
 pub mod password;
 pub mod protocol;
 pub mod sessions;
 pub mod stored_pattern;
-pub mod system;
+pub use console_operating_system::login::system;
 pub mod way_in;

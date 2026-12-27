@@ -10,10 +10,10 @@ use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_parallel_execution::Workers;
 use console_lock_screen::idle::policy::Display;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use console_operating_system::Effect;
+use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 const ACTION_BUDGET: CaptureBudget = CaptureBudget {
   time: Duration::from_secs(30),
@@ -189,7 +189,7 @@ fn display_power(power: DisplayPower) -> io::Result<()> {
 fn run(mut command: Command) -> io::Result<()> {
   command.stdin(Stdio::null());
   let output =
-    console_operating_system_linux::Effect::run(capture_command(ACTION_BUDGET), &mut command)?;
+    console_operating_system::Effect::run(capture_command(ACTION_BUDGET), &mut command)?;
   let status = output.status;
 
   match status.code() {
@@ -213,10 +213,7 @@ pub struct SleepDelay {
 
 impl SleepDelay {
   pub fn hold() -> io::Result<Self> {
-    const WAIT: Timespec = Timespec {
-      tv_sec: 2,
-      tv_nsec: 0,
-    };
+    const WAIT: console_core_time::Duration = console_core_time::Duration::new(2, 0);
     let Ok(mut command) = Program::SystemdInhibit.command();
     let Ok(cat) = Program::Cat.name();
     command
@@ -229,7 +226,7 @@ impl SleepDelay {
       ])
       .stdin(Stdio::piped())
       .stdout(Stdio::piped());
-    let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)?;
+    let mut child = console_operating_system::Effect::run(alongside(), &mut command)?;
     let Ok(input_pipe) = child.take_stdin();
     let Ok(output_pipe) = child.take_stdout();
     let mut input =
@@ -238,9 +235,9 @@ impl SleepDelay {
       output_pipe.ok_or_else(|| io::Error::other("sleep inhibitor has no output pipe"))?;
 
     input.write_all(b"1")?;
-    let mut pending = [PollFd::new(&output, PollFlags::IN)];
+    let mut pending = [WatchSource::new(&output, Conditions::READABLE)];
 
-    match poll(&mut pending, Some(&WAIT)) {
+    match wait_sources(&mut pending, Some(&WAIT)) {
       Ok(0) => {
         return Err(io::Error::new(
           io::ErrorKind::TimedOut,

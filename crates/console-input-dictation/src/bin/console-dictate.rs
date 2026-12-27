@@ -45,14 +45,12 @@ use console_input_dictation::{
 use console_operating_system_files::transactions::{
   descriptor_metadata, open_path_descriptor, open_readable_directory,
 };
-use console_operating_system_linux::program_runtime::background_job::{BackgroundJobs, queue};
-use console_operating_system_linux::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
+use console_operating_system::program_runtime::background_job::{BackgroundJobs, queue};
+use console_operating_system::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
 use console_program_contract::background_job::{Pausable, Work};
 use console_program_lifetime::let_go;
 use console_response_times::{LocalTiming, Wait, Waiting};
-use rustix::fs::{FileType, FlockOperation, flock};
-use rustix::io::Errno;
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use console_operating_system_files::transactions::{EntryKind, entry_kind};
 use transcript::{Reply, Transcript};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,9 +191,8 @@ fn dictate() -> impl Effect<(), io::Error, (LocalAudio, LocalFiles)> {
 
     match recording {
       Some(recorded) => {
-        let Ok(start) = Transcript::initialize(&(), None);
         let mut context = (recorded, files);
-        let result = Transcript::run_portable_effects(start, 4, &mut context, perform);
+        let result = Transcript::program((), None, 4, perform).run(&mut context);
 
         match result {
           Ok(Transcript::Finished) => {}
@@ -277,10 +274,10 @@ fn recorder_from_note(note: &str) -> io::Result<Option<Recorder>> {
     Some((..=0, _)) | None => return Ok(None),
   };
   let pid_2 =
-    Pid::from_raw(pid).ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
-  let process = match pidfd_open(pid_2, PidfdFlags::empty()) {
+    std::num::NonZeroI32::new(pid).ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
+  let process = match console_operating_system::processes::observe_exit(pid_2) {
     Ok(process) => process,
-    Err(Errno::SRCH) => return Ok(None),
+    Err(fault) if console_operating_system::processes::process_gone(&fault) => return Ok(None),
     Err(fault) => return Err(io::Error::from(fault)),
   };
 
@@ -341,8 +338,8 @@ fn listen(note_at: &Path) -> impl Effect<(), io::Error, LocalAudio> {
 fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
   let raw = i32::try_from(note.recorder).map_err(io::Error::other)?;
   let pid =
-    Pid::from_raw(raw).ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
-  let process = pidfd_open(pid, PidfdFlags::empty())?;
+    std::num::NonZeroI32::new(raw).ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
+  let process = console_operating_system::processes::observe_exit(pid)?;
   let named = descriptor_metadata(&process)?;
   let Ok(record) = serialize_note(note);
   let identified = format!("{record} {}", named.st_ino);
@@ -597,22 +594,16 @@ enum Artifact {
 }
 
 fn artifact(at: &Path) -> io::Result<Artifact> {
-  let file = match open_path_descriptor(at) {
+  let file = match open_path_descriptor(at).map_err(io::Error::from) {
     Ok(file) => file,
-    Err(Errno::NOENT) => return Ok(Artifact::Absent),
+    Err(fault) if fault.kind() == io::ErrorKind::NotFound => return Ok(Artifact::Absent),
     Err(fault) => return Err(io::Error::from(fault)),
   };
   let facts = descriptor_metadata(&file)?;
 
-  match FileType::from_raw_mode(facts.st_mode) {
-    FileType::RegularFile => Ok(Artifact::Ready),
-    FileType::Directory
-    | FileType::Symlink
-    | FileType::Fifo
-    | FileType::Socket
-    | FileType::CharacterDevice
-    | FileType::BlockDevice
-    | FileType::Unknown => Err(io::Error::new(
+  match entry_kind(facts.st_mode) {
+    EntryKind::Regular => Ok(Artifact::Ready),
+    EntryKind::Other => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       format!("{} is not a regular file", at.display()),
     )),
@@ -622,11 +613,11 @@ fn artifact(at: &Path) -> io::Result<Artifact> {
 fn lock_directory(at: &Path) -> io::Result<Option<OwnedFd>> {
   LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))?;
 
-  let directory = open_readable_directory(at)?;
+  let directory = std::fs::File::from(open_readable_directory(at)?);
 
-  match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
-    Ok(()) => Ok(Some(directory)),
-    Err(Errno::AGAIN) => Ok(None),
+  match console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::try_lock(), &directory) {
+    Ok(()) => Ok(Some(directory.into())),
+    Err(std::fs::TryLockError::WouldBlock) => Ok(None),
     Err(fault) => Err(io::Error::from(fault)),
   }
 }
@@ -878,11 +869,11 @@ const UNTIL_IT_CHANGES: Until = Until(0);
 const BRIEFLY: Until = Until(2_000);
 
 fn notify(what: &str, until: Until) -> Result<(), Never> {
-  let options = console_notifications::delivery::Options {
+  let options = console_notifications_client::delivery::Options {
     app_name: Some("Dictation"),
     icon: Some("audio-input-microphone"),
     expire_ms: Some(until.0),
-    urgency: console_notifications::delivery::Urgency::Low,
+    urgency: console_notifications_client::delivery::Urgency::Low,
     synchronous_key: Some("console-dictate"),
     ..Default::default()
   };
@@ -916,10 +907,10 @@ fn report(kind: &str, fault: Failure<'_>) -> Result<(), Never> {
 
   eprintln!("console-dictate: {summary}: {body}");
 
-  console_notifications::LocalNotifications::run(console_notifications::saying::report(
-    console_notifications::Application("Dictation"),
+  console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+    console_notifications_client::Application("Dictation"),
     kind,
-    console_notifications::saying::Content { summary, body },
+    console_notifications_client::saying::Content { summary, body },
   ))
 }
 
@@ -929,10 +920,10 @@ mod tests {
 
   #[test]
   fn recorder_notes_accept_the_existing_format_and_refuse_a_reused_identity() -> io::Result<()> {
-    let pid = rustix::process::getpid();
-    let process = pidfd_open(pid, PidfdFlags::empty())?;
+    let pid = console_operating_system::processes::current_number();
+    let process = console_operating_system::processes::observe_exit(pid)?;
     let named = descriptor_metadata(&process)?;
-    let legacy = format!("{} 42", pid.as_raw_pid());
+    let legacy = format!("{} 42", pid.get());
     let matching = format!("{legacy} {}", named.st_ino);
     let different = format!("{legacy} {}", named.st_ino ^ 1);
     let old = recorder_from_note(&legacy)?;

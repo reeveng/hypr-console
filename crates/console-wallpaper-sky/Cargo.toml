@@ -1,0 +1,17 @@
+[package]
+name = "console-wallpaper-sky"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Place the sun and the moon."
+
+[dependencies]
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-words.workspace = true
+console-location.workspace = true
+serde = "1"
+
+[lints]
+workspace = true

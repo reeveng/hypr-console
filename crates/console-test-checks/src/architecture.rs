@@ -29,6 +29,7 @@
 //!
 //! It reads rather than presses: nothing is opened and nothing is put back.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_architecture::Architecture;
@@ -114,7 +115,7 @@ pub fn units(said: &str) -> Result<BTreeSet<String>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| line.split_whitespace().next())
+      .flat_map(|line| line.split_whitespace().next())
       .map(String::from)
       .collect(),
   )
@@ -165,41 +166,78 @@ fn pids(users: &str) -> Result<BTreeSet<u32>, Never> {
 }
 
 pub fn pool(said: &str) -> Result<BTreeSet<u32>, Never> {
-  let socket = console_events::place::SOCKET;
   let rows: Vec<Vec<&str>> = said
     .lines()
     .map(|line| line.split_whitespace().collect())
     .collect();
-  let mut peers = BTreeSet::new();
-  let mut connected = BTreeSet::new();
+  let Ok(peers) = listening_peers(&rows);
 
-  for row in &rows {
-    match row.as_slice() {
-      [_, _, _, _, local, _, _, peer, ..] => match (local.ends_with(socket), *peer) {
-        (true, "0") | (false, _) => {}
-        (true, peer_address) => {
-          let _ = peers.insert(peer_address);
-        }
-      },
-      _ => {}
-    }
+  connected_peers(&rows, &peers)
+}
+
+fn listening_peers<'row>(rows: &'row [Vec<&'row str>]) -> Result<BTreeSet<&'row str>, Never> {
+  let mut peers = BTreeSet::new();
+
+  for row in rows {
+    let Ok(()) = note_peer(row, &mut peers);
   }
 
-  for row in &rows {
-    match row.as_slice() {
-      [_, _, _, _, _, inode, _, _, users, ..] => match Membership::from(peers.contains(inode)) {
-        Membership::Included => {
-          let Ok(found) = pids(users);
+  Ok(peers)
+}
 
-          connected.extend(found);
-        }
-        Membership::Excluded => {}
-      },
-      _ => {}
+fn note_peer<'row>(row: &'row [&'row str], peers: &mut BTreeSet<&'row str>) -> Result<(), Never> {
+  match row {
+    [_, _, _, _, local, _, _, peer, ..] => note_listening((local, peer), peers),
+    _ => Ok(()),
+  }
+}
+
+fn note_listening<'row>(
+  (local, peer): (&str, &'row str),
+  peers: &mut BTreeSet<&'row str>,
+) -> Result<(), Never> {
+  match (local.ends_with(console_events_client::place::SOCKET), peer) {
+    (true, "0") | (false, _) => Ok(()),
+    (true, peer_address) => {
+      let _ = peers.insert(peer_address);
+
+      Ok(())
     }
+  }
+}
+
+fn connected_peers(rows: &[Vec<&str>], peers: &BTreeSet<&str>) -> Result<BTreeSet<u32>, Never> {
+  let mut connected = BTreeSet::new();
+
+  for row in rows {
+    let Ok(()) = note_connected(row, peers, &mut connected);
   }
 
   Ok(connected)
+}
+
+fn note_connected(
+  row: &[&str],
+  peers: &BTreeSet<&str>,
+  connected: &mut BTreeSet<u32>,
+) -> Result<(), Never> {
+  match row {
+    [_, _, _, _, _, inode, _, _, users, ..] => extend_member((inode, users), peers, connected),
+    _ => Ok(()),
+  }
+}
+
+fn extend_member(
+  (inode, users): (&str, &str),
+  peers: &BTreeSet<&str>,
+  connected: &mut BTreeSet<u32>,
+) -> Result<(), Never> {
+  connected.extend(peers.get(inode).into_iter().flat_map(|_| {
+    let Ok(found) = pids(users);
+    found
+  }));
+
+  Ok(())
 }
 
 fn subscribes(facts: &[Fact], target: &Target) -> Result<Subscribes, Never> {
@@ -214,7 +252,7 @@ fn subscribes(facts: &[Fact], target: &Target) -> Result<Subscribes, Never> {
   Ok(Subscribes::from(
     facts
       .iter()
-      .filter(|fact| fact.kind == Kind::Subscribes)
+      .reject(|fact| fact.kind != Kind::Subscribes)
       .any(|fact| own(&fact) || linked(&fact)),
   ))
 }
@@ -239,7 +277,7 @@ pub fn subscribers(facts: &[Fact]) -> Result<BTreeSet<String>, Never> {
 
   for fact in facts
     .iter()
-    .filter(|fact| fact.kind == Kind::Builds && fact.target != LIBRARY)
+    .reject(|fact| fact.kind != Kind::Builds || fact.target == LIBRARY)
   {
     let Ok(target) = fact.of();
     let Ok(said) = subscribes(facts, &target);
@@ -264,7 +302,7 @@ fn started_by_running(
   for unit in architecture
     .units
     .iter()
-    .filter(|unit| seen.units.contains(&unit.name))
+    .reject(|unit| !seen.units.contains(&unit.name))
   {
     let Ok(program) = unit.exec_start();
 
@@ -298,15 +336,15 @@ fn units_compared(architecture: &Architecture, seen: &Seen) -> Result<Vec<Differ
   for unit in seen
     .units
     .iter()
-    .filter(|unit| unit.starts_with(PREFIX) && !mapped.contains(unit))
+    .reject(|unit| !unit.starts_with(PREFIX) || mapped.contains(unit))
   {
     found.push(Difference::Unmapped(unit.clone()));
   }
 
-  for unit in architecture.units.iter().filter(|unit| {
-    unit.name.ends_with(SERVICE_SUFFIX)
-      && enabled.contains(&unit.name)
-      && !seen.units.contains(&unit.name)
+  for unit in architecture.units.iter().reject(|unit| {
+    !unit.name.ends_with(SERVICE_SUFFIX)
+      || !enabled.contains(&unit.name)
+      || seen.units.contains(&unit.name)
   }) {
     let Ok(declines) = field(&unit.text, SERVICE, DECLINES);
 
@@ -329,26 +367,7 @@ pub fn compared(architecture: &Architecture, seen: &Seen) -> Result<Vec<Differen
   started.extend(opened);
 
   for pid in &seen.pool {
-    let process = match seen.processes.get(pid) {
-      Some(process) => process,
-      None => continue,
-    };
-    let parent = seen
-      .processes
-      .get(&process.parent)
-      .map(|parent| parent.binary.as_str());
-
-    match (
-      subscribers.contains(&process.binary),
-      parent == Some(USER_MANAGER),
-      started.contains(&process.binary),
-    ) {
-      (false, true | false, true | false) => {
-        found.push(Difference::Undeclared(process.binary.clone(), *pid))
-      }
-      (true, true, false) => found.push(Difference::Orphaned(process.binary.clone(), *pid)),
-      (true, true, true) | (true, false, true | false) => {}
-    }
+    let Ok(()) = one_process(&mut found, seen, &subscribers, &started, pid);
   }
 
   found.sort();
@@ -375,25 +394,29 @@ fn observe(stage: &mut Device) -> Result<Seen, Never> {
 }
 
 fn mapped(stage: &mut Device) -> CheckResult {
-  let architecture = match console_repository::LocalFiles::run(console_repository::root()) {
-    Ok(root) => match Architecture::read(&root) {
-      Ok(architecture) => architecture,
-      Err(fault) => return cannot(&format!("the map cannot be read: {fault}")),
-    },
-    Err(fault) => return cannot(&format!("{fault}")),
+  let root = match console_repository::LocalFiles::run(console_repository::root()) {
+    Ok(root) => root,
+    Err(cause) => return cannot(&cause.to_string()),
   };
+  let architecture = match Architecture::read(&root) {
+    Ok(architecture) => architecture,
+    Err(cause) => return cannot(&format!("the map cannot be read: {cause}")),
+  };
+
+  held_against(stage, &architecture)
+}
+
+fn held_against(stage: &mut Device, architecture: &Architecture) -> CheckResult {
   let Ok(seen) = observe(stage);
 
   match seen.units.len() {
-    0 => {
-      return cannot(
-        "the device named no running unit, so there is nothing to hold the map against",
-      );
-    }
-    1.. => {}
+    0 => cannot("the device named no running unit, so there is nothing to hold the map against"),
+    1.. => report_differences(architecture, &seen),
   }
+}
 
-  let Ok(differences) = compared(&architecture, &seen);
+fn report_differences(architecture: &Architecture, seen: &Seen) -> CheckResult {
+  let Ok(differences) = compared(architecture, seen);
 
   match differences.len() {
     0 => Ok(()),
@@ -408,17 +431,38 @@ fn mapped(stage: &mut Device) -> CheckResult {
   }
 }
 
-enum Membership {
-  Included,
-  Excluded,
-}
+fn one_process(
+  found: &mut Vec<Difference>,
+  seen: &Seen,
+  subscribers: &BTreeSet<String>,
+  started: &BTreeSet<String>,
+  pid: &u32,
+) -> Result<(), Never> {
+  let process = match seen.processes.get(pid) {
+    Some(process) => process,
+    None => return Ok(()),
+  };
+  let parent = seen
+    .processes
+    .get(&process.parent)
+    .map(|parent| parent.binary.as_str());
 
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
+  match (
+    subscribers.contains(&process.binary),
+    parent == Some(USER_MANAGER),
+    started.contains(&process.binary),
+  ) {
+    (false, true | false, true | false) => {
+      found.push(Difference::Undeclared(process.binary.clone(), *pid));
+
+      Ok(())
     }
+    (true, true, false) => {
+      found.push(Difference::Orphaned(process.binary.clone(), *pid));
+
+      Ok(())
+    }
+    (true, true, true) | (true, false, true | false) => Ok(()),
   }
 }
 

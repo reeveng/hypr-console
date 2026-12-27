@@ -1,6 +1,7 @@
 //! CABAC slice data and macroblock layer parsing (7.3.4, 7.3.5 with 9.3 binarisations and context
 //! index derivations).
 
+use console_core_iteration::reject::*;
 use super::{CoefficientRange, MbCur, PredictionList, SliceDecoder};
 use crate::cabac::Cabac;
 use crate::error::{Error, Result, ensure, invalid};
@@ -1417,9 +1418,9 @@ impl SliceDecoder<'_> {
         ReferenceSelection::ActiveLists => reference_count,
       };
 
-      for (_, quadrant) in subtypes.into_iter().zip(0u8..4).filter(|(subtype, _)| {
+      for (_, quadrant) in subtypes.into_iter().zip(0u8..4).reject(|(subtype, _)| {
         let Ok(lists) = subtype.prediction.list_mask();
-        lists & mask != 0
+        lists & mask == 0
       }) {
         let Ok(rectangle) = Part::P8x8.block(quadrant);
         self.store_ref_cabac(cabac, list, rectangle, quadrant, count)?;
@@ -1450,9 +1451,9 @@ impl SliceDecoder<'_> {
     self.decode_subpart_refs_cabac(cabac, info, subtypes)?;
 
     for (list, mask) in [(PredictionList::First, 1), (PredictionList::Second, 2)] {
-      for (subtype, quadrant) in subtypes.into_iter().zip(0u8..4).filter(|(subtype, _)| {
+      for (subtype, quadrant) in subtypes.into_iter().zip(0u8..4).reject(|(subtype, _)| {
         let Ok(lists) = subtype.prediction.list_mask();
-        lists & mask != 0
+        lists & mask == 0
       }) {
         let Ok(parent) = Part::P8x8.block(quadrant);
         let Ok(length) = subtype.shape.block_count();

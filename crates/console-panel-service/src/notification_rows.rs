@@ -9,7 +9,7 @@ use std::sync::Arc;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, Row, Showing};
 
-use console_notifications::reading::Notification;
+use console_notifications_client::reading::Notification;
 
 pub const TABS: [&str; 2] = ["New", "Earlier"];
 
@@ -198,8 +198,9 @@ fn earlier_aside(notification: &Notification) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
-  use console_notifications::reading::Urgency;
+  use console_notifications_client::reading::Urgency;
   use console_panel_user_interface::page::Action;
 
   type NotFound = &'static str;
@@ -311,7 +312,7 @@ mod tests {
     assert!(
       rows
         .iter()
-        .filter(|row| matches!(row.acts(), Ok(Action::Yes)))
+        .reject(|row| !matches!(row.acts(), Ok(Action::Yes)))
         .any(|row| row.says == "Clear all")
     );
   }
@@ -381,7 +382,7 @@ mod tests {
     assert_eq!(
       rows
         .iter()
-        .filter(|row| row.aside == "the microphone is on")
+        .reject(|row| row.aside != "the microphone is on")
         .count(),
       1
     );
@@ -395,7 +396,7 @@ mod tests {
     assert!(
       rows
         .iter()
-        .filter(|row| matches!(row.acts(), Ok(Action::Yes)))
+        .reject(|row| !matches!(row.acts(), Ok(Action::Yes)))
         .any(|row| row.says == "Clear")
     );
   }

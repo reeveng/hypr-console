@@ -7,6 +7,7 @@
 //! For callers that intentionally want to collapse missing values onto Rust defaults, the explicit
 //! `*_with_defaults` helpers provide that fallback behavior.
 
+use console_core_iteration::reject::*;
 use crate::{EdgeKey, Graph, GraphError, GraphOptions};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value as JsonValue;
@@ -100,7 +101,7 @@ where
         graph.set_node(node.v.clone(), option_label_from_json(node.value.clone())?);
 
         {
-            match node.parent.as_deref().filter(|parent| !parent.is_empty()) {
+            match node.parent.as_deref().reject(|parent| parent.is_empty()) {
                 Some(parent) => {
                     graph.set_parent_ref(&node.v, parent);
                 },
@@ -181,7 +182,7 @@ where
         graph.set_node(node.v.clone(), default_label_from_json(node.value.clone())?);
 
         {
-            match node.parent.as_deref().filter(|parent| !parent.is_empty()) {
+            match node.parent.as_deref().reject(|parent| parent.is_empty()) {
                 Some(parent) => {
                     graph.set_parent_ref(&node.v, parent);
                 },

@@ -9,6 +9,7 @@ The sixteen-lane operations use Rust's portable SIMD API when enabled. The
 compiler lowers them to the instructions available on the configured target.
 */
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::PremultipliedColorU8;
 use console_core_computer_concepts::Equality;
 use console_core_paths::{NormalizedF32, StrictNum};
@@ -179,8 +180,8 @@ pub fn start(
   let Ok(bottom) = rect.bottom();
   let Ok(left) = rect.left();
   let Ok(right) = rect.right();
-  let tail = right.saturating_sub(left).wrapping_rem(STAGE_WIDTH);
-  let last_full = right.saturating_sub(tail);
+  let tail = right.within_limits_subtract(left).wrapping_rem(STAGE_WIDTH);
+  let last_full = right.within_limits_subtract(tail);
 
   for y in top..bottom {
     p.tail = STAGE_WIDTH;

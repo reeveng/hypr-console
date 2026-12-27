@@ -4,6 +4,7 @@
 //!
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#defining-and-using-functions-and-instructions>
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::tables::glyf::bytecode::Opcode;
 
@@ -70,7 +71,7 @@ impl Engine<'_> {
         console_core_number_conversion::fitted::<_, u64>(self.program.decoder.bytecode.len());
       length
     }
-    .saturating_sub(start);
+    .within_limits_subtract(start);
 
     for _ in 0..remaining_bytes {
       let decoded = self
@@ -92,7 +93,7 @@ impl Engine<'_> {
             .ok_or(HintErrorKind::DefinitionTooLarge)?;
           let range = start..end;
 
-          let size = range.end.saturating_sub(range.start);
+          let size = range.end.within_limits_subtract(range.start);
 
           match (self.graphics.is_pedantic, size.cmp(&MAX_DEFINITION_SIZE)) {
             (crate::Pedantry::Strict, core::cmp::Ordering::Greater) => {
@@ -174,6 +175,7 @@ enum DefKind {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::{
     super::{
       super::program::{Program, ProgramBytes, ProgramState},
@@ -538,7 +540,7 @@ mod tests {
       },
       {
         let Ok(value) =
-          console_core_number_conversion::index(MAX_DEFINITION_SIZE.saturating_add(1));
+          console_core_number_conversion::index(MAX_DEFINITION_SIZE.within_limits_add(1));
         value
       },
     ));

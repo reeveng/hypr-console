@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::model::{
     Bounds, IshikawaBranchLayout, IshikawaCauseLabelGroupLayout, IshikawaDiagramLayout,
     IshikawaHeadLayout, IshikawaLabelBoxLayout, IshikawaLineLayout, IshikawaPairLayout,
@@ -208,7 +209,7 @@ fn count_descendants(records: &[IshikawaNode], root: usize, seen: &mut [bool]) -
         stack.extend(node.children.iter().copied());
     }
 
-    Ok(count.saturating_sub(1))
+    Ok(count.within_limits_subtract(1))
 }
 
 struct LayoutCtx<'a> {
@@ -727,7 +728,7 @@ fn ishikawa_measured_vertical_bounds(
         [_, ..] => {},
     }
 
-    let first_baseline = y - lines.len().saturating_sub(1) as f64 * line_height / 2.0;
+    let first_baseline = y - lines.len().within_limits_subtract(1) as f64 * line_height / 2.0;
     let mut min_y = f64::INFINITY;
     let mut max_y = f64::NEG_INFINITY;
 

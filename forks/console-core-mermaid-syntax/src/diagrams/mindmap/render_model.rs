@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "compat-json")]
 use serde_json::Value;
 
@@ -214,7 +215,7 @@ impl MindmapProjection {
                 control.checkpoint()?;
             }
 
-            visited = visited.saturating_add(1);
+            visited = visited.within_limits_add(1);
 
             let node_idx = {
                 let outcome_node_idx_2 = usize::try_from(node_id_2);
@@ -270,7 +271,7 @@ impl MindmapProjection {
                 control.checkpoint()?;
             }
 
-            visited = visited.saturating_add(1);
+            visited = visited.within_limits_add(1);
 
             let node_idx = {
                 let outcome_node_idx = usize::try_from(node_id);
@@ -325,7 +326,7 @@ impl MindmapProjection {
                 control.checkpoint()?;
             }
 
-            visited = visited.saturating_add(1);
+            visited = visited.within_limits_add(1);
 
             let Ok(node_idx) = usize::try_from(frame.node_id) else {
                 stack.pop();

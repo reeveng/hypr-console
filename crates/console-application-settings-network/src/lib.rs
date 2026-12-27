@@ -1,4 +1,5 @@
 pub mod bluetooth;
+pub mod command;
 mod contract;
 mod linux;
 pub mod network_code;

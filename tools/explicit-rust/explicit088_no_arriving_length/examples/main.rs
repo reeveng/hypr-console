@@ -88,7 +88,7 @@ fn main() {
 
 #[allow(dead_code)]
 fn counted(held: &[u8]) -> Vec<u8> {
-    vec![0; held.iter().filter(|byte| **byte != 0).count()]
+    vec![0; held.iter().reject(|byte| **byte == 0).count()]
 }
 
 #[allow(dead_code)]
@@ -112,3 +112,4 @@ fn stream_limits(read: impl std::io::Read, declared: u64, count: usize) {
     bounded.set_limit(declared);
     bounded.set_limit(MAX_REPLY_BYTES);
 }
+use console_core_iteration::Reject;

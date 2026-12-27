@@ -32,6 +32,7 @@
 //! installed are asked for, since tesseract refuses a whole reading over one it
 //! has not got.
 
+use console_core_iteration::reject::*;
 use std::ops::Range;
 
 use console_core_finite_numbers::FiniteF64;
@@ -279,7 +280,7 @@ fn recognize_word(
 
   match paragraphs
     .last_mut()
-    .filter(|(last, _paragraph)| *last == key)
+    .reject(|(last, _paragraph)| *last != key)
   {
     Some((_, paragraph)) => paragraph.push(said, on_page),
     None => {
@@ -336,7 +337,7 @@ pub fn widen(paragraph: &Paragraph, run: Range<u32>) -> Result<Range<u32>, Never
   let mut touched = paragraph
     .words
     .iter()
-    .filter(|word| low < word.run.end && word.run.start <= high);
+    .reject(|word| low >= word.run.end || word.run.start > high);
   let first = touched.next();
   let last = touched.next_back().or(first);
 
@@ -379,12 +380,12 @@ pub fn installed(listed: impl AsRef<[u8]>) -> Result<Vec<String>, Never> {
       .as_ref()
       .split(|byte| *byte == b'\n')
       .skip(1)
-      .filter_map(|line| match std::str::from_utf8(line) {
+      .flat_map(|line| match std::str::from_utf8(line) {
         Ok(language) => Some(language),
         Err(_unreadable_language_name) => None,
       })
       .map(str::trim)
-      .filter(|language| !language.is_empty() && *language != "osd")
+      .reject(|language| language.is_empty() || *language == "osd")
       .map(str::to_string)
       .collect(),
   )
@@ -410,7 +411,7 @@ pub fn languages(script: Option<&str>, installed: &[String]) -> Result<String, N
     Some(languages) => languages
       .iter()
       .copied()
-      .filter(|language| have.contains(language))
+      .reject(|language| !have.contains(language))
       .collect(),
     None => Vec::new(),
   };
@@ -420,7 +421,7 @@ pub fn languages(script: Option<&str>, installed: &[String]) -> Result<String, N
       let (kept, _) = SCRIPTS
         .iter()
         .flat_map(|(_, languages)| languages.iter().copied())
-        .filter(|language| have.contains(language))
+        .reject(|language| !have.contains(language))
         .fold(
           (Vec::new(), std::collections::BTreeSet::new()),
           |(mut kept, mut seen), language| {
@@ -443,7 +444,7 @@ pub fn areas(paragraph: &Paragraph, run: &Range<u32>) -> Result<Vec<Area>, Never
     paragraph
       .words
       .iter()
-      .filter(|word| word.run.start < run.end && run.start < word.run.end)
+      .reject(|word| word.run.start >= run.end || run.start >= word.run.end)
       .map(|word| word.area)
       .collect(),
   )

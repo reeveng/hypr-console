@@ -1,9 +1,11 @@
 //! Compose background job operations with other host effects. The platform
 //! supplies the session manager, launch policy and source of job activity.
+//! These callbacks are synchronous. Run a blocking provider on the job worker.
+//! The caller owns admission and the lifetime of that worker.
 
 use console_core_effect::Effect;
 use console_program_contract::background_job::{Action, Activity, Name, Status};
-use core::future::ready;
+
 
 pub trait Platform: Send + Sync + 'static {
   type Error: Send + 'static;
@@ -23,19 +25,19 @@ pub trait Platform: Send + Sync + 'static {
 pub fn action<JobPlatform: Platform>(
   request: Action,
 ) -> Effect<(), JobPlatform::Error, JobPlatform> {
-  Effect::from_async(move |platform| ready(JobPlatform::apply(&platform, &request)))
+  Effect::from_sync(move |platform| JobPlatform::apply(platform, &request))
 }
 
 pub fn activity<JobPlatform: Platform>(
   job: Name,
 ) -> Effect<Activity, JobPlatform::Error, JobPlatform> {
-  Effect::from_async(move |platform| ready(JobPlatform::activity(&platform, job)))
+  Effect::from_sync(move |platform| JobPlatform::activity(platform, job))
 }
 
 pub fn status<JobPlatform: Platform>(
   job: Name,
 ) -> Effect<Status, JobPlatform::Error, JobPlatform> {
-  Effect::from_async(move |platform| ready(JobPlatform::status(&platform, job)))
+  Effect::from_sync(move |platform| JobPlatform::status(platform, job))
 }
 
 #[cfg(test)]
@@ -49,7 +51,31 @@ mod tests {
   use console_program_contract::Command;
 
   use super::*;
-  use console_core_effect::Pausable;
+  use console_program_contract::background_job::Pausable;
+
+  fn managed(
+    control: &console_program_contract::background_job::Control,
+  ) -> Result<Activity, console_core_never::Never> {
+    Ok(match control {
+      console_program_contract::background_job::Control::Resume => Activity::Running,
+      console_program_contract::background_job::Control::Pause
+      | console_program_contract::background_job::Control::Cancel => Activity::Idle,
+    })
+  }
+
+  fn next_activity(
+    current: Activity,
+    request: &Action,
+  ) -> Result<Activity, console_core_never::Never> {
+    match request {
+      Action::Pausable(Pausable::Recover) => Ok(current),
+      Action::Batch(_) | Action::Start { .. } | Action::Pausable(Pausable::Schedule(_)) => {
+        Ok(Activity::Running)
+      }
+      Action::Pausable(Pausable::Manage { control, .. }) => managed(control),
+      Action::Stop(_) | Action::StopRun { .. } => Ok(Activity::Idle),
+    }
+  }
 
   struct Fixture(Mutex<Activity>);
 
@@ -61,18 +87,9 @@ mod tests {
         .0
         .try_lock()
         .map_err(|fault| io::Error::other(fault.to_string()))?;
-      *observed = match request {
-        Action::Pausable(Pausable::Recover) => *observed,
-        Action::Batch(_) | Action::Start { .. } | Action::Pausable(Pausable::Schedule(_)) => {
-          Activity::Running
-        }
-        Action::Pausable(Pausable::Manage { control, .. }) => match control {
-          console_program_contract::background_job::Control::Resume => Activity::Running,
-          console_program_contract::background_job::Control::Pause
-          | console_program_contract::background_job::Control::Cancel => Activity::Idle,
-        },
-        Action::Stop(_) | Action::StopRun { .. } => Activity::Idle,
-      };
+      let current = *observed;
+      let Ok(next) = next_activity(current, request);
+      *observed = next;
 
       Ok(())
     }

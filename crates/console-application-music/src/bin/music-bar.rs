@@ -28,7 +28,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 
-use console_application_music::player;
+use console_music_client::player;
 use console_compositor::LocalCompositor;
 use console_core_arguments::{Command, Operands, ValidationError};
 use console_core_iteration::Step;
@@ -71,7 +71,7 @@ fn main() -> ExitCode {
   };
 
   let Ok((_subscriptions, opening)) =
-    console_events::subscription::LocalSubscriptions::run(subscribe());
+    console_events_client::subscription::LocalSubscriptions::run(subscribe());
 
   let ended =
     console_core_iteration::iterate(String::new(), |last| -> Result<Step<_, _>, Never> {
@@ -130,10 +130,10 @@ fn main() -> ExitCode {
 }
 
 #[must_use = "this effect does nothing until it is run"]
-fn subscribe<Provider: console_events::subscription::CallbackService>()
+fn subscribe<Provider: console_events_client::subscription::CallbackService>()
 -> impl console_core_state_machine::portable::Effect<
   (
-    [console_events::subscription::Subscriptions; 2],
+    [console_events_client::subscription::Subscriptions; 2],
     std::sync::mpsc::Receiver<()>,
   ),
   Never,
@@ -142,9 +142,9 @@ fn subscribe<Provider: console_events::subscription::CallbackService>()
   move |service: &mut Provider| {
     let (say, heard) = sync_channel(1);
 
-    let Ok(layers) = console_events::again::layers(say.clone()).run(service);
+    let Ok(layers) = console_events_client::again::layers(say.clone()).run(service);
     let Ok(player) =
-      console_events::again::about(&EventGroup::Player, player::worth_asking_after, say)
+      console_events_client::again::about(&EventGroup::Player, player::worth_asking_after, say)
         .run(service);
 
     Ok(([layers, player], heard))

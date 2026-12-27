@@ -10,6 +10,8 @@ description = "Reads and evaluates PDF function objects."
 logging = ["dep:console-core-logging", "console-core-portable-document-syntax/logging"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-portable-document-syntax = { path = "../console-core-portable-document-syntax", default-features = false, features = ["std"] }
 console-core-logging = { workspace = true, optional = true, features = ["std"] }
 

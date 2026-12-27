@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::code_slice::CodeSlice;
 use crate::xkb::diagnostic::DiagnosticKind;
@@ -114,7 +115,7 @@ impl Lexer {
     let Ok(length) = fitted::<_, SpanUnit>(self.code.len());
     Ok(Span {
       lo: self.span_lo,
-      hi: self.span_lo.saturating_add(length),
+      hi: self.span_lo.within_limits_add(length),
     })
   }
 }
@@ -175,7 +176,7 @@ impl Iterator for Gaps<'_> {
       },
       [..] => Some(rest),
     }?;
-    let Ok(reached) = fitted::<_, SpanUnit>(self.code.len().saturating_sub(after.len()));
+    let Ok(reached) = fitted::<_, SpanUnit>(self.code.len().within_limits_subtract(after.len()));
 
     match Equality::from(reached == self.at) {
       Equality::Equal => None,
@@ -204,17 +205,17 @@ struct At<'c, 'k> {
 
 impl At<'_, '_> {
   fn spanned(&self, token: Token, length: SpanUnit) -> Result<Spanned<Token>, Never> {
-    let lo = self.span_lo.saturating_add(self.start);
-    Ok(token.spanned(lo, lo.saturating_add(length)))
+    let lo = self.span_lo.within_limits_add(self.start);
+    Ok(token.spanned(lo, lo.within_limits_add(length)))
   }
 
   fn fault(&self, fault: LexerError, length: SpanUnit) -> Result<Spanned<LexerError>, Never> {
-    let lo = self.span_lo.saturating_add(self.start);
-    Ok(fault.spanned(lo, lo.saturating_add(length)))
+    let lo = self.span_lo.within_limits_add(self.start);
+    Ok(fault.spanned(lo, lo.within_limits_add(length)))
   }
 
   fn bytes_from(&self, offset: SpanUnit) -> Result<&[u8], Never> {
-    let Ok(lo) = index(self.start.saturating_add(offset));
+    let Ok(lo) = index(self.start.within_limits_add(offset));
 
     Ok(match self.code.get(lo..) {
       Some(bytes) => bytes,
@@ -223,8 +224,8 @@ impl At<'_, '_> {
   }
 
   fn bytes_within(&self, within: Range<SpanUnit>) -> Result<&[u8], Never> {
-    let Ok(lo) = index(self.start.saturating_add(within.start));
-    let Ok(hi) = index(self.start.saturating_add(within.end));
+    let Ok(lo) = index(self.start.within_limits_add(within.start));
+    let Ok(hi) = index(self.start.within_limits_add(within.end));
 
     Ok(match self.code.get(lo..hi) {
       Some(bytes) => bytes,
@@ -233,8 +234,8 @@ impl At<'_, '_> {
   }
 
   fn intern(&self, interner: &mut Interner, within: Range<SpanUnit>) -> Result<Interned, Never> {
-    let lo = self.start.saturating_add(within.start);
-    let hi = self.start.saturating_add(within.end);
+    let lo = self.start.within_limits_add(within.start);
+    let hi = self.start.within_limits_add(within.end);
     let Ok(slice) = self.code.slice(lo..hi);
     interner.intern(&slice)
   }
@@ -286,8 +287,8 @@ fn key_name(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<L
 
       match body.get(contents) {
         Some(b'>') => {
-          let Ok(name) = at.intern(interner, 1..length.saturating_add(1));
-          let total = length.saturating_add(2);
+          let Ok(name) = at.intern(interner, 1..length.within_limits_add(1));
+          let total = length.within_limits_add(2);
           let Ok(token) = at.spanned(Token::KeyName(name), total);
           Ok(Lexed {
             token,
@@ -295,14 +296,14 @@ fn key_name(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<L
           })
         }
         Some(_) | None => {
-          let Ok(fault) = at.fault(LexerError::UnterminatedKeyName, length.saturating_add(1));
+          let Ok(fault) = at.fault(LexerError::UnterminatedKeyName, length.within_limits_add(1));
           Err(fault)
         }
       }
     }
     None => {
       let Ok(length) = fitted::<_, SpanUnit>(body.len());
-      let Ok(fault) = at.fault(LexerError::UnterminatedKeyName, length.saturating_add(1));
+      let Ok(fault) = at.fault(LexerError::UnterminatedKeyName, length.within_limits_add(1));
       Err(fault)
     }
   }
@@ -332,8 +333,8 @@ fn string(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<Lex
 
   match closing {
     ControlFlow::Break(length) => {
-      let Ok(text) = at.intern(interner, 1..length.saturating_add(1));
-      let total = length.saturating_add(2);
+      let Ok(text) = at.intern(interner, 1..length.within_limits_add(1));
+      let total = length.within_limits_add(2);
       let Ok(token) = at.spanned(Token::String(text), total);
       Ok(Lexed {
         token,
@@ -342,7 +343,7 @@ fn string(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<Lex
     }
     ControlFlow::Continue(_) => {
       let Ok(length) = fitted::<_, SpanUnit>(body.len());
-      let Ok(fault) = at.fault(LexerError::UnterminatedString, length.saturating_add(1));
+      let Ok(fault) = at.fault(LexerError::UnterminatedString, length.within_limits_add(1));
       Err(fault)
     }
   }
@@ -354,7 +355,7 @@ fn ident(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<Lexe
     after_first,
     |byte| matches!(byte, b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9'),
   );
-  let length = tail.saturating_add(1);
+  let length = tail.within_limits_add(1);
   let Ok(name) = at.intern(interner, 0..length);
   let Ok(token) = at.spanned(Token::Ident(name), length);
   Ok(Lexed { token, length })
@@ -380,12 +381,12 @@ fn measure_number(at: &At<'_, '_>) -> Result<Measured, Never> {
       let Ok(digits) = run_length(hexadecimal, u8::is_ascii_hexdigit);
       Ok(Measured {
         shape: NumberShape::Hexadecimal,
-        length: digits.saturating_add(2),
+        length: digits.within_limits_add(2),
       })
     }
     [_, decimal @ ..] => {
       let Ok(integer_digits) = run_length(decimal, u8::is_ascii_digit);
-      let whole = integer_digits.saturating_add(1);
+      let whole = integer_digits.within_limits_add(1);
       let Ok(after_whole) = at.bytes_from(whole);
 
       match after_whole {
@@ -393,7 +394,7 @@ fn measure_number(at: &At<'_, '_>) -> Result<Measured, Never> {
           let Ok(fraction_digits) = run_length(fraction, u8::is_ascii_digit);
           Ok(Measured {
             shape: NumberShape::Float,
-            length: whole.saturating_add(1).saturating_add(fraction_digits),
+            length: whole.within_limits_add(1).within_limits_add(fraction_digits),
           })
         }
         [..] => Ok(Measured {
@@ -479,8 +480,8 @@ impl ItemLexer<'_> {
       let Ok(nested) = nesting(token.val);
 
       match (nested, depth) {
-        (Nesting::Open, _) => depth = depth.saturating_add(1),
-        (Nesting::Close, _) => depth = depth.saturating_sub(1),
+        (Nesting::Open, _) => depth = depth.within_limits_add(1),
+        (Nesting::Close, _) => depth = depth.within_limits_subtract(1),
         (Nesting::End, 0) => break,
         (Nesting::End | Nesting::Within, _) => {}
       }
@@ -502,7 +503,7 @@ impl ItemLexer<'_> {
       [] => return Ok(None),
       [first, ..] => lex_token(&at, self.interner, *first)?,
     };
-    self.pos = start.saturating_add(scanned.length);
+    self.pos = start.within_limits_add(scanned.length);
     Ok(Some(scanned.token))
   }
 }

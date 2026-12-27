@@ -6,6 +6,7 @@
 //! text. The `math` feature installs the pure-Rust RaTeX backend by default; alternate adapters
 //! remain renderer-internal until their resource and evidence contracts are complete.
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod evidence;
 #[cfg(feature = "math")]
 mod glyph_svg;
@@ -309,7 +310,7 @@ pub(crate) fn render_math_html_label(
 pub(crate) fn mark_math_html_native_unavailable(mut html: String) -> String {
     let prefix = format!("<span {BROWSER_ONLY_MATH_NATIVE_UNAVAILABLE_ATTRIBUTE}>");
     const SUFFIX: &str = "</span>";
-    html.reserve(prefix.len().saturating_add(SUFFIX.len()));
+    html.reserve(prefix.len().within_limits_add(SUFFIX.len()));
     html.insert_str(0, &prefix);
     html.push_str(SUFFIX);
     html
@@ -578,7 +579,7 @@ impl NodeKatexMathRenderer {
     fn script_path() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
-            .join("katex_flowchart_probe.cjs")
+            .join("katex_flowchart_probe.ts")
     }
 
     fn math_config(config: &PresentationConfig) -> NodeMathConfig {
@@ -864,6 +865,7 @@ impl MathRenderer for NodeKatexMathRenderer {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[test]
@@ -1163,7 +1165,7 @@ mod tests {
             let mut line_count = 0;
             for svg in document
                 .descendants()
-                .filter(|node| node.has_tag_name("svg"))
+                .reject(|node| !node.has_tag_name("svg"))
             {
                 let dimension = |name| {
                     svg.attribute(name)

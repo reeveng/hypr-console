@@ -6,6 +6,7 @@
 //! global gain, its scale factor and, for short blocks, the gain of the window
 //! it belongs to.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::ops::Range;
 
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
@@ -70,7 +71,7 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
     match self.buf.get_mut(at) {
       Some(slot) => {
         *slot = value;
-        self.position = self.position.saturating_add(1);
+        self.position = self.position.within_limits_add(1);
 
         Ok(())
       }
@@ -81,7 +82,7 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
   fn bits(&mut self, width: u32) -> Result<u32> {
     let value = self.bs.field::<u32>(width)?;
 
-    self.bits_read = self.bits_read.saturating_add(width);
+    self.bits_read = self.bits_read.within_limits_add(width);
 
     Ok(value)
   }
@@ -89,7 +90,7 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
   fn code(&mut self, codebook: &Codebook<Entry16x16>) -> Result<u32> {
     let (value, length) = self.bs.read_codebook(codebook)?;
 
-    self.bits_read = self.bits_read.saturating_add(length);
+    self.bits_read = self.bits_read.within_limits_add(length);
 
     Ok(u32::from(value))
   }
@@ -116,7 +117,7 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
       _ => {
         let extra = self.extension(value, linbits)?;
         let sign = self.sign()?;
-        let Ok(at) = index(value.saturating_add(extra));
+        let Ok(at) = index(value.within_limits_add(extra));
 
         match self.pow43.get(at) {
           Some(&magnitude) => self.push(sign * magnitude),
@@ -142,7 +143,7 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
   ) -> Result<()> {
     match codebook.table.len() {
       0 => {
-        for _ in 0..end.saturating_sub(self.position).div_ceil(2) {
+        for _ in 0..end.within_limits_subtract(self.position).div_ceil(2) {
           self.push(0.0)?;
           self.push(0.0)?;
         }
@@ -214,7 +215,7 @@ pub fn read_huffman_samples<B: ReadBitsLtr>(
     _ => {}
   }
 
-  let big_values_len = u32::from(channel.big_values).saturating_mul(2);
+  let big_values_len = u32::from(channel.big_values).within_limits_multiply(2);
 
   let mut reading = Reading {
     bs,
@@ -251,11 +252,11 @@ pub fn read_huffman_samples<B: ReadBitsLtr>(
 
   let position_2 = match (bits_read.cmp(&part3_bits), position > big_values_len) {
     (std::cmp::Ordering::Less, _) => {
-      bs_2.ignore_bits(part3_bits.saturating_sub(bits_read))?;
+      bs_2.ignore_bits(part3_bits.within_limits_subtract(bits_read))?;
 
       position
     }
-    (std::cmp::Ordering::Greater, true) => position.saturating_sub(4),
+    (std::cmp::Ordering::Greater, true) => position.within_limits_subtract(4),
     (std::cmp::Ordering::Greater, false) | (std::cmp::Ordering::Equal, _) => position,
   };
 

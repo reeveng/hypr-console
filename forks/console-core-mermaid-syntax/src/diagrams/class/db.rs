@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::MermaidConfig;
 #[cfg(feature = "compat-json")]
 use crate::SourcePresentationMetadata;
@@ -629,7 +631,7 @@ impl<'a> ClassDb<'a> {
                         let is_first_explicit_assignment = style_event_ordinal.is_some()
                             && !class_list_contains(&c.css_classes, css_class);
 
-                        match style_event_ordinal.filter(|_| is_first_explicit_assignment) {
+                        match style_event_ordinal.reject(|_| !is_first_explicit_assignment) {
                             Some(style_event_ordinal_2) => {
                                 if let Some(definition) = prior_definition.as_ref()
                                     && self
@@ -739,21 +741,21 @@ impl<'a> ClassDb<'a> {
     fn parse_styles(raw: &str) -> Vec<String> {
         raw.split(',')
             .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
+            .reject(|s| s.is_empty())
             .map(|s| s.to_string())
             .collect()
     }
 
     fn take_style_event_ordinal(&mut self) -> usize {
         let ordinal = self.next_style_event_ordinal;
-        self.next_style_event_ordinal = self.next_style_event_ordinal.saturating_add(1);
+        self.next_style_event_ordinal = self.next_style_event_ordinal.within_limits_add(1);
         ordinal
     }
 
     fn set_css_style(&mut self, id: &str, styles: Vec<String>, style_event_ordinal: usize) {
         let paint_styles = styles
             .iter()
-            .filter(|style| crate::style::is_safe_paint_declaration(style))
+            .reject(|style| !crate::style::is_safe_paint_declaration(style))
             .cloned()
             .collect::<Vec<_>>();
 
@@ -794,12 +796,12 @@ impl<'a> ClassDb<'a> {
     fn define_class(&mut self, id: &str, styles: Vec<String>, style_event_ordinal: usize) {
         let paint_styles = styles
             .iter()
-            .filter(|style| crate::style::is_safe_paint_declaration(style))
+            .reject(|style| !crate::style::is_safe_paint_declaration(style))
             .cloned()
             .collect::<Vec<_>>();
         let typography_styles = styles
             .iter()
-            .filter(|style| crate::style::is_safe_typography_declaration(style))
+            .reject(|style| !crate::style::is_safe_typography_declaration(style))
             .cloned()
             .collect::<Vec<_>>();
 
@@ -1089,8 +1091,8 @@ impl<'a> ClassDb<'a> {
 
         self.classes
             .values()
-            .filter(|class| class.relation_endpoint_facade_candidate)
-            .filter_map(|class| {
+            .reject(|class| !class.relation_endpoint_facade_candidate)
+            .flat_map(|class| {
                 qualified_members
                     .get(class.id.as_str())
                     .map(|(_, target)| (class.id.clone(), target.clone()))

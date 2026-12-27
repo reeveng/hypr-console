@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::super::*;
 pub(super) use crate::class::node_binding::{class_node_label_style, class_node_paint_style};
 
@@ -46,7 +48,7 @@ pub(super) fn render_class_html_label<'a>(
     if let Some(extra) = spec
         .extra_span_class
         .map(str::trim)
-        .filter(|value| !value.is_empty())
+        .reject(|value| value.is_empty())
     {
         out.push(' ');
         escape_xml_into(out, extra);
@@ -141,7 +143,7 @@ pub(super) fn write_class_svg_text_markdown_with_style<'a>(
             terminal_style
         }),
     )
-    .filter(|style| !style.is_empty())
+    .reject(|style| style.is_empty())
 }
 
 pub(super) fn write_class_svg_edge_text_with_style<'a>(
@@ -340,7 +342,7 @@ pub(super) fn wrap_class_svg_text_like_mermaid(
                 cut = (::core::num::Wrapping(cut) + ::core::num::Wrapping(1)).0;
             }
 
-            cut = cut.saturating_sub(1).max(1);
+            cut = cut.within_limits_subtract(1).max(1);
             let head: String = chars[..cut].iter().collect();
             let tail: String = chars[cut..].iter().collect();
             lines.push(head);

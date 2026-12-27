@@ -52,12 +52,11 @@ impl SingleEffectMachine for FollowingLight {
     request: Self::Request,
   ) -> Result<SingleTransition<Self::State, Self::Effect>, Never> {
     let (next_state, effect) = match (state, request) {
-      (State::Watching(previous), Request::Observed(band)) => match previous.cmp(&Some(band)) {
-        std::cmp::Ordering::Equal => (state, None),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          (State::Applying { previous, band }, Some(Work::Apply(band)))
-        }
-      },
+      (State::Watching(previous), Request::Observed(band)) => {
+        let Ok(step) = watched(state, previous, band);
+
+        step
+      }
       (State::Applying { band, .. }, Request::Applied(Some(Moved::Yes))) => {
         (State::Watching(Some(band)), None)
       }
@@ -71,6 +70,19 @@ impl SingleEffectMachine for FollowingLight {
       effect,
     })
   }
+}
+
+fn watched(
+  state: State,
+  previous: Option<Band>,
+  band: Band,
+) -> Result<(State, Option<Work>), Never> {
+  Ok(match previous.cmp(&Some(band)) {
+    std::cmp::Ordering::Equal => (state, None),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      (State::Applying { previous, band }, Some(Work::Apply(band)))
+    }
+  })
 }
 
 #[cfg(test)]

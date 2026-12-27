@@ -3,6 +3,8 @@
 //! taps. Both passes round to byte samples. Signed Q15 coefficients preserve the
 //! clipped edge behavior of the PDF renderer. A single row holds the vertical pass.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, toward_zero_u8, toward_zero_u32};
@@ -63,8 +65,8 @@ fn reserve<T>(buffer: &mut Vec<T>, additional: u64) -> Result<(), ResizeError> {
   let Ok(used) = fixed_index(buffer.len());
   let Ok(element_bytes) = fixed_index(size_of::<T>());
   let bytes = used
-    .saturating_add(additional)
-    .saturating_mul(element_bytes);
+    .within_limits_add(additional)
+    .within_limits_multiply(element_bytes);
 
   match bytes {
     0..=MAX_WORK_BYTES => {}
@@ -100,8 +102,8 @@ impl Axis {
     );
 
     let Ok(offset) = fixed_index(weights.len());
-    let length = end.saturating_sub(first);
-    let after = offset.saturating_add(u64::from(length));
+    let length = end.within_limits_subtract(first);
+    let after = offset.within_limits_add(u64::from(length));
 
     reserve(weights, u64::from(length))?;
 
@@ -160,7 +162,7 @@ fn normalize(taps: &mut [f64]) -> Result<(), Never> {
     }
 
     let direction = CoefficientChange::from(residual.is_sign_positive());
-    let eligible = taps.iter_mut().filter(|weight| match direction {
+    let eligible = taps.iter_mut().reject(|weight| !match direction {
       CoefficientChange::Raise => **weight < Q15_UNIT - 1.0,
       CoefficientChange::Lower => **weight > -Q15_UNIT,
     });
@@ -187,7 +189,7 @@ fn sample_length(size: Size<u32>, channels: Channels) -> Result<u64, ResizeError
   let Ok(count) = channels.count();
 
   match area {
-    1..=MAX_PIXELS => Ok(area.saturating_mul(u64::from(count))),
+    1..=MAX_PIXELS => Ok(area.within_limits_multiply(u64::from(count))),
     _invalid => Err(ResizeError::Dimensions),
   }
 }
@@ -292,7 +294,7 @@ pub fn catmull_rom(
     target: target.height,
   };
   let Ok(count) = channels.count();
-  let stride = u64::from(source.width).saturating_mul(u64::from(count));
+  let stride = u64::from(source.width).within_limits_multiply(u64::from(count));
   let mut horizontal = Vec::new();
   reserve(&mut horizontal, u64::from(target.width))?;
   let mut weights = Vec::new();
@@ -324,7 +326,7 @@ pub fn catmull_rom(
     let lines = down.append(y, &mut vertical)?;
     row.fill(0.0);
 
-    let Ok(start) = index(u64::from(lines.first).saturating_mul(stride));
+    let Ok(start) = index(u64::from(lines.first).within_limits_multiply(stride));
     let input = bytes.get(start..).ok_or(ResizeError::Buffer)?;
 
     for (line, weight) in input.chunks_exact(samples_per_row.max(1)).zip(&vertical) {
@@ -355,7 +357,7 @@ fn write_row(
   let Ok(samples_per_pixel) = index(count);
 
   for column in columns {
-    let Ok(first) = index(u64::from(column.first).saturating_mul(u64::from(count)));
+    let Ok(first) = index(u64::from(column.first).within_limits_multiply(u64::from(count)));
     let samples = row.get(first..).ok_or(ResizeError::Buffer)?;
     let Ok(begin) = index(column.coefficients.start);
     let Ok(end) = index(column.coefficients.end);

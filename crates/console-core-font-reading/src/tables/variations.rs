@@ -1,5 +1,7 @@
 //! OpenType font variations common tables.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 include!("../../../../generated/console-core-font-reading/generated_variations.rs");
 
 use super::{
@@ -1477,7 +1479,7 @@ impl<'a> DeltaRunIter<'a> {
 
       match self.limit.as_mut() {
         Some(limit) => {
-          *limit = limit.saturating_sub(n);
+          *limit = limit.within_limits_subtract(n);
         }
         None => {}
       }
@@ -2540,10 +2542,10 @@ fn compute_scalar<'a>(
 
   let intermediate = header.intermediate_tuples();
 
-  for (i, peak_3) in peak.values.iter().enumerate().filter(|(_, peak_2)| {
+  for (i, peak_3) in peak.values.iter().enumerate().reject(|(_, peak_2)| {
     let Ok(value_43) = peak_2.get();
 
-    value_43 != F2Dot14::ZERO
+    value_43 == F2Dot14::ZERO
   }) {
     let coord = match coords.get(i).copied() {
       Some(coordinate) => coordinate,
@@ -2717,8 +2719,8 @@ where
   fn next(&mut self) -> Option<Self::Item> {
     let remaining = match &self.points {
       Some(points) => match points.count {
-        0 => u16::MAX.saturating_sub(points.last_val),
-        count => count.saturating_sub(points.seen),
+        0 => u16::MAX.within_limits_subtract(points.last_val),
+        count => count.within_limits_subtract(points.seen),
       },
       None => 0,
     };
@@ -2863,7 +2865,7 @@ impl DeltaSetIndexMap<'_> {
     let entry_size = entry_format.entry_size();
     let Ok(data_2) = FontData::new(data);
 
-    let index_2 = index.min(map_count.saturating_sub(1));
+    let index_2 = index.min(map_count.within_limits_subtract(1));
     let offset = ::core::primitive::u64::wrapping_mul(
       {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(index_2);
@@ -3271,7 +3273,7 @@ impl<'a> VariationRegion<'a> {
       region_axes
         .iter()
         .enumerate()
-        .filter_map(|(i, axis_coords)| {
+        .flat_map(|(i, axis_coords)| {
           let Ok(peak) = axis_coords.peak_coord();
 
           match ::core::cmp::Ord::cmp(
@@ -3375,7 +3377,7 @@ impl<'a> ItemVariationData<'a> {
         console_core_number_conversion::wrapped::<_, u64>(word_delta_count & 0x7FFF);
       migrated_value
     };
-    let short_delta_count = region_count.saturating_sub(long_delta_count);
+    let short_delta_count = region_count.within_limits_subtract(long_delta_count);
     ::core::primitive::u64::wrapping_add(
       ::core::primitive::u64::wrapping_mul(long_delta_count, word_size),
       ::core::primitive::u64::wrapping_mul(short_delta_count, small_size),
@@ -3543,6 +3545,8 @@ pub(crate) fn item_delta(
 #[cfg(test)]
 mod tests {
 
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::{FontRef, TableProvider};
 
@@ -3770,7 +3774,7 @@ mod tests {
     let expected = deltas.iter().collect::<Vec<_>>();
 
     for (skip, suffix) in (0..=expected.len())
-      .filter_map(|start| expected.get(start..))
+      .flat_map(|start| expected.get(start..))
       .enumerate()
     {
       let mut fetcher = deltas.fetcher();
@@ -4049,7 +4053,7 @@ mod tests {
       });
       let mut fetcher = deltas.fetcher();
       let Ok(length) = console_core_number_conversion::fitted::<_, u64>(expected.len());
-      let cycle = length.saturating_add(1);
+      let cycle = length.within_limits_add(1);
       let skip = u64::from(seed).wrapping_mul(7).wrapping_rem(cycle);
       crate::test_support::fixture_value(fetcher.skip(skip), "fixture value")?;
 
@@ -4292,7 +4296,7 @@ mod tests {
 
     for tuple in gvar_data
       .tuples()
-      .filter(|tuple| tuple.has_deltas_for_all_points())
+      .reject(|tuple| !tuple.has_deltas_for_all_points())
     {
       let iter_deltas = tuple
         .deltas()
@@ -4357,7 +4361,7 @@ mod tests {
 
     for tuple in gvar_data
       .tuples()
-      .filter(|tuple| !tuple.has_deltas_for_all_points())
+      .reject(|tuple| tuple.has_deltas_for_all_points())
     {
       let iter_deltas = tuple.deltas().collect::<Vec<_>>();
       let max_modified_point = {

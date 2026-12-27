@@ -1,5 +1,6 @@
 //! Flowchart edge marker and class helpers.
 
+use console_core_iteration::reject::*;
 use super::FlowchartCompiledStyles;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -95,7 +96,7 @@ impl FlowchartEdgeAnimationResolution {
             .animation
             .as_deref()
             .map(str::trim)
-            .filter(|animation| !animation.is_empty());
+            .reject(|animation| animation.is_empty());
         let generated_class = match explicit_animation {
             Some(animation) if animation.eq_ignore_ascii_case("slow") => {
                 Some("edge-animation-slow")

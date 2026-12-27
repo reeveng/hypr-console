@@ -1,5 +1,7 @@
 //! Registered executables, exact deployment paths and additional build inputs.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::path::Path;
@@ -224,7 +226,7 @@ fn inspect(
 ) -> io::Result<ExitCode> {
   let (mode, requested) = match arguments
     .split_first()
-    .filter(|(flag, _)| *flag == "--report-only")
+    .reject(|(flag, _)| *flag != "--report-only")
   {
     Some((_, rest)) => (OnUnavailable::Report, rest),
     None => (OnUnavailable::Fail, arguments),
@@ -288,7 +290,7 @@ fn profiles(
   probe: &mut impl DependencyProbe,
 ) -> io::Result<ExitCode> {
   let selected: Vec<_> = selection.into_iter().collect();
-  let programs = EVERY.iter().filter_map(|program| {
+  let programs = EVERY.iter().flat_map(|program| {
     let Ok(origin) = program.origin();
     let Ok(profile) = Profile::of(origin);
     let Ok(name) = program.name();
@@ -305,7 +307,7 @@ fn profiles(
   });
   let extra = PROFILES
     .iter()
-    .filter(|(profile, _)| selected.contains(profile))
+    .reject(|(profile, _)| !selected.contains(profile))
     .flat_map(|(profile, checks)| {
       checks
         .iter()
@@ -356,14 +358,14 @@ fn report<'a>(
       Ok(Installed::Yes) => writeln!(output, "present  {label} {name_for_display}{source}")?,
       Ok(Installed::No) => {
         writeln!(output, "missing  {label} {name_for_display}{source}")?;
-        missing = missing.saturating_add(1);
+        missing = missing.within_limits_add(1);
       }
       Err(error) => {
         writeln!(
           output,
           "could not check {label} {name_for_display}{source} — {error}"
         )?;
-        unchecked = unchecked.saturating_add(1);
+        unchecked = unchecked.within_limits_add(1);
       }
     }
   }

@@ -26,6 +26,7 @@
 //! a file under the mark that the browser did not name this time is one that
 //! has gone, and nothing else in `applications/` is touched.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -103,7 +104,7 @@ pub fn read(said: &str) -> Result<Vec<Bookmark>, Never> {
 pub fn slug(id: &str) -> Result<String, Never> {
   Ok(
     id.chars()
-      .filter(|letter| letter.is_ascii_alphanumeric() || *letter == '-' || *letter == '_')
+      .reject(|letter| !letter.is_ascii_alphanumeric() && *letter != '-' && *letter != '_')
       .collect(),
   )
 }
@@ -428,7 +429,7 @@ fn paths_to_delete(
 
   let mut deleting = Vec::new();
 
-  for child in reading.filter_map(Result::ok) {
+  for child in reading.flat_map(Result::ok) {
     let path = child.path();
 
     let said = match path.file_name().and_then(|said| said.to_str()) {

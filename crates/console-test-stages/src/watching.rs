@@ -12,7 +12,7 @@
 //!
 //! An apply fills a row of pixels under the bar as it goes, and that is exactly
 //! this question asked about a different long thing:
-//! `console_notifications::updating` is the file both ends of it agree on, and
+//! `console_notifications_client::updating` is the file both ends of it agree on, and
 //! it is filled here over the same ssh the checks are pressed through.
 //!
 //! Not a panel. A panel over the desktop is a layer the checks then have to
@@ -105,6 +105,8 @@
 //! `quietly`, which wipes before it prints: a `println!` beside the strip is a
 //! line drawn on top of it.
 
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
@@ -116,8 +118,8 @@ use console_concurrency::Effect;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u16;
 use console_core_time::monotonic_time;
-use console_notifications::saying::{Content, Notification};
-use console_notifications::updating::Progress;
+use console_notifications_client::saying::{Content, Notification};
+use console_notifications_client::updating::Progress;
 use console_terminal_progress::Bar;
 use console_waiting::clock::SystemMonotonicClock;
 use console_waiting::{Ready, Schedule, until, until_some};
@@ -195,7 +197,7 @@ pub fn reached(reaching: Reaching) -> Result<Reached, Never> {
 
   Ok(Reached {
     into,
-    far: at.saturating_add(inside).min(WHOLE),
+    far: at.within_limits_add(inside).min(WHOLE),
   })
 }
 
@@ -269,7 +271,7 @@ impl Watching {
       None => return Ok(()),
     };
 
-    let elapsed = now.saturating_duration_since(self.started);
+    let elapsed = now.time_since_or_zero(self.started);
     let Ok(along) = ahead.along(elapsed);
     let Ok(expecting) = ahead.expecting();
     let Ok(late) = late(elapsed, expecting);
@@ -282,28 +284,29 @@ impl Watching {
     let Ok(()) = self.redraw(now);
 
     match self.ended {
-      Ended::Yes => return Ok(None),
-      Ended::No => {}
+      Ended::Yes => Ok(None),
+      Ended::No => self.progress(now),
     }
+  }
 
+  fn progress(&mut self, now: Instant) -> Result<Option<Progress>, Never> {
     let ahead = match &self.ahead {
       Some(ahead) => ahead,
       None => return Ok(None),
     };
-
-    let Ok(far) = ahead.along(now.saturating_duration_since(self.started));
+    let Ok(far) = ahead.along(now.time_since_or_zero(self.started));
 
     match Equality::from(far == self.said) {
-      Equality::Equal => return Ok(None),
-      Equality::Unequal => {}
+      Equality::Equal => Ok(None),
+      Equality::Unequal => {
+        self.said = far;
+
+        Ok(Some(Progress {
+          permille: far,
+          label: self.doing.clone(),
+        }))
+      }
     }
-
-    self.said = far;
-
-    Ok(Some(Progress {
-      permille: far,
-      label: self.doing.clone(),
-    }))
   }
 
   pub fn quiet(&mut self) -> Result<(), Never> {
@@ -425,7 +428,7 @@ pub struct LocalDrawing;
 
 impl LocalDrawing {
   pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -683,7 +686,7 @@ mod tests {
       said.body.contains("120-a-page"),
       "the card does not say what failed"
     );
-    assert_eq!(said.expiry, console_notifications::saying::Expiry::Stays);
+    assert_eq!(said.expiry, console_notifications_client::saying::Expiry::Stays);
   }
 
   #[test]

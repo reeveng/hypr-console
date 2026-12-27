@@ -173,7 +173,7 @@ impl<'a> Dict<'a> {
     let mut sorted_keys = keys.collect::<Vec<_>>();
     sorted_keys.sort_by(|n1, n2| n1.as_ref().cmp(n2.as_ref()));
 
-    Ok(sorted_keys.into_iter().filter_map(|key| {
+    Ok(sorted_keys.into_iter().flat_map(|key| {
       let Ok(raw) = self.get_raw(key.deref());
 
       match raw {

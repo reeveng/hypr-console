@@ -118,7 +118,7 @@ impl fmt::Display for Unapplied {
       Unapplied::NoMatches(named) => write!(
         to,
         "machines.conf has a machine called [{named}] that says no {}, so \
-                 nothing could ever be it",
+               nothing could ever be it",
         crate::machines::MATCHES
       ),
       Unapplied::Read(at, fault) => {
@@ -149,7 +149,7 @@ impl fmt::Display for Unapplied {
       Unapplied::NixStoreOwnership(path) => write!(
         to,
         "{} needs root-controlled ownership and permissions before the Nix daemon can use it. \
-         Preserve the existing store and convert it to multi-user Nix before retrying console apply.",
+       Preserve the existing store and convert it to multi-user Nix before retrying console apply.",
         path.display()
       ),
       Unapplied::NixSetup {
@@ -178,8 +178,8 @@ impl fmt::Display for Unapplied {
       Unapplied::TwiceSaid(file, entry, under) => write!(
         to,
         "{file} says {entry:?} under [{under}] and so does {MARK}: a \
-                 machine's own block is what is true there and not everywhere, so a \
-                 line in both of them is one of them being wrong"
+               machine's own block is what is true there and not everywhere, so a \
+               line in both of them is one of them being wrong"
       ),
       Unapplied::NoSuchSection(file, name) => write!(
         to,
@@ -201,18 +201,18 @@ impl fmt::Display for Unapplied {
       Unapplied::OnceIsForFiles(file, entry, under) => write!(
         to,
         "{file} says {entry:?} under [{under}], and {ONCE} is a word only a \
-                 file takes: a package or a unit has no inside for anyone to own"
+               file takes: a package or a unit has no inside for anyone to own"
       ),
       Unapplied::OnlyOnce(file, entry, under) => write!(
         to,
         "{file} says {entry:?} under [{under}], and the only word an entry takes \
-                 after it is {ONCE}"
+               after it is {ONCE}"
       ),
       Unapplied::WhatTimeItIs(fault) => write!(to, "what time it is: {fault}"),
       Unapplied::MigrationStopped(moment, fault) => write!(
         to,
         "migration {moment} stopped at {fault}, so nothing after it has run and \
-                 nothing has been installed over it"
+               nothing has been installed over it"
       ),
       Unapplied::Undone(fault) => write!(to, "{fault}"),
       Unapplied::Pruning(at, said) => write!(
@@ -236,7 +236,7 @@ impl fmt::Display for Unapplied {
       Unapplied::OnASnapshot(number) => write!(
         to,
         "this machine is running snapshot {number}, and an apply here would be written into the snapshot \
-                 rather than the machine; restart into the ordinary entry and apply there"
+               rather than the machine; restart into the ordinary entry and apply there"
       ),
     }
   }

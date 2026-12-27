@@ -6,13 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-geometry.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
+console-core-percent-decoding.workspace = true
 console-core-state-machine.workspace = true
 console-core-web-engine.workspace = true
 console-operating-system-files = { workspace = true, features = ["transactions"] }
-rustix = { workspace = true, features = ["net"] }
+console-operating-system-descriptors = { workspace = true, features = ["packets"] }
 
 [dev-dependencies]
 

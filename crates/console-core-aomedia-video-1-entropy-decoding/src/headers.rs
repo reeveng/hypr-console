@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -81,13 +82,13 @@ impl<'a> GetBits<'a> {
 
   #[inline]
   fn read_bits(&mut self, width: u32) -> Result<u32, Never> {
-    let missing = width.saturating_sub(self.buffered);
+    let missing = width.within_limits_subtract(self.buffered);
 
     for _ in 0..missing.div_ceil(BYTE_BITS) {
       match self.unread.split_first() {
         Some((&byte, rest)) => {
-          self.buffered = self.buffered.saturating_add(BYTE_BITS);
-          self.state |= u64::from(byte).wrapping_shl(BUFFER_BITS.saturating_sub(self.buffered));
+          self.buffered = self.buffered.within_limits_add(BYTE_BITS);
+          self.state |= u64::from(byte).wrapping_shl(BUFFER_BITS.within_limits_subtract(self.buffered));
           self.unread = rest;
         }
         None => {
@@ -97,9 +98,9 @@ impl<'a> GetBits<'a> {
       }
     }
 
-    let field = self.state.wrapping_shr(BUFFER_BITS.saturating_sub(width));
+    let field = self.state.wrapping_shr(BUFFER_BITS.within_limits_subtract(width));
     self.state = self.state.wrapping_shl(width);
-    self.buffered = self.buffered.saturating_sub(width);
+    self.buffered = self.buffered.within_limits_subtract(width);
     fitted(field)
   }
 
@@ -119,7 +120,7 @@ impl<'a> GetBits<'a> {
   pub fn get_sbits(&mut self, width: i32) -> Result<i32, Never> {
     let Ok(field) = self.get_bits(width);
     let Ok(width_bits) = fitted::<_, u32>(width);
-    let shift = i32::BITS.saturating_sub(width_bits);
+    let shift = i32::BITS.within_limits_subtract(width_bits);
     let Ok(signed) = wrapped::<_, i32>(field);
 
     Ok(signed.wrapping_shl(shift).wrapping_shr(shift))
@@ -152,10 +153,10 @@ impl<'a> GetBits<'a> {
       _ => {}
     }
 
-    let width = u32::BITS.saturating_sub(choices.leading_zeros());
-    let wide_cutoff = 1u64.wrapping_shl(width).saturating_sub(u64::from(choices));
+    let width = u32::BITS.within_limits_subtract(choices.leading_zeros());
+    let wide_cutoff = 1u64.wrapping_shl(width).within_limits_subtract(u64::from(choices));
     let Ok(cutoff) = fitted::<_, u32>(wide_cutoff);
-    let Ok(value) = self.read_bits(width.saturating_sub(1));
+    let Ok(value) = self.read_bits(width.within_limits_subtract(1));
 
     Ok(match value.cmp(&cutoff) {
       Ordering::Less => value,
@@ -207,11 +208,11 @@ impl<'a> GetBits<'a> {
 
     for group_width in core::iter::once(3).chain(3..32) {
       let group = 1u32.wrapping_shl(group_width);
-      let wide_end = u64::from(offset).saturating_add(u64::from(group).saturating_mul(3));
+      let wide_end = u64::from(offset).within_limits_add(u64::from(group).within_limits_multiply(3));
 
       match u64::from(maximum).cmp(&wide_end) {
         Ordering::Less => {
-          let choices = maximum.saturating_sub(offset).saturating_add(1);
+          let choices = maximum.within_limits_subtract(offset).within_limits_add(1);
           let Ok(tail) = self.get_uniform(choices);
           value = offset.wrapping_add(tail);
           break;
@@ -259,15 +260,15 @@ impl<'a> GetBits<'a> {
 
     Ok(
       bytes
-        .saturating_mul(u64::from(BYTE_BITS))
-        .saturating_sub(u64::from(self.buffered)),
+        .within_limits_multiply(u64::from(BYTE_BITS))
+        .within_limits_subtract(u64::from(self.buffered)),
     )
   }
 
   pub fn byte_pos(&self) -> Result<u64, Never> {
     let Ok(remaining) = self.remaining_len();
 
-    Ok(self.length.saturating_sub(remaining))
+    Ok(self.length.within_limits_subtract(remaining))
   }
 
   pub const fn pending_bits(&self) -> Result<u64, Never> {
@@ -285,7 +286,7 @@ impl<'a> GetBits<'a> {
     match self.unread.get(..bytes) {
       Some(unread) => {
         self.unread = unread;
-        self.length = position.saturating_add(u64::from(length));
+        self.length = position.within_limits_add(u64::from(length));
         Ok(())
       }
       None => Err(EntropyError::InvalidData),

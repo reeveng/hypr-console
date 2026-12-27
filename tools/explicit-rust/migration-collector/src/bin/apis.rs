@@ -1,5 +1,7 @@
 //! Batch explicit result signatures and resolved callers against one typed snapshot.
 #![feature(rustc_private)]
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate rustc_driver;
 extern crate rustc_lexer;
 #[path = "../edits.rs"]
@@ -39,7 +41,7 @@ fn relative_offset(text: &str, position: proc_macro2::LineColumn) -> Outcome<usi
     let mut lines = text.split_inclusive('\n');
     let before = lines
         .by_ref()
-        .take(position.line.saturating_sub(1))
+        .take(position.line.within_limits_subtract(1))
         .map(str::len)
         .sum::<usize>();
     let line = lines.next().unwrap_or("");
@@ -228,7 +230,7 @@ fn result_pass(
 ) -> Outcome<()> {
     let mut functions = BTreeMap::<String, Function>::new();
     let mut declarations = BTreeMap::<String, BTreeMap<String, Value>>::new();
-    for record in facts.iter().filter(|r| r["kind"] == "fn") {
+    for record in facts.iter().reject(|r| r["kind"] != "fn") {
         if record["trait_impl"] == true
             || record["test"] == true
             || record["result"] == true
@@ -352,12 +354,12 @@ fn result_pass(
     }
     let called = facts
         .iter()
-        .filter(|r| r["kind"] == "expr" && r["node"] == "call" && !r["callee"].is_null())
+        .reject(|r| r["kind"] != "expr" || r["node"] != "call" || r["callee"].is_null())
         .map(|r| from(&r["callee"], &plan.root))
         .collect::<Outcome<BTreeSet<_>>>()?;
     for record in facts
         .iter()
-        .filter(|r| r["kind"] == "expr" && r["generated_owner"] != true)
+        .reject(|r| r["kind"] != "expr" || r["generated_owner"] == true)
     {
         let span = from(&record["span"], &plan.root)?;
         if span.lo == span.hi {
@@ -408,7 +410,7 @@ fn result_pass(
             };
             // Closure owners can share their enclosing item's identity. Syntax
             // ownership keeps their returns in the closure's original contract.
-            if syntax.iter().filter(|r| r["kind"] == "closure").any(|r| {
+            if syntax.iter().reject(|r| r["kind"] != "closure").any(|r| {
                 from(&r["span"], &plan.root).is_ok_and(|closure| {
                     closure.file == span.file
                         && function.body.lo <= closure.lo
@@ -443,11 +445,11 @@ fn result_pass(
             })?;
         }
     }
-    for record in syntax.iter().filter(|r| r["kind"] == "try") {
+    for record in syntax.iter().reject(|r| r["kind"] != "try") {
         let span = from(&record["span"], &plan.root)?;
         let owner = functions
             .values()
-            .filter(|f| f.body.file == span.file && f.body.lo <= span.lo && span.hi <= f.body.hi)
+            .reject(|f| f.body.file != span.file || !(f.body.lo <= span.lo) || !(span.hi <= f.body.hi))
             .min_by_key(|f| f.body.hi - f.body.lo);
         let Some(function) = owner else {
             continue;
@@ -456,7 +458,7 @@ fn result_pass(
         if !output.starts_with("Option<") && !output.contains("::Option<") {
             continue;
         }
-        if syntax.iter().filter(|r| r["kind"] == "closure").any(|r| {
+        if syntax.iter().reject(|r| r["kind"] != "closure").any(|r| {
             from(&r["span"], &plan.root).is_ok_and(|closure| {
                 closure.file == span.file
                     && function.body.lo <= closure.lo
@@ -570,7 +572,7 @@ fn branch_pass(
 ) -> Outcome<()> {
     let types = facts
         .iter()
-        .filter(|r| r["kind"] == "expr")
+        .reject(|r| r["kind"] != "expr")
         .map(|r| {
             Ok((
                 from(&r["span"], &plan.root)?,
@@ -580,7 +582,7 @@ fn branch_pass(
         .collect::<Outcome<BTreeMap<_, _>>>()?;
     for record in syntax
         .iter()
-        .filter(|r| r["kind"] == "if" || r["kind"] == "let_else")
+        .reject(|r| r["kind"] != "if" && r["kind"] != "let_else")
     {
         let span = from(&record["span"], &plan.root)?;
         if belongs(&span.file, packages, generated).is_none() {
@@ -699,7 +701,7 @@ fn comments(plan: &mut Plan, packages: &BTreeMap<String, PathBuf>, generated: bo
     let files = plan
         .sources
         .keys()
-        .filter(|path| belongs(path, packages, generated).is_some())
+        .reject(|path| belongs(path, packages, generated).is_none())
         .cloned()
         .collect::<Vec<_>>();
     for file in files {
@@ -844,8 +846,8 @@ fn run() -> Outcome<()> {
     let paths = facts
         .iter()
         .chain(syntax.iter())
-        .filter_map(|r| r["span"]["file"].as_str())
-        .filter(|path| path.ends_with(".rs"))
+        .flat_map(|r| r["span"]["file"].as_str())
+        .reject(|path| !path.ends_with(".rs"))
         .map(PathBuf::from)
         .collect::<BTreeSet<_>>();
     let mut plan = Plan::new(&root, paths)?;

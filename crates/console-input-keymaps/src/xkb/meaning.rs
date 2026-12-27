@@ -42,20 +42,7 @@ impl MeaningCache {
     Ok(match self.sensitive.entry(name) {
       Entry::Occupied(e) => *e.get(),
       Entry::Vacant(e) => {
-        let Ok(val) = interner.get(name);
-        let Ok(bytes) = val.as_bytes();
-        let Ok(found) = generated::STRING_TO_MEANING.candidate(bytes);
-
-        let meaning = match found {
-          Some(listed) => *listed,
-          None => Meaning::__Unknown,
-        };
-
-        let Ok(spelled) = meaning.name();
-        let res = match Equality::from(spelled.as_bytes() == bytes) {
-          Equality::Equal => meaning,
-          Equality::Unequal => Meaning::__Unknown,
-        };
+        let Ok(res) = sensitive_meaning(interner, name);
         e.insert(res);
         res
       }
@@ -70,25 +57,47 @@ impl MeaningCache {
     Ok(match self.insensitive.entry(name) {
       Entry::Occupied(e) => *e.get(),
       Entry::Vacant(e) => {
-        let Ok(val) = interner.get(name);
-        let Ok(bytes) = val.as_bytes();
-        let lowered = bytes.to_ascii_lowercase();
-        let Ok(found) = generated::LOWERCASE_TO_MEANING.candidate(lowered.as_slice());
-
-        let meaning = match found {
-          Some(listed) => *listed,
-          None => Meaning::__Unknown,
-        };
-
-        let Ok(lowercase) = meaning.lowercase();
-
-        let res = match Equality::from(lowercase.as_bytes() == lowered.as_slice()) {
-          Equality::Equal => meaning,
-          Equality::Unequal => Meaning::__Unknown,
-        };
+        let Ok(res) = insensitive_meaning(interner, name);
         e.insert(res);
         res
       }
     })
   }
+}
+
+fn sensitive_meaning(interner: &Interner, name: Interned) -> Result<Meaning, Never> {
+  let Ok(val) = interner.get(name);
+  let Ok(bytes) = val.as_bytes();
+  let Ok(found) = generated::STRING_TO_MEANING.candidate(bytes);
+
+  let meaning = match found {
+    Some(listed) => *listed,
+    None => Meaning::__Unknown,
+  };
+
+  let Ok(spelled) = meaning.name();
+
+  Ok(match Equality::from(spelled.as_bytes() == bytes) {
+    Equality::Equal => meaning,
+    Equality::Unequal => Meaning::__Unknown,
+  })
+}
+
+fn insensitive_meaning(interner: &Interner, name: Interned) -> Result<Meaning, Never> {
+  let Ok(val) = interner.get(name);
+  let Ok(bytes) = val.as_bytes();
+  let lowered = bytes.to_ascii_lowercase();
+  let Ok(found) = generated::LOWERCASE_TO_MEANING.candidate(lowered.as_slice());
+
+  let meaning = match found {
+    Some(listed) => *listed,
+    None => Meaning::__Unknown,
+  };
+
+  let Ok(lowercase) = meaning.lowercase();
+
+  Ok(match Equality::from(lowercase.as_bytes() == lowered.as_slice()) {
+    Equality::Equal => meaning,
+    Equality::Unequal => Meaning::__Unknown,
+  })
 }

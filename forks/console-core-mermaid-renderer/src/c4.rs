@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::model::{C4TextRenderPlan, C4TextRowLayout};
 use crate::text::{TextMeasurer, TextStyle, WrapMode, measure_mermaid_text_dimensions};
 use merman_model::families::c4::{C4DiagramModel, C4Shape};
@@ -36,7 +37,7 @@ fn value_string(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
 }
 
 #[must_use]
@@ -98,7 +99,7 @@ pub(crate) fn c4_stereotype_text(shape: &C4Shape) -> String {
         .techn
         .as_ref()
         .map(|text| text.as_str())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
     {
         Some(technology) => format!("[{stereotype}: {technology}]"),
         None => format!("[{stereotype}]"),
@@ -307,7 +308,7 @@ fn c4_wrap_source_word_lines(
     style: &TextStyle,
     max_width: Option<f64>,
 ) -> Vec<C4TextRowLayout> {
-    let Some(max_width_2) = max_width.filter(|width| width.is_finite() && *width > 0.0) else {
+    let Some(max_width_2) = max_width.reject(|width| !width.is_finite() || !(*width > 0.0)) else {
         return source_lines
             .iter()
             .cloned()

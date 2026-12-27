@@ -63,6 +63,10 @@
 //! The highlight is inset on every side. The input target occupies the full
 //! slot and ends where the next control's slot begins.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_color::Oklch;
 use console_core_color::palette::{PaletteError, find_color};
 use console_core_fonts::{EM, Font, ICONS, TextStyle};
@@ -77,7 +81,8 @@ use std::num::NonZeroU32;
 use crate::lock_screen::{Menu, Power, Volume};
 use crate::preferences::{Placement, Thickness};
 use crate::reading::Tone;
-use crate::settings::SettingsTab;
+use crate::settings::Indicator;
+use console_panel_user_interface::settings::SettingsTab;
 
 pub const WHO: &str = console_onscreen::BAR;
 
@@ -101,7 +106,7 @@ impl Share {
   pub fn spent(self, of: u32) -> Result<u32, Never> {
     let half = Share::WHOLE.get().div_ceil(2);
 
-    Ok(of.saturating_mul(self.0).saturating_add(half) / Share::WHOLE)
+    Ok(of.within_limits_multiply(self.0).within_limits_add(half) / Share::WHOLE)
   }
 }
 
@@ -186,7 +191,7 @@ impl Fitting {
   }
 
   pub fn height(&self) -> Result<u32, Never> {
-    Ok(self.deep.saturating_add(self.thin))
+    Ok(self.deep.within_limits_add(self.thin))
   }
 
   pub fn sidebar_width(&self) -> Result<u32, Never> {
@@ -196,8 +201,8 @@ impl Fitting {
   pub fn sidebar_content_width(&self, width: u32) -> Result<u32, Never> {
     Ok(
       width
-        .saturating_sub(self.thin)
-        .saturating_sub(self.margin.saturating_mul(2)),
+        .within_limits_subtract(self.thin)
+        .within_limits_subtract(self.margin.within_limits_multiply(2)),
     )
   }
 
@@ -389,27 +394,27 @@ fn content_width(measured: &Measured, fitting: Fitting) -> Result<u32, Never> {
     .runs
     .iter()
     .map(|run| run.width)
-    .fold(0_u32, u32::saturating_add);
+    .fold(0_u32, u32::within_limits_add);
   let Ok(many) = fitted::<_, u32>(measured.runs.len());
-  let gaps = fitting.between.saturating_mul(many.saturating_sub(1));
-  Ok(said.saturating_add(gaps))
+  let gaps = fitting.between.within_limits_multiply(many.within_limits_subtract(1));
+  Ok(said.within_limits_add(gaps))
 }
 
 pub fn slab(measured: &Measured, fitting: Fitting) -> Result<Size<u32>, Never> {
   let Ok(said) = content_width(measured, fitting);
 
   Ok(Size {
-    width: said.saturating_add(fitting.pad.saturating_mul(2)),
+    width: said.within_limits_add(fitting.pad.within_limits_multiply(2)),
     height: fitting
       .deep
-      .saturating_sub(fitting.margin.saturating_mul(2)),
+      .within_limits_subtract(fitting.margin.within_limits_multiply(2)),
   })
 }
 
 fn advance(measured: &Measured, fitting: Fitting) -> Result<u32, Never> {
   let Ok(slab) = slab(measured, fitting);
 
-  Ok(slab.width.saturating_add(fitting.margin.saturating_mul(2)))
+  Ok(slab.width.within_limits_add(fitting.margin.within_limits_multiply(2)))
 }
 
 pub fn group(slots: &[Measured], fitting: Fitting) -> Result<u32, Never> {
@@ -418,7 +423,7 @@ pub fn group(slots: &[Measured], fitting: Fitting) -> Result<u32, Never> {
   for one in slots {
     let Ok(step) = advance(one, fitting);
 
-    wide = wide.saturating_add(step);
+    wide = wide.within_limits_add(step);
   }
 
   Ok(wide)
@@ -427,7 +432,7 @@ pub fn group(slots: &[Measured], fitting: Fitting) -> Result<u32, Never> {
 pub fn filled(wide: u32, thousandths: u16) -> Result<u32, Never> {
   let held = u32::from(thousandths).min(Share::WHOLE.get());
 
-  Ok(wide.saturating_mul(held) / Share::WHOLE)
+  Ok(wide.within_limits_multiply(held) / Share::WHOLE)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -441,7 +446,7 @@ pub fn needs(bar: &Bar, fitting: Fitting) -> Result<u32, Never> {
   let Ok(middle) = group(&bar.middle, fitting);
   let Ok(right) = group(&bar.right, fitting);
 
-  Ok(left.saturating_add(middle).saturating_add(right))
+  Ok(left.within_limits_add(middle).within_limits_add(right))
 }
 
 pub fn holds(bar: &Bar, fitting: Fitting, wide: u32) -> Result<Room, Never> {
@@ -576,7 +581,7 @@ pub fn along_with_applets(
   let wide = room.width;
   let Ok(mut bar_2) = shed(bar, fitting, wide);
   let Ok(built_in_width) = needs(&bar_2, fitting);
-  let mut available = wide.saturating_sub(built_in_width);
+  let mut available = wide.within_limits_subtract(built_in_width);
   let mut additions = Vec::new();
 
   for applet in applets {
@@ -585,7 +590,7 @@ pub fn along_with_applets(
     match ::core::cmp::PartialOrd::partial_cmp(&(width), &(available)) {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
         additions.push(applet.clone());
-        available = available.saturating_sub(width);
+        available = available.within_limits_subtract(width);
       }
       Some(::core::cmp::Ordering::Greater) | None => {}
     }
@@ -652,7 +657,7 @@ pub(crate) fn along_arranged(
   }
 
   let Ok(core) = required_width(bar, fitting);
-  let Ok(()) = fit_optional(bar, width.saturating_sub(core), |one| advance(one, fitting));
+  let Ok(()) = fit_optional(bar, width.within_limits_subtract(core), |one| advance(one, fitting));
 
   draw_along(bar, wearing, width, placement, fitting)
 }
@@ -696,10 +701,10 @@ fn required_width(bar: &Bar, fitting: Fitting) -> Result<u32, Never> {
       .iter()
       .chain(&bar.middle)
       .chain(&bar.right)
-      .filter(|one| priority(one) == Ok(Priority::Required))
+      .reject(|one| priority(one) != Ok(Priority::Required))
       .fold(0_u32, |width, one| {
         let Ok(advance) = advance(one, fitting);
-        width.saturating_add(advance)
+        width.within_limits_add(advance)
       }),
   )
 }
@@ -773,10 +778,10 @@ fn draw_along(
   let Ok(along_the_left) = group(&bar.left, fitting);
   let Ok(middle) = group(&bar.middle, fitting);
   let Ok(right) = group(&bar.right, fitting);
-  let free = wide.saturating_sub(right).saturating_sub(middle);
-  let halfway = wide.saturating_sub(middle).div_ceil(2);
+  let free = wide.within_limits_subtract(right).within_limits_subtract(middle);
+  let halfway = wide.within_limits_subtract(middle).div_ceil(2);
   let Ok(center) = fitted::<u32, i32>(halfway.min(free).max(along_the_left.min(free)));
-  let Ok(ends) = fitted::<u32, i32>(wide.saturating_sub(right));
+  let Ok(ends) = fitted::<u32, i32>(wide.within_limits_subtract(right));
 
   for (slots, across) in [(&bar.left, 0), (&bar.middle, center), (&bar.right, ends)] {
     let Ok(()) = layout(
@@ -839,13 +844,13 @@ pub(crate) fn sidebar_arranged(
   placement: Placement,
   fitting: Fitting,
 ) -> Result<Rendered, Never> {
-  let capacity = room.height.saturating_div(fitting.deep.max(1));
+  let capacity = room.height.within_limits_divide(fitting.deep.max(1));
   let Ok(count) = fitted::<_, u32>(
     bar
       .left
       .len()
-      .saturating_add(bar.middle.len())
-      .saturating_add(bar.right.len()),
+      .within_limits_add(bar.middle.len())
+      .within_limits_add(bar.right.len()),
   );
 
   match count.cmp(&capacity) {
@@ -855,15 +860,15 @@ pub(crate) fn sidebar_arranged(
     std::cmp::Ordering::Greater => {}
   }
 
-  let essential = |filter: Retain| {
+  let essential = |compact: Retain| {
     let measured = bar
       .left
       .iter()
       .chain(&bar.middle)
       .chain(&bar.right)
-      .filter(|one| {
-        priority(one) == Ok(Priority::Required)
-          && (filter == Retain::No || one_of_the_workspaces_no_one_is_on(one) == Ok(Retain::Yes))
+      .reject(|one| {
+        priority(one) != Ok(Priority::Required)
+          || (compact != Retain::No && one_of_the_workspaces_no_one_is_on(one) != Ok(Retain::Yes))
       });
     let Ok(total) = fitted::<_, u32>(measured.count());
     total
@@ -881,7 +886,7 @@ pub(crate) fn sidebar_arranged(
     }
     std::cmp::Ordering::Equal | std::cmp::Ordering::Less => full_count,
   };
-  let Ok(()) = fit_optional(bar, capacity.saturating_sub(core), |_| Ok(1));
+  let Ok(()) = fit_optional(bar, capacity.within_limits_subtract(core), |_| Ok(1));
 
   draw_sidebar(bar, &[], wearing, room, placement, fitting)
 }
@@ -894,22 +899,22 @@ fn draw_sidebar(
   placement: Placement,
   fitting: Fitting,
 ) -> Result<Rendered, Never> {
-  let body = room.width.saturating_sub(fitting.thin);
+  let body = room.width.within_limits_subtract(fitting.thin);
   let inner_x = match placement {
     Placement::Right => fitting.thin,
     Placement::Top | Placement::Bottom | Placement::Left => 0,
   };
-  let capacity = room.height.saturating_div(fitting.deep.max(1));
+  let capacity = room.height.within_limits_divide(fitting.deep.max(1));
   let Ok([left, middle, right]) = sidebar_slots(bar, applets, capacity);
   let heights = [left.len(), middle.len(), right.len()].map(|length| {
     let Ok(count) = fitted::<_, u32>(length);
 
-    fitting.deep.saturating_mul(count)
+    fitting.deep.within_limits_multiply(count)
   });
   let [first, center, last] = heights;
-  let end = room.height.saturating_sub(last);
-  let halfway = room.height.saturating_sub(center).div_ceil(2);
-  let middle_y = halfway.clamp(first, end.saturating_sub(center).max(first));
+  let end = room.height.within_limits_subtract(last);
+  let halfway = room.height.within_limits_subtract(center).div_ceil(2);
+  let middle_y = halfway.clamp(first, end.within_limits_subtract(center).max(first));
 
   let mut shapes = vec![Shape::Panel(Panel {
     at: Point { x: 0, y: 0 },
@@ -919,15 +924,15 @@ fn draw_sidebar(
     edge: Edge::None,
   })];
   let mut touching = Vec::new();
-  let Ok(panel_x) = fitted::<u32, i32>(inner_x.saturating_add(fitting.margin));
-  let width = body.saturating_sub(fitting.margin.saturating_mul(2));
+  let Ok(panel_x) = fitted::<u32, i32>(inner_x.within_limits_add(fitting.margin));
+  let width = body.within_limits_subtract(fitting.margin.within_limits_multiply(2));
   let height = fitting
     .deep
-    .saturating_sub(fitting.margin.saturating_mul(2));
+    .within_limits_subtract(fitting.margin.within_limits_multiply(2));
 
   for (slots, mut y) in [(left, 0), (middle, middle_y), (right, end)] {
     for one in slots {
-      let Ok(panel_y) = fitted::<u32, i32>(y.saturating_add(fitting.margin));
+      let Ok(panel_y) = fitted::<u32, i32>(y.within_limits_add(fitting.margin));
       let panel = Panel {
         at: Point {
           x: panel_x,
@@ -939,7 +944,7 @@ fn draw_sidebar(
         edge: Edge::None,
       };
       let Ok(text_width) = content_width(one, fitting);
-      let Ok(pad) = fitted::<u32, i32>(width.saturating_sub(text_width).div_ceil(2));
+      let Ok(pad) = fitted::<u32, i32>(width.within_limits_subtract(text_width).div_ceil(2));
       let flow = match one.slot.spans.first().map(|span| span.face) {
         Some(Face::SideClock | Face::SideReading) => Flow::Down,
         Some(Face::Icon | Face::Clock | Face::Reading | Face::Small) | None => Flow::Across(pad),
@@ -953,7 +958,7 @@ fn draw_sidebar(
         &mut shapes,
         &mut touching,
       );
-      y = y.saturating_add(fitting.deep);
+      y = y.within_limits_add(fitting.deep);
     }
   }
 
@@ -996,27 +1001,27 @@ fn sidebar_slots<'a>(
   let Ok(middle_count) = fitted::<_, u32>(bar.middle.len());
   let Ok(right_count) = fitted::<_, u32>(bar.right.len());
   let built_in = left_count
-    .saturating_add(middle_count)
-    .saturating_add(right_count);
+    .within_limits_add(middle_count)
+    .within_limits_add(right_count);
   let Ok(max_left) = index(capacity);
   let left: Vec<_> = bar
     .left
     .iter()
-    .filter(|one| {
+    .reject(|one| {
       let Ok(keep) = one_of_the_workspaces_no_one_is_on(one);
 
-      built_in <= capacity || keep == Retain::Yes
+      !(built_in <= capacity) && keep != Retain::Yes
     })
     .take(max_left)
     .collect();
   let Ok(shown_left) = fitted::<_, u32>(left.len());
-  let after_left = capacity.saturating_sub(shown_left);
+  let after_left = capacity.within_limits_subtract(shown_left);
   let Ok(max_middle) = index(after_left);
   let middle: Vec<_> = bar.middle.iter().take(max_middle).collect();
   let Ok(shown_middle) = fitted::<_, u32>(middle.len());
-  let after_middle = after_left.saturating_sub(shown_middle);
+  let after_middle = after_left.within_limits_subtract(shown_middle);
   let kept_right = right_count.min(after_middle);
-  let Ok(max_applets) = index(after_middle.saturating_sub(kept_right));
+  let Ok(max_applets) = index(after_middle.within_limits_subtract(kept_right));
   let Ok(max_right) = index(kept_right);
   let right = applets
     .iter()
@@ -1048,7 +1053,7 @@ pub fn beneath(row: &[Measured], wearing: &Wearing, room: Size<u32>) -> Result<R
     1.. => {}
   }
 
-  let Ok(across) = fitted::<u32, i32>(room.width.saturating_sub(wide));
+  let Ok(across) = fitted::<u32, i32>(room.width.within_limits_subtract(wide));
   let Ok(down) = fitted::<u32, i32>(tall);
   let under = Point { x: across, y: down };
 
@@ -1091,8 +1096,8 @@ fn layout(
     let Ok(size) = slab(one, fitting);
     let panel = Panel {
       at: Point {
-        x: across.saturating_add(margin),
-        y: from.y.saturating_add(margin),
+        x: across.within_limits_add(margin),
+        y: from.y.within_limits_add(margin),
       },
       size,
       round: Round(fitting.round),
@@ -1112,7 +1117,7 @@ fn layout(
     let Ok(step) = advance(one, fitting);
     let Ok(step_2) = fitted::<u32, i32>(step);
 
-    across = across.saturating_add(step_2);
+    across = across.within_limits_add(step_2);
   }
 
   Ok(())
@@ -1142,10 +1147,10 @@ fn draw_slot(
       let Ok(bounds) = panel.bounds();
       let Ok(margin) = fitted::<u32, i32>(fitting.margin);
       let target = Bounds {
-        x0: bounds.x0.saturating_sub(margin),
-        y0: bounds.y0.saturating_sub(margin),
-        x1: bounds.x1.saturating_add(margin),
-        y1: bounds.y1.saturating_add(margin),
+        x0: bounds.x0.within_limits_subtract(margin),
+        y0: bounds.y0.within_limits_subtract(margin),
+        x1: bounds.x1.within_limits_add(margin),
+        y1: bounds.y1.within_limits_add(margin),
       };
       touching.push(HitRegion {
         action,
@@ -1177,7 +1182,7 @@ fn draw_slot(
       ink,
     }));
 
-    offset = offset.saturating_add(step);
+    offset = offset.within_limits_add(step);
   }
 
   Ok(())
@@ -1194,21 +1199,21 @@ fn run_position(
   match flow {
     Flow::Across(_) => {
       let Ok(y) = centered(panel, run);
-      let Ok(step) = fitted::<u32, i32>(run.width.saturating_add(fitting.between));
+      let Ok(step) = fitted::<u32, i32>(run.width.within_limits_add(fitting.between));
       Ok((
         Point {
-          x: panel.at.x.saturating_add(offset),
+          x: panel.at.x.within_limits_add(offset),
           y,
         },
         step,
       ))
     }
     Flow::Down => {
-      let height = panel.size.height.saturating_div(count.max(1));
+      let height = panel.size.height.within_limits_divide(count.max(1));
       let Ok(step) = fitted::<u32, i32>(height);
       let band = Panel {
         at: Point {
-          y: panel.at.y.saturating_add(offset),
+          y: panel.at.y.within_limits_add(offset),
           ..panel.at
         },
         size: Size {
@@ -1219,10 +1224,10 @@ fn run_position(
       };
       let Ok(y) = centered(band, run);
       let Ok(padding) =
-        fitted::<u32, i32>(panel.size.width.saturating_sub(run.width).div_ceil(2));
+        fitted::<u32, i32>(panel.size.width.within_limits_subtract(run.width).div_ceil(2));
       Ok((
         Point {
-          x: panel.at.x.saturating_add(padding),
+          x: panel.at.x.within_limits_add(padding),
           y,
         },
         step,
@@ -1234,11 +1239,11 @@ fn run_position(
 fn centered(panel: Panel, run: MeasuredRun) -> Result<i32, Never> {
   let Ok(height) = fitted::<u32, i32>(panel.size.height);
   let spare = height
-    .saturating_sub(run.twice_ink_center)
-    .saturating_add(1)
+    .within_limits_subtract(run.twice_ink_center)
+    .within_limits_add(1)
     .div_euclid(2);
 
-  Ok(panel.at.y.saturating_add(spare))
+  Ok(panel.at.y.within_limits_add(spare))
 }
 
 impl Rendered {
@@ -1279,6 +1284,8 @@ impl Rendered {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use std::error::Error;
 
@@ -1378,7 +1385,7 @@ mod tests {
   fn far(panel: &Panel) -> Result<i32, Never> {
     let Ok(wide) = fitted::<u32, i32>(panel.size.width);
 
-    Ok(panel.at.x.saturating_add(wide))
+    Ok(panel.at.x.within_limits_add(wide))
   }
 
   fn workspace(named: &str, id: i64, lit: Lit) -> Result<Measured, Never> {
@@ -1473,7 +1480,7 @@ mod tests {
     let Ok(whole) = a_bar_of_everything();
     let Ok(fitting) = fitting();
     let Ok(needs) = needs(&whole, fitting);
-    let Ok(shed) = shed(&whole, fitting, needs.saturating_sub(100));
+    let Ok(shed) = shed(&whole, fitting, needs.within_limits_subtract(100));
     let Ok(kept) = does_of(&shed.left);
     let Ok(shed_runs) = runs_of(&shed.right);
     let Ok(whole_runs) = runs_of(&whole.right);
@@ -1517,7 +1524,7 @@ mod tests {
     for wide in [800_u32, 1024, 1280, 2048, 2560] {
       let room = Size {
         width: wide,
-        height: wide.saturating_mul(2),
+        height: wide.within_limits_multiply(2),
       };
       let Ok(drawn) = along(&whole, &wearing, room);
 
@@ -1527,7 +1534,7 @@ mod tests {
             let Ok(far) = fitted::<u32, i32>(one.panel.size.width);
 
             assert!(
-              one.panel.at.x.saturating_add(far) <= next.panel.at.x,
+              one.panel.at.x.within_limits_add(far) <= next.panel.at.x,
               "at {wide} across, {:?} is drawn over {:?}",
               one.action,
               next.action
@@ -1576,13 +1583,13 @@ mod tests {
     let Ok(twice) = Fitting::of(36);
 
     assert!(
-      twice.deep.abs_diff(one.deep.saturating_mul(2)) <= 1,
+      twice.deep.abs_diff(one.deep.within_limits_multiply(2)) <= 1,
       "twice the type should be twice the bar: {} against {}",
       twice.deep,
       one.deep
     );
     assert!(
-      twice.pad.abs_diff(one.pad.saturating_mul(2)) <= 1,
+      twice.pad.abs_diff(one.pad.within_limits_multiply(2)) <= 1,
       "{twice:?} against {one:?}"
     );
 
@@ -1591,7 +1598,7 @@ mod tests {
       let Ok(icon) = fitting.font(Face::Icon);
       let room = fitting
         .deep
-        .saturating_sub(fitting.margin.saturating_mul(2));
+        .within_limits_subtract(fitting.margin.within_limits_multiply(2));
 
       assert!(
         icon.height <= room,
@@ -1621,10 +1628,10 @@ mod tests {
     let Ok(bluetooth) = icon("\u{f00af}", None);
     let Ok(size) = slab(&bluetooth, one);
 
-    assert_eq!(size.width, one.pad.saturating_mul(2).saturating_add(14));
+    assert_eq!(size.width, one.pad.within_limits_multiply(2).within_limits_add(14));
     assert_eq!(
       size.height,
-      one.deep.saturating_sub(one.margin.saturating_mul(2))
+      one.deep.within_limits_subtract(one.margin.within_limits_multiply(2))
     );
   }
 
@@ -1647,10 +1654,10 @@ mod tests {
     let Ok(one) = slab(&both, fitting);
     let padded = fitting
       .pad
-      .saturating_mul(2)
-      .saturating_add(fitting.between);
+      .within_limits_multiply(2)
+      .within_limits_add(fitting.between);
 
-    assert_eq!(one.width, padded.saturating_add(14).saturating_add(24));
+    assert_eq!(one.width, padded.within_limits_add(14).within_limits_add(24));
   }
 
   #[test]
@@ -1686,7 +1693,7 @@ mod tests {
     let Ok(panels) = panels(&drawn);
     let slabs: Vec<Panel> = panels
       .into_iter()
-      .filter(|panel| panel.round == round)
+      .reject(|panel| panel.round != round)
       .collect();
     let Ok(margin) = fitted::<u32, i32>(fitting.margin);
     let Ok(across) = fitted::<u32, i32>(ACROSS);
@@ -1701,7 +1708,7 @@ mod tests {
         );
         assert_eq!(
           far,
-          across.saturating_sub(margin),
+          across.within_limits_subtract(margin),
           "the last slab is not against the right edge"
         );
 
@@ -1736,10 +1743,10 @@ mod tests {
       let Ok(one_2) = group(&one, fitting);
       let Ok(words) = words(&drawn);
       let run = words.first().ok_or("the clock should be drawn")?;
-      let Ok(from) = fitted::<u32, i32>(wide.saturating_sub(one_2).div_ceil(2));
-      let Ok(into) = fitted::<u32, i32>(fitting.margin.saturating_add(fitting.pad));
+      let Ok(from) = fitted::<u32, i32>(wide.within_limits_subtract(one_2).div_ceil(2));
+      let Ok(into) = fitted::<u32, i32>(fitting.margin.within_limits_add(fitting.pad));
 
-      assert_eq!(run.at.x, from.saturating_add(into), "at {wide} across");
+      assert_eq!(run.at.x, from.within_limits_add(into), "at {wide} across");
     }
 
     Ok(())
@@ -1863,7 +1870,7 @@ mod tests {
       .map(|(run, tall)| {
         let Ok(down) = fitted::<i32, u32>(run.at.y);
 
-        down.saturating_mul(2).saturating_add(tall)
+        down.within_limits_multiply(2).within_limits_add(tall)
       })
       .collect();
 
@@ -1891,7 +1898,7 @@ mod tests {
       .get(1)
       .ok_or("two slots should answer a tap")?;
     let Ok(found) = drawn.on(Point {
-      x: second.panel.at.x.saturating_add(2),
+      x: second.panel.at.x.within_limits_add(2),
       y: 20,
     });
 
@@ -1940,7 +1947,7 @@ mod tests {
       for (hit, tab) in drawn.touching.iter().zip(tabs) {
         let Ok(bounds) = hit.panel.bounds();
 
-        for x in bounds.x0.saturating_sub(margin)..bounds.x1.saturating_add(margin) {
+        for x in bounds.x0.within_limits_subtract(margin)..bounds.x1.within_limits_add(margin) {
           for y in edge..depth {
             assert_eq!(drawn.on(Point { x, y }), Ok(Some(BarAction::Settings(tab))));
           }

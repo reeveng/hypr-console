@@ -1,14 +1,19 @@
 //! Local calendar boundaries keep charts aligned on daylight-saving days.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::calendar::{Local, format_dates};
+use console_operating_system::Effect;
+use console_operating_system::calendar::{Local, format_dates};
 use console_panel_user_interface::activity::Period;
 
 use crate::Result;
 
 const DAYS: u32 = 30;
-pub const CURRENT_DAY: u32 = DAYS.saturating_sub(1);
+pub const CURRENT_DAY: u32 = {
+  let Ok(value) = WithinLimits(DAYS).subtract(1);
+  value
+};
 
 pub struct Day {
   pub start: u64,
@@ -70,7 +75,7 @@ pub fn local_days(at: u64) -> Result<Vec<Day>> {
 
   let received = u32::try_from(days.len())?;
 
-  match Equality::from(received == DAYS.saturating_add(1)) {
+  match Equality::from(received == DAYS.within_limits_add(1)) {
     Equality::Equal => {}
     Equality::Unequal => return Err(Box::from("calendar has an incomplete date range")),
   }

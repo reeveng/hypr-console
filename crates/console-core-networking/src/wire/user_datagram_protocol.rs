@@ -506,6 +506,7 @@ impl<T: AsRef<[u8]>> PrettyPrint for UserDatagramProtocolPacket<T> {
 
 #[cfg(test)]
 mod test {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::wire::InternetProtocolVersion4Address;
 
@@ -655,7 +656,7 @@ mod test {
             let Ok(explicit_value) = repr.header_len();
             explicit_value
           }
-          .saturating_add({
+          .within_limits_add({
             let Ok(size) = console_core_number_conversion::fitted::<_, u32>(PAYLOAD_BYTES.len());
             size
           }),

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::hint::black_box;
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -47,7 +48,7 @@ fn to_png(cores: Cores, path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Erro
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let mut criterion = Criterion::default().configure_from_args();
   let mut group = criterion.benchmark_group("image_pipeline");
-  let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+  let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
 
   for (name, fixture) in FIXTURES {
     let path = Path::new(fixture);

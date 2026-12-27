@@ -9,6 +9,9 @@
 //! the audio, so the fragment is held and the next one is checked as though it continued the
 //! first, and the packet is the run of fragments whose CRC-16 comes out over all of them.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 
@@ -31,7 +34,10 @@ const FRAGMENTS_KEPT: u32 = 4;
 
 const READ_CHUNK: u32 = 1024;
 
-const SEARCHED_ENOUGH: u32 = MAX_FRAME_SIZE.saturating_add(MAX_FRAME_HEADER_SIZE);
+const SEARCHED_ENOUGH: u32 = {
+  let Ok(value) = WithinLimits(MAX_FRAME_SIZE).add(MAX_FRAME_HEADER_SIZE);
+  value
+};
 
 #[derive(Default)]
 struct FrameSizes {
@@ -46,7 +52,7 @@ impl FrameSizes {
     let [.., newest] = &mut self.recent;
 
     *newest = value;
-    self.count = self.count.saturating_add(1);
+    self.count = self.count.within_limits_add(1);
 
     Ok(())
   }
@@ -67,7 +73,7 @@ impl FrameSizes {
       .iter()
       .rev()
       .take(newest)
-      .fold(0u32, |sum, size| sum.saturating_add(*size));
+      .fold(0u32, |sum, size| sum.within_limits_add(*size));
 
     Ok(match total.checked_div(seen) {
       Some(average) => average,
@@ -156,7 +162,7 @@ impl Fragment {
   fn update(&mut self, frag: &Fragment) -> Infallible<Agreement> {
     let Ok(len) = fitted::<_, u32>(frag.data.len());
 
-    self.running.total_len = self.running.total_len.saturating_add(len);
+    self.running.total_len = self.running.total_len.within_limits_add(len);
 
     match frag.data.split_last_chunk::<2>() {
       Some((top, bottom)) => {
@@ -196,7 +202,7 @@ impl PacketBuilder {
 
   fn max_average_frame_size(&self) -> Infallible<u32> {
     Ok(match self.avg_size {
-      Some(size) => size.saturating_mul(4),
+      Some(size) => size.within_limits_multiply(4),
       None => MAX_FRAME_SIZE,
     })
   }
@@ -312,7 +318,7 @@ fn read_more<B: ReadBytes + SeekBuffered>(
     Ordering::Less => (),
   }
 
-  let next_end = scan.end.saturating_add(READ_CHUNK);
+  let next_end = scan.end.within_limits_add(READ_CHUNK);
   let Ok(next) = index(next_end);
   let Ok(from) = index(scan.end);
 
@@ -324,7 +330,7 @@ fn read_more<B: ReadBytes + SeekBuffered>(
     )
   )]
   scan.buf.resize(scan.buf.len().max(next), 0);
-  scan.pos = scan.end.saturating_sub(MAX_FRAME_HEADER_SIZE);
+  scan.pos = scan.end.within_limits_subtract(MAX_FRAME_HEADER_SIZE);
 
   let read = match scan.buf.get_mut(from..next) {
     Some(chunk) => read_count(scan.reader, chunk),
@@ -337,7 +343,7 @@ fn read_more<B: ReadBytes + SeekBuffered>(
 
   Ok(match read {
     Ok(got) => {
-      scan.end = scan.end.saturating_add(got);
+      scan.end = scan.end.within_limits_add(got);
 
       Step::Again(scan)
     }
@@ -364,7 +370,7 @@ fn scan_step<'reader, B: ReadBytes + SeekBuffered>(
     Some(size) => {
       let Ok(()) = scan
         .reader
-        .seek_buffered_rev(u64::from(scan.end.saturating_sub(size)));
+        .seek_buffered_rev(u64::from(scan.end.within_limits_subtract(size)));
 
       Ok(Step::Halt(truncated(scan.buf, size)))
     }
@@ -421,7 +427,7 @@ fn hunt_step<'reader, B: ReadBytes + SeekBuffered>(
     Err(fault) => return halted(fault),
   };
 
-  let frame_pos = reader.pos().saturating_sub(2);
+  let frame_pos = reader.pos().within_limits_subtract(2);
 
   let accepted = match read_frame_header(reader, sync) {
     Ok(header) => match strict_frame_header_check(info, &header, None) {
@@ -434,7 +440,7 @@ fn hunt_step<'reader, B: ReadBytes + SeekBuffered>(
   Ok(match accepted {
     Some(header) => Step::Halt(Ok((header, frame_pos))),
     None => {
-      reader.seek_buffered(frame_pos.saturating_add(1));
+      reader.seek_buffered(frame_pos.within_limits_add(1));
 
       Step::Again(reader)
     }
@@ -498,7 +504,7 @@ impl PacketParser {
       .windows(2)
       .zip(0u32..)
       .skip(skip)
-      .filter(|(pair, _)| matches!(starts_with_sync(pair), Ok(Plausible::Header)))
+      .reject(|(pair, _)| !matches!(starts_with_sync(pair), Ok(Plausible::Header)))
       .find(|(_, at)| {
         let Ok(start) = index(*at);
 
@@ -515,7 +521,7 @@ impl PacketParser {
   ) -> Result<Option<Fragment>> {
     let init_read_size = avg_frame_size
       .clamp(1024, 32768)
-      .saturating_add(MAX_FRAME_HEADER_SIZE);
+      .within_limits_add(MAX_FRAME_HEADER_SIZE);
     let Ok(size) = index(init_read_size);
 
     #[cfg_attr(
@@ -594,10 +600,10 @@ fn calc_sync_info(stream_info: &StreamInfo, header: &FrameHeader) -> Infallible<
   let ts = match (header.block_sequence, block_sizes) {
     (BlockSequence::BySample(sample), _) => sample,
     (BlockSequence::ByFrame(frame), Ordering::Equal) => {
-      u64::from(frame).saturating_mul(u64::from(stream_info.block_len_min))
+      u64::from(frame).within_limits_multiply(u64::from(stream_info.block_len_min))
     }
     (BlockSequence::ByFrame(frame), Ordering::Less | Ordering::Greater) => {
-      u64::from(frame).saturating_mul(dur)
+      u64::from(frame).within_limits_multiply(dur)
     }
   };
 

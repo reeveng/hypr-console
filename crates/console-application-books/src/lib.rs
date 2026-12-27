@@ -29,7 +29,6 @@ pub mod library {
 
 pub use console_application_books_reading::{flow, pages, progress, reading};
 
-pub mod appearance;
 pub mod grid;
 pub mod live_text;
 pub mod open;

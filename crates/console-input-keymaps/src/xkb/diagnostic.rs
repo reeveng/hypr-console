@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 mod handlers;
 
@@ -17,7 +18,7 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 pub trait DiagnosticHandler {
-  fn filter(&self, _kind: DiagnosticKind, _fatality: Fatality) -> Result<Relevance, Never> {
+  fn relevance(&self, _kind: DiagnosticKind, _fatality: Fatality) -> Result<Relevance, Never> {
     Ok(Relevance::Relevant)
   }
 
@@ -415,7 +416,7 @@ impl<'a, 'b> DiagnosticSink<'a, 'b> {
     message: Spanned<impl Display + Send + Sync + 'static>,
     fatality: Fatality,
   ) -> Result<(), Never> {
-    let Ok(relevance) = self.handler.filter(kind, fatality);
+    let Ok(relevance) = self.handler.relevance(kind, fatality);
 
     match relevance {
       Relevance::Relevant => {}
@@ -500,11 +501,11 @@ impl DiagnosticLocation {
         return Ok((unplaced, None));
       }
     };
-    let lo = span.lo.max(info.span.lo).saturating_sub(info.lines_offset);
+    let lo = span.lo.max(info.span.lo).within_limits_subtract(info.lines_offset);
     let Ok(line_num) = fitted::<_, u32>(info.lines.partition_point(|start| *start <= lo));
     let Ok(lines_before) = index(line_num);
     let in_line_offset = match info.lines.get(..lines_before).and_then(<[SpanUnit]>::last) {
-      Some(line_lo) => lo.saturating_sub(*line_lo),
+      Some(line_lo) => lo.within_limits_subtract(*line_lo),
       None => 0,
     };
     let location = Self {

@@ -89,10 +89,6 @@ pub enum ReadError {
 impl core::fmt::Display for ReadError {
   fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
-      Self::OutOfBounds => output.write_str("An offset was out of bounds"),
-      Self::InvalidFormat(format) => write!(output, "Invalid format '{format}'"),
-      Self::InvalidSfnt(version) => write!(output, "Invalid sfnt version 0x{version:08X}"),
-      Self::InvalidTtc(tag) => write!(output, "Invalid ttc tag {tag}"),
       Self::InvalidCollectionIndex(index) => {
         write!(output, "Invalid index {index} for font collection")
       }
@@ -107,6 +103,10 @@ impl core::fmt::Display for ReadError {
       Self::TableIsMissing(tag) => write!(output, "the {tag} table is missing"),
       Self::MetricIsMissing(tag) => write!(output, "the {tag} metric is missing"),
       Self::MalformedData(message) => write!(output, "Malformed data: '{message}'"),
+      Self::OutOfBounds => output.write_str("An offset was out of bounds"),
+      Self::InvalidFormat(format) => write!(output, "Invalid format '{format}'"),
+      Self::InvalidSfnt(version) => write!(output, "Invalid sfnt version 0x{version:08X}"),
+      Self::InvalidTtc(tag) => write!(output, "Invalid ttc tag {tag}"),
     }
   }
 }

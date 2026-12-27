@@ -1,6 +1,7 @@
 //! A session keeps one setup per set of connected displays. Output IDs only
 //! identify the current compositor's outputs and never go into the setup file.
 
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{DisplayServices, Really};
 use crate::Unresumed;
+use crate::{FileFailure, ProcessFailure, SetupFailure};
 
 mod first_connection;
 
@@ -32,7 +34,7 @@ const DISPLAY_POLL: Duration = Duration::from_millis(100);
 fn try_edit(services: &mut impl DisplayServices) -> Result<Option<std::fs::File>, Unresumed> {
   console_compositor::setup::try_edit()
     .run(services.compositor())
-    .map_err(|fault| Unresumed::ApplyingSetup(fault.to_string()))
+    .map_err(|fault| Unresumed::Setup(SetupFailure::ApplyingSetup(fault.to_string())))
 }
 
 pub(super) fn edit(services: &mut impl DisplayServices) -> Result<std::fs::File, Unresumed> {
@@ -41,8 +43,11 @@ pub(super) fn edit(services: &mut impl DisplayServices) -> Result<std::fs::File,
   let editing =
     console_waiting::until_some_handed_result(patience, services, try_edit).run(&mut clock)?;
 
-  editing
-    .ok_or_else(|| Unresumed::ApplyingSetup("another display change is in progress".to_owned()))
+  editing.ok_or_else(|| {
+    Unresumed::Setup(SetupFailure::ApplyingSetup(
+      "another display change is in progress".to_owned(),
+    ))
+  })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -215,13 +220,19 @@ impl<'de> serde::de::Visitor<'de> for ScreenSequence {
       }
     }
 
+    ScreenList(screens).at_limit(input)
+  }
+}
+
+impl ScreenList {
+  fn at_limit<'de, A: serde::de::SeqAccess<'de>>(self, mut input: A) -> Result<Self, A::Error> {
     let extra = input.next_element::<serde::de::IgnoredAny>()?;
 
     match extra {
       Some(serde::de::IgnoredAny) => Err(serde::de::Error::custom(
         "too many displays in the session setup",
       )),
-      None => Ok(ScreenList(screens)),
+      None => Ok(self),
     }
   }
 }
@@ -274,7 +285,7 @@ impl Live {
         let serial = output.serial.trim();
         let unique = !serial.is_empty()
           && serial != "0"
-          && outputs.iter().filter(same_panel).nth(1).is_none();
+          && outputs.iter().reject(|item| !same_panel(item)).nth(1).is_none();
         Display {
           make: super::SavedText(output.make.clone()),
           model: super::SavedText(output.model.clone()),
@@ -344,7 +355,7 @@ impl Live {
 
     let workspaces = locations
       .into_iter()
-      .filter_map(|location| {
+      .flat_map(|location| {
         let display = connectors.get(location.connector.as_str())?;
         let workspace = location.workspace;
         let Ok(selector) = workspace_selector(workspace.id, &workspace.named);
@@ -385,10 +396,9 @@ pub(super) fn read(at: &Path, files: &mut impl Reader) -> Result<Vec<Profile>, U
 
   match stored {
     Stored::Absent => Ok(Vec::new()),
-    Stored::Failed(fault) => Err(Unresumed::Read(file, fault)),
-    Stored::Text(text) => {
-      serde_json::from_str(&text).map_err(|fault| Unresumed::Unparsed(file, fault))
-    }
+    Stored::Failed(fault) => Err(Unresumed::File(FileFailure::Read(file, fault))),
+    Stored::Text(text) => serde_json::from_str(&text)
+      .map_err(|fault| Unresumed::File(FileFailure::Unparsed(file, fault))),
   }
 }
 
@@ -436,14 +446,56 @@ enum Observation {
   Save,
 }
 
+pub(super) struct WatchPolicy<'a> {
+  pub at: &'a Path,
+  pub really: Really,
+  pub recall: RecallMode,
+}
+
+impl WatchPolicy<'_> {
+  fn remember(&self, live: &Live, services: &mut impl DisplayServices) -> Result<(), Unresumed> {
+    match self.really {
+      Really::Truly => save(self.at, live, services),
+      Really::Simulated => Ok(()),
+    }
+  }
+}
+
+struct Sample {
+  live: Live,
+  editing: std::fs::File,
+}
+
 impl SetupState {
-  fn observe(&mut self, topology: Topology) -> Result<Observation, Never> {
-    let same = match &*self {
+  fn after_recall(
+    &mut self,
+    topology: Topology,
+    result: Result<(), Unresumed>,
+  ) -> Result<(), Unresumed> {
+    match result {
+      Ok(()) => {
+        *self = Self::Active(topology);
+        Ok(())
+      }
+      Err(fault) => {
+        *self = Self::RecallFailed(topology);
+        Err(fault)
+      }
+    }
+  }
+
+  fn previous(&self) -> Result<Option<&Topology>, Never> {
+    Ok(match self {
       Self::Waiting => None,
       Self::Settling(previous) | Self::Active(previous) | Self::RecallFailed(previous) => {
-        (*previous == topology).then_some(())
+        Some(previous)
       }
-    };
+    })
+  }
+
+  fn observe(&mut self, topology: Topology) -> Result<Observation, Never> {
+    let Ok(previous) = self.previous();
+    let same = (previous == Some(&topology)).then_some(());
 
     Ok(match (&*self, same) {
       (Self::Settling(_), Some(())) => Observation::Activate(topology),
@@ -466,9 +518,7 @@ impl Watcher {
   pub(super) fn step(
     &mut self,
     now: Instant,
-    at: &Path,
-    really: Really,
-    recall: RecallMode,
+    policy: WatchPolicy<'_>,
     services: &mut impl DisplayServices,
   ) -> Result<(), Unresumed> {
     let since_sample = self
@@ -485,18 +535,27 @@ impl Watcher {
       console_program_lifetime::reap(std::mem::take(&mut self.notifications))
         .run(services.children());
     self.notifications = notifications;
-
     let available_edit = try_edit(services)?;
-    let editing = match available_edit {
-      Some(available) => available,
-      None => return Ok(()),
-    };
+
+    match available_edit {
+      Some(editing) => self.sample(policy, editing, services),
+      None => Ok(()),
+    }
+  }
+
+  fn sample(
+    &mut self,
+    policy: WatchPolicy<'_>,
+    editing: std::fs::File,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
     let live = Live::read(services)?;
     let Ok(displays) = live.displays();
 
     match displays {
       Displays::Absent => {
         let Ok(()) = self.changed();
+
         return Ok(());
       }
       Displays::Connected => {}
@@ -505,24 +564,23 @@ impl Watcher {
     let Ok(current_topology) = live.topology();
     let Ok(observed) = self.setup.observe(current_topology);
 
-    match (observed, recall) {
+    self.respond(observed, policy, Sample { live, editing }, services)
+  }
+
+  fn respond(
+    &mut self,
+    observed: Observation,
+    policy: WatchPolicy<'_>,
+    sample: Sample,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    match (observed, policy.recall) {
       (Observation::Wait, _) => return Ok(()),
       (Observation::Activate(topology), RecallMode::Recall) => {
-        let profiles = read(at, services.files())?;
-        let recalled = self.activate(at, really, &profiles, live, editing, services);
+        let profiles = read(policy.at, services.files())?;
+        let recalled = self.activate(policy, &profiles, sample, services);
 
-        return match recalled {
-          Ok(()) => {
-            self.setup = SetupState::Active(topology);
-
-            Ok(())
-          }
-          Err(fault) => {
-            self.setup = SetupState::RecallFailed(topology);
-
-            Err(fault)
-          }
-        };
+        return self.setup.after_recall(topology, recalled);
       }
       (Observation::Activate(topology), RecallMode::Remember) => {
         self.setup = SetupState::Active(topology);
@@ -530,39 +588,42 @@ impl Watcher {
       (Observation::Save, _) => {}
     }
 
-    match really {
-      Really::Truly => save(at, &live, services),
-      Really::Simulated => Ok(()),
-    }
+    policy.remember(&sample.live, services)
   }
 
   fn activate(
     &mut self,
-    at: &Path,
-    really: Really,
+    policy: WatchPolicy<'_>,
     profiles: &[Profile],
-    live: Live,
-    editing: std::fs::File,
+    sample: Sample,
     services: &mut impl DisplayServices,
   ) -> Result<(), Unresumed> {
-    let Ok(profile) = matching(profiles, &live);
+    let Ok(profile) = matching(profiles, &sample.live);
 
-    match (profile, really) {
-      (Some(saved), _) => saved.recall(&live, really, services),
+    match (profile, policy.really) {
+      (Some(saved), _) => saved.recall(&sample.live, policy.really, services),
       (None, Really::Simulated) => Ok(()),
-      (None, Really::Truly) => {
-        let (current, notices) = first_connection::prepare(profiles, live, services)?;
-        save(at, &current, services)?;
-        drop(editing);
-
-        for notice in notices {
-          let Ok(child) = first_connection::notify(notice, services);
-          self.notifications.extend(child);
-        }
-
-        Ok(())
-      }
+      (None, Really::Truly) => self.first_connection(policy.at, profiles, sample, services),
     }
+  }
+
+  fn first_connection(
+    &mut self,
+    at: &Path,
+    profiles: &[Profile],
+    sample: Sample,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    let (current, notices) = first_connection::prepare(profiles, sample.live, services)?;
+    save(at, &current, services)?;
+    drop(sample.editing);
+
+    for notice in notices {
+      let Ok(child) = first_connection::notify(notice, services);
+      self.notifications.extend(child);
+    }
+
+    Ok(())
   }
 }
 
@@ -574,26 +635,46 @@ pub(super) fn save(
   let Ok(displays) = live.displays();
 
   match displays {
-    Displays::Absent => return Err(Unresumed::NoDisplays),
+    Displays::Absent => return Err(Unresumed::Setup(SetupFailure::NoDisplays)),
     Displays::Connected => {}
   }
 
+  let _guard = lock_setups(at, services)?;
+  let profiles = read(at, services.files())?;
+  let current = live.snapshot(services)?;
+
+  update_profile(at, live, profiles, current, services)
+}
+
+fn lock_setups(
+  at: &Path,
+  services: &mut impl DisplayServices,
+) -> Result<std::fs::File, Unresumed> {
   console_core_atomic_writes::filesystem::create_folders(at)
     .run(services.files())
-    .map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
+    .map_err(|fault| Unresumed::File(FileFailure::Making(at.to_owned(), fault)))?;
   let lock = at.join(LOCK);
   let guard = console_core_atomic_writes::open_lock_file(&lock)
     .run(services.files())
-    .map_err(|fault| Unresumed::Making(lock.clone(), fault))?;
+    .map_err(|fault| Unresumed::File(FileFailure::Making(lock.clone(), fault)))?;
   console_core_state_machine::portable::Effect::run(
     console_core_atomic_writes::filesystem::lock(),
     &mut &guard,
   )
-  .map_err(|fault| Unresumed::Unsaid(lock.display().to_string(), fault))?;
+  .map_err(|fault| {
+    Unresumed::Process(ProcessFailure::Unsaid(lock.display().to_string(), fault))
+  })?;
 
-  let mut profiles = read(at, services.files())?;
-  let current = live.snapshot(services)?;
+  Ok(guard)
+}
 
+fn update_profile(
+  at: &Path,
+  live: &Live,
+  mut profiles: Vec<Profile>,
+  current: Profile,
+  services: &mut impl DisplayServices,
+) -> Result<(), Unresumed> {
   match profiles
     .iter()
     .position(|profile| matches!(profile.matches(live), Ok(Agreement::Same)))
@@ -609,7 +690,7 @@ pub(super) fn save(
       profiles = profiles
         .into_iter()
         .enumerate()
-        .filter_map(|(index, profile)| bool::then_some(index != previous, profile))
+        .flat_map(|(index, profile)| bool::then_some(index != previous, profile))
         .collect();
     }
     ::core::option::Option::None => {}
@@ -617,6 +698,15 @@ pub(super) fn save(
 
   profiles.push(current);
 
+  publish_profiles(at, live, &profiles, services)
+}
+
+fn publish_profiles(
+  at: &Path,
+  live: &Live,
+  profiles: &[Profile],
+  services: &mut impl DisplayServices,
+) -> Result<(), Unresumed> {
   let live_read = Live::read(services)?;
 
   let Ok(observed) = live_read.topology();
@@ -624,17 +714,17 @@ pub(super) fn save(
 
   match Agreement::from(observed == expected) {
     Agreement::Different => {
-      return Err(Unresumed::DisplaysChanged);
+      return Err(Unresumed::Setup(SetupFailure::DisplaysChanged));
     }
     Agreement::Same => {}
   }
 
   let file = at.join(SETUPS);
-  let bytes =
-    serde_json::to_vec(&profiles).map_err(|fault| Unresumed::Unparsed(file.clone(), fault))?;
+  let bytes = serde_json::to_vec(profiles)
+    .map_err(|fault| Unresumed::File(FileFailure::Unparsed(file.clone(), fault)))?;
   console_core_atomic_writes::whole(&file, &bytes)
     .run(services.files())
-    .map_err(Unresumed::Unwritten)
+    .map_err(|fault| Unresumed::File(FileFailure::Unwritten(fault)))
 }
 
 impl Profile {
@@ -655,7 +745,7 @@ impl Profile {
       self
         .workspaces
         .iter()
-        .filter_map(|(workspace, display)| {
+        .flat_map(|(workspace, display)| {
           let Ok(found) = live.output(display);
           let output = found?;
           Some((workspace.as_str(), output.connector.as_str()))
@@ -682,123 +772,89 @@ impl Profile {
     really: Really,
     services: &mut impl DisplayServices,
   ) -> Result<(), Unresumed> {
-    let mut rules = Vec::new();
-
-    for screen in self.screens.iter() {
-      let output = {
-        let Ok(optional_output) = live.output(&screen.display);
-
-        match optional_output {
-          Some(matched_output) => matched_output,
-          ::core::option::Option::None => continue,
-        }
-      };
-
-      let geometry = &screen.geometry;
-
-      let Ok(actual) = live.geometry(output);
-      let Ok(agreement) = geometry.matches(&actual);
-
-      match agreement {
-        Agreement::Same => continue,
-        Agreement::Different => {}
-      }
-
-      match ModeValidity::from(
-        geometry.mode.0 > 0
-          && geometry.mode.1 > 0
-          && f64::from(geometry.refresh).is_finite()
-          && f64::from(geometry.refresh) > 0.0
-          && f64::from(geometry.scale).is_finite()
-          && f64::from(geometry.scale) > 0.0
-          && (0..=7).contains(&geometry.transform),
-      ) {
-        ModeValidity::Invalid => {
-          return Err(Unresumed::ApplyingSetup(format!(
-            "the saved display mode for {} is invalid",
-            output.connector
-          )));
-        }
-        ModeValidity::Valid => {}
-      }
-
-      let mirror = geometry
-        .mirror
-        .as_ref()
-        .and_then(|display| {
-          let Ok(found) = live.output(display);
-          found
-        })
-        .map(|source| source.connector.as_str());
-      rules.push(OutputRule {
-        connector: &output.connector,
-        mode: geometry.mode,
-        refresh: geometry.refresh.0,
-        position: geometry.position,
-        scale: geometry.scale.0,
-        transform: geometry.transform,
-        mirror,
-        touch: TouchUpdate::from(
-          output.connector.starts_with("eDP-") && output.transform != geometry.transform,
-        ),
-      });
-    }
+    let rules = self.display_rules(live)?;
 
     match rules.as_slice() {
       [] => return Ok(()),
       [_, ..] => {}
     }
 
-    let duplicated: BTreeSet<_> = rules.iter().filter_map(|rule| rule.mirror).collect();
-    let (sources, remaining): (Vec<_>, Vec<_>) = rules
-      .iter()
-      .copied()
-      .partition(|rule| rule.mirror.is_none() && duplicated.contains(rule.connector));
+    let Ok((sources, remaining)) = mirror_sources(&rules);
+    self.configure_sources(&sources, really, services)?;
+    self.configure_remaining(&remaining, really, services)
+  }
 
-    match sources.as_slice() {
-      [_, ..] => {
-        let Ok(script) = configure_outputs(&sources);
-        apply(&script, really, services)?;
+  fn display_rules<'a>(&self, live: &'a Live) -> Result<Vec<OutputRule<'a>>, Unresumed> {
+    let mut rules = Vec::new();
 
-        match really {
-          Really::Truly => {
-            self.wait_for_outputs(services, |current| {
-              let ready: BTreeSet<_> = current
-                .outputs
-                .iter()
-                .filter(|(_, output)| output.mirror.is_none())
-                .map(|(_, output)| output.connector.as_str())
-                .collect();
-
-              sources
-                .iter()
-                .all(|source| ready.contains(source.connector))
-            })?;
-          }
-          Really::Simulated => {}
-        }
-      }
-      [] => {}
+    for screen in self.screens.iter() {
+      let rule = screen.rule(live)?;
+      rules.extend(rule);
     }
 
-    let Ok(script) = configure_outputs(&remaining);
+    Ok(rules)
+  }
+
+  fn configure_sources(
+    &self,
+    sources: &[OutputRule<'_>],
+    really: Really,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    match sources {
+      [] => return Ok(()),
+      [_, ..] => {}
+    }
+
+    let Ok(script) = configure_outputs(sources);
     apply(&script, really, services)?;
 
     match really {
-      Really::Simulated => return Ok(()),
-      Really::Truly => {}
+      Really::Simulated => Ok(()),
+      Really::Truly => self.wait_for_outputs(services, |current| {
+        let ready: BTreeSet<_> = current
+          .outputs
+          .iter()
+          .reject(|(_, output)| output.mirror.is_some())
+          .map(|(_, output)| output.connector.as_str())
+          .collect();
+
+        sources
+          .iter()
+          .all(|source| ready.contains(source.connector))
+      }),
     }
+  }
 
-    self.wait_for_outputs(services, |current| {
-      self.screens.iter().all(|screen| {
-        let Ok(found) = current.output(&screen.display);
-        found.is_some_and(|output| {
-          let Ok(observed) = current.geometry(output);
+  fn configure_remaining(
+    &self,
+    remaining: &[OutputRule<'_>],
+    really: Really,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    let Ok(script) = configure_outputs(remaining);
+    apply(&script, really, services)?;
 
-          matches!(screen.geometry.matches(&observed), Ok(Agreement::Same))
+    match really {
+      Really::Simulated => Ok(()),
+      Really::Truly => self.wait_for_outputs(services, |current| {
+        self.screens.iter().all(|screen| {
+          let Ok(found) = current.output(&screen.display);
+          found.is_some_and(|output| {
+            let Ok(observed) = current.geometry(output);
+
+            matches!(screen.geometry.matches(&observed), Ok(Agreement::Same))
+          })
         })
-      })
-    })
+      }),
+    }
+  }
+
+  fn ensure_connected(&self, current: &Live) -> Result<(), Unresumed> {
+    match self.matches(current) {
+      Ok(Agreement::Different) => Err(Unresumed::Setup(SetupFailure::DisplaysChanged)),
+      Ok(Agreement::Same) => Ok(()),
+    }
   }
 
   fn wait_for_outputs(
@@ -808,29 +864,23 @@ impl Profile {
   ) -> Result<(), Unresumed> {
     let Ok(patience) = Schedule::asking_every(DISPLAY_WAIT, DISPLAY_POLL);
     let Ok(mut clock) = services.waiting_clock();
-    let Ok(ready_2) = console_waiting::until_some_handed(patience, services, |host| {
-      let current = match Live::read(host) {
-        Ok(current) => current,
-        Err(fault) => return Ok(Some(Err(fault))),
-      };
+    let settled = console_waiting::until_some_handed_result(
+      patience,
+      services,
+      |host| -> Result<Option<()>, Unresumed> {
+        let current = Live::read(host)?;
+        self.ensure_connected(&current)?;
 
-      match self.matches(&current) {
-        Ok(Agreement::Different) => {
-          return Ok(Some(Err(Unresumed::DisplaysChanged)));
-        }
-        Ok(Agreement::Same) => {}
-      }
+        Ok(ready(&current).then_some(()))
+      },
+    )
+    .run(&mut clock)?;
 
-      Ok(ready(&current).then_some(Ok(())))
-    })
-    .run(&mut clock);
-
-    match ready_2 {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => Err(Unresumed::ApplyingSetup(
+    settled.ok_or_else(|| {
+      Unresumed::Setup(SetupFailure::ApplyingSetup(
         "the displays did not reach the saved layout".to_owned(),
-      )),
-    }
+      ))
+    })
   }
 
   pub(super) fn apply_workspaces(
@@ -839,83 +889,68 @@ impl Profile {
     really: Really,
     services: &mut impl DisplayServices,
   ) -> Result<(), Unresumed> {
-    match self.matches(live) {
-      Ok(Agreement::Different) => {
-        return Err(Unresumed::DisplaysChanged);
-      }
-      Ok(Agreement::Same) => {}
-    }
-
+    self.ensure_connected(live)?;
     let locations = console_compositor::ask(WorkspaceLocations).run(services.compositor())?;
     let located: BTreeMap<_, _> = locations
       .iter()
       .map(|location| {
         let workspace = &location.workspace;
         let Ok(selector) = workspace_selector(workspace.id, &workspace.named);
+
         (selector, location.connector.as_str())
       })
       .collect();
-    let mut operations = Vec::new();
+    let Ok(mut operations) = self.workspace_moves(live, &located);
+    let Ok(moves) = console_core_number_conversion::fixed_index(operations.len());
+
+    for screen in self.screens.iter() {
+      let Ok(()) = screen.focus(live, &located, moves, &mut operations);
+    }
+
+    let Ok(()) = self.restore_focus(live, &mut operations);
+
+    match operations.as_slice() {
+      [] => Ok(()),
+      [_, ..] => {
+        let Ok(script) = Script::operations(&operations);
+
+        apply(&script, really, services)
+      }
+    }
+  }
+
+  fn workspace_moves<'a>(
+    &'a self,
+    live: &'a Live,
+    located: &BTreeMap<String, &str>,
+  ) -> Result<Vec<Operation<'a>>, Never> {
+    let mut operations: Vec<Operation<'a>> = Vec::new();
 
     for (workspace, display) in &self.workspaces {
       let Ok(found) = live.output(display);
 
-      match (located.get(workspace), found) {
-        (Some(connector), Some(output)) => {
-          match (connector.cmp(&output.connector.as_str()), &output.mirror) {
-            (Ordering::Less | Ordering::Greater, None) => {
-              operations.push(Operation::MoveWorkspaceToOutput {
-                workspace,
-                output: &output.connector,
-              })
-            }
-            (Ordering::Equal, _) | (_, Some(_)) => {}
-          }
-        }
-        (Some(_) | None, None) | (None, Some(_)) => {}
-      }
-    }
-
-    let Ok(workspace_moves) = console_core_number_conversion::fixed_index(operations.len());
-
-    for screen in self.screens.iter() {
-      let (active, output) = {
-        let Ok(found) = live.output(&screen.display);
-        let outcome_active = (&screen.active, found);
-
-        match outcome_active {
-          (Some(matched_active), Some(matched_output)) => (matched_active, matched_output),
-          (::core::option::Option::None, _) | (_, ::core::option::Option::None) => continue,
-        }
-      };
-
-      match &output.mirror {
-        Some(_source) => continue,
+      match located
+        .get(workspace)
+        .zip(found.reject(|output| output.mirror.is_some()))
+      {
+        Some((connector, output)) => operations.extend(
+          (*connector != output.connector).then_some(Operation::MoveWorkspaceToOutput {
+            workspace: workspace.as_str(),
+            output: output.connector.as_str(),
+          }),
+        ),
         None => {}
       }
-
-      let visible = output.active.as_ref().map(|workspace| {
-        let Ok(selector) = workspace_selector(workspace.id, &workspace.named);
-        selector
-      });
-
-      match (workspace_moves, visible.as_ref().cmp(&Some(active))) {
-        (0, Ordering::Equal) => {
-          continue;
-        }
-        (1.., _) | (_, Ordering::Less | Ordering::Greater) => {}
-      }
-
-      match located.get(active) {
-        None => {
-          operations.push(Operation::FocusMonitor(&output.connector));
-        }
-        Some(_connector) => {}
-      }
-
-      operations.push(Operation::FocusWorkspace(active));
     }
 
+    Ok(operations)
+  }
+
+  fn restore_focus<'a>(
+    &self,
+    live: &'a Live,
+    operations: &mut Vec<Operation<'a>>,
+  ) -> Result<(), Never> {
     let focused = self
       .screens
       .iter()
@@ -928,21 +963,123 @@ impl Profile {
     match focused {
       Some(output) => {
         let needs_focus = !operations.is_empty() || output.focused == OutputFocus::Unfocused;
-        operations.extend(bool::then_some(
-          needs_focus,
-          Operation::FocusMonitor(&output.connector),
-        ));
+        operations
+          .extend(needs_focus.then_some(Operation::FocusMonitor(output.connector.as_str())));
       }
       None => {}
     }
 
-    match operations.as_slice() {
-      [] => return Ok(()),
-      [_, ..] => {}
+    Ok(())
+  }
+}
+
+fn mirror_sources<'a>(
+  rules: &[OutputRule<'a>],
+) -> Result<(Vec<OutputRule<'a>>, Vec<OutputRule<'a>>), Never> {
+  let duplicated: BTreeSet<_> = rules.iter().flat_map(|rule| rule.mirror).collect();
+  Ok(
+    rules
+      .iter()
+      .copied()
+      .partition(|rule| rule.mirror.is_none() && duplicated.contains(rule.connector)),
+  )
+}
+
+impl Screen {
+  fn rule<'a>(&self, live: &'a Live) -> Result<Option<OutputRule<'a>>, Unresumed> {
+    let Ok(found) = live.output(&self.display);
+    let output = match found {
+      Some(output) => output,
+      None => return Ok(None),
+    };
+    let Ok(actual) = live.geometry(output);
+    let Ok(agreement) = self.geometry.matches(&actual);
+
+    match agreement {
+      Agreement::Same => Ok(None),
+      Agreement::Different => self.geometry.rule(live, output).map(Some),
+    }
+  }
+
+  fn focus<'a>(
+    &'a self,
+    live: &'a Live,
+    located: &BTreeMap<String, &str>,
+    moves: u64,
+    operations: &mut Vec<Operation<'a>>,
+  ) -> Result<(), Never> {
+    let Ok(found) = live.output(&self.display);
+    let enabled = found.reject(|output| output.mirror.is_some());
+    let (active, output) = match self.active.as_ref().zip(enabled) {
+      Some(target) => target,
+      None => return Ok(()),
+    };
+    let visible = output.active.as_ref().map(|workspace| {
+      let Ok(selector) = workspace_selector(workspace.id, &workspace.named);
+      selector
+    });
+
+    match (moves, visible.as_ref().cmp(&Some(active))) {
+      (0, Ordering::Equal) => return Ok(()),
+      (1.., _) | (_, Ordering::Less | Ordering::Greater) => {}
     }
 
-    let Ok(script) = Script::operations(&operations);
-    apply(&script, really, services)
+    operations.extend(
+      (!located.contains_key(active))
+        .then_some(Operation::FocusMonitor(output.connector.as_str())),
+    );
+    operations.push(Operation::FocusWorkspace(active));
+    Ok(())
+  }
+}
+
+impl Geometry {
+  fn validity(&self) -> Result<ModeValidity, Never> {
+    let dimensions = [self.mode.0, self.mode.1].into_iter().all(|size| size > 0);
+    let rates = [f64::from(self.refresh), f64::from(self.scale)]
+      .into_iter()
+      .all(|value| value.is_finite() && value > 0.0);
+
+    Ok(ModeValidity::from(
+      dimensions && rates && (0..=7).contains(&self.transform),
+    ))
+  }
+
+  fn rule<'a>(&self, live: &'a Live, output: &'a Output) -> Result<OutputRule<'a>, Unresumed> {
+    let Ok(validity) = self.validity();
+
+    match validity {
+      ModeValidity::Invalid => {
+        return Err(Unresumed::Setup(SetupFailure::ApplyingSetup(format!(
+          "the saved display mode for {} is invalid",
+          output.connector
+        ))));
+      }
+      ModeValidity::Valid => {}
+    }
+
+    let mirror = self
+      .mirror
+      .as_ref()
+      .and_then(|display| {
+        let Ok(found) = live.output(display);
+
+        found
+      })
+      .map(|source| source.connector.as_str());
+
+    Ok(OutputRule {
+      connector: &output.connector,
+      mode: self.mode,
+      refresh: self.refresh.0,
+      position: self.position,
+      scale: self.scale.0,
+      transform: self.transform,
+      mirror,
+      touch: TouchUpdate::from(
+        output.connector.starts_with("eDP-") && output.transform != self.transform,
+      ),
+    })
   }
 }
 
@@ -963,7 +1100,7 @@ fn apply(
 
   match result {
     DispatchResult::Success => Ok(()),
-    DispatchResult::Failure(fault) => Err(Unresumed::ApplyingSetup(fault)),
+    DispatchResult::Failure(fault) => Err(Unresumed::Setup(SetupFailure::ApplyingSetup(fault))),
   }
 }
 

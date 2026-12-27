@@ -10,8 +10,8 @@ use console_core_effect::async_effect::TestClock;
 use console_core_effect::{Cause, Effect, Exit, Runtime};
 use console_kernel::compute::{BLOCK_BYTES, checksum_sum};
 use console_operating_system_kernel_compute::{Checksummed, Output, checksums_effect};
-use console_operating_system_linux::program_runtime::compute::Backend;
-use console_operating_system_linux::program_runtime::compute::effect::{Compute, ComputeError};
+use console_operating_system::program_runtime::compute::Backend;
+use console_operating_system::program_runtime::compute::effect::{Compute, ComputeError};
 
 const LIMIT: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_secs(1);
@@ -116,7 +116,7 @@ fn blocked_layer(
       .lock()
       .map(|mut pending| pending.take())
       .map_err(|_| "compute gate lock poisoned");
-    move |work: console_operating_system_linux::program_runtime::compute::Workload, backend| {
+    move |work: console_operating_system::program_runtime::compute::Workload, backend| {
       report
         .try_send((work.size, backend))
         .map_err(io::Error::other)?;

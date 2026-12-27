@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use core::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -57,40 +58,77 @@ impl Iterator for LineIter<'_> {
     let Ok(first) = console_core_number_conversion::index(start);
     let Ok(last) = console_core_number_conversion::index(self.end);
     let remaining = self.string.get(first..last)?;
-    let ::core::result::Result::Ok(position) =
-      ::console_core_number_conversion::fixed_index(match remaining.find(['\r', '\n']) {
-        Some(found) => found,
-        None => {
-          return match ::core::cmp::PartialOrd::partial_cmp(&(start), &(self.end)) {
-            Some(::core::cmp::Ordering::Less) => {
-              self.start = self.end;
-              Some((start..self.end, LineEnding::None))
-            }
-            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => None,
-          };
-        }
-      });
 
-    let Ok(offset) = console_core_number_conversion::fitted::<_, u32>(
-      match ::console_core_number_conversion::index(position) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    );
-    let end = start.saturating_add(offset);
-    self.start = end;
-    let Ok(end_index) = console_core_number_conversion::index(end);
-    let after = self.string.get(end_index..)?;
-    let (ending, length) = match after.as_bytes() {
-      [b'\r', b'\n', ..] => (LineEnding::CrLf, 2),
-      [b'\n', b'\r', ..] => (LineEnding::LfCr, 2),
-      [b'\n', ..] => (LineEnding::Lf, 1),
-      [b'\r', ..] => (LineEnding::Cr, 1),
-      [..] => (LineEnding::None, 0),
-    };
-    self.start = end.saturating_add(length);
+    match remaining.find(['\r', '\n']) {
+      Some(found) => {
+        let Ok(offset) = console_core_number_conversion::fitted::<_, u32>(found);
+        let Ok(item) = line_at_break(self, offset);
 
-    Some((start..end, ending))
+        item
+      }
+      None => {
+        let Ok(answer) = finish_unterminated_line(self, start);
+
+        answer
+      }
+    }
   }
+}
+
+fn finish_unterminated_line(
+  iter: &mut LineIter<'_>,
+  start: u32,
+) -> Result<Option<(Range<u32>, LineEnding)>, console_core_never::Never> {
+  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(start), &(iter.end)) {
+    Some(::core::cmp::Ordering::Less) => {
+      iter.start = iter.end;
+      Some((start..iter.end, LineEnding::None))
+    }
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => None,
+  })
+}
+
+fn line_at_break(
+  iter: &mut LineIter<'_>,
+  offset: u32,
+) -> Result<Option<(Range<u32>, LineEnding)>, console_core_never::Never> {
+  let start = iter.start;
+  let end = start.within_limits_add(offset);
+  iter.start = end;
+  let Ok(end_index) = console_core_number_conversion::index(end);
+
+  match iter.string.get(end_index..) {
+    Some(after) => {
+      let Ok((ending, length)) = ending_at(after);
+      iter.start = end.within_limits_add(length);
+
+      Ok(Some((start..end, ending)))
+    }
+    None => Ok(None),
+  }
+}
+
+fn ending_at(after: &str) -> Result<(LineEnding, u32), console_core_never::Never> {
+  Ok(match after.as_bytes() {
+    [b'\r', b'\n', ..] => (LineEnding::CrLf, 2),
+    [b'\n', b'\r', ..] => (LineEnding::LfCr, 2),
+    [b'\n', ..] => (LineEnding::Lf, 1),
+    [b'\r', ..] | [..] => {
+      let Ok(ending) = ending_at_rest(after);
+
+      ending
+    }
+  })
+}
+
+fn ending_at_rest(after: &str) -> Result<(LineEnding, u32), console_core_never::Never> {
+  Ok(match after.as_bytes() {
+    [b'\r', b'\n', ..] => (LineEnding::CrLf, 2),
+    [b'\n', b'\r', ..] => (LineEnding::LfCr, 2),
+    [b'\n', ..] => (LineEnding::Lf, 1),
+    [b'\r', ..] => (LineEnding::Cr, 1),
+    [..] => (LineEnding::None, 0),
+  })
 }
 
 #[test]

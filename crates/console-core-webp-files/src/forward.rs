@@ -14,6 +14,7 @@
 //! and the detail of a luma block is sharpened a little, the higher its
 //! frequency the more, because what is lost there is what the eye misses.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -268,7 +269,7 @@ pub(crate) fn quantized(
       (_, _, _, _, _, _) => continue,
     };
 
-    let magnitude = coefficient.unsigned_abs().saturating_add(sharpened);
+    let magnitude = coefficient.unsigned_abs().within_limits_add(sharpened);
 
     let found = match magnitude.cmp(&threshold) {
       Ordering::Greater => u64::from(magnitude)

@@ -13,6 +13,7 @@
 //! stay here. Nothing about colour is said, so a
 //! reader draws the bytes as they are, which is how they were read here too.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 
@@ -241,7 +242,7 @@ fn chunk(bytes: &[u8], at: u32) -> Result<Chunk<'_>, PngError> {
 
   let Ok(long) = index(length);
 
-  let (covered, rest_2) = match rest.split_at_checked(long.saturating_add(4)) {
+  let (covered, rest_2) = match rest.split_at_checked(long.within_limits_add(4)) {
     Some(split) => split,
     None => return Err(PngError::Truncated),
   };
@@ -261,7 +262,7 @@ fn chunk(bytes: &[u8], at: u32) -> Result<Chunk<'_>, PngError> {
   Ok(Chunk {
     kind,
     data,
-    next: at.saturating_add(AROUND).saturating_add(length),
+    next: at.within_limits_add(AROUND).within_limits_add(length),
   })
 }
 
@@ -413,7 +414,7 @@ fn put(bytes: &mut Vec<u8>, chunk: ([u8; 4], &[u8])) -> Result<(), PngError> {
     Some(::core::cmp::Ordering::Greater) | None => return Err(PngError::TooLarge),
   }
 
-  let mut covered = Vec::with_capacity(data.len().saturating_add(4));
+  let mut covered = Vec::with_capacity(data.len().within_limits_add(4));
 
   covered.extend_from_slice(&kind);
   covered.extend_from_slice(data);
@@ -452,7 +453,7 @@ fn palette(header: &Header, chunks: (&[u8], Option<&[u8]>)) -> Result<Vec<[u8; 4
 
   let alphas_2 = alphas.iter().copied().chain(core::iter::repeat_n(
     u8::MAX,
-    entries.len().saturating_sub(alphas.len()),
+    entries.len().within_limits_subtract(alphas.len()),
   ));
 
   Ok(

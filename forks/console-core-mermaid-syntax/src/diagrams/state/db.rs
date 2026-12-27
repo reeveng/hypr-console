@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::sanitize::{sanitize_text, sanitize_text_or_array};
@@ -218,7 +220,7 @@ impl StateDb {
                 ::core::option::Option::None => {},
             }
 
-            inspected = inspected.saturating_add(1);
+            inspected = inspected.within_limits_add(1);
         }
 
         control.checkpoint()
@@ -364,7 +366,7 @@ impl StateDb {
 
         let relation_title = title
             .map(|t| t.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .reject(|s| s.is_empty());
 
 
 
@@ -448,7 +450,7 @@ impl StateDb {
         let styles_vec: Vec<String> = styles
             .split(',')
             .map(|s| s.replace(';', "").trim().to_string())
-            .filter(|s| !s.is_empty())
+            .reject(|s| s.is_empty())
             .collect();
 
         for id in ids.split(',') {
@@ -759,7 +761,7 @@ fn state_dom_id(item_id: &str, counter: usize, ty: Option<&str>) -> String {
     #[cfg(test)]
     STATE_DOM_ID_COUNT.set(STATE_DOM_ID_COUNT.get() + 1);
     let type_str = match ty
-        .filter(|t| !t.is_empty())
+        .reject(|t| t.is_empty())
         .map(|t| format!("{DOMID_TYPE_SPACER}{t}")) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => ::std::string::String::new(),
@@ -795,7 +797,7 @@ fn apply_state_descriptions(
     let mut descriptions = primary_description
         .into_iter()
         .chain(additional_descriptions.iter().map(String::as_str))
-        .filter(|description| !description.trim().is_empty())
+        .reject(|description| description.trim().is_empty())
         .peekable();
 
     if descriptions.peek().is_none() {
@@ -1055,7 +1057,7 @@ fn build_state_graph(
                 ctx.control.checkpoint()?;
             }
 
-            inspected = inspected.saturating_add(1);
+            inspected = inspected.within_limits_add(1);
 
             let Some(item) = ctx
                 .document
@@ -1540,7 +1542,7 @@ fn build_state_graph(
         let rest: Vec<String> = arr
             .iter()
             .skip(1)
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .flat_map(|v| v.as_str().map(|s| s.to_string()))
             .collect();
 
         if node.is_group && !rest.is_empty() {

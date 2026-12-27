@@ -1,3 +1,8 @@
+use console_core_iteration::reject::*;
+
+#[cfg(merman_internal_theme_acceptance)]
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::collections::VecDeque;
 
 #[cfg(merman_internal_theme_acceptance)]
@@ -273,7 +278,7 @@ pub(super) fn architecture_svg_text_terminal_bounds(
     let first_line_height = measurer
         .measure_svg_tspan_text_bbox_height_px(&first_line, style)
         .max(0.0);
-    let extra_lines = lines.len().max(1).saturating_sub(1) as f64;
+    let extra_lines = lines.len().max(1).within_limits_subtract(1) as f64;
     let height = first_line_height + style.font_size.max(1.0) * extra_lines * 1.1;
     let y_offset = match baseline {
         ArchitectureTextBaseline::Start => {
@@ -486,7 +491,7 @@ pub(super) fn wrap_svg_words_to_lines(
             .collect::<Vec<_>>();
         let min_indent = match lines
             .iter()
-            .filter(|l| !l.trim().is_empty())
+            .reject(|l| l.trim().is_empty())
             .map(|l| l.chars().take_while(|c| *c == ' ' || *c == '\t').count())
             .min() {
             ::core::option::Option::Some(present) => present,
@@ -531,10 +536,10 @@ pub(super) fn wrap_svg_words_to_lines(
                 em_depth = (::core::num::Wrapping(em_depth) + ::core::num::Wrapping(1)).0;
             }
             console_core_markdown::Event::End(console_core_markdown::TagEnd::Strong) => {
-                strong_depth = strong_depth.saturating_sub(1);
+                strong_depth = strong_depth.within_limits_subtract(1);
             }
             console_core_markdown::Event::End(console_core_markdown::TagEnd::Emphasis) => {
-                em_depth = em_depth.saturating_sub(1);
+                em_depth = em_depth.within_limits_subtract(1);
             }
             console_core_markdown::Event::Text(t) | console_core_markdown::Event::Code(t) => {
                 let word_type = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(strong_depth), &::core::convert::identity(0)); _explicit_ordering } {
@@ -688,7 +693,7 @@ pub(super) fn write_svg_text_lines(
             start,
             lines
                 .len()
-                .saturating_add(lines.iter().map(Vec::len).sum::<usize>()),
+                .within_limits_add(lines.iter().map(Vec::len).sum::<usize>()),
         )
     }
 

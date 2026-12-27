@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[path = "native_memory/allocator.rs"]
 mod allocator;
 
@@ -201,7 +203,7 @@ fn read_request() -> Result<ProbeRequest, ProbeError> {
         return Err(ProbeError::new("request exceeds 4096 bytes"));
     }
     if bytes.last() != Some(&b'\n')
-        || bytes.iter().filter(|byte| **byte == b'\n').count() != 1
+        || bytes.iter().reject(|byte| **byte != b'\n').count() != 1
         || bytes.contains(&b'\r')
     {
         return Err(ProbeError::new(
@@ -313,7 +315,7 @@ fn has_class(node: roxmltree::Node<'_, '_>, expected: &str) -> bool {
 }
 
 fn parse_finite(value: Option<&str>) -> Option<f64> {
-    value?.parse::<f64>().ok().filter(|value| value.is_finite())
+    value?.parse::<f64>().ok().reject(|value| !value.is_finite())
 }
 
 fn direct_rect(node: roxmltree::Node<'_, '_>) -> Option<Rect> {
@@ -332,7 +334,7 @@ fn translate(node: roxmltree::Node<'_, '_>) -> Option<(f64, f64)> {
         .strip_prefix("translate(")?
         .strip_suffix(')')?
         .split(|character: char| character.is_ascii_whitespace() || character == ',')
-        .filter(|value| !value.is_empty())
+        .reject(|value| value.is_empty())
         .map(str::parse::<f64>)
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
@@ -360,8 +362,8 @@ fn rendered_scope_index(node: roxmltree::Node<'_, '_>) -> Option<usize> {
     let mut label = String::new();
     for text in label_node
         .descendants()
-        .filter(|descendant| descendant.is_text())
-        .filter_map(|descendant| descendant.text())
+        .reject(|descendant| !descendant.is_text())
+        .flat_map(|descendant| descendant.text())
     {
         label.push_str(text);
     }
@@ -374,7 +376,7 @@ fn view_box_is_finite_positive(root: roxmltree::Node<'_, '_>) -> bool {
     };
     let Ok(values) = view_box
         .split(|character: char| character.is_ascii_whitespace() || character == ',')
-        .filter(|value| !value.is_empty())
+        .reject(|value| value.is_empty())
         .map(str::parse::<f64>)
         .collect::<Result<Vec<_>, _>>()
     else {
@@ -398,7 +400,7 @@ fn observe_svg(svg: &str, expected_depth: u32) -> Result<SvgObservation, ProbeEr
     let svg_contains_no_nan = !svg.contains("NaN");
     let clusters = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && has_class(*node, "cluster"))
+        .reject(|node| !node.has_tag_name("g") || !has_class(*node, "cluster"))
         .collect::<Vec<_>>();
     let scope_cluster_count = u32::try_from(clusters.len()).unwrap_or(u32::MAX);
     let mut scope_ids = HashSet::with_capacity(clusters.len());
@@ -433,10 +435,10 @@ fn observe_svg(svg: &str, expected_depth: u32) -> Result<SvgObservation, ProbeEr
 
     let terminal_nodes = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g")
-                && has_class(*node, "node")
-                && node.attribute("data-id") == Some(TERMINAL_NODE_ID)
+        .reject(|node| {
+            !node.has_tag_name("g")
+                || !has_class(*node, "node")
+                || node.attribute("data-id") != Some(TERMINAL_NODE_ID)
         })
         .collect::<Vec<_>>();
     let terminal_node_count = u32::try_from(terminal_nodes.len()).unwrap_or(u32::MAX);
@@ -446,7 +448,7 @@ fn observe_svg(svg: &str, expected_depth: u32) -> Result<SvgObservation, ProbeEr
     };
     let strict_nested_geometry = ordered_scope_rects
         .as_ref()
-        .filter(|rects| !rects.is_empty())
+        .reject(|rects| rects.is_empty())
         .is_some_and(|rects| {
             rects
                 .windows(2)
@@ -460,7 +462,7 @@ fn observe_svg(svg: &str, expected_depth: u32) -> Result<SvgObservation, ProbeEr
     let rendered_edge_count = u32::try_from(
         document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .count(),
     )
     .unwrap_or(u32::MAX);

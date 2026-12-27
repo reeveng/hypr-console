@@ -4,9 +4,9 @@ use std::os::unix::net::UnixDatagram;
 use console_compositor::{LocalCompositor, socket::Connection};
 use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
-use console_draw_surface::{Connections, LocalWayland};
+use console_draw_surface::{SurfaceProvider, LocalSurfaces};
 use console_onscreen::focus::{Layer, LocalFocus};
-use console_operating_system_linux::Effect;
+use console_operating_system::Effect;
 use console_operating_system_palette::LocalPalette;
 use console_palette::Sources;
 use console_program_lifetime::threads::{LocalThreads, ThreadService};
@@ -18,7 +18,7 @@ pub(super) trait Services {
 
   fn palette(&mut self) -> &mut impl Sources;
 
-  fn wayland(&mut self) -> &mut impl Connections;
+  fn surfaces(&mut self) -> &mut impl SurfaceProvider;
 
   fn compositor(&mut self) -> &mut impl Connection;
 
@@ -37,7 +37,7 @@ pub(super) trait Services {
 
 pub(super) struct LocalHost {
   palette: LocalPalette,
-  wayland: LocalWayland,
+  surfaces: LocalSurfaces,
   compositor: LocalCompositor,
   programs: LocalInternalPrograms,
   threads: LocalThreads,
@@ -49,7 +49,7 @@ impl Default for LocalHost {
   fn default() -> Self {
     Self {
       palette: LocalPalette,
-      wayland: LocalWayland,
+      surfaces: LocalSurfaces,
       compositor: LocalCompositor::default(),
       programs: LocalInternalPrograms,
       threads: LocalThreads,
@@ -66,8 +66,8 @@ impl Services for LocalHost {
     &mut self.palette
   }
 
-  fn wayland(&mut self) -> &mut impl Connections {
-    &mut self.wayland
+  fn surfaces(&mut self) -> &mut impl SurfaceProvider {
+    &mut self.surfaces
   }
 
   fn compositor(&mut self) -> &mut impl Connection {

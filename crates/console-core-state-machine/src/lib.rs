@@ -63,19 +63,31 @@ extern crate std;
 #[cfg(feature = "alloc")]
 use alloc::{collections::BTreeSet, vec, vec::Vec};
 
+pub mod admission;
+pub mod assignment;
 pub mod checkpoint;
+pub mod control;
 mod dependency;
+pub mod feed;
+pub mod handoff;
+pub mod identity;
 #[cfg(feature = "alloc")]
 mod interleavings;
 pub mod observation;
+pub mod pausable;
 pub mod portable;
+pub mod prompt;
 #[cfg(feature = "alloc")]
 pub mod refresh;
+pub mod registration;
 #[cfg(feature = "alloc")]
 mod schema;
+pub mod scope;
+pub mod sequence;
 mod single;
 #[cfg(feature = "alloc")]
 mod snapshot;
+pub mod startup;
 #[cfg(feature = "alloc")]
 mod transcript;
 
@@ -84,7 +96,7 @@ pub use dependency::{EffectDependencies, Service};
 pub use interleavings::{ExplorationError, interleavings};
 #[cfg(feature = "alloc")]
 pub use schema::{Decoder, Encoder, ParseError, Serializable};
-pub use single::{SingleEffectMachine, SingleTransition};
+pub use single::{RestorableMachine, SingleEffectMachine, SingleTransition};
 #[cfg(feature = "alloc")]
 pub use snapshot::{SerializableMachine, Version, restore, snapshot};
 #[cfg(feature = "alloc")]
@@ -99,18 +111,21 @@ pub trait Machine {
   type Request;
   type Effect: EffectDependencies;
 
+  #[doc = "Uses no services."]
   fn initialize(
     input: &Self::Input,
     previous: Option<Self::State>,
     effects: &mut Queue<Self::Effect>,
   ) -> Result<Self::State, Never>;
 
+  #[doc = "Uses no services."]
   fn handle(
     state: Self::State,
     request: Self::Request,
     effects: &mut Queue<Self::Effect>,
   ) -> Result<Self::State, Never>;
 
+  #[doc = "Uses no services."]
   fn initial_transition(
     input: &Self::Input,
     previous: Option<Self::State>,
@@ -122,6 +137,7 @@ pub trait Machine {
     Ok(Transition { state, effects })
   }
 
+  #[doc = "Uses no services."]
   fn transition(
     state: Self::State,
     request: Self::Request,

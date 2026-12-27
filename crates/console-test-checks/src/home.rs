@@ -85,6 +85,9 @@
 //! been a screenshot per look, on a machine someone else is using, for a fact
 //! the home screen could simply have said.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_geometry::Point;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -92,7 +95,7 @@ use std::collections::BTreeSet;
 use console_core_never::Never;
 use console_home_screen::{Holding, HomeScreen, Spot};
 use console_test_stages::checking::{
-  Body, Check, CheckResult, cannot, empty, expect_ready, failed, happened, happened_handed,
+  Body, Check, CheckResult, Why, empty, expect_ready, failed, happened, happened_handed,
   less_than, same,
 };
 use console_test_stages::desktop::Desktop;
@@ -145,65 +148,61 @@ pub const POINTED: Check = Check {
 };
 
 fn whose_here(stage: &mut Here) -> CheckResult {
-  stage.set_layers(THE_HOME_SCREEN)?;
+  let () = asleep_pointer(stage)?;
 
-  stage.press("a")?;
+  let () = awake_press(stage)?;
 
+  given_back(stage)
+}
+
+fn asleep_pointer(stage: &mut Here) -> CheckResult {
+  let () = stage.set_layers(THE_HOME_SCREEN)?;
+  let () = stage.press("a")?;
   let Ok(()) = stage.settle(TURNS);
   let Ok(clicked) = stage.check_sent(
     console_input_event_devices::EventType::KEY,
     console_input_event_devices::KeyCode::BTN_LEFT.0,
     1,
   );
-
-  expect_ready(clicked, || {
+  let () = expect_ready(clicked, || {
     "A on a sleeping home screen was not the pointer's button".to_string()
   })?;
-
   let Ok(asleep) = stage.pad_inputs();
 
   empty(asleep, || {
     format!("the home screen was told {asleep:?} while asleep")
-  })?;
+  })
+}
 
+fn awake_press(stage: &mut Here) -> CheckResult {
   let Ok(()) = stage.fresh();
-
-  stage.press("dpad-right")?;
-
+  let () = stage.press("dpad-right")?;
   let Ok(()) = stage.settle(TURNS);
   let Ok(walked) = stage.pad_inputs();
-
-  same(
+  let () = same(
     &walked,
     &[console_onscreen::PadInput::Right].as_slice(),
     || format!("the d-pad said {walked:?} to the home screen"),
   )?;
-
   let Ok(()) = stage.fresh();
-
-  stage.press("a")?;
-
+  let () = stage.press("a")?;
   let Ok(()) = stage.settle(TURNS);
   let Ok(awake) = stage.pad_inputs();
-
-  same(
+  let () = same(
     &awake,
     &[console_onscreen::PadInput::Pressed].as_slice(),
     || format!("A on an awake home screen said {awake:?}"),
   )?;
-
   let Ok(written) = stage.written();
 
-  empty(written, || "A was still the pointer's button".to_string())?;
+  empty(written, || "A was still the pointer's button".to_string())
+}
 
+fn given_back(stage: &mut Here) -> CheckResult {
   let Ok(()) = stage.fresh();
-
-  stage.press("b")?;
-
+  let () = stage.press("b")?;
   let Ok(()) = stage.settle(TURNS);
-
-  stage.press("a")?;
-
+  let () = stage.press("a")?;
   let Ok(()) = stage.settle(TURNS);
   let Ok(back) = stage.check_sent(
     console_input_event_devices::EventType::KEY,
@@ -251,35 +250,48 @@ fn whose_there(stage: &mut Device) -> CheckResult {
 }
 
 fn pressable_there(stage: &mut Device) -> CheckResult {
-  cleared(stage)?;
+  let at = bar_press(stage)?;
+
+  let () = close_launcher(stage, at)?;
+
+  reopen_launcher(stage, at)
+}
+
+fn bar_press(stage: &mut Device) -> Result<(u32, u32), Why> {
+  let () = cleared(stage)?;
+  let at = launcher_at(stage)?;
+
+  first_tap(stage, at)
+}
+
+fn launcher_at(stage: &mut Device) -> Result<(u32, u32), Why> {
   let Ok(bar) = stage.layer(console_onscreen::BAR);
 
-  let (left, top, _taken_2, tall) = match bar {
-    Some((left, top, _taken_2, tall)) => (left, top, _taken_2, tall),
-    None => return cannot("the bar is not on the screen to be pressed"),
-  };
+  Ok(match bar {
+    Some((left, top, _taken_2, tall)) => (
+      left.within_limits_add(tall.within_limits_divide(2)),
+      top.within_limits_add(tall.within_limits_divide(2)),
+    ),
+    None => return Err(Why::Cannot("the bar is not on the screen to be pressed".to_string())),
+  })
+}
 
-  let at = (
-    left.saturating_add(tall.saturating_div(2)),
-    top.saturating_add(tall.saturating_div(2)),
-  );
-
+fn first_tap(stage: &mut Device, at: (u32, u32)) -> Result<(u32, u32), Why> {
   let Ok(before) = stage.menus();
-
-  empty(&before, || format!("something was already up: {before:?}"))?;
-
-  stage.touch(at)?;
-
+  let () = empty(&before, || format!("something was already up: {before:?}"))?;
+  let () = stage.touch(at)?;
   let Ok(_) = wait_for_menu(stage, "launcher");
   let Ok(up) = stage.menus();
   let Ok(first) = on_screen(&up, "launcher");
-
-  expect_ready(first, || {
+  let () = expect_ready(first, || {
     format!("a finger on the launcher icon at {at:?} opened {up:?}")
   })?;
 
-  stage.touch(at)?;
+  Ok(at)
+}
 
+fn close_launcher(stage: &mut Device, at: (u32, u32)) -> CheckResult {
+  let () = stage.touch(at)?;
   let Ok(closed) = stage.wait_for_close(PATIENCE);
 
   happened_handed(closed, stage, |seen| {
@@ -289,21 +301,19 @@ fn pressable_there(stage: &mut Device) -> CheckResult {
       "a second tap on the launcher icon at {at:?} left {up:?} open",
       up = up_2
     )
-  })?;
+  })
+}
 
-  stage.touch(at)?;
-
+fn reopen_launcher(stage: &mut Device, at: (u32, u32)) -> CheckResult {
+  let () = stage.touch(at)?;
   let Ok(_) = wait_for_menu(stage, "launcher");
   let Ok(again) = stage.menus();
   let Ok(second) = on_screen(&again, "launcher");
-
-  expect_ready(second, || {
+  let () = expect_ready(second, || {
     format!("tapping the launcher icon after closing it opened {again:?}")
   })?;
 
-  cleared(stage)?;
-
-  Ok(())
+  cleared(stage)
 }
 
 fn cleared(stage: &mut Device) -> CheckResult {
@@ -333,43 +343,67 @@ fn cleared(stage: &mut Device) -> CheckResult {
 }
 
 fn arranging_there(stage: &mut Device) -> CheckResult {
-  cleared(stage)?;
+  let laid = empty_home(stage)?;
+  let back = carry_away(stage, &laid)?;
 
+  carry_home(stage, &laid, &back)
+}
+
+struct LaidOut {
+  before: HomeScreen,
+  one: String,
+  far: Spot,
+  shape: console_home_screen::Shape,
+  panes: u32,
+}
+
+fn empty_home(stage: &mut Device) -> Result<LaidOut, Why> {
+  let () = cleared(stage)?;
   let Ok(emptied) = stage.to_an_empty_workspace();
-
-  happened(emptied, || {
+  let () = happened(emptied, || {
     "no empty workspace would come to the front to show the home screen on".to_string()
   })?;
-
   let Ok(before) = home_layout(stage);
   let Ok(holding) = before.occupancy();
 
   match holding {
-    Holding::Occupied => {}
-    Holding::Empty => return cannot("the home screen has nothing on it to move"),
+    Holding::Occupied => taken_square(stage, before),
+    Holding::Empty => Err(Why::Cannot(
+      "the home screen has nothing on it to move".to_string(),
+    )),
   }
+}
 
+fn taken_square(stage: &mut Device, before: HomeScreen) -> Result<LaidOut, Why> {
   let Ok(shape) = shaped(stage);
   let Ok(panes) = before.panes();
-
-  let first = Spot::FIRST;
   let far = Spot {
     pane: panes,
-    row: shape.rows.saturating_sub(1),
-    column: shape.columns.saturating_sub(1),
+    row: shape.rows.within_limits_subtract(1),
+    column: shape.columns.within_limits_subtract(1),
   };
-
-  let one = match before.at(first) {
+  let one = match before.at(Spot::FIRST) {
     Ok(Some(one)) => one.to_string(),
     Ok(None) | Err(_) => {
-      return cannot("the first square of the first pane has nothing on it to carry");
+      return Err(Why::Cannot(
+        "the first square of the first pane has nothing on it to carry".to_string(),
+      ));
     }
   };
 
+  Ok(LaidOut {
+    before,
+    one,
+    far,
+    shape,
+    panes,
+  })
+}
+
+fn carry_away(stage: &mut Device, laid: &LaidOut) -> Result<Vec<(&'static str, u32)>, Why> {
   let Ok(()) = stage.press("dpad-right");
   let Ok(woke) = stage.until(Device::home_awake, PATIENCE);
-
-  happened_handed(woke, stage, |stage_2| {
+  let () = happened_handed(woke, stage, |stage_2| {
     let Ok(up) = stage_2.menus();
     let Ok(here) = stage_2.windows_here();
 
@@ -378,33 +412,31 @@ fn arranging_there(stage: &mut Device) -> CheckResult {
              windows on the workspace"
     )
   })?;
-
-  let Ok(panes_2) = console_core_number_conversion::fitted::<_, u32>(panes);
-  let Ok(there) = far_corner(shape, panes_2);
-  let Ok(back) = first_corner(shape, panes_2);
-
-  walking(stage, &back)?;
-
-  carry_square(stage, &there)?;
-
+  let Ok(panes_2) = console_core_number_conversion::fitted::<_, u32>(laid.panes);
+  let Ok(there) = far_corner(laid.shape, panes_2);
+  let Ok(back) = first_corner(laid.shape, panes_2);
+  let () = walking(stage, &back)?;
+  let () = carry_square(stage, &there)?;
   let Ok(after) = home_layout(stage);
-  let Ok(went) = after.where_(&one);
-
-  same(&went, &Some(far), || {
+  let Ok(went) = after.where_(&laid.one);
+  let () = same(&went, &Some(laid.far), || {
     format!(
       "{one:?} was carried from {first:?} to the far corner and the home screen keeps it \
-             at {went:?}"
+             at {went:?}",
+      one = laid.one,
+      first = Spot::FIRST
     )
   })?;
 
-  carry_square(stage, &back)?;
+  Ok(back)
+}
 
+fn carry_home(stage: &mut Device, laid: &LaidOut, back: &[(&str, u32)]) -> CheckResult {
+  let () = carry_square(stage, back)?;
   let Ok(again) = home_layout(stage);
-
-  same(&again, &before, || {
+  let () = same(&again, &laid.before, || {
     "carried back, the home screen is not the one this started with".to_string()
   })?;
-
   let Ok(()) = stage.press("b");
   let Ok(_) = stage.until(asleep, PATIENCE);
 
@@ -443,7 +475,7 @@ fn far_corner(
 fn crossing(shape: console_home_screen::Shape, panes: u32) -> Result<u32, Never> {
   let Ok(columns) = console_core_number_conversion::fitted::<_, u32>(shape.columns);
 
-  Ok(columns.saturating_mul(panes.saturating_add(1)))
+  Ok(columns.within_limits_multiply(panes.within_limits_add(1)))
 }
 
 fn walking(stage: &mut Device, ways: &[(&str, u32)]) -> CheckResult {
@@ -563,26 +595,13 @@ fn sample_until_settled(
   over: (u32, u32, u32, u32),
   spent: &str,
 ) -> Result<BTreeSet<u32>, Unchecked> {
-  let mut settling = Settling::default();
-
-  let waited = stage.until_handed::<Settling, Unchecked>(
-    &mut settling,
-    |settling_2, seen| {
-      let Ok(()) = seen.again();
-
-      let found = lit(seen, over, spent, Device::color)?;
-      let same = settling_2.twice.as_ref().cmp(&Some(&found));
-
-      settling_2.twice = Some(found.clone());
-      settling_2.now = found;
-
-      Ok(match same {
-        Ordering::Equal => Ready::Yes,
-        Ordering::Less | Ordering::Greater => Ready::NotYet,
-      })
-    },
-    PATIENCE,
-  )?;
+  let mut settling = Settling {
+    twice: None,
+    now: BTreeSet::new(),
+    over,
+    spent: spent.to_string(),
+  };
+  let waited = stage.until_handed::<Settling, Unchecked>(&mut settling, sample_step, PATIENCE)?;
 
   match waited {
     Outcome::Happened => Ok(settling.now),
@@ -590,10 +609,33 @@ fn sample_until_settled(
   }
 }
 
-#[derive(Default)]
 struct Settling {
   twice: Option<BTreeSet<u32>>,
   now: BTreeSet<u32>,
+  over: (u32, u32, u32, u32),
+  spent: String,
+}
+
+fn sample_step(settling: &mut Settling, seen: &mut Device) -> Result<Ready, Unchecked> {
+  let Ok(()) = seen.again();
+  let found = lit(seen, settling.over, &settling.spent, Device::color)?;
+  let same = settling.twice.as_ref().cmp(&Some(&found));
+
+  settling.twice = Some(found.clone());
+  settling.now = found;
+
+  Ok(match same {
+    Ordering::Equal => Ready::Yes,
+    Ordering::Less | Ordering::Greater => Ready::NotYet,
+  })
+}
+
+struct Lighting<'a> {
+  found: BTreeSet<u32>,
+  over: (u32, u32, u32, u32),
+  spent: &'a str,
+  before: &'a BTreeSet<u32>,
+  want: Lit,
 }
 
 fn newly(
@@ -603,31 +645,33 @@ fn newly(
   before: &BTreeSet<u32>,
   want: Lit,
 ) -> Result<BTreeSet<u32>, Unchecked> {
-  let mut found = BTreeSet::new();
+  let mut lighting = Lighting {
+    found: BTreeSet::new(),
+    over,
+    spent,
+    before,
+    want,
+  };
+  let _waited = stage.until_handed::<Lighting<'_>, Unchecked>(&mut lighting, light_step, PATIENCE)?;
 
-  let _waited = stage.until_handed::<BTreeSet<u32>, Unchecked>(
-    &mut found,
-    |found_2, seen| {
-      let Ok(()) = seen.again();
+  Ok(lighting.found)
+}
 
-      let now = lit(seen, over, spent, Device::color)?;
+fn light_step(lighting: &mut Lighting<'_>, seen: &mut Device) -> Result<Ready, Unchecked> {
+  let Ok(()) = seen.again();
+  let now = lit(seen, lighting.over, lighting.spent, Device::color)?;
 
-      *found_2 = now.difference(before).copied().collect();
+  lighting.found = now.difference(lighting.before).copied().collect();
 
-      let lighting = match found_2.len() {
-        0 => Lit::Nowhere,
-        1.. => Lit::Somewhere,
-      };
+  let lighting_now = match lighting.found.len() {
+    0 => Lit::Nowhere,
+    1.. => Lit::Somewhere,
+  };
 
-      Ok(match (lighting, want) {
-        (Lit::Somewhere, Lit::Somewhere) | (Lit::Nowhere, Lit::Nowhere) => Ready::Yes,
-        (Lit::Somewhere, Lit::Nowhere) | (Lit::Nowhere, Lit::Somewhere) => Ready::NotYet,
-      })
-    },
-    PATIENCE,
-  )?;
-
-  Ok(found)
+  Ok(match (lighting_now, lighting.want) {
+    (Lit::Somewhere, Lit::Somewhere) | (Lit::Nowhere, Lit::Nowhere) => Ready::Yes,
+    (Lit::Somewhere, Lit::Nowhere) | (Lit::Nowhere, Lit::Somewhere) => Ready::NotYet,
+  })
 }
 
 fn lit<S>(
@@ -649,38 +693,57 @@ fn lit_at<S>(
 ) -> Result<BTreeSet<(u32, u32)>, Unchecked> {
   let Ok(every) = palette();
 
-  let plate = match every.get(spent) {
-    Some(plate) => plate,
-    None => return Err(Unchecked::NoPlate(spent.to_string())),
-  };
+  match every.get(spent) {
+    Some(plate) => scan_plate(stage, over, plate, color),
+    None => Err(Unchecked::NoPlate(spent.to_string())),
+  }
+}
 
+fn scan_plate<S>(
+  stage: &mut S,
+  over: (u32, u32, u32, u32),
+  plate: &str,
+  color: impl Fn(&mut S, Point<f64>) -> Result<String, Error>,
+) -> Result<BTreeSet<(u32, u32)>, Unchecked> {
   let (left, top, wide, tall) = over;
-  let band = top..top.saturating_add(tall);
-  let side = left..left.saturating_add(wide);
+  let band = top..top.within_limits_add(tall);
+  let side = left..left.within_limits_add(wide);
   let mut found = BTreeSet::new();
   let Ok(down_by) = console_core_number_conversion::index(DOWN);
   let Ok(across_by) = console_core_number_conversion::index(ACROSS);
 
   for down in band.step_by(down_by.max(1)) {
     for across in side.clone().step_by(across_by.max(1)) {
-      let said = color(
-        stage,
-        Point {
-          x: f64::from(across),
-          y: f64::from(down),
-        },
-      )?;
-
-      match said.cmp(plate) {
-        Ordering::Equal => {
-          let _ = found.insert((across, down));
-        }
-        Ordering::Less | Ordering::Greater => {}
-      }
+      let () = note_lit(stage, &mut found, plate, (across, down), &color)?;
     }
   }
 
   Ok(found)
+}
+
+fn note_lit<S>(
+  stage: &mut S,
+  found: &mut BTreeSet<(u32, u32)>,
+  plate: &str,
+  at: (u32, u32),
+  color: &impl Fn(&mut S, Point<f64>) -> Result<String, Error>,
+) -> Result<(), Unchecked> {
+  let said = color(
+    stage,
+    Point {
+      x: f64::from(at.0),
+      y: f64::from(at.1),
+    },
+  )?;
+
+  match said.as_str().cmp(plate) {
+    Ordering::Equal => {
+      let _ = found.insert(at);
+
+      Ok(())
+    }
+    Ordering::Less | Ordering::Greater => Ok(()),
+  }
 }
 
 fn reaches(found: &BTreeSet<u32>) -> Result<Option<(u32, u32)>, Never> {
@@ -718,8 +781,8 @@ fn stood_on(reaches: (u32, u32), at: (u32, u32), wide: u32) -> CheckResult {
   })?;
 
   less_than(
-    reaches.1.saturating_sub(reaches.0),
-    wide.saturating_div(2),
+    reaches.1.within_limits_subtract(reaches.0),
+    wide.within_limits_divide(2),
     || format!("{reaches:?} is wider than a square, so more than one is lit"),
   )
 }
@@ -727,16 +790,17 @@ fn stood_on(reaches: (u32, u32), at: (u32, u32), wide: u32) -> CheckResult {
 fn pointed_here(stage: &mut Desktop) -> CheckResult {
   let screen = console_test_stages::screen()?;
   let Ok(room) = screen.logical();
-
   let over = (0, 0, room.width, room.height);
-  let at = (room.width.saturating_div(2), room.height.saturating_div(2));
-
-  stage.open("console-home")?;
-  stage.point(at)?;
-
+  let at = (room.width.within_limits_divide(2), room.height.within_limits_divide(2));
+  let () = stage.open("console-home")?;
+  let () = stage.point(at)?;
   let found = lit(stage, over, STANDING, Desktop::color)?;
 
-  let reached = match reaches(&found) {
+  stood_where(&found, at, room.width)
+}
+
+fn stood_where(found: &BTreeSet<u32>, at: (u32, u32), wide: u32) -> CheckResult {
+  let reached = match reaches(found) {
     Ok(Some(reached)) => reached,
     Ok(None) | Err(_) => {
       return failed(format!(
@@ -745,53 +809,75 @@ fn pointed_here(stage: &mut Desktop) -> CheckResult {
     }
   };
 
-  stood_on(reached, at, room.width)
+  stood_on(reached, at, wide)
 }
 
 fn pointed_there(stage: &mut Device) -> CheckResult {
-  cleared(stage)?;
+  let placed = home_over(stage)?;
+  let reached = lit_square(stage, &placed)?;
+
+  left_the_square(stage, &placed, reached)
+}
+
+fn home_over(stage: &mut Device) -> Result<(u32, u32, u32, u32), Why> {
+  let () = cleared(stage)?;
   let Ok(drawn) = stage.layer("console-home");
 
-  let over = match drawn {
+  Ok(match drawn {
     Some(over) => over,
-    None => return cannot("the home screen is not drawn, so there is nothing to point at"),
-  };
-
-  let middle = over.1.saturating_add(over.3.saturating_div(2));
-  let away = (over.0.saturating_add(EDGE), middle);
-  let at = (over.0.saturating_add(over.2.saturating_div(2)), middle);
-
-  stage.point(away)?;
-
-  let before = sample_until_settled(stage, over, STANDING)?;
-
-  stage.point(at)?;
-
-  let found = newly(stage, over, STANDING, &before, Lit::Somewhere)?;
-
-  let reached = match reaches(&found) {
-    Ok(Some(reached)) => reached,
-    Ok(None) | Err(_) => {
-      return failed(format!(
-        "the pointer moved from {away:?} to {at:?} and no square lit up"
+    None => {
+      return Err(Why::Cannot(
+        "the home screen is not drawn, so there is nothing to point at".to_string(),
       ));
     }
-  };
+  })
+}
 
-  stood_on(reached, at, over.2)?;
+fn lit_square(stage: &mut Device, over: &(u32, u32, u32, u32)) -> Result<((u32, u32), BTreeSet<u32>, (u32, u32), (u32, u32)), Why> {
+  let middle = over.1.within_limits_add(over.3.within_limits_divide(2));
+  let away = (over.0.within_limits_add(EDGE), middle);
+  let at = (over.0.within_limits_add(over.2.within_limits_divide(2)), middle);
+  let () = stage.point(away)?;
+  let before = sample_until_settled(stage, *over, STANDING)?;
+  let () = stage.point(at)?;
+  let found = newly(stage, *over, STANDING, &before, Lit::Somewhere)?;
 
+  square_reached(&found, away, at, before)
+}
+
+fn square_reached(
+  found: &BTreeSet<u32>,
+  away: (u32, u32),
+  at: (u32, u32),
+  before: BTreeSet<u32>,
+) -> Result<((u32, u32), BTreeSet<u32>, (u32, u32), (u32, u32)), Why> {
+  match reaches(found) {
+    Ok(Some(reached)) => Ok((reached, before, away, at)),
+    Ok(None) | Err(_) => Err(Why::Failed(format!(
+      "the pointer moved from {away:?} to {at:?} and no square lit up"
+    ))),
+  }
+}
+
+fn left_the_square(
+  stage: &mut Device,
+  over: &(u32, u32, u32, u32),
+  reached: ((u32, u32), BTreeSet<u32>, (u32, u32), (u32, u32)),
+) -> CheckResult {
+  let () = stood_on(reached.0, reached.3, over.2)?;
   let Ok(awake) = stage.home_awake();
-
-  same(&awake, &Ready::NotYet, || {
+  let () = same(&awake, &Ready::NotYet, || {
     "the pointer woke the home screen, so A is the home screen's and not the pointer's"
       .to_string()
   })?;
+  let () = stage.point(reached.2)?;
+  let last = newly(stage, *over, STANDING, &reached.1, Lit::Nowhere)?;
 
-  stage.point(away)?;
+  squares_dark(&last)
+}
 
-  let last = newly(stage, over, STANDING, &before, Lit::Nowhere)?;
-
-  let Ok(still) = reaches(&last);
+fn squares_dark(last: &BTreeSet<u32>) -> CheckResult {
+  let Ok(still) = reaches(last);
 
   match still {
     Some(reached_2) => failed(format!(

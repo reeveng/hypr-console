@@ -22,7 +22,8 @@ required-features = ["read"]
 read = ["dep:console-core-bounded-reads", "dep:serde_yaml_ng"]
 
 [dependencies]
-console-operating-system-process-supervision-local.workspace = true
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-program-lifetime.workspace = true
 console-core-atomic-writes.workspace = true
@@ -38,18 +39,30 @@ console-core-places.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-words.workspace = true
 console-program-contract.workspace = true
-console-operating-system-linux = { workspace = true, features = ["raw-input"] }
+console-operating-system = { workspace = true, features = ["raw-input"] }
 console-repository.workspace = true
 console-core-number-conversion.workspace = true
 console-input-event-devices.workspace = true
-rustix.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = { version = "0.10", optional = true }
 console-waiting.workspace = true
 
-[dev-dependencies]
-console-input-gamepad = { path = ".", features = ["read"] }
+[[test]]
+name = "the_button_contract"
+required-features = ["read"]
+
+[[test]]
+name = "the_pad"
+required-features = ["read"]
+
+[[test]]
+name = "the_profiles"
+required-features = ["read"]
+
+[[test]]
+name = "the_scenarios"
+required-features = ["read"]
 
 [lints]
 workspace = true

@@ -31,7 +31,7 @@ LL |     unsafe { NonZeroU32::new_unchecked(many) }
    |
    = help: use the spelling that does the work or answers with a value. Where the promise is somebody else's -- a length the kernel handed over with a mapping -- allow this rule here and let the reason say whose it is and where it was made
 
-warning: `core::num::<impl u32>::unchecked_add` checks nothing: arithmetic with the overflow declared away; `checked_*`, `saturating_*` and `wrapping_*` each name a policy
+warning: `core::num::<impl u32>::unchecked_add` checks nothing: arithmetic with the overflow declared away; `checked_*`, `within_limits_*` and `wrapping_*` each name a policy
   --> $DIR/main.rs:31:14
    |
 LL |     unsafe { one.unchecked_add(other) }

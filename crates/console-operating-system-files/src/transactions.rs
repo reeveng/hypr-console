@@ -1,5 +1,6 @@
 //! Host operations used by the shared directory-descriptor transaction.
 
+use console_core_iteration::reject::*;
 use std::fs::File;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
@@ -96,7 +97,7 @@ pub fn remove_if_same_entry(
   use rustix::fs::{AtFlags, statat, unlinkat};
   use std::cmp::Ordering;
 
-  let basename = Path::new(name).file_name().filter(|leaf| *leaf == name);
+  let basename = Path::new(name).file_name().reject(|leaf| *leaf != name);
   let leaf = basename.ok_or(Errno::INVAL)?;
   let current = match statat(directory, leaf, AtFlags::SYMLINK_NOFOLLOW) {
     Ok(entry) => entry,
@@ -350,4 +351,43 @@ pub fn open_pipe_writer(
       "expected a named pipe",
     )),
   }
+}
+
+pub fn real_user_id() -> Result<u32, Never> {
+  Ok(rustix::process::getuid().as_raw())
+}
+
+pub enum EntryKind {
+  Regular,
+  Other,
+}
+
+pub fn entry_kind(mode: u32) -> EntryKind {
+  match rustix::fs::FileType::from_raw_mode(mode) {
+    rustix::fs::FileType::RegularFile => EntryKind::Regular,
+    _ => EntryKind::Other,
+  }
+}
+
+pub enum PathFailure {
+  Missing,
+  NotAFile,
+  Other,
+}
+
+pub fn path_failure(error: &std::io::Error) -> PathFailure {
+  match Errno::from_io_error(error) {
+    Some(Errno::NOENT) => PathFailure::Missing,
+    Some(Errno::LOOP | Errno::ISDIR | Errno::INVAL | Errno::NOTDIR) => PathFailure::NotAFile,
+    Some(_) | None => PathFailure::Other,
+  }
+}
+
+pub fn symlink_loop(error: &std::io::Error) -> bool {
+  Errno::from_io_error(error) == Some(Errno::LOOP)
+}
+
+#[cfg(target_os = "linux")]
+pub fn clone_extents(target: &File, source: &File) -> std::io::Result<()> {
+  Ok(rustix::fs::ioctl_ficlone(target, source)?)
 }

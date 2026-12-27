@@ -10,7 +10,7 @@ let
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C target-cpu=x86-64";
     CARGO_PROFILE_DEV_DEBUG = "0";
     CARGO_PROFILE_TEST_DEBUG = "0";
-    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_process_supervision_linux";
+    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_linux_process_supervision";
     doCheck = false;
     auditable = false;
     buildPhase = ''
@@ -35,8 +35,8 @@ let
     installPhase = "runHook preInstall; runHook postInstall";
   };
   nightLight = build "night-light" ''
-    build_tests rust -p console-night-light
-    cargo build --offline --locked -p console-night-light --bin console-warm
+    build_tests rust -p console-night-light-client -p console-night-light-service
+    cargo build --offline --locked -p console-night-light-service --bin console-warm
     install -m755 target/debug/console-warm "$out/bin/"
   '';
   rasterizer = build "rasterizer" ''

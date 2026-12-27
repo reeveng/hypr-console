@@ -1,5 +1,7 @@
 //! Core graph container implementation.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_perfect_hash::collections::FixedBuildHasher;
 use std::{cell::RefCell, collections::BTreeMap, error::Error, fmt};
 
@@ -97,7 +99,7 @@ impl ObjectKeyOrder {
                 self.ordinary
                     .iter()
                     .copied()
-                    .filter(|&child_ix| child_ix != ORDINARY_KEY_TOMBSTONE),
+                    .reject(|&child_ix| child_ix == ORDINARY_KEY_TOMBSTONE),
             )
     }
 
@@ -219,7 +221,7 @@ impl ObjectKeyOrder {
     fn compact_ordinary_if_sparse(&mut self, ordinary_positions: &mut [usize]) {
         match {
             ::core::primitive::bool::then_some(self.ordinary.len() < ORDINARY_KEY_COMPACT_MIN_SLOTS
-            || self.ordinary.len() <= self.ordinary_len.saturating_mul(2), ())
+            || self.ordinary.len() <= self.ordinary_len.within_limits_multiply(2), ())
         } {
             ::core::option::Option::Some(()) => {
                 return;
@@ -691,7 +693,7 @@ where
                 let mut out_offsets: Vec<usize> = vec![0; node_slots.wrapping_add(1)];
                 let mut in_offsets: Vec<usize> = vec![0; node_slots.wrapping_add(1)];
 
-                for e in self.edges.iter().filter_map(|e| e.as_ref()) {
+                for e in self.edges.iter().flat_map(|e| e.as_ref()) {
                     match (1, &mut out_offsets[e.v_ix.wrapping_add(1)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                     match (1, &mut in_offsets[e.w_ix.wrapping_add(1)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
@@ -768,7 +770,7 @@ where
                 let node_slots = self.nodes.len();
                 let mut offsets: Vec<usize> = vec![0; node_slots.wrapping_add(1)];
 
-                for e in self.edges.iter().filter_map(|e| e.as_ref()) {
+                for e in self.edges.iter().flat_map(|e| e.as_ref()) {
                     match (1, &mut offsets[e.v_ix.wrapping_add(1)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                     match (1, &mut offsets[e.w_ix.wrapping_add(1)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
@@ -1094,7 +1096,7 @@ where
             ::core::option::Option::None => {},
         }
 
-        for e in self.edges.iter().filter_map(|e| e.as_ref()) {
+        for e in self.edges.iter().flat_map(|e| e.as_ref()) {
             match {
                 ::core::primitive::bool::then_some((e.v_ix == v_ix && e.w_ix == w_ix) || (e.v_ix == w_ix && e.w_ix == v_ix), ())
             } {
@@ -1249,7 +1251,7 @@ where
     #[must_use]
     pub fn nodes(&self) -> impl Iterator<Item = &str> {
         self.node_indices_in_object_key_order()
-            .filter_map(|node_ix| self.node_id_by_ix(node_ix))
+            .flat_map(|node_ix| self.node_id_by_ix(node_ix))
     }
 
     #[must_use]
@@ -1314,7 +1316,7 @@ where
 
     #[must_use]
     pub fn edges(&self) -> impl Iterator<Item = &EdgeKey> {
-        self.edges.iter().filter_map(|e| e.as_ref().map(|e_2| &e_2.key))
+        self.edges.iter().flat_map(|e| e.as_ref().map(|e_2| &e_2.key))
     }
 
     pub fn for_each_edge<F>(&self, mut f: F)
@@ -1450,12 +1452,12 @@ where
     pub fn edge_keys(&self) -> Vec<EdgeKey> {
         self.edges
             .iter()
-            .filter_map(|e| e.as_ref().map(|e_2| e_2.key.clone()))
+            .flat_map(|e| e.as_ref().map(|e_2| e_2.key.clone()))
             .collect()
     }
 
     #[must_use]
-    pub fn filter_nodes<F>(&self, mut filter: F) -> Self
+    pub fn reject_nodes<F>(&self, mut reject: F) -> Self
     where
         N: Clone,
         E: Clone,
@@ -1470,17 +1472,15 @@ where
                 .as_ref()
                 .expect("the node order contains only live nodes");
 
-            match {
-                ::core::primitive::bool::then_some(filter(&node.id), ())
-            } {
-                ::core::option::Option::Some(()) => {
+            match reject(&node.id) {
+                true => {}
+                false => {
                     copy.set_node(node.id.clone(), node.label.clone());
-                },
-                ::core::option::Option::None => {},
+                }
             }
         }
 
-        for edge in self.edges.iter().filter_map(|e| e.as_ref()) {
+        for edge in self.edges.iter().flat_map(|e| e.as_ref()) {
             match {
                 ::core::primitive::bool::then_some(copy.has_node(&edge.key.v) && copy.has_node(&edge.key.w), ())
             } {
@@ -1725,7 +1725,7 @@ where
         self.endpoint_key_adj.remove_edge(v_ix, w_ix);
         let _ = self.edge_index.remove_entry(&key);
         self.edges[idx] = None;
-        self.edge_len = self.edge_len.saturating_sub(1);
+        self.edge_len = self.edge_len.within_limits_subtract(1);
         self.trim_trailing_edge_tombstones();
     }
 
@@ -1834,7 +1834,7 @@ where
             && slot.is_some()
         {
             *slot = None;
-            self.node_len = self.node_len.saturating_sub(1);
+            self.node_len = self.node_len.within_limits_subtract(1);
         }
 
 
@@ -1853,7 +1853,7 @@ where
             self.endpoint_key_adj.remove_edge(v_ix, w_ix);
             let _ = self.edge_index.remove_entry(&key);
             self.edges[edge_idx] = None;
-            self.edge_len = self.edge_len.saturating_sub(1);
+            self.edge_len = self.edge_len.within_limits_subtract(1);
         }
 
         self.trim_trailing_edge_tombstones();
@@ -1962,7 +1962,7 @@ where
                 ::core::primitive::bool::then_some(self.nodes.get_mut(idx).and_then(Option::take).is_some(), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    self.node_len = self.node_len.saturating_sub(1);
+                    self.node_len = self.node_len.within_limits_subtract(1);
                 },
                 ::core::option::Option::None => {},
             }
@@ -1994,7 +1994,7 @@ where
             };
 
             let _ = self.edge_index.remove_entry(&edge.key);
-            self.edge_len = self.edge_len.saturating_sub(1);
+            self.edge_len = self.edge_len.within_limits_subtract(1);
         }
 
         self.trim_trailing_edge_tombstones();
@@ -2024,7 +2024,7 @@ where
 
         self.endpoint_key_adj
             .successors(v_idx)
-            .filter_map(|node_ix| self.node_id_by_ix(node_ix))
+            .flat_map(|node_ix| self.node_id_by_ix(node_ix))
             .collect()
     }
 
@@ -2050,7 +2050,7 @@ where
 
         self.endpoint_key_adj
             .predecessors(v_idx)
-            .filter_map(|node_ix| self.node_id_by_ix(node_ix))
+            .flat_map(|node_ix| self.node_id_by_ix(node_ix))
             .collect()
     }
 
@@ -3256,7 +3256,7 @@ where
                         ::core::primitive::bool::then_some(ranks[left_root] == ranks[right_root], ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            ranks[left_root] = ranks[left_root].saturating_add(1);
+                            ranks[left_root] = ranks[left_root].within_limits_add(1);
                         },
                         ::core::option::Option::None => {},
                     }
@@ -3477,7 +3477,7 @@ where
         children
             .into_iter()
             .flat_map(ObjectKeyOrder::iter)
-            .filter_map(|child_ix| self.node_id_by_ix(child_ix))
+            .flat_map(|child_ix| self.node_id_by_ix(child_ix))
     }
 
     #[must_use]
@@ -3606,7 +3606,7 @@ where
 
         self.root_children
             .iter()
-            .filter_map(|child_ix| self.node_id_by_ix(child_ix))
+            .flat_map(|child_ix| self.node_id_by_ix(child_ix))
             .collect()
     }
 
@@ -3622,8 +3622,8 @@ where
         }
 
         self.node_indices_in_object_key_order()
-            .filter(|&node_ix| self.endpoint_key_adj.predecessor_count(node_ix) == 0)
-            .filter_map(|node_ix| self.node_id_by_ix(node_ix))
+            .reject(|&node_ix| self.endpoint_key_adj.predecessor_count(node_ix) != 0)
+            .flat_map(|node_ix| self.node_id_by_ix(node_ix))
             .collect()
     }
 
@@ -3639,8 +3639,8 @@ where
         }
 
         self.node_indices_in_object_key_order()
-            .filter(|&node_ix| self.endpoint_key_adj.successor_count(node_ix) == 0)
-            .filter_map(|node_ix| self.node_id_by_ix(node_ix))
+            .reject(|&node_ix| self.endpoint_key_adj.successor_count(node_ix) != 0)
+            .flat_map(|node_ix| self.node_id_by_ix(node_ix))
             .collect()
     }
 

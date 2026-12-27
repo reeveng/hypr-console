@@ -1,3 +1,5 @@
+//! A video stream marked as attached artwork does not make an audio file a film.
+//!
 //! Making what is already in a folder the one format this device keeps.
 //!
 //! The fetcher decides that for what it fetches -- opus for sound, mkv for a
@@ -17,6 +19,7 @@
 //! wastebasket rather than being unlinked, so a conversion someone regrets is
 //! an hour's walk back rather than a loss.
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -24,10 +27,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::store::Kind;
-
-const NOTHING_SAID: &str = "";
-
-const NOT_A_STILL: &str = "0";
 
 pub const BITRATE: &str = "128k";
 
@@ -84,40 +83,18 @@ pub fn beside(path: &Path, kind: Kind) -> Result<PathBuf, Never> {
   }))
 }
 
-enum Motion {
-  Video,
-  AudioOnly,
-}
+pub fn inside(said: &str) -> Result<Kind, Never> {
+  for line in said.lines() {
+    let mut fields = line.trim().split(',');
 
-impl From<bool> for Motion {
-  fn from(moving: bool) -> Self {
-    match moving {
-      true => Self::Video,
-      false => Self::AudioOnly,
+    match (fields.next(), fields.next()) {
+      (Some("video"), Some("1")) => {}
+      (Some("video"), _) => return Ok(Kind::Film),
+      _ => {}
     }
   }
-}
 
-pub fn inside(said: &str) -> Result<Kind, Never> {
-  let moving = said.lines().any(|line| {
-    let mut said_2 = line.trim().split(',');
-    let kind = match said_2.next() {
-      Some(kind) => kind,
-      None => NOTHING_SAID,
-    };
-
-    let still = match said_2.next() {
-      Some(still) => still,
-      None => NOT_A_STILL,
-    };
-
-    kind == "video" && still != "1"
-  });
-
-  Ok(match Motion::from(moving) {
-    Motion::Video => Kind::Film,
-    Motion::AudioOnly => Kind::Sound,
-  })
+  Ok(Kind::Sound)
 }
 
 pub fn about(path: &Path) -> Result<Vec<OsString>, Never> {
@@ -227,10 +204,10 @@ pub fn block(mime: &str, picture: &[u8]) -> Result<String, Never> {
 
 pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
   const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let mut said = String::with_capacity(held.len().div_ceil(3).saturating_mul(4));
+  let mut said = String::with_capacity(held.len().div_ceil(3).within_limits_multiply(4));
 
   for lot in held.chunks(3) {
-    let Ok(pad) = fitted::<_, u32>(3usize.saturating_sub(lot.len()).saturating_mul(8));
+    let Ok(pad) = fitted::<_, u32>(3usize.within_limits_subtract(lot.len()).within_limits_multiply(8));
     let held_3 = lot.iter().fold(0u32, |held_2, byte| {
       held_2.wrapping_shl(8) | u32::from(*byte)
     });
@@ -239,7 +216,7 @@ pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
     for at in 0..4 {
       match at.cmp(&lot.len()) {
         core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
-          let Ok(down) = fitted::<_, u32>(18usize.saturating_sub(at.saturating_mul(6)));
+          let Ok(down) = fitted::<_, u32>(18usize.within_limits_subtract(at.within_limits_multiply(6)));
           let Ok(which) = console_core_number_conversion::index(held_4.wrapping_shr(down) & 63);
 
           match ALPHABET.get(which) {
@@ -257,6 +234,7 @@ pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   #[test]
@@ -300,8 +278,8 @@ mod tests {
       let named = format!("a song.{ending}");
 
       assert_eq!(
-        console_music_service::library::playable(Path::new(&named)),
-        Ok(console_music_service::library::Playable::Yes),
+        console_music_library::library::playable(Path::new(&named)),
+        Ok(console_music_library::library::Playable::Yes),
         "downloads calls .{ending} a sound and the music player does not list it"
       );
     }
@@ -342,7 +320,7 @@ mod tests {
     let Ok(with) = sound(from, to, Some("Zm9v"), Threads::One);
     let Ok(without) = sound(from, to, None, Threads::Automatic);
 
-    assert_eq!(with.iter().filter(|word| *word == "-threads").count(), 2);
+    assert_eq!(with.iter().reject(|word| *word != "-threads").count(), 2);
     assert!(!without.iter().any(|word| word == "-threads"));
 
     assert!(with.contains(&OsString::from("METADATA_BLOCK_PICTURE=Zm9v")));
@@ -350,7 +328,7 @@ mod tests {
     assert!(
       !without
         .iter()
-        .filter_map(|word| word.to_str())
+        .flat_map(|word| word.to_str())
         .any(|word| word.contains("PICTURE"))
     );
   }

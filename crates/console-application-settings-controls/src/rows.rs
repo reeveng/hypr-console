@@ -181,7 +181,7 @@ pub fn one_of_with<T: Copy + PartialEq>(
 }
 
 pub fn tabs() -> Result<[String; 13], Never> {
-  Ok(console_status_bar::settings::SettingsTab::EVERY.map(|tab| {
+  Ok(console_panel_user_interface::settings::SettingsTab::EVERY.map(|tab| {
     let Ok(title) = tab.title();
 
     title
@@ -223,8 +223,8 @@ pub fn running(
     match &note {
       Some(said) => {
         let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::notify(
-            console_notifications::Application("Settings"),
+          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+            console_notifications_client::Application("Settings"),
             said,
             None,
           ));

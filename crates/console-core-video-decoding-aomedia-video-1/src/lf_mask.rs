@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::include::common::intops::clip;
 use crate::include::common::intops::iclip;
 use crate::include::dav1d::headers::Rav1dFrameHeader;
@@ -158,10 +159,10 @@ fn write_transform_leaf(
 ) -> Result<(), console_core_never::Never> {
   let width = u32::from(dimensions.w);
   let height = u32::from(dimensions.h);
-  let x = u32::from(offsets.x_off).saturating_mul(width);
-  let y = u32::from(offsets.y_off).saturating_mul(height);
-  let x_end = x.saturating_add(width);
-  let y_end = y.saturating_add(height);
+  let x = u32::from(offsets.x_off).within_limits_multiply(width);
+  let y = u32::from(offsets.y_off).within_limits_multiply(height);
+  let x_end = x.within_limits_add(width);
+  let y_end = y.within_limits_add(height);
 
   match (x_end, y_end) {
     (..=32, ..=32) => {}
@@ -245,8 +246,8 @@ pub(crate) enum FilterMaskError {
 impl MaskRegion {
   fn new(rect: Rectangle<u32>) -> Result<Self, FilterMaskError> {
     let Rectangle { origin, size } = rect;
-    let x = MaskSpan::new(origin.x..origin.x.saturating_add(size.width))?;
-    let y = MaskSpan::new(origin.y..origin.y.saturating_add(size.height))?;
+    let x = MaskSpan::new(origin.x..origin.x.within_limits_add(size.width))?;
+    let y = MaskSpan::new(origin.y..origin.y.within_limits_add(size.height))?;
 
     Ok(Self { x, y })
   }
@@ -352,7 +353,7 @@ impl EdgeAxis {
       .wrapping_sub(1)
       .wrapping_shl(self.along.start);
     let Ok(line_bits) = wrapped::<_, u32>(bits);
-    let interior_edges = self.cross.length.saturating_sub(1).wrapping_div(step.get());
+    let interior_edges = self.cross.length.within_limits_subtract(1).wrapping_div(step.get());
 
     for edge in 1..=interior_edges {
       let offset = edge.wrapping_mul(step.get());
@@ -757,12 +758,12 @@ impl FilterMaskGeometry {
     };
     let rx = 1u32.wrapping_shl(sx).wrapping_sub(1);
     let ry = 1u32.wrapping_shl(sy).wrapping_sub(1);
-    let frame_width = self.frame.width.saturating_add(rx).wrapping_shr(sx);
-    let frame_height = self.frame.height.saturating_add(ry).wrapping_shr(sy);
-    let block_width = self.block.width.saturating_add(rx).wrapping_shr(sx);
-    let block_height = self.block.height.saturating_add(ry).wrapping_shr(sy);
-    let width = frame_width.saturating_sub(origin.x).min(block_width);
-    let height = frame_height.saturating_sub(origin.y).min(block_height);
+    let frame_width = self.frame.width.within_limits_add(rx).wrapping_shr(sx);
+    let frame_height = self.frame.height.within_limits_add(ry).wrapping_shr(sy);
+    let block_width = self.block.width.within_limits_add(rx).wrapping_shr(sx);
+    let block_height = self.block.height.within_limits_add(ry).wrapping_shr(sy);
+    let width = frame_width.within_limits_subtract(origin.x).min(block_width);
+    let height = frame_height.within_limits_subtract(origin.y).min(block_height);
 
     Ok((width != 0 && height != 0).then_some(Rectangle {
       origin,
@@ -784,8 +785,8 @@ enum CachedLevels {
 impl LevelCache<'_> {
   fn fill(&self, rect: Rectangle<u32>, levels: CachedLevels) -> Result<(), FilterMaskError> {
     let Rectangle { origin, size } = rect;
-    let row_end = u64::from(origin.x).saturating_add(u64::from(size.width));
-    let last_row = u64::from(origin.y).saturating_add(u64::from(size.height.saturating_sub(1)));
+    let row_end = u64::from(origin.x).within_limits_add(u64::from(size.width));
+    let last_row = u64::from(origin.y).within_limits_add(u64::from(size.height.within_limits_subtract(1)));
     let end = self.row_start(last_row)?;
     let full_end = end
       .checked_add(row_end.wrapping_mul(4))
@@ -798,7 +799,7 @@ impl LevelCache<'_> {
 
     let start_column = u64::from(origin.x).wrapping_mul(4);
     let end_column = row_end.wrapping_mul(4);
-    let y_end = origin.y.saturating_add(size.height);
+    let y_end = origin.y.within_limits_add(size.height);
 
     for y in origin.y..y_end {
       let row = self.row_start(u64::from(y))?;

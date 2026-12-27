@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_compositor_core::WindowMode;
 use console_compositor_core::output::OutputId;
 use console_compositor_layout::workspaces::{
@@ -67,7 +68,7 @@ fn selecting_another_output_preserves_workspace_history_and_scratchpads()
   let Ok(mut workspaces) = Workspaces::new();
   let right = OutputId(2);
   workspaces.attach_output(right, SECOND)?;
-  let third = WorkspaceId::Number(NonZeroU32::MIN.saturating_add(2));
+  let third = WorkspaceId::Number(NonZeroU32::MIN.within_limits_add(2));
   let _switched = workspaces.request(Request::Switch {
     workspace: third.clone(),
   });

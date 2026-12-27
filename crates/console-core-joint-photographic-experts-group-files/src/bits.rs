@@ -14,6 +14,7 @@
 //! which one subtraction across all of them says, and a byte at a time only
 //! when one is.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -57,7 +58,7 @@ pub(crate) fn signed(extra: Extra) -> Result<i32, Never> {
 
   Ok(match count {
     0 => 0,
-    _ => match value.cmp(&1i32.wrapping_shl(count.saturating_sub(1))) {
+    _ => match value.cmp(&1i32.wrapping_shl(count.within_limits_subtract(1))) {
       Ordering::Less => value.wrapping_sub(1i32.wrapping_shl(count)).wrapping_add(1),
       Ordering::Equal | Ordering::Greater => value,
     },
@@ -88,11 +89,11 @@ impl<'a> Bits<'a> {
     }
 
     let Ok(here) = index(self.at);
-    let Ok(next) = index(self.at.saturating_add(1));
+    let Ok(next) = index(self.at.within_limits_add(1));
 
     Ok(match (self.bytes.get(here), self.bytes.get(next)) {
       (Some(0xFF), Some(0x00)) => {
-        self.at = self.at.saturating_add(2);
+        self.at = self.at.within_limits_add(2);
 
         0xFF
       }
@@ -102,7 +103,7 @@ impl<'a> Bits<'a> {
         0
       }
       (Some(byte), _) => {
-        self.at = self.at.saturating_add(1);
+        self.at = self.at.within_limits_add(1);
 
         *byte
       }
@@ -137,8 +138,8 @@ impl<'a> Bits<'a> {
 
       let Ok(byte) = bits.next_byte();
 
-      bits.held |= u64::from(byte).wrapping_shl(56u32.saturating_sub(bits.count));
-      bits.count = bits.count.saturating_add(8);
+      bits.held |= u64::from(byte).wrapping_shl(56u32.within_limits_subtract(bits.count));
+      bits.count = bits.count.within_limits_add(8);
     }
 
     Ok(bits)
@@ -147,7 +148,7 @@ impl<'a> Bits<'a> {
   #[inline(always)]
   fn fill_at_once(&mut self) -> Result<(), Never> {
     let Ok(here) = index(self.at);
-    let room = 64u32.saturating_sub(self.count).wrapping_shr(3);
+    let room = 64u32.within_limits_subtract(self.count).wrapping_shr(3);
 
     let window = match (
       self.flow,
@@ -166,11 +167,11 @@ impl<'a> Bits<'a> {
     ) {
       (1.., 0) => {
         let bits = room.wrapping_shl(3);
-        let extra = word.wrapping_shr(64u32.saturating_sub(bits));
+        let extra = word.wrapping_shr(64u32.within_limits_subtract(bits));
 
-        self.held |= extra.wrapping_shl(64u32.saturating_sub(self.count).saturating_sub(bits));
-        self.count = self.count.saturating_add(bits);
-        self.at = self.at.saturating_add(room);
+        self.held |= extra.wrapping_shl(64u32.within_limits_subtract(self.count).within_limits_subtract(bits));
+        self.count = self.count.within_limits_add(bits);
+        self.at = self.at.within_limits_add(room);
       }
       (0, _) | (_, 1..) => {}
     }
@@ -187,13 +188,13 @@ impl<'a> Bits<'a> {
       Ordering::Equal | Ordering::Greater => {}
     }
 
-    fitted::<u64, u32>(self.held.wrapping_shr(64u32.saturating_sub(LOOKED_AHEAD)))
+    fitted::<u64, u32>(self.held.wrapping_shr(64u32.within_limits_subtract(LOOKED_AHEAD)))
   }
 
   #[inline(always)]
   pub(crate) fn skip(&mut self, count: u32) -> Result<(), Never> {
     self.held = self.held.wrapping_shl(count);
-    self.count = self.count.saturating_sub(count);
+    self.count = self.count.within_limits_subtract(count);
 
     Ok(())
   }
@@ -212,7 +213,7 @@ impl<'a> Bits<'a> {
       Ordering::Equal | Ordering::Greater => {}
     }
 
-    let Ok(value) = fitted::<u64, u32>(self.held.wrapping_shr(64u32.saturating_sub(count)));
+    let Ok(value) = fitted::<u64, u32>(self.held.wrapping_shr(64u32.within_limits_subtract(count)));
     let Ok(()) = self.skip(count);
 
     Ok(value)
@@ -248,7 +249,7 @@ impl<'a> Bits<'a> {
         at,
         marker: 0xD0..=0xD7,
       }) => {
-        bits.at = at.saturating_add(2);
+        bits.at = at.within_limits_add(2);
         bits.flow = Flow::Data;
       }
       Some(Found { at, .. }) => {

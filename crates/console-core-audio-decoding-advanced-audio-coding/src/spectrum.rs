@@ -5,6 +5,7 @@
 //! and three that carry no lines at all -- a band left empty, one filled with
 //! noise and one that is the other channel at a different level.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_byte_streams::ReadBitsLtr;
 use console_core_number_conversion::fitted;
@@ -300,9 +301,9 @@ fn read_escape<B: ReadBitsLtr>(bs: &mut B) -> Result<u16> {
 
   Constraint::from(ones < 9).require()?;
 
-  let width = ones.saturating_add(4);
+  let width = ones.within_limits_add(4);
   let bits = bs.read_bits_leq32(width)?;
   let Ok(low) = fitted::<u32, u16>(bits);
 
-  Ok(1u16.wrapping_shl(width).saturating_add(low))
+  Ok(1u16.wrapping_shl(width).within_limits_add(low))
 }

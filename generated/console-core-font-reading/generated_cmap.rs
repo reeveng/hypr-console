@@ -65,14 +65,14 @@ impl<'a> Cmap<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_tables_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -83,7 +83,7 @@ impl<'a> Cmap<'a> {
         let Ok(value_2) = transforms::to_u64(num_tables);
 
         let end =
-            start.saturating_add(value_2.saturating_mul(EncodingRecord::RAW_BYTE_LEN));
+            start.within_limits_add(value_2.within_limits_multiply(EncodingRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -502,21 +502,21 @@ impl<'a> Cmap0<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn language_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -527,9 +527,9 @@ impl<'a> Cmap0<'a> {
 
         let Ok(value_77) = console_core_number_conversion::fitted::<_, u64>(value_87);
 
-        let Ok(value_91) = console_core_number_conversion::fitted::<_, u64>((256_u64).saturating_mul(value_77));
+        let Ok(value_91) = console_core_number_conversion::fitted::<_, u64>((256_u64).within_limits_multiply(value_77));
 
-        let end = start.saturating_add(value_91);
+        let end = start.within_limits_add(value_91);
         Ok(start..end)
     }
 }
@@ -642,21 +642,21 @@ impl<'a> Cmap2<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn language_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -667,9 +667,9 @@ impl<'a> Cmap2<'a> {
 
         let Ok(value_78) = console_core_number_conversion::fitted::<_, u64>(value_88);
 
-        let Ok(value_92) = console_core_number_conversion::fitted::<_, u64>((256_u64).saturating_mul(value_78));
+        let Ok(value_92) = console_core_number_conversion::fitted::<_, u64>((256_u64).within_limits_multiply(value_78));
 
-        let end = start.saturating_add(value_92);
+        let end = start.within_limits_add(value_92);
         Ok(start..end)
     }
 }
@@ -882,49 +882,49 @@ impl<'a> Cmap4<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn language_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn seg_count_x2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.language_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn search_range_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.seg_count_x2_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_selector_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.search_range_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_shift_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_selector_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -934,14 +934,14 @@ impl<'a> Cmap4<'a> {
         let start = previous.end;
         let Ok(value_28) = transforms::half(seg_count_x2);
 
-        let end = start.saturating_add(value_28.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_28.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn reserved_pad_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.end_code_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -951,7 +951,7 @@ impl<'a> Cmap4<'a> {
         let start = previous.end;
         let Ok(value_29) = transforms::half(seg_count_x2);
 
-        let end = start.saturating_add(value_29.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_29.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -961,7 +961,7 @@ impl<'a> Cmap4<'a> {
         let start = previous.end;
         let Ok(value_30) = transforms::half(seg_count_x2);
 
-        let end = start.saturating_add(value_30.saturating_mul(i16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_30.within_limits_multiply(i16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -971,7 +971,7 @@ impl<'a> Cmap4<'a> {
         let start = previous.end;
         let Ok(value_31) = transforms::half(seg_count_x2);
 
-        let end = start.saturating_add(value_31.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_31.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -981,7 +981,7 @@ impl<'a> Cmap4<'a> {
         let Ok(value_79) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_79.saturating_sub(start), item_width: u16::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_79.within_limits_subtract(start), item_width: u16::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -1105,35 +1105,35 @@ impl<'a> Cmap6<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn language_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn first_code_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.language_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.first_code_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1143,7 +1143,7 @@ impl<'a> Cmap6<'a> {
         let start = previous.end;
         let Ok(value_33) = transforms::to_u64(entry_count);
 
-        let end = start.saturating_add(value_33.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_33.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1262,28 +1262,28 @@ impl<'a> Cmap8<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn language_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1294,16 +1294,16 @@ impl<'a> Cmap8<'a> {
 
         let Ok(value_80) = console_core_number_conversion::fitted::<_, u64>(value_89);
 
-        let Ok(value_93) = console_core_number_conversion::fitted::<_, u64>((8192_u64).saturating_mul(value_80));
+        let Ok(value_93) = console_core_number_conversion::fitted::<_, u64>((8192_u64).within_limits_multiply(value_80));
 
-        let end = start.saturating_add(value_93);
+        let end = start.within_limits_add(value_93);
         Ok(start..end)
     }
 
     pub fn num_groups_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.is32_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1313,7 +1313,7 @@ impl<'a> Cmap8<'a> {
         let start = previous.end;
         let Ok(value_35) = transforms::to_u64(num_groups);
 
-        let end = start.saturating_add(value_35.saturating_mul(SequentialMapGroup::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_35.within_limits_multiply(SequentialMapGroup::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1490,42 +1490,42 @@ impl<'a> Cmap10<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn language_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn start_char_code_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.language_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_chars_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.start_char_code_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1535,7 +1535,7 @@ impl<'a> Cmap10<'a> {
         let start = previous.end;
         let Ok(value_41) = transforms::to_u64(num_chars);
 
-        let end = start.saturating_add(value_41.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_41.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1647,35 +1647,35 @@ impl<'a> Cmap12<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn language_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_groups_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.language_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1685,7 +1685,7 @@ impl<'a> Cmap12<'a> {
         let start = previous.end;
         let Ok(value_43) = transforms::to_u64(num_groups);
 
-        let end = start.saturating_add(value_43.saturating_mul(SequentialMapGroup::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_43.within_limits_multiply(SequentialMapGroup::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1804,35 +1804,35 @@ impl<'a> Cmap13<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn language_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_groups_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.language_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1842,7 +1842,7 @@ impl<'a> Cmap13<'a> {
         let start = previous.end;
         let Ok(value_46) = transforms::to_u64(num_groups);
 
-        let end = start.saturating_add(value_46.saturating_mul(ConstantMapGroup::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_46.within_limits_multiply(ConstantMapGroup::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2001,21 +2001,21 @@ impl<'a> Cmap14<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_var_selector_records_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2025,8 +2025,8 @@ impl<'a> Cmap14<'a> {
         let start = previous.end;
         let Ok(value_52) = transforms::to_u64(num_var_selector_records);
 
-        let end = start.saturating_add(value_52
-                .saturating_mul(VariationSelector::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_52
+                .within_limits_multiply(VariationSelector::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2184,7 +2184,7 @@ impl<'a> DefaultUvs<'a> {
 
     pub fn num_unicode_value_ranges_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2194,8 +2194,8 @@ impl<'a> DefaultUvs<'a> {
         let start = previous.end;
         let Ok(value_58) = transforms::to_u64(num_unicode_value_ranges);
 
-        let end = start.saturating_add(value_58
-                .saturating_mul(UnicodeRange::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_58
+                .within_limits_multiply(UnicodeRange::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2297,7 +2297,7 @@ impl<'a> NonDefaultUvs<'a> {
 
     pub fn num_uvs_mappings_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2307,7 +2307,7 @@ impl<'a> NonDefaultUvs<'a> {
         let start = previous.end;
         let Ok(value_62) = transforms::to_u64(num_uvs_mappings);
 
-        let end = start.saturating_add(value_62.saturating_mul(UvsMapping::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_62.within_limits_multiply(UvsMapping::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

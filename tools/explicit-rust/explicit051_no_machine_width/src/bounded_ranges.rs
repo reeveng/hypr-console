@@ -1,4 +1,5 @@
 //! Express a bounded iteration domain once at its conversion to slice indices.
+use console_core_iteration::reject::*;
 use super::{CONVERSION_CRATE, boundary_conversion, fixes::clean};
 use clippy_utils::higher::{ForLoop, Range};
 use clippy_utils::macros::{MacroCall, macro_backtrace};
@@ -122,7 +123,7 @@ pub(super) fn replacement<'tcx>(
     };
     let walk = cx.tcx.hir_parent_iter(binding).find_map(|(_, node)| {
         let Node::Expr(expr) = node else { return None };
-        ForLoop::hir(expr).filter(|walk| walk.pat.hir_id == binding)
+        ForLoop::hir(expr).reject(|walk| walk.pat.hir_id != binding)
     })?;
     let PatKind::Binding(BindingMode::NONE, _, ident, None) = walk.pat.kind else {
         return None;

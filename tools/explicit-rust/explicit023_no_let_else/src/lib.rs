@@ -41,6 +41,8 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_iteration::reject::*;
+
 extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_lexer;
@@ -199,7 +201,7 @@ fn collect_pattern<'hir>(
             let variants = collect_variant(
                 cx, pattern, path, fields.iter().map(|field| field.pat), source, bindings,
             )?;
-            for field in fields.iter().filter(|field| field.is_shorthand) {
+            for field in fields.iter().reject(|field| !field.is_shorthand) {
                 let binding = bindings[first_binding..]
                     .iter_mut()
                     .find(|binding| binding.pattern.hir_id == field.pat.hir_id)?;
@@ -406,8 +408,8 @@ fn named_match(cx: &LateContext<'_>, stmt: &Stmt<'_>, binding: &LetStmt<'_>) -> 
     let outer = map.indentation_before(stmt.span)?;
     let composite = matches!(binding.pat.kind, PatKind::Tuple(..) | PatKind::Slice(..));
     let failure_indent = map.indentation_before(leave).unwrap_or_default();
-    let step = failure_indent.strip_prefix(&outer).filter(|step| !step.is_empty())
-        .filter(|_| composite).unwrap_or("    ");
+    let step = failure_indent.strip_prefix(&outer).reject(|step| step.is_empty())
+        .reject(|_| !composite).unwrap_or("    ");
     let leave = map.span_to_snippet(leave).ok()?;
     if leave.contains('\n') || (!composite && (input.contains('\n') || pattern.contains('\n'))) {
         return None;

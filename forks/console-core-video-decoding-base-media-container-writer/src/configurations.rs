@@ -30,7 +30,8 @@ impl MasteringDisplay {
 impl AvcConfig {
     /// Build from parameter sets (NAL units without start codes); profile/level taken from the first SPS.
     pub fn new(sps: Vec<Vec<u8>>, pps: Vec<Vec<u8>>, length_size: u8) -> Self {
-        let (profile, compatibility, level) = sps.first().filter(|s| s.len() >= 4).map(|s| (s[1], s[2], s[3])).unwrap_or((0, 0, 0));
+        use console_core_iteration::RejectSome;
+        let (profile, compatibility, level) = sps.first().reject(|s| s.len() < 4).map(|s| (s[1], s[2], s[3])).unwrap_or((0, 0, 0));
         AvcConfig { profile, compatibility, level, length_size, sps, pps, ext: Vec::new() }
     }
 }

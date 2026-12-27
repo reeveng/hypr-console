@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use crate::DiagramFamilyId;
 use crate::diagram_theme::{
@@ -951,7 +952,7 @@ fn supported_canvas_capabilities(
     paint: &CanvasPaint,
 ) -> impl Iterator<Item = ThemeCapability> + '_ {
     let supported = supported_canvas_paint(paint);
-    paint_capabilities(paint).filter(move |_| supported)
+    paint_capabilities(paint).reject(move |_| !supported)
 }
 
 fn validate_canvas_paint_svg_geometry(
@@ -1576,7 +1577,7 @@ fn push_gradient_pattern(
         fmt(f64::from(height_px)),
     );
 
-    if let Some(bounds) = view_box.filter(|bounds| !::core::matches!(::core::primitive::f64::classify(bounds.min_x), ::core::num::FpCategory::Zero) || !::core::matches!(::core::primitive::f64::classify(bounds.min_y), ::core::num::FpCategory::Zero)) {
+    if let Some(bounds) = view_box.reject(|bounds| ::core::matches!(::core::primitive::f64::classify(bounds.min_x), ::core::num::FpCategory::Zero) && ::core::matches!(::core::primitive::f64::classify(bounds.min_y), ::core::num::FpCategory::Zero)) {
 
         let _ = write!(
             out,
@@ -1883,7 +1884,7 @@ fn with_custom_properties<'a>(
 ) -> Result<Option<Cow<'a, str>>> {
     match properties {
         [] => {
-            return Ok(style.filter(|style_2| !style_2.is_empty()).map(Cow::Borrowed));
+            return Ok(style.reject(|style_2| style_2.is_empty()).map(Cow::Borrowed));
         },
         [_, ..] => {},
     }

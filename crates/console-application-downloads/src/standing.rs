@@ -15,6 +15,7 @@
 //! folder is a note and not a fetch: the check is cheap, and a second copy
 //! arriving under a different name is the fault it prevents.
 
+use console_core_iteration::reject::*;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
@@ -296,7 +297,7 @@ fn turning(
       let Ok(held) = state.at(*tab);
 
       let query = {
-        let optional_query = held.asking.as_ref().filter(|query| query.id == *id);
+        let optional_query = held.asking.as_ref().reject(|query| query.id != *id);
 
         match optional_query {
           Some(matched_query) => matched_query,

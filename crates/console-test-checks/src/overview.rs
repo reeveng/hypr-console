@@ -10,6 +10,7 @@
 //! than under it is the fault this was written against, and it reads as a
 //! window whose top is above the other's bottom.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use console_compositor::Window;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
@@ -75,9 +76,9 @@ fn shown(stage: &mut Device) -> Result<Option<Size<u32>>, Why> {
     None => return Ok(None),
   };
 
-  let across = left.saturating_add(wide.saturating_div(2));
-  let from = top.saturating_add(tall.saturating_div(2));
-  stage.swipe((across, from), (across, from.saturating_sub(SWIPED)))?;
+  let across = left.within_limits_add(wide.within_limits_divide(2));
+  let from = top.within_limits_add(tall.within_limits_divide(2));
+  stage.swipe((across, from), (across, from.within_limits_subtract(SWIPED)))?;
 
   let Ok(_) = stage.until::<Never>(
     |seen| {
@@ -95,80 +96,99 @@ fn shown(stage: &mut Device) -> Result<Option<Size<u32>>, Why> {
   }))
 }
 
+struct Pair {
+  upper: String,
+  lower: String,
+}
+
 fn under_there(stage: &mut Device) -> CheckResult {
   let Ok(()) = stage.fresh();
   let upper = opened(stage, UPPER)?;
   let lower = opened(stage, LOWER)?;
   let room = shown(stage)?;
 
-  let room_3 = match room {
-    Some(room_2) => room_2,
-    None => return cannot("a swipe up from the bottom edge brought no overview to drag in"),
-  };
+  dragged(stage, Pair { upper, lower }, room)
+}
 
+fn dragged(
+  stage: &mut Device,
+  pair: Pair,
+  room: Option<Size<u32>>,
+) -> CheckResult {
+  match room {
+    Some(room_2) => cards(stage, pair, room_2),
+    None => cannot("a swipe up from the bottom edge brought no overview to drag in"),
+  }
+}
+
+fn cards(stage: &mut Device, pair: Pair, room: Size<u32>) -> CheckResult {
   let Ok(open) = stage.windows_open();
   let Ok(grouped) = places(open);
-  let Ok(laid) = overview(&grouped, room_3);
-  let Ok(held) = tile_of(&laid.cards, &lower);
-  let Ok(onto) = tile_of(&laid.cards, &upper);
+  let Ok(laid) = overview(&grouped, room);
+  let Ok(held) = tile_of(&laid.cards, &pair.lower);
+  let Ok(onto) = tile_of(&laid.cards, &pair.upper);
 
-  let (held_3, onto_3) = match (held, onto) {
-    (Some(held_2), Some(onto_2)) => (held_2.frame, onto_2.frame),
+  match (held, onto) {
+    (Some(held_2), Some(onto_2)) => swipe_join(stage, pair, held_2.frame, onto_2.frame),
     (None, _) | (_, None) => {
-      return cannot("the overview has no card for one of the two windows it was shown");
+      cannot("the overview has no card for one of the two windows it was shown")
     }
-  };
+  }
+}
 
-  let Ok(from) = middle(held_3);
-  let Ok(across) = whole_u32(onto_3.at.x + onto_3.size.width / 2.0);
-  let Ok(down) = whole_u32(onto_3.at.y + onto_3.size.height * LOW);
-
-  stage.swipe(from, (across, down))?;
-
-  let Ok(joined) = stage.until::<Never>(
-    |seen| {
-      let Ok(open_2) = seen.windows_open();
-      let Ok(top) = window_of(&open_2, &upper);
-      let Ok(bottom) = window_of(&open_2, &lower);
-
-      Ok(match (top, bottom) {
-        (Some(top_2), Some(bottom_2)) => {
-          match Equality::from(top_2.workspace == bottom_2.workspace) {
-            Equality::Equal => Ready::Yes,
-            Equality::Unequal => Ready::NotYet,
-          }
-        }
-        (None, _) | (_, None) => Ready::NotYet,
-      })
-    },
-    PATIENCE,
-  );
-
+fn swipe_join(
+  stage: &mut Device,
+  mut pair: Pair,
+  held: Frame,
+  onto: Frame,
+) -> CheckResult {
+  let Ok(from) = middle(held);
+  let Ok(across) = whole_u32(onto.at.x + onto.size.width / 2.0);
+  let Ok(down) = whole_u32(onto.at.y + onto.size.height * LOW);
+  let () = stage.swipe(from, (across, down))?;
+  let Ok(joined) = stage.until_handed(&mut pair, joined_workspace, PATIENCE);
   let Ok(()) = stage.fresh();
-
-  happened(joined, || {
+  let () = happened(joined, || {
     "the window dragged onto the other card did not join its workspace".to_string()
   })?;
 
+  stacked(stage, &pair)
+}
+
+fn joined_workspace(pair: &mut Pair, seen: &mut Device) -> Result<Ready, Never> {
+  let Ok(open_2) = seen.windows_open();
+  let Ok(top) = window_of(&open_2, &pair.upper);
+  let Ok(bottom) = window_of(&open_2, &pair.lower);
+
+  Ok(match (top, bottom) {
+    (Some(top_2), Some(bottom_2)) => match Equality::from(top_2.workspace == bottom_2.workspace) {
+      Equality::Equal => Ready::Yes,
+      Equality::Unequal => Ready::NotYet,
+    },
+    (None, _) | (_, None) => Ready::NotYet,
+  })
+}
+
+fn stacked(stage: &mut Device, pair: &Pair) -> CheckResult {
   let Ok(open_3) = stage.windows_open();
-  let Ok(top) = window_of(&open_3, &upper);
-  let Ok(bottom) = window_of(&open_3, &lower);
+  let Ok(top) = window_of(&open_3, &pair.upper);
+  let Ok(bottom) = window_of(&open_3, &pair.lower);
 
-  let (top_4, bottom_4) = match (top, bottom) {
-    (Some(top_3), Some(bottom_3)) => (top_3, bottom_3),
-    (None, _) | (_, None) => {
-      return Err(Why::Failed("one of the two windows went away".to_string()));
-    }
-  };
+  match (top, bottom) {
+    (Some(top_3), Some(bottom_3)) => below_edge(top_3, bottom_3),
+    (None, _) | (_, None) => Err(Why::Failed("one of the two windows went away".to_string())),
+  }
+}
 
-  let below = bottom_4.at.1.saturating_add(TOUCHING);
-  let edge = top_4.at.1.saturating_add(top_4.size.1);
+fn below_edge(top: &console_compositor::Window, bottom: &console_compositor::Window) -> CheckResult {
+  let below = bottom.at.1.within_limits_add(TOUCHING);
+  let edge = top.at.1.within_limits_add(top.size.1);
 
   match below.cmp(&edge) {
     core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(()),
     core::cmp::Ordering::Less => Err(Why::Failed(format!(
       "dropped on the lower edge of {UPPER}, {LOWER} stands at {:?} sized {:?} beside it at {:?} sized {:?}",
-      bottom_4.at, bottom_4.size, top_4.at, top_4.size
+      bottom.at, bottom.size, top.at, top.size
     ))),
   }
 }

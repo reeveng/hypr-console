@@ -22,10 +22,14 @@
 //! taken, because the compositor draws a cursor where the last motion left it
 //! and a color read under it is the cursor's.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_compositor::Window;
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
-use console_core_geometry::Point;
+use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_input_controller::effect::{CompositorAction, Payload, WorkspaceTarget};
 use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, not_same, same};
@@ -124,37 +128,55 @@ fn left_there(stage: &mut Device) -> CheckResult {
 }
 
 fn another_here(stage: &mut Desktop) -> CheckResult {
+  let () = window_ready(stage)?;
+  let wearing = pink()?;
+  let () = two_workspaces(stage)?;
+
+  plus_tapped(stage, &wearing)
+}
+
+fn window_ready(stage: &mut Desktop) -> CheckResult {
   let Ok(window) = Program::Alacritty.name();
   let Ok(installed) = stage.installed(window);
 
   match installed {
-    Installed::No => return cannot("there is no window to open on this machine"),
-    Installed::Yes => {}
+    Installed::No => cannot("there is no window to open on this machine"),
+    Installed::Yes => Ok(()),
   }
+}
 
-  let wearing = pink()?;
-
-  two_workspaces(stage)?;
-
+fn plus_tapped(stage: &mut Desktop, wearing: &str) -> CheckResult {
   let windows = both_opened(stage)?;
   let front = stage.front()?;
   let Ok(past) = console_core_number_conversion::fitted::<_, u32>(
     windows
       .iter()
-      .filter(|window_2| window_2.workspace > front.id)
+      .reject(|window_2| window_2.workspace <= front.id)
       .count(),
   );
 
-  let (from, wide) = lit(stage, &wearing)?;
-  let half = wide.saturating_div(2);
+  aim_and_click(stage, wearing, &windows, past)
+}
+
+fn aim_and_click(
+  stage: &mut Desktop,
+  wearing: &str,
+  windows: &[Window],
+  past: u32,
+) -> CheckResult {
+  let (from, wide) = lit(stage, wearing)?;
+  let half = wide.within_limits_divide(2);
   let at = from
-    .saturating_add(wide.saturating_mul(past.saturating_add(1)))
-    .saturating_add(half);
+    .within_limits_add(wide.within_limits_multiply(past.within_limits_add(1)))
+    .within_limits_add(half);
   let room = stage.logical()?;
+  let () = stage.click_in(console_onscreen::BAR, (at, ROW))?;
+  let () = stage.point((room.width.within_limits_divide(2), room.height.within_limits_divide(2)))?;
 
-  stage.click_in(console_onscreen::BAR, (at, ROW))?;
-  stage.point((room.width.saturating_div(2), room.height.saturating_div(2)))?;
+  front_after(stage, windows)
+}
 
+fn front_after(stage: &mut Desktop, windows: &[Window]) -> CheckResult {
   let now = stage.front()?;
   let opened = windows.iter().any(|window_3| window_3.workspace == now.id);
 
@@ -199,33 +221,7 @@ fn both_opened(stage: &mut Desktop) -> Result<Vec<Window>, Why> {
 
 fn lit(stage: &mut Desktop, wearing: &str) -> Result<(u32, u32), Why> {
   let room = stage.logical()?;
-  let along = ALONG.min(room.width);
-  let mut widest: (u32, u32) = (0, 0);
-  let mut from: u32 = 0;
-  let mut wide: u32 = 0;
-
-  for across in 0..along {
-    let read = stage.color(Point {
-      x: f64::from(across),
-      y: f64::from(ROW),
-    })?;
-
-    match Equality::from(read == wearing) {
-      Equality::Equal => {
-        from = match wide {
-          0 => across,
-          _ => from,
-        };
-        wide = wide.saturating_add(1);
-      }
-      Equality::Unequal => wide = 0,
-    }
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(wide), &(widest.1)) {
-      Some(::core::cmp::Ordering::Greater) => widest = (from, wide),
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-    }
-  }
+  let widest = scan_bar(stage, wearing, room.width)?;
 
   match widest.1 {
     0 => Err(Why::Failed(
@@ -235,19 +231,83 @@ fn lit(stage: &mut Desktop, wearing: &str) -> Result<(u32, u32), Why> {
   }
 }
 
-fn tapped_here(stage: &mut Desktop) -> CheckResult {
-  let Ok(window) = Program::Alacritty.name();
-  let Ok(installed) = stage.installed(window);
+struct Run {
+  from: u32,
+  wide: u32,
+  widest: (u32, u32),
+}
 
-  match installed {
-    Installed::No => return cannot("there is no window to open on this machine"),
-    Installed::Yes => {}
+fn scan_bar(stage: &mut Desktop, wearing: &str, width: u32) -> Result<(u32, u32), Why> {
+  let along = ALONG.min(width);
+  let mut run = Run {
+    from: 0,
+    wide: 0,
+    widest: (0, 0),
+  };
+
+  for across in 0..along {
+    let () = one_pixel(stage, wearing, across, &mut run)?;
   }
 
+  Ok(run.widest)
+}
+
+fn one_pixel(
+  stage: &mut Desktop,
+  wearing: &str,
+  across: u32,
+  run: &mut Run,
+) -> Result<(), Why> {
+  let read = stage.color(Point {
+    x: f64::from(across),
+    y: f64::from(ROW),
+  })?;
+
+  lit_run(Equality::from(read == wearing), across, run)
+}
+
+fn lit_run(lit: Equality, across: u32, run: &mut Run) -> Result<(), Why> {
+  match lit {
+    Equality::Equal => grown(across, run),
+    Equality::Unequal => {
+      run.wide = 0;
+
+      compared(run)
+    }
+  }
+}
+
+fn grown(across: u32, run: &mut Run) -> Result<(), Why> {
+  run.from = match run.wide {
+    0 => across,
+    _ => run.from,
+  };
+  run.wide = run.wide.within_limits_add(1);
+
+  compared(run)
+}
+
+fn compared(run: &mut Run) -> Result<(), Why> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(run.wide), &(run.widest.1)) {
+    Some(::core::cmp::Ordering::Greater) => {
+      run.widest = (run.from, run.wide);
+
+      Ok(())
+    }
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(()),
+  }
+}
+
+fn tapped_here(stage: &mut Desktop) -> CheckResult {
+  let () = window_ready(stage)?;
   let wearing = pink()?;
+  let () = two_workspaces(stage)?;
+  let tap = beside_tap(stage, &wearing)?;
 
-  two_workspaces(stage)?;
+  tap_and_check(stage, &wearing, tap)
+}
 
+fn beside_tap(stage: &mut Desktop, wearing: &str) -> Result<(u32, i64), Why> {
   let windows = both_opened(stage)?;
   let front = stage.front()?;
   let beside = windows
@@ -257,49 +317,63 @@ fn tapped_here(stage: &mut Desktop) -> CheckResult {
     .ok_or_else(|| {
       Why::Cannot("both windows opened on one workspace, so there is only one slab".to_string())
     })?;
-
-  let (from, wide) = lit(stage, &wearing)?;
-  let half = wide.saturating_div(2);
+  let (from, wide) = lit(stage, wearing)?;
+  let half = wide.within_limits_divide(2);
   let at = match ::core::cmp::PartialOrd::partial_cmp(&(beside), &(front.id)) {
-    Some(::core::cmp::Ordering::Less) => from.saturating_sub(half),
+    Some(::core::cmp::Ordering::Less) => from.within_limits_subtract(half),
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-      from.saturating_add(wide).saturating_add(half)
+      from.within_limits_add(wide).within_limits_add(half)
     }
   };
 
+  Ok((at, beside))
+}
+
+fn tap_and_check(stage: &mut Desktop, wearing: &str, tap: (u32, i64)) -> CheckResult {
   let quiet = stage.color(Point {
-    x: f64::from(at),
+    x: f64::from(tap.0),
     y: f64::from(ROW),
   })?;
-
-  not_same(&quiet, &wearing, || {
-    format!("the workspace at {at} is lit as well as the one in front")
+  let () = not_same(&quiet, &wearing, || {
+    format!("the workspace at {} is lit as well as the one in front", tap.0)
   })?;
-
   let room = stage.logical()?;
 
+  reopen_and_tap(stage, wearing, tap, room)
+}
+
+fn reopen_and_tap(
+  stage: &mut Desktop,
+  wearing: &str,
+  tap: (u32, i64),
+  room: Size<u32>,
+) -> CheckResult {
   let Ok(()) = stage.fresh();
+  let () = two_workspaces(stage)?;
+  let () = stage.click_in(console_onscreen::BAR, (tap.0, ROW))?;
+  let () = stage.point((room.width.within_limits_divide(2), room.height.within_limits_divide(2)))?;
 
-  two_workspaces(stage)?;
-  stage.click_in(console_onscreen::BAR, (at, ROW))?;
-  stage.point((room.width.saturating_div(2), room.height.saturating_div(2)))?;
+  landed(stage, wearing, tap)
+}
 
+fn landed(stage: &mut Desktop, wearing: &str, tap: (u32, i64)) -> CheckResult {
   let _both = both_opened(stage)?;
   let now = stage.front()?;
-
-  same(&now.id, &beside, || {
+  let () = same(&now.id, &tap.1, || {
     format!(
-      "a tap on workspace {beside} left workspace {} in front",
-      now.id
+      "a tap on workspace {} left workspace {} in front",
+      tap.1, now.id
     )
   })?;
-
   let lit_now = stage.color(Point {
-    x: f64::from(at),
+    x: f64::from(tap.0),
     y: f64::from(ROW),
   })?;
 
   same(&lit_now, &wearing, || {
-    format!("workspace {beside} is in front and its slab is {lit_now} rather than {wearing}")
+    format!(
+      "workspace {} is in front and its slab is {lit_now} rather than {wearing}",
+      tap.1
+    )
   })
 }

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::architecture_metrics::{
     ARCHITECTURE_CREATE_TEXT_DEFAULT_WRAP_WIDTH_PX, ARCHITECTURE_SERVICE_LABEL_BOTTOM_EXTENSION_PX,
     architecture_create_text_middle_bbox_y_range_px,
@@ -330,7 +331,7 @@ fn architecture_edge_label_plan(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|t| !t.is_empty())?;
+        .reject(|t| t.is_empty())?;
     let axis = match (is_arch_dir_x(edge.lhs_dir), is_arch_dir_x(edge.rhs_dir)) {
         (true, true) => "X",
         (false, false) => "Y",

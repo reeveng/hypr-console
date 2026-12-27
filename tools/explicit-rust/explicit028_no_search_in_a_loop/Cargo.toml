@@ -10,6 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+console-core-arithmetic = { path = "../../../crates/console-core-arithmetic" }
 clippy_utils = { workspace = true }
 dylint_linting = { workspace = true }
 

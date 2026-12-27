@@ -1,5 +1,7 @@
 //! Draw update approval with the lock screen's credential controls.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Containment, Point, Rectangle, Size};
 use console_core_iteration::{Step, iterate};
@@ -115,7 +117,7 @@ impl<'a> Dialog<'a> {
   fn new(selection: Selection<'a>) -> Result<Self, Never> {
     let opening = selection
       .preferred
-      .filter(|method| selection.methods.contains(method));
+      .reject(|method| !selection.methods.contains(method));
     let Ok(credential) =
       Credential::selected(opening.or_else(|| selection.methods.first().copied()));
     Ok(Self {
@@ -156,6 +158,15 @@ impl<'a> Dialog<'a> {
   }
 
   fn key(&mut self, physical: PhysicalKeyPress) -> Result<Outcome, Never> {
+    let Ok(continued) = self.tab_key(physical);
+
+    match continued {
+      Some(outcome) => Ok(outcome),
+      None => self.credential_key(physical.translated),
+    }
+  }
+
+  fn tab_key(&mut self, physical: PhysicalKeyPress) -> Result<Option<Outcome>, Never> {
     let tab_focus = match (self.focus, &self.credential) {
       (Focus::Credential, Credential::Password { .. }) => TabFocus::Password,
       (Focus::Cancel, _)
@@ -166,79 +177,61 @@ impl<'a> Dialog<'a> {
     };
 
     match self.tabs.key(physical, tab_focus) {
-      Ok(TabInput::Switch(motion)) => return self.cycle(motion),
-      Ok(TabInput::Consumed) => return Ok(Outcome::AwaitingInput),
-      Ok(TabInput::Continue) => {}
+      Ok(TabInput::Switch(motion)) => {
+        let Ok(outcome) = self.cycle(motion);
+
+        Ok(Some(outcome))
+      }
+      Ok(TabInput::Consumed) => Ok(Some(Outcome::AwaitingInput)),
+      Ok(TabInput::Continue) => Ok(None),
     }
+  }
 
-    let key = physical.translated;
-
+  fn credential_key(&mut self, key: KeyPress) -> Result<Outcome, Never> {
     match (self.focus, key.key) {
       (_, Keysym::Escape)
       | (Focus::Cancel, Keysym::Return | Keysym::KP_Enter | Keysym::space | Keysym::BackSpace) => {
-        return Ok(Outcome::Dismissed);
+        Ok(Outcome::Dismissed)
       }
       (Focus::Cancel, _) => {
         self.focus = Focus::Credential;
-        return Ok(Outcome::AwaitingInput);
-      }
-      (Focus::Credential, _) => {}
-    }
 
-    match (&mut self.credential, key.key) {
-      (
-        Credential::Unavailable
-        | Credential::Fingerprint
-        | Credential::Password { .. }
-        | Credential::Pattern(Pattern {
-          at: Target::Dot(0), ..
-        }),
-        Keysym::Up,
-      ) => {
-        self.focus = Focus::Cancel;
         Ok(Outcome::AwaitingInput)
       }
-      (Credential::Unavailable, _) => Ok(Outcome::AwaitingInput),
-      (Credential::Fingerprint, Keysym::Return | Keysym::KP_Enter | Keysym::space) => {
-        Ok(Outcome::Submitted(Proof::Fingerprint))
-      }
-      (Credential::Fingerprint | Credential::Password { .. }, Keysym::Left) => {
-        self.cycle(TabMotion::Previous(1))
-      }
-      (Credential::Fingerprint | Credential::Password { .. }, Keysym::Right | Keysym::Down) => {
+      (Focus::Credential, _) => self.credential_press(key),
+    }
+  }
+
+  fn credential_press(&mut self, key: KeyPress) -> Result<Outcome, Never> {
+    match (&mut self.credential, key.key) {
+      (Credential::Pattern(Pattern { at: Target::Login, .. }), Keysym::Down) => {
         self.cycle(TabMotion::Next)
       }
-      (Credential::Fingerprint, _) => Ok(Outcome::AwaitingInput),
-      (
-        Credential::Pattern(Pattern {
-          at: Target::Login, ..
-        }),
-        Keysym::Down,
-      ) => self.cycle(TabMotion::Next),
-      (Credential::Pattern(pattern), _) => {
-        let Ok(button) = press(key.key);
+      (Credential::Pattern(Pattern { at: Target::Dot(0), .. }), Keysym::Up) => self.focus_cancel(),
+      (Credential::Pattern(pattern), symbol) => {
+        let Ok(button) = press(symbol);
+
         pattern_press(pattern, button, &mut self.feedback)
       }
-      (Credential::Password { password, keyboard }, Keysym::Return | Keysym::KP_Enter) => {
-        password_key(password, keyboard, Key::Submit)
+      (Credential::Unavailable | Credential::Fingerprint | Credential::Password { .. }, _) => {
+        self.method_key(key)
       }
-      (Credential::Password { password, .. }, Keysym::BackSpace) => {
-        let Ok(()) = match (key.modifiers & KeyPress::CONTROL).cmp(&0) {
-          std::cmp::Ordering::Equal => password.erase(),
-          std::cmp::Ordering::Greater | std::cmp::Ordering::Less => {
-            password.erase_previous_word()
-          }
-        };
-        Ok(Outcome::AwaitingInput)
-      }
-      (Credential::Password { password, keyboard }, letter) => {
-        let Ok(translated) = letter.char();
+    }
+  }
 
-        match translated {
-          Some(character) => password_key(password, keyboard, Key::Type(character)),
-          None => Ok(Outcome::AwaitingInput),
-        }
-      }
+  fn focus_cancel(&mut self) -> Result<Outcome, Never> {
+    self.focus = Focus::Cancel;
+
+    Ok(Outcome::AwaitingInput)
+  }
+
+  fn method_key(&mut self, key: KeyPress) -> Result<Outcome, Never> {
+    match (&mut self.credential, key.key) {
+      (_, Keysym::Up) => self.focus_cancel(),
+      (Credential::Unavailable | Credential::Pattern(_), _) => Ok(Outcome::AwaitingInput),
+      (_, Keysym::Left) => self.cycle(TabMotion::Previous(1)),
+      (_, Keysym::Right | Keysym::Down) => self.cycle(TabMotion::Next),
+      (method, _) => enter_credential(method, key),
     }
   }
 
@@ -264,30 +257,18 @@ impl<'a> Dialog<'a> {
     }
 
     self.focus = Focus::Credential;
-
     let Ok(mut tabs) = controls::tabs(self.methods.iter().copied());
 
     match tabs.find(|(_, area)| area.contains(at) == Ok(Containment::Inside)) {
-      Some((method, _)) => return self.select(method),
-      None => {}
+      Some((method, _)) => self.select(method),
+      None => self.tap_body(at, verb),
     }
+  }
 
+  fn tap_body(&mut self, at: Point<i32>, verb: &'static str) -> Result<Outcome, Never> {
     match &mut self.credential {
-      Credential::Fingerprint => Ok(match controls::FINGERPRINT.contains(at) {
-        Ok(Containment::Inside) => Outcome::Submitted(Proof::Fingerprint),
-        Ok(Containment::Outside) => Outcome::AwaitingInput,
-      }),
-      Credential::Password { password, keyboard } => {
-        let Ok(keys) = keyboard.controls(verb);
-
-        match keys
-          .into_iter()
-          .find(|key| key.area.contains(at) == Ok(Containment::Inside))
-        {
-          Some(key) => password_key(password, keyboard, key.action),
-          None => Ok(Outcome::AwaitingInput),
-        }
-      }
+      Credential::Fingerprint => fingerprint_tap(at),
+      Credential::Password { password, keyboard } => password_tap(password, keyboard, at, verb),
       Credential::Pattern(_) => self.trace(Touch::Down(at)),
       Credential::Unavailable => Ok(Outcome::AwaitingInput),
     }
@@ -306,29 +287,65 @@ impl<'a> Dialog<'a> {
   }
 }
 
+fn fingerprint_tap(at: Point<i32>) -> Result<Outcome, Never> {
+  Ok(match controls::FINGERPRINT.contains(at) {
+    Ok(Containment::Inside) => Outcome::Submitted(Proof::Fingerprint),
+    Ok(Containment::Outside) => Outcome::AwaitingInput,
+  })
+}
+
+fn password_tap(
+  password: &mut Password,
+  keyboard: &mut PasswordKeyboard,
+  at: Point<i32>,
+  verb: &'static str,
+) -> Result<Outcome, Never> {
+  let Ok(keys) = keyboard.controls(verb);
+
+  match keys
+    .into_iter()
+    .find(|key| key.area.contains(at) == Ok(Containment::Inside))
+  {
+    Some(key) => password_key(password, keyboard, key.action),
+    None => Ok(Outcome::AwaitingInput),
+  }
+}
+
 fn pattern_press(
   pattern: &mut Pattern,
   button: Option<ButtonPress>,
   feedback: &mut Option<&'static str>,
 ) -> Result<Outcome, Never> {
-  let direction = match button {
+  match button {
     Some(ButtonPress::Choose) => {
       let Ok(clicked) = pattern.click();
-      return pattern_clicked(pattern, clicked, feedback);
+
+      pattern_clicked(pattern, clicked, feedback)
     }
     Some(ButtonPress::Back) => {
       let Ok(undone) = pattern.undone();
       *pattern = undone;
-      return Ok(Outcome::AwaitingInput);
+
+      Ok(Outcome::AwaitingInput)
     }
-    Some(ButtonPress::Up) => Direction::Up,
-    Some(ButtonPress::Down) => Direction::Down,
-    Some(ButtonPress::Left) => Direction::Left,
-    Some(ButtonPress::Right) => Direction::Right,
-    None => return Ok(Outcome::AwaitingInput),
+    Some(direction @ (ButtonPress::Up | ButtonPress::Down | ButtonPress::Left | ButtonPress::Right)) => {
+      move_pattern(pattern, direction)
+    }
+    None => Ok(Outcome::AwaitingInput),
+  }
+}
+
+fn move_pattern(pattern: &mut Pattern, button: ButtonPress) -> Result<Outcome, Never> {
+  let direction = match button {
+    ButtonPress::Left => Direction::Left,
+    ButtonPress::Right => Direction::Right,
+    ButtonPress::Up => Direction::Up,
+    ButtonPress::Down => Direction::Down,
+    ButtonPress::Choose | ButtonPress::Back => return Ok(Outcome::AwaitingInput),
   };
   let Ok(moved) = pattern.moved(direction);
   *pattern = moved;
+
   Ok(Outcome::AwaitingInput)
 }
 
@@ -359,20 +376,80 @@ fn password_key(
   keyboard: &mut PasswordKeyboard,
   key: Key,
 ) -> Result<Outcome, Never> {
-  let Ok(()) = match key {
-    Key::Type(letter) => password.push(letter),
-    Key::Erase => password.erase(),
-    Key::Shift => keyboard.shift(),
-    Key::Symbols => keyboard.symbols(),
-    Key::Submit => {
-      let Ok(entry) = password.entry();
-      return Ok(match entry {
-        Entry::Entered => Outcome::Submitted(Proof::Password(std::mem::take(password))),
-        Entry::Empty => Outcome::AwaitingInput,
-      });
+  match key {
+    Key::Type(letter) => {
+      let Ok(()) = password.push(letter);
+
+      Ok(Outcome::AwaitingInput)
     }
+    Key::Erase => {
+      let Ok(()) = password.erase();
+
+      Ok(Outcome::AwaitingInput)
+    }
+    Key::Shift => {
+      let Ok(()) = keyboard.shift();
+
+      Ok(Outcome::AwaitingInput)
+    }
+    Key::Symbols => {
+      let Ok(()) = keyboard.symbols();
+
+      Ok(Outcome::AwaitingInput)
+    }
+    Key::Submit => submit_password(password),
+  }
+}
+
+fn submit_password(password: &mut Password) -> Result<Outcome, Never> {
+  let Ok(entry) = password.entry();
+
+  Ok(match entry {
+    Entry::Entered => Outcome::Submitted(Proof::Password(std::mem::take(password))),
+    Entry::Empty => Outcome::AwaitingInput,
+  })
+}
+
+fn erase_password(password: &mut Password, modifiers: u32) -> Result<Outcome, Never> {
+  let Ok(()) = match (modifiers & KeyPress::CONTROL).cmp(&0) {
+    std::cmp::Ordering::Equal => password.erase(),
+    std::cmp::Ordering::Greater | std::cmp::Ordering::Less => password.erase_previous_word(),
   };
+
   Ok(Outcome::AwaitingInput)
+}
+
+fn enter_credential(method: &mut Credential, key: KeyPress) -> Result<Outcome, Never> {
+  match (method, key.key) {
+    (Credential::Fingerprint, Keysym::Return | Keysym::KP_Enter | Keysym::space) => {
+      Ok(Outcome::Submitted(Proof::Fingerprint))
+    }
+    (Credential::Password { password, keyboard }, Keysym::Return | Keysym::KP_Enter) => {
+      password_key(password, keyboard, Key::Submit)
+    }
+    (Credential::Password { password, .. }, Keysym::BackSpace) => {
+      erase_password(password, key.modifiers)
+    }
+    (Credential::Password { password, keyboard }, symbol) => {
+      type_password(password, keyboard, symbol)
+    }
+    (Credential::Unavailable | Credential::Fingerprint | Credential::Pattern(_), _) => {
+      Ok(Outcome::AwaitingInput)
+    }
+  }
+}
+
+fn type_password(
+  password: &mut Password,
+  keyboard: &mut PasswordKeyboard,
+  letter: Keysym,
+) -> Result<Outcome, Never> {
+  let Ok(translated) = letter.char();
+
+  match translated {
+    Some(character) => password_key(password, keyboard, Key::Type(character)),
+    None => Ok(Outcome::AwaitingInput),
+  }
 }
 
 pub(super) fn prompt(
@@ -400,20 +477,30 @@ pub(super) fn prompt(
     rendered: Rendered::default(),
   };
 
-  iterate(starting_window, |mut window| {
-    Ok(match window.turn(approval, wearing) {
-      Ok(Outcome::AwaitingInput) => Step::Again(window),
-      Ok(Outcome::Dismissed) => Step::Halt(Ok(None)),
-      Ok(Outcome::Submitted(proof)) => Step::Halt(Ok(Some(proof))),
-      Err(fault) => Step::Halt(Err(fault)),
-    })
-  })?
+  let turned = iterate(starting_window, |window| {
+    prompt_step(window, approval, wearing)
+  })?;
+
+  turned
 }
 
 struct Window<'a> {
   surface: Surface,
   dialog: Dialog<'a>,
   rendered: Rendered,
+}
+
+fn prompt_step<'a>(
+  mut window: Window<'a>,
+  approval: Approval<'_>,
+  wearing: &Wearing,
+) -> Result<Step<Window<'a>, Result<Option<Proof>, DialogError>>, Never> {
+  Ok(match window.turn(approval, wearing) {
+    Ok(Outcome::AwaitingInput) => Step::Again(window),
+    Ok(Outcome::Dismissed) => Step::Halt(Ok(None)),
+    Ok(Outcome::Submitted(proof)) => Step::Halt(Ok(Some(proof))),
+    Err(fault) => Step::Halt(Err(fault)),
+  })
 }
 
 impl Window<'_> {
@@ -423,35 +510,83 @@ impl Window<'_> {
       Ok(Closed::No) => {}
     }
 
-    match self.surface.logical() {
-      Ok(Some(canvas)) => {
-        let Ok(outcome) = self.input(canvas, approval.verb);
+    let acted = self.read_input(approval, wearing)?;
 
-        match outcome {
-          Outcome::AwaitingInput => self.paint(canvas, approval, wearing)?,
-          Outcome::Dismissed | Outcome::Submitted(_) => return Ok(outcome),
-        }
+    match acted {
+      Some(outcome) => Ok(outcome),
+      None => {
+        self.surface.perform(Surface::wait(&[], None))?;
+
+        Ok(Outcome::AwaitingInput)
       }
-      Ok(None) => {}
     }
+  }
 
-    self.surface.perform(Surface::wait(&[], None))?;
-    Ok(Outcome::AwaitingInput)
+  fn read_input(
+    &mut self,
+    approval: Approval<'_>,
+    wearing: &Wearing,
+  ) -> Result<Option<Outcome>, DialogError> {
+    match self.surface.logical() {
+      Ok(Some(canvas)) => self.canvas_input(canvas, approval, wearing),
+      Ok(None) => Ok(None),
+    }
+  }
+
+  fn canvas_input(
+    &mut self,
+    canvas: Size<u32>,
+    approval: Approval<'_>,
+    wearing: &Wearing,
+  ) -> Result<Option<Outcome>, DialogError> {
+    let Ok(outcome) = self.input(canvas, approval.verb);
+
+    match outcome {
+      Outcome::AwaitingInput => {
+        self.paint(canvas, approval, wearing)?;
+
+        Ok(None)
+      }
+      Outcome::Dismissed | Outcome::Submitted(_) => Ok(Some(outcome)),
+    }
   }
 
   fn input(&mut self, canvas: Size<u32>, verb: &'static str) -> Result<Outcome, Never> {
     let Ok(keys) = self.surface.physical_key_presses();
-    let Ok(pointers) = self.surface.pointer_events();
+    let Ok(from_keys) = self.keys_outcome(keys);
 
+    match from_keys {
+      Some(outcome) => Ok(outcome),
+      None => {
+        let Ok(pointers) = self.surface.pointer_events();
+
+        self.pointer_outcome(pointers, canvas, verb)
+      }
+    }
+  }
+
+  fn keys_outcome(
+    &mut self,
+    keys: Vec<PhysicalKeyPress>,
+  ) -> Result<Option<Outcome>, Never> {
     for key in keys {
       let Ok(outcome) = self.dialog.key(key);
 
       match outcome {
         Outcome::AwaitingInput => {}
-        Outcome::Dismissed | Outcome::Submitted(_) => return Ok(outcome),
+        Outcome::Dismissed | Outcome::Submitted(_) => return Ok(Some(outcome)),
       }
     }
 
+    Ok(None)
+  }
+
+  fn pointer_outcome(
+    &mut self,
+    pointers: Vec<PointerEvent>,
+    canvas: Size<u32>,
+    verb: &'static str,
+  ) -> Result<Outcome, Never> {
     for event in pointers {
       let Ok(outcome) = self.dialog.pointer(event, canvas, verb);
 
@@ -576,7 +711,16 @@ impl Dialog<'_> {
         );
       }
       Credential::Password { password, keyboard } => {
-        let Ok(()) = password_shapes(password, keyboard, canvas, verb, wearing, &mut shapes);
+        let Ok(()) = password_shapes(
+          PasswordDrawing {
+            password,
+            keyboard,
+            verb,
+            wearing,
+          },
+          canvas,
+          &mut shapes,
+        );
       }
     }
 
@@ -595,8 +739,8 @@ fn heading(
   let Ok(end) = from_the_room(
     canvas,
     Point {
-      x: at.x.saturating_add(width),
-      y: at.y.saturating_add(22),
+      x: at.x.within_limits_add(width),
+      y: at.y.within_limits_add(22),
     },
   );
   Ok(Shape::Text(Text {
@@ -612,19 +756,23 @@ fn heading(
   }))
 }
 
-fn password_shapes(
-  password: &Password,
-  keyboard: &PasswordKeyboard,
-  canvas: Size<u32>,
+struct PasswordDrawing<'a> {
+  password: &'a Password,
+  keyboard: &'a PasswordKeyboard,
   verb: &'static str,
-  wearing: &Wearing,
+  wearing: &'a Wearing,
+}
+
+fn password_shapes(
+  drawing: PasswordDrawing<'_>,
+  canvas: Size<u32>,
   shapes: &mut Vec<Shape>,
 ) -> Result<(), Never> {
-  let Ok(mask) = password.mask();
-  let Ok(keys) = keyboard.controls(verb);
+  let Ok(mask) = drawing.password.mask();
+  let Ok(keys) = drawing.keyboard.controls(drawing.verb);
   let Ok(()) = controls::panel(
     canvas,
-    wearing,
+    drawing.wearing,
     controls::PASSWORD_LABEL,
     Style::Ordinary,
     "Account password",
@@ -632,7 +780,7 @@ fn password_shapes(
   );
   let Ok(()) = controls::panel(
     canvas,
-    wearing,
+    drawing.wearing,
     controls::PASSWORD_FIELD,
     Style::Ordinary,
     &mask,
@@ -642,7 +790,7 @@ fn password_shapes(
   for key in keys {
     let Ok(()) = controls::panel(
       canvas,
-      wearing,
+      drawing.wearing,
       key.area,
       Style::Ordinary,
       key.label,

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -115,8 +116,8 @@ impl FlowchartTextPaintPlan {
         node_config_owned: bool,
         work: &OperationWorkMeter,
     ) -> Result<Self, OperationWorkError> {
-        let theme_3 = theme.filter(|theme_2| {
-            theme_2.family_mechanism_routes().iter().any(|route| {
+        let theme_3 = theme.reject(|theme_2| {
+            !theme_2.family_mechanism_routes().iter().any(|route| {
                 matches!(
                     route.mechanism(),
                     FamilyThemeMechanism::RuleFacet {
@@ -206,7 +207,7 @@ impl FlowchartTextPaintPlan {
     ) -> &'a str {
         self.channels
             .get(channel as usize)
-            .filter(|paint| !paint.config_owned)
+            .reject(|paint| paint.config_owned)
             .and_then(|paint| paint.fill.as_ref())
             .map_or(configured, DirectStaticPaint::css)
     }
@@ -398,8 +399,8 @@ impl FlowchartTextPaintPlan {
                     key,
                     self.channels
                         .iter()
-                        .filter_map(|channel| channel.fill.as_ref())
-                        .filter(|fill| fill.rule_index() == index)
+                        .flat_map(|channel| channel.fill.as_ref())
+                        .reject(|fill| fill.rule_index() != index)
                         .map(DirectStaticPaint::capability),
                 );
             } else {

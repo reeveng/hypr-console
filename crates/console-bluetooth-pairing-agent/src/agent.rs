@@ -30,7 +30,7 @@
 //! with the same answer.
 
 use console_bluetooth_client::agent::PinCode;
-use console_bluetooth_client::device::{Category, Device, PairingMethod};
+use console_bluetooth_client::device::{Category, Device};
 use console_bluetooth_client::errors::{Error, ErrorKind};
 use console_core_computer_concepts::Equality;
 use console_core_media_access_control_addresses::Address;
@@ -160,23 +160,10 @@ pub fn pin_answer(device: &Device, pins: &Pins) -> Result<PinAnswer, Never> {
   )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PinEntry {
-  Typed,
-  NotTyped,
-}
-
-pub fn pin_entry(device: &Device) -> Result<PinEntry, Never> {
-  Ok(match (device.pairs_with, device.category) {
-    (PairingMethod::Pin, Category::Other) => PinEntry::Typed,
-    (PairingMethod::Pin, Category::Keyboard | Category::Audio) | (PairingMethod::Simple, _) => {
-      PinEntry::NotTyped
-    }
-  })
-}
-
 #[cfg(test)]
 mod tests {
+  use console_bluetooth_client::agent::{PinEntry, pin_entry};
+  use console_bluetooth_client::device::PairingMethod;
   use super::*;
 
   const INTRODUCED: Address = Address([0xE0, 0xC1, 0x02, 0x00, 0xB0, 0xC3]);

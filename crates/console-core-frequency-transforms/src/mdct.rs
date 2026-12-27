@@ -7,6 +7,7 @@
 //! odd positions of a quarter are walked as the two halves of its chunks of
 //! two, so no position is computed and no slice is indexed.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_never::Never;
 use console_core_number_conversion::narrow_f32;
 use core::f64::consts::PI;
@@ -52,7 +53,7 @@ fn twiddles(count: u32, scale: Scale) -> Result<Box<[Complex]>, Never> {
       ScalePhase::Ordinary => 0.0,
       ScalePhase::Inverted => f64::from(count),
     };
-  let pi_n = PI / f64::from(count.saturating_mul(2));
+  let pi_n = PI / f64::from(count.within_limits_multiply(2));
   let sqrt_scale = scale.0.abs().sqrt();
 
   Ok(
@@ -95,8 +96,8 @@ impl Imdct {
 
   pub fn imdct(&mut self, spec: &[f32], out: &mut [f32]) -> Result<(), TransformError> {
     match (
-      BufferLength::from(spec.len() == self.fft_in.len().saturating_mul(2)),
-      BufferLength::from(out.len() == self.fft_in.len().saturating_mul(4)),
+      BufferLength::from(spec.len() == self.fft_in.len().within_limits_multiply(2)),
+      BufferLength::from(out.len() == self.fft_in.len().within_limits_multiply(4)),
     ) {
       (BufferLength::Exact, BufferLength::Exact) => {}
       (BufferLength::Mismatched, BufferLength::Exact | BufferLength::Mismatched) => {

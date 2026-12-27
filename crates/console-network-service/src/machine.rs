@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use console_concurrency::pair::Completions;
@@ -188,7 +189,7 @@ impl<HostFault> SingleEffectMachine for NetworkMachine<HostFault> {
       ) => {
         let until = match transmitted {
           SocketPollOutcome::TransmitBufferUnavailable => {
-            deadline.filter(|when| when.cmp(&observed_at) == Ordering::Greater)
+            deadline.reject(|when| when.cmp(&observed_at) != Ordering::Greater)
           }
           SocketPollOutcome::None | SocketPollOutcome::SocketStateChanged => deadline,
         };

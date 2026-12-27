@@ -7,6 +7,7 @@
 //! its reads and finishes by walking frame headers forward. A stream that cannot be seeked
 //! backwards can still be walked forward to a timestamp, which is the walk alone.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::io::{Seek, SeekFrom};
 
@@ -189,11 +190,11 @@ impl FlacReader {
     };
 
     Ok(match found {
-      SeekSearchResult::Upper(upper) => (first, first.saturating_add(upper.byte_offset)),
-      SeekSearchResult::Lower(lower) => (first.saturating_add(lower.byte_offset), end),
+      SeekSearchResult::Upper(upper) => (first, first.within_limits_add(upper.byte_offset)),
+      SeekSearchResult::Lower(lower) => (first.within_limits_add(lower.byte_offset), end),
       SeekSearchResult::Range(lower, upper) => (
-        first.saturating_add(lower.byte_offset),
-        first.saturating_add(upper.byte_offset),
+        first.within_limits_add(lower.byte_offset),
+        first.within_limits_add(upper.byte_offset),
       ),
       SeekSearchResult::Stream => (first, end),
     })
@@ -246,7 +247,7 @@ impl SyncInfo {
     Ok(
       match (
         timestamp.cmp(&self.ts),
-        timestamp.cmp(&self.ts.saturating_add(self.dur)),
+        timestamp.cmp(&self.ts.within_limits_add(self.dur)),
       ) {
         (Ordering::Less, _) => FrameLocation::Before,
         (Ordering::Equal | Ordering::Greater, Ordering::Less) => FrameLocation::Inside,
@@ -269,12 +270,12 @@ fn bisect_step(
     end,
   } = state;
 
-  match end.saturating_sub(start).cmp(&BISECTION_FLOOR) {
+  match end.within_limits_subtract(start).cmp(&BISECTION_FLOOR) {
     Ordering::Less | Ordering::Equal => return Ok(Step::Halt(Ok(Narrowed::From(start)))),
     Ordering::Greater => (),
   }
 
-  let mid = start.saturating_add(end).wrapping_shr(1);
+  let mid = start.within_limits_add(end).wrapping_shr(1);
 
   match reader.seek(SeekFrom::Start(mid)) {
     Ok(_) => (),

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 
@@ -168,7 +169,7 @@ impl BasicEdgeBuilder {
     let Ok(zero) = Point::zero();
     let mut monotonic = [zero; 5];
     let Ok(splits) = path_geometry::chop_quad_at_y_extrema(&points, &mut monotonic);
-    let Ok(pieces) = index(splits.saturating_add(1));
+    let Ok(pieces) = index(splits.within_limits_add(1));
 
     for curve in monotonic.array_windows::<3>().step_by(2).take(pieces) {
       let Ok(()) = self.push_quad(curve);
@@ -181,7 +182,7 @@ impl BasicEdgeBuilder {
     let Ok(zero) = Point::zero();
     let mut monotonic = [zero; 10];
     let Ok(splits) = path_geometry::chop_cubic_at_y_extrema(&points, &mut monotonic);
-    let Ok(pieces) = index(splits.saturating_add(1));
+    let Ok(pieces) = index(splits.within_limits_add(1));
 
     for curve in monotonic.array_windows::<4>().step_by(3).take(pieces) {
       let Ok(()) = self.push_cubic(curve);

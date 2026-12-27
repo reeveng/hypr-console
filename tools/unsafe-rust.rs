@@ -4,11 +4,18 @@
 #![feature(rustc_private)]
 #![forbid(unsafe_code)]
 
+#[path = "../crates/console-core-iteration/src/reject.rs"]
+mod reject;
+use reject::Reject;
+
 extern crate rustc_driver;
 extern crate rustc_lexer;
 
 #[path = "../crates/console-core-state-machine/src/portable.rs"]
 pub mod portable;
+
+#[path = "../crates/console-core-state-machine/src/scope.rs"]
+mod scope;
 
 #[path = "../crates/console-core-never/src/never.rs"]
 mod never;
@@ -72,10 +79,10 @@ fn tracked_sources(services: &mut impl AuditServices) -> Result<BTreeSet<String>
   Ok(
     files
       .split_terminator('\0')
-      .filter(|path| path.ends_with(".rs"))
-      .filter(|path| {
-        !path.starts_with("crates/console-kernel/")
-          && !path.starts_with("crates/console-operating-system-unified-extensible-firmware-interface/")
+      .reject(|path| !path.ends_with(".rs"))
+      .reject(|path| {
+        path.starts_with("crates/console-kernel/")
+          || path.starts_with("crates/console-operating-system-unified-extensible-firmware-interface/")
       })
       .map(str::to_owned)
       .collect(),
@@ -131,7 +138,7 @@ fn sites(source: &str) -> Vec<String> {
     lines.extend(
       spelling
         .bytes()
-        .filter(|byte| *byte == b'\n')
+        .reject(|byte| *byte != b'\n')
         .map(|_| Vec::new()),
     );
   }
@@ -170,7 +177,7 @@ fn inventory(services: &mut impl AuditServices) -> Result<Inventory, Failure> {
 
 fn baseline(text: &str) -> Result<Inventory, Box<dyn Error>> {
   let mut entries = Inventory::new();
-  for line in text.lines().filter(|line| !line.starts_with('#')) {
+  for line in text.lines().reject(|line| line.starts_with('#')) {
     let [file, count, anchor] = line.splitn(3, '\t').collect::<Vec<_>>()[..] else {
       return Err(io::Error::other(format!("invalid baseline entry: {line}")).into());
     };

@@ -69,78 +69,126 @@ pub(crate) fn resolve_fill(
   cache: &mut converter::Cache,
 ) -> core::result::Result<Option<Fill>, console_core_never::Never> {
   match state.paint_scope {
-    super::converter::PaintScope::ClipOutline => {
-      let Ok(black) = Color::black();
-      return Ok(Some(Fill {
-        paint: Paint::Color(black),
-        opacity: Opacity::ONE,
-        rule: {
-          let Ok(explicit_value) = node.find_attribute(AId::ClipRule);
-
-          match explicit_value {
-            ::core::option::Option::Some(explicit_present) => explicit_present,
-            ::core::option::Option::None => crate::tree::FillRule::NonZero,
-          }
-        },
-        context_element: None,
-      }));
-    }
-    super::converter::PaintScope::Normal => {}
+    super::converter::PaintScope::ClipOutline => clip_outline_fill(node),
+    super::converter::PaintScope::Normal => painted_fill(node, bounds, state, cache),
   }
+}
 
+fn clip_outline_fill(node: SvgNode) -> core::result::Result<Option<Fill>, console_core_never::Never> {
+  let Ok(black) = Color::black();
+  let Ok(explicit_value) = node.find_attribute(AId::ClipRule);
+  let rule = match explicit_value {
+    ::core::option::Option::Some(explicit_present) => explicit_present,
+    ::core::option::Option::None => crate::tree::FillRule::NonZero,
+  };
+
+  Ok(Some(Fill {
+    paint: Paint::Color(black),
+    opacity: Opacity::ONE,
+    rule,
+    context_element: None,
+  }))
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
+  )
+)]
+fn painted_fill(
+  node: SvgNode,
+  bounds: ObjectBounds,
+  state: &converter::State,
+  cache: &mut converter::Cache,
+) -> core::result::Result<Option<Fill>, console_core_never::Never> {
   let mut sub_opacity = Opacity::ONE;
   let Ok(mut ancestors) = node.ancestors();
-  let (paint, context_element) = match ancestors.find(|n| {
-    let Ok(has_attribute) = n.has_attribute(AId::Fill);
+  let (paint, context_element) = {
+    let mut context = PaintContext {
+      state,
+      opacity: &mut sub_opacity,
+      cache,
+    };
 
-    matches!(has_attribute, crate::Presence::Present)
-  }) {
-    Some(n) => {
-      let Ok(attribute) = n.attribute(AId::Fill);
-      let value: &str = match attribute {
-        Some(value) => value,
-        None => return Ok(None),
-      };
+    match ancestors.find(|n| {
+      let Ok(has_attribute) = n.has_attribute(AId::Fill);
 
-      {
-        let Ok(explicit_value) = convert_paint(
-          node,
-          value,
-          AId::Fill,
-          bounds,
-          state,
-          &mut sub_opacity,
-          cache,
-        );
+      matches!(has_attribute, crate::Presence::Present)
+    }) {
+      Some(ancestor) => match inherited_fill(node, ancestor, bounds, &mut context) {
+        Ok(None) => return Ok(None),
+        Ok(Some(pair)) => pair,
+      },
+      None => {
+        let Ok(black) = Color::black();
 
-        match explicit_value {
-          Some(value_2) => value_2,
-          None => return Ok(None),
-        }
+        (Paint::Color(black), None)
       }
-    }
-    None => {
-      let Ok(black) = Color::black();
-
-      (Paint::Color(black), None)
     }
   };
 
+  finish_fill(node, paint, context_element, sub_opacity)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
+  )
+)]
+fn inherited_fill(
+  node: SvgNode,
+  ancestor: SvgNode,
+  bounds: ObjectBounds,
+  context: &mut PaintContext,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  let Ok(attribute) = ancestor.attribute(AId::Fill);
+  let value: &str = match attribute {
+    Some(value) => value,
+    None => return Ok(None),
+  };
+  let Ok(explicit_value) = convert_paint(
+    node,
+    PaintQuery {
+      value,
+      aid: AId::Fill,
+      bounds,
+    },
+    context.state,
+    context.opacity,
+    context.cache,
+  );
+
+  Ok(match explicit_value {
+    Some(value_2) => Some(value_2),
+    None => None,
+  })
+}
+
+fn finish_fill(
+  node: SvgNode,
+  paint: Paint,
+  context_element: Option<ContextElement>,
+  sub_opacity: Opacity,
+) -> core::result::Result<Option<Fill>, console_core_never::Never> {
   let Ok(find_attribute) = node.find_attribute::<Opacity>(AId::FillOpacity);
   let fill_opacity = match find_attribute {
     ::core::option::Option::Some(present) => present,
     ::core::option::Option::None => Opacity::ONE,
   };
-
   let Ok(node_find_attribute) = node.find_attribute(AId::FillRule);
+  let rule = match node_find_attribute {
+    ::core::option::Option::Some(explicit_present) => explicit_present,
+    ::core::option::Option::None => crate::tree::FillRule::NonZero,
+  };
 
   Ok(Some(Fill {
     paint,
     opacity: sub_opacity * fill_opacity,
-    rule: match node_find_attribute {
-      ::core::option::Option::Some(explicit_present) => explicit_present,
-      ::core::option::Option::None => crate::tree::FillRule::NonZero,
-    },
+    rule,
     context_element,
   }))
 }
@@ -159,55 +207,154 @@ pub(crate) fn resolve_stroke(
   cache: &mut converter::Cache,
 ) -> core::result::Result<Option<Stroke>, console_core_never::Never> {
   match state.paint_scope {
-    super::converter::PaintScope::ClipOutline => {
-      return Ok(None);
-    }
-    super::converter::PaintScope::Normal => {}
+    super::converter::PaintScope::ClipOutline => Ok(None),
+    super::converter::PaintScope::Normal => painted_stroke(node, bounds, state, cache),
   }
+}
 
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Pattern children consume the element depth budget before resolving any further strokes"
+  )
+)]
+fn painted_stroke(
+  node: SvgNode,
+  bounds: ObjectBounds,
+  state: &converter::State,
+  cache: &mut converter::Cache,
+) -> core::result::Result<Option<Stroke>, console_core_never::Never> {
+  let authored = match stroke_paint(node, bounds, state, cache) {
+    Ok(None) => return Ok(None),
+    Ok(Some(authored)) => authored,
+  };
+
+  assemble_stroke(node, state, authored)
+}
+
+struct StrokePaint {
+  paint: Paint,
+  context_element: Option<ContextElement>,
+  sub_opacity: Opacity,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
+  )
+)]
+fn stroke_paint(
+  node: SvgNode,
+  bounds: ObjectBounds,
+  state: &converter::State,
+  cache: &mut converter::Cache,
+) -> core::result::Result<Option<StrokePaint>, console_core_never::Never> {
   let mut sub_opacity = Opacity::ONE;
   let Ok(mut ancestors) = node.ancestors();
-  let (paint, context_element) = match ancestors.find(|n| {
-    let Ok(has_attribute) = n.has_attribute(AId::Stroke);
+  let (paint, context_element) = {
+    let mut context = PaintContext {
+      state,
+      opacity: &mut sub_opacity,
+      cache,
+    };
 
-    matches!(has_attribute, crate::Presence::Present)
-  }) {
-    Some(n) => {
-      let Ok(attribute) = n.attribute(AId::Stroke);
-      let value: &str = match attribute {
-        Some(value) => value,
-        None => return Ok(None),
-      };
+    match ancestors.find(|ancestor| {
+      let Ok(has_attribute) = ancestor.has_attribute(AId::Stroke);
 
-      {
-        let Ok(explicit_value) = convert_paint(
-          node,
-          value,
-          AId::Stroke,
-          bounds,
-          state,
-          &mut sub_opacity,
-          cache,
-        );
-
-        match explicit_value {
-          Some(value_2) => value_2,
-          None => return Ok(None),
-        }
-      }
-    }
-    None => {
-      return Ok(None);
+      matches!(has_attribute, crate::Presence::Present)
+    }) {
+      Some(ancestor) => match inherited_stroke(node, ancestor, bounds, &mut context) {
+        Ok(None) => return Ok(None),
+        Ok(Some(pair)) => pair,
+      },
+      None => return Ok(None),
     }
   };
 
+  Ok(Some(StrokePaint {
+    paint,
+    context_element,
+    sub_opacity,
+  }))
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
+  )
+)]
+fn inherited_stroke(
+  node: SvgNode,
+  ancestor: SvgNode,
+  bounds: ObjectBounds,
+  context: &mut PaintContext,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  let Ok(attribute) = ancestor.attribute(AId::Stroke);
+  let value: &str = match attribute {
+    Some(value) => value,
+    None => return Ok(None),
+  };
+  let Ok(explicit_value) = convert_paint(
+    node,
+    PaintQuery {
+      value,
+      aid: AId::Stroke,
+      bounds,
+    },
+    context.state,
+    context.opacity,
+    context.cache,
+  );
+
+  Ok(match explicit_value {
+    Some(value_2) => Some(value_2),
+    None => None,
+  })
+}
+
+fn assemble_stroke(
+  node: SvgNode,
+  state: &converter::State,
+  authored: StrokePaint,
+) -> core::result::Result<Option<Stroke>, console_core_never::Never> {
   let Ok(resolve_valid_length) =
     node.resolve_valid_length(AId::StrokeWidth, state, crate::UserLength(1.0));
   let width = match resolve_valid_length {
     Some(value) => value,
     None => return Ok(None),
   };
+  let Ok(miterlimit) = stroke_miterlimit(node);
+  let Ok(node_find_attribute) = node.find_attribute::<Opacity>(AId::StrokeOpacity);
+  let stroke_opacity = match node_find_attribute {
+    ::core::option::Option::Some(present) => present,
+    ::core::option::Option::None => Opacity::ONE,
+  };
+  let Ok(dasharray) = conv_dasharray(node, state);
+  let Ok(dashoffset) = node.resolve_length(AId::StrokeDashoffset, state, crate::UserLength(0.0));
+  let Ok(linecap) = stroke_linecap(node);
+  let Ok(linejoin) = stroke_linejoin(node);
 
+  Ok(Some(Stroke {
+    paint: authored.paint,
+    dasharray,
+    dashoffset: crate::StrokeDashOffset(dashoffset),
+    miterlimit,
+    opacity: authored.sub_opacity * stroke_opacity,
+    width,
+    linecap,
+    linejoin,
+    context_element: authored.context_element,
+  }))
+}
+
+fn stroke_miterlimit(
+  node: SvgNode,
+) -> core::result::Result<StrokeMiterlimit, console_core_never::Never> {
   let Ok(find_attribute) = node.find_attribute(AId::StrokeMiterlimit);
   let miterlimit = match find_attribute {
     ::core::option::Option::Some(present) => present,
@@ -222,43 +369,95 @@ pub(crate) fn resolve_stroke(
     | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
     | ::core::option::Option::None => miterlimit,
   };
-  let Ok(miterlimit_3) = StrokeMiterlimit::new(miterlimit_2);
 
-  let Ok(node_find_attribute) = node.find_attribute::<Opacity>(AId::StrokeOpacity);
-  let stroke_opacity = match node_find_attribute {
-    ::core::option::Option::Some(present) => present,
-    ::core::option::Option::None => Opacity::ONE,
+  StrokeMiterlimit::new(miterlimit_2)
+}
+
+fn stroke_linecap(node: SvgNode) -> core::result::Result<LineCap, console_core_never::Never> {
+  let Ok(explicit_value) = node.find_attribute(AId::StrokeLinecap);
+
+  Ok(match explicit_value {
+    ::core::option::Option::Some(explicit_present) => explicit_present,
+    ::core::option::Option::None => crate::tree::LineCap::Butt,
+  })
+}
+
+fn stroke_linejoin(node: SvgNode) -> core::result::Result<LineJoin, console_core_never::Never> {
+  let Ok(explicit_value) = node.find_attribute(AId::StrokeLinejoin);
+
+  Ok(match explicit_value {
+    ::core::option::Option::Some(explicit_present) => explicit_present,
+    ::core::option::Option::None => crate::tree::LineJoin::Miter,
+  })
+}
+
+struct PaintQuery<'a> {
+  value: &'a str,
+  aid: AId,
+  bounds: ObjectBounds,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
+  )
+)]
+fn convert_paint(
+  node: SvgNode,
+  query: PaintQuery,
+  state: &converter::State,
+  opacity: &mut Opacity,
+  cache: &mut converter::Cache,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  let paint = match console_core_scalable_vector_graphics_values::Paint::from_str(query.value) {
+    Ok(paint) => paint,
+    Err(problem) => {
+      let recovered = match invalid_paint(query.aid, query.value, &problem) {
+        Ok(None) => return Ok(None),
+        Ok(Some(paint)) => paint,
+      };
+
+      recovered
+    }
   };
 
-  let Ok(dasharray) = conv_dasharray(node, state);
-  let Ok(dashoffset) = node.resolve_length(AId::StrokeDashoffset, state, crate::UserLength(0.0));
-  let stroke = Stroke {
-    paint,
-    dasharray,
-    dashoffset: crate::StrokeDashOffset(dashoffset),
-    miterlimit: miterlimit_3,
-    opacity: sub_opacity * stroke_opacity,
-    width,
-    linecap: {
-      let Ok(explicit_value) = node.find_attribute(AId::StrokeLinecap);
-
-      match explicit_value {
-        ::core::option::Option::Some(explicit_present) => explicit_present,
-        ::core::option::Option::None => crate::tree::LineCap::Butt,
-      }
-    },
-    linejoin: {
-      let Ok(explicit_value) = node.find_attribute(AId::StrokeLinejoin);
-
-      match explicit_value {
-        ::core::option::Option::Some(explicit_present) => explicit_present,
-        ::core::option::Option::None => crate::tree::LineJoin::Miter,
-      }
-    },
-    context_element,
+  let mut context = PaintContext {
+    state,
+    opacity,
+    cache,
   };
 
-  Ok(Some(stroke))
+  authored_paint(node, query, &mut context, paint)
+}
+
+struct PaintContext<'a, 'state, 'cache> {
+  state: &'a converter::State<'state>,
+  opacity: &'a mut Opacity,
+  cache: &'a mut converter::Cache<'cache>,
+}
+
+fn invalid_paint<Problem: core::fmt::Display>(
+  aid: AId,
+  value: &str,
+  problem: &Problem,
+) -> core::result::Result<
+  Option<console_core_scalable_vector_graphics_values::Paint<'static>>,
+  console_core_never::Never,
+> {
+  console_core_logging::warn!("Invalid SVG paint for {aid}: {value:?}: {problem}");
+
+  match Equality::from(aid == AId::Fill) {
+    Equality::Equal => {
+      let Ok(black) = console_core_scalable_vector_graphics_values::Color::black();
+
+      Ok(Some(
+        console_core_scalable_vector_graphics_values::Paint::Color(black),
+      ))
+    }
+    Equality::Unequal => Ok(None),
+  }
 }
 
 #[cfg_attr(
@@ -268,78 +467,150 @@ pub(crate) fn resolve_stroke(
     reason = "A pattern can reenter style resolution only through a guarded child conversion"
   )
 )]
-fn convert_paint(
+fn authored_paint(
   node: SvgNode,
-  value: &str,
-  aid: AId,
-  bounds: ObjectBounds,
-  state: &converter::State,
-  opacity: &mut Opacity,
-  cache: &mut converter::Cache,
+  query: PaintQuery,
+  context: &mut PaintContext,
+  paint: console_core_scalable_vector_graphics_values::Paint,
 ) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
-  let paint = match console_core_scalable_vector_graphics_values::Paint::from_str(value) {
-    Ok(paint) => paint,
-    Err(problem) => {
-      console_core_logging::warn!("Invalid SVG paint for {aid}: {value:?}: {problem}");
+  match paint {
+    console_core_scalable_vector_graphics_values::Paint::None => Ok(None),
+    console_core_scalable_vector_graphics_values::Paint::Inherit => Ok(None),
+    console_core_scalable_vector_graphics_values::Paint::ContextFill => {
+      context_fill_paint(context.state)
+    }
+    console_core_scalable_vector_graphics_values::Paint::ContextStroke => {
+      context_stroke_paint(context.state)
+    }
+    console_core_scalable_vector_graphics_values::Paint::CurrentColor
+    | console_core_scalable_vector_graphics_values::Paint::Color(_)
+    | console_core_scalable_vector_graphics_values::Paint::FuncIRI(_, _) => {
+      color_or_iri_paint(node, query, context, paint)
+    }
+  }
+}
 
-      match Equality::from(aid == AId::Fill) {
-        Equality::Equal => {
-          let Ok(black) = console_core_scalable_vector_graphics_values::Color::black();
+fn context_fill_paint(
+  state: &converter::State,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  Ok(state
+    .context_paint
+    .fill
+    .clone()
+    .map(|fill| (fill.paint, fill.context_element)))
+}
 
-          console_core_scalable_vector_graphics_values::Paint::Color(black)
-        }
-        Equality::Unequal => return Ok(None),
-      }
+fn context_stroke_paint(
+  state: &converter::State,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  Ok(state
+    .context_paint
+    .stroke
+    .clone()
+    .map(|stroke| (stroke.paint, stroke.context_element)))
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "A pattern can reenter style resolution only through a guarded child conversion"
+  )
+)]
+fn color_or_iri_paint(
+  node: SvgNode,
+  query: PaintQuery,
+  context: &mut PaintContext,
+  paint: console_core_scalable_vector_graphics_values::Paint,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  match paint {
+    console_core_scalable_vector_graphics_values::Paint::CurrentColor => {
+      current_color_pair(node, context.opacity)
+    }
+    console_core_scalable_vector_graphics_values::Paint::Color(svg_color) => {
+      let Ok(paint_2) = solid_color_paint(svg_color, context.opacity);
+
+      Ok(paint_2.map(|color| (color, None)))
+    }
+    console_core_scalable_vector_graphics_values::Paint::FuncIRI(id, fallback) => func_iri_paint(
+      node,
+      query,
+      IriPaint { id, fallback },
+      context,
+    ),
+    console_core_scalable_vector_graphics_values::Paint::None
+    | console_core_scalable_vector_graphics_values::Paint::Inherit
+    | console_core_scalable_vector_graphics_values::Paint::ContextFill
+    | console_core_scalable_vector_graphics_values::Paint::ContextStroke => {
+      simple_context_paint(context.state, paint)
+    }
+  }
+}
+
+struct IriPaint<'a> {
+  id: &'a str,
+  fallback: Option<console_core_scalable_vector_graphics_values::PaintFallback>,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "A pattern can reenter style resolution only through a guarded child conversion"
+  )
+)]
+fn func_iri_paint(
+  node: SvgNode,
+  query: PaintQuery,
+  iri: IriPaint,
+  context: &mut PaintContext,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  let Ok(linked) = resolve_linked_paint(
+    node,
+    PaintLink {
+      id: iri.id,
+      attribute: query.aid,
+      bounds: query.bounds,
+    },
+    context,
+  );
+  let paint_3 = match linked {
+    LinkedPaint::Resolved(paint_2) => Some(paint_2),
+    LinkedPaint::InvalidTarget => None,
+    LinkedPaint::Unavailable => {
+      let Ok(authored_fallback) = from_fallback(node, iri.fallback, context.opacity);
+
+      authored_fallback
     }
   };
 
-  Ok(match paint {
-    console_core_scalable_vector_graphics_values::Paint::None => None,
-    console_core_scalable_vector_graphics_values::Paint::Inherit => None,
-    console_core_scalable_vector_graphics_values::Paint::ContextFill => state
-      .context_paint
-      .fill
-      .clone()
-      .map(|f| (f.paint, f.context_element)),
-    console_core_scalable_vector_graphics_values::Paint::ContextStroke => state
-      .context_paint
-      .stroke
-      .clone()
-      .map(|s| (s.paint, s.context_element)),
-    console_core_scalable_vector_graphics_values::Paint::CurrentColor => {
-      let Ok(find_attribute) = node.find_attribute(AId::Color);
-      let svg_color: console_core_scalable_vector_graphics_values::Color = match find_attribute {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => {
-          let Ok(black) = console_core_scalable_vector_graphics_values::Color::black();
+  Ok(paint_3.map(|resolved| (resolved, None)))
+}
 
-          black
-        }
-      };
-      let (color, alpha) = svg_color.split_alpha();
-      *opacity = alpha;
-      Some((Paint::Color(color), None))
-    }
-    console_core_scalable_vector_graphics_values::Paint::Color(svg_color) => {
-      let (color, alpha) = svg_color.split_alpha();
-      *opacity = alpha;
-      Some((Paint::Color(color), None))
-    }
-    console_core_scalable_vector_graphics_values::Paint::FuncIRI(id, fallback) => {
-      let Ok(linked) = resolve_linked_paint(node, id, aid, bounds, state, opacity, cache);
-      let paint_3 = match linked {
-        LinkedPaint::Resolved(paint_2) => Some(paint_2),
-        LinkedPaint::InvalidTarget => None,
-        LinkedPaint::Unavailable => {
-          let Ok(authored_fallback) = from_fallback(node, fallback, opacity);
+fn current_color_pair(
+  node: SvgNode,
+  opacity: &mut Opacity,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  let Ok(paint) = current_color_paint(node, opacity);
 
-          authored_fallback
-        }
-      };
+  Ok(paint.map(|color| (color, None)))
+}
 
-      paint_3.map(|resolved| (resolved, None))
+fn simple_context_paint(
+  state: &converter::State,
+  paint: console_core_scalable_vector_graphics_values::Paint,
+) -> core::result::Result<Option<(Paint, Option<ContextElement>)>, console_core_never::Never> {
+  match paint {
+    console_core_scalable_vector_graphics_values::Paint::None
+    | console_core_scalable_vector_graphics_values::Paint::Inherit => Ok(None),
+    console_core_scalable_vector_graphics_values::Paint::ContextFill => context_fill_paint(state),
+    console_core_scalable_vector_graphics_values::Paint::ContextStroke => {
+      context_stroke_paint(state)
     }
-  })
+    console_core_scalable_vector_graphics_values::Paint::CurrentColor
+    | console_core_scalable_vector_graphics_values::Paint::Color(_)
+    | console_core_scalable_vector_graphics_values::Paint::FuncIRI(_, _) => Ok(None),
+  }
 }
 
 enum LinkedPaint {
@@ -348,24 +619,26 @@ enum LinkedPaint {
   Unavailable,
 }
 
+struct PaintLink<'a> {
+  id: &'a str,
+  attribute: AId,
+  bounds: ObjectBounds,
+}
+
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "Paint-server targets consume the element conversion depth limit"
+    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
   )
 )]
 fn resolve_linked_paint(
   node: SvgNode,
-  id: &str,
-  attribute: AId,
-  bounds: ObjectBounds,
-  state: &converter::State,
-  opacity: &mut Opacity,
-  cache: &mut converter::Cache,
+  link: PaintLink,
+  context: &mut PaintContext,
 ) -> Result<LinkedPaint, console_core_never::Never> {
   let Ok(document) = node.document();
-  let Ok(reference) = document.element_by_id(id);
+  let Ok(reference) = document.element_by_id(link.id);
   let target = match reference {
     Some(target) => target,
     None => return Ok(LinkedPaint::Unavailable),
@@ -376,33 +649,67 @@ fn resolve_linked_paint(
     None => return Ok(LinkedPaint::InvalidTarget),
   };
 
-  match tag.is_paint_server() {
-    Ok(crate::IsPaintServerAnswer::Yes) => {}
-    Ok(crate::IsPaintServerAnswer::No) => {
-      console_core_logging::warn!("'{tag}' cannot be used to {attribute} a shape.");
+  linked_paint_server(link, target, tag, context)
+}
 
-      return Ok(LinkedPaint::InvalidTarget);
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Paint-server targets consume the element conversion depth limit"
+  )
+)]
+fn linked_paint_server(
+  link: PaintLink,
+  target: SvgNode,
+  tag: super::svgtree::EId,
+  context: &mut PaintContext,
+) -> Result<LinkedPaint, console_core_never::Never> {
+  match tag.is_paint_server() {
+    Ok(crate::IsPaintServerAnswer::Yes) => converted_paint_server(link, target, context),
+    Ok(crate::IsPaintServerAnswer::No) => {
+      console_core_logging::warn!("'{tag}' cannot be used to {} a shape.", link.attribute);
+
+      Ok(LinkedPaint::InvalidTarget)
     }
   }
+}
 
-  match paint_server::convert(target, state, cache) {
-    Ok(Some(paint_server::ServerOrColor::Server(paint))) => {
-      let Ok(units) = paint.units();
-
-      match (bounds, units) {
-        (ObjectBounds::Absent, Units::ObjectBoundingBox) => Ok(LinkedPaint::Unavailable),
-        (_, _) => Ok(LinkedPaint::Resolved(paint)),
-      }
-    }
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Paint-server targets consume the element conversion depth limit"
+  )
+)]
+fn converted_paint_server(
+  link: PaintLink,
+  target: SvgNode,
+  context: &mut PaintContext,
+) -> Result<LinkedPaint, console_core_never::Never> {
+  match paint_server::convert(target, context.state, context.cache) {
+    Ok(Some(paint_server::ServerOrColor::Server(paint))) => server_for_bounds(link.bounds, paint),
     Ok(Some(paint_server::ServerOrColor::Color {
       color,
       opacity: alpha,
     })) => {
-      *opacity = alpha;
+      *context.opacity = alpha;
 
       Ok(LinkedPaint::Resolved(Paint::Color(color)))
     }
     Ok(None) => Ok(LinkedPaint::Unavailable),
+  }
+}
+
+fn server_for_bounds(
+  bounds: ObjectBounds,
+  paint: Paint,
+) -> Result<LinkedPaint, console_core_never::Never> {
+  let Ok(units) = paint.units();
+
+  match (bounds, units) {
+    (ObjectBounds::Absent, Units::ObjectBoundingBox) => Ok(LinkedPaint::Unavailable),
+    (_, _) => Ok(LinkedPaint::Resolved(paint)),
   }
 }
 
@@ -411,34 +718,57 @@ fn from_fallback(
   fallback: Option<console_core_scalable_vector_graphics_values::PaintFallback>,
   opacity: &mut Opacity,
 ) -> core::result::Result<Option<Paint>, console_core_never::Never> {
-  Ok(
-    match match fallback {
-      Some(value) => value,
-      None => return Ok(None),
-    } {
-      console_core_scalable_vector_graphics_values::PaintFallback::None => None,
-      console_core_scalable_vector_graphics_values::PaintFallback::CurrentColor => {
-        let Ok(find_attribute) = node.find_attribute(AId::Color);
-        let svg_color: console_core_scalable_vector_graphics_values::Color = match find_attribute
-        {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => {
-            let Ok(black) = console_core_scalable_vector_graphics_values::Color::black();
+  let fallback_2 = match fallback {
+    Some(value) => value,
+    None => return Ok(None),
+  };
 
-            black
-          }
-        };
-        let (color, alpha) = svg_color.split_alpha();
-        *opacity = alpha;
-        Some(Paint::Color(color))
-      }
-      console_core_scalable_vector_graphics_values::PaintFallback::Color(svg_color) => {
-        let (color, alpha) = svg_color.split_alpha();
-        *opacity = alpha;
-        Some(Paint::Color(color))
-      }
-    },
-  )
+  fallback_paint(node, fallback_2, opacity)
+}
+
+fn fallback_paint(
+  node: SvgNode,
+  fallback: console_core_scalable_vector_graphics_values::PaintFallback,
+  opacity: &mut Opacity,
+) -> core::result::Result<Option<Paint>, console_core_never::Never> {
+  match fallback {
+    console_core_scalable_vector_graphics_values::PaintFallback::None => Ok(None),
+    console_core_scalable_vector_graphics_values::PaintFallback::CurrentColor => {
+      current_color_paint(node, opacity)
+    }
+    console_core_scalable_vector_graphics_values::PaintFallback::Color(svg_color) => {
+      solid_color_paint(svg_color, opacity)
+    }
+  }
+}
+
+fn current_color_paint(
+  node: SvgNode,
+  opacity: &mut Opacity,
+) -> core::result::Result<Option<Paint>, console_core_never::Never> {
+  let Ok(find_attribute) = node.find_attribute(AId::Color);
+  let svg_color: console_core_scalable_vector_graphics_values::Color = match find_attribute {
+    ::core::option::Option::Some(option_value) => option_value,
+    ::core::option::Option::None => {
+      let Ok(black) = console_core_scalable_vector_graphics_values::Color::black();
+
+      black
+    }
+  };
+  let (color, alpha) = svg_color.split_alpha();
+  *opacity = alpha;
+
+  Ok(Some(Paint::Color(color)))
+}
+
+fn solid_color_paint(
+  svg_color: console_core_scalable_vector_graphics_values::Color,
+  opacity: &mut Opacity,
+) -> core::result::Result<Option<Paint>, console_core_never::Never> {
+  let (color, alpha) = svg_color.split_alpha();
+  *opacity = alpha;
+
+  Ok(Some(Paint::Color(color)))
 }
 
 fn conv_dasharray(
@@ -460,24 +790,38 @@ fn conv_dasharray(
     None => return Ok(None),
   };
 
+  accepted_dasharray(list)
+}
+
+fn accepted_dasharray(
+  list: Vec<f32>,
+) -> core::result::Result<Option<Vec<f32>>, console_core_never::Never> {
   match crate::LengthValidity::from(list.iter().all(|length| length.is_sign_positive())) {
     crate::LengthValidity::Valid => {}
     crate::LengthValidity::Invalid => return Ok(None),
   }
 
-  {
-    let mut sum: f32 = 0.0;
+  let Ok(sum) = dash_sum(&list);
 
-    for n in list.iter() {
-      sum += *n;
-    }
+  match sum {
+    crate::ZeroProximity::NearZero => Ok(None),
+    crate::ZeroProximity::Nonzero => even_dasharray(list),
+  }
+}
 
-    match crate::ApproxZeroUlps::zero_proximity(&sum, 4) {
-      crate::ZeroProximity::NearZero => return Ok(None),
-      crate::ZeroProximity::Nonzero => {}
-    }
+fn dash_sum(list: &[f32]) -> core::result::Result<crate::ZeroProximity, console_core_never::Never> {
+  let mut sum: f32 = 0.0;
+
+  for n in list.iter() {
+    sum += *n;
   }
 
+  Ok(crate::ApproxZeroUlps::zero_proximity(&sum, 4))
+}
+
+fn even_dasharray(
+  list: Vec<f32>,
+) -> core::result::Result<Option<Vec<f32>>, console_core_never::Never> {
   match ::core::cmp::Ord::cmp(
     &::core::convert::identity(list.len().wrapping_rem(2)),
     &::core::convert::identity(0),
@@ -485,10 +829,8 @@ fn conv_dasharray(
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       let mut tmp_list = list.clone();
       tmp_list.extend_from_slice(&list);
-      return Ok(Some(tmp_list));
+      Ok(Some(tmp_list))
     }
-    ::core::cmp::Ordering::Equal => {}
+    ::core::cmp::Ordering::Equal => Ok(Some(list)),
   }
-
-  Ok(Some(list))
 }

@@ -797,7 +797,7 @@ fn run_layout(
     for (idx, layer) in layering.layers().iter().enumerate() {
         let max_h = layer
             .iter()
-            .filter_map(|&graph_ix| g.node_label_by_ix(graph_ix).map(|node| node.height))
+            .flat_map(|&graph_ix| g.node_label_by_ix(graph_ix).map(|node| node.height))
             .fold(0.0_f64, f64::max);
         let y = prev_y + max_h / 2.0;
 

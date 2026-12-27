@@ -1,21 +1,28 @@
 //! What the add-on is made of.
 //!
-//! The files under `web/` are carried inside the program that packs them, so
+//! The web assets and compiled TypeScript travel inside the packer, so
 //! the device has one thing to install and nothing to install it from. They
-//! are read from this crate at the moment it is compiled, which on this desktop
+//! are read at the moment it is compiled, which on this desktop
 //! is `console apply` on the machine itself.
 
 use console_core_bytes::hex::{self, Case};
 use console_core_checksums::sha256::Sha256;
 use console_core_never::Never;
 
+#[path = "../../../generated/console-browser-scripts/extension/around.rs"]
+mod around;
+#[path = "../../../generated/console-browser-scripts/extension/browser.rs"]
+mod browser;
+#[path = "../../../generated/console-browser-scripts/extension/pad.rs"]
+mod pad;
+
 pub const FILES: [(&str, &str); 7] = [
   ("manifest.json", include_str!("../web/manifest.json")),
-  ("browser.js", include_str!("../web/browser.js")),
-  ("pad.js", include_str!("../web/pad.js")),
+  ("browser.js", browser::SCRIPT),
+  ("pad.js", pad::SCRIPT),
   ("pad.css", include_str!("../web/pad.css")),
   ("new.html", include_str!("../web/new.html")),
-  ("around.js", include_str!("../web/around.js")),
+  ("around.js", around::SCRIPT),
   ("around.json", include_str!("../web/around.json")),
 ];
 
@@ -24,13 +31,13 @@ const PAD_WASM_NAME: &str = "pad.wasm";
 const PAD_WASM: &[u8] = include_bytes!("../web/pad.wasm");
 
 pub fn with_host_selector(palette: &str) -> Result<Option<String>, Never> {
-  Ok(match Membership::from(palette.contains(":host, :root")) {
-    Membership::Included => Some(palette.to_string()),
-    Membership::Excluded => match Membership::from(palette.contains(":root")) {
-      Membership::Included => Some(palette.replace(":root", ":host, :root")),
-      Membership::Excluded => None,
-    },
-  })
+  const SELECTORS: &str = ":host, :root";
+  Ok(palette.find(":root").map(|_| {
+    palette.find(SELECTORS).map_or_else(
+      || palette.replace(":root", SELECTORS),
+      |_| palette.to_owned(),
+    )
+  }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,22 +76,9 @@ pub fn hash(palette: &str) -> Result<String, Never> {
   hex::encode(&digest, Case::Lower)
 }
 
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use std::error::Error;
 
@@ -171,7 +165,7 @@ mod tests {
         include_str!("../../../tools/browser-scripts/src/extension/around.ts"),
       ),
     ];
-    let assets = FILES.into_iter().filter(|(name, _)| !name.ends_with(".js"));
+    let assets = FILES.into_iter().reject(|(name, _)| name.ends_with(".js"));
 
     for (name, body) in assets.chain(scripts) {
       for line in body.lines() {

@@ -1,0 +1,45 @@
+[package]
+name = "console-notifications-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_notifications_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "console-notify"
+path = "src/bin/console-notify.rs"
+
+[dependencies]
+console-notifications-client = { workspace = true, features = ["placement"] }
+console-core-arithmetic.workspace = true
+console-compositor.workspace = true
+console-concurrency.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-fonts.workspace = true
+console-bus.workspace = true
+console-operating-system.workspace = true
+console-core-number-conversion.workspace = true
+console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
+console-core-geometry.workspace = true
+console-core-shapes.workspace = true
+console-draw-painting.workspace = true
+console-draw-surface.workspace = true
+console-core-places = { workspace = true }
+console-core-iteration.workspace = true
+console-core-time.workspace = true
+console-core-never.workspace = true
+console-waiting.workspace = true
+console-onscreen.workspace = true
+console-core-atomic-writes.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-core-temporary-directories.workspace = true

@@ -1,6 +1,8 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_iteration::reject::*;
+
 extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_lexer;
@@ -133,7 +135,7 @@ fn stable_core_prelude(cx: &LateContext<'_>) -> Option<()> {
             *offset += token.len as usize;
             Some((token.kind, &source[start..*offset]))
         })
-        .filter_map(|(kind, text)| {
+        .flat_map(|(kind, text)| {
             (!matches!(
                 kind,
                 TokenKind::Whitespace
@@ -436,7 +438,7 @@ fn name_fallback<'tcx>(
             let remainder = adt
                 .variants()
                 .iter()
-                .filter(|candidate| !covered.contains(&candidate.def_id))
+                .reject(|candidate| covered.contains(&candidate.def_id))
                 .map(|candidate| format!("{payload_prefix}::{}", candidate.name))
                 .collect::<Vec<_>>();
             if !remainder.is_empty() {

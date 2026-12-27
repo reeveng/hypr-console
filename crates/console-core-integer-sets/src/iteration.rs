@@ -1,5 +1,7 @@
 //! Iteration clips stored pages and walks gaps within the declared domain.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{Continuity, Domain, Emptiness, InDomain, Presence, U32Set};
 use alloc::collections::VecDeque;
 use console_core_never::Never;
@@ -98,9 +100,9 @@ pub(super) fn values<T: Domain>(
         .flat_map(|bounds_3| {
           let Ok(values) = T::ordered_values_range(bounds_3.typed);
 
-          values.filter(move |value| bounds_3.raw.contains(value))
+          values.reject(move |value| !bounds_3.raw.contains(value))
         })
-        .filter(move |value| matches!(set.contains(*value), Ok(Presence::Absent)));
+        .reject(move |value| !matches!(set.contains(*value), Ok(Presence::Absent)));
 
       Values::Domain(domain)
     }
@@ -254,10 +256,10 @@ impl<I: Iterator<Item = RangeInclusive<u32>>> Iterator for Complement<I> {
       }
 
       let gap = match excluded.start().cmp(&first) {
-        Ordering::Greater => Some(first..=excluded.start().saturating_sub(1)),
+        Ordering::Greater => Some(first..=excluded.start().within_limits_subtract(1)),
         Ordering::Less | Ordering::Equal => None,
       };
-      let after = excluded.end().checked_add(1).filter(|value| *value <= last);
+      let after = excluded.end().checked_add(1).reject(|value| *value > last);
 
       match gap {
         Some(range) => {

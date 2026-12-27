@@ -94,20 +94,108 @@ pub fn ways(entry: &Entry) -> Result<Vec<FileAction>, Never> {
     None => Ok(None),
   };
   let Ok(location) = entry.kind();
-  let editable = editor.is_some();
+
+  collect_ways(DeedFit {
+    still,
+    packed,
+    location,
+    editable: Editable::from(editor.is_some()),
+  })
+}
+
+struct DeedFit {
+  still: Still,
+  packed: Packed,
+  location: crate::places::Is,
+  editable: Editable,
+}
+
+#[derive(Clone, Copy)]
+enum Editable {
+  Yes,
+  No,
+}
+
+impl From<bool> for Editable {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+enum Keep {
+  Yes,
+  No,
+}
+
+fn collect_ways(fit: DeedFit) -> Result<Vec<FileAction>, Never> {
   let mut ways: Vec<FileAction> = Vec::new();
 
   for deed in EVERY {
     let wants = deed.wants()?;
-    let allowed = (location == crate::places::Is::AFile || wants == Wants::Anything)
-      && (wants != Wants::APicture || still == Still::APicture)
-      && (wants != Wants::AnArchive || packed == Packed::AnArchive)
-      && (wants != Wants::AnEditor || editable);
+    let Ok(kept) = kept(fit.location, wants, &fit);
 
-    ways.extend(allowed.then_some(deed));
+    match kept {
+      Keep::Yes => ways.push(deed),
+      Keep::No => {}
+    }
   }
 
   Ok(ways)
+}
+
+fn kept(location: crate::places::Is, wants: Wants, fit: &DeedFit) -> Result<Keep, Never> {
+  let Ok(file) = file_scope(location, wants);
+  let Ok(picture) = picture_scope(wants, fit.still);
+  let Ok(archive) = archive_scope(wants, fit.packed);
+  let Ok(editor) = editor_scope(wants, fit.editable);
+  let Ok(with_picture) = both(file, picture);
+  let Ok(with_archive) = both(with_picture, archive);
+
+  both(with_archive, editor)
+}
+
+fn file_scope(location: crate::places::Is, wants: Wants) -> Result<Keep, Never> {
+  Ok(match (location, wants) {
+    (crate::places::Is::AFile, _) | (_, Wants::Anything) => Keep::Yes,
+    (
+      crate::places::Is::AFolder,
+      Wants::APicture | Wants::AnArchive | Wants::AnEditor | Wants::AFile,
+    ) => Keep::No,
+  })
+}
+
+fn picture_scope(wants: Wants, still: Still) -> Result<Keep, Never> {
+  Ok(match (wants, still) {
+    (Wants::APicture, Still::APicture)
+    | (Wants::AnArchive | Wants::AnEditor | Wants::AFile | Wants::Anything, _) => Keep::Yes,
+    (Wants::APicture, Still::NotOne) => Keep::No,
+  })
+}
+
+fn archive_scope(wants: Wants, packed: Packed) -> Result<Keep, Never> {
+  Ok(match (wants, packed) {
+    (Wants::AnArchive, Packed::AnArchive)
+    | (Wants::APicture | Wants::AnEditor | Wants::AFile | Wants::Anything, _) => Keep::Yes,
+    (Wants::AnArchive, Packed::NotOne) => Keep::No,
+  })
+}
+
+fn editor_scope(wants: Wants, editable: Editable) -> Result<Keep, Never> {
+  Ok(match (wants, editable) {
+    (Wants::AnEditor, Editable::Yes)
+    | (Wants::APicture | Wants::AnArchive | Wants::AFile | Wants::Anything, _) => Keep::Yes,
+    (Wants::AnEditor, Editable::No) => Keep::No,
+  })
+}
+
+fn both(left: Keep, right: Keep) -> Result<Keep, Never> {
+  Ok(match (left, right) {
+    (Keep::Yes, Keep::Yes) => Keep::Yes,
+    (Keep::No, Keep::Yes | Keep::No) | (Keep::Yes, Keep::No) => Keep::No,
+  })
 }
 
 pub const EVERY: [FileAction; 12] = [

@@ -87,6 +87,10 @@
 //! `true` and `false`. So the names are turned into the file's words on the way
 //! out and read back into names on the way in, and no caller sees a bare boolean.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -113,7 +117,7 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_state_machine::Machine;
 use console_core_time::MonotonicClock;
-use console_events::subscription::{LocalSubscriptions, Received, Subscriber};
+use console_events_client::subscription::{LocalSubscriptions, Received, Subscriber};
 use console_program_contract::EventGroup;
 use console_program_lifetime::{Children, Detached, LocalChildren, let_go};
 use console_response_times::{LocalTiming, Note, TimingSources, Wait, Waiting, observation};
@@ -122,6 +126,7 @@ use console_waiting::{Effect, Outcome, Ready, Schedule};
 
 use crate::ending::{Coordination, CoordinationServices, LocalCoordination, ShutdownStatus};
 use crate::starting::what_starts_it;
+use crate::{FileFailure, ProcessFailure, SetupFailure, WindowsFailure};
 use crate::{LocalName, Unresumed};
 
 mod restoration;
@@ -324,13 +329,18 @@ impl SnapshotServices for LocalWatch {
     let Ok(cores) = Cores::limited(WINDOW_COMMAND_WORKERS);
 
     console_concurrency::for_each(cores, windows, |window| what_starts_it(window, known))
-      .map_err(Unresumed::WindowCommands)
+      .map_err(|fault| Unresumed::Process(ProcessFailure::WindowCommands(fault)))
   }
 }
 
 impl LocalWatch {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -373,14 +383,14 @@ impl WatchServices for LocalWatch {
   type Subscription = Subscriber;
 
   fn recover_jobs(&mut self) -> std::io::Result<()> {
-    use console_operating_system_linux::program_runtime::background_job::BackgroundJobs;
+    use console_operating_system::program_runtime::background_job::BackgroundJobs;
     use console_program_contract::background_job::{Pausable, Work};
 
     Pausable::<Work>::Recover.run(&mut BackgroundJobs)
   }
 
   fn subscribe(&mut self) -> Result<Self::Subscription, Never> {
-    LocalSubscriptions::run(console_events::subscription::connect(&[
+    LocalSubscriptions::run(console_events_client::subscription::connect(&[
       EventGroup::Compositor,
     ]))
   }
@@ -438,28 +448,16 @@ struct CheckpointPoll<'a, Services: WatchServices> {
 
 impl<Services: WatchServices> CheckpointPoll<'_, Services> {
   fn check(&mut self, rule: &CheckpointWatch<'_>, really: Really) -> Result<Ready, Never> {
-    self.counts.checks = self.counts.checks.saturating_add(1);
-
-    for _ in 0..EVENTS_PER_CHECK {
-      let Ok(received) = self.services.next(&mut self.cursor.subscriber);
-
-      match received {
-        Some(Received::Connected) => {
-          self.counts.reconnects = self.counts.reconnects.saturating_add(1);
-        }
-        Some(Received::Event(change)) => {
-          let Ok(()) = self.observe(&change.text);
-        }
-        None => break,
-      }
-    }
-
+    self.counts.checks = self.counts.checks.within_limits_add(1);
+    let Ok(()) = self.drain_events();
     let Ok(now) = self.services.now();
     let Ok(()) = report_setup(self.cursor.watcher.step(
       now,
-      rule.at,
-      really,
-      rule.recall,
+      setup::WatchPolicy {
+        at: rule.at,
+        really,
+        recall: rule.recall,
+      },
       self.services,
     ));
     let Ok(after_setup) = self.services.now();
@@ -473,25 +471,46 @@ impl<Services: WatchServices> CheckpointPoll<'_, Services> {
     })
   }
 
+  fn drain_events(&mut self) -> Result<(), Never> {
+    for _ in 0..EVENTS_PER_CHECK {
+      let Ok(received) = self.services.next(&mut self.cursor.subscriber);
+
+      match received {
+        Some(Received::Connected) => {
+          self.counts.reconnects = self.counts.reconnects.within_limits_add(1);
+        }
+        Some(Received::Event(change)) => {
+          let Ok(()) = self.observe(&change.text);
+        }
+        None => break,
+      }
+    }
+
+    Ok(())
+  }
+
   fn observe(&mut self, text: &str) -> Result<(), Never> {
     use console_compositor::events::OutputChange;
 
-    self.counts.events = self.counts.events.saturating_add(1);
+    self.counts.events = self.counts.events.within_limits_add(1);
     let Ok(outputs) = console_compositor::events::outputs_changed(text);
 
     match outputs {
       OutputChange::Modified => {
-        self.counts.output_events = self.counts.output_events.saturating_add(1);
+        self.counts.output_events = self.counts.output_events.within_limits_add(1);
         let Ok(()) = self.cursor.watcher.changed();
       }
       OutputChange::Unchanged => {}
     }
 
     let Ok(stirred) = console_compositor::events::read(text);
-    self.counts.title_events = self.counts.title_events.saturating_add(u64::from(matches!(
-      stirred,
-      CompositorEvent::WindowRenamed(_)
-    )));
+    self.counts.title_events = self
+      .counts
+      .title_events
+      .within_limits_add(u64::from(matches!(
+        stirred,
+        CompositorEvent::WindowRenamed(_)
+      )));
     let Ok(observed) = self.services.now();
 
     note(&mut self.changes, &stirred, observed)
@@ -551,6 +570,38 @@ enum CheckpointOutcome {
   Failed,
 }
 
+impl CheckpointReason {
+  fn label(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Periodic => "periodic",
+      Self::LayoutChanged => "layout_changed",
+      Self::WindowClosed => "window_closed",
+    })
+  }
+}
+
+impl CheckpointOutcome {
+  fn label(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Saved => "saved",
+      Self::NoWindows => "no_windows",
+      Self::Ending => "ending",
+      Self::Failed => "failed",
+    })
+  }
+}
+
+impl SnapshotChange {
+  fn label(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::First => "first",
+      Self::Same => "unchanged",
+      Self::Different => "changed",
+      Self::Unwritten => "unwritten",
+    })
+  }
+}
+
 fn recorded_checkpoint(
   checkpoint: CheckpointObservation,
   timing: &mut (impl TimingSources + console_response_times::writing::Journal),
@@ -563,17 +614,8 @@ fn recorded_checkpoint(
   let Ok(context) = observation::here().run(timing);
   let Ok(()) = waited.observed(context);
   let Ok(()) = waited.taking("write checkpoint", checkpoint.checkpoint_elapsed);
-  let reason = match checkpoint.reason {
-    CheckpointReason::Periodic => "periodic",
-    CheckpointReason::LayoutChanged => "layout_changed",
-    CheckpointReason::WindowClosed => "window_closed",
-  };
-  let outcome = match checkpoint.outcome {
-    CheckpointOutcome::Saved => "saved",
-    CheckpointOutcome::NoWindows => "no_windows",
-    CheckpointOutcome::Ending => "ending",
-    CheckpointOutcome::Failed => "failed",
-  };
+  let Ok(reason) = checkpoint.reason.label();
+  let Ok(outcome) = checkpoint.outcome.label();
   let Ok(()) = waited.add_note(Note {
     name: "reason",
     said: reason,
@@ -582,12 +624,7 @@ fn recorded_checkpoint(
     name: "outcome",
     said: outcome,
   });
-  let content = match checkpoint.content {
-    SnapshotChange::First => "first",
-    SnapshotChange::Same => "unchanged",
-    SnapshotChange::Different => "changed",
-    SnapshotChange::Unwritten => "unwritten",
-  };
+  let Ok(content) = checkpoint.content.label();
   let Ok(()) = waited.add_note(Note {
     name: "content",
     said: content,
@@ -596,7 +633,10 @@ fn recorded_checkpoint(
 
   for (name, count) in [
     ("watch_checks", checkpoint.counts.checks),
-    ("poll_wakeups", checkpoint.counts.checks.saturating_sub(1)),
+    (
+      "poll_wakeups",
+      checkpoint.counts.checks.within_limits_subtract(1),
+    ),
     ("compositor_events", checkpoint.counts.events),
     ("title_events", checkpoint.counts.title_events),
     ("output_events", checkpoint.counts.output_events),
@@ -727,6 +767,24 @@ enum SavedFlag {
   Clear,
 }
 
+impl From<SavedFlag> for Floating {
+  fn from(value: SavedFlag) -> Self {
+    match value {
+      SavedFlag::Set => Self::Yes,
+      SavedFlag::Clear => Self::No,
+    }
+  }
+}
+
+impl From<SavedFlag> for Pinned {
+  fn from(value: SavedFlag) -> Self {
+    match value {
+      SavedFlag::Set => Self::Yes,
+      SavedFlag::Clear => Self::No,
+    }
+  }
+}
+
 impl From<SavedFlag> for bool {
   fn from(value: SavedFlag) -> Self {
     matches!(value, SavedFlag::Set)
@@ -748,7 +806,17 @@ fn open_windows(compositor: &mut impl Connection) -> Result<Vec<Window>, Unresum
   Ok(open)
 }
 
+fn fullscreen_state(filling: Filling) -> Result<i64, Never> {
+  Ok(match filling {
+    Filling::None => 0,
+    Filling::Maximized => 1,
+    Filling::Screen => 2,
+  })
+}
+
 fn to_saved(window: &Window) -> Result<Saved, Never> {
+  let Ok(fullscreen) = fullscreen_state(window.filling);
+
   Ok(Saved {
     address: SavedText(window.address.clone()),
     title: SavedText(window.title.clone()),
@@ -759,11 +827,7 @@ fn to_saved(window: &Window) -> Result<Saved, Never> {
     monitor: window.monitor,
     floating: SavedFlag::from(window.floating == Floating::Yes),
     pinned: SavedFlag::from(window.pinned == Pinned::Yes),
-    fullscreen: match window.filling {
-      Filling::None => 0,
-      Filling::Maximized => 1,
-      Filling::Screen => 2,
-    },
+    fullscreen,
     at: window.at,
     size: window.size,
     pid: window.pid,
@@ -781,14 +845,8 @@ fn as_window(saved: &Saved) -> Result<Window, Never> {
     workspace: saved.workspace,
     workspace_named: saved.workspace_named.0.clone(),
     monitor: saved.monitor,
-    floating: match saved.floating {
-      SavedFlag::Set => Floating::Yes,
-      SavedFlag::Clear => Floating::No,
-    },
-    pinned: match saved.pinned {
-      SavedFlag::Set => Pinned::Yes,
-      SavedFlag::Clear => Pinned::No,
-    },
+    floating: Floating::from(saved.floating),
+    pinned: Pinned::from(saved.pinned),
     filling: match saved.fullscreen {
       1 => Filling::Maximized,
       2 => Filling::Screen,
@@ -841,16 +899,13 @@ impl Changes {
     let remaining = match self {
       Self::SaveRequested => Duration::ZERO,
       Self::WindowClosed(at) => {
-        LOSS_SETTLES_AFTER.saturating_sub(now.saturating_duration_since(*at))
+        LOSS_SETTLES_AFTER.within_limits_subtract(now.time_since_or_zero(*at))
       }
       Self::Unchanged => interval,
     };
 
     Ok(
-      match (
-        now.saturating_duration_since(saved).cmp(&interval),
-        remaining,
-      ) {
+      match (now.time_since_or_zero(saved).cmp(&interval), remaining) {
         (Ordering::Equal | Ordering::Greater, _) | (_, Duration::ZERO) => Worth::Saving,
         (Ordering::Less, _) => Worth::Waiting,
       },
@@ -939,36 +994,48 @@ fn asked_of_the_compositor(
   Ok(())
 }
 
-fn restore_field<T: PartialEq>(
-  real: &Window,
-  saved: &Window,
-  of: fn(&Window) -> T,
+#[derive(Clone, Copy)]
+struct Reposition<'a> {
+  real: &'a Window,
+  saved: &'a Window,
   really: Really,
-  asking: Dispatch<'_>,
-  compositor: &mut impl Connection,
-) -> Result<(), Never> {
-  let Ok(differs) = differs(real, saved, of);
-
-  match differs {
-    Differs::No => return Ok(()),
-    Differs::Yes => {}
-  }
-
-  println!("{}: {about}", real.title, about = asking.about);
-
-  match really {
-    Really::Simulated => return Ok(()),
-    Really::Truly => {}
-  }
-
-  asked_of_the_compositor(asking, &real.title, compositor)
 }
 
-fn put_back_as(saved: Filling) -> Result<Filling, Never> {
-  Ok(match saved {
-    Filling::Maximized | Filling::None => Filling::None,
-    Filling::Screen => Filling::Screen,
-  })
+impl Reposition<'_> {
+  fn restore_field<T: PartialEq>(
+    self,
+    of: fn(&Window) -> T,
+    asking: Dispatch<'_>,
+    compositor: &mut impl Connection,
+  ) -> Result<(), Never> {
+    let Self {
+      real,
+      saved,
+      really,
+    } = self;
+    let Ok(differs) = differs(real, saved, of);
+
+    match differs {
+      Differs::No => return Ok(()),
+      Differs::Yes => {}
+    }
+
+    println!("{}: {about}", real.title, about = asking.about);
+
+    match really {
+      Really::Simulated => return Ok(()),
+      Really::Truly => {}
+    }
+
+    asked_of_the_compositor(asking, &real.title, compositor)
+  }
+
+  fn put_back_as(saved: Filling) -> Result<Filling, Never> {
+    Ok(match saved {
+      Filling::Maximized | Filling::None => Filling::None,
+      Filling::Screen => Filling::Screen,
+    })
+  }
 }
 
 fn fill(
@@ -977,17 +1044,12 @@ fn fill(
   really: Really,
   compositor: &mut impl Connection,
 ) -> Result<(), Never> {
-  let Ok(wanted) = put_back_as(saved.filling);
+  let Ok(wanted) = Reposition::put_back_as(saved.filling);
 
   match Differs::from(real.filling != wanted) {
     Differs::No => return Ok(()),
     Differs::Yes => {}
   }
-
-  let mode = match real.filling {
-    Filling::Maximized => FullscreenMode::Maximized,
-    Filling::Screen | Filling::None => FullscreenMode::Fullscreen,
-  };
 
   println!("{}: filling the screen", real.title);
 
@@ -995,6 +1057,15 @@ fn fill(
     Really::Simulated => return Ok(()),
     Really::Truly => {}
   }
+
+  toggle_filling(real, compositor)
+}
+
+fn toggle_filling(real: &Window, compositor: &mut impl Connection) -> Result<(), Never> {
+  let mode = match real.filling {
+    Filling::Maximized => FullscreenMode::Maximized,
+    Filling::Screen | Filling::None => FullscreenMode::Fullscreen,
+  };
 
   let Ok(()) = asked_of_the_compositor(
     Dispatch {
@@ -1027,16 +1098,18 @@ fn adjust(
   really: Really,
   compositor: &mut impl Connection,
 ) -> Result<(), Never> {
-  let Ok(workspace) = workspace_selector(saved);
-  let Ok(()) = restore_field(
+  let reposition = Reposition {
     real,
     saved,
+    really,
+  };
+  let Ok(workspace) = workspace_selector(saved);
+  let Ok(()) = reposition.restore_field(
     |window| {
       let Ok(selector) = workspace_selector(window);
 
       selector
     },
-    really,
     Dispatch {
       operation: Operation::ChangeWindow {
         address: &real.address,
@@ -1049,11 +1122,8 @@ fn adjust(
 
   match saved.monitor {
     Some(on) => {
-      let Ok(()) = restore_field(
-        real,
-        saved,
+      let Ok(()) = reposition.restore_field(
         |window| window.monitor,
-        really,
         Dispatch {
           operation: Operation::MoveWorkspaceToMonitor {
             workspace: &workspace,
@@ -1067,11 +1137,8 @@ fn adjust(
     ::core::option::Option::None => {}
   }
 
-  let Ok(()) = restore_field(
-    real,
-    saved,
+  let Ok(()) = reposition.restore_field(
     |window| window.floating,
-    really,
     Dispatch {
       operation: Operation::ChangeWindow {
         address: &real.address,
@@ -1082,11 +1149,8 @@ fn adjust(
     compositor,
   );
 
-  let Ok(()) = restore_field(
-    real,
-    saved,
+  let Ok(()) = reposition.restore_field(
     |window| window.pinned,
-    really,
     Dispatch {
       operation: Operation::ChangeWindow {
         address: &real.address,
@@ -1099,15 +1163,14 @@ fn adjust(
 
   let Ok(()) = fill(real, saved, really, compositor);
 
-  adjust_pixels(real, saved, really, compositor)
+  adjust_pixels(reposition, compositor)
 }
 
 fn adjust_pixels(
-  real: &Window,
-  saved: &Window,
-  really: Really,
+  reposition: Reposition<'_>,
   compositor: &mut impl Connection,
 ) -> Result<(), Never> {
+  let Reposition { real, saved, .. } = reposition;
   let Ok(placing) = placement(saved);
 
   match placing {
@@ -1115,11 +1178,8 @@ fn adjust_pixels(
     Placing::ByPixels => {}
   }
 
-  let Ok(()) = restore_field(
-    real,
-    saved,
+  let Ok(()) = reposition.restore_field(
     |window| window.size,
-    really,
     Dispatch {
       operation: Operation::ChangeWindow {
         address: &real.address,
@@ -1134,11 +1194,8 @@ fn adjust_pixels(
     compositor,
   );
 
-  restore_field(
-    real,
-    saved,
+  reposition.restore_field(
     |window| window.at,
-    really,
     Dispatch {
       operation: Operation::ChangeWindow {
         address: &real.address,
@@ -1148,6 +1205,60 @@ fn adjust_pixels(
     },
     compositor,
   )
+}
+
+struct WindowPlacement<'a> {
+  claims: Option<restoration::Claims<'a>>,
+  ready: Ready,
+  really: Really,
+}
+
+impl<'a> WindowPlacement<'a> {
+  fn observe(&mut self, host: &mut impl RestoreServices) -> Result<Ready, Never> {
+    match self.ready {
+      Ready::Yes => return Ok(Ready::Yes),
+      Ready::NotYet => {}
+    }
+
+    match console_compositor::ask(console_compositor::setup::SessionClients)
+      .run(host.compositor())
+    {
+      Ok(clients) => self.place(Observed(clients), host.compositor()),
+      Err(fault) => {
+        console_core_logging::debug!(
+          "console-resume: waiting to observe restored windows: {fault}"
+        );
+
+        Ok(Ready::NotYet)
+      }
+    }
+  }
+
+  fn place(
+    &mut self,
+    observed: Observed,
+    compositor: &mut impl Connection,
+  ) -> Result<Ready, Never> {
+    let current = match self.claims.take() {
+      Some(claims) => claims,
+      None => return Ok(Ready::Yes),
+    };
+
+    let Ok(next) = Restoration::transition(current, observed);
+    self.claims = Some(next.state);
+    self.ready = Ready::Yes;
+
+    for effect in next.effects {
+      match effect {
+        restoration::Effect::Observe => self.ready = Ready::NotYet,
+        restoration::Effect::Place { real, saved } => {
+          let Ok(()) = adjust(&real, saved, self.really, compositor);
+        }
+      }
+    }
+
+    Ok(self.ready)
+  }
 }
 
 fn restore_windows(
@@ -1171,58 +1282,24 @@ fn restore_windows(
   let Ok(initial) = Restoration::initial_transition(&targets, None);
   let Ok(patience) = Schedule::asking_every(adjusting_for, WINDOW_POLL);
   let Ok(mut clock) = services.waiting_clock();
-  let mut observation = (Some(initial.state), Ready::NotYet, services);
-
+  let placement = WindowPlacement {
+    claims: Some(initial.state),
+    ready: Ready::NotYet,
+    really,
+  };
+  let mut observation = (placement, services);
   let Ok(_settled) =
-    console_waiting::until_handed(patience, &mut observation, |(state, readiness, host)| {
-      match readiness {
-        Ready::Yes => return Ok(Ready::Yes),
-        Ready::NotYet => {}
-      }
-
-      let clients = match console_compositor::ask(console_compositor::setup::SessionClients)
-        .run(host.compositor())
-      {
-        Ok(clients) => clients,
-        Err(fault) => {
-          console_core_logging::debug!(
-            "console-resume: waiting to observe restored windows: {fault}"
-          );
-          return Ok(Ready::NotYet);
-        }
-      };
-
-      let current = {
-        let optional_current = state.take();
-
-        match optional_current {
-          Some(matched_current) => matched_current,
-          ::core::option::Option::None => return Ok(Ready::Yes),
-        }
-      };
-
-      let Ok(next) = Restoration::transition(current, Observed(clients));
-      *state = Some(next.state);
-      *readiness = Ready::Yes;
-
-      for effect in next.effects {
-        match effect {
-          restoration::Effect::Observe => *readiness = Ready::NotYet,
-          restoration::Effect::Place {
-            real,
-            saved: saved_2,
-          } => {
-            let Ok(()) = adjust(&real, saved_2, really, host.compositor());
-          }
-        }
-      }
-
-      Ok(*readiness)
+    console_waiting::until_handed(patience, &mut observation, |(placing, host)| {
+      placing.observe(*host)
     })
     .run(&mut clock);
 
-  let (state, _, _) = observation;
-  Ok(state.map_or_else(BTreeMap::new, |state_2| state_2.placed))
+  Ok(
+    observation
+      .0
+      .claims
+      .map_or_else(BTreeMap::new, |claims| claims.placed),
+  )
 }
 
 fn existing_windows(
@@ -1250,10 +1327,10 @@ fn saved_windows(at: &Path, files: &mut impl Reader) -> Result<Vec<Saved>, Unres
   let said = match held {
     Stored::Text(said) => said,
     Stored::Absent => return Ok(Vec::new()),
-    Stored::Failed(fault) => return Err(Unresumed::Read(at_2, fault)),
+    Stored::Failed(fault) => return Err(Unresumed::File(FileFailure::Read(at_2, fault))),
   };
 
-  serde_json::from_str(&said).map_err(|fault| Unresumed::Unparsed(at_2, fault))
+  serde_json::from_str(&said).map_err(|fault| Unresumed::File(FileFailure::Unparsed(at_2, fault)))
 }
 
 fn what_to_start(at: &Path, files: &mut impl Reader) -> Result<Vec<String>, Unresumed> {
@@ -1264,13 +1341,13 @@ fn what_to_start(at: &Path, files: &mut impl Reader) -> Result<Vec<String>, Unre
   let said = match held {
     Stored::Text(said) => said,
     Stored::Absent => return Ok(Vec::new()),
-    Stored::Failed(fault) => return Err(Unresumed::Read(at_2, fault)),
+    Stored::Failed(fault) => return Err(Unresumed::File(FileFailure::Read(at_2, fault))),
   };
 
   Ok(
     said
       .lines()
-      .filter(|line| !line.trim().is_empty())
+      .reject(|line| line.trim().is_empty())
       .map(str::to_string)
       .collect(),
   )
@@ -1364,6 +1441,379 @@ fn restore_workspaces(
   }
 }
 
+struct WindowSnapshot {
+  lines: String,
+  pids: BTreeSet<i64>,
+  written: Vec<Saved>,
+  duplicates: Duplicates,
+}
+
+impl WindowSnapshot {
+  fn collect(
+    open: &[Window],
+    duplicates: Duplicates,
+    services: &mut impl SnapshotServices,
+  ) -> Result<Self, Unresumed> {
+    let Ok(known) = services.desktop_commands();
+    let commands = services.window_commands(open, &known)?;
+    let focused = match console_compositor::ask(console_compositor::ActiveWindow)
+      .run(services.compositor())
+    {
+      Ok(window) => window.map(|current| current.address),
+      Err(fault) => {
+        console_core_logging::debug!("console-resume: active window unavailable: {fault}");
+        None
+      }
+    };
+    let mut snapshot = Self {
+      lines: String::new(),
+      pids: BTreeSet::new(),
+      written: Vec::new(),
+      duplicates,
+    };
+
+    for (window, launch) in open.iter().zip(commands).rev() {
+      let Ok(mut keeping) = to_saved(window);
+      keeping.focused = setup::Focus::from(focused.as_deref() == Some(&window.address));
+      let Ok(command) = snapshot.command(window, launch);
+      keeping.command = command;
+      snapshot.written.push(keeping);
+    }
+
+    Ok(snapshot)
+  }
+
+  fn command(
+    &mut self,
+    window: &Window,
+    launch: Result<String, Unresumed>,
+  ) -> Result<Option<String>, Never> {
+    let command = match (self.duplicates, self.pids.get(&window.pid), launch) {
+      (Duplicates::OnePerProgram, Some(_), _) => return Ok(None),
+      (_, _, Err(_unavailable_command)) => return Ok(None),
+      (Duplicates::OnePerWindow, _, Ok(command))
+      | (Duplicates::OnePerProgram, None, Ok(command)) => command,
+    };
+    let _ = self.pids.insert(window.pid);
+    let Ok(rules) = Sessions::rules_for(window);
+
+    match command.split_once('\n') {
+      None => self.lines.push_str(&format!("[{rules}] {command}\n")),
+      Some((_first, _rest)) => {}
+    }
+
+    Ok(Some(command))
+  }
+
+  fn publish(
+    &self,
+    at: &Path,
+    services: &mut impl SnapshotServices,
+    writes: &mut WindowWrites,
+  ) -> Result<CheckpointOutcome, Unresumed> {
+    console_core_atomic_writes::whole(&at.join(EXEC_NAME), self.lines.as_bytes())
+      .run(services.files())
+      .map_err(|fault| Unresumed::File(FileFailure::Unwritten(fault)))?;
+    writes.files = writes.files.within_limits_add(1);
+    let json = serde_json::to_vec(&self.written)
+      .map_err(|fault| Unresumed::File(FileFailure::Unparsed(at.to_owned(), fault)))?;
+    console_core_atomic_writes::whole(&at.join(CLIENTS_NAME), &json)
+      .run(services.files())
+      .map_err(|fault| Unresumed::File(FileFailure::Unwritten(fault)))?;
+    writes.files = writes.files.within_limits_add(1);
+
+    let mut signature = DefaultHasher::new();
+    self.lines.hash(&mut signature);
+    json.hash(&mut signature);
+    writes.signature = Some(signature.finish());
+
+    Ok(CheckpointOutcome::Saved)
+  }
+}
+
+struct Reopening<'a> {
+  sessions: &'a Sessions,
+  records: &'a [Saved],
+  saved: &'a [Window],
+  layout: LayoutTargets<'a>,
+}
+
+impl DisplayProfiles {
+  fn current(
+    &self,
+    services: &mut impl RestoreServices,
+  ) -> Result<Option<(std::fs::File, setup::Live)>, Never> {
+    match self {
+      Self::Legacy => return Ok(None),
+      Self::Recorded(profiles) => match profiles.as_slice() {
+        [] => return Ok(None),
+        [_, ..] => {}
+      },
+    }
+
+    Self::read_live(services)
+  }
+
+  fn read_live(
+    services: &mut impl RestoreServices,
+  ) -> Result<Option<(std::fs::File, setup::Live)>, Never> {
+    let current = match setup::edit(services) {
+      Ok(lock) => setup::Live::read(services).map(|connected| (lock, connected)),
+      Err(fault) => Err(fault),
+    };
+
+    Ok(match current {
+      Ok(ready) => Some(ready),
+      Err(fault) => {
+        let Ok(()) = report_setup(Err(fault));
+        None
+      }
+    })
+  }
+
+  fn selected<'a>(
+    &'a self,
+    live: Option<&'a setup::Live>,
+  ) -> Result<Option<(&'a setup::Profile, &'a setup::Live)>, Never> {
+    match (self, live) {
+      (Self::Recorded(profiles), Some(current)) => {
+        let Ok(matching) = setup::matching(profiles, current);
+
+        Ok(matching.map(|chosen| (chosen, current)))
+      }
+      (Self::Legacy, _) | (Self::Recorded(_), None) => Ok(None),
+    }
+  }
+
+  fn targets<'a>(
+    &'a self,
+    live: Option<&'a setup::Live>,
+    saved: &mut [Window],
+    really: Really,
+    services: &mut impl RestoreServices,
+  ) -> Result<LayoutTargets<'a>, Never> {
+    let Ok(profile) = self.selected(live);
+
+    let outputs = match self {
+      Self::Legacy => None,
+      Self::Recorded(_) => {
+        for window in saved {
+          window.monitor = None;
+        }
+
+        Some(profile.map_or_else(BTreeMap::new, |(chosen, current)| {
+          let Ok(outputs) = chosen.workspace_outputs(current);
+          outputs
+        }))
+      }
+    };
+
+    let selected = match profile {
+      Some((chosen, current)) => {
+        let Ok(()) = report_setup(chosen.apply_displays(current, really, services));
+
+        Some(chosen)
+      }
+      None => None,
+    };
+
+    Ok(LayoutTargets { selected, outputs })
+  }
+}
+
+struct LayoutTargets<'a> {
+  selected: Option<&'a setup::Profile>,
+  outputs: Option<BTreeMap<&'a str, &'a str>>,
+}
+
+impl Reopening<'_> {
+  fn launch(
+    &self,
+    opening: Opening,
+    plan: LaunchPlan,
+    mut waiting: Waiting,
+    services: &mut impl RestoreServices,
+  ) -> Result<Option<BTreeMap<String, String>>, Unresumed> {
+    match (opening, &plan) {
+      (Opening::Move, _) => return Ok(Some(BTreeMap::new())),
+      (Opening::Login | Opening::Replace, LaunchPlan::Empty) => return Ok(None),
+      (Opening::Login | Opening::Replace, LaunchPlan::Legacy(_) | LaunchPlan::Recorded) => {}
+    }
+
+    let already_open = self.prepare(opening, services)?;
+    let Ok(()) = waiting.mark("ready").run(services.timing());
+    let Ok(launched) = self.start(plan, &already_open, services);
+    let Ok(()) = waiting.mark("started").run(services.timing());
+    let Ok(()) = waiting.finish().run(services.timing());
+
+    Ok(Some(launched))
+  }
+
+  fn prepare(
+    &self,
+    opening: Opening,
+    services: &mut impl RestoreServices,
+  ) -> Result<BTreeMap<String, String>, Unresumed> {
+    match (opening, self.sessions.really) {
+      (Opening::Replace, _) => {
+        self.sessions.clear_with(services)?;
+
+        Ok(BTreeMap::new())
+      }
+      (Opening::Login, Really::Truly) => existing_windows(self.saved, services.compositor()),
+      (Opening::Login, Really::Simulated) | (Opening::Move, _) => Ok(BTreeMap::new()),
+    }
+  }
+
+  fn start(
+    &self,
+    plan: LaunchPlan,
+    already_open: &BTreeMap<String, String>,
+    services: &mut impl RestoreServices,
+  ) -> Result<BTreeMap<String, String>, Never> {
+    match plan {
+      LaunchPlan::Recorded => self.launch_tagged(already_open, services),
+      LaunchPlan::Legacy(starting) => {
+        let Ok(()) = start_programs(
+          &starting,
+          self.sessions.really,
+          self.layout.outputs.as_ref(),
+          services,
+        );
+
+        Ok(BTreeMap::new())
+      }
+      LaunchPlan::Empty => Ok(BTreeMap::new()),
+    }
+  }
+
+  fn dispatch(
+    &self,
+    target: &Window,
+    start: &crate::lua::Start<'_>,
+    services: &mut impl RestoreServices,
+  ) -> Result<DispatchResult, Never> {
+    match self.sessions.really {
+      Really::Truly => crate::lua::launching(start).run(services.compositor()),
+      Really::Simulated => {
+        println!("starting {}", target.first_class);
+        Ok(DispatchResult::Success)
+      }
+    }
+  }
+
+  fn launch_tagged(
+    &self,
+    already_open: &BTreeMap<String, String>,
+    services: &mut impl RestoreServices,
+  ) -> Result<BTreeMap<String, String>, Never> {
+    let Ok(run) = services.process_id();
+    let mut tags = BTreeMap::new();
+    let missing = self
+      .records
+      .iter()
+      .zip(self.saved)
+      .reject(|(_, target)| already_open.contains_key(&target.address));
+
+    for (index, (record, target)) in missing.enumerate() {
+      let recorded_command = match record.command.as_deref() {
+        Some(command) => command,
+        None => continue,
+      };
+      let Ok(command) = crate::starting::launch_command(recorded_command, services.programs());
+      let tag = format!("console-resume-{run}-{index}");
+      let Ok(restored_rules) = Sessions::rules_for(target);
+      let prefix = format!("[{restored_rules}]");
+      let Ok(start) = crate::lua::split_exec_line_on(&prefix, self.layout.outputs.as_ref());
+      let Ok(rules) = start.rules.with_tag(&tag);
+      let Ok(result) = self.dispatch(
+        target,
+        &crate::lua::Start {
+          rules,
+          command: &command,
+        },
+        services,
+      );
+
+      match result {
+        DispatchResult::Failure(fault) => {
+          console_core_logging::warn!(
+            "console-resume: launching {}: {fault}",
+            target.first_class
+          );
+        }
+        DispatchResult::Success => {
+          let _previous = tags.insert(target.address.clone(), tag);
+        }
+      }
+    }
+
+    Ok(tags)
+  }
+
+  fn finish(
+    &self,
+    at: PathBuf,
+    launched: Option<BTreeMap<String, String>>,
+    services: &mut impl RestoreServices,
+  ) -> Result<Restore, Never> {
+    let really = self.sessions.really;
+    let tags = match launched {
+      Some(tags) => tags,
+      None => {
+        let Ok(()) = restore_workspaces(self.layout.selected, really, services);
+        return Ok(Restore::NothingSaved(at));
+      }
+    };
+    let Ok(bound) = restore_windows(
+      self.saved,
+      &tags,
+      self.sessions.adjusting_for,
+      really,
+      services,
+    );
+
+    match really {
+      Really::Truly => {
+        let Ok(()) = tiling::restore(self.saved, &bound, services.compositor());
+      }
+      Really::Simulated => {}
+    }
+
+    let Ok(()) = restore_workspaces(self.layout.selected, really, services);
+    let Ok(()) = self.restore_focus(&bound, services);
+
+    Ok(Restore::Windows)
+  }
+
+  fn restore_focus(
+    &self,
+    bound: &BTreeMap<String, String>,
+    services: &mut impl RestoreServices,
+  ) -> Result<(), Never> {
+    let focused = self
+      .records
+      .iter()
+      .find(|record| record.focused == setup::Focus::Focused)
+      .and_then(|record| bound.get(&record.address.0));
+
+    match (self.sessions.really, focused) {
+      (Really::Truly, Some(address)) => asked_of_the_compositor(
+        Dispatch {
+          operation: Operation::Window {
+            address,
+            action: WindowAction::Focus,
+          },
+          about: "restoring focus",
+        },
+        "console-resume",
+        services.compositor(),
+      ),
+      (Really::Simulated, _) | (Really::Truly, None) => Ok(()),
+    }
+  }
+}
+
 impl Sessions {
   pub fn save(&self, name: &str) -> Result<(), Unresumed> {
     LocalWatch::run(self.saving(name))
@@ -1420,100 +1870,20 @@ impl Sessions {
 
     console_core_atomic_writes::filesystem::create_folders(at)
       .run(services.files())
-      .map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
+      .map_err(|fault| Unresumed::File(FileFailure::Making(at.to_owned(), fault)))?;
 
-    let mut lines = String::new();
+    let snapshot = WindowSnapshot::collect(&open, duplicates, services)?;
 
-    let mut pids: BTreeSet<i64> = BTreeSet::new();
-    let mut written: Vec<Saved> = Vec::new();
-
-    let Ok(known) = services.desktop_commands();
-    let commands = services.window_commands(&open, &known)?;
-
-    let focused = match console_compositor::ask(console_compositor::ActiveWindow)
-      .run(services.compositor())
-    {
-      Ok(window) => window.map(|window_2| window_2.address),
-      Err(fault) => {
-        console_core_logging::debug!("console-resume: active window unavailable: {fault}");
-        None
-      }
-    };
-
-    for (window, launch) in open.iter().zip(commands).rev() {
-      let Ok(mut keeping) = to_saved(window);
-      keeping.focused = setup::Focus::from(focused.as_deref() == Some(&window.address));
-
-      match (duplicates, pids.get(&window.pid)) {
-        (Duplicates::OnePerProgram, Some(_)) => {
-          written.push(keeping);
-          continue;
-        }
-        (Duplicates::OnePerWindow, _) | (Duplicates::OnePerProgram, None) => {}
-      }
-
-      let command = match launch {
-        Ok(command) => command,
-        Err(_nothing_says_what_started_it) => {
-          written.push(keeping);
-          continue;
-        }
-      };
-
-      let _ = pids.insert(window.pid);
-
-      let Ok(rules) = Self::rules_for(window);
-
-      match command.split_once('\n') {
-        None => {
-          lines.push_str(&format!("[{rules}] {command}\n"));
-        }
-        Some((_first, _rest)) => {}
-      }
-
-      keeping.command = Some(command);
-      written.push(keeping);
-    }
-
-    console_core_atomic_writes::whole(&at.join(EXEC_NAME), lines.as_bytes())
-      .run(services.files())
-      .map_err(Unresumed::Unwritten)?;
-    writes.files = writes.files.saturating_add(1);
-
-    let json =
-      serde_json::to_vec(&written).map_err(|fault| Unresumed::Unparsed(at.to_owned(), fault))?;
-
-    console_core_atomic_writes::whole(&at.join(CLIENTS_NAME), &json)
-      .run(services.files())
-      .map_err(Unresumed::Unwritten)?;
-    writes.files = writes.files.saturating_add(1);
-    let mut signature = DefaultHasher::new();
-    lines.hash(&mut signature);
-    json.hash(&mut signature);
-    writes.signature = Some(signature.finish());
-
-    Ok(CheckpointOutcome::Saved)
+    snapshot.publish(at, services, writes)
   }
 
   fn rules_for(window: &Window) -> Result<String, Never> {
     let Ok(selector) = workspace_selector(window);
     let workspace = format!("workspace {selector} silent");
 
-    let floating = match window.floating {
-      Floating::Yes => Some("float".to_string()),
-      Floating::No => None,
-    };
-
-    let pinned = match window.pinned {
-      Pinned::Yes => Some("pin".to_string()),
-      Pinned::No => None,
-    };
-
-    let filling = match window.filling {
-      Filling::None => 0,
-      Filling::Maximized => 1,
-      Filling::Screen => 2,
-    };
+    let floating = (window.floating == Floating::Yes).then(|| "float".to_owned());
+    let pinned = (window.pinned == Pinned::Yes).then(|| "pin".to_owned());
+    let Ok(filling) = fullscreen_state(window.filling);
 
     Ok(
       [
@@ -1569,80 +1939,31 @@ impl Sessions {
       );
     }
 
+    Self::wait_for_closing(services)
+  }
+
+  fn wait_for_closing(services: &mut impl DisplayServices) -> Result<(), Unresumed> {
     let Ok(patience) = Schedule::asking_every(CLOSING_SETTLES, TICK);
 
     let Ok(mut clock) = services.waiting_clock();
-    let Ok(waited) = console_waiting::until_handed(patience, services, |host| {
-      Ok(match open_windows(host.compositor()) {
-        Ok(open_2) => match open_2.first() {
-          Some(_still_open) => Ready::NotYet,
-          None => Ready::Yes,
-        },
-        Err(_the_compositor_said_nothing) => Ready::Yes,
-      })
-    })
-    .run(&mut clock);
+    let Ok(waited) =
+      console_waiting::until_handed(patience, services, |host| Self::closed(host.compositor()))
+        .run(&mut clock);
 
     match waited {
       Outcome::Happened => Ok(()),
-      Outcome::RanOut => Err(Unresumed::StillOpen),
+      Outcome::RanOut => Err(Unresumed::Windows(WindowsFailure::StillOpen)),
     }
   }
 
-  fn launch_tagged(
-    &self,
-    records: &[Saved],
-    saved: &[Window],
-    workspace_outputs: Option<&BTreeMap<&str, &str>>,
-    already_open: &BTreeMap<String, String>,
-    services: &mut impl RestoreServices,
-  ) -> Result<BTreeMap<String, String>, Never> {
-    let Ok(run) = services.process_id();
-    let mut tags = BTreeMap::new();
-
-    let missing = records
-      .iter()
-      .zip(saved)
-      .filter(|(_, target)| !already_open.contains_key(&target.address));
-
-    for (index, (record, target)) in missing.enumerate() {
-      let recorded_command = match record.command.as_deref() {
-        Some(command) => command,
-        None => continue,
-      };
-      let Ok(command) = crate::starting::launch_command(recorded_command, services.programs());
-      let tag = format!("console-resume-{run}-{index}");
-      let Ok(restored_rules) = Self::rules_for(target);
-      let prefix = format!("[{restored_rules}]");
-      let Ok(start) = crate::lua::split_exec_line_on(&prefix, workspace_outputs);
-      let Ok(rules) = start.rules.with_tag(&tag);
-
-      match self.really {
-        Really::Truly => {
-          let Ok(result) = crate::lua::launching(&crate::lua::Start {
-            rules,
-            command: &command,
-          })
-          .run(services.compositor());
-
-          match result {
-            DispatchResult::Failure(fault) => {
-              console_core_logging::warn!(
-                "console-resume: launching {}: {fault}",
-                target.first_class
-              );
-              continue;
-            }
-            DispatchResult::Success => {}
-          }
-        }
-        Really::Simulated => println!("starting {}", target.first_class),
-      }
-
-      let _previous = tags.insert(target.address.clone(), tag);
-    }
-
-    Ok(tags)
+  fn closed(compositor: &mut impl Connection) -> Result<Ready, Never> {
+    Ok(match open_windows(compositor) {
+      Ok(open) => match open.first() {
+        Some(_still_open) => Ready::NotYet,
+        None => Ready::Yes,
+      },
+      Err(_the_compositor_said_nothing) => Ready::Yes,
+    })
   }
 
   pub fn load(&self, name: &str) -> Result<Restore, Unresumed> {
@@ -1702,131 +2023,21 @@ impl Sessions {
       .collect();
     let plan = launch_plan(&at, &records, services.files())?;
     let Ok(layouts) = display_profiles(&at, services.files());
-    let profiles = match &layouts {
-      DisplayProfiles::Legacy => &[],
-      DisplayProfiles::Recorded(profiles) => profiles.as_slice(),
-    };
-    let (editing, live) = match profiles {
-      [] => (None, None),
-      [_, ..] => {
-        let current = match setup::edit(services) {
-          Ok(lock) => setup::Live::read(services).map(|connected| (lock, connected)),
-          Err(fault) => Err(fault),
-        };
-
-        match current {
-          Ok((lock, connected)) => (Some(lock), Some(connected)),
-          Err(fault) => {
-            let Ok(()) = report_setup(Err(fault));
-            (None, None)
-          }
-        }
-      }
-    };
-    let profile = live.as_ref().and_then(|current| {
-      let Ok(matching) = setup::matching(profiles, current);
-      matching.map(|chosen| (chosen, current))
-    });
-    let workspace_outputs = match layouts {
-      DisplayProfiles::Legacy => None,
-      DisplayProfiles::Recorded(_) => {
-        for window in &mut saved {
-          window.monitor = None;
-        }
-
-        Some(profile.map_or_else(BTreeMap::new, |(chosen, current)| {
-          let Ok(outputs) = chosen.workspace_outputs(current);
-          outputs
-        }))
-      }
-    };
-
-    let recalled_profile = match profile {
-      Some((chosen, current)) => {
-        let Ok(()) = report_setup(chosen.apply_displays(current, self.really, services));
-
-        Some(chosen)
-      }
-      None => None,
-    };
+    let Ok(current) = layouts.current(services);
+    let (editing, live) = current.unzip();
+    let Ok(layout) = layouts.targets(live.as_ref(), &mut saved, self.really, services);
     drop(editing);
-
     let Ok(()) = waiting.mark("read").run(services.timing());
-
-    let tags = match (opening, plan) {
-      (Opening::Move, _) => BTreeMap::new(),
-      (Opening::Login | Opening::Replace, LaunchPlan::Empty) => {
-        let Ok(()) = restore_workspaces(recalled_profile, self.really, services);
-        return Ok(Restore::NothingSaved(at));
-      }
-      (mode @ (Opening::Login | Opening::Replace), launch) => {
-        let already_open = match (mode, self.really) {
-          (Opening::Replace, _) => {
-            self.clear_with(services)?;
-            BTreeMap::new()
-          }
-          (Opening::Login, Really::Truly) => existing_windows(&saved, services.compositor())?,
-          (Opening::Login, Really::Simulated) | (Opening::Move, _) => BTreeMap::new(),
-        };
-        let Ok(()) = waiting.mark("ready").run(services.timing());
-        let launched = match launch {
-          LaunchPlan::Recorded => {
-            let Ok(tags) = self.launch_tagged(
-              &records,
-              &saved,
-              workspace_outputs.as_ref(),
-              &already_open,
-              services,
-            );
-            tags
-          }
-          LaunchPlan::Legacy(starting) => {
-            let Ok(()) =
-              start_programs(&starting, self.really, workspace_outputs.as_ref(), services);
-            BTreeMap::new()
-          }
-          LaunchPlan::Empty => BTreeMap::new(),
-        };
-        let Ok(()) = waiting.mark("started").run(services.timing());
-        let Ok(()) = waiting.finish().run(services.timing());
-        launched
-      }
+    let windows = Reopening {
+      sessions: self,
+      records: &records,
+      saved: &saved,
+      layout,
     };
+    let launched = windows.launch(opening, plan, waiting, services)?;
+    let Ok(restored) = windows.finish(at, launched, services);
 
-    let Ok(bound) = restore_windows(&saved, &tags, self.adjusting_for, self.really, services);
-
-    match self.really {
-      Really::Truly => {
-        let Ok(()) = tiling::restore(&saved, &bound, services.compositor());
-      }
-      Really::Simulated => {}
-    }
-
-    let Ok(()) = restore_workspaces(recalled_profile, self.really, services);
-
-    let focused = records
-      .iter()
-      .find(|record| record.focused == setup::Focus::Focused)
-      .and_then(|record| bound.get(&record.address.0));
-
-    match (self.really, focused) {
-      (Really::Truly, Some(address)) => {
-        let Ok(()) = asked_of_the_compositor(
-          Dispatch {
-            operation: Operation::Window {
-              address,
-              action: WindowAction::Focus,
-            },
-            about: "restoring focus",
-          },
-          "console-resume",
-          services.compositor(),
-        );
-      }
-      (Really::Simulated, _) | (Really::Truly, None) => {}
-    }
-
-    Ok(Restore::Windows)
+    Ok(restored)
   }
 
   pub fn recall(&self, name: &str) -> Result<(), Unresumed> {
@@ -1844,7 +2055,7 @@ impl Sessions {
       let profiles = setup::read(&at, services.files())?;
       let live = setup::Live::read(services)?;
       let Ok(matched) = setup::matching(&profiles, &live);
-      let profile = matched.ok_or(Unresumed::NoSetup(at))?;
+      let profile = matched.ok_or(Unresumed::Setup(SetupFailure::NoSetup(at)))?;
 
       profile.recall(&live, self.really, services)
     }
@@ -1919,7 +2130,7 @@ impl Sessions {
     let Ok(cpu_after) = provider.checkpoint_cpu_time();
     let cpu = cpu_before
       .zip(cpu_after)
-      .map(|(earlier, later)| later.saturating_sub(earlier));
+      .map(|(earlier, later)| later.within_limits_subtract(earlier));
     let outcome = match &saved {
       Ok(outcome) => *outcome,
       Err(_checkpoint_error) => CheckpointOutcome::Failed,
@@ -1931,8 +2142,8 @@ impl Sessions {
       outcome,
       counts,
       writes,
-      watch_elapsed: before.saturating_duration_since(observed.saved_when),
-      checkpoint_elapsed: finished.saturating_duration_since(before),
+      watch_elapsed: before.time_since_or_zero(observed.saved_when),
+      checkpoint_elapsed: finished.time_since_or_zero(before),
       cpu,
       content,
     });
@@ -1940,7 +2151,7 @@ impl Sessions {
     let Ok(now) = provider.now();
     observed.saved_when = now;
     observed.previous = signature;
-    let elapsed = now.saturating_duration_since(observed.jobs_checked);
+    let elapsed = now.time_since_or_zero(observed.jobs_checked);
 
     match (rule.recall, elapsed.cmp(&rule.interval)) {
       (setup::RecallMode::Recall, Ordering::Equal | Ordering::Greater) => {
@@ -1993,12 +2204,12 @@ impl Sessions {
     Ok(
       read
         .flatten()
-        .filter(move |entry| {
-          console_core_atomic_writes::filesystem::metadata(entry.path())
+        .reject(move |entry| {
+          !console_core_atomic_writes::filesystem::metadata(entry.path())
             .run(files)
             .is_ok_and(|metadata| metadata.is_dir())
         })
-        .filter_map(|entry| match entry.file_name().into_string() {
+        .flat_map(|entry| match entry.file_name().into_string() {
           Ok(name) => Some(name),
           Err(_name_is_not_utf8) => None,
         })
@@ -2019,7 +2230,7 @@ impl Sessions {
       let at = under(&self.at, name)?;
       console_core_atomic_writes::filesystem::remove_folder_tree(&at)
         .run(files)
-        .map_err(|fault| Unresumed::Removing(at, fault))
+        .map_err(|fault| Unresumed::File(FileFailure::Removing(at, fault)))
     }
   }
 }
@@ -2233,9 +2444,15 @@ mod tests {
   #[test]
   fn a_window_saved_maximized_comes_back_sharing_its_place_and_one_filling_the_screen_still_fills_it()
    {
-    assert_eq!(put_back_as(Filling::Maximized), Ok(Filling::None));
-    assert_eq!(put_back_as(Filling::Screen), Ok(Filling::Screen));
-    assert_eq!(put_back_as(Filling::None), Ok(Filling::None));
+    assert_eq!(
+      Reposition::put_back_as(Filling::Maximized),
+      Ok(Filling::None)
+    );
+    assert_eq!(
+      Reposition::put_back_as(Filling::Screen),
+      Ok(Filling::Screen)
+    );
+    assert_eq!(Reposition::put_back_as(Filling::None), Ok(Filling::None));
   }
 
   #[test]

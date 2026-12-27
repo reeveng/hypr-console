@@ -20,14 +20,14 @@ impl Calendar for LocalCalendar {
 
   fn today(&self) -> io::Result<Date> {
     cfg_select! {
-      target_os = "linux" => console_operating_system_calendar_linux::Local.today(),
+      target_os = "linux" => console_operating_system_linux_calendar::Local.today(),
       _ => Err(io::ErrorKind::Unsupported.into()),
     }
   }
 
   fn grid(&self, at: Month) -> io::Result<Grid> {
     cfg_select! {
-      target_os = "linux" => console_operating_system_calendar_linux::Local.grid(at),
+      target_os = "linux" => console_operating_system_linux_calendar::Local.grid(at),
       _ => {
         let _ = at;
         Err(io::ErrorKind::Unsupported.into())

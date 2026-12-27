@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::buffer::hb_buffer_t;
 use super::{GlyphInfo, Script, script};
 use crate::BufferFlags;
@@ -112,7 +113,7 @@ pub fn preprocess_text_vowel_constraints(buffer: &mut hb_buffer_t) -> Result<(),
   };
   buffer.idx = 0;
 
-  for _step in 0..buffer.len.saturating_sub(1) {
+  for _step in 0..buffer.len.within_limits_subtract(1) {
     let Ok(range) = console_core_number_conversion::indices(buffer.idx..buffer.len);
     let pending = match buffer.info.get(range) {
       Some([] | [_]) => break,

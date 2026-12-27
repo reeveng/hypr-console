@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -91,7 +93,7 @@ fn eventmodeling_core_paints_reach_all_real_frame_kinds_lanes_and_relations() {
             let expected = |solid: &'static str| if transparent { "transparent" } else { solid };
             let boxes = document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("em-box"))
+                .reject(|node| node.attribute("class") != Some("em-box"))
                 .collect::<Vec<_>>();
             assert_eq!(boxes.len(), 5);
             for box_node in boxes {
@@ -105,7 +107,7 @@ fn eventmodeling_core_paints_reach_all_real_frame_kinds_lanes_and_relations() {
             }
             let lanes = document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("em-swimlane"))
+                .reject(|node| node.attribute("class") != Some("em-swimlane"))
                 .collect::<Vec<_>>();
             assert!(!lanes.is_empty());
             for lane in lanes {
@@ -119,7 +121,7 @@ fn eventmodeling_core_paints_reach_all_real_frame_kinds_lanes_and_relations() {
             }
             let relations = document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("em-relation"))
+                .reject(|node| node.attribute("class") != Some("em-relation"))
                 .collect::<Vec<_>>();
             assert!(!relations.is_empty());
             for relation in relations {
@@ -166,7 +168,7 @@ fn eventmodeling_config_colors_override_only_the_matching_role_and_property() {
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let boxes = document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("em-box"))
+        .reject(|node| node.attribute("class") != Some("em-box"))
         .map(|node| {
             node.children()
                 .find(|node| node.has_tag_name("rect"))
@@ -179,7 +181,7 @@ fn eventmodeling_config_colors_override_only_the_matching_role_and_property() {
     assert_eq!(boxes[2].attribute("stroke"), Some("#fedcba"));
     for lane in document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("em-swimlane"))
+        .reject(|node| node.attribute("class") != Some("em-swimlane"))
     {
         let rect = lane
             .children()
@@ -191,7 +193,7 @@ fn eventmodeling_config_colors_override_only_the_matching_role_and_property() {
     assert!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("em-relation"))
+            .reject(|node| node.attribute("class") != Some("em-relation"))
             .all(|node| node.attribute("stroke") == Some("#bada55"))
     );
     let evidence = merman_render::__private::family_evidence(rendered.into_completion().report());
@@ -282,7 +284,7 @@ fn eventmodeling_mixed_node_rule_preserves_fill_when_gradient_stroke_is_overridd
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         for node in document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("em-box"))
+            .reject(|node| node.attribute("class") != Some("em-box"))
         {
             let rect = node
                 .children()
@@ -468,14 +470,14 @@ fn eventmodeling_ordinal_text_fill_is_accounted_at_the_exact_role_occurrence() {
             assert_eq!(
                 document
                     .descendants()
-                    .filter(|node| node.attribute("class") == Some("em-swimlane"))
+                    .reject(|node| node.attribute("class") != Some("em-swimlane"))
                     .count(),
                 1
             );
             assert_eq!(
                 document
                     .descendants()
-                    .filter(|node| node.attribute("class") == Some("em-box"))
+                    .reject(|node| node.attribute("class") != Some("em-box"))
                     .count(),
                 1
             );
@@ -659,8 +661,8 @@ fn eventmodeling_layout_json_with_theme(theme: &DiagramTheme) -> serde_json::Val
 fn style_property<'a>(style: &'a str, expected_property: &str) -> Option<&'a str> {
     style
         .split(';')
-        .filter_map(|declaration| declaration.trim().split_once(':'))
-        .filter(|(property, _)| property.trim().eq_ignore_ascii_case(expected_property))
+        .flat_map(|declaration| declaration.trim().split_once(':'))
+        .reject(|(property, _)| !property.trim().eq_ignore_ascii_case(expected_property))
         .map(|(_, value)| value.trim())
         .next_back()
 }
@@ -674,7 +676,7 @@ fn eventmodeling_inherited_text_paint(svg: &str) -> (String, String, usize, usiz
     let stylesheet = eventmodeling_stylesheet(svg);
     let root_rule = stylesheet
         .split('}')
-        .filter_map(|rule| rule.split_once('{'))
+        .flat_map(|rule| rule.split_once('{'))
         .find_map(|(selector, body)| (selector.trim() == format!("#{id}")).then_some(body))
         .expect("Event Modeling root text-paint rule");
     let fill = style_property(root_rule, "fill")
@@ -685,7 +687,7 @@ fn eventmodeling_inherited_text_paint(svg: &str) -> (String, String, usize, usiz
         .to_string();
     let mut swimlanes = 0;
     let mut boxes = 0;
-    for node in document.descendants().filter(|node| node.is_element()) {
+    for node in document.descendants().reject(|node| !node.is_element()) {
         let swimlane = node.has_tag_name("text")
             && node
                 .parent()
@@ -862,7 +864,7 @@ fn eventmodeling_root_text_paint_allows_author_css_on_both_roles() {
         let stylesheet = eventmodeling_stylesheet(rendered.svg());
         let compact = stylesheet
             .chars()
-            .filter(|character| !character.is_whitespace())
+            .reject(|character| character.is_whitespace())
             .collect::<String>();
         assert!(
             compact.contains("#eventmodeling-theme-css.em-swimlane{fill:#2468ac;}")
@@ -1497,7 +1499,7 @@ fn reset_frames_keep_explicit_sources_without_inventing_previous_frame_relations
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("em-relation"))
+            .reject(|node| node.attribute("class") != Some("em-relation"))
             .count(),
         3
     );
@@ -1723,8 +1725,8 @@ fn eventmodeling_prepared_identifier_wrap_is_measured_and_emitted() {
     assert!(title.children().any(|node| node.has_tag_name("br")));
     let text = title
         .descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect::<String>();
     assert!(
         text.contains('-'),
@@ -1755,7 +1757,7 @@ fn eventmodeling_prepared_data_preserves_wrap_nbsp_entities_and_reference_break(
     let document = roxmltree::Document::parse(&svg).unwrap();
     let codes = document
         .descendants()
-        .filter(|node| node.has_tag_name("code"))
+        .reject(|node| !node.has_tag_name("code"))
         .collect::<Vec<_>>();
     assert_eq!(codes.len(), 2);
     assert!(
@@ -1773,8 +1775,8 @@ fn eventmodeling_prepared_data_preserves_wrap_nbsp_entities_and_reference_break(
     for code in &codes {
         let text = code
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect::<String>();
         assert!(text.contains('\u{a0}'), "wrapped data spaces become NBSP");
         assert!(text.contains("<img>"), "encoded tags remain text");
@@ -1786,8 +1788,8 @@ fn eventmodeling_prepared_data_preserves_wrap_nbsp_entities_and_reference_break(
     }
     let reference = codes[1]
         .descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect::<String>();
     assert!(
         reference.contains("&bogus;"),
@@ -1817,8 +1819,8 @@ fn eventmodeling_prepared_authored_data_is_sanitized_before_xhtml_emission() {
         }));
         let text = document
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect::<String>();
         assert!(
             text.contains("script"),
@@ -1875,6 +1877,7 @@ fn eventmodeling_prepared_label_preserves_host_cancellation() {
 }
 
 mod stage_contract {
+    use console_core_iteration::reject::*;
     use merman_core::{MermaidEngine, ParseOptions};
     use merman_render::environment::{
         MeasurementProfileId, RenderEnvironment, TextMeasurementPolicy, TextMeasurementProfile,
@@ -1965,7 +1968,7 @@ mod stage_contract {
             333.0
         );
         let calls = probe.0.lock().unwrap();
-        let code: Vec<_> = calls.iter().filter(|s| s.contains("<code")).collect();
+        let code: Vec<_> = calls.iter().reject(|s| !s.contains("<code")).collect();
         assert!(!code.is_empty());
         assert!(
             code.iter().all(|s| s.contains("&nbsp;")),

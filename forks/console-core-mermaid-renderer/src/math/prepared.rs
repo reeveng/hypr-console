@@ -5,6 +5,8 @@
 //! browser/Parity writer; native geometry stays in a separate private payload transported by the
 //! evidence lease to the ResvgSafe pipeline.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(feature = "math")]
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -125,7 +127,7 @@ impl PreparedMathNativeProjection {
 
     #[must_use]
     pub(crate) fn retained_bytes(&self) -> usize {
-        std::mem::size_of::<Self>().saturating_add(self.svg.len())
+        std::mem::size_of::<Self>().within_limits_add(self.svg.len())
     }
 }
 
@@ -492,7 +494,7 @@ fn classify_math_label(
     for raw_line in crate::text::split_html_br_lines(&normalized) {
         if let Some(work_meter) = work_meter {
             work_meter.checkpoint(OperationPhase::Layout)?;
-            work_meter.charge(1usize.saturating_add(raw_line.len() / 64))?;
+            work_meter.charge(1usize.within_limits_add(raw_line.len() / 64))?;
         }
         let trimmed = raw_line.trim();
         let parsed = super::parse_delimited_math_line(raw_line);
@@ -504,7 +506,7 @@ fn classify_math_label(
         if let Some(parsed) = parsed {
             saw_math = true;
             let mut segments =
-                Vec::with_capacity(parsed.fragments.len().saturating_mul(2).saturating_add(1));
+                Vec::with_capacity(parsed.fragments.len().within_limits_multiply(2).within_limits_add(1));
             for fragment in parsed.fragments {
                 if !fragment.leading_text.is_empty() {
                     segments.push(ClassifiedMathSegment::Text(
@@ -567,7 +569,7 @@ fn charge_external_math_source(
     let mut saw_math = false;
     for line in crate::text::split_html_br_lines(text) {
         work_meter.checkpoint(OperationPhase::Layout)?;
-        work_meter.charge(1usize.saturating_add(line.len() / 64))?;
+        work_meter.charge(1usize.within_limits_add(line.len() / 64))?;
         saw_math |= super::parse_delimited_math_line(line).is_some();
     }
     Ok(saw_math)
@@ -685,7 +687,7 @@ fn finish_external_preparation(
     work_meter.preflight_prepared_text_retained_bytes(
         request
             .owner_retained_bytes
-            .saturating_add(artifact.retained_bytes()),
+            .within_limits_add(artifact.retained_bytes()),
     )?;
     Ok(Some(artifact))
 }
@@ -719,7 +721,7 @@ fn resolve_output_error(
 ) -> Result<Option<String>, OperationWorkError> {
     match error {
         HtmlOutputError::Limit { attempted } => {
-            let additional = retained_prefix.saturating_add(attempted);
+            let additional = retained_prefix.within_limits_add(attempted);
 
             match work_meter.preflight_prepared_text_retained_bytes(additional) {
                 Err(error_2) => Err(error_2),
@@ -754,13 +756,13 @@ fn browser_payload(
     };
 
     let retained_prefix = prepared_math_retained_prefix(request)
-        .saturating_add(native_projection.map_or(0, PreparedMathNativeProjection::retained_bytes));
+        .within_limits_add(native_projection.map_or(0, PreparedMathNativeProjection::retained_bytes));
     work_meter
-        .preflight_prepared_text_retained_bytes(retained_prefix.saturating_add(rendered.len()))?;
+        .preflight_prepared_text_retained_bytes(retained_prefix.within_limits_add(rendered.len()))?;
     let max_browser_bytes = work_meter
         .remaining_prepared_text_retained_bytes()
         .map_or(usize::MAX, |remaining| {
-            remaining.saturating_sub(retained_prefix)
+            remaining.within_limits_subtract(retained_prefix)
         });
     let parse_work = Cell::new(0);
     let sink = HtmlSanitizeSink::new(
@@ -819,7 +821,7 @@ fn browser_payload(
         Err(SanitizeFailure::Output(error)) => {
             let error_3 = match error {
                 HtmlOutputError::Limit { attempted } => HtmlOutputError::Limit {
-                    attempted: fixed_bytes.saturating_add(attempted),
+                    attempted: fixed_bytes.within_limits_add(attempted),
                 },
                 HtmlOutputError::Allocation => HtmlOutputError::Allocation,
                 HtmlOutputError::Operation(error_2) => HtmlOutputError::Operation(error_2),
@@ -830,7 +832,7 @@ fn browser_payload(
             return Ok(None);
         }
     };
-    let final_len = fixed_bytes.saturating_add(rendered_2.len());
+    let final_len = fixed_bytes.within_limits_add(rendered_2.len());
     let mut payload = match sink.string_with_capacity(final_len) {
         Ok(payload) => payload,
         Err(error) => return resolve_output_error(error, retained_prefix, work_meter),
@@ -876,7 +878,7 @@ fn preflight_raw_math_output(
     raw_output_bytes: usize,
 ) -> Result<(), OperationWorkError> {
     work_meter.preflight_prepared_text_retained_bytes(
-        prepared_math_retained_prefix(request).saturating_add(raw_output_bytes),
+        prepared_math_retained_prefix(request).within_limits_add(raw_output_bytes),
     )
 }
 
@@ -899,7 +901,7 @@ fn resolved_wrapper_style(
     match style
         .font_family
         .as_deref()
-        .filter(|value| crate::mermaid_style::is_safe_css_font_family_value(value)) {
+        .reject(|value| !crate::mermaid_style::is_safe_css_font_family_value(value)) {
         Some(font_family) => {
             push_bounded(&mut declarations, "font-family:", sink)?;
             push_bounded(&mut declarations, font_family, sink)?;
@@ -911,7 +913,7 @@ fn resolved_wrapper_style(
     match style
         .font_weight
         .as_deref()
-        .filter(|value| crate::mermaid_style::is_supported_css_font_weight_value(value)) {
+        .reject(|value| !crate::mermaid_style::is_supported_css_font_weight_value(value)) {
         Some(font_weight) => {
             push_bounded(&mut declarations, "font-weight:", sink)?;
             push_bounded(&mut declarations, font_weight.trim(), sink)?;
@@ -923,7 +925,7 @@ fn resolved_wrapper_style(
     match style
         .font_style
         .as_deref()
-        .filter(|value| crate::mermaid_style::is_supported_css_font_style_value(value)) {
+        .reject(|value| !crate::mermaid_style::is_supported_css_font_style_value(value)) {
         Some(font_style) => {
             push_bounded(&mut declarations, "font-style:", sink)?;
             push_bounded(&mut declarations, font_style.trim(), sink)?;
@@ -1084,11 +1086,11 @@ fn prepare_compiled_ratex_pure_html_label(
                 };
                 let appended_bytes = r#"<div style="display:flex;align-items:center;justify-content:center;white-space:nowrap;"></div>"#
                     .len()
-                    .saturating_add(rendered.svg.len());
+                    .within_limits_add(rendered.svg.len());
                 preflight_raw_math_output(
                     request,
                     work_meter,
-                    browser_html.len().saturating_add(appended_bytes),
+                    browser_html.len().within_limits_add(appended_bytes),
                 )?;
                 let _ = write!(
                     &mut browser_html,
@@ -1111,11 +1113,11 @@ fn prepare_compiled_ratex_pure_html_label(
                 let line_height = format_number(line_height_px);
                 let appended_bytes = r#"<div style="display:flex;align-items:center;justify-content:center;white-space:nowrap;height:px;"></div>"#
                     .len()
-                    .saturating_add(line_height.len());
+                    .within_limits_add(line_height.len());
                 preflight_raw_math_output(
                     request,
                     work_meter,
-                    browser_html.len().saturating_add(appended_bytes),
+                    browser_html.len().within_limits_add(appended_bytes),
                 )?;
                 let _ = write!(
                     &mut browser_html,
@@ -1136,7 +1138,7 @@ fn prepare_compiled_ratex_pure_html_label(
         work_meter,
         browser_html
             .len()
-            .saturating_add(native_projection.retained_bytes()),
+            .within_limits_add(native_projection.retained_bytes()),
     )?;
     Ok(Some(RawPreparedMathLabel::with_native_projection(
         browser_html,
@@ -1230,7 +1232,7 @@ fn prepare_compiled_ratex_mixed_html_label(
             let text = line
                 .segments
                 .into_iter()
-                .filter_map(|segment| match segment {
+                .flat_map(|segment| match segment {
                     ClassifiedMathSegment::Text(text) => Some(text),
                     ClassifiedMathSegment::Formula(_) => None,
                 })
@@ -1243,14 +1245,14 @@ fn prepare_compiled_ratex_mixed_html_label(
             width_px = width_px.max(metrics.width);
             height_px += metrics.height;
             max_line_height_px = max_line_height_px.max(metrics.height);
-            line_count = line_count.saturating_add(metrics.line_count.max(1));
+            line_count = line_count.within_limits_add(metrics.line_count.max(1));
             preflight_raw_math_output(
                 request,
                 work_meter,
                 browser_html
                     .len()
-                    .saturating_add("<div></div>".len())
-                    .saturating_add(text.len()),
+                    .within_limits_add("<div></div>".len())
+                    .within_limits_add(text.len()),
             )?;
             let _ = write!(&mut browser_html, "<div>{text}</div>");
             continue;
@@ -1262,7 +1264,7 @@ fn prepare_compiled_ratex_mixed_html_label(
         preflight_raw_math_output(
             request,
             work_meter,
-            browser_html.len().saturating_add(MIXED_LINE_OPEN.len()),
+            browser_html.len().within_limits_add(MIXED_LINE_OPEN.len()),
         )?;
         browser_html.push_str(MIXED_LINE_OPEN);
         for segment in line.segments {
@@ -1280,7 +1282,7 @@ fn prepare_compiled_ratex_mixed_html_label(
                     preflight_raw_math_output(
                         request,
                         work_meter,
-                        browser_html.len().saturating_add(text.len()),
+                        browser_html.len().within_limits_add(text.len()),
                     )?;
                     browser_html.push_str(&text);
                 }
@@ -1296,18 +1298,18 @@ fn prepare_compiled_ratex_mixed_html_label(
                     preflight_raw_math_output(
                         request,
                         work_meter,
-                        browser_html.len().saturating_add(rendered.svg.len()),
+                        browser_html.len().within_limits_add(rendered.svg.len()),
                     )?;
                     browser_html.push_str(&rendered.svg);
                 }
             }
         }
-        preflight_raw_math_output(request, work_meter, browser_html.len().saturating_add(6))?;
+        preflight_raw_math_output(request, work_meter, browser_html.len().within_limits_add(6))?;
         browser_html.push_str("</div>");
         width_px = width_px.max(line_width_px);
         height_px += line_height_px;
         max_line_height_px = max_line_height_px.max(line_height_px);
-        line_count = line_count.saturating_add(1);
+        line_count = line_count.within_limits_add(1);
     }
 
     let metrics = TextMetrics {
@@ -1333,7 +1335,7 @@ fn charge_formula_work(
 ) -> Result<(), OperationWorkError> {
     if let Some(work_meter) = work_meter {
         work_meter.checkpoint(OperationPhase::Layout)?;
-        work_meter.charge(1usize.saturating_add(formula.len() / 64))?;
+        work_meter.charge(1usize.within_limits_add(formula.len() / 64))?;
     }
     Ok(())
 }
@@ -1365,6 +1367,7 @@ fn format_number(n: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::resources::{RenderResourcePolicy, ResourceLimitId};
@@ -1586,12 +1589,12 @@ mod tests {
                     let painted_glyphs = |svg: &str| {
                         let document = crate::xml_dom::Document::parse(svg).unwrap();
                         let mut painted = 0;
-                        for glyph in document.descendants().filter(|node| {
-                            matches!(node.tag_name().name(), "path" | "line" | "rect" | "text")
+                        for glyph in document.descendants().reject(|node| {
+                            !matches!(node.tag_name().name(), "path" | "line" | "rect" | "text")
                         }) {
                             for paint in ["fill", "stroke"] {
                                 let Some(value) =
-                                    glyph.attribute(paint).filter(|value| *value != "none")
+                                    glyph.attribute(paint).reject(|value| *value == "none")
                                 else {
                                     continue;
                                 };

@@ -1,4 +1,5 @@
 //! Two separate QEMU boots, with only the marked VirtIO disk in common.
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{BootstrapProcessor, Context, Program, Reserved, RestrictedExecution, programs};
 use crate::userspace::paging::STACK_TOP;
 use crate::virtio_block::{Error, recovery::hibernation::ScratchDisk};
@@ -34,6 +35,57 @@ pub(crate) fn check(trap_stack: Address) -> impl Effect<Outcome, Failure, Reserv
 }
 
 fn run(memory: &mut Reserved, trap_stack: Address) -> Result<Outcome, Failure> {
+  let (disk, space, root, image) = prepare_hibernation(memory)?;
+
+  match image {
+    Some(saved) => {
+      let Ok(page) = space.task_stack();
+      let Ok(mut context) = Context::from_image(saved, page);
+      enter(&mut context, root, trap_stack)?;
+
+      checked_program(context)
+    }
+    None => sleep_new_task(disk, space, root, trap_stack),
+  }
+}
+
+fn sleep_new_task(
+  disk: ScratchDisk<'_>,
+  space: &mut crate::userspace::paging::AddressSpace,
+  root: u64,
+  trap_stack: Address,
+) -> Result<Outcome, Failure> {
+  let Ok(mut context) = Context::initial(0);
+  enter(&mut context, root, trap_stack)?;
+
+  match context.registers.rax {
+    1 => {}
+    _ => return Err(Failure::Execution),
+  }
+
+  let Ok(page) = space.task_stack();
+  let Ok(saved) = context.capture(page);
+  resume_after_hibernation(disk, saved)
+}
+
+fn checked_program(context: Context) -> Result<Outcome, Failure> {
+  match context.registers.rax {
+    42 => Ok(Outcome::Resumed),
+    _ => Err(Failure::Execution),
+  }
+}
+
+fn prepare_hibernation(
+  memory: &mut Reserved,
+) -> Result<
+  (
+    ScratchDisk<'_>,
+    &mut crate::userspace::paging::AddressSpace,
+    u64,
+    Option<crate::virtio_block::recovery::hibernation::RestoredTask>,
+  ),
+  Failure,
+> {
   BootstrapProcessor::run(memory.prepare())
     .map_err(super::Error::from)
     .map_err(Failure::Task)?;
@@ -42,7 +94,7 @@ fn run(memory: &mut Reserved, trap_stack: Address) -> Result<Outcome, Failure> {
   let mut disk = ScratchDisk(Checkpoint {
     program,
     instruction,
-    stack: STACK_TOP.saturating_sub(8),
+    stack: STACK_TOP.within_limits_subtract(8),
   });
   let [space, ..] = &mut memory.scheduled;
   let root = space
@@ -50,36 +102,18 @@ fn run(memory: &mut Reserved, trap_stack: Address) -> Result<Outcome, Failure> {
     .map_err(super::Error::from)
     .map_err(Failure::Task)?;
   let image = restore().run(&mut disk).map_err(Failure::Storage)?;
+  Ok((disk, space, root, image))
+}
 
-  match image {
-    Some(saved) => {
-      let Ok(page) = space.task_stack();
-      let Ok(mut context) = Context::from_image(saved, page);
-      enter(&mut context, root, trap_stack)?;
+fn resume_after_hibernation(
+  mut disk: ScratchDisk<'_>,
+  saved: console_kernel::hibernation::Image,
+) -> Result<Outcome, Failure> {
+  let progress = hibernate(saved).run(&mut disk).map_err(Failure::Storage)?;
 
-      match context.registers.rax {
-        42 => Ok(Outcome::Resumed),
-        _ => Err(Failure::Execution),
-      }
-    }
-    None => {
-      let Ok(mut context) = Context::initial(0);
-      enter(&mut context, root, trap_stack)?;
-
-      match context.registers.rax {
-        1 => {}
-        _ => return Err(Failure::Execution),
-      }
-
-      let Ok(page) = space.task_stack();
-      let Ok(saved) = context.capture(page);
-      let progress = hibernate(saved).run(&mut disk).map_err(Failure::Storage)?;
-
-      match progress {
-        Progress::Committed => Ok(Outcome::Saved),
-        Progress::Requested => Err(Failure::Execution),
-      }
-    }
+  match progress {
+    Progress::Committed => Ok(Outcome::Saved),
+    Progress::Requested => Err(Failure::Execution),
   }
 }
 

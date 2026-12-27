@@ -145,6 +145,15 @@ fn sweep_into(
 ) -> io::Result<()> {
   filesystem::create_folders(destination).run(files)?;
 
+  sweep_into_continued(destination, patterns, files, commands)
+}
+
+fn sweep_into_continued(
+  destination: &Path,
+  patterns: &[String],
+  files: &mut (impl FileSystem + Writer),
+  commands: &mut impl Commands,
+) -> io::Result<()> {
   for pattern in patterns {
     let source = Path::new(pattern);
     let parent = source

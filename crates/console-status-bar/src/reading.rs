@@ -17,7 +17,8 @@
 //! worth -- so `Pressed` lives here with the rest of them and no reading ever
 //! returns it.
 
-use crate::settings::SettingsTab;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
+use console_panel_user_interface::settings::SettingsTab;
 use console_battery::{Charge, Filling};
 use console_bluetooth_client::adapter::Power;
 use console_bluetooth_client::device::Connection;
@@ -236,7 +237,7 @@ pub fn battery_charge(reading: Charge) -> Result<Reading, Never> {
 
 fn wide(reading: &str) -> Result<String, Never> {
   let Ok(written) = fitted::<_, u32>(reading.chars().count());
-  let Ok(short) = index(WIDEST.saturating_sub(written));
+  let Ok(short) = index(WIDEST.within_limits_subtract(written));
 
   Ok(format!("{reading}{}", FIGURE.repeat(short)))
 }
@@ -274,8 +275,8 @@ const NOTHING_HEARD: u32 = 0;
 
 fn icon_for(icons: &[&'static str], percent: u32) -> Result<&'static str, Never> {
   let Ok(many) = fitted::<_, u32>(icons.len());
-  let last = many.saturating_sub(1);
-  let Ok(at) = index(percent.min(100).saturating_mul(last) / A_WHOLE);
+  let last = many.within_limits_subtract(1);
+  let Ok(at) = index(percent.min(100).within_limits_multiply(last) / A_WHOLE);
 
   Ok(match icons.get(at).copied() {
     Some(icon) => icon,
@@ -347,23 +348,26 @@ pub struct Readings<'a> {
   pub wifi: &'a str,
 }
 
+#[derive(Clone, Copy)]
+enum NetworkLink {
+  Offline,
+  Ethernet,
+  Wifi,
+}
+
 pub fn network(asked: Readings<'_>) -> Result<Reading, Never> {
   let Readings { devices, wifi } = asked;
-  let connected = |kind: &str| {
-    devices
-      .lines()
-      .filter_map(|line| {
-        let mut fields = line.split(':');
-        let type_ = fields.next()?;
-        let state = fields.next()?;
+  let connection = devices.lines().fold(NetworkLink::Offline, |current, line| {
+    let mut fields = line.split(':');
+    match (current, fields.next(), fields.next()) {
+      (_, Some("wifi"), Some("connected")) => NetworkLink::Wifi,
+      (NetworkLink::Offline, Some("ethernet"), Some("connected")) => NetworkLink::Ethernet,
+      _ => current,
+    }
+  });
 
-        Some((type_, state))
-      })
-      .any(|(type_, state)| type_ == kind && state == "connected")
-  };
-
-  match Membership::from(connected("wifi")) {
-    Membership::Included => {
+  match connection {
+    NetworkLink::Wifi => {
       let strength = wifi
         .lines()
         .find(|line| line.starts_with('*'))
@@ -381,14 +385,10 @@ pub fn network(asked: Readings<'_>) -> Result<Reading, Never> {
 
       let Ok(bars) = icon_for(&BARS, strength_3);
 
-      return Reading::new(bars, Tone::Plain);
+      Reading::new(bars, Tone::Plain)
     }
-    Membership::Excluded => {}
-  }
-
-  match Membership::from(connected("ethernet")) {
-    Membership::Included => Reading::new("\u{f0200}", Tone::Plain),
-    Membership::Excluded => Reading::new("\u{f05aa}", Tone::Secondary),
+    NetworkLink::Ethernet => Reading::new("\u{f0200}", Tone::Plain),
+    NetworkLink::Offline => Reading::new("\u{f05aa}", Tone::Secondary),
   }
 }
 
@@ -398,28 +398,43 @@ pub const SILENT: &str = "\u{f075f}";
 
 pub const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 
-fn loudness(said: &str) -> Result<Option<f64>, Never> {
-  Ok(said.split_whitespace().nth(1).and_then(|said_2| {
-    let Ok(told) = number::<f64>(said_2);
+struct Loudness {
+  percent: u32,
+  icon: crate::retained::Volume,
+}
 
-    told
+fn loudness(said: &str) -> Result<Option<Loudness>, Never> {
+  use crate::retained::Volume;
+
+  let volume = said.split_whitespace().nth(1).and_then(|word| {
+    let Ok(value) = number::<f64>(word);
+    value
+  });
+
+  Ok(volume.map(|value| {
+    let Ok(percent) = whole_u32(value * 100.0);
+    let audible = said.find("[MUTED]").map_or(percent, |_| 0);
+    let icon = match audible {
+      0 => Volume::Silent,
+      1..=33 => Volume::Low,
+      34..=66 => Volume::Medium,
+      _ => Volume::High,
+    };
+
+    Loudness { percent, icon }
   }))
 }
 
 pub fn level(said: &str) -> Result<Option<Reading>, Never> {
   let Ok(told) = loudness(said);
 
-  let volume = match told {
-    Some(volume) => volume,
-    None => return Ok(None),
-  };
+  Ok(told.map(|Loudness { percent, icon }| {
+    let Ok(reading) = icon.reading();
+    let Ok(beside) = wide(&format!("{percent}%"));
+    let Ok(level) = reading.and(beside);
 
-  let Ok(percent) = whole_u32(volume * 100.0);
-  let Ok(reading) = sound(said);
-  let Ok(beside) = wide(&format!("{percent}%"));
-  let Ok(level) = reading.and(beside);
-
-  Ok(Some(level))
+    level
+  }))
 }
 
 pub fn read_level() -> Result<Option<Reading>, Never> {
@@ -432,46 +447,13 @@ pub fn read_level() -> Result<Option<Reading>, Never> {
 }
 
 pub fn sound(said: &str) -> Result<Reading, Never> {
-  use crate::retained::Volume;
-
   let Ok(told) = loudness(said);
-  let volume = match told {
-    Some(volume) => volume,
-    None => return Volume::Unavailable.reading(),
-  };
-
-  match Membership::from(said.contains("[MUTED]")) {
-    Membership::Included => return Volume::Silent.reading(),
-    Membership::Excluded => {}
-  }
-
-  let Ok(percent) = whole_u32(volume * 100.0);
-  let icon = match percent {
-    0 => Volume::Silent,
-    1..=33 => Volume::Low,
-    34..=66 => Volume::Medium,
-    _ => Volume::High,
-  };
-
-  icon.reading()
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
+  told.map_or(crate::retained::Volume::Unavailable, |level| level.icon).reading()
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use std::error::Error;
 
@@ -705,7 +687,7 @@ mod tests {
     };
     let Ok(beside_2) = beside;
 
-    Ok(icon.saturating_add(beside_2))
+    Ok(icon.within_limits_add(beside_2))
   }
 
   #[test]

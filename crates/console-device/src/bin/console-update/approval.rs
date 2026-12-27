@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
@@ -140,6 +142,10 @@ fn validate_pattern(pattern: &str) -> Result<(), UpdateError> {
     _ => return Err(UpdateError::from(INVALID)),
   }
 
+  validate_pattern_continued(pattern)
+}
+
+fn validate_pattern_continued(pattern: &str, ) -> Result<(), UpdateError> {
   let mut seen = 0_u16;
 
   for dot in pattern.bytes() {
@@ -234,26 +240,35 @@ fn pam_credential_available(method: UpdateAuthentication) -> Result<Availability
   let account = desktop_account()?;
   let person = account_name(&account)?;
 
-  Ok(match method {
+  match method {
     UpdateAuthentication::Fingerprint => {
-      let Ok(now) =
-        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-      let Ok(available) = console_login_window::fingerprint::enrolled_for(person, now)
-        .run(&mut console_login_window::fingerprint::LocalBus);
-      available
-    }
-    UpdateAuthentication::Password => {
-      let Ok(mut passwd) = Program::Passwd.command_from(Path::new("/usr/bin"));
-      let status = super::LocalUpdates::run(super::output(
-        passwd.env("LC_ALL", "C").args(["--status", "--", person]),
-      ))?;
+      let Ok(available) = fingerprint_available(person);
 
-      match status.split_whitespace().nth(1) {
-        Some("P" | "PS") => Availability::Available,
-        Some(_) | None => Availability::Unavailable,
-      }
+      Ok(available)
     }
-    UpdateAuthentication::Pattern => Availability::Unavailable,
+    UpdateAuthentication::Password => password_available(person),
+    UpdateAuthentication::Pattern => Ok(Availability::Unavailable),
+  }
+}
+
+fn fingerprint_available(person: &str) -> Result<Availability, console_core_never::Never> {
+  let Ok(now) =
+    console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+  let Ok(available) = console_login_window::fingerprint::enrolled_for(person, now)
+    .run(&mut console_login_window::fingerprint::LocalBus);
+
+  Ok(available)
+}
+
+fn password_available(person: &str) -> Result<Availability, UpdateError> {
+  let Ok(mut passwd) = Program::Passwd.command_from(Path::new("/usr/bin"));
+  let status = super::LocalUpdates::run(super::output(
+    passwd.env("LC_ALL", "C").args(["--status", "--", person]),
+  ))?;
+
+  Ok(match status.split_whitespace().nth(1) {
+    Some("P" | "PS") => Availability::Available,
+    Some(_) | None => Availability::Unavailable,
   })
 }
 
@@ -284,7 +299,7 @@ fn account_name(account: &str) -> Result<&str, UpdateError> {
   account
     .split(':')
     .next()
-    .filter(|name| !name.is_empty())
+    .reject(|name| name.is_empty())
     .ok_or_else(|| UpdateError::from("the desktop account was not found"))
 }
 
@@ -304,7 +319,7 @@ pub(super) fn enroll(releases: &Path) -> Result<(), UpdateError> {
     .split(':')
     .nth(5)
     .map(Path::new)
-    .filter(|path| path.is_absolute())
+    .reject(|path| !path.is_absolute())
     .ok_or("the desktop account has no home directory")?;
 
   let stored = console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(home))?;
@@ -416,7 +431,7 @@ fn verify_pattern(
     Some(last) => {
       let seconds = last.parse::<u64>()?;
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(now), &(seconds.saturating_add(WAIT_SECONDS)))
+      match ::core::cmp::PartialOrd::partial_cmp(&(now), &(seconds.within_limits_add(WAIT_SECONDS)))
       {
         Some(::core::cmp::Ordering::Less) => {
           return Err(UpdateError::from(

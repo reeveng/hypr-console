@@ -3,6 +3,7 @@
 //! Keep semantic IDs, hierarchy and self loops intact: Dagre's recursive extraction and
 //! cyclic-special nodes belong only to its own adapter.
 
+use console_core_iteration::reject::*;
 use super::StateDiagramModel;
 use super::config::*;
 use super::layout::{
@@ -66,8 +67,8 @@ pub(super) fn layout(
     let canonical_groups: HashMap<_, _> = model
         .nodes
         .iter()
-        .filter(|node| node.shape == "noteGroup")
-        .filter_map(|node| {
+        .reject(|node| node.shape != "noteGroup")
+        .flat_map(|node| {
             note_group_owner_id(&node.id)
                 .and_then(|owner| note_groups.get(owner).copied())
                 .map(|canonical| (node.id.as_str(), canonical))
@@ -161,9 +162,9 @@ pub(super) fn layout(
             parent: node
                 .parent_id
                 .as_deref()
-                .filter(|id| !hidden.is_hidden(id))
+                .reject(|id| hidden.is_hidden(id))
                 .map(canonical),
-            direction: node.dir.as_deref().filter(|_| group).map(direction),
+            direction: node.dir.as_deref().reject(|_| !group).map(direction),
             hierarchy_handling: group.then_some(if node.dir.is_some() {
                 elk::HierarchyHandling::SeparateChildren
             } else {
@@ -531,7 +532,7 @@ fn prepare_paint_paths(
                 layout
                     .edges
                     .iter()
-                    .filter_map(|edge| edge.label.as_ref())
+                    .flat_map(|edge| edge.label.as_ref())
                     .flat_map(|label| {
                         [
                             (label.x - label.width / 2.0, label.y - label.height / 2.0),

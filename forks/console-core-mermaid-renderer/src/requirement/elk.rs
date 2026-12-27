@@ -3,6 +3,7 @@
 //! Source: packages/mermaid/src/diagrams/requirement/requirementRenderer.ts and
 //! rendering-util/layout-algorithms/elk/render.ts at 98a0945418c76238f15df2afaddbba4272656c3b.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::elk_edge_geometry::{self as geometry, Outline, Shape};
 use merman_layout_elk as elk;
@@ -26,7 +27,7 @@ pub(super) fn layout(
         },
         nodes: graph
             .nodes()
-            .filter_map(|id| {
+            .flat_map(|id| {
                 graph.node(id).map(|node| elk::Node {
                     id: id.to_owned(),
                     kind: elk::NodeKind::Leaf,
@@ -45,7 +46,7 @@ pub(super) fn layout(
             .collect(),
         edges: keys
             .iter()
-            .filter_map(|key| {
+            .flat_map(|key| {
                 graph.edge_by_key(key).map(|edge| elk::Edge {
                     id: key.name.clone().expect("Requirement edges are named"),
                     source: key.v.clone(),
@@ -73,7 +74,7 @@ pub(super) fn layout(
             &mut Some(&mut *work),
         )?;
     }
-    work.charge_adapter(input.nodes.len().saturating_add(input.edges.len()))?;
+    work.charge_adapter(input.nodes.len().within_limits_add(input.edges.len()))?;
     let oriented = crate::elk_feedback_edges::orient_feedback_edges(
         &mut input,
         config,
@@ -96,7 +97,7 @@ pub(super) fn layout(
     }
     let keys_by_id: HashMap<_, _> = keys
         .iter()
-        .filter_map(|key| key.name.as_deref().map(|id| (id, key)))
+        .flat_map(|key| key.name.as_deref().map(|id| (id, key)))
         .collect();
     for placed in placed.edges {
         let key = keys_by_id
@@ -144,7 +145,7 @@ pub(super) fn render_layout(
         .collect();
     let mut routes = Vec::with_capacity(layout.edges.len());
     for edge in &layout.edges {
-        work.charge_adapter(edge.points.len().saturating_add(2))?;
+        work.charge_adapter(edge.points.len().within_limits_add(2))?;
         let start = centers
             .get(edge.from.as_str())
             .ok_or_else(|| Error::InvalidModel {

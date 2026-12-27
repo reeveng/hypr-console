@@ -1,5 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cell::Cell;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -262,31 +264,47 @@ merely empty for the next call (same contract as the MC mid-buffer pool).
 
 Crate-internal: this is decoder plumbing, not part of the public API."###]
 #[inline]
-pub(crate) fn recycle_compact_scratch(buffer: Vec<u8>) -> Result<(), Never> {
+fn compact_scratch_slot<'a>(
+  first: &'a mut Option<Vec<u8>>,
+  second: &'a mut Option<Vec<u8>>,
+) -> Result<&'a mut Option<Vec<u8>>, Never> {
   use core::cmp::Ordering::{Equal, Greater, Less};
 
+  Ok(match (first.as_ref(), second.as_ref()) {
+    (None, _) => first,
+    (Some(_), None) => second,
+    (Some(first_buffer), Some(second_buffer)) => {
+      match first_buffer.capacity().cmp(&second_buffer.capacity()) {
+        Less => first,
+        Equal | Greater => second,
+      }
+    }
+  })
+}
+
+fn store_compact_scratch(
+  destination: &mut Option<Vec<u8>>,
+  buffer: Vec<u8>,
+) -> Result<(), Never> {
+  use core::cmp::Ordering::{Equal, Greater, Less};
+
+  match destination
+    .as_ref()
+    .map(|cached| cached.capacity().cmp(&buffer.capacity()))
+  {
+    Some(Equal | Greater) => {}
+    Some(Less) | None => *destination = Some(buffer),
+  }
+
+  Ok(())
+}
+
+pub(crate) fn recycle_compact_scratch(buffer: Vec<u8>) -> Result<(), Never> {
   COMPACT_SCRATCH.with(|cache| {
     let mut slots = cache.take();
     let [first, second] = &mut slots;
-    let destination = match (first.as_ref(), second.as_ref()) {
-      (None, _) => first,
-      (Some(_), None) => second,
-      (Some(first_buffer), Some(second_buffer)) => {
-        match first_buffer.capacity().cmp(&second_buffer.capacity()) {
-          Less => first,
-          Equal | Greater => second,
-        }
-      }
-    };
-
-    match destination
-      .as_ref()
-      .map(|cached| cached.capacity().cmp(&buffer.capacity()))
-    {
-      Some(Equal | Greater) => {}
-      Some(Less) | None => *destination = Some(buffer),
-    }
-
+    let Ok(destination) = compact_scratch_slot(first, second);
+    let Ok(()) = store_compact_scratch(destination, buffer);
     cache.set(slots);
   });
 
@@ -1433,7 +1451,7 @@ the reservation or read the thread policy at this call site."###]
       },
     );
     let row_bytes = pixel_stride.unsigned_abs().wrapping_mul(pixel_size);
-    let bytes = end.saturating_sub(start).wrapping_mul(pixel_size);
+    let bytes = end.within_limits_subtract(start).wrapping_mul(pixel_size);
     let loc = core::panic::Location::caller();
     let Ok(row_byte_count) = console_core_number_conversion::index(row_bytes);
     let Ok(ceiling) =
@@ -2926,7 +2944,7 @@ impl Drop for Rav1dPictureData {
     for component in &mut self.data {
       let Ok(storage) = component.take_buf();
 
-      match storage.filter(|buffer| !buffer.is_empty()) {
+      match storage.reject(|buffer| buffer.is_empty()) {
         Some(buf) => {
           let Ok(()) = self.allocator.pool.push(buf);
         }

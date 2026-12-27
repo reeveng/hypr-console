@@ -275,13 +275,14 @@ pub fn neighbours(transform: Transform, position: u64) -> Result<Neighbours, Nev
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::places::span;
 
   fn leaves(tree: &[i8]) -> Result<Vec<i8>, Never> {
     let mut found: Vec<i8> = tree
       .iter()
-      .filter(|node| **node <= 0)
+      .reject(|node| **node > 0)
       .map(|node| node.wrapping_neg())
       .collect();
 

@@ -108,6 +108,15 @@ where
   }
 }
 
+fn register_waiter(waiters: &mut Vec<Waker>, waker: &Waker) -> Result<(), Never> {
+  match waiters.iter_mut().find(|waiting| waiting.will_wake(waker)) {
+    Some(registered) => registered.clone_from(waker),
+    None => waiters.push(waker.clone()),
+  }
+
+  Ok(())
+}
+
 #[cfg_attr(
   dylint_lib = "explicit002_infallible_result",
   expect(
@@ -120,14 +129,7 @@ fn poll_exit<A, E>(shared: &Mutex<FiberState<A, E>>, cx: &Context<'_>) -> Poll<E
 
   match &mut *state {
     FiberState::Running(waiters) => {
-      match waiters
-        .iter_mut()
-        .find(|waiting| waiting.will_wake(cx.waker()))
-      {
-        Some(registered) => registered.clone_from(cx.waker()),
-        None => waiters.push(cx.waker().clone()),
-      }
-
+      let Ok(()) = register_waiter(waiters, cx.waker());
       Poll::Pending
     }
     FiberState::Joined => Poll::Ready(Exit::Failure(Cause::Die(Defect::ClosedScope))),
@@ -251,13 +253,6 @@ impl<E> Scope<E> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "registration reports the child or its typed interruption through Exit"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
     explicit081_no_shared_ownership,
@@ -332,6 +327,7 @@ where
 {
   let ContextOf {
     services,
+    trace,
     clock,
     concurrency,
     cancel,
@@ -342,6 +338,7 @@ where
     let task = guarded(
       effect.run(ContextOf {
         services,
+        trace,
         clock,
         concurrency,
         cancel,
@@ -366,12 +363,7 @@ where
     let (body, mut children) = pending;
     drop(body);
 
-    for child in &children {
-      let Ok(()) = child.cancel.interrupt();
-    }
-
-    let Ok(drained) = poll_with(&mut children, |owned, cx| poll_children(owned, cx));
-    drained.await;
+    let Ok(()) = interrupt_and_drain(&mut children).await;
 
     for child in children {
       result = combine(result, child.completion.unjoined());
@@ -386,6 +378,16 @@ where
 
     result
   })
+}
+
+async fn interrupt_and_drain<E>(children: &mut Vec<ChildTask<E>>) -> Result<(), Never> {
+  for child in children.iter() {
+    let Ok(()) = child.cancel.interrupt();
+  }
+
+  let Ok(drained) = poll_with(children, poll_children);
+  drained.await;
+  Ok(())
 }
 
 #[cfg_attr(
@@ -419,13 +421,31 @@ fn poll_children<E>(children: &mut Vec<ChildTask<E>>, cx: &mut Context<'_>) -> P
   drained
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the winner and loser cleanup report their typed failures through Exit"
-  )
-)]
+enum Selected<A, E> {
+  Left(Exit<A, E>),
+  Right(Exit<A, E>),
+  Interrupted,
+}
+
+async fn select_branch<A, E>(
+  branches: &mut (Task<A, E>, Task<A, E>),
+  parent: &Cancel,
+) -> Result<Selected<A, E>, Never> {
+  let Ok(first_exit) = poll_with(branches, move |(left, right), cx| {
+    match parent.watch(cx.waker()) {
+      Poll::Ready(()) => return Poll::Ready(Selected::Interrupted),
+      Poll::Pending => {}
+    }
+
+    match left.as_mut().poll(cx) {
+      Poll::Ready(exit) => Poll::Ready(Selected::Left(exit)),
+      Poll::Pending => right.as_mut().poll(cx).map(Selected::Right),
+    }
+  });
+
+  Ok(first_exit.await)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
@@ -444,12 +464,6 @@ where
   E: Send + 'static,
   R: Send + Sync + 'static,
 {
-  enum Selected<A, E> {
-    Left(Exit<A, E>),
-    Right(Exit<A, E>),
-    Interrupted,
-  }
-
   let left_cancel = Arc::new(Cancel::default());
   let right_cancel = Arc::new(Cancel::default());
   let left_branch = scoped(
@@ -467,19 +481,7 @@ where
     },
   );
   let mut branches = (left_branch, right_branch);
-  let parent = &context.cancel;
-  let Ok(first_exit) = poll_with(&mut branches, move |(left, right), cx| {
-    match parent.watch(cx.waker()) {
-      Poll::Ready(()) => return Poll::Ready(Selected::Interrupted),
-      Poll::Pending => {}
-    }
-
-    match left.as_mut().poll(cx) {
-      Poll::Ready(exit) => Poll::Ready(Selected::Left(exit)),
-      Poll::Pending => right.as_mut().poll(cx).map(Selected::Right),
-    }
-  });
-  let winner = first_exit.await;
+  let Ok(winner) = select_branch(&mut branches, &context.cancel).await;
   let (left_task, right_task) = branches;
 
   match winner {
@@ -522,13 +524,6 @@ where
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit preserves every failure other than the interruption that initiated the cleanup"
-  )
-)]
 #[must_use]
 fn after_interruption<A, E>(exit: Exit<A, E>) -> Exit<(), E> {
   match exit {

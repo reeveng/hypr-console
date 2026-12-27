@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 #[cfg(feature = "editor-facts")]
@@ -85,7 +87,7 @@ impl VennSemanticState {
             size: resolved_size,
             label: label
                 .map(|value| normalize_text(&value))
-                .filter(|value| !value.is_empty()),
+                .reject(|value| value.is_empty()),
         });
     }
 
@@ -93,7 +95,7 @@ impl VennSemanticState {
         let unknown = identifiers
             .iter()
             .map(|identifier| normalize_text(identifier))
-            .filter(|identifier| !self.known_sets.contains(identifier))
+            .reject(|identifier| self.known_sets.contains(identifier))
             .collect::<Vec<_>>();
 
         if unknown.is_empty() {
@@ -112,7 +114,7 @@ impl VennSemanticState {
             id: normalize_text(&id),
             label: label
                 .map(|value| normalize_text(&value))
-                .filter(|value| !value.is_empty()),
+                .reject(|value| value.is_empty()),
         });
     }
 
@@ -1516,7 +1518,7 @@ fn take_style_value_segment(input: &str) -> (&str, &str) {
         match ch {
             '"' => in_quote = !in_quote,
             '(' if !in_quote => paren_depth += 1,
-            ')' if !in_quote => paren_depth = paren_depth.saturating_sub(1),
+            ')' if !in_quote => paren_depth = paren_depth.within_limits_subtract(1),
             ',' if !in_quote && paren_depth == 0 => return (&input[..idx], &input[idx..]),
             _ => {}
         }
@@ -1701,7 +1703,7 @@ fn strip_inline_comment_aware(line: &str) -> &str {
         match ch {
             '"' => in_quote = !in_quote,
             '[' if !in_quote => bracket_depth += 1,
-            ']' if !in_quote => bracket_depth = bracket_depth.saturating_sub(1),
+            ']' if !in_quote => bracket_depth = bracket_depth.within_limits_subtract(1),
             '%' if !in_quote
                 && bracket_depth == 0
                 && iter.peek().is_some_and(|(_, next)| *next == '%') =>
@@ -1722,6 +1724,7 @@ fn parse_error(diagram_type: &str, message: impl Into<String>) -> Error {
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::{EditorSemanticCompleteness, EditorSemanticRole};
@@ -2091,7 +2094,7 @@ style A,B fill:#00ffcc, color:#003333
         let a_roles: Vec<_> = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "A")
+            .reject(|symbol| symbol.name != "A")
             .map(|symbol| symbol.role)
             .collect();
         assert_eq!(
@@ -2111,7 +2114,7 @@ style A,B fill:#00ffcc, color:#003333
         let future_roles: Vec<_> = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "Future")
+            .reject(|symbol| symbol.name != "Future")
             .map(|symbol| symbol.role)
             .collect();
         assert_eq!(

@@ -20,19 +20,21 @@
 //! let outlines = font.outline_glyphs();
 //!
 //! // Find the glyph identifier for our character.
-//! let glyph_id = font.charmap().map('Q').unwrap();
+//! let Ok(glyph_id) = font.charmap().map('Q');
 //!
 //! // Grab the outline glyph.
-//! let glyph = outlines.get(glyph_id).unwrap();
+//! let Ok(glyph) = outlines.get(glyph_id.expect("No Q in this font"));
+//! let glyph = glyph.expect("No outline for Q");
 //!
 //! // Define how we want the glyph to be drawn. This creates
 //! // settings for an instance without hinting at a size of
 //! // 16px with no variations applied.
-//! let settings = DrawSettings::unhinted(Size::new(16.0), LocationRef::default());
+//! let Ok(size) = Size::new(16.0);
+//! let Ok(settings) = DrawSettings::unhinted(size, LocationRef::default());
 //!
 //! // Alternatively, we can apply variations like so:
-//! let var_location = font.axes().location([("wght", 650.0), ("wdth", 100.0)]);
-//! let settings = DrawSettings::unhinted(Size::new(16.0), &var_location);
+//! let Ok(var_location) = font.axes().location([("wght", 650.0), ("wdth", 100.0)]);
+//! let Ok(settings) = DrawSettings::unhinted(size, &var_location);
 //!
 //! // At this point, we need a "sink" to receive the resulting path. This
 //! // is done by creating an implementation of the OutlinePen trait.
@@ -499,7 +501,14 @@ impl<'a> OutlineGlyph<'a> {
       OutlineKind::Varc(varc, outline) => {
         let Ok(explicit_value) =
           with_temporary_memory(self, Hinting::None, user_memory, pen, |buf, pen_3| {
-            varc.draw(outline, buf, size, coords, path_style, pen_3)?;
+            varc.draw(crate::outline::varc::VarcDraw {
+              outline,
+              buf,
+              size,
+              coords,
+              path_style,
+              pen: pen_3,
+            })?;
             Ok(AdjustedMetrics::default())
           });
         explicit_value
@@ -978,7 +987,7 @@ impl<'a> OutlineGlyphCollection<'a> {
     };
     let copy = self.clone();
 
-    Ok((0..len).filter_map(move |gid| {
+    Ok((0..len).flat_map(move |gid| {
       let gid_2 = GlyphId::from(gid);
       let glyph = ({
         let Ok(explicit_value) = copy.get(gid_2);

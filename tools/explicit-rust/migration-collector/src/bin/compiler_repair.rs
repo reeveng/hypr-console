@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::{collections::{BTreeMap, BTreeSet}, env, fs, path::PathBuf};
 use proc_macro2::{Span, LineColumn, TokenStream, TokenTree, Group};
 use serde_json::Value;
@@ -11,11 +12,11 @@ struct Local { name: String, start: usize, init: Range, scope: Range }
 struct Wrapper { name: String, range: Range }
 struct Ast<'a> { source: &'a str, lines: Vec<usize>, nodes: Vec<Node>, locals: Vec<Local>, wrappers: Vec<Wrapper>, comparisons: Vec<(Range,Range)>, blocks: Vec<Range> }
 impl<'a> Ast<'a> {
-    fn new(source: &'a str) -> Self { let mut lines = vec![0]; lines.extend(source.bytes().enumerate().filter_map(|(n,b)| (b==b'\n').then_some(n+1))); Self { source, lines, nodes:vec![], locals:vec![], wrappers:vec![], comparisons:vec![], blocks:vec![] } }
+    fn new(source: &'a str) -> Self { let mut lines = vec![0]; lines.extend(source.bytes().enumerate().flat_map(|(n,b)| (b==b'\n').then_some(n+1))); Self { source, lines, nodes:vec![], locals:vec![], wrappers:vec![], comparisons:vec![], blocks:vec![] } }
     fn offset(&self, lc: LineColumn) -> usize { let start=self.lines[lc.line-1]; start+self.source[start..].split('\n').next().unwrap().char_indices().map(|(n,_)|n).chain(std::iter::once(self.source[start..].split('\n').next().unwrap().len())).nth(lc.column).unwrap_or(lc.column) }
     fn range(&self, span: Span) -> Range { let mut start=self.offset(span.start());if start>0 && self.source.as_bytes()[start-1]==b'$'{start-=1} Range(start,self.offset(span.end())) }
     fn text(&self,r:Range)->&str { &self.source[r.0..r.1] }
-    fn local(&self,name:&str,at:Range)->Option<&Local>{self.locals.iter().filter(|local|local.name==name && local.start<at.0 && local.scope.0<=at.0 && at.1<=local.scope.1).max_by_key(|local|local.start)}
+    fn local(&self,name:&str,at:Range)->Option<&Local>{self.locals.iter().reject(|local|local.name!=name || !(local.start<at.0) || !(local.scope.0<=at.0) || !(at.1<=local.scope.1)).max_by_key(|local|local.start)}
     fn templates(&mut self,tokens:TokenStream){
         for token in tokens {
             if let TokenTree::Group(group)=token {
@@ -130,7 +131,7 @@ fn repair(source:&str, messages:&[Value])->BTreeMap<Range,String>{
                 }
             }
             if code=="E0277" && never(label) && label.starts_with("no implementation for `") {
-                if let Some(binary)=ast.nodes.iter().filter(|node|node.kind=="binary" && node.range.0<=r.0 && r.1<=node.range.1).min_by_key(|node|node.range.1-node.range.0){
+                if let Some(binary)=ast.nodes.iter().reject(|node|node.kind!="binary" || !(node.range.0<=r.0) || !(r.1<=node.range.1)).min_by_key(|node|node.range.1-node.range.0){
                     for operator in [" + "," - "," * "," / "," % "," << "," >> "," & "," | "," ^ "] {
                         if let Some((left,right))=label.split_once(operator){
                             for (ty,operand) in [(left,binary.inner.unwrap()),(right,binary.right.unwrap())]{
@@ -143,7 +144,7 @@ fn repair(source:&str, messages:&[Value])->BTreeMap<Range,String>{
                 }
             }
             if let Some(kind)=needed {
-                if let Some(n)=ast.nodes.iter().filter(|n|n.kind==kind && n.range.0<=r.0 && n.range.1>=r.1).min_by_key(|n|n.range.1-n.range.0){
+                if let Some(n)=ast.nodes.iter().reject(|n|n.kind!=kind || !(n.range.0<=r.0) || !(n.range.1>=r.1)).min_by_key(|n|n.range.1-n.range.0){
                     let inner=n.inner.unwrap(); let text=ast.text(inner);
                     if let Some(local)=ast.local(text,inner){
                         if !normalized.contains(text){edits.insert(local.init,extract(ast.text(local.init)));}

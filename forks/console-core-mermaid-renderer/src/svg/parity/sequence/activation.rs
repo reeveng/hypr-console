@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsMultiply;
 use super::super::*;
 use crate::sequence::SequenceStaticRectThemeReceipt;
 
@@ -88,7 +89,7 @@ impl<'a> SequenceActivationPlan<'a> {
             if let Some(effect_2) = &self.effect {
                 options
                     .work_meter()
-                    .charge(effect_2.stages().len().saturating_mul(3))?;
+                    .charge(effect_2.stages().len().within_limits_multiply(3))?;
 
                 let materialize_rect = effect_2.materialize_rect(
                     &options.theme_resource_policy(),

@@ -2,6 +2,7 @@
 //!
 //! [loca]: https://docs.microsoft.com/en-us/typography/opentype/spec/loca
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::{
   Emptiness, FontData,
   read::{FontRead, FontReadWithArgs, ReadArgs, ReadError},
@@ -69,13 +70,13 @@ impl<'a> Loca<'a> {
     match self {
       Loca::Short(data) => {
         let Ok(value_10) =
-          console_core_number_conversion::fitted::<_, u64>(data.len().saturating_sub(1));
+          console_core_number_conversion::fitted::<_, u64>(data.len().within_limits_subtract(1));
 
         value_10
       }
       Loca::Long(data) => {
         let Ok(value_12) =
-          console_core_number_conversion::fitted::<_, u64>(data.len().saturating_sub(1));
+          console_core_number_conversion::fitted::<_, u64>(data.len().within_limits_subtract(1));
 
         value_12
       }

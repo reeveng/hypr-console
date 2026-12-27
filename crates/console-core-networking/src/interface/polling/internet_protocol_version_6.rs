@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 
 enum HopByHopResponse<'frame> {
@@ -92,13 +93,13 @@ impl Context {
         InternetSubnet::InternetProtocolVersion4(_) => None,
         InternetSubnet::InternetProtocolVersion6(local) => Some(local),
       })
-      .filter(|_local| !dst_addr.is_loopback())
+      .reject(|_local| dst_addr.is_loopback())
     {
       Some(local) => local,
       None => return Ok(InternetProtocolVersion6Address::LOCALHOST),
     };
 
-    for addr in self.internet_addresses.iter().filter_map(|a| match a {
+    for addr in self.internet_addresses.iter().flat_map(|a| match a {
       InternetSubnet::InternetProtocolVersion4(_) => None,
       InternetSubnet::InternetProtocolVersion6(a_3) => Some(a_3),
     }) {

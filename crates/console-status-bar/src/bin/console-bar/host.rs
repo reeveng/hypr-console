@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use console_application_music::player::{self, Sound};
+use console_music_client::player::{self, Sound};
 use console_battery::alert_settings::levels;
 use console_battery_alert_settings::LocalAlertSettings;
 use console_bus::connection::{Connector, LocalBus};
@@ -21,18 +21,17 @@ use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_time::MonotonicClock;
 use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
-use console_draw_surface::{Connections, LocalWayland};
-use console_events::ipc::{self, LocalEvents, Watch};
-use console_events::subscription::{CallbackService, LocalSubscriptions};
+use console_draw_surface::{SurfaceProvider, LocalSurfaces};
+use console_events_client::ipc::{self, LocalEvents, Watch};
+use console_events_client::subscription::{CallbackService, LocalSubscriptions};
 use console_onscreen::focus;
 use console_operating_system_battery::charge;
-use console_operating_system_battery_local::LocalBattery;
-use console_operating_system_file_watching_local::{Directories, LocalWatches};
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::latch::{LocalWakeups, Wakeups};
-use console_operating_system_linux::program_runtime::commands::pressed_here;
-use console_operating_system_linux::resource_usage::LinuxUsage;
-use console_operating_system_process_supervision_local::{LocalSignals, ProcessSignals};
+use console_operating_system::battery::LocalBattery;
+use console_operating_system::file_changes::{Directories, LocalWatches};
+use console_operating_system::Effect;
+use console_operating_system::latch::{LocalWakeups, Wakeups};
+use console_operating_system::program_runtime::commands::pressed_here;
+use console_operating_system::resource_usage::LinuxUsage;
 use console_operating_system_resource_usage::{self, Usage};
 use console_panel_user_interface::handoff;
 use console_panel_user_interface::ui::theme::{LocalPalette, current_settings, spent_with};
@@ -49,7 +48,6 @@ use console_status_bar::showing::{Filling, Wearing};
 use console_status_bar::state::{self, Paused, Playing};
 use console_status_bar::watch;
 use console_waiting::clock::SystemMonotonicClock;
-use rustix::process::Pid;
 
 use super::readings::{Readings, Sample};
 use super::{Content, ContentPaths, ContentSnapshot, ContentStyle};
@@ -72,7 +70,7 @@ pub(super) trait Services: WorkerServices {
   type Places: Locations + Send + 'static;
   type Files: Reader + Send + 'static;
   type Compositor: Connection + Send + 'static;
-  type Wayland: Connections;
+  type Surfaces: SurfaceProvider;
   type Events: CallbackService;
   type Bus: Connector + Send + 'static;
   type Readings: Readings;
@@ -82,7 +80,7 @@ pub(super) trait Services: WorkerServices {
 
   fn compositor(&mut self) -> &mut Self::Compositor;
 
-  fn wayland(&mut self) -> &mut Self::Wayland;
+  fn surfaces(&mut self) -> &mut Self::Surfaces;
 
   fn events(&mut self) -> &mut Self::Events;
 
@@ -101,7 +99,7 @@ pub(super) trait Services: WorkerServices {
   fn workspace_feed(&mut self, wake: File, clock: LiveClock)
   -> Result<Option<Watch>, ipc::Error>;
 
-  fn directories(&mut self) -> rustix::io::Result<Directories>;
+  fn directories(&mut self) -> std::io::Result<Directories>;
 
   fn preferred_path(&mut self) -> Result<Option<PathBuf>, Never>;
 
@@ -136,7 +134,7 @@ pub(super) trait Services: WorkerServices {
 
   fn spawn(&mut self, command: &mut Command) -> io::Result<Detached>;
 
-  fn ending(&mut self, process: Pid) -> rustix::io::Result<OwnedFd>;
+  fn ending(&mut self, process: std::num::NonZeroI32) -> std::io::Result<OwnedFd>;
 
   fn still(&mut self, program: &mut Detached) -> Result<Still, Never>;
 }
@@ -144,7 +142,7 @@ pub(super) trait Services: WorkerServices {
 pub(super) struct LocalHost {
   places: LocalPlaces,
   compositor: LocalCompositor,
-  wayland: LocalWayland,
+  surfaces: LocalSurfaces,
   events: LocalSubscriptions,
   relay: LocalEvents,
   focus: focus::LocalFocus,
@@ -159,7 +157,7 @@ impl Default for LocalHost {
     Self {
       places: LocalPlaces,
       compositor: LocalCompositor::default(),
-      wayland: LocalWayland,
+      surfaces: LocalSurfaces,
       events: LocalSubscriptions,
       relay: LocalEvents::default(),
       focus: focus::LocalFocus::default(),
@@ -197,7 +195,7 @@ impl Services for LocalHost {
   type Places = LocalPlaces;
   type Files = LocalFiles;
   type Compositor = LocalCompositor;
-  type Wayland = LocalWayland;
+  type Surfaces = LocalSurfaces;
   type Events = LocalSubscriptions;
   type Bus = LocalBus;
   type Readings = LocalReadings;
@@ -211,8 +209,8 @@ impl Services for LocalHost {
     &mut self.compositor
   }
 
-  fn wayland(&mut self) -> &mut Self::Wayland {
-    &mut self.wayland
+  fn surfaces(&mut self) -> &mut Self::Surfaces {
+    &mut self.surfaces
   }
 
   fn events(&mut self) -> &mut Self::Events {
@@ -260,8 +258,8 @@ impl Services for LocalHost {
     }
   }
 
-  fn directories(&mut self) -> rustix::io::Result<Directories> {
-    console_operating_system_file_watching::open().run(&mut LocalWatches)
+  fn directories(&mut self) -> std::io::Result<Directories> {
+    console_operating_system_file_watching::open().run(&mut LocalWatches).map_err(std::io::Error::from)
   }
 
   fn preferred_path(&mut self) -> Result<Option<PathBuf>, Never> {
@@ -363,8 +361,8 @@ impl Services for LocalHost {
     console_program_lifetime::let_go().run(command)
   }
 
-  fn ending(&mut self, process: Pid) -> rustix::io::Result<OwnedFd> {
-    LocalSignals.descriptor(process)
+  fn ending(&mut self, process: std::num::NonZeroI32) -> std::io::Result<OwnedFd> {
+    console_operating_system::processes::observe_exit(process)
   }
 
   fn still(&mut self, program: &mut Detached) -> Result<Still, Never> {
@@ -423,7 +421,7 @@ impl Readings for LocalReadings {
 
   fn progress(&mut self) -> Result<Filling, Never> {
     let Ok(current) =
-      console_notifications::LocalNotifications::run(console_notifications::updating::progress());
+      console_notifications_client::LocalNotifications::run(console_notifications_client::updating::progress());
 
     Ok(match current {
       Some(update) => Filling::At(update.permille),
@@ -459,8 +457,8 @@ impl Readings for LocalReadings {
   }
 
   fn bell(&mut self) -> Result<Reading, Never> {
-    let Ok(whole) = console_notifications::LocalNotifications::run(
-      console_notifications::serving::load_inbox(),
+    let Ok(whole) = console_notifications_client::LocalNotifications::run(
+      console_notifications_client::requests::load_inbox(),
     );
     let Ok(quiet) = whole.effective_do_not_disturb();
     let Ok(waiting) = Waiting::of(&whole.waiting, quiet);

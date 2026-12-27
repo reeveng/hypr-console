@@ -27,9 +27,11 @@ pub use console_application_settings_sound::rows::sound_effects;
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use std::collections::BTreeSet;
 
-  use console_application_books::appearance::{self, Appearance, Paint, TYPEFACES, Typeface};
+  use console_panel_user_interface::reading::appearance::{self, Appearance, Paint, TYPEFACES, Typeface};
   use console_application_settings_battery::rows::inactivity_rows;
   use console_application_settings_controls::rows::adjustment;
   use console_application_settings_controls::words::Word;
@@ -40,7 +42,7 @@ mod tests {
   use console_core_number_conversion::index;
   use console_default_applications::clock::Clock;
   use console_home_screen::shape::Shape;
-  use console_night_light::NightShift;
+  use console_night_light_client::NightShift;
   use console_panel_user_interface::page::{
     Action, Active, Control, Handler, Heading, Level, NOW, Row, Showing,
   };
@@ -63,6 +65,12 @@ mod tests {
 
   fn nothing() -> Result<Level, Never> {
     adjustment(|_| ())
+  }
+
+  fn shown(points: i32) -> Result<console_application_settings_display::Shown, Never> {
+    let Ok(standing) = console_application_settings_controls::level::slider(points);
+
+    Ok(console_application_settings_display::Shown { points, standing })
   }
 
   fn nowhere() -> Result<impl Chosen, Never> {
@@ -88,7 +96,7 @@ mod tests {
     Ok(
       rows
         .iter()
-        .filter(|row| row.now() == Ok(Active::Yes))
+        .reject(|row| row.now() != Ok(Active::Yes))
         .map(|row| row.says.as_str())
         .collect(),
     )
@@ -140,9 +148,10 @@ mod tests {
   fn sized(standing: Option<Size>) -> Result<Vec<Row>, Never> {
     let Ok(level) = nothing();
     let Ok(grid) = grid();
+    let Ok(lit) = shown(50);
 
     screen_rows(
-      Some(50),
+      Some(lit),
       level,
       None,
       NightShift::Off,
@@ -309,7 +318,7 @@ mod tests {
     let Ok(rows) = books_rows(now);
     let marked: Vec<&str> = rows
       .iter()
-      .filter(|row| row.aside == NOW)
+      .reject(|row| row.aside != NOW)
       .map(|row| row.says.as_str())
       .collect();
 
@@ -321,12 +330,12 @@ mod tests {
 
     let lit: Vec<(u32, console_panel_user_interface::page::Face)> = rows
       .iter()
-      .filter_map(|row| row.buttons.as_ref())
+      .flat_map(|row| row.buttons.as_ref())
       .flat_map(|across| {
         across
           .presses
           .iter()
-          .filter(|press| press.now == Active::Yes)
+          .reject(|press| press.now != Active::Yes)
           .map(move |press| (across.at, press.face))
       })
       .collect();
@@ -340,10 +349,10 @@ mod tests {
       rows.len(),
       grid
         .len()
-        .saturating_add(1)
-        .saturating_mul(2)
-        .saturating_add(3)
-        .saturating_add(TYPEFACES.len())
+        .within_limits_add(1)
+        .within_limits_multiply(2)
+        .within_limits_add(3)
+        .within_limits_add(TYPEFACES.len())
     );
 
     Ok(())
@@ -352,7 +361,7 @@ mod tests {
   #[test]
   fn each_power_source_has_its_own_display_and_sleep_controls() {
     let Ok(rows) = inactivity_rows(console_battery::PowerSource::OnBattery);
-    let find = |name| rows.iter().filter(|row| row.says == name).count();
+    let find = |name| rows.iter().reject(|row| row.says != name).count();
     assert_eq!(find("On Battery"), 1);
     assert_eq!(find("Plugged In"), 1);
     assert_eq!(find("Turn Displays Off After Inactivity"), 2);
@@ -446,7 +455,7 @@ mod tests {
     let Ok(rows) = home_rows(shape, across, down);
     let moved: Vec<&str> = rows
       .iter()
-      .filter(|row| row.level.is_some())
+      .reject(|row| row.level.is_none())
       .map(|row| row.aside.as_str())
       .collect();
 
@@ -464,8 +473,9 @@ mod tests {
   -> Result<(), Failure> {
     let Ok(level) = nothing();
     let Ok(grid) = grid();
+    let Ok(lit) = shown(50);
     let Ok(rows) = screen_rows(
-      Some(50),
+      Some(lit),
       level,
       None,
       NightShift::Off,
@@ -510,8 +520,8 @@ mod tests {
 
     assert_eq!(marked(&rows), Ok(Vec::new()), "something is marked");
     assert_eq!(
-      rows.iter().filter(|row| row.does.is_some()).count(),
-      EVERY.len().saturating_add(turning::EVERY.len()),
+      rows.iter().reject(|row| row.does.is_none()).count(),
+      EVERY.len().within_limits_add(turning::EVERY.len()),
       "a rung or a way up went missing"
     );
   }

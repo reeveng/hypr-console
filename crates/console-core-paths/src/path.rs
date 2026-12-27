@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use core::slice::Iter;
 
@@ -303,7 +304,7 @@ impl PathSegmentsIter<'_> {
 
     Ok(match self.closing {
       Closing::Recorded => count,
-      Closing::NeedCloseVerb => count.saturating_add(1),
+      Closing::NeedCloseVerb => count.within_limits_add(1),
     })
   }
 

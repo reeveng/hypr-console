@@ -56,6 +56,7 @@
 //! so a crate deriving this depends on `console-core-never` as well. Every
 //! crate that spelled one of these by hand already did.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro::TokenStream;
@@ -167,7 +168,7 @@ fn variant_words(variant: &Variant) -> Result<Spelled, Error> {
   for attribute in variant
     .attrs
     .iter()
-    .filter(|attribute| attribute.path().is_ident("words"))
+    .reject(|attribute| !attribute.path().is_ident("words"))
   {
     let said =
       attribute.parse_args_with(Punctuated::<MetaNameValue, Token![,]>::parse_terminated)?;
@@ -189,7 +190,7 @@ fn variant_words(variant: &Variant) -> Result<Spelled, Error> {
   }
 
   for (name, _) in &words {
-    let once = match words.iter().filter(|(called, _)| called == name).count() {
+    let once = match words.iter().reject(|(called, _)| called != name).count() {
       1 => Ok(()),
       _ => Err(Error::new_spanned(
         name,

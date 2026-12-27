@@ -27,6 +27,8 @@
 //! slice a width is taken from. What may be absent comes back as `Result<Option<_>, Never>`.
 #![no_std]
 #![forbid(unsafe_code)]
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 use console_core_never::Never;
@@ -61,7 +63,7 @@ impl Size {
 fn value_mask(width: u32) -> Result<u64, Never> {
   Ok(
     1u64
-      .wrapping_shl(width.saturating_mul(VALUE_BITS_PER_BYTE))
+      .wrapping_shl(width.within_limits_multiply(VALUE_BITS_PER_BYTE))
       .wrapping_sub(1),
   )
 }
@@ -119,7 +121,7 @@ pub fn read_id(data: &[u8]) -> Result<Option<(u32, u32)>, Never> {
 
   Ok(
     leading
-      .filter(|width| *width <= LONGEST_ID)
+      .reject(|width| *width > LONGEST_ID)
       .and_then(|width| {
         let Ok(count) = index(width);
         let bytes = data.get(..count)?;
@@ -176,8 +178,8 @@ pub fn write_size(out: &mut Vec<u8>, size: u64, min_len: u32) -> Result<(), Neve
   }
   .max(min_len)
   .min(LONGEST_VINT);
-  let marked = size | 1u64.wrapping_shl(width.saturating_mul(VALUE_BITS_PER_BYTE));
-  let Ok(skip) = index(LONGEST_VINT.saturating_sub(width));
+  let marked = size | 1u64.wrapping_shl(width.within_limits_multiply(VALUE_BITS_PER_BYTE));
+  let Ok(skip) = index(LONGEST_VINT.within_limits_subtract(width));
 
   match marked.to_be_bytes().get(skip..) {
     Some(tail) => out.extend_from_slice(tail),
@@ -188,7 +190,7 @@ pub fn write_size(out: &mut Vec<u8>, size: u64, min_len: u32) -> Result<(), Neve
 }
 
 pub fn write_unknown_size(out: &mut Vec<u8>, len: u32) -> Result<(), Never> {
-  let rest = len.clamp(1, LONGEST_VINT).saturating_sub(1);
+  let rest = len.clamp(1, LONGEST_VINT).within_limits_subtract(1);
   let Ok(more) = index(rest);
 
   out.push(0xFFu8.wrapping_shr(rest));
@@ -213,7 +215,7 @@ pub fn int(data: &[u8]) -> Result<i64, Never> {
   };
   let Ok(value) = uint(taken);
   let Ok(count) = fitted::<_, u32>(taken.len());
-  let shift = 64u32.saturating_sub(count.saturating_mul(8));
+  let shift = 64u32.within_limits_subtract(count.within_limits_multiply(8));
 
   Ok(i64::from_be_bytes(value.wrapping_shl(shift).to_be_bytes()).wrapping_shr(shift))
 }
@@ -287,7 +289,7 @@ fn header_of(rest: &[u8]) -> Result<Option<(u32, Size, u32)>, Never> {
     let Ok(sized) = read_size(tail);
     let (size, size_len) = sized?;
 
-    Some((id, size, id_len.saturating_add(size_len)))
+    Some((id, size, id_len.within_limits_add(size_len)))
   }))
 }
 
@@ -332,8 +334,8 @@ impl<'a> Children<'a> {
     let offset = self.pos;
 
     self.pos = offset
-      .saturating_add(u64::from(header_len))
-      .saturating_add(wanted);
+      .within_limits_add(u64::from(header_len))
+      .within_limits_add(wanted);
 
     Ok(Some(Elem {
       id,

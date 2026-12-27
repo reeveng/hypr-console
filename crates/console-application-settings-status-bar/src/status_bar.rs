@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 
 use std::collections::BTreeSet;
@@ -16,7 +18,9 @@ use console_status_bar::arrangement::{Movement, Section, Widget};
 use console_status_bar::preferences::{
   BatteryDisplay, Item, Placement, Preferences, Resource, Thickness, Visibility,
 };
-use console_status_bar::settings::SettingsTab;
+#[cfg(test)]
+use console_status_bar::settings::Indicator;
+use console_panel_user_interface::settings::SettingsTab;
 
 pub fn rows() -> Result<Vec<Row>, Never> {
   rows_with::<console_application_settings_controls::Linux>()
@@ -217,7 +221,7 @@ struct NamedWidget {
 fn known_widgets(applets: &[applets::Applet]) -> Result<Vec<NamedWidget>, Never> {
   let items = Item::STANDALONE
     .into_iter()
-    .filter(|item| *item != Item::UpdateProgress)
+    .reject(|item| *item == Item::UpdateProgress)
     .map(|item| {
       let Ok(name) = item.name();
       let Ok(icon) = item.icon();
@@ -265,7 +269,7 @@ fn arrangement_rows<P: crate::StatusBar>(
   let mut rows = vec![heading];
   let Ok(known) = known_widgets(applets);
   let available: BTreeSet<_> = known.iter().map(|named| named.widget.clone()).collect();
-  let shown = known.into_iter().filter_map(|named| {
+  let shown = known.into_iter().flat_map(|named| {
     let Ok(shown) = preferences.widget_visibility(&named.widget);
 
     match shown {
@@ -277,12 +281,12 @@ fn arrangement_rows<P: crate::StatusBar>(
 
   for (section, group) in Section::EVERY.into_iter().zip(groups) {
     let Ok(location) = section.name(preferences.placement);
-    let Ok(last) = fitted::<_, u32>(group.len().saturating_sub(1));
+    let Ok(last) = fitted::<_, u32>(group.len().within_limits_subtract(1));
 
     for (position, named) in (0_u32..).zip(group) {
       let targets = Section::EVERY
         .into_iter()
-        .filter(|target| *target != section)
+        .reject(|target| *target == section)
         .map(|target| {
           let Ok(label) = target.name(preferences.placement);
           (label, Movement::To(target))
@@ -390,8 +394,8 @@ fn save<P: crate::StatusBar>(
   match P::update(at, change) {
     Ok(()) => showing.refresh(),
     Err(error) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
         "Could not save status bar settings",
         Some(&error.to_string()),
       ));

@@ -70,6 +70,10 @@ pub mod pictures;
 #[cfg(feature = "desktop")]
 pub mod running;
 #[cfg(feature = "desktop")]
+pub mod settings;
+
+pub mod reading;
+#[cfg(feature = "desktop")]
 pub mod storefront;
 #[cfg(feature = "desktop")]
 pub mod surface;

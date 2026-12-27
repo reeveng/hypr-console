@@ -4,6 +4,7 @@
 //! Adapted from rcore-os/virtio-drivers at bd4e84647b620c12322363b8d85f3a6adb79bb02.
 //! Copyright (c) 2019-2020 rCore Developers. See LICENSE-MIT.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_concurrency::pair::{Completions, DuplicateCompletion};
 use console_core_state_machine::Never;
 
@@ -104,8 +105,8 @@ impl SlotLayout {
     Ok(Self {
       head,
       header,
-      payload: header.saturating_add(PAYLOAD),
-      response: header.saturating_add(RESPONSE),
+      payload: header.within_limits_add(PAYLOAD),
+      response: header.within_limits_add(RESPONSE),
       available,
     })
   }
@@ -115,8 +116,8 @@ impl SlotLayout {
   }
 
   pub fn transfer(&self, DmaBase(base): DmaBase, request: Transfer) -> Result<ReadChain, Never> {
-    let data_index = self.head.saturating_add(1);
-    let response_index = self.head.saturating_add(2);
+    let data_index = self.head.within_limits_add(1);
+    let response_index = self.head.within_limits_add(2);
     let (operation, sector, header_next, data_flags) = match request {
       Transfer::Read(sector) => (0, sector, data_index, NEXT | DEVICE_WRITE),
       Transfer::Write(sector) => (1, sector, data_index, NEXT),
@@ -129,27 +130,27 @@ impl SlotLayout {
     };
     let descriptors = [
       (
-        u64::from(self.head).saturating_mul(DESCRIPTOR_BYTES),
+        u64::from(self.head).within_limits_multiply(DESCRIPTOR_BYTES),
         Descriptor {
-          address: base.saturating_add(self.header),
+          address: base.within_limits_add(self.header),
           length: 16,
           flags: NEXT,
           next: header_next,
         },
       ),
       (
-        u64::from(data_index).saturating_mul(DESCRIPTOR_BYTES),
+        u64::from(data_index).within_limits_multiply(DESCRIPTOR_BYTES),
         Descriptor {
-          address: base.saturating_add(self.payload),
+          address: base.within_limits_add(self.payload),
           length: 512,
           flags: data_flags,
           next: response_index,
         },
       ),
       (
-        u64::from(response_index).saturating_mul(DESCRIPTOR_BYTES),
+        u64::from(response_index).within_limits_multiply(DESCRIPTOR_BYTES),
         Descriptor {
-          address: base.saturating_add(self.response),
+          address: base.within_limits_add(self.response),
           length: 1,
           flags: DEVICE_WRITE,
           next: 0,

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsMultiply;
 use crate::bit_reader::BitWriter;
 use crate::byte_reader::Advance;
 use crate::filter::FilterResult;
@@ -176,9 +177,9 @@ fn scale(
   let row_bytes = components_per_row
     .wrapping_mul(u64::from(bit_per_component))
     .div_ceil(8);
-  let maximum_output = row_bytes.saturating_mul(u64::from(height));
+  let maximum_output = row_bytes.within_limits_multiply(u64::from(height));
 
-  let cursor_bits = row_bytes.saturating_mul(row_count).saturating_mul(8);
+  let cursor_bits = row_bytes.within_limits_multiply(row_count).within_limits_multiply(8);
   let buffer_length = maximum_output.min(cursor_bits);
   let Ok(reserve) = allocate_scaled(data, buffer_length);
   let mut output = match reserve {
@@ -223,9 +224,9 @@ fn allocate_scaled(data: &[u8], byte_count: u64) -> Result<Option<Vec<u8>>, Neve
   let mut output = Vec::new();
 
   match checked_index(byte_count) {
-    Ok(length) => match output.try_reserve_exact(length.min(data.len().saturating_mul(32))) {
+    Ok(length) => match output.try_reserve_exact(length.min(data.len().within_limits_multiply(32))) {
       Ok(()) => {
-        output.resize(length.min(data.len().saturating_mul(32)), 0);
+        output.resize(length.min(data.len().within_limits_multiply(32)), 0);
         Ok(Some(output))
       }
       Err(error) => {

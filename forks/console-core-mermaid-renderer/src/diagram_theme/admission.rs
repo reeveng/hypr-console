@@ -742,6 +742,7 @@ pub enum ThemeAdmissionError {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     fn source_policy(values: &[FontSource]) -> FontSourcePolicy {
@@ -777,7 +778,7 @@ mod tests {
                 let expected = host_values
                     .iter()
                     .copied()
-                    .filter(|source| theme_values.contains(source))
+                    .reject(|source| !theme_values.contains(source))
                     .collect::<Vec<_>>();
 
                 if expected.is_empty() {
@@ -993,14 +994,14 @@ mod tests {
                     .iter()
                     .copied()
                     .enumerate()
-                    .filter(|(index, _)| host_mask & (1 << index) != 0)
+                    .reject(|(index, _)| host_mask & (1 << index) == 0)
                     .map(|(_, value)| value)
                     .collect::<Vec<_>>();
                 let restriction_values = TrustedThemeLane::ALL
                     .iter()
                     .copied()
                     .enumerate()
-                    .filter(|(index, _)| restriction_mask & (1 << index) != 0)
+                    .reject(|(index, _)| restriction_mask & (1 << index) == 0)
                     .map(|(_, value)| value)
                     .collect::<Vec<_>>();
                 let actual = TrustedThemeLanes::from_allowed(host_values.iter().copied())
@@ -1012,7 +1013,7 @@ mod tests {
                 let expected = host_values
                     .iter()
                     .copied()
-                    .filter(|lane| restriction_values.contains(lane))
+                    .reject(|lane| !restriction_values.contains(lane))
                     .collect::<Vec<_>>();
                 assert_eq!(actual, expected);
             }

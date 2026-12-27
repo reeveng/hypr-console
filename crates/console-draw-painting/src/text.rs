@@ -9,6 +9,10 @@
 //! several drawing threads can discover installed faces once and pass each
 //! thread a copy of that catalog. The thread owns its layout and glyph caches.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_computer_concepts::Equality;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -122,11 +126,11 @@ pub(super) fn paint(canvas: &mut Canvas<'_>, words: &Text, ink: Color) -> Result
     let Ok(slot) = paint_slot(words);
     let Ok(index) = index(slot);
     let cached = system.layouts.get_mut(index).and_then(Option::take);
-    let drawing = match cached.filter(|former| {
-      former.said == words.said
-        && former.font == words.font
-        && former.weight == words.weight
-        && former.width == words.width
+    let drawing = match cached.reject(|former| {
+      former.said != words.said
+        || former.font != words.font
+        || former.weight != words.weight
+        || former.width != words.width
     }) {
       Some(layout) => layout,
       None => {
@@ -154,7 +158,7 @@ fn paint_slot(words: &Text) -> Result<u16, Never> {
   words.width.hash(&mut hash);
   std::mem::discriminant(&words.weight).hash(&mut hash);
 
-  fitted(hash.finish() & u64::from(PAINT_LAYOUTS.saturating_sub(1)))
+  fitted(hash.finish() & u64::from(PAINT_LAYOUTS.within_limits_subtract(1)))
 }
 
 pub struct FontCatalog(FontSystem);
@@ -320,7 +324,7 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(self.used.saturating_add(bytes)), &(self.limit))
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.used.within_limits_add(bytes)), &(self.limit))
     {
       Some(::core::cmp::Ordering::Greater) => {
         self.previous = core::mem::take(&mut self.current);
@@ -329,7 +333,7 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    self.used = self.used.saturating_add(bytes);
+    self.used = self.used.within_limits_add(bytes);
 
     Ok(self.current.entry(key).or_insert(value))
   }
@@ -474,8 +478,8 @@ impl Layout {
 
           match ink {
             Some((above, height)) => {
-              let top = physical.y.saturating_sub(above);
-              let bottom = top.saturating_add(height);
+              let top = physical.y.within_limits_subtract(above);
+              let bottom = top.within_limits_add(height);
               bounds = Some(match bounds {
                 Some((first, last)) => (first.min(top), last.max(bottom)),
                 None => (top, bottom),
@@ -642,8 +646,8 @@ fn draw_cached_glyph(
     None => return Ok(()),
   };
   let position = Point {
-    x: glyph_origin.x.saturating_add(image.at.x),
-    y: glyph_origin.y.saturating_sub(image.at.y),
+    x: glyph_origin.x.within_limits_add(image.at.x),
+    y: glyph_origin.y.within_limits_subtract(image.at.y),
   };
 
   match context.direct_clip {
@@ -797,9 +801,9 @@ fn device_clip_bounds(
 }
 
 fn div_255(value: u16) -> Result<u8, Never> {
-  let rounded = value.saturating_add(128);
+  let rounded = value.within_limits_add(128);
   let shifted = rounded
-    .saturating_add(rounded.wrapping_shr(8))
+    .within_limits_add(rounded.wrapping_shr(8))
     .wrapping_shr(8);
 
   fitted::<u16, u8>(shifted)
@@ -815,12 +819,12 @@ fn blend_mask_pixel(
     255 => *destination = opaque_tint,
     value => {
       let a = u16::from(value);
-      let uncovered = 255_u16.saturating_sub(a);
+      let uncovered = 255_u16.within_limits_subtract(a);
 
       for (dst, src) in destination.iter_mut().zip(opaque_tint) {
-        let Ok(s) = div_255(u16::from(src).saturating_mul(a));
-        let Ok(d) = div_255(u16::from(*dst).saturating_mul(uncovered));
-        *dst = s.saturating_add(d);
+        let Ok(s) = div_255(u16::from(src).within_limits_multiply(a));
+        let Ok(d) = div_255(u16::from(*dst).within_limits_multiply(uncovered));
+        *dst = s.within_limits_add(d);
       }
     }
   }
@@ -848,9 +852,9 @@ fn tinted_mask_pixmap(coverage: &[u8], size: Size<u32>, tint: InkTint) -> Result
     .0,
   ) {
     let alpha_2 = u16::from(*alpha)
-      .saturating_mul(u16::from(tint.alpha))
-      .saturating_add(127)
-      .saturating_div(255);
+      .within_limits_multiply(u16::from(tint.alpha))
+      .within_limits_add(127)
+      .within_limits_divide(255);
     let Ok(alpha_3) = fitted::<_, u8>(alpha_2);
     let Ok(color_u8) = ColorU8::from_rgba(red, green, blue, alpha_3);
     let Ok(pixel) = crate::raster::buffer_pixel(color_u8);
@@ -878,8 +882,8 @@ fn clip_blit_box(
 ) -> Result<Option<BlitBox>, Never> {
   let x0 = i64::from(at.x);
   let y0 = i64::from(at.y);
-  let x1 = x0.saturating_add(i64::from(source_size.width));
-  let y1 = y0.saturating_add(i64::from(source_size.height));
+  let x1 = x0.within_limits_add(i64::from(source_size.width));
+  let y1 = y0.within_limits_add(i64::from(source_size.height));
   let visible_left = x0.max(i64::from(clip.left));
   let visible_top = y0.max(i64::from(clip.top));
   let visible_right = x1.min(i64::from(clip.right));
@@ -893,12 +897,12 @@ fn clip_blit_box(
     _ => return Ok(None),
   }
 
-  let Ok(src_x) = fitted::<i64, u32>(visible_left.saturating_sub(x0));
-  let Ok(src_y) = fitted::<i64, u32>(visible_top.saturating_sub(y0));
+  let Ok(src_x) = fitted::<i64, u32>(visible_left.within_limits_subtract(x0));
+  let Ok(src_y) = fitted::<i64, u32>(visible_top.within_limits_subtract(y0));
   let Ok(dst_x) = fitted::<i64, u32>(visible_left);
   let Ok(dst_y) = fitted::<i64, u32>(visible_top);
-  let Ok(copy_width) = fitted::<i64, u32>(visible_right.saturating_sub(visible_left));
-  let Ok(copy_height) = fitted::<i64, u32>(visible_bottom.saturating_sub(visible_top));
+  let Ok(copy_width) = fitted::<i64, u32>(visible_right.within_limits_subtract(visible_left));
+  let Ok(copy_height) = fitted::<i64, u32>(visible_bottom.within_limits_subtract(visible_top));
 
   Ok(Some(BlitBox {
     source_width: source_size.width,
@@ -935,9 +939,9 @@ fn blit_mask_span(
     tint_alpha => {
       for (dst, &cov) in dst_span.iter_mut().zip(cov_span) {
         let scaled = u16::from(cov)
-          .saturating_mul(u16::from(tint_alpha))
-          .saturating_add(127)
-          .saturating_div(255);
+          .within_limits_multiply(u16::from(tint_alpha))
+          .within_limits_add(127)
+          .within_limits_divide(255);
         let Ok(alpha) = fitted::<u16, u8>(scaled);
         let Ok(()) = blend_mask_pixel(dst, alpha, tint.opaque_pixel);
       }
@@ -956,16 +960,16 @@ fn blit_mask_rows(
   tint: InkTint,
 ) -> Result<(), Never> {
   for row in 0..region.copy_height {
-    let src_start = u64::from(region.src_y.saturating_add(row))
-      .saturating_mul(u64::from(region.source_width))
-      .saturating_add(u64::from(region.src_x));
-    let dst_start = u64::from(region.dst_y.saturating_add(row))
-      .saturating_mul(u64::from(target_width))
-      .saturating_add(u64::from(region.dst_x));
+    let src_start = u64::from(region.src_y.within_limits_add(row))
+      .within_limits_multiply(u64::from(region.source_width))
+      .within_limits_add(u64::from(region.src_x));
+    let dst_start = u64::from(region.dst_y.within_limits_add(row))
+      .within_limits_multiply(u64::from(target_width))
+      .within_limits_add(u64::from(region.dst_x));
     let Ok(src_from) = index(src_start);
-    let Ok(src_to) = index(src_start.saturating_add(u64::from(region.copy_width)));
+    let Ok(src_to) = index(src_start.within_limits_add(u64::from(region.copy_width)));
     let Ok(dst_from) = index(dst_start);
-    let Ok(dst_to) = index(dst_start.saturating_add(u64::from(region.copy_width)));
+    let Ok(dst_to) = index(dst_start.within_limits_add(u64::from(region.copy_width)));
 
     match (
       coverage.get(src_from..src_to),
@@ -988,16 +992,16 @@ fn blit_color_rows(
   dst_pixels: &mut [[u8; 4]],
 ) -> Result<(), Never> {
   for row in 0..region.copy_height {
-    let src_start = u64::from(region.src_y.saturating_add(row))
-      .saturating_mul(u64::from(region.source_width))
-      .saturating_add(u64::from(region.src_x));
-    let dst_start = u64::from(region.dst_y.saturating_add(row))
-      .saturating_mul(u64::from(target_width))
-      .saturating_add(u64::from(region.dst_x));
+    let src_start = u64::from(region.src_y.within_limits_add(row))
+      .within_limits_multiply(u64::from(region.source_width))
+      .within_limits_add(u64::from(region.src_x));
+    let dst_start = u64::from(region.dst_y.within_limits_add(row))
+      .within_limits_multiply(u64::from(target_width))
+      .within_limits_add(u64::from(region.dst_x));
     let Ok(src_from) = index(src_start);
-    let Ok(src_to) = index(src_start.saturating_add(u64::from(region.copy_width)));
+    let Ok(src_to) = index(src_start.within_limits_add(u64::from(region.copy_width)));
     let Ok(dst_from) = index(dst_start);
-    let Ok(dst_to) = index(dst_start.saturating_add(u64::from(region.copy_width)));
+    let Ok(dst_to) = index(dst_start.within_limits_add(u64::from(region.copy_width)));
 
     match (
       src_pixels.get(src_from..src_to),
@@ -1152,7 +1156,7 @@ fn icon_family(db: &Database) -> Result<String, Never> {
   let Ok(faces) = db.faces();
   let best = faces
     .flat_map(|face| face.families.iter())
-    .filter_map(|(name, _language)| {
+    .flat_map(|(name, _language)| {
       let priority = match name.as_str() {
         ICONS => Some(0_u8),
         "Symbols Nerd Font Mono" => Some(1),
@@ -1211,25 +1215,24 @@ impl TextSystem {
   fn prepare_grid(&mut self, grid: &RasterGrid) -> Result<(), Never> {
     let Ok(key) = grid.scale_key();
 
-    match Membership::from(self.raster_scales.contains(&key)) {
-      Membership::Included => return Ok(()),
-      Membership::Excluded => {}
-    }
+    let insert_at = match self.raster_scales.binary_search(&key) {
+      Ok(_) => return Ok(()),
+      Err(index) => index,
+    };
 
     let Ok(count) = fitted::<_, u8>(self.raster_scales.len());
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(count), &(CACHED_RASTER_SCALES)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+    match count.cmp(&CACHED_RASTER_SCALES) {
+      std::cmp::Ordering::Less => self.raster_scales.insert(insert_at, key),
+      std::cmp::Ordering::Greater | std::cmp::Ordering::Equal => {
         let Ok(glyphs) = GlyphCache::new();
         let Ok(surfaces) = Recent::new(IMAGE_GENERATION_BYTES);
         self.glyphs = glyphs;
         self.surfaces = surfaces;
         self.raster_scales.clear();
+        self.raster_scales.push(key);
       }
-      Some(::core::cmp::Ordering::Less) | None => {}
     }
-
-    self.raster_scales.push(key);
 
     Ok(())
   }
@@ -1296,7 +1299,7 @@ fn image_cost(value: &Option<Glyph>) -> Result<u64, Never> {
     None => 0,
   };
 
-  Ok(RASTER_ENTRY_BYTES.saturating_add(pixels))
+  Ok(RASTER_ENTRY_BYTES.within_limits_add(pixels))
 }
 
 fn raster_image(
@@ -1362,22 +1365,9 @@ fn raster_image(
   }
 }
 
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use console_core_path_rasterizer::Transform;
 
@@ -1587,8 +1577,8 @@ mod tests {
 
       Ok(SampleImage {
         top_left: Point {
-          x: device_x.saturating_add(mask.placement.left),
-          y: device_y.saturating_sub(mask.placement.top),
+          x: device_x.within_limits_add(mask.placement.left),
+          y: device_y.within_limits_subtract(mask.placement.top),
         },
         mask,
       })
@@ -1602,22 +1592,26 @@ mod tests {
 
   impl SampleImage<'_> {
     fn at(&self, point: Point<i32>) -> Result<u8, Never> {
-      let column = u32::try_from(point.x.saturating_sub(self.top_left.x));
-      let row = u32::try_from(point.y.saturating_sub(self.top_left.y));
+      let column = u32::try_from(point.x.within_limits_subtract(self.top_left.x));
+      let row = u32::try_from(point.y.within_limits_subtract(self.top_left.y));
       let (x, y) = match (column, row) {
         (Ok(x), Ok(y)) => (x, y),
         (Err(_left_of_mask), _) => return Ok(0),
         (_, Err(_above_mask)) => return Ok(0),
       };
 
-      match Membership::from(x < self.mask.placement.width && y < self.mask.placement.height) {
-        Membership::Included => {}
-        Membership::Excluded => return Ok(0),
-      }
+      let bounds = self.mask.placement;
+      let (x, y) = match (
+        console_core_arithmetic::checked_in(x, 0..bounds.width),
+        console_core_arithmetic::checked_in(y, 0..bounds.height),
+      ) {
+        (Ok(column), Ok(row)) => (column, row),
+        (Err(_), _) | (_, Err(_)) => return Ok(0),
+      };
 
       let Ok(offset) = index(
-        y.saturating_mul(self.mask.placement.width)
-          .saturating_add(x),
+        y.within_limits_multiply(self.mask.placement.width)
+          .within_limits_add(x),
       );
 
       Ok(match self.mask.data.get(offset) {

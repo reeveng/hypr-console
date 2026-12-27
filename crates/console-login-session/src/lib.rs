@@ -47,7 +47,7 @@ pub struct LocalPam;
 
 impl LocalPam {
   pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 

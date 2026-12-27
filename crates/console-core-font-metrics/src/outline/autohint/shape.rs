@@ -244,7 +244,7 @@ impl<'a> Shaper<'a> {
       visited_set,
     );
 
-    for script in script_tags.iter().filter_map(|tag| {
+    for script in script_tags.iter().flat_map(|tag| {
       tag
         .and_then(|tag_2| script_list.index_for_tag(tag_2))
         .and_then(|ix| {
@@ -269,7 +269,7 @@ impl<'a> Shaper<'a> {
 
       for langsys in lang_sys_records
         .iter()
-        .filter_map(|rec| {
+        .flat_map(|rec| {
           let Ok(script_offset_data) = script.offset_data();
 
           match rec.lang_sys(script_offset_data) {
@@ -638,11 +638,11 @@ impl<'a, 'b> GsubHandler<'a, 'b> {
       match Presence::from(
         blue_str
           .chars()
-          .filter_map(|ch| {
+          .flat_map(|ch| {
             let Ok(explicit_value) = self.charmap.map(ch);
             explicit_value
           })
-          .filter_map(|gid| coverage_3.get(gid))
+          .flat_map(|gid| coverage_3.get(gid))
           .next()
           .is_some(),
       ) {
@@ -778,7 +778,7 @@ fn apply_single_substitution<'a>(
   glyph: &mut ShapedGlyph,
   tables: impl Iterator<Item = Result<SingleSubst<'a>, ReadError>>,
 ) -> Result<Application, Never> {
-  for table in tables.filter_map(|table| match table {
+  for table in tables.flat_map(|table| match table {
     ::core::result::Result::Ok(value_) => Some(value_),
     ::core::result::Result::Err(_unreadable_font_data) => None,
   }) {
@@ -849,7 +849,7 @@ impl<'a> GsubHandler<'a, '_> {
       Item = Result<console_core_font_reading::tables::gsub::SingleSubst<'a>, ReadError>,
     >,
   ) -> Result<(), Never> {
-    for table in tables.filter_map(|table| match table {
+    for table in tables.flat_map(|table| match table {
       ::core::result::Result::Ok(value_) => Some(value_),
       ::core::result::Result::Err(_unreadable_font_data) => None,
     }) {
@@ -911,7 +911,7 @@ impl<'a> GsubHandler<'a, '_> {
       Item = Result<console_core_font_reading::tables::gsub::MultipleSubstFormat1<'a>, ReadError>,
     >,
   ) -> Result<(), Never> {
-    for table in tables.filter_map(|table| match table {
+    for table in tables.flat_map(|table| match table {
       ::core::result::Result::Ok(value_) => Some(value_),
       ::core::result::Result::Err(_unreadable_font_data) => None,
     }) {
@@ -923,7 +923,7 @@ impl<'a> GsubHandler<'a, '_> {
         };
         value
       })
-      .filter_map(|seq| match seq {
+      .flat_map(|seq| match seq {
         ::core::result::Result::Ok(value_) => Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => None,
       }) {
@@ -957,7 +957,7 @@ impl GsubHandler<'_, '_> {
       Item = Result<console_core_font_reading::tables::gsub::LigatureSubstFormat1<'a>, ReadError>,
     >,
   ) -> Result<(), Never> {
-    for table in tables.filter_map(|table| match table {
+    for table in tables.flat_map(|table| match table {
       ::core::result::Result::Ok(value_) => Some(value_),
       ::core::result::Result::Err(_unreadable_font_data) => None,
     }) {
@@ -969,7 +969,7 @@ impl GsubHandler<'_, '_> {
         };
         value
       })
-      .filter_map(|set| match set {
+      .flat_map(|set| match set {
         ::core::result::Result::Ok(value_) => Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => None,
       }) {
@@ -981,7 +981,7 @@ impl GsubHandler<'_, '_> {
           };
           value
         })
-        .filter_map(|lig| match lig {
+        .flat_map(|lig| match lig {
           ::core::result::Result::Ok(value_) => Some(value_),
           ::core::result::Result::Err(_unreadable_font_data) => None,
         }) {
@@ -1008,14 +1008,14 @@ impl GsubHandler<'_, '_> {
       >,
     >,
   ) -> Result<(), Never> {
-    for table in tables.filter_map(|table| match table {
+    for table in tables.flat_map(|table| match table {
       ::core::result::Result::Ok(value_) => Some(value_),
       ::core::result::Result::Err(_unreadable_font_data) => None,
     }) {
       let Ok(sets) = table.alternate_sets();
       let Ok(set_items) = sets.iter();
 
-      for set in set_items.filter_map(|set| match set {
+      for set in set_items.flat_map(|set| match set {
         ::core::result::Result::Ok(value_) => Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => None,
       }) {
@@ -1047,7 +1047,7 @@ impl GsubHandler<'_, '_> {
       Item = Result<console_core_font_reading::tables::gsub::SequenceContext<'a>, ReadError>,
     >,
   ) -> Result<(), ProcessLookupError> {
-    for table in tables.filter_map(|table| match table {
+    for table in tables.flat_map(|table| match table {
       ::core::result::Result::Ok(value_) => Some(value_),
       ::core::result::Result::Err(_unreadable_font_data) => None,
     }) {
@@ -1056,7 +1056,7 @@ impl GsubHandler<'_, '_> {
           let Ok(sets) = table_4.seq_rule_sets();
           let Ok(set_items) = sets.iter();
 
-          for set in set_items.filter_map(|set| {
+          for set in set_items.flat_map(|set| {
             match set {
               ::core::result::Result::Ok(value_) => Some(value_),
               ::core::result::Result::Err(_unreadable_font_data) => None,
@@ -1066,7 +1066,7 @@ impl GsubHandler<'_, '_> {
             let Ok(rules) = set.seq_rules();
             let Ok(rule_items) = rules.iter();
 
-            for rule in rule_items.filter_map(|rule| match rule {
+            for rule in rule_items.flat_map(|rule| match rule {
               ::core::result::Result::Ok(value_) => Some(value_),
               ::core::result::Result::Err(_unreadable_font_data) => None,
             }) {
@@ -1080,7 +1080,7 @@ impl GsubHandler<'_, '_> {
           let Ok(sets) = table_5.class_seq_rule_sets();
           let Ok(set_items) = sets.iter();
 
-          for set in set_items.filter_map(|set| {
+          for set in set_items.flat_map(|set| {
             match set {
               ::core::result::Result::Ok(value_) => Some(value_),
               ::core::result::Result::Err(_unreadable_font_data) => None,
@@ -1090,7 +1090,7 @@ impl GsubHandler<'_, '_> {
             let Ok(rules) = set.class_seq_rules();
             let Ok(rule_items) = rules.iter();
 
-            for rule in rule_items.filter_map(|rule| match rule {
+            for rule in rule_items.flat_map(|rule| match rule {
               ::core::result::Result::Ok(value_) => Some(value_),
               ::core::result::Result::Err(_unreadable_font_data) => None,
             }) {
@@ -1129,7 +1129,7 @@ impl GsubHandler<'_, '_> {
       >,
     >,
   ) -> Result<(), ProcessLookupError> {
-    for table in tables.filter_map(|table| match table {
+    for table in tables.flat_map(|table| match table {
       ::core::result::Result::Ok(value_) => Some(value_),
       ::core::result::Result::Err(_unreadable_font_data) => None,
     }) {
@@ -1138,7 +1138,7 @@ impl GsubHandler<'_, '_> {
           let Ok(sets) = table_7.chained_seq_rule_sets();
           let Ok(set_items) = sets.iter();
 
-          for set in set_items.filter_map(|set| {
+          for set in set_items.flat_map(|set| {
             match set {
               ::core::result::Result::Ok(value_) => Some(value_),
               ::core::result::Result::Err(_unreadable_font_data) => None,
@@ -1148,7 +1148,7 @@ impl GsubHandler<'_, '_> {
             let Ok(rules) = set.chained_seq_rules();
             let Ok(rule_items) = rules.iter();
 
-            for rule in rule_items.filter_map(|rule| match rule {
+            for rule in rule_items.flat_map(|rule| match rule {
               ::core::result::Result::Ok(value_) => Some(value_),
               ::core::result::Result::Err(_unreadable_font_data) => None,
             }) {
@@ -1162,7 +1162,7 @@ impl GsubHandler<'_, '_> {
           let Ok(sets) = table_8.chained_class_seq_rule_sets();
           let Ok(set_items) = sets.iter();
 
-          for set in set_items.filter_map(|set| {
+          for set in set_items.flat_map(|set| {
             match set {
               ::core::result::Result::Ok(value_) => Some(value_),
               ::core::result::Result::Err(_unreadable_font_data) => None,
@@ -1172,7 +1172,7 @@ impl GsubHandler<'_, '_> {
             let Ok(rules) = set.chained_class_seq_rules();
             let Ok(rule_items) = rules.iter();
 
-            for rule in rule_items.filter_map(|rule| match rule {
+            for rule in rule_items.flat_map(|rule| match rule {
               ::core::result::Result::Ok(value_) => Some(value_),
               ::core::result::Result::Err(_unreadable_font_data) => None,
             }) {
@@ -1204,7 +1204,7 @@ impl GsubHandler<'_, '_> {
       >,
     >,
   ) -> Result<(), Never> {
-    for table in tables.filter_map(|table| match table {
+    for table in tables.flat_map(|table| match table {
       ::core::result::Result::Ok(value_) => Some(value_),
       ::core::result::Result::Err(_unreadable_font_data) => None,
     }) {

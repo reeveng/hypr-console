@@ -170,7 +170,7 @@ pub(super) fn resolver(
                 control.terminal_checkpoint_at(OperationPhase::Layout)?;
                 let excluded_faces = excluded
                     .iter()
-                    .filter_map(|id| database.face(*id))
+                    .flat_map(|id| database.face(*id))
                     .cloned()
                     .collect::<Vec<_>>();
                 let Some(base) = excluded_faces.first() else {

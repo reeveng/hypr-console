@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate alloc;
 
 #[cfg(feature = "serde")]
@@ -94,20 +95,7 @@ impl Presence {
   }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
-
-impl From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::NonEmpty,
-    }
-  }
-}
+pub use console_core_iteration::Emptiness;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Overlap {
@@ -455,7 +443,7 @@ impl<T: Domain> IntSet<T> {
       Stored::Exclusive(_) => {
         let Ok(total) = T::count();
 
-        total.saturating_sub(stored)
+        total.within_limits_subtract(stored)
       }
     })
   }
@@ -657,6 +645,8 @@ impl<'de, T: Domain> serde::Deserialize<'de> for IntSet<T> {
 
 #[cfg(test)]
 mod test {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   #[cfg(feature = "font-types")]
   use console_core_font_types::{GlyphId, GlyphId16, Tag};
   use core::cmp::Ordering;
@@ -705,7 +695,7 @@ mod test {
     fn ordered_values() -> Result<impl DoubleEndedIterator<Item = u32>, Never> {
       Ok(
         (u16::MIN..=u16::MAX)
-          .filter(|value| value.is_multiple_of(2))
+          .reject(|value| !value.is_multiple_of(2))
           .map(u32::from),
       )
     }
@@ -716,7 +706,7 @@ mod test {
       let Ok(values) = Self::ordered_values();
       let Ok(bounds) = raw_bounds(&range);
 
-      Ok(values.filter(move |value| bounds.contains(value)))
+      Ok(values.reject(move |value| !bounds.contains(value)))
     }
 
     fn count() -> Result<u64, Never> {
@@ -757,7 +747,7 @@ mod test {
       let Ok(values) = Self::ordered_values();
       let Ok(bounds) = raw_bounds(&range);
 
-      Ok(values.filter(move |value| bounds.contains(value)))
+      Ok(values.reject(move |value| !bounds.contains(value)))
     }
 
     fn count() -> Result<u64, Never> {
@@ -774,7 +764,7 @@ mod test {
     }
 
     fn contains(value: u32) -> Result<Presence, Never> {
-      among(&[0..=1, u32::MAX.saturating_sub(1)..=u32::MAX], value)
+      among(&[0..=1, u32::MAX.within_limits_subtract(1)..=u32::MAX], value)
     }
 
     fn from_u32(member: InDomain) -> Result<TwoPartsBounds, Never> {
@@ -789,7 +779,7 @@ mod test {
 
     fn ordered_values() -> Result<impl DoubleEndedIterator<Item = u32>, Never> {
       Ok(
-        [0..=1, u32::MAX.saturating_sub(1)..=u32::MAX]
+        [0..=1, u32::MAX.within_limits_subtract(1)..=u32::MAX]
           .into_iter()
           .flatten(),
       )
@@ -801,7 +791,7 @@ mod test {
       let Ok(values) = Self::ordered_values();
       let Ok(bounds) = raw_bounds(&range);
 
-      Ok(values.filter(move |value| bounds.contains(value)))
+      Ok(values.reject(move |value| !bounds.contains(value)))
     }
 
     fn count() -> Result<u64, Never> {
@@ -917,8 +907,8 @@ mod test {
     assert_eq!(set_6.last(), Ok(Some(10000)));
     let Ok(()) = set_6.invert();
     assert_eq!(set_6.last(), Ok(Some(u16::MAX)));
-    let Ok(()) = set_6.remove_range(u16::MAX.saturating_sub(10)..=u16::MAX);
-    assert_eq!(set_6.last(), Ok(Some(u16::MAX.saturating_sub(11))));
+    let Ok(()) = set_6.remove_range(u16::MAX.within_limits_subtract(10)..=u16::MAX);
+    assert_eq!(set_6.last(), Ok(Some(u16::MAX.within_limits_subtract(11))));
 
     Ok(())
   }
@@ -1130,10 +1120,10 @@ mod test {
     assert_eq!(items_3, vec![0..=0, u32::MAX..=u32::MAX]);
     let Ok(mut set_3) = IntSet::<u32>::empty();
     let Ok(()) = set_3.insert_range(0..=5);
-    let Ok(()) = set_3.insert_range(u32::MAX.saturating_sub(5)..=u32::MAX);
+    let Ok(()) = set_3.insert_range(u32::MAX.within_limits_subtract(5)..=u32::MAX);
     let Ok(ranges_4) = set_3.iter_ranges();
     let items_4: Vec<_> = ranges_4.collect();
-    assert_eq!(items_4, vec![0..=5, u32::MAX.saturating_sub(5)..=u32::MAX]);
+    assert_eq!(items_4, vec![0..=5, u32::MAX.within_limits_subtract(5)..=u32::MAX]);
     let mut inverted = set_3.clone();
     let Ok(()) = inverted.invert();
     let Ok(ranges_5) = set_3.iter_ranges();
@@ -1187,17 +1177,17 @@ mod test {
     assert_eq!(ranges_8.collect::<Vec<_>>(), excluded.collect::<Vec<_>>());
 
     let Ok(mut set_3) = IntSet::<u32>::all();
-    let Ok(()) = set_3.remove_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set_3.remove_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     let Ok(ranges_2) = set_3.iter_ranges();
     let items_3: Vec<_> = ranges_2.collect();
-    assert_eq!(items_3, vec![0..=u32::MAX.saturating_sub(11)]);
+    assert_eq!(items_3, vec![0..=u32::MAX.within_limits_subtract(11)]);
     let Ok(mut set_4) = IntSet::<u16>::all();
     let Ok(()) = set_4.remove_range(0..=u16::MAX);
     let Ok(ranges_3) = set_4.iter_ranges();
     let items_4: Vec<_> = ranges_3.collect();
     assert_eq!(items_4, vec![]);
     let Ok(mut set_5) = IntSet::<u16>::all();
-    let Ok(()) = set_5.remove_range(0..=u16::MAX.saturating_sub(1));
+    let Ok(()) = set_5.remove_range(0..=u16::MAX.within_limits_subtract(1));
     let Ok(ranges_4) = set_5.iter_ranges();
     let items_5: Vec<_> = ranges_4.collect();
     assert_eq!(items_5, vec![u16::MAX..=u16::MAX]);
@@ -1218,7 +1208,7 @@ mod test {
   fn iter_ranges_exclusive_discontinuous() -> Result<(), crate::TestFailure> {
     let Ok(mut set) = IntSet::<EvenInts>::all();
     let Ok(()) = set.remove_range(EvenInts(0)..=EvenInts(8));
-    let Ok(()) = set.remove_range(EvenInts(16)..=EvenInts(u16::MAX.saturating_sub(1)));
+    let Ok(()) = set.remove_range(EvenInts(16)..=EvenInts(u16::MAX.within_limits_subtract(1)));
     let Ok(ranges) = set.iter_ranges();
     let items: Vec<_> = ranges.collect();
     assert_eq!(items, vec![EvenInts(10)..=EvenInts(14),]);
@@ -1308,12 +1298,12 @@ mod test {
     let Ok(values_2) = set.range(0..);
     assert_eq!(values_2.take(5).collect::<Vec<u32>>(), vec![0, 1, 2, 3, 4]);
 
-    let Ok(after_3) = set.iter_after(u32::MAX.saturating_sub(1));
+    let Ok(after_3) = set.iter_after(u32::MAX.within_limits_subtract(1));
     assert_eq!(after_3.take(1).collect::<Vec<u32>>(), vec![u32::MAX]);
-    let Ok(values_3) = set.range(u32::MAX.saturating_sub(1)..);
+    let Ok(values_3) = set.range(u32::MAX.within_limits_subtract(1)..);
     assert_eq!(
       values_3.take(2).collect::<Vec<u32>>(),
-      vec![u32::MAX.saturating_sub(1), u32::MAX]
+      vec![u32::MAX.within_limits_subtract(1), u32::MAX]
     );
 
     let Ok(after_4) = set.iter_after(u32::MAX);
@@ -1321,7 +1311,7 @@ mod test {
     let Ok(_before) = set.remove(u32::MAX);
     let Ok(values_4) = set.range(u32::MAX..);
     assert_eq!(values_4.take(1).count(), 0);
-    let Ok(after_5) = set.iter_after(u32::MAX.saturating_sub(1));
+    let Ok(after_5) = set.iter_after(u32::MAX.within_limits_subtract(1));
     assert_eq!(after_5.take(1).count(), 0);
 
     Ok(())
@@ -1331,12 +1321,12 @@ mod test {
   fn iter_after_discontinuous() -> Result<(), crate::TestFailure> {
     let mut set = IntSet::from([EvenInts(6), EvenInts(10)]);
     let Ok(()) = set.invert();
-    let last = u16::MAX.saturating_sub(1);
+    let last = u16::MAX.within_limits_subtract(1);
     let cases: &[(u16, &[u16])] = &[
       (2, &[4, 8, 12, 14, 16]),
       (4, &[8, 12, 14, 16, 18]),
       (last, &[]),
-      (last.saturating_sub(4), &[last.saturating_sub(2), last]),
+      (last.within_limits_subtract(4), &[last.within_limits_subtract(2), last]),
     ];
 
     for (start, expected) in cases {
@@ -1352,12 +1342,12 @@ mod test {
     }
 
     let Ok(_removed) = set.remove(EvenInts(last));
-    let Ok(after) = set.iter_after(EvenInts(last.saturating_sub(4)));
-    let Ok(included) = set.range(EvenInts(last.saturating_sub(4))..);
-    assert!(after.eq([EvenInts(last.saturating_sub(2))]));
+    let Ok(after) = set.iter_after(EvenInts(last.within_limits_subtract(4)));
+    let Ok(included) = set.range(EvenInts(last.within_limits_subtract(4))..);
+    assert!(after.eq([EvenInts(last.within_limits_subtract(2))]));
     assert!(included.eq([
-      EvenInts(last.saturating_sub(4)),
-      EvenInts(last.saturating_sub(2))
+      EvenInts(last.within_limits_subtract(4)),
+      EvenInts(last.within_limits_subtract(2))
     ]));
 
     Ok(())
@@ -1498,11 +1488,11 @@ mod test {
   #[test]
   fn insert_remove_range_boundary() -> Result<(), crate::TestFailure> {
     let Ok(mut set) = IntSet::<u32>::empty();
-    let Ok(()) = set.remove_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.remove_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Absent));
-    let Ok(()) = set.insert_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.insert_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Present));
-    let Ok(()) = set.remove_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.remove_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Absent));
     let Ok(()) = set.remove_range(0..=10);
     assert_eq!(set.contains(0), Ok(Presence::Absent));
@@ -1517,11 +1507,11 @@ mod test {
   #[test]
   fn insert_remove_range_exclusive_boundary() -> Result<(), crate::TestFailure> {
     let Ok(mut set) = IntSet::<u32>::all();
-    let Ok(()) = set.remove_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.remove_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Absent));
-    let Ok(()) = set.insert_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.insert_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Present));
-    let Ok(()) = set.remove_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.remove_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Absent));
     let Ok(()) = set.remove_range(0..=10);
     assert_eq!(set.contains(0), Ok(Presence::Absent));
@@ -1652,7 +1642,7 @@ mod test {
     let Ok(()) = set.invert();
     let Ok(length) = set.len();
     let Ok(fitted) = console_core_number_conversion::fitted::<_, u64>(u32::MAX);
-    assert_eq!(length, fitted.saturating_sub(1));
+    assert_eq!(length, fitted.within_limits_subtract(1));
     assert_eq!(set.contains(13), Ok(Presence::Absent));
     assert_eq!(set.contains(80), Ok(Presence::Present));
     assert_eq!(set.contains(800), Ok(Presence::Absent));
@@ -1693,7 +1683,7 @@ mod test {
     assert_eq!(set.contains(EvenInts(4)), Ok(Presence::Present));
     let Ok(values_2) = set.iter();
     let max = crate::test_support::Required::required(values_2.max())?;
-    assert_eq!(max.0, u16::MAX.saturating_sub(1));
+    assert_eq!(max.0, u16::MAX.within_limits_subtract(1));
 
     {
       let Ok(mut it) = set.iter();
@@ -2015,12 +2005,12 @@ mod test {
       Ok(Overlap::Disjoint)
     );
     assert_eq!(
-      set.intersects_range(EvenInts(0)..=EvenInts(u16::MAX.saturating_sub(1))),
+      set.intersects_range(EvenInts(0)..=EvenInts(u16::MAX.within_limits_subtract(1))),
       Ok(Overlap::Disjoint)
     );
     assert_eq!(
       set.intersects_range(
-        EvenInts(u16::MAX.saturating_sub(1))..=EvenInts(u16::MAX.saturating_sub(1))
+        EvenInts(u16::MAX.within_limits_subtract(1))..=EvenInts(u16::MAX.within_limits_subtract(1))
       ),
       Ok(Overlap::Disjoint)
     );
@@ -2046,7 +2036,7 @@ mod test {
       Ok(Overlap::Intersecting)
     );
     assert_eq!(
-      set.intersects_range(EvenInts(1234)..=EvenInts(u16::MAX.saturating_sub(1))),
+      set.intersects_range(EvenInts(1234)..=EvenInts(u16::MAX.within_limits_subtract(1))),
       Ok(Overlap::Intersecting)
     );
     let Ok(_before) = set.insert(EvenInts(0));
@@ -2108,7 +2098,7 @@ mod test {
         );
       }
     };
-    let last_even = u16::MAX.saturating_sub(1);
+    let last_even = u16::MAX.within_limits_subtract(1);
     let Ok(mut set) = IntSet::<EvenInts>::all();
 
     check(
@@ -2161,12 +2151,12 @@ mod test {
     assert_eq!(s.len(), Ok(2));
     let Ok(()) = s.invert();
     let Ok(length) = s.len();
-    let Ok(fitted) = console_core_number_conversion::fitted::<_, u64>(u32::MAX.saturating_sub(1));
+    let Ok(fitted) = console_core_number_conversion::fitted::<_, u64>(u32::MAX.within_limits_subtract(1));
     assert_eq!(length, fitted);
     let Ok(all) = IntSet::<u32>::all();
     let Ok(length_2) = all.len();
     let Ok(fitted_2) = console_core_number_conversion::fitted::<_, u64>(u32::MAX);
-    assert_eq!(length_2, fitted_2.saturating_add(1));
+    assert_eq!(length_2, fitted_2.within_limits_add(1));
     let Ok(mut s_2) = IntSet::<TwoParts>::all();
     assert_eq!(s_2.len(), Ok(13));
     let Ok(member) = TwoParts::from_u32(InDomain(5));
@@ -2267,7 +2257,7 @@ mod test {
     let set = IntSet::<EvenInts>::from([
       EvenInts(2),
       EvenInts(166),
-      EvenInts(u16::MAX.saturating_sub(1)),
+      EvenInts(u16::MAX.within_limits_subtract(1)),
     ]);
 
     {

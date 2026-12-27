@@ -27,6 +27,7 @@
 //! its host test lends a real buffer rather than dereferencing a synthetic
 //! firmware map.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use core::alloc::Layout;
 use core::fmt;
 use core::mem::MaybeUninit;
@@ -123,21 +124,11 @@ impl<'a> MemoryMap<'a> {
 
     let descriptors = bytes.chunks_exact(stride_2);
 
-    match descriptors.remainder().len() {
-      1.. => {
-        return Err(MemoryError::IncompleteDescriptor);
-      }
-      0 => {}
-    }
-
-    let map = Self { descriptors };
-    map.validate()?;
-
-    Ok(map)
+    checked_descriptors(descriptors)
   }
 
   fn regions(&self) -> Result<impl Iterator<Item = (u32, Region)> + Clone + use<'a>, Never> {
-    Ok(self.descriptors.clone().filter_map(|descriptor| {
+    Ok(self.descriptors.clone().flat_map(|descriptor| {
       let (kind, rest) = descriptor.split_first_chunk::<4>()?;
       let (_padding, rest_2) = rest.split_first_chunk::<4>()?;
       let (start, rest_3) = rest_2.split_first_chunk::<8>()?;
@@ -155,29 +146,13 @@ impl<'a> MemoryMap<'a> {
   }
 
   fn validate(&self) -> Result<(), MemoryError> {
-    enum RegionOrder {
-      Sorted,
-      Unordered,
-    }
-
     let mut previous_start = 0;
     let mut previous_end = 0;
     let mut order = RegionOrder::Sorted;
     let Ok(regions) = self.regions();
 
     for (_, region) in regions {
-      match (region.pages, region.start.is_multiple_of(PAGE)) {
-        (0, _) => return Err(MemoryError::EmptyRegion(region.start)),
-        (_, false) => return Err(MemoryError::UnalignedRegion(region.start)),
-        (_, true) => {}
-      }
-
-      match (region.start < previous_start, region.start < previous_end) {
-        (true, _) => order = RegionOrder::Unordered,
-        (false, true) => return Err(MemoryError::OverlappingRegions),
-        (false, false) => {}
-      }
-
+      check_region(region, (previous_start, previous_end), &mut order)?;
       previous_start = region.start;
       let checked_value = region.end()?;
       previous_end = checked_value;
@@ -198,15 +173,7 @@ impl<'a> MemoryMap<'a> {
     });
 
     for (region, later_regions) in comparisons {
-      let end = region.end()?;
-
-      for (_, later) in later_regions {
-        let checked_value = later.end()?;
-
-        (!(region.start < checked_value && later.start < end))
-          .then_some(())
-          .ok_or(MemoryError::OverlappingRegions)?;
-      }
+      check_overlap(region, later_regions)?;
     }
 
     Ok(())
@@ -215,7 +182,7 @@ impl<'a> MemoryMap<'a> {
   pub fn usable(&self) -> Result<impl Iterator<Item = Region> + use<'a>, Never> {
     let Ok(regions) = self.regions();
 
-    Ok(regions.filter_map(|(kind, region)| (kind == CONVENTIONAL).then_some(region)))
+    Ok(regions.flat_map(|(kind, region)| (kind == CONVENTIONAL).then_some(region)))
   }
 
   pub fn usable_bytes(&self) -> Result<u64, MemoryError> {
@@ -230,6 +197,37 @@ impl<'a> MemoryMap<'a> {
       sum.checked_add(bytes).ok_or(MemoryError::Overflow)
     })
   }
+}
+
+fn checked_descriptors(descriptors: ChunksExact<'_, u8>) -> Result<MemoryMap<'_>, MemoryError> {
+  match descriptors.remainder().len() {
+    1.. => {
+      return Err(MemoryError::IncompleteDescriptor);
+    }
+    0 => {}
+  }
+
+  let map = MemoryMap { descriptors };
+  map.validate()?;
+
+  Ok(map)
+}
+
+fn check_overlap(
+  region: Region,
+  later_regions: impl Iterator<Item = (u32, Region)> + Clone,
+) -> Result<(), MemoryError> {
+  let end = region.end()?;
+
+  for (_, later) in later_regions {
+    let checked_value = later.end()?;
+
+    (!(region.start < checked_value && later.start < end))
+      .then_some(())
+      .ok_or(MemoryError::OverlappingRegions)?;
+  }
+
+  Ok(())
 }
 
 impl<'a> Frames<'a> {
@@ -249,10 +247,14 @@ impl<'a> Frames<'a> {
     }
 
     let bytes = pages.checked_mul(PAGE).ok_or(MemoryError::Overflow)?;
+    self.advance_cursor(bytes)
+  }
+
+  fn advance_cursor(&mut self, bytes: u64) -> Result<u64, MemoryError> {
     let cursor = self.next;
 
     match ::core::cmp::PartialOrd::partial_cmp(
-      &(self.region_end.saturating_sub(cursor)),
+      &(self.region_end.within_limits_subtract(cursor)),
       &(bytes),
     ) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
@@ -263,6 +265,15 @@ impl<'a> Frames<'a> {
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
+    let (from, end) = self.lowest_usable((bytes, cursor))?;
+    let checked_value_2 = from.checked_add(bytes).ok_or(MemoryError::Overflow)?;
+    self.next = checked_value_2;
+    self.region_end = end;
+
+    Ok(from)
+  }
+
+  fn lowest_usable(&mut self, (bytes, cursor): (u64, u64)) -> Result<(u64, u64), MemoryError> {
     let Ok(usable) = self.map.usable();
     let mut lowest = None;
 
@@ -270,7 +281,7 @@ impl<'a> Frames<'a> {
       let from = region.start.max(cursor);
       let end = region.end()?;
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(end.saturating_sub(from)), &(bytes)) {
+      match ::core::cmp::PartialOrd::partial_cmp(&(end.within_limits_subtract(from)), &(bytes)) {
         Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
           lowest = Some(lowest.map_or((from, end), |previous: (u64, u64)| {
             previous.min((from, end))
@@ -281,11 +292,7 @@ impl<'a> Frames<'a> {
     }
 
     let (from, end) = lowest.ok_or(MemoryError::OutOfFrames)?;
-    let checked_value_2 = from.checked_add(bytes).ok_or(MemoryError::Overflow)?;
-    self.next = checked_value_2;
-    self.region_end = end;
-
-    Ok(from)
+    Ok((from, end))
   }
 }
 
@@ -394,6 +401,18 @@ impl fmt::Display for MemoryError {
       }
       MemoryError::EmptyRegion(start) => write!(to, "the region at {start:#x} has no pages"),
       MemoryError::Overflow => to.write_str("an address went past the end of the address space"),
+      MemoryError::EmptyReservation
+      | MemoryError::UnalignedRegion(..)
+      | MemoryError::OverlappingRegions
+      | MemoryError::OutOfFrames
+      | MemoryError::Heap(..) => self.write_region_error(to),
+    }
+  }
+}
+
+impl MemoryError {
+  fn write_region_error(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       MemoryError::EmptyReservation => {
         to.write_str("a frame reservation must contain at least one page")
       }
@@ -403,13 +422,34 @@ impl fmt::Display for MemoryError {
       ),
       MemoryError::OverlappingRegions => to.write_str("memory map descriptors overlap"),
       MemoryError::OutOfFrames => to.write_str("no usable region has that many frames left"),
+      MemoryError::DescriptorTooSmall(..)
+      | MemoryError::IncompleteDescriptor
+      | MemoryError::EmptyRegion(..)
+      | MemoryError::Overflow
+      | MemoryError::Heap(..) => self.write_heap_error(to),
+    }
+  }
+}
+
+impl MemoryError {
+  fn write_heap_error(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       MemoryError::Heap(error) => write!(to, "{error}"),
+      MemoryError::DescriptorTooSmall(..)
+      | MemoryError::IncompleteDescriptor
+      | MemoryError::EmptyRegion(..)
+      | MemoryError::Overflow
+      | MemoryError::EmptyReservation
+      | MemoryError::UnalignedRegion(..)
+      | MemoryError::OverlappingRegions
+      | MemoryError::OutOfFrames => Err(fmt::Error),
     }
   }
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use alloc::vec::Vec;
 
   use super::*;
@@ -542,7 +582,7 @@ mod tests {
       ]
     );
     let usable_bytes = map.usable_bytes()?;
-    assert_eq!(usable_bytes, PAGE.saturating_mul(2212));
+    assert_eq!(usable_bytes, PAGE.within_limits_multiply(2212));
 
     Ok(())
   }
@@ -580,7 +620,7 @@ mod tests {
       (
         CONVENTIONAL,
         Region {
-          start: PAGE.saturating_mul(16),
+          start: PAGE.within_limits_multiply(16),
           pages: 1,
         },
       ),
@@ -599,8 +639,8 @@ mod tests {
     let second = frames.take(1)?;
     let third = frames.take(1)?;
     assert_eq!(first, PAGE);
-    assert_eq!(second, PAGE.saturating_mul(2));
-    assert_eq!(third, PAGE.saturating_mul(16));
+    assert_eq!(second, PAGE.within_limits_multiply(2));
+    assert_eq!(third, PAGE.within_limits_multiply(16));
     assert_eq!(frames.take(1), Err(MemoryError::OutOfFrames));
 
     Ok(())
@@ -610,8 +650,12 @@ mod tests {
   fn frames_skip_zero_and_move_on_when_a_region_is_too_small() -> Result<(), Missed> {
     let bytes = firmware()?;
     let map = MemoryMap::new(&bytes, FIRMWARE_STRIDE)?;
-    let Ok(mut frames) = Frames::new(map);
+    let Ok(frames) = Frames::new(map);
 
+    take_usable_frames(frames)
+  }
+
+  fn take_usable_frames(mut frames: Frames<'_>) -> Result<(), Missed> {
     let frame = frames.take(159)?;
     assert_eq!(frame, PAGE);
     let frame_2 = frames.take(1)?;
@@ -636,6 +680,15 @@ mod tests {
       reason = "this hosted test supplies the simulated physical storage before exercising the allocator"
     )
   )]
+
+  fn the_heap_reuses_freed_blocks_after_growing_and_exhausting_its_frames() -> Result<(), Missed>
+  {
+    let mut memory = alloc::vec![0_u8; 0x80_1000];
+    let bytes = heap_map(&mut memory)?;
+    let map = MemoryMap::new(&bytes, FIRMWARE_STRIDE)?;
+    exercise_heap(map)
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
@@ -643,16 +696,7 @@ mod tests {
       reason = "the test owns the backing buffer and returns only its live allocation with the exact original layout"
     )
   )]
-  fn the_heap_reuses_freed_blocks_after_growing_and_exhausting_its_frames() -> Result<(), Missed>
-  {
-    let mut memory = alloc::vec![0_u8; 0x80_1000];
-    let address = u64::try_from(memory.as_mut_ptr().expose_provenance())
-      .map_err(|_too_wide| Missed::Layout)?;
-    let start = address
-      .checked_next_multiple_of(PAGE)
-      .ok_or(Missed::Layout)?;
-    let bytes = map(&[(CONVENTIONAL, Region { start, pages: 2048 })])?;
-    let map = MemoryMap::new(&bytes, FIRMWARE_STRIDE)?;
+  fn exercise_heap(map: MemoryMap<'_>) -> Result<(), Missed> {
     let Ok(frames) = Frames::new(map);
 
     // SAFETY: the map describes only the aligned interior of the live buffer, exclusively lent to this heap until it is dropped before the buffer.
@@ -663,11 +707,22 @@ mod tests {
 
     assert_eq!(first.as_ptr().addr().rem_euclid(4096), 0);
     assert_eq!(second.as_ptr().addr().rem_euclid(4096), 0);
-    assert!(second.as_ptr().addr() >= first.as_ptr().addr().saturating_add(0x30_0000));
+    assert!(second.as_ptr().addr() >= first.as_ptr().addr().within_limits_add(0x30_0000));
     let too_large = layout((0x80_0000, 16))?;
 
     assert_eq!(heap.allocate(too_large), Err(MemoryError::OutOfFrames));
 
+    reuse_block(heap, wanted, first)
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the test owns the backing buffer and returns only its live allocation with the exact original layout"
+    )
+  )]
+  fn reuse_block(mut heap: Heap<'_>, wanted: Layout, first: NonNull<u8>) -> Result<(), Missed> {
     // SAFETY: first is a live allocation from this heap, the layout is unchanged, and no references into it exist.
     unsafe { heap.deallocate(first, wanted) }?;
 
@@ -677,4 +732,42 @@ mod tests {
 
     Ok(())
   }
+
+  fn heap_map(memory: &mut [u8]) -> Result<alloc::vec::Vec<u8>, Missed> {
+    let address = u64::try_from(memory.as_mut_ptr().expose_provenance())
+      .map_err(|_too_wide| Missed::Layout)?;
+    let start = address
+      .checked_next_multiple_of(PAGE)
+      .ok_or(Missed::Layout)?;
+    let bytes = map(&[(CONVENTIONAL, Region { start, pages: 2048 })])?;
+    Ok(bytes)
+  }
+}
+
+enum RegionOrder {
+  Sorted,
+  Unordered,
+}
+
+fn check_region(
+  region: Region,
+  (previous_start, previous_end): (u64, u64),
+  order: &mut RegionOrder,
+) -> Result<(), MemoryError> {
+  (region.pages != 0)
+    .then_some(())
+    .ok_or(MemoryError::EmptyRegion(region.start))?;
+  region
+    .start
+    .is_multiple_of(PAGE)
+    .then_some(())
+    .ok_or(MemoryError::UnalignedRegion(region.start))?;
+
+  match (region.start < previous_start, region.start < previous_end) {
+    (true, _) => *order = RegionOrder::Unordered,
+    (false, true) => return Err(MemoryError::OverlappingRegions),
+    (false, false) => {}
+  }
+
+  Ok(())
 }

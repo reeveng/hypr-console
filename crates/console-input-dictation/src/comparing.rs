@@ -43,6 +43,7 @@
 //! The program contract sends UTF-8 command arguments, so a comparison checks
 //! its directory once and preserves the spelling in each derived argument.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::path::{Path, PathBuf};
 
@@ -1156,10 +1157,10 @@ pub fn missing_downloads(state: &Comparing) -> Result<Vec<(String, CommandPath)>
   Ok(
     fetches
       .into_iter()
-      .filter(|(_, into)| {
+      .reject(|(_, into)| {
         let Ok(is) = is(state, into);
 
-        match is {
+        !match is {
           Found::Absent => true,
           Found::There | Found::Runnable => false,
         }
@@ -1263,7 +1264,7 @@ pub fn detected(said: &str) -> Result<Option<String>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| line.split_once(DETECTING))
+      .flat_map(|line| line.split_once(DETECTING))
       .map(|(_, rest)| {
         rest
           .chars()
@@ -1581,6 +1582,8 @@ fn badly(
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsMultiply;
   use console_core_state_machine::run;
   use console_program_contract::Answer;
 
@@ -1820,16 +1823,16 @@ mod tests {
     assert_eq!(
       left
         .iter()
-        .filter(|work| matches!(work, Work::Detect(_)))
+        .reject(|work| !matches!(work, Work::Detect(_)))
         .count(),
       CLIPS.len()
     );
     assert_eq!(
       left
         .iter()
-        .filter(|work| matches!(work, Work::Hear(_)))
+        .reject(|work| !matches!(work, Work::Hear(_)))
         .count(),
-      CLIPS.len().saturating_mul(MODELS.len())
+      CLIPS.len().within_limits_multiply(MODELS.len())
     );
   }
 

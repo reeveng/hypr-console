@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{config_bool, config_f64, config_string, normalize_css_font_family};
 use crate::text::{TextStyle, WrapMode};
 use serde_json::Value;
@@ -297,7 +298,7 @@ impl<'a> FlowchartConfigView<'a> {
         if raw.is_number() {
             return match raw
                 .as_f64()
-                .filter(|value| !::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
+                .reject(|value| ::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => default,
             };

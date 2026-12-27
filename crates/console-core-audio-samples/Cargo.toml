@@ -12,3 +12,6 @@ console-core-number-conversion = { path = "../console-core-number-conversion", d
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+console-core-iteration.workspace = true

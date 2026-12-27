@@ -81,17 +81,17 @@ impl fmt::Display for Unkept {
     match self {
       Unkept::Unreached(why) => write!(to, "bluez could not be reached on the system bus: {why}"),
       Unkept::Unasked(why) => write!(to, "bluez would not say whether the radio is on: {why}"),
-      Unkept::Unpowered {
-        power: Power::On,
-        why,
-      } => write!(to, "bluez would not turn the radio back on: {why}"),
-      Unkept::Unpowered {
-        power: Power::Off,
-        why,
-      } => write!(to, "bluez would not turn the radio off: {why}"),
+      Unkept::Unpowered { power, why } => write_unpowered(to, *power, why),
       Unkept::Read(why) => write!(to, "what the radio was doing: {why}"),
       Unkept::Unwritten(why) => write!(to, "writing down what the radio is doing: {why}"),
     }
+  }
+}
+
+fn write_unpowered(to: &mut fmt::Formatter<'_>, power: Power, why: &Error) -> fmt::Result {
+  match power {
+    Power::On => write!(to, "bluez would not turn the radio back on: {why}"),
+    Power::Off => write!(to, "bluez would not turn the radio off: {why}"),
   }
 }
 
@@ -166,25 +166,38 @@ fn change_power(power: Power, connector: &mut impl Connector) -> Result<(), Unke
   let mut bus = reached(connector)?;
   let read = asked(&mut bus)?;
 
-  for radio in &read.adapters {
-    let Ok(powering) = adapter::power(ObjectPath(&radio.path), power);
+  power_adapters(&mut bus, &read.adapters, power)
+}
 
-    let answer = match Bus::call(&powering).run(&mut bus) {
-      Ok(answer) => answer,
-      Err(why) => return Err(Unkept::Unreached(why)),
-    };
+fn power_adapters(
+  bus: &mut Bus,
+  adapters: &[adapter::Adapter],
+  power: Power,
+) -> Result<(), Unkept> {
+  for radio in adapters {
+    let powered = power_one(bus, radio, power);
 
-    match &answer.fault {
-      Some(_refused) => {
-        let Ok(why) = Error::of(&answer);
-
-        return Err(Unkept::Unpowered { power, why });
-      }
-      None => {}
-    }
+    let () = powered?;
   }
 
   Ok(())
+}
+
+fn power_one(bus: &mut Bus, radio: &adapter::Adapter, power: Power) -> Result<(), Unkept> {
+  let Ok(powering) = adapter::power(ObjectPath(&radio.path), power);
+  let called = Bus::call(&powering).run(bus);
+
+  match called {
+    Ok(answer) => match &answer.fault {
+      Some(_refused) => {
+        let Ok(why) = Error::of(&answer);
+
+        Err(Unkept::Unpowered { power, why })
+      }
+      None => Ok(()),
+    },
+    Err(why) => Err(Unkept::Unreached(why)),
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]

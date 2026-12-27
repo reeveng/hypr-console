@@ -1,5 +1,6 @@
 //! Creating tiles and parsing their constituent tile parts.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -81,7 +82,7 @@ impl<'a> TilePart<'a> {
         let Ok(length) = part.active_header.remaining_bytes();
         part.pending_headers.iter().fold(length, |total, header| {
           let Ok(bytes) = header.remaining_bytes();
-          total.saturating_add(bytes)
+          total.within_limits_add(bytes)
         })
       }
     })
@@ -691,19 +692,19 @@ impl<'a> ResolutionTile<'a> {
 
     let Ok(x0) = console_core_number_conversion::wrapped::<u32, u64>(self.component_tile.rect.x0);
     let Ok(tbx_0) = console_core_number_conversion::wrapped::<u64, u32>(
-      x0.saturating_sub(numerator_x).div_ceil(denominator),
+      x0.within_limits_subtract(numerator_x).div_ceil(denominator),
     );
     let Ok(x1) = console_core_number_conversion::wrapped::<u32, u64>(self.component_tile.rect.x1);
     let Ok(tbx_1) = console_core_number_conversion::wrapped::<u64, u32>(
-      x1.saturating_sub(numerator_x).div_ceil(denominator),
+      x1.within_limits_subtract(numerator_x).div_ceil(denominator),
     );
     let Ok(y0) = console_core_number_conversion::wrapped::<u32, u64>(self.component_tile.rect.y0);
     let Ok(tby_0) = console_core_number_conversion::wrapped::<u64, u32>(
-      y0.saturating_sub(numerator_y).div_ceil(denominator),
+      y0.within_limits_subtract(numerator_y).div_ceil(denominator),
     );
     let Ok(y1) = console_core_number_conversion::wrapped::<u32, u64>(self.component_tile.rect.y1);
     let Ok(tby_1) = console_core_number_conversion::wrapped::<u64, u32>(
-      y1.saturating_sub(numerator_y).div_ceil(denominator),
+      y1.within_limits_subtract(numerator_y).div_ceil(denominator),
     );
 
     let int_rect = IntRect {

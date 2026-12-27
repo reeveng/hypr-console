@@ -5,8 +5,8 @@ use crate::{BluetoothSettings, WifiSettings};
 use crate::{Devices, Networks, bluetooth};
 use console_application_settings_controls::Linux;
 use console_application_settings_controls::Reading;
-use console_bluetooth_pairing_agent::command;
-use console_bluetooth_pairing_agent::command::Action;
+use console_bluetooth_client::command;
+use console_bluetooth_client::command::Action;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_panel_user_interface::before::{self, LocalObservations, last, query};
@@ -21,38 +21,47 @@ const KNOWN: &str = "wifi known";
 
 const IN_RANGE: &str = "wifi in range";
 
+fn read_wifi() -> std::io::Result<(String, String, String)> {
+  let radio = LocalObservations::run(query(Program::Nmcli, &["radio", "wifi"]))?;
+
+  match radio.as_str() {
+    "enabled" => live_wifi(radio),
+    "disabled" => disabled_wifi(radio),
+    _ => Err(std::io::Error::from(std::io::ErrorKind::InvalidData)),
+  }
+}
+
+fn disabled_wifi(radio: String) -> std::io::Result<(String, String, String)> {
+  let Ok(()) = LocalObservations::run(before::keep(WIFI_RADIO, radio.as_bytes()));
+
+  Ok((radio, String::new(), String::new()))
+}
+
+fn live_wifi(radio: String) -> std::io::Result<(String, String, String)> {
+  let known = LocalObservations::run(query(Program::Nmcli, &wifi::KNOWN))?;
+  let in_range = LocalObservations::run(query(Program::Nmcli, &wifi::IN_RANGE))?;
+
+  for (note, value) in [(WIFI_RADIO, &radio), (KNOWN, &known), (IN_RANGE, &in_range)] {
+    let Ok(()) = LocalObservations::run(before::keep(note, value.as_bytes()));
+  }
+
+  Ok((radio, known, in_range))
+}
+
+fn remembered_wifi() -> Result<(String, String, String), Never> {
+  let Ok(radio) = LocalObservations::run(last(WIFI_RADIO));
+  let Ok(known) = LocalObservations::run(last(KNOWN));
+  let Ok(in_range) = LocalObservations::run(last(IN_RANGE));
+
+  Ok((radio, known, in_range))
+}
+
 impl WifiSettings for Linux {
   fn wifi(reading: Reading) -> Result<Networks, Never> {
     let Ok((freshness, (radio, known, in_range))) = reading.snapshot(
       "Wi-Fi",
-      || {
-        let radio = LocalObservations::run(query(Program::Nmcli, &["radio", "wifi"]))?;
-
-        match radio.as_str() {
-          "enabled" => {}
-          "disabled" => {
-            let Ok(()) = LocalObservations::run(before::keep(WIFI_RADIO, radio.as_bytes()));
-            return Ok((radio, String::new(), String::new()));
-          }
-          _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidData)),
-        }
-
-        let known = LocalObservations::run(query(Program::Nmcli, &wifi::KNOWN))?;
-        let in_range = LocalObservations::run(query(Program::Nmcli, &wifi::IN_RANGE))?;
-
-        for (note, value) in [(WIFI_RADIO, &radio), (KNOWN, &known), (IN_RANGE, &in_range)] {
-          let Ok(()) = LocalObservations::run(before::keep(note, value.as_bytes()));
-        }
-
-        Ok((radio, known, in_range))
-      },
-      || {
-        let Ok(radio) = LocalObservations::run(last(WIFI_RADIO));
-        let Ok(known) = LocalObservations::run(last(KNOWN));
-        let Ok(in_range) = LocalObservations::run(last(IN_RANGE));
-
-        Ok((radio, known, in_range))
-      },
+      read_wifi,
+      remembered_wifi,
     );
     let Ok(enabled) = wifi::on(&radio);
     let Ok(saved) = wifi::saved(&known);

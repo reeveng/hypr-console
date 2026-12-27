@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-packet")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::diagram_theme::{
     CanvasPaint, DiagramTheme, DiagramThemeCompiler, DiagramThemeSpec, FontStack, GradientStop,
@@ -517,7 +518,7 @@ fn packet_block_static_receipts_require_real_occurrence_winners() {
                 assert_eq!(
                     document
                         .descendants()
-                        .filter(|node| node.attribute("class") == Some("packetBlock"))
+                        .reject(|node| node.attribute("class") != Some("packetBlock"))
                         .count(),
                     count
                 );
@@ -1789,8 +1790,8 @@ fn packet_typed_font_stack_reaches_root_css_and_visible_text_inherits_it() {
 
     let visible_text = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text") && node.text().is_some_and(|text| !text.trim().is_empty())
+        .reject(|node| {
+            !node.has_tag_name("text") || !node.text().is_some_and(|text| !text.trim().is_empty())
         })
         .collect::<Vec<_>>();
     assert!(
@@ -2041,7 +2042,7 @@ fn packet_descending_mirrors_each_row_without_reversing_semantic_ranges() {
     let labels = |class| {
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some(class))
+            .reject(|node| node.attribute("class") != Some(class))
             .map(|node| node.text().unwrap())
             .collect::<Vec<_>>()
     };
@@ -2102,7 +2103,7 @@ fn packet_default_order_is_ascending_and_one_bit_rows_keep_absolute_numbers() {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let leading: Vec<_> = document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("packetByte start"))
+        .reject(|node| node.attribute("class") != Some("packetByte start"))
         .map(|node| node.text().unwrap())
         .collect();
     assert_eq!(leading, ["0", "1", "2"]);

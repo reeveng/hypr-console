@@ -7,6 +7,8 @@ license.workspace = true
 description = "Book annotation gestures, notes, highlights, and handwriting."
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-application-books-library = { path = "../console-application-books-library" }
 console-application-books-reading = { path = "../console-application-books-reading" }
 console-core-geometry.workspace = true

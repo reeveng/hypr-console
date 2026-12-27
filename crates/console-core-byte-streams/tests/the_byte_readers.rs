@@ -7,6 +7,7 @@
 //! and a slice has none of it. The transcripts are the ones the readers gave
 //! as they were carried out of Symphonia.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::fmt::{Debug, Write};
 use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom};
 
@@ -436,7 +437,7 @@ fn walk<B: ReadBytes>(reader: &mut B, plan: &[Step], most: u32) -> Result<Walked
     };
 
     match taken(reader, *step, &mut walked.transcript) {
-      Ok(()) => walked.steps = walked.steps.saturating_add(1),
+      Ok(()) => walked.steps = walked.steps.within_limits_add(1),
       Err(_ran_out) => break,
     }
   }

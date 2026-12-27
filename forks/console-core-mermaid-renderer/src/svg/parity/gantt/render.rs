@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::super::*;
 use merman_model::families::gantt::{GanttDiagramRenderModel, GanttRenderTask};
 
@@ -161,12 +163,12 @@ pub(crate) fn render_gantt_diagram_svg_model(
         .acc_title
         .as_deref()
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty());
+        .reject(|s| s.is_empty());
     let acc_descr = model
         .acc_descr
         .as_deref()
         .map(|s| s.trim_end_matches('\n'))
-        .filter(|s| !s.trim().is_empty());
+        .reject(|s| s.trim().is_empty());
 
     let mut out = BoundedSvgOutput::new(options.work_meter());
     let aria_labelledby = acc_title
@@ -271,8 +273,8 @@ pub(crate) fn render_gantt_diagram_svg_model(
                     .unwrap_or(r.start_ms);
                 let end_day_start_ms =
                     crate::gantt::start_of_day_ms(r.end_ms, local_time_zone).unwrap_or(r.end_ms);
-                let start_raw_ms = start_day_start_ms.saturating_add(min_in_day_offset_ms);
-                let end_raw_ms = end_day_start_ms.saturating_add(min_in_day_offset_ms);
+                let start_raw_ms = start_day_start_ms.within_limits_add(min_in_day_offset_ms);
+                let end_raw_ms = end_day_start_ms.within_limits_add(min_in_day_offset_ms);
 
                 let start_x = gantt_scale_time_round(start_raw_ms, min_ms, max_ms, range);
                 let end_x = gantt_scale_time_round(end_raw_ms, min_ms, max_ms, range);

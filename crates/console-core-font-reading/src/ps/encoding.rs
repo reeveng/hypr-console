@@ -27,27 +27,24 @@ impl PredefinedEncoding {
   pub fn name(&self, code: u8) -> &'static str {
     let ::core::result::Result::Ok(slot) =
       ::console_core_number_conversion::index::<::core::primitive::u8>(code);
-    let sid = match self {
-      Self::IsoLatin1 => match code {
-        0xA0 => return "nonbreakingspace",
-        0xAD => return "softhyphen",
-        _ => ISO_LATIN1_ENCODING.get(slot).copied(),
-      },
-      Self::Standard => STANDARD_ENCODING.get(slot).copied().map(u16::from),
-      Self::Expert => EXPERT_ENCODING.get(slot).copied(),
-    };
 
-    match sid.and_then(|id| {
-      STANDARD_STRINGS
-        .get(
-          match ::console_core_number_conversion::index::<::core::primitive::u16>(id) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
-          },
-        )
-        .copied()
-    }) {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => "",
+    match self {
+      Self::IsoLatin1 => {
+        let Ok(answer) = iso_latin1_name(code);
+
+        answer
+      }
+      Self::Standard => {
+        let Ok(answer) =
+          encoding_name_from_sid(STANDARD_ENCODING.get(slot).copied().map(u16::from));
+
+        answer
+      }
+      Self::Expert => {
+        let Ok(answer) = encoding_name_from_sid(EXPERT_ENCODING.get(slot).copied());
+
+        answer
+      }
     }
   }
 
@@ -69,6 +66,31 @@ impl PredefinedEncoding {
     };
     sid.map(Sid::new)
   }
+}
+
+fn iso_latin1_name(code: u8) -> Result<&'static str, console_core_never::Never> {
+  let Ok(slot) = console_core_number_conversion::index(code);
+
+  match code {
+    0xA0 => Ok("nonbreakingspace"),
+    0xAD => Ok("softhyphen"),
+    _ => encoding_name_from_sid(ISO_LATIN1_ENCODING.get(slot).copied()),
+  }
+}
+
+fn encoding_name_from_sid(sid: Option<u16>) -> Result<&'static str, console_core_never::Never> {
+  Ok(match sid.and_then(|id| {
+    STANDARD_STRINGS
+      .get(
+        match ::console_core_number_conversion::index::<::core::primitive::u16>(id) {
+          ::core::result::Result::Ok(converted_position) => converted_position,
+        },
+      )
+      .copied()
+  }) {
+    ::core::option::Option::Some(present) => present,
+    ::core::option::Option::None => "",
+  })
 }
 
 #[rustfmt::skip]

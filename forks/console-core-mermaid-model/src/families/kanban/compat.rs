@@ -1,5 +1,6 @@
 //! Pure Mermaid-compatible JSON projection of declared family data.
 
+use console_core_iteration::reject::*;
 use super::KanbanDiagramRenderModel;
 use crate::MermaidConfig;
 use crate::presentation::compat::{CompatJsonMetadata, CompatProjectionError};
@@ -34,7 +35,7 @@ fn kanban_sections_to_json(model: &KanbanDiagramRenderModel) -> Value {
         model
             .nodes
             .iter()
-            .filter(|node| node.is_group)
+            .reject(|node| !node.is_group)
             .map(|node| {
                 let compat = node.compatibility();
                 let mut out = Map::new();

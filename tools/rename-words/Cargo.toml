@@ -7,6 +7,8 @@ publish = false
 description = "Renames the words vocabulary.conf retired, one definition at a time"
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 serde_json = "1"
 
 [workspace]

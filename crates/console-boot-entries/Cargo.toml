@@ -10,6 +10,8 @@ name = "console_boot_entries"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-external-programs = { path = "../console-core-external-programs", default-features = false }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true

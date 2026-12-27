@@ -102,7 +102,7 @@ fn every_button_a_profile_maps_is_one_we_have_a_word_for() -> Result<(), Box<dyn
     let buttons = profile
       .mappings
       .iter()
-      .filter_map(|mapping| match &mapping.source {
+      .flat_map(|mapping| match &mapping.source {
         Source::Button(name) => Some(name),
         Source::Axis { .. } | Source::Trigger { .. } => None,
       });

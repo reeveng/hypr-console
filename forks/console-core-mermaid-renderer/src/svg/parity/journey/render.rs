@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use crate::journey::{
     JOURNEY_FACE_RADIUS_PX, JOURNEY_TITLE_EXTRA_HEIGHT_PX, JOURNEY_VIEWBOX_TOP_PAD_PX,
@@ -465,7 +466,7 @@ pub(crate) fn render_journey_diagram_svg_model(
         .as_deref()
         .or(diagram_title)
         .map(str::trim)
-        .filter(|t| !t.is_empty());
+        .reject(|t| t.is_empty());
     let title_from_meta = layout.title.is_none() && diagram_title_2.is_some();
 
     let bounds = match (layout.bounds.clone(), Bounds {

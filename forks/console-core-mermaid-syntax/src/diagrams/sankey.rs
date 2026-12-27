@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(feature = "editor-facts")]
 use crate::family::EditorFactsDemand;
 use crate::sanitize::sanitize_text;
@@ -501,7 +502,7 @@ fn checkpoint_sankey_scan(
 ) -> crate::OperationControlResult<()> {
     if progress >= *next_checkpoint {
         control.checkpoint()?;
-        *next_checkpoint = progress.saturating_add(SANKEY_SCAN_CHECKPOINT_BYTES);
+        *next_checkpoint = progress.within_limits_add(SANKEY_SCAN_CHECKPOINT_BYTES);
     }
 
     Ok(())
@@ -533,7 +534,7 @@ impl PreparedSankeyText {
         for (index, ch) in source.char_indices().rev() {
             checkpoint_sankey_scan(
                 control,
-                source.len().saturating_sub(index),
+                source.len().within_limits_subtract(index),
                 &mut next_checkpoint,
             )?;
 
@@ -543,8 +544,8 @@ impl PreparedSankeyText {
             }
         }
 
-        let mut text = String::with_capacity(end.saturating_sub(start));
-        let mut source_bytes = Vec::with_capacity(end.saturating_sub(start));
+        let mut text = String::with_capacity(end.within_limits_subtract(start));
+        let mut source_bytes = Vec::with_capacity(end.within_limits_subtract(start));
         let mut offset = start.min(end);
         next_checkpoint = offset;
 
@@ -688,7 +689,7 @@ fn parse_sankey_syntax_outcome_controlled(
     let header = header_raw.trim();
     let header_start = header_raw
         .len()
-        .saturating_sub(header_raw.trim_start().len());
+        .within_limits_subtract(header_raw.trim_start().len());
     let header_span = SourceSpan::new(header_start, header_start.wrapping_add(header.len()));
 
     if !is_sankey_header(header) {
@@ -1113,7 +1114,7 @@ A,__proto__,0.403
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|n| n["id"].as_str())
+            .flat_map(|n| n["id"].as_str())
             .collect::<Vec<_>>();
         assert!(nodes.contains(&"__proto__"));
     }

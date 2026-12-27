@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use super::super::*;
 use merman_model::families::xy_chart::XyChartPlotType;
 
@@ -233,7 +235,7 @@ fn prepare_series_shadows(
             .charge(node.attribute("d").map_or(1, str::len))?;
         options
             .work_meter()
-            .charge(effect.stages().len().saturating_mul(3))?;
+            .charge(effect.stages().len().within_limits_multiply(3))?;
         let geometry = match node.tag {
             "rect" => {
                 let number = |name| {
@@ -243,7 +245,7 @@ fn prepare_series_shadows(
                 number("x")
                     .zip(number("y"))
                     .zip(number("width").zip(number("height")))
-                    .filter(|((_, _), (width, height))| *width >= 0.0 && *height >= 0.0)
+                    .reject(|((_, _), (width, height))| !(*width >= 0.0) || !(*height >= 0.0))
                     .map(|((x, y), (width, height))| [x, y, x + width, y + height])
             }
             "path" => node
@@ -365,7 +367,7 @@ fn prepare_text_shadows(
 
         options
             .work_meter()
-            .charge(shadow.effect.stages().len().saturating_mul(3))?;
+            .charge(shadow.effect.stages().len().within_limits_multiply(3))?;
 
 
 
@@ -516,12 +518,12 @@ pub(crate) fn render_xychart_diagram_svg(
         .acc_title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty());
+        .reject(|title| title.is_empty());
     let acc_descr = model
         .acc_descr
         .as_deref()
         .map(|description| description.trim_end_matches('\n'))
-        .filter(|description| !description.trim().is_empty());
+        .reject(|description| description.trim().is_empty());
     let aria_labelledby = acc_title.map(|_| format!("chart-title-{diagram_id}"));
     let aria_describedby = acc_descr.map(|_| format!("chart-desc-{diagram_id}"));
     let data_label_config = if layout.show_data_label {
@@ -538,7 +540,7 @@ pub(crate) fn render_xychart_diagram_svg(
     let mut typography_receipt = typography_theme.begin_terminal_receipt();
 
 
-    let mut arena: Vec<Node> = Vec::with_capacity(layout.drawables.len().saturating_mul(4).wrapping_add(2));
+    let mut arena: Vec<Node> = Vec::with_capacity(layout.drawables.len().within_limits_multiply(4).wrapping_add(2));
     arena.push(node("g"));
     arena[0].attr("class", "main");
 
@@ -551,7 +553,7 @@ pub(crate) fn render_xychart_diagram_svg(
     push_child(&mut arena, 0, bg);
 
     let mut groups_by_path: FixedMap<(usize, &str), usize> = FixedMap::with_capacity_and_hasher(
-        layout.drawables.len().saturating_mul(2).wrapping_add(4),
+        layout.drawables.len().within_limits_multiply(2).wrapping_add(4),
         Default::default(),
     );
 

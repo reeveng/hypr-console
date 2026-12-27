@@ -36,6 +36,8 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate rustc_hir;
 extern crate rustc_middle;
 
@@ -46,6 +48,7 @@ use std::path::PathBuf;
 use clippy_utils::visitors::for_each_expr;
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::def_id::{DefId, LOCAL_CRATE};
+use rustc_hir::{HirId, Mod, Path};
 use rustc_hir::{Arm, Expr, ExprKind, PatExprKind, PatKind, QPath};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
 use rustc_middle::ty::print::with_no_trimmed_paths;
@@ -103,8 +106,8 @@ fn classify(krate: &str, path: &str) -> Option<Class> {
         ("console_core_external_programs", _) if two.starts_with("Program::") => Some(Class::Runs),
         ("console_core_internal_programs", _) if two.starts_with("InternalProgram::") => Some(Class::Starts),
         ("console_operating_system_linux", "subscription::connect" | "subscription::connect_at" | "Subscriber::subscribe" | "Subscriptions::subscribe")
-        | ("console_events", "again::about") => Some(Class::Subscribes),
-        ("console_events", "again::layers") => Some(Class::SubscribesTo("Compositor")),
+        | ("console_events_client", "again::about") => Some(Class::Subscribes),
+        ("console_events_client", "again::layers") => Some(Class::SubscribesTo("Compositor")),
         ("console_panel_user_interface", "Page::with_subscription") => Some(Class::Subscribes),
         ("console_program_contract", "Subscription::EventGroup") => Some(Class::Subscribes),
         ("console_program_contract", "Subscription::Timer" | "Timer::new") => Some(Class::Timer("contract")),
@@ -125,8 +128,8 @@ fn classify(krate: &str, path: &str) -> Option<Class> {
 // A generic type's own method spells its parameters as a segment of the path
 // -- `Receiver::<T>::recv_timeout` -- which is not a name anyone asks for.
 fn tail(path: &str, count: usize) -> String {
-    let parts: Vec<&str> = path.split("::").filter(|part| !part.starts_with('<')).collect();
-    let from = parts.len().saturating_sub(count);
+    let parts: Vec<&str> = path.split("::").reject(|part| part.starts_with('<')).collect();
+    let from = parts.len().within_limits_subtract(count);
 
     parts[from..].join("::")
 }
@@ -140,7 +143,7 @@ fn host_access(krate: &str, path: &str) -> Option<&'static str> {
         return Some("system");
     }
 
-    let mut parts = path.split("::").filter(|part| !part.starts_with('<'));
+    let mut parts = path.split("::").reject(|part| part.starts_with('<'));
     let _ = parts.next();
     let module = parts.next()?;
     let operation = parts.last()?;
@@ -215,6 +218,27 @@ fn event_groups_in<'tcx>(cx: &LateContext<'tcx>, given: &[&'tcx Expr<'tcx>]) -> 
 }
 
 impl ArchitectureFacts {
+    // Calls alone miss types in signatures and imports through hosted facades.
+    // Ask rustc for the defining crate, including renamed and glob imports.
+    fn record_platform_path(&mut self, cx: &LateContext<'_>, id: DefId) {
+        if id.is_local() || is_left_out(cx) {
+            return;
+        }
+
+        let krate = cx.tcx.crate_name(id.krate);
+        let name = krate.as_str();
+        if name == "rustix" || name == "console_wayland" || name.starts_with("wayland_") {
+            let path = path_of(cx, id);
+            let origin = if path.split("::").next() == Some(name) {
+                path
+            } else {
+                format!("{name} via {path}")
+            };
+            self.said("host-access", format!("platform {origin}"));
+        }
+    }
+
+
     fn record_host_access(&mut self, cx: &LateContext<'_>, id: DefId) {
         let krate = cx.tcx.crate_name(id.krate);
 
@@ -292,6 +316,22 @@ fn pattern_path<'a>(arm: &'a Arm<'a>) -> Option<(&'a QPath<'a>, rustc_hir::HirId
 }
 
 impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
+    fn check_path(&mut self, cx: &LateContext<'tcx>, path: &Path<'tcx>, _: HirId) {
+        if let Some(id) = path.res.opt_def_id() {
+            self.record_platform_path(cx, id);
+        }
+    }
+
+    fn check_mod(&mut self, cx: &LateContext<'tcx>, _: &'tcx Mod<'tcx>, module: HirId) {
+        // Resolve exports after glob expansion. The glob's source can itself
+        // be an ordinary module that re-exports a native definition.
+        for child in cx.tcx.module_children_local(module.owner.def_id) {
+            if child.vis.is_public() && let Some(id) = child.res.opt_def_id() {
+                self.record_platform_path(cx, id);
+            }
+        }
+    }
+
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         if is_left_out(cx) {
             return;
@@ -350,7 +390,7 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
     // The pool's sources are the arms of one match, and an arm that can
     // answer `Subscribed::Yes` or start a scoped worker is an event group with something behind it.
     fn check_arm(&mut self, cx: &LateContext<'tcx>, arm: &'tcx Arm<'tcx>) {
-        if is_left_out(cx) || cx.tcx.crate_name(LOCAL_CRATE).as_str() != "console_events" {
+        if is_left_out(cx) || cx.tcx.crate_name(LOCAL_CRATE).as_str() != "console_events_service" {
             return;
         }
 
@@ -377,7 +417,10 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
             };
 
             match variant_of(cx, cx.qpath_res(inner_path, inner.hir_id)) {
-                Some((said, _)) if matches!(tail(&path_of(cx, said), 2).as_str(), "Subscribed::Yes" | "Subscribed::Worker") => ControlFlow::Break(()),
+                Some((said, _)) if matches!(
+                    tail(&path_of(cx, said), 2).as_str(),
+                    "Subscribed::Yes" | "Subscribed::Worker" | "Subscribed::Hardware"
+                ) => ControlFlow::Break(()),
                 _ => ControlFlow::Continue(()),
             }
         })

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use console_core_arithmetic::WithinLimits;
 use crate::src::align::Align16;
 use crate::src::align::Align32;
 use crate::src::align::Align64;
@@ -292,8 +293,8 @@ const fn block_slot(block: BlockSize) -> Result<u32, Never> {
 
 const fn border_row(src: &[u8; 8], center: u32) -> Result<[u8; 64], Never> {
   let mut row = [0; 64];
-  let dst = center.saturating_sub(4);
-  let source = 4_u32.saturating_sub(center);
+  let Ok(dst) = WithinLimits(center).subtract(4);
+  let Ok(source) = WithinLimits(4_u32).subtract(center);
   let count = const_min!(64_u32.wrapping_sub(center), 8);
   const_for!(offset in 0_u32..count => {
     row[slot!(dst.wrapping_add(offset))] = src[slot!(source.wrapping_add(offset))];

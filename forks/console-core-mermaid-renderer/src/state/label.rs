@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 
 use crate::entities::decode_mermaid_entities_for_render_text;
@@ -86,7 +87,7 @@ pub(crate) fn state_value_to_label_text(value: &serde_json::Value) -> String {
         serde_json::Value::String(text) => text.clone(),
         serde_json::Value::Array(parts) => parts
             .iter()
-            .filter_map(serde_json::Value::as_str)
+            .flat_map(serde_json::Value::as_str)
             .collect::<Vec<_>>()
             .join("\n"),
         _ => String::new(),
@@ -200,7 +201,7 @@ fn normalized_image_style(existing: Option<&str>, image_only: bool, font_size: f
     let mut declarations = existing
         .into_iter()
         .flat_map(|style| style.split(';'))
-        .filter_map(|declaration| {
+        .flat_map(|declaration| {
             let declaration_2 = declaration.trim();
             let (name, value) = declaration_2.split_once(':')?;
             let name_2 = name.trim().to_ascii_lowercase();
@@ -482,10 +483,10 @@ pub(crate) fn measure_state_markdown_label(
         };
     }
 
-    let max_width_2 = max_width.filter(|width| width.is_finite() && *width > 0.0);
+    let max_width_2 = max_width.reject(|width| !width.is_finite() || !(*width > 0.0));
     let fragment = state_label_xhtml(text);
 
-    let simple_text = simple_xhtml_text(&fragment).filter(|plain| !plain.contains('<'));
+    let simple_text = simple_xhtml_text(&fragment).reject(|plain| plain.contains('<'));
     let measure = |width: Option<f64>| match simple_text.as_deref() {
         Some(plain) => {
             let natural = measurer.measure_wrapped(plain, style, None, WrapMode::HtmlLike);

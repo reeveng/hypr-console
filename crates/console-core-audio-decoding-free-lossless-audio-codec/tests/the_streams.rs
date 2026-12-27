@@ -9,6 +9,7 @@
 //! the metadata and the seeks are the demuxer's half, and what they answer is
 //! the answer the code gave before it was held to the workspace's rules.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::io::Cursor;
 
 use console_core_audio_decoding_free_lossless_audio_codec::{FlacDecoder, FlacReader};
@@ -95,9 +96,9 @@ struct Decoded {
 
 impl Decoded {
   fn take(&mut self, frames: u32, samples: &[i32]) -> Result<(), Never> {
-    self.frames = self.frames.saturating_add(u64::from(frames));
+    self.frames = self.frames.within_limits_add(u64::from(frames));
     self.sum = samples.iter().fold(self.sum, |sum, sample| {
-      sum.saturating_add(i64::from(*sample))
+      sum.within_limits_add(i64::from(*sample))
     });
 
     match (self.first_sample, samples.first()) {
@@ -134,7 +135,7 @@ fn decode(bytes: Vec<u8>) -> Result<Decoded, Failure> {
   for packet in (Packets { format }) {
     let packet_2 = packet?;
 
-    survey.packets = survey.packets.saturating_add(1);
+    survey.packets = survey.packets.within_limits_add(1);
 
     match decoder.decode(&packet_2) {
       Ok(AudioBufferRef::S32(buffer)) => {
@@ -211,7 +212,7 @@ const GOLDEN_SAMPLES: [(&str, u32, u64, i32, i32, i64); 10] = [
 fn a_stream_that_was_cut_still_gives_the_packets_before_the_cut() -> Result<(), Failure> {
   let whole = stream("stereo16")?;
   let kept = whole
-    .get(..whole.len().saturating_sub(5000))
+    .get(..whole.len().within_limits_subtract(5000))
     .ok_or("short")?;
   let survey = decode(kept.to_vec())?;
   let Ok(refused) = survey.refused();
@@ -234,11 +235,11 @@ fn a_stream_with_a_byte_flipped_resynchronizes_on_the_next_frame() -> Result<(),
   let audio_start = 36862u32;
   let Ok(length) = count(&damaged);
   let at = length
-    .saturating_sub(audio_start)
+    .within_limits_subtract(audio_start)
     .wrapping_div(2)
-    .saturating_add(audio_start);
+    .within_limits_add(audio_start);
 
-  for place in [at, at.saturating_add(3000)] {
+  for place in [at, at.within_limits_add(3000)] {
     let Ok(position) = index(place);
     let byte = damaged.get_mut(position).ok_or("past the end")?;
 
@@ -282,7 +283,7 @@ fn the_packets_are_cut_where_the_encoder_cut_them() -> Result<(), Failure> {
     let Ok(packets) = count(&cuts);
     let bytes_cut = cuts
       .iter()
-      .fold(0u32, |sum, (_, _, length)| sum.saturating_add(*length));
+      .fold(0u32, |sum, (_, _, length)| sum.within_limits_add(*length));
 
     digest.push((name, packets, cuts.last().copied(), bytes_cut));
   }
@@ -531,7 +532,7 @@ fn a_seek_lands_on_the_packet_that_holds_the_timestamp() -> Result<(), Failure> 
       1,
       frames.wrapping_div(3),
       frames.wrapping_div(2),
-      frames.saturating_sub(1),
+      frames.within_limits_subtract(1),
     ] {
       let seeked = format.seek(SeekMode::Accurate, SeekTo::TimeStamp { ts, track_id: 0 })?;
       let packet = format.next_packet()?;
@@ -545,7 +546,7 @@ fn a_seek_lands_on_the_packet_that_holds_the_timestamp() -> Result<(), Failure> 
     let past = format.seek(
       SeekMode::Accurate,
       SeekTo::TimeStamp {
-        ts: frames.saturating_add(1),
+        ts: frames.within_limits_add(1),
         track_id: 0,
       },
     );

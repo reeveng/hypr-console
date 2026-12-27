@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::working::{WorkingEdge, WorkingLayout, WorkingNode, WorkingNodeKind};
 use crate::model::LayoutPoint;
 use crate::swimlane::geometry::Rect;
@@ -132,7 +133,7 @@ pub(super) fn orthogonal_segments_for_points(
     points
         .windows(2)
         .enumerate()
-        .filter_map(|(index, pair)| {
+        .flat_map(|(index, pair)| {
             let horizontal = is_horizontal_segment(&pair[0], &pair[1], epsilon);
             let vertical = is_vertical_segment(&pair[0], &pair[1], epsilon);
             (horizontal || vertical).then(|| OrthogonalSegment {
@@ -150,7 +151,7 @@ pub(super) fn orthogonal_segments_for_points(
 pub(super) fn count_orthogonal_bends(points: &[LayoutPoint], epsilon: f64) -> usize {
     orthogonal_segments_for_points(points, epsilon)
         .windows(2)
-        .filter(|segments| segments[0].horizontal != segments[1].horizontal)
+        .reject(|segments| segments[0].horizontal == segments[1].horizontal)
         .count()
 }
 
@@ -166,7 +167,7 @@ pub(in crate::swimlane) fn routes_touch_at_bend(
     let touches = |bends: &[OrthogonalSegment], segments: &[OrthogonalSegment]| {
         bends
             .windows(2)
-            .filter(|pair| pair[0].horizontal != pair[1].horizontal)
+            .reject(|pair| pair[0].horizontal == pair[1].horizontal)
             .any(|pair| {
                 let bend = &pair[1].a;
                 segments.iter().any(|segment| {
@@ -566,9 +567,9 @@ pub(super) fn collect_layout_node_rects(
     layout
         .nodes
         .values()
-        .filter(|node| {
-            node.kind != WorkingNodeKind::Group
-                && (include_edge_labels || node.kind != WorkingNodeKind::EdgeLabel)
+        .reject(|node| {
+            node.kind == WorkingNodeKind::Group
+                || !(include_edge_labels || node.kind != WorkingNodeKind::EdgeLabel)
         })
         .map(|node| {
             let rect = RectBounds::from_center(node.x, node.y, node.width, node.height);

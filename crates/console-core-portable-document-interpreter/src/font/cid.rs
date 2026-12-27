@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::font::blob::{CffFontBlob, OpenTypeFontBlob, Type1FontBlob};
 use crate::font::standard_font::select_standard_font;
 use crate::font::{
@@ -95,7 +96,7 @@ impl Type0Font {
       .metadata
       .character_collection
       .clone()
-      .filter(|collection| collection.family != CidFamily::AdobeIdentity)
+      .reject(|collection| collection.family == CidFamily::AdobeIdentity)
       .or_else(|| {
         let Ok(catalogued) = read_cid_system_info(&descendant);
         catalogued
@@ -390,7 +391,7 @@ impl Type0Font {
     match self
       .font_flags
       .as_ref()
-      .filter(|flags| flags.contains(FontFlags::ITALIC))
+      .reject(|flags| !flags.contains(FontFlags::ITALIC))
       .map(|_| crate::Slant::Italic)
     {
       Some(slant) => Ok(slant),
@@ -424,7 +425,7 @@ impl Type0Font {
     match self
       .font_flags
       .as_ref()
-      .filter(|flags| flags.contains(FontFlags::FIXED_PITCH))
+      .reject(|flags| !flags.contains(FontFlags::FIXED_PITCH))
       .map(|_| crate::Spacing::Monospace)
     {
       Some(spacing) => Ok(spacing),

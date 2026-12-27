@@ -6,6 +6,7 @@
 //! the streams just read, the file is a chain and the end of this link is found by bisecting for
 //! the first page that belongs to the next one.
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Seek, SeekFrom};
@@ -127,7 +128,7 @@ fn scan_stream_end(
   streams: &mut Streams,
   byte_range_end: u64,
 ) -> Result<Option<u64>> {
-  let scoped_len = byte_range_end.saturating_sub(reader.pos());
+  let scoped_len = byte_range_end.within_limits_subtract(reader.pos());
 
   let Ok(scoped) = ScopedStream::new(reader, scoped_len);
   let scan = EndScan {
@@ -162,7 +163,7 @@ fn bisect_step(mut bisection: Bisection<'_>) -> Stepped<Bisection<'_>, ByteRange
     None => bisection.range.end = mid,
   }
 
-  let span = bisection.range.end.saturating_sub(bisection.range.start);
+  let span = bisection.range.end.within_limits_subtract(bisection.range.start);
 
   match span.cmp(&bisection.linear_scan_len) {
     Ordering::Less => Ok(Step::Halt(Ok(bisection.range))),
@@ -200,7 +201,7 @@ pub fn probe_stream_end(
 ) -> Result<Option<u64>> {
   let original_pos = reader.pos();
   let Ok(stream_count) = fitted::<_, u64>(streams.len());
-  let linear_scan_len = stream_count.saturating_mul(OGG_PAGE_MAX_SIZE);
+  let linear_scan_len = stream_count.within_limits_multiply(OGG_PAGE_MAX_SIZE);
 
   let from = match range.end.checked_sub(linear_scan_len) {
     Some(tail) => tail.max(range.start),

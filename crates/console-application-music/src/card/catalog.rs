@@ -1,10 +1,11 @@
 //! Rows and the effect driver for the Music Library management tabs.
 
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use console_events::again::Worth;
+use console_events_client::again::Worth;
 use console_panel_user_interface::background_job;
 use console_panel_user_interface::page::{ButtonStyle, Subject};
 use console_program_contract::{Command, ExitStatus, Notification};
@@ -92,8 +93,8 @@ fn saved(id: u64, result: std::io::Result<()>) -> Result<Request, Never> {
     Ok(()) => ExitStatus::Success,
     Err(fault) => {
       console_core_logging::warn!("could not save the Music Library choice: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Music Library"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Music Library"),
         "Music Library could not save your choice",
         None,
       ));
@@ -110,7 +111,7 @@ fn saved(id: u64, result: std::io::Result<()>) -> Result<Request, Never> {
 }
 
 fn play_album(start: &AlbumStart, showing: &dyn Showing) -> Result<(), Never> {
-  use console_music_service::library::AlbumQueue;
+  use console_music_library::library::AlbumQueue;
 
   let folder = music_folder()?;
   let songs = visible_songs(&folder)?;
@@ -140,11 +141,11 @@ pub(super) enum Sequence {
 }
 
 pub(super) fn play_sequence(
-  queue: console_music_service::library::AlbumQueue,
+  queue: console_music_library::library::AlbumQueue,
   sequence: Sequence,
   showing: &dyn Showing,
 ) -> Result<(), Never> {
-  let Ok(arguments) = console_music_service::library::album_argument(&queue);
+  let Ok(arguments) = console_music_library::library::album_argument(&queue);
   let option = match sequence {
     Sequence::Album => "--album-uris",
     Sequence::Tracks => "--tracks-uris",
@@ -168,7 +169,7 @@ fn task(
 ) -> Result<(), Never> {
   let destination = held.clone();
   let Ok(work) = console_panel_user_interface::tasks::Task::of(command);
-  let Ok(attributed) = work.from_application(console_notifications::Application("Music Library"));
+  let Ok(attributed) = work.from_application(console_notifications_client::Application("Music Library"));
   let Ok(with_completion) = attributed.then(move |answer| {
     let Ok(effects) = decided(
       &destination,
@@ -255,8 +256,12 @@ fn scan_activity(status: &Status) -> Result<Activity, Never> {
 pub(super) fn albums_page(held: &Panel) -> Result<Page, Never> {
   let view = held.clone();
   let leaving = held.clone();
+  let Ok(observe) = background_job::observer(
+    background_job::LocalJobs,
+    background_job::Query::Matching(|work| matches!(work, console_program_contract::background_job::Work::Artwork { .. })),
+  );
   let Ok(rows) = Rows::computed(move || {
-    let Ok(rows) = album_rows(&view);
+    let Ok(rows) = album_rows(&view, &observe());
 
     rows
   });
@@ -277,7 +282,7 @@ pub(super) fn albums_page(held: &Panel) -> Result<Page, Never> {
   })
 }
 
-fn album_rows(held: &Panel) -> Result<Vec<Row>, Never> {
+fn album_rows(held: &Panel, jobs: &background_job::Snapshot) -> Result<Vec<Row>, Never> {
   let folder = music_folder()?;
   let songs = visible_songs(&folder)?;
   let albums = albums::groups(&songs)?;
@@ -285,7 +290,7 @@ fn album_rows(held: &Panel) -> Result<Vec<Row>, Never> {
 
   match state.management.album.as_ref() {
     Some(key) => match albums.iter().find(|album| &album.key == key) {
-      Some(album) => return album_tracks(held, album, &state.management.cover),
+      Some(album) => return album_tracks(held, album, &state.management.cover, jobs),
       None => {}
     },
     None => {}
@@ -297,6 +302,11 @@ fn album_rows(held: &Panel) -> Result<Vec<Row>, Never> {
     _ => scan_activity(&state.management.scan)?,
   };
   let mut rows = match (reading, albums.is_empty().then_some(())) {
+    (Activity::Unknown, _) => {
+      let Ok(row) = Row::placeholder("Library scan status unavailable");
+
+      vec![row]
+    }
     (Activity::Running, _) => {
       let Ok(row) = Row::placeholder("Reading album tags…");
 
@@ -351,6 +361,7 @@ fn album_tracks(
   held: &Panel,
   album: &albums::Album<'_>,
   cover_job: &Status,
+  jobs: &background_job::Snapshot,
 ) -> Result<Vec<Row>, Never> {
   let back = held.clone();
   let Ok(back_2) = Row::back("Albums", move |showing| {
@@ -375,16 +386,21 @@ fn album_tracks(
   let Ok(play) = Row::new("Play Album", Aside(""), does);
   let mut rows = vec![back_2, head, play];
 
-  let Ok(entries) =
-    console_panel_user_interface::background_job::LocalJobs::run(background_job::scheduled());
-  let artwork = entries.iter().find(|entry| matches!(&entry.work, console_program_contract::background_job::Work::Artwork {lookup,..} if serde_json::from_str::<album_art::Lookup>(lookup).is_ok_and(|saved|saved.album == album.key)));
+  let artwork = background_job::find(jobs, |work| {
+    matches!(work, console_program_contract::background_job::Work::Artwork { lookup, .. }
+      if matches!(serde_json::from_str::<album_art::Lookup>(lookup), Ok(saved) if saved.album == album.key))
+  });
 
   match artwork {
-    Some(entry) => {
+    Err(background_job::Unavailable) => {
+      let Ok(row) = background_job::unavailable();
+      rows.push(row);
+    }
+    Ok(Some(entry)) => {
       let Ok(row) = background_job::job_row(entry);
       rows.push(row);
     }
-    None => match (cover, cover_job) {
+    Ok(None) => match (cover, cover_job) {
       (None, Status::Pending(_)) => {
         let Ok(row) = Row::placeholder("Fetching cover…");
         rows.push(row);
@@ -427,8 +443,12 @@ fn album_tracks(
 
 pub(super) fn review_page(held: &Panel) -> Result<Page, Never> {
   let reading = held.clone();
+  let Ok(observe) = background_job::observer(
+    background_job::LocalJobs,
+    background_job::Query::Matching(|work| matches!(work, console_program_contract::background_job::Work::AnalyzeMusic)),
+  );
   let Ok(rows) = Rows::computed(move || {
-    let Ok(rows) = review_rows(&reading);
+    let Ok(rows) = review_rows(&reading, &observe());
 
     rows
   });
@@ -438,19 +458,21 @@ pub(super) fn review_page(held: &Panel) -> Result<Page, Never> {
   catalog_watch(page)
 }
 
-fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
+fn review_rows(held: &Panel, jobs: &background_job::Snapshot) -> Result<Vec<Row>, Never> {
   let state = panel_state(held)?;
-  let active = scan_activity(&state.management.scan)?;
-  let Ok(jobs) =
-    console_panel_user_interface::background_job::LocalJobs::run(background_job::scheduled());
-  let scan = match jobs.iter().find(|job| {
-    matches!(
-      job.work,
-      console_program_contract::background_job::Work::AnalyzeMusic
-    )
-  }) {
-    Some(job) => background_job::job_row(job)?,
-    None => match active {
+  let queued = background_job::find(jobs, |work| {
+    matches!(work, console_program_contract::background_job::Work::AnalyzeMusic)
+  });
+  let active = match queued {
+    Err(background_job::Unavailable) => Activity::Unknown,
+    Ok(Some(_)) => Activity::Running,
+    Ok(None) => scan_activity(&state.management.scan)?,
+  };
+  let scan = match queued {
+    Err(background_job::Unavailable) => background_job::unavailable()?,
+    Ok(Some(job)) => background_job::job_row(job)?,
+    Ok(None) => match active {
+      Activity::Unknown => Row::placeholder("Library scan status unavailable")?,
       Activity::Running => Row::placeholder("Scanning your library…")?,
       Activity::Idle => {
         let does = action(held, Request::Refresh)?;
@@ -481,11 +503,11 @@ fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
     let tracks: Vec<_> = finding
       .tracks
       .iter()
-      .filter_map(|track| {
+      .flat_map(|track| {
         by_path
           .get(&track.path)
           .copied()
-          .filter(|song| song.revision() == Ok(track.revision))
+          .reject(|song| song.revision() != Ok(track.revision))
       })
       .collect();
 
@@ -500,7 +522,7 @@ fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
         let Ok(title) = first.says();
         let Ok(evidence) = finding.evidence.label();
         let label = match ReviewProgress::from(reviewed) {
-          ReviewProgress::Reviewed => format!("{evidence} · Reviewed"),
+          ReviewProgress::Reviewed => format!("{evidence} (reviewed)"),
           ReviewProgress::Pending => evidence.to_owned(),
         };
         let Ok(head) = Row::naming(title, Aside(&label));
@@ -536,7 +558,7 @@ fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
       let Ok(row) = Row::placeholder("No possible duplicates to review");
       rows.push(row);
     }
-    ([], _) | ([_, _, ..], _) | ([_], Activity::Running) => {}
+    ([], _) | ([_, _, ..], _) | ([_], Activity::Running | Activity::Unknown) => {}
   }
 
   Ok(rows)
@@ -570,7 +592,7 @@ fn review_track(
     Err(_outside) => &song.path,
   };
   let Ok(name) = library::visible_name(relative.as_os_str());
-  let aside = format!("{note} · {name}");
+  let aside = format!("{note}, {name}");
   let Ok(row) = Row::stacked(Picture::None, title, Aside(&aside));
   let destination = held.clone();
   let path = song.path.clone();
@@ -658,12 +680,12 @@ fn trash_track(
   expected: Option<FileRevision>,
 ) -> Result<(), Never> {
   let Ok(current) = console_core_atomic_writes::LocalFiles::run(FileRevision::of(path));
-  let application = console_notifications::Application("Music Library");
+  let application = console_notifications_client::Application("Music Library");
 
-  match current.filter(|revision| Some(*revision) == expected) {
+  match current.reject(|revision| Some(*revision) != expected) {
     Some(FileRevision { .. }) => {}
     None => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
         application,
         "The track changed or is no longer available",
         None,
@@ -678,7 +700,7 @@ fn trash_track(
     Ok(target) => target,
     Err(fault) => {
       console_core_logging::warn!("could not name {} for Trash: {fault}", path.display());
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
         application,
         "Music Library could not move the track to Trash",
         None,
@@ -688,7 +710,7 @@ fn trash_track(
     }
   };
   let Ok(url) = review::key(&absolute);
-  let Ok(command) = console_operating_system_linux::gio::trash_command(&[url]);
+  let Ok(command) = console_operating_system::gio::trash_command(&[url]);
   let Ok(task) = console_panel_user_interface::tasks::Task::of(command);
   let Ok(attributed) = task.from_application(application);
   let Ok(trashing) = attributed.then(|answer| match &answer.status {

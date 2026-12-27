@@ -18,7 +18,7 @@ rounding unfamiliar numeric fields.
 
 In browsers pass the Wasm bytes and an optional scene string to `editor.mjs`.
 
-```js
+```ts
 const editor = await createEditor(wasmBytes, scene)
 paint(editor.initial.paths)
 editor.edit({ choose: "arrow" })
@@ -70,8 +70,11 @@ Other layouts use an embedded SVG with the Mermaid source attached.
 ## Browser host
 
 From the Legion workspace run `sh crates/console-core-excalidraw/build-web.sh`
-with the WebAssembly toolchain. Pass `dev` for the debug build used by the tests.
-Serve the top-level `.mjs` files alongside `console_core_excalidraw.wasm` and
+with the WebAssembly toolchain, TypeScript 5.8+ and esbuild on PATH.
+Pass `dev` for the debug build used by the tests. The build checks the TypeScript
+and writes three browser modules to `target/wasm32-unknown-unknown/<profile>/`.
+To rebuild just the modules, pass that directory to `build-modules.sh`.
+Serve the generated `.mjs` files alongside `console_core_excalidraw.wasm` and
 `console_core_excalidraw_mermaid.wasm`. Conversion loads the latter on demand.
 A host serving only the small editor can use the basic flowchart and sequence
 parser by returning HTTP 404 for the optional converter.
@@ -80,13 +83,18 @@ functions. A host may pass Wasm bytes as `mount`’s `wasm` option. The module
 uses Rust gestures for drawing and keeps the browser’s selection, collaboration,
 canvas rendering and embedded PNG handling local to each mount.
 
-Run `node tests/scene.test.mjs` to check shared edits. For the browser
-comparison, call `compare(page, assets, wasm)` from `tests/orbit.mjs` with
+The editor reads the Console CSS properties `--panel`, `--text`, `--edge`,
+`--pink`, `--night` and `--coral` from its host. It falls back to browser
+system colors when these are absent. Call `rethemed` after a palette change
+to repaint the interaction overlay. Exported drawings keep their own colors.
+
+With a Node version that supports TypeScript, run `node tests/scene.test.ts`
+to check shared edits. For the browser comparison, call `compare(page, assets, wasm)` from `tests/orbit.ts` with
 a fresh Playwright page, Orbit’s built drawing asset directory and the Wasm
 file path. It intercepts browser requests locally.
 
 With Orbit’s local end-to-end servers running on ports 4110 and 4111, run
-`node tests/orbit-live.mjs` from this crate. It runs the drawing and sketch
+`node tests/orbit-live.ts` from this crate. It runs the drawing and sketch
 specs with just the test browsers pointing at Legion. Optional arguments
 specify the Orbit checkout and Wasm file. Set `ORBIT_DRAWING_PEER=orbit` to
 run the two shared drawing tests with the collaborator using Orbit’s editor.

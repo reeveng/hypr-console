@@ -1,5 +1,6 @@
 #![cfg(feature = "compat-json")]
 
+use console_core_iteration::reject::*;
 use merman_core as parse_api;
 use merman_core::{Error, ParseOptions, diagram_family_capabilities};
 use std::path::PathBuf;
@@ -970,7 +971,7 @@ fn checked_in_parse_fuzz_seeds_use_the_same_complete_assertions() {
     let mut entries = std::fs::read_dir(seeds)
         .expect("parse seed corpus")
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.is_file())
+        .reject(|path| !path.is_file())
         .collect::<Vec<_>>();
     entries.sort();
     assert!(!entries.is_empty());

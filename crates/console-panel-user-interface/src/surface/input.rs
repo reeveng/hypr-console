@@ -1,5 +1,7 @@
 //! Keyboard, pointer, clipboard, and accessibility input for a panel surface.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_controls::Press;
 use console_core_geometry::{Containment, Point, Size};
 use console_core_never::Never;
@@ -23,10 +25,11 @@ use crate::strip;
 
 use super::{
   Card, Dirty, Down, Dragged, Filled, Lands, Leaving, Panelled, Reported, SearchFocus, Stale,
-  State, Touch, Turning, Viewport, accessibility, apply_text_input, asked_at, asked_wide,
+  Restored, State, Touch, Turning, Viewport, accessibility, apply_text_input, asked_at, asked_wide,
   driving, finger_down, hit_test, in_the_line, line_area, measured_line, outside,
-  paint_animation, press_picker, pressed_here, scroll_limit, scrolled_to, search_line, slid,
-  sliding_under, stepped_onto, stirred, stood_on, tapped, text_input_state, wait_for_turn,
+  keep_adjustment, paint_animation, press_picker, pressed_here, restore_running, scroll_limit,
+  scrolled_to, search_line, slide, sliding_under, stepped_onto, stirred, stood_on, tapped,
+  text_input_state, wait_for_turn,
   zoomed_to,
 };
 
@@ -57,7 +60,7 @@ pub(super) fn handle_input(
   } = turning;
   let Ok(text_input) = text_input_state(state, card);
 
-  state.preedit = state.preedit.take().filter(|_| text_input.is_some());
+  state.preedit = state.preedit.take().reject(|_| text_input.is_none());
 
   let Ok(()) = surface.set_text_input(text_input);
   let Ok(focus) = surface.keyboard_focus();
@@ -169,7 +172,7 @@ impl PanelInput<'_> {
         let Ok(wide) = asked_wide(self.card);
         (
           Point {
-            y: at.y.saturating_add(fitting::ROW),
+            y: at.y.within_limits_add(fitting::ROW),
             ..at
           },
           wide,
@@ -269,8 +272,8 @@ impl PanelInput<'_> {
   }
 
   fn menu_room(&self) -> Result<Size<u32>, Never> {
-    let Ok(width) = fitted(self.card.x.saturating_add(self.card.width).max(0));
-    let Ok(height) = fitted(self.card.y.saturating_add(self.card.height).max(0));
+    let Ok(width) = fitted(self.card.x.within_limits_add(self.card.width).max(0));
+    let Ok(height) = fitted(self.card.y.within_limits_add(self.card.height).max(0));
     Ok(Size { width, height })
   }
 
@@ -384,7 +387,7 @@ impl PanelInput<'_> {
     }
 
     let press = physical;
-    self.reported.presses = self.reported.presses.saturating_add(1);
+    self.reported.presses = self.reported.presses.within_limits_add(1);
     let Ok(wake) = stirred(self.state);
 
     match wake {
@@ -594,6 +597,16 @@ impl PanelInput<'_> {
       PointerEvent::Cancelled | PointerEvent::Left => {
         self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
         let Ok(()) = self.state.selection.cancel();
+        let Ok(restored) = restore_running(&mut self.state.model.adjustment, &self.state.rows);
+
+        match restored {
+          Restored::Yes => {
+            *self.stale = Stale::Yes;
+            *self.dirty = Dirty::Yes;
+          }
+          Restored::No => {}
+        }
+
         *self.finger = None;
       }
     }
@@ -685,21 +698,20 @@ impl PanelInput<'_> {
     match sliding {
       Some((row, frame)) => {
         let Ok(finger_at) = pointer_position(at);
-        let Ok(step) = slid(
+        let Ok(step) = slide(
           &self.state.rows,
           row,
           (Press::Drag(finger_at), frame),
-          held.slid,
+          &mut self.state.model.adjustment,
         );
         held.dragged = Dragged::Yes;
 
-        match step {
-          Some(level) => {
-            held.slid = Some(level);
+        match Dirty::from(step.is_some()) {
+          Dirty::Yes => {
             *self.stale = Stale::Yes;
             *self.dirty = Dirty::Yes;
           }
-          None => {}
+          Dirty::No => {}
         }
 
         return Ok(());
@@ -746,7 +758,7 @@ impl PanelInput<'_> {
       }
       None => {
         let Ok(pixels) = toward_zero_i32(by);
-        let y = held.scroll.saturating_sub(pixels);
+        let y = held.scroll.within_limits_subtract(pixels);
         let Ok(()) = self.scroll(y);
       }
     }
@@ -772,7 +784,7 @@ impl PanelInput<'_> {
           row,
           (Press::Drag(at), frame),
         );
-        self.reported.presses = self.reported.presses.saturating_add(1);
+        self.reported.presses = self.reported.presses.within_limits_add(1);
         *self.stale = Stale::Yes;
         *self.dirty = Dirty::Yes;
         return Ok(ActionOutcome::Stay);
@@ -781,7 +793,11 @@ impl PanelInput<'_> {
     }
 
     match touch.dragged {
-      Dragged::Yes => return Ok(ActionOutcome::Stay),
+      Dragged::Yes => {
+        let Ok(()) = keep_adjustment(&mut self.state.model.adjustment);
+
+        return Ok(ActionOutcome::Stay);
+      }
       Dragged::No => {}
     }
 
@@ -805,7 +821,7 @@ impl PanelInput<'_> {
       Some(_) | None => {}
     }
 
-    self.reported.presses = self.reported.presses.saturating_add(1);
+    self.reported.presses = self.reported.presses.within_limits_add(1);
     let Ok(at) = pointer_position(touch.from);
     let Ok(outcome) = tapped(self.state, touch.lands, at, self.card);
 

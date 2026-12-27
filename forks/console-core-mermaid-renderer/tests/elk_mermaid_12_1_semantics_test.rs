@@ -6,6 +6,7 @@
 //! The boundary label-clearance regression also covers render.ts's Mermaid 12.2 guard at
 //! 1fb7869866dd619168d840291c9c54b4f129758b.
 
+use console_core_iteration::reject::*;
 use base64::Engine as _;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
@@ -48,7 +49,7 @@ fn translation(value: &str) -> (f64, f64) {
         .and_then(|value| value.strip_suffix(')'))
         .expect("label uses a translate transform")
         .split([',', ' '])
-        .filter(|value| !value.is_empty())
+        .reject(|value| value.is_empty())
         .map(|value| value.parse().expect("finite coordinate"))
         .collect();
     assert_eq!(numbers.len(), 2);
@@ -104,11 +105,11 @@ fn render_with_environment(
     let document = roxmltree::Document::parse(svg.svg()).expect("valid SVG");
     let labels = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g")
-                && has_class(*node, "edgeLabel")
-                && node.attribute("transform").is_some()
-                && node
+        .reject(|node| {
+            !node.has_tag_name("g")
+                || !has_class(*node, "edgeLabel")
+                || node.attribute("transform").is_none()
+                || !node
                     .ancestors()
                     .any(|parent| has_class(parent, "edgeLabels"))
         })
@@ -141,7 +142,7 @@ fn render_with_environment(
         .collect();
     let edges = document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .map(|node| {
             let decoded = base64::engine::general_purpose::STANDARD
                 .decode(node.attribute("data-points").expect("paint path points"))

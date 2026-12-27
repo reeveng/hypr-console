@@ -18,6 +18,7 @@
 //! sideways than down, and far enough that it was not a tap that slid: pulled
 //! to the left it brings the next page in, the way paper does.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_pointer::{Swipe, SwipeThreshold};
@@ -53,8 +54,8 @@ const SWIPE: SwipeThreshold = SwipeThreshold::AtLeast(60.0);
 
 pub fn swipe(from: Point<i32>, to: Point<i32>) -> Result<Option<Turn>, Never> {
   let displacement = (
-    f64::from(to.x.saturating_sub(from.x)),
-    f64::from(to.y.saturating_sub(from.y)),
+    f64::from(to.x.within_limits_subtract(from.x)),
+    f64::from(to.y.within_limits_subtract(from.y)),
   );
   let Ok(direction) = console_core_pointer::swipe((0.0, 0.0), displacement, SWIPE);
 
@@ -67,8 +68,8 @@ pub fn swipe(from: Point<i32>, to: Point<i32>) -> Result<Option<Turn>, Never> {
 
 pub fn turn(spot: PagePosition, turn: Turn) -> Result<Destination, Never> {
   let PagePosition { section, page } = spot;
-  let next_page = page.index.saturating_add(1);
-  let next_section = section.index.saturating_add(1);
+  let next_page = page.index.within_limits_add(1);
+  let next_section = section.index.within_limits_add(1);
 
   Ok(match turn {
     Turn::Forward => match (next_page < page.count, next_section < section.count) {

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::model::SwimlaneLayout;
 #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
@@ -184,14 +186,14 @@ fn adapt_swimlane_layout(
     let label_nodes: FixedMap<&str, &crate::model::SwimlaneNodeLayout> = layout
         .nodes
         .iter()
-        .filter(|node| node.is_edge_label)
+        .reject(|node| !node.is_edge_label)
         .map(|node| (node.id.as_str(), node))
         .collect();
 
     let nodes = layout
         .nodes
         .iter()
-        .filter(|node| !node.is_edge_label)
+        .reject(|node| node.is_edge_label)
         .map(|node| LayoutNode {
             id: node.id.clone(),
             x: node.x,
@@ -265,7 +267,7 @@ fn adapt_swimlane_layout(
         layout
             .nodes
             .iter()
-            .filter(|node| node.is_edge_label)
+            .reject(|node| !node.is_edge_label)
             .map(|node| node.id.clone()),
     );
     let dom_node_order_by_root =
@@ -349,12 +351,12 @@ pub(super) fn apply_line_hops_to_edge_geometries(
 
     let clone_work_units = render_edges
         .iter()
-        .filter_map(|edge| {
+        .flat_map(|edge| {
             edge_path_cache
                 .get(&edge.key)
-                .map(|entry| entry.geom.data_points.len().saturating_add(1))
+                .map(|entry| entry.geom.data_points.len().within_limits_add(1))
         })
-        .fold(0usize, usize::saturating_add);
+        .fold(0usize, usize::within_limits_add);
     work_meter.charge(clone_work_units)?;
 
     let transport_plan = crate::flowchart::FlowchartEdgeTransportPlan::for_keyed_edges(
@@ -364,7 +366,7 @@ pub(super) fn apply_line_hops_to_edge_geometries(
     );
     let owned_edges: Vec<_> = render_edges
         .iter()
-        .filter_map(|edge| {
+        .flat_map(|edge| {
             let semantic = edge.edge.as_ref();
             let cache_entry = edge_path_cache.get(&edge.key)?;
             let checked_value = transport_plan.id(edge.key)?;

@@ -46,7 +46,7 @@ the new image. A physical panel may still be showing the previous frame.
 again immediately after a callback, Console allows much more work than a
 60 Hz output can display. The client therefore drives the nested compositor
 close to a full CPU core. At a fixed 60 updates/s the CPU measurements were
-close. Check the [nested presentation and callback path](../crates/console-compositor-service-wayland/src/main.rs#L699)
+close. Check the [nested presentation and callback path](../crates/console-compositor-wayland-service/src/main.rs#L699)
 against host frame availability before drawing conclusions about power use.
 The native KMS path has separate scheduling.
 
@@ -64,7 +64,7 @@ can combine many commits into one painted frame.
 
 Hyprland's lead was largest with a sync after every commit. Console normally
 calls `present()` before the final `flush_clients()` in its
-[event loop](../crates/console-compositor-service-wayland/src/main.rs#L476).
+[event loop](../crates/console-compositor-wayland-service/src/main.rs#L476).
 Profile the cost of painting before replying, especially when updates can be
 combined. The timing alone cannot isolate that cost.
 
@@ -76,7 +76,7 @@ combined. The timing alone cannot isolate that cost.
   Hyprland used its GPU renderer. Native Vulkan/KMS performance, game FPS,
   input-to-light latency and battery life remain open questions.
 - Console was the default-feature release build of
-  `console-compositor-service-wayland` from the working tree based on
+  `console-compositor-wayland-service` from the working tree based on
   `0625832e`, including local changes. The tree was being edited during the
   comparison. The benchmarked service's SHA-256 was
   `9c64ac2ef6870b4915e76dd555440279838b1248f44266981bd794a3027f60fd`.
@@ -102,8 +102,8 @@ window to fill the output. Default floating geometry differed.
 | Area | Evidence and limits |
 | --- | --- |
 | Controller actions | All five [action families](../crates/console-compositor/src/lib.rs#L1336) have [Console handlers](../crates/console-compositor/src/native.rs#L624). These cover workspace navigation with or without a window, directional focus, tile manipulation, close and fullscreen. Tile operations include swap, resize, placement, promotion to root and split toggle. This is a code check. Individual gamepad chords and external programs were outside the test. |
-| Desktop workflows | The release integration suite passed 63 tests with 7 opt-in cases skipped in the normal run. Coverage includes named scratchpads, drop beside a window, workspace moves between virtual outputs, clipboard and drag-and-drop, shortcut delivery, keyboard layouts, capture, session locking, touch routing and pointer constraints. See the [integration tests](../crates/console-compositor-service-wayland/tests/support/integration.rs) and [protocol tests](../crates/console-compositor-service-wayland/tests/the_compositor.rs). |
-| X11 | In a separate Console run with XWayland enabled, Xmessage tiled alongside Foot. Console accepted focus, expanded Xmessage to 800 × 480 and closed it. Foot remained open. [X11 limitations](../crates/console-compositor-service-wayland/README.md#xwayland) include separate clipboard and drag-and-drop selections, complex menus and game-specific pointer grabs. |
+| Desktop workflows | The release integration suite passed 63 tests with 7 opt-in cases skipped in the normal run. Coverage includes named scratchpads, drop beside a window, workspace moves between virtual outputs, clipboard and drag-and-drop, shortcut delivery, keyboard layouts, capture, session locking, touch routing and pointer constraints. See the [integration tests](../crates/console-compositor-wayland-service/tests/support/integration.rs) and [protocol tests](../crates/console-compositor-wayland-service/tests/the_compositor.rs). |
+| X11 | In a separate Console run with XWayland enabled, Xmessage tiled alongside Foot. Console accepted focus, expanded Xmessage to 800 × 480 and closed it. Foot remained open. [X11 limitations](../crates/console-compositor-wayland-service/README.md#xwayland) include separate clipboard and drag-and-drop selections, complex menus and game-specific pointer grabs. |
 | Window management differences | The [Console adapter](../crates/console-compositor/src/native/actions.rs) collapses maximized and full fullscreen requests into one toggle. It maps selected Dwindle messages. There is no equivalent in the [command set](../crates/console-compositor-commands/src/lib.rs) for Hyprland's [tabbed groups](https://wiki.hypr.land/configuring/core/dispatchers/) or its [other layouts](https://wiki.hypr.land/configuring/layouts/). |
 | Configuration | Console offers JSON configuration, exact window rules, named external scripts and versioned control messages. Hyprland Lua configs, plugins, animation and blur settings, and gesture bindings need separate implementations. The installed Hyprland Lua API is listed in `/usr/share/hypr/stubs/hl.meta.lua`. |
 
@@ -125,18 +125,18 @@ as a percentage.
   Foot reported IME disabled on Console, used client-side decorations and
   lacked primary selection. Regular clipboard paste and keyboard layout
   switching are separate features.
-- Console's [native DRM/KMS backend](../crates/console-compositor-service-wayland/README.md#linux-drmkms)
+- Console's [native DRM/KMS backend](../crates/console-compositor-wayland-service/README.md#linux-drmkms)
   has separate paths for Vulkan, DMA-BUF import, explicit sync and eligible
   fullscreen direct scanout. Nested mode does not exercise them. Hardware
   HDR, VRR, multi-monitor hotplug and suspend/resume remain unverified here.
 
 ## How to repeat the measurements
 
-Build the [existing benchmark](../crates/console-compositor-service-wayland/tests/support/benchmark.rs)
+Build the [existing benchmark](../crates/console-compositor-wayland-service/tests/support/benchmark.rs)
 with the following command.
 
 ```sh
-cargo test --release --locked -p console-compositor-service-wayland --test the_compositor --no-run
+cargo test --release --locked -p console-compositor-wayland-service --test the_compositor --no-run
 ```
 
 Use a private runtime directory and D-Bus session. Run one server at a time
@@ -154,7 +154,7 @@ export BENCH_REFRESH_HZ=60 BENCH_CAPTURE_SIZE=800x480 BENCH_BATCH_SAMPLES=512
 for mode in idle throughput paced capture-throughput capture
 do
   BENCH_WAYLAND_MODE="$mode" cargo test --release --locked \
-    -p console-compositor-service-wayland --test the_compositor \
+    -p console-compositor-wayland-service --test the_compositor \
     compare_wayland_compositors -- --ignored --nocapture
 done
 ```

@@ -37,6 +37,10 @@
 //! keeps the row in its view keeps the badge too, and it is never narrower than
 //! it is tall, so one digit is a disc and four are a pill.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_color::Oklch;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_highlight::{Answer, Heading, Press, under};
@@ -90,14 +94,14 @@ fn view_of(view: Rectangle<i32>) -> Result<View, Never> {
 
   Ok(View {
     left,
-    right: left.saturating_add(i64::from(view.size.width.max(0))),
+    right: left.within_limits_add(i64::from(view.size.width.max(0))),
     top: view.origin.y,
     wide,
   })
 }
 
 fn quarter_up(many: u32) -> Result<u32, Never> {
-  Ok(many.saturating_add(many.saturating_div(4)))
+  Ok(many.within_limits_add(many.within_limits_divide(4)))
 }
 
 enum Highlight {
@@ -157,25 +161,25 @@ impl TileRow {
   fn left_of(self, at: u32) -> Result<u64, Never> {
     let Ok(highlight) = self.standing();
     let Ok(lifted) = self.lifted();
-    let step = u64::from(self.tile.width).saturating_add(u64::from(self.gap));
-    let before = u64::from(at).saturating_mul(step);
+    let step = u64::from(self.tile.width).within_limits_add(u64::from(self.gap));
+    let before = u64::from(at).within_limits_multiply(step);
 
     let aside = match highlight {
       Some(standing) => match at.cmp(&standing) {
-        core::cmp::Ordering::Greater => u64::from(lifted.width.saturating_sub(self.tile.width)),
+        core::cmp::Ordering::Greater => u64::from(lifted.width.within_limits_subtract(self.tile.width)),
         core::cmp::Ordering::Less | core::cmp::Ordering::Equal => 0,
       },
       None => 0,
     };
 
-    Ok(before.saturating_add(aside))
+    Ok(before.within_limits_add(aside))
   }
 
   fn furthest(self, view: View) -> Result<u64, Never> {
     let Ok(end) = self.left_of(self.many);
-    let whole = end.saturating_sub(u64::from(self.gap));
+    let whole = end.within_limits_subtract(u64::from(self.gap));
 
-    Ok(whole.saturating_sub(view.wide))
+    Ok(whole.within_limits_subtract(view.wide))
   }
 
   fn scrolled(self, view: View, scroll: Scroll) -> Result<u64, Never> {
@@ -198,10 +202,10 @@ impl TileRow {
   fn tile(self, at: u32, (view, scrolled): (View, u64)) -> Result<Option<Tile>, Never> {
     let Ok(left_in_row) = self.left_of(at);
     let Ok(size) = self.sized(at);
-    let Ok(offset) = fitted::<u64, i64>(left_in_row.saturating_sub(scrolled));
-    let Ok(behind) = fitted::<u64, i64>(scrolled.saturating_sub(left_in_row));
-    let left = view.left.saturating_add(offset).saturating_sub(behind);
-    let right = left.saturating_add(i64::from(size.width));
+    let Ok(offset) = fitted::<u64, i64>(left_in_row.within_limits_subtract(scrolled));
+    let Ok(behind) = fitted::<u64, i64>(scrolled.within_limits_subtract(left_in_row));
+    let left = view.left.within_limits_add(offset).within_limits_subtract(behind);
+    let right = left.within_limits_add(i64::from(size.width));
 
     Ok(
       match Visibility::from(right > view.left && left < view.right) {
@@ -232,7 +236,7 @@ impl TileRow {
     let Ok(held) = fitted::<u64, u32>(scrolled);
 
     let tiles = (0..self.many)
-      .filter_map(|at| {
+      .flat_map(|at| {
         let Ok(tile) = self.tile(at, (seen, scrolled));
 
         tile
@@ -251,7 +255,7 @@ impl TileRow {
     let went = match (highlight, heading) {
       (Some(standing), Heading::Left | Heading::Previous) => standing.checked_sub(1),
       (Some(standing), Heading::Right | Heading::Next) => {
-        standing.checked_add(1).filter(|after| *after < self.many)
+        standing.checked_add(1).reject(|after| *after >= self.many)
       }
       (Some(_), Heading::Up | Heading::Down) | (None, _) => None,
     };
@@ -306,16 +310,16 @@ impl TileRow {
 }
 
 pub fn badge(on: Rectangle<i32>, said: Size<u32>, fill: Oklch) -> Result<Badge, Never> {
-  let pad = said.height.saturating_div(4);
-  let tall = said.height.saturating_add(pad.saturating_mul(2));
-  let wide = said.width.saturating_add(tall.saturating_div(2)).max(tall);
-  let Ok(inset) = fitted::<u32, i32>(tall.saturating_div(4));
+  let pad = said.height.within_limits_divide(4);
+  let tall = said.height.within_limits_add(pad.within_limits_multiply(2));
+  let wide = said.width.within_limits_add(tall.within_limits_divide(2)).max(tall);
+  let Ok(inset) = fitted::<u32, i32>(tall.within_limits_divide(4));
   let Ok(across) = fitted::<u32, i32>(wide);
   let Ok(pad_down) = fitted::<u32, i32>(pad);
   let Ok(said_across) = fitted::<u32, i32>(said.width);
-  let right = on.origin.x.saturating_add(on.size.width.max(0));
-  let left = right.saturating_sub(inset).saturating_sub(across);
-  let top = on.origin.y.saturating_add(inset);
+  let right = on.origin.x.within_limits_add(on.size.width.max(0));
+  let left = right.within_limits_subtract(inset).within_limits_subtract(across);
+  let top = on.origin.y.within_limits_add(inset);
 
   Ok(Badge {
     plate: Panel {
@@ -324,19 +328,20 @@ pub fn badge(on: Rectangle<i32>, said: Size<u32>, fill: Oklch) -> Result<Badge, 
         width: wide,
         height: tall,
       },
-      round: Round(tall.saturating_div(2)),
+      round: Round(tall.within_limits_divide(2)),
       fill,
       edge: Edge::None,
     },
     words: Point {
-      x: left.saturating_add(across.saturating_sub(said_across).saturating_div(2)),
-      y: top.saturating_add(pad_down),
+      x: left.within_limits_add(across.within_limits_subtract(said_across).within_limits_divide(2)),
+      y: top.within_limits_add(pad_down),
     },
   })
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   const VIEW: Rectangle<i32> = Rectangle {
@@ -410,7 +415,7 @@ mod tests {
     let Ok(row) = row_at(9);
     let Ok(laid) = row.laid(VIEW, Scroll::ToTheHighlight);
     let Ok(last) = frame_of(&laid, 9);
-    let far_end = last.map(|lit| lit.origin.x.saturating_add(lit.size.width));
+    let far_end = last.map(|lit| lit.origin.x.within_limits_add(lit.size.width));
 
     assert_eq!(far_end, Some(650), "the last tile ends where the view does");
   }
@@ -549,7 +554,7 @@ mod tests {
     );
 
     assert_eq!(badge.plate.at.y, 6);
-    assert_eq!(badge.plate.at.x.saturating_add(42), 154);
+    assert_eq!(badge.plate.at.x.within_limits_add(42), 154);
     assert_eq!(badge.words, Point { x: 118, y: 10 });
   }
 

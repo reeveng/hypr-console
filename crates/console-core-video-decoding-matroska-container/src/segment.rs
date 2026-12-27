@@ -13,6 +13,8 @@
 //! skipped with a warning. Attachments are the exception: they are listed,
 //! and their payload is located rather than read.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -99,7 +101,7 @@ fn check_crc(file: &mut MkvFile, at: u64, data: &[u8]) -> Result<(), Never> {
 
   match verified {
     Some(verdict) => {
-      file.crc_checked = file.crc_checked.saturating_add(1);
+      file.crc_checked = file.crc_checked.within_limits_add(1);
 
       match verdict {
         CrcMatch::Matches => {}
@@ -157,7 +159,7 @@ fn read_attached<S: ByteSource + ?Sized>(
   limit: u64,
 ) -> Result<Attachment, Error> {
   let Ok(body) = child.body(limit);
-  let size = body.end.saturating_sub(body.start);
+  let size = body.end.within_limits_subtract(body.start);
 
   match (child.id, size <= SMALL_CHILD) {
     (FILE_DATA, _) => {
@@ -220,7 +222,7 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
   fn past_damage(mut self) -> Result<Step<Self, Self>, Error> {
     let from = self.at;
     let found = self.window.resync(Span {
-      start: from.saturating_add(1),
+      start: from.within_limits_add(1),
       end: self.file.segment_end,
     })?;
 
@@ -307,7 +309,7 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
       }
       (Size::Known(_), ElementBounds::Overrun, _) => {
         let found = self.window.resync(Span {
-          start: header.at.saturating_add(1),
+          start: header.at.within_limits_add(1),
           end: segment_end,
         })?;
 
@@ -352,7 +354,7 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
         end: segment_end,
       })?;
 
-      match found.filter(|header| header.id == entry.id) {
+      match found.reject(|header| header.id != entry.id) {
         Some(header) => {
           let _read_to = self.level1(&header, segment_end)?;
         }
@@ -391,7 +393,7 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
       Follow::Skip => return Ok(end),
     }
 
-    let size = end.saturating_sub(start);
+    let size = end.within_limits_subtract(start);
 
     match (header.id, size > MAX_META) {
       (ATTACHMENTS, _) => self.attachments(Span { start, end })?,

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{CursorEnd, Emptiness, Flow, Orientation, Requirements};
 use console_core_never::Never;
 use core::{
@@ -1459,7 +1460,7 @@ impl Feature {
       }
       Bound::Excluded(&excluded) => {
         let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(excluded.saturating_sub(1).min(max));
+          console_core_number_conversion::wrapped::<_, u32>(excluded.within_limits_subtract(1).min(max));
         migrated_value
       }
       Bound::Unbounded => {

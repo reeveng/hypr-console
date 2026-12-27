@@ -9,6 +9,8 @@ license.workspace = true
 transactions = ["dep:rustix"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 
 [target.'cfg(unix)'.dependencies]

@@ -1,5 +1,6 @@
 //! TrueType bytecode interpreter.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 mod arith;
 mod control_flow;
 mod cvt;
@@ -118,10 +119,10 @@ impl LoopBudget {
     let cvt_len = u64::from(font_program.cvt_len);
     let limit = match point_count {
       Some(points) => u64::from(points)
-        .saturating_mul(10)
+        .within_limits_multiply(10)
         .max(50)
-        .saturating_add(cvt_len.wrapping_div(10).max(50)),
-      None => 300u64.saturating_add(cvt_len.saturating_mul(22)),
+        .within_limits_add(cvt_len.wrapping_div(10).max(50)),
+      None => 300u64.within_limits_add(cvt_len.within_limits_multiply(22)),
     };
     Ok(Self {
       limit,
@@ -137,7 +138,7 @@ impl LoopBudget {
   }
 
   fn doing_backward_jump(&mut self) -> Result<(), HintErrorKind> {
-    self.backward_jumps = self.backward_jumps.saturating_add(1);
+    self.backward_jumps = self.backward_jumps.within_limits_add(1);
 
     match ::core::cmp::PartialOrd::partial_cmp(&(self.backward_jumps), &(self.limit)) {
       Some(::core::cmp::Ordering::Greater) => Err(HintErrorKind::ExceededExecutionBudget),
@@ -146,7 +147,7 @@ impl LoopBudget {
   }
 
   fn doing_loop_call(&mut self, count: u32) -> Result<(), HintErrorKind> {
-    self.loop_calls = self.loop_calls.saturating_add(u64::from(count));
+    self.loop_calls = self.loop_calls.within_limits_add(u64::from(count));
 
     match ::core::cmp::PartialOrd::partial_cmp(&(self.loop_calls), &(self.limit)) {
       Some(::core::cmp::Ordering::Greater) => Err(HintErrorKind::ExceededExecutionBudget),
@@ -160,6 +161,7 @@ use mock::MockEngine;
 
 #[cfg(test)]
 mod mock {
+  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
   use super::{
     super::{
       Point, PointFlags,
@@ -197,8 +199,8 @@ mod mock {
 
       for (i, point) in self.unscaled.iter_mut().enumerate() {
         let Ok(offset) = console_core_number_conversion::fitted::<_, i32>(i);
-        point.x = 57i32.saturating_add(offset.saturating_mul(2));
-        point.y = point.x.saturating_neg().saturating_mul(3);
+        point.x = 57i32.within_limits_add(offset.within_limits_multiply(2));
+        point.y = point.x.within_limits_reverse_sign().within_limits_multiply(3);
       }
 
       let (points, original) = self.points.split_at_mut(32);

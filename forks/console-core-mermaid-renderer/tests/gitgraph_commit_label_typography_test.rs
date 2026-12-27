@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-git-graph")]
 
+use console_core_iteration::reject::*;
 use std::sync::{Arc, Mutex};
 
 use merman_core::{MermaidEngine, ParseOptions};
@@ -205,7 +206,7 @@ fn assert_commit_weight(measurer: &WeightSensitiveMeasurer, expected: Option<&st
     let requests = measurer.requests.lock().unwrap();
     let labels: Vec<_> = requests
         .iter()
-        .filter(|(text, _, _)| text == "CommitLabel")
+        .reject(|(text, _, _)| text != "CommitLabel")
         .collect();
     assert!(!labels.is_empty(), "the commit label must be measured");
     assert!(
@@ -261,8 +262,8 @@ fn gitgraph_commit_label_weight_reaches_host_and_probe_geometry() {
                     }
                     let branch_probes: Vec<_> = requests
                         .iter()
-                        .filter(|(text, operation, _)| {
-                            text == "main" && *operation == TextMeasurementOperation::Measure
+                        .reject(|(text, operation, _)| {
+                            text != "main" || *operation != TextMeasurementOperation::Measure
                         })
                         .collect();
                     assert!(
@@ -298,7 +299,7 @@ fn gitgraph_commit_label_weight_reaches_host_and_probe_geometry() {
                         assert!(
                             requests
                                 .iter()
-                                .filter(|(text, _, _)| text == "main")
+                                .reject(|(text, _, _)| text != "main")
                                 .all(|(_, _, style)| style.font_weight.is_none())
                         );
                     }

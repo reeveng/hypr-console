@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{DiagramLook, config_bool, config_diagram_look, config_f64, config_string};
 use crate::text::TextStyle;
 use serde_json::Value;
@@ -58,7 +59,7 @@ impl<'a> KanbanConfigView<'a> {
 
     #[must_use]
     pub(crate) fn ticket_base_url(&self) -> Option<String> {
-        config_string(self.kanban_config, &["ticketBaseUrl"]).filter(|url| !url.is_empty())
+        config_string(self.kanban_config, &["ticketBaseUrl"]).reject(|url| url.is_empty())
     }
 
     #[must_use]

@@ -1,5 +1,7 @@
 //! Owned node root order prepared once and shared with hierarchy emission.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use super::hierarchy::{
     FlowchartDomCandidateBuckets, FlowchartEffectiveParentIndex, flowchart_dom_order_for_root,
     flowchart_elk_dom_order,
@@ -150,7 +152,7 @@ impl<'a> FlowchartNodeInventoryInput<'a> {
                 layout_2
                     .dom_node_order_by_root
                     .keys()
-                    .filter(|id| !id.is_empty())
+                    .reject(|id| id.is_empty())
                     .map(String::as_str)
                     .collect(),
                 layout_2.uses_elk_adapter_dom,
@@ -164,7 +166,7 @@ impl<'a> FlowchartNodeInventoryInput<'a> {
                         layout_3
                             .nodes
                             .iter()
-                            .filter(|node| node.is_edge_label)
+                            .reject(|node| !node.is_edge_label)
                             .map(|node| node.id.clone()),
                     )
                     .collect();
@@ -172,7 +174,7 @@ impl<'a> FlowchartNodeInventoryInput<'a> {
                     layout_3
                         .nodes
                         .iter()
-                        .filter(|node| !node.is_edge_label)
+                        .reject(|node| node.is_edge_label)
                         .map(|node| (node.id.as_str(), NodeGeometry::Swimlane(node)))
                         .collect(),
                     layout_3
@@ -467,9 +469,9 @@ impl FlowchartPreparedNodes {
         let mut clusters = FixedMap::default();
         let mut cluster_retained_bytes = cluster_ids.iter().fold(0usize, |bytes, id| {
             bytes
-                .saturating_add(std::mem::size_of::<FlowchartPreparedCluster>())
-                .saturating_add(std::mem::size_of::<String>().wrapping_mul(2))
-                .saturating_add(id.len().saturating_mul(2))
+                .within_limits_add(std::mem::size_of::<FlowchartPreparedCluster>())
+                .within_limits_add(std::mem::size_of::<String>().wrapping_mul(2))
+                .within_limits_add(id.len().within_limits_multiply(2))
         });
         let mut remaining = cluster_ids
             .iter()
@@ -479,7 +481,7 @@ impl FlowchartPreparedNodes {
             FlowchartNodeLayoutView::Swimlane(layout_4) => layout_4
                 .lanes
                 .iter()
-                .filter(|lane| lane.parent_id.is_none())
+                .reject(|lane| lane.parent_id.is_some())
                 .map(|lane| lane.id.as_str())
                 .collect::<FixedSet<_>>(),
             FlowchartNodeLayoutView::Flowchart(_) => FixedSet::default(),
@@ -619,10 +621,10 @@ impl FlowchartPreparedNodes {
                 }
             };
             cluster_retained_bytes = cluster_retained_bytes
-                .saturating_add(rect_style.len())
-                .saturating_add(fill.len())
-                .saturating_add(stroke.len())
-                .saturating_add(typed_fill.as_ref().map_or(0, String::len));
+                .within_limits_add(rect_style.len())
+                .within_limits_add(fill.len())
+                .within_limits_add(stroke.len())
+                .within_limits_add(typed_fill.as_ref().map_or(0, String::len));
             clusters.insert(
                 id.to_owned(),
                 FlowchartPreparedCluster {
@@ -702,9 +704,9 @@ fn prepared_cluster_ids(
                 .get("")
                 .into_iter()
                 .flatten()
-                .filter(|id| {
-                    input.subgraphs_by_id.contains_key(id.as_str())
-                        && input.layout_clusters_by_id.contains_key(id.as_str())
+                .reject(|id| {
+                    !input.subgraphs_by_id.contains_key(id.as_str())
+                        || !input.layout_clusters_by_id.contains_key(id.as_str())
                 })
                 .cloned(),
         );
@@ -715,9 +717,9 @@ fn prepared_cluster_ids(
                 model
                     .subgraphs
                     .iter()
-                    .filter(|subgraph| {
-                        seen.insert(subgraph.id.as_str())
-                            && input
+                    .reject(|subgraph| {
+                        !seen.insert(subgraph.id.as_str())
+                            || !input
                                 .layout_clusters_by_id
                                 .contains_key(subgraph.id.as_str())
                     })
@@ -783,10 +785,10 @@ impl FlowchartNodeRootSchedule {
                         order
                             .iter()
                             .rev()
-                            .filter(|id| {
-                                ctx.subgraphs_by_id.contains_key(**id)
-                                    && ctx.subgraph_has_children(id)
-                                    && ctx.recursive_clusters.contains(**id)
+                            .reject(|id| {
+                                !ctx.subgraphs_by_id.contains_key(**id)
+                                    || !ctx.subgraph_has_children(id)
+                                    || !ctx.recursive_clusters.contains(**id)
                             })
                             .map(|id| (*id).to_owned()),
                     );

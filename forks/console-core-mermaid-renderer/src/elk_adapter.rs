@@ -380,6 +380,7 @@ pub(crate) fn drawing_group_frames<'a>(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::resources::{OperationWorkMeter, RenderResourcePolicy};
     use std::sync::Arc;
@@ -436,7 +437,7 @@ mod tests {
     fn nominees(nodes: &[elk::Node]) -> Vec<&str> {
         nodes
             .iter()
-            .filter(|node| node.layer_constraint == Some(elk::LayerConstraint::First))
+            .reject(|node| node.layer_constraint != Some(elk::LayerConstraint::First))
             .map(|node| node.id.as_str())
             .collect()
     }

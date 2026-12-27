@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_paths::StrictNum;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -729,16 +731,16 @@ fn convert_decoration(
     None => return Ok(None),
   };
 
-  Path::new(
-    String::new(),
-    span.visibility,
-    decoration.fill.clone(),
-    decoration.stroke.clone(),
-    PaintOrder::default(),
-    ShapeRendering::default(),
-    Arc::new(path),
-    Transform::default(),
-  )
+  Path::new(crate::tree::PathParts {
+    id: String::new(),
+    visible: span.visibility,
+    fill: decoration.fill.clone(),
+    stroke: decoration.stroke.clone(),
+    paint_order: PaintOrder::default(),
+    rendering_mode: ShapeRendering::default(),
+    data: Arc::new(path),
+    abs_transform: Transform::default(),
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -1113,8 +1115,8 @@ fn collect_normals(
     };
 
     for offset_3 in unplaced {
-      match RangeMembership::from((length..=length + curve_len).contains(offset_3)) {
-        RangeMembership::Within => {
+      match console_core_arithmetic::checked_in(*offset_3, length..=length + curve_len) {
+        Ok(_) => {
           let Ok(normal) = curve_normal(
             curve,
             CurveDistance(*offset_3 - length),
@@ -1122,7 +1124,7 @@ fn collect_normals(
           );
           normals.push(Some(normal));
         }
-        RangeMembership::Outside => {}
+        Err(_) => {}
       }
     }
 
@@ -1253,34 +1255,29 @@ fn replace_glyph_cluster(
     None => return Ok(GlyphReplacement::Invalid),
   };
   let new_cluster = glyph.cluster_len;
-  let first = ordinal.saturating_add(1);
+  let first = ordinal.within_limits_add(1);
   let Ok(range_start) = console_core_number_conversion::index(first);
   let resizes = match old_cluster.cmp(&new_cluster) {
     Ordering::Less => {
-      let removed = u64::from(new_cluster.saturating_sub(1));
-      let Ok(range_end) = console_core_number_conversion::index(first.saturating_add(removed));
+      let removed = u64::from(new_cluster.within_limits_subtract(1));
+      let Ok(range_end) = console_core_number_conversion::index(first.within_limits_add(removed));
 
-      match RangeMembership::from(glyphs.get(range_start..range_end).is_some()) {
-        RangeMembership::Within => {
-          glyphs.drain(range_start..range_end);
-        }
-        RangeMembership::Outside => {
+      let end = match console_core_arithmetic::checked_in(range_end, range_start..=glyphs.len()) {
+        Ok(end) => end,
+        Err(_) => {
           console_core_logging::debug!("Ignoring a replacement cluster outside the glyph stream");
           return Ok(GlyphReplacement::Invalid);
         }
-      }
+      };
+      glyphs.drain(range_start..end);
 
       GlyphReplacement::Resized
     }
     Ordering::Greater => {
-      let Ok(count) = console_core_number_conversion::index(old_cluster.saturating_sub(1));
+      let Ok(count) = console_core_number_conversion::index(old_cluster.within_limits_subtract(1));
 
-      match RangeMembership::from(glyphs.get(range_start..).is_some()) {
-        RangeMembership::Within => {
-          glyphs.splice(range_start..range_start, remaining.by_ref().take(count));
-        }
-        RangeMembership::Outside => return Ok(GlyphReplacement::Invalid),
-      }
+      // The cluster head exists, so inserting immediately after it is valid.
+      glyphs.splice(range_start..range_start, remaining.by_ref().take(count));
 
       GlyphReplacement::Resized
     }
@@ -1419,7 +1416,7 @@ fn adjust_clusters(
 
   let (spacing, scaling) = match adjustment {
     LengthAdjust::Spacing => {
-      let gaps = ordinals.len().saturating_sub(1);
+      let gaps = ordinals.len().within_limits_subtract(1);
       let distance = match gaps {
         0 => 0.0,
         _ => {
@@ -1808,7 +1805,7 @@ fn resolve_font_metrics(
     },
     _ => return Ok(None),
   };
-  let Ok(x_height) = match metrics.x_height.filter(|x| *x > 0.0) {
+  let Ok(x_height) = match metrics.x_height.reject(|x| !(*x > 0.0)) {
     Some(height) => positive_font_metric(FontMeasure(height)),
     None => Ok(None),
   };
@@ -1968,17 +1965,15 @@ fn shape_text(
   let mut attempted = HashSet::from([font.id]);
 
   for _ in 0..256 {
-    #[cfg_attr(
-      dylint_lib = "explicit028_no_search_in_a_loop",
-      expect(
-        explicit028_no_search_in_a_loop,
-        reason = "The first missing character is looked up again only after trying a distinct fallback face, at most 256 times"
-      )
-    )]
-    let missing = glyphs.iter().find_map(|glyph| match glyph.availability() {
-      Ok(GlyphAvailability::Present) => None,
-      Ok(GlyphAvailability::Absent) => Some(glyph.codepoint),
-    });
+    let mut missing = None;
+
+    for glyph in &glyphs {
+      match (missing, glyph.availability()) {
+        (None, Ok(GlyphAvailability::Absent)) => missing = Some(glyph.codepoint),
+        (None, Ok(GlyphAvailability::Present)) | (Some(_), _) => {}
+      }
+    }
+
     let character = match missing {
       Some(character) => character,
       None => break,
@@ -2534,19 +2529,5 @@ impl ByteIndex {
       });
 
     Ok(count)
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

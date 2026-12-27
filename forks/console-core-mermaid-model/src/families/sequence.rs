@@ -1,5 +1,6 @@
 //! Canonical Sequence data, message semantics, and borrowed compatibility serialization.
 
+use console_core_iteration::reject::*;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -121,7 +122,7 @@ impl SequenceDiagramModel {
             Some(lifecycles) => lifecycles
                 .get(actor_index)
                 .copied()
-                .filter(|lifecycle| *lifecycle != SequenceActorLifecycle::default()),
+                .reject(|lifecycle| *lifecycle == SequenceActorLifecycle::default()),
             None => self
                 .actor_order
                 .get(actor_index)

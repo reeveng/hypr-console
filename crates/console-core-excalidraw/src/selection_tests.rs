@@ -33,7 +33,7 @@ fn copies_have_independent_links_and_one_history_entry() -> Result<(), serde_jso
 
   let Ok(moved) = reopened.paths();
   let starts: Vec<_> = moved
-    .filter_map(|path| path.points.first().copied())
+    .flat_map(|path| path.points.first().copied())
     .collect();
   assert_eq!(
     starts,

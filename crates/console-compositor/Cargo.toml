@@ -14,19 +14,14 @@ name = "console-compositor"
 path = "src/bin/console-compositor.rs"
 
 [features]
-color-transform = ["dep:console-wayland", "dep:wayland-scanner"]
-lock-notify = ["dep:console-wayland", "dep:wayland-scanner"]
-toplevel-mapping = [
-  "dep:console-core-shapes",
-  "dep:console-wayland",
-  "dep:wayland-scanner",
-]
+toplevel-mapping = ["console-operating-system/wayland-thumbnails"]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-compositor-commands.workspace = true
+console-compositor-events.workspace = true
 console-monitor = { workspace = true, features = ["serde"] }
 console-program-lifetime.workspace = true
-console-operating-system-processor-budget-local.workspace = true
 console-compositor-core.workspace = true
 console-applications.workspace = true
 console-concurrency.workspace = true
@@ -48,23 +43,21 @@ console-core-number-conversion.workspace = true
 console-core-screen-orientation.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
-console-core-shapes = { workspace = true, optional = true }
 console-core-text-encodings.workspace = true
 console-core-words.workspace = true
 console-input-alphabets.workspace = true
 console-operating-system-files = { workspace = true, features = ["transactions"] }
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-waiting.workspace = true
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-rustix = { workspace = true, features = ["net"] }
-console-wayland = { path = "../console-wayland", optional = true }
-wayland-scanner = { version = "0.31", optional = true }
+console-operating-system-descriptors.workspace = true
 
 [build-dependencies]
 console-program-lifetime.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-external-programs.workspace = true
+console-core-never.workspace = true
 
 [lints]
 workspace = true

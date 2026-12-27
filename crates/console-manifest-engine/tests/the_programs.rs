@@ -30,6 +30,8 @@
 //! over it, and a test that starts a program by writing its name is a test that
 //! passes on the machine it was written on.
 
+use console_core_iteration::reject::*;
+
 mod reading;
 
 use std::collections::BTreeSet;
@@ -83,7 +85,7 @@ fn every_package_a_program_comes_from_is_in_the_manifest() -> Result<(), Failure
   let packages: BTreeSet<String> = named.into_iter().collect();
   let missing: Vec<&str> = EVERY
     .iter()
-    .filter_map(|program| {
+    .flat_map(|program| {
       let Ok(origin) = program.origin();
 
       match origin {
@@ -91,7 +93,7 @@ fn every_package_a_program_comes_from_is_in_the_manifest() -> Result<(), Failure
         Origin::Arch | Origin::Developing | Origin::Handheld | Origin::Optional => None,
       }
     })
-    .filter(|package| !packages.contains(*package))
+    .reject(|package| packages.contains(*package))
     .collect();
 
   assert!(missing.is_empty(), "[packages] does not name: {missing:?}");
@@ -114,7 +116,7 @@ fn every_program_of_ours_that_is_run_is_in_the_manifest() -> Result<(), Failure>
 
       name
     })
-    .filter(|named_2| !built.contains(*named_2))
+    .reject(|named_2| built.contains(*named_2))
     .collect();
 
   assert!(missing.is_empty(), "[build] does not name: {missing:?}");
@@ -160,8 +162,8 @@ fn nothing_of_ours_named_here_has_stopped_being_run() -> Result<(), Failure> {
   let said = all_said()?;
   let gone: Vec<&str> = console_core_internal_programs::EVERY
     .iter()
-    .filter(|ours| {
-      spells(&said, Word(&format!("{}::{ours:?}", "InternalProgram"))) == Ok(Spelled::No)
+    .reject(|ours| {
+      spells(&said, Word(&format!("{}::{ours:?}", "InternalProgram"))) != Ok(Spelled::No)
     })
     .map(|ours| {
       let Ok(name) = ours.name();
@@ -183,8 +185,8 @@ fn nothing_named_here_has_stopped_being_run() -> Result<(), Failure> {
   let said = all_said()?;
   let gone: Vec<&str> = EVERY
     .iter()
-    .filter(|program| {
-      !SPELLED.iter().any(|spelled| {
+    .reject(|program| {
+      SPELLED.iter().any(|spelled| {
         spells(&said, Word(&format!("{spelled}::{program:?}"))) == Ok(Spelled::Yes)
       })
     })

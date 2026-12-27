@@ -334,7 +334,7 @@ impl JourneyTaskTheme {
                                     observation.pending.capabilities.insert(
                                         task_expectations
                                             .iter()
-                                            .filter_map(|task| task.fill.as_ref())
+                                            .flat_map(|task| task.fill.as_ref())
                                             .find(|paint| paint.rule_index == rule_index)
                                             .map_or(ThemeCapability::SolidPaint, |paint| {
                                                 paint.capability
@@ -360,7 +360,7 @@ impl JourneyTaskTheme {
                                 observation.pending.capabilities.insert(
                                     task_expectations
                                         .iter()
-                                        .filter_map(|task| task.stroke.as_ref())
+                                        .flat_map(|task| task.stroke.as_ref())
                                         .find(|paint| paint.rule_index == rule_index)
                                         .map_or(ThemeCapability::SolidPaint, |paint| {
                                             paint.capability

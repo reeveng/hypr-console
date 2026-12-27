@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -292,7 +293,7 @@ impl TreemapTypographyThemePlan {
 
             if tracks_typography_evidence {
                 possible_participating_text_count = possible_participating_text_count
-                    .saturating_add(
+                    .within_limits_add(
                         ::core::primitive::usize::wrapping_add(usize::from(section.depth != 0 && !section.name.trim().is_empty()), usize::from(
                                 layout.show_values && section.depth != 0 && !::core::matches!(::core::primitive::f64::classify(section.value), ::core::num::FpCategory::Zero),
                             )),
@@ -316,7 +317,7 @@ impl TreemapTypographyThemePlan {
 
             if tracks_typography_evidence {
                 possible_participating_text_count = possible_participating_text_count
-                    .saturating_add(
+                    .within_limits_add(
                         ::core::primitive::usize::wrapping_add(usize::from(!leaf.name.trim().is_empty()), usize::from(layout.show_values && !::core::matches!(::core::primitive::f64::classify(leaf.value), ::core::num::FpCategory::Zero))),
                     );
             }
@@ -818,8 +819,8 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
                     layout
                         .sections
                         .len()
-                        .saturating_add(layout.leaves.len())
-                        .saturating_mul(::core::primitive::usize::wrapping_add(1, usize::from(layout.show_values))),
+                        .within_limits_add(layout.leaves.len())
+                        .within_limits_multiply(::core::primitive::usize::wrapping_add(1, usize::from(layout.show_values))),
                 )
             }),
         }
@@ -853,11 +854,11 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
                 _ => {},
             }
 
-            index = index.saturating_sub(1);
+            index = index.within_limits_subtract(1);
         }
 
-        let stride = usize::from(self.show_values).saturating_add(1);
-        let section_terminals = self.section_count.saturating_mul(stride);
+        let stride = usize::from(self.show_values).within_limits_add(1);
+        let section_terminals = self.section_count.within_limits_multiply(stride);
 
         if index < section_terminals {
             return Some(if self.show_values && index % stride == 1 {
@@ -867,8 +868,8 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
             });
         }
 
-        index = index.saturating_sub(section_terminals);
-        let leaf_terminals = self.leaf_count.saturating_mul(stride);
+        index = index.within_limits_subtract(section_terminals);
+        let leaf_terminals = self.leaf_count.within_limits_multiply(stride);
 
         if index < leaf_terminals {
             return Some(if self.show_values && index % stride == 1 {
@@ -883,10 +884,10 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
 
     #[must_use]
     fn expected_terminal_count(&self) -> usize {
-        let stride = usize::from(self.show_values).saturating_add(1);
+        let stride = usize::from(self.show_values).within_limits_add(1);
         usize::from(self.title_expected)
-            .saturating_add(self.section_count.saturating_mul(stride))
-            .saturating_add(self.leaf_count.saturating_mul(stride))
+            .within_limits_add(self.section_count.within_limits_multiply(stride))
+            .within_limits_add(self.leaf_count.within_limits_multiply(stride))
     }
 
     pub(crate) fn record_node(
@@ -913,7 +914,7 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
         self.terminals.record(TreemapVerification::from(visual.is_some_and(|visual_2| {
             visual_2.fill == fill && visual_2.stroke == stroke && visual_2.rect_style == style
         })));
-        self.next_node = self.next_node.saturating_add(1);
+        self.next_node = self.next_node.within_limits_add(1);
     }
 
     pub(crate) fn record_text(
@@ -928,14 +929,14 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
         let stride = ::core::primitive::usize::wrapping_add(1, usize::from(self.show_values));
         let index = self
             .next_role
-            .saturating_sub(usize::from(self.title_expected)).wrapping_div(stride);
+            .within_limits_subtract(usize::from(self.title_expected)).wrapping_div(stride);
         let visual = if role == TreemapTextRole::Title {
             None
         } else if index < self.section_count {
             self.plan.section_visual(index)
         } else {
             self.plan
-                .leaf_visual(index.saturating_sub(self.section_count))
+                .leaf_visual(index.within_limits_subtract(self.section_count))
         };
         let value_role = matches!(
             role,
@@ -990,13 +991,13 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
             self.expected_role(self.next_role) == Some(role)
                 && self.stylesheet != TreemapStylesheetVerification::Pending,
         ));
-        self.next_role = self.next_role.saturating_add(1);
+        self.next_role = self.next_role.within_limits_add(1);
 
         if !participates {
             return;
         }
 
-        self.participating_count = self.participating_count.saturating_add(1);
+        self.participating_count = self.participating_count.within_limits_add(1);
         let inherited_matches = resolved.font_family_ownership()
             != crate::mermaid_style::CssFontFamilyOwnership::Inherited
             || resolved.style().font_family.as_deref() == Some(self.expected_font_family_css);
@@ -1005,17 +1006,17 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
             || !measurement_matches
             || !inherited_matches
         {
-            self.unverified_count = self.unverified_count.saturating_add(1);
+            self.unverified_count = self.unverified_count.within_limits_add(1);
             return;
         }
 
         match resolved.font_family_ownership() {
             crate::mermaid_style::CssFontFamilyOwnership::Inherited => {}
             crate::mermaid_style::CssFontFamilyOwnership::SourceOwned => {
-                self.source_owned_count = self.source_owned_count.saturating_add(1)
+                self.source_owned_count = self.source_owned_count.within_limits_add(1)
             }
             crate::mermaid_style::CssFontFamilyOwnership::Unverified => {
-                self.unverified_count = self.unverified_count.saturating_add(1)
+                self.unverified_count = self.unverified_count.within_limits_add(1)
             }
         }
     }
@@ -1046,7 +1047,7 @@ fn resolve_treemap_source_text_style(
         crate::mermaid_style::CssFontSizeContext::new(root_font_size_px, root_font_size_px);
 
     for declaration_list in declaration_lists {
-        work_meter.charge(1usize.saturating_add(declaration_list.len().div_ceil(64)))?;
+        work_meter.charge(1usize.within_limits_add(declaration_list.len().div_ceil(64)))?;
         let mut checkpoint = || work_meter.checkpoint(OperationPhase::Layout);
         crate::mermaid_style::visit_style_declaration_boundaries_with_checkpoints(
             declaration_list,
@@ -1270,7 +1271,7 @@ impl<'a> TreemapTitleThemeReceipt<'a> {
     }
 
     pub(crate) fn record_title_text(&mut self, emitted_class: &str) {
-        self.title_text_count = self.title_text_count.saturating_add(1);
+        self.title_text_count = self.title_text_count.within_limits_add(1);
         self.terminals
             .record(TreemapVerification::from(emitted_class == super::TREEMAP_TITLE_CLASS));
     }

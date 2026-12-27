@@ -10,6 +10,7 @@
 //! out, and the numbers in it are little-endian, which is the whole of what
 //! there is to know.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_checksums::crc32;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -82,7 +83,7 @@ pub fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Never> {
   }
 
   let Ok(written) = fitted::<_, u32>(out.len());
-  let listed = written.saturating_sub(directory);
+  let listed = written.within_limits_subtract(directory);
 
   let Ok(()) = four(&mut out, END);
   let Ok(()) = two(&mut out, 0);
@@ -110,6 +111,7 @@ fn four(out: &mut Vec<u8>, said: u32) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use console_core_number_conversion::index;
   use std::error::Error;
@@ -155,7 +157,7 @@ mod tests {
       assert_eq!(
         made
           .windows(name.len().max(1))
-          .filter(|window| *window == name.as_bytes())
+          .reject(|window| *window != name.as_bytes())
           .count(),
         2,
         "{name}"

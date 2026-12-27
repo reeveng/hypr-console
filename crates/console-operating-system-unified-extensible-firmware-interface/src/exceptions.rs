@@ -177,13 +177,6 @@ global_asm!(
     options(att_syntax),
 );
 
-#[cfg_attr(
-  dylint_lib = "explicit058_contain_unsafe",
-  expect(
-    explicit058_contain_unsafe,
-    reason = "the boot breakpoint probe overwrites two registers after the assembly entry saves them"
-  )
-)]
 extern "sysv64" fn dispatch(frame: &Frame) {
   #[cfg(feature = "virtio-block-smoke")]
   match frame.vector {
@@ -194,6 +187,17 @@ extern "sysv64" fn dispatch(frame: &Frame) {
     _ => {}
   }
 
+  let Ok(()) = handle_arrival(frame);
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "the boot breakpoint probe overwrites two registers after the assembly entry saves them"
+  )
+)]
+fn handle_arrival(frame: &Frame) -> Result<(), Never> {
   let Ok(arrival) = Arrival::of(Vector(frame.vector));
   let Ok(action) = arrival.action();
 
@@ -219,6 +223,8 @@ extern "sysv64" fn dispatch(frame: &Frame) {
     InterruptAction::Resume => {}
     InterruptAction::Stop => fatal(frame),
   }
+
+  Ok(())
 }
 
 fn fatal(frame: &Frame) -> ! {
@@ -279,11 +285,40 @@ pub fn install(trap_top: Address) -> Result<(), TableError> {
   let double_fault_top = stack_top(stack_base, stack_bytes)?;
   let Ok(state) = TaskState::new(trap_top, double_fault_top);
   let kept_state = Box::leak(Box::new(state));
+  install_segments(kept_state)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit059_no_unchecked_api",
+  allow(
+    explicit059_no_unchecked_api,
+    reason = "the processor reads the tables and the double-fault stack by address for as long as the machine is up, so there is no owner whose end could be said: freeing any of them would leave it pointing at memory the heap hands to somebody else"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit066_no_heap_after_init",
+  expect(
+    explicit066_no_heap_after_init,
+    reason = "the boot CPU reserves the exception tables and double-fault stack before enabling interrupts; the CPU retains them for the kernel lifetime"
+  )
+)]
+fn install_segments(kept_state: &mut TaskState) -> Result<(), TableError> {
   let state_at = address(core::ptr::from_ref(kept_state))?;
   let Ok(segments) = Segments::new(state_at);
   let kept_segments = Box::leak(Box::new(segments));
   let segments_at = address(core::ptr::from_ref(kept_segments))?;
   let segments_length = length(kept_segments)?;
+  install_gates(segments_at, segments_length)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit059_no_unchecked_api",
+  allow(
+    explicit059_no_unchecked_api,
+    reason = "the processor reads the tables and the double-fault stack by address for as long as the machine is up, so there is no owner whose end could be said: freeing any of them would leave it pointing at memory the heap hands to somebody else"
+  )
+)]
+fn install_gates(segments_at: Address, segments_length: ByteCount) -> Result<(), TableError> {
   let segments_pointer = table_pointer(segments_at, segments_length)?;
   let Ok(()) = load_segments(&segments_pointer);
   let Ok(first_stub) = first_stub();

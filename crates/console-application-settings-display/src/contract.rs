@@ -1,11 +1,17 @@
 use crate::{learned::Following, size::Size, turning::Turn};
 use console_compositor::setup::Output;
+use console_core_controls::Slider;
 use console_core_never::Never;
-use console_events::again::Worth;
+use console_events_client::again::Worth;
 use console_home_screen::shape::Shape;
-use console_night_light::NightShift;
+use console_night_light_client::NightShift;
 use console_panel_user_interface::page::Row;
 use console_program_contract::Command;
+
+pub struct Shown {
+  pub points: i32,
+  pub standing: Slider,
+}
 
 pub trait DisplaySettings: 'static {
   fn outputs() -> Result<Vec<Output>, Never>;
@@ -14,7 +20,7 @@ pub trait DisplaySettings: 'static {
 
   fn changed(line: &str) -> Result<Worth, Never>;
 
-  fn brightness() -> Result<Option<i32>, Never>;
+  fn brightness() -> Result<Option<Shown>, Never>;
 
   fn adjust(step: i32) -> Result<(), Never>;
 

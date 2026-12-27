@@ -172,6 +172,7 @@ pub(crate) fn find<'a>(data: &'a [u8], kind: &[u8; 4]) -> Result<Option<&'a [u8]
 pub(crate) mod building {
   //! Boxes written by hand for the tests, which is all the writing this crate does.
 
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_never::Never;
   use console_core_number_conversion::fitted;
 
@@ -182,7 +183,7 @@ pub(crate) mod building {
   pub(crate) fn boxed(kind: &[u8; 4], body: &[u8]) -> Result<Vec<u8>, Never> {
     let Ok(length) = fitted::<_, u32>(body.len());
 
-    claiming(kind, body, length.saturating_add(8))
+    claiming(kind, body, length.within_limits_add(8))
   }
 
   pub(crate) fn full(kind: &[u8; 4], version: u8, body: &[u8]) -> Result<Vec<u8>, Never> {

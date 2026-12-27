@@ -5,6 +5,7 @@
 //! fields that cannot take every value, and only then read.
 //! `parse_frame_header` takes a word whose sync marker has already been checked.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::errors::{
   Error, Result, decode_error, unsupported_error,
 };
@@ -267,13 +268,13 @@ pub fn parse_frame_header(header: u32) -> Result<FrameHeader> {
     channel_mode,
     channels,
     protection,
-    frame_size: slots.saturating_sub(MPEG_HEADER_LEN),
+    frame_size: slots.within_limits_subtract(MPEG_HEADER_LEN),
     granules,
     duration,
     side_info_len,
     intensity_bound: (header.wrapping_shr(4) & 0x3)
-      .saturating_add(1)
-      .saturating_mul(4),
+      .within_limits_add(1)
+      .within_limits_multiply(4),
   })
 }
 

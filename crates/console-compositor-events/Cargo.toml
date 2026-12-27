@@ -1,0 +1,13 @@
+[package]
+name = "console-compositor-events"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Read what the compositor says when no one asked."
+
+[dependencies]
+console-core-never.workspace = true
+
+[lints]
+workspace = true

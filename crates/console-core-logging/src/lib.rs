@@ -7,6 +7,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
@@ -111,7 +113,7 @@ impl LocalLogging {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -122,7 +124,7 @@ impl Destinations for LocalLogging {
     #[cfg(not(all(feature = "std", target_has_atomic = "ptr")))]
     let destination = DEFAULT;
 
-    Ok(destination.filter(|available| severity >= available.minimum))
+    Ok(destination.reject(|available| severity < available.minimum))
   }
 
   #[cfg(all(feature = "std", target_has_atomic = "ptr"))]

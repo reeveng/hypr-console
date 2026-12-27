@@ -1,5 +1,6 @@
 //! Approve Console updates with the lock screen’s credential controls.
 
+use console_core_iteration::reject::*;
 use console_core_color::palette::Wearing;
 use console_core_external_programs::Program;
 use console_core_internal_programs::{
@@ -10,7 +11,6 @@ use console_core_never::Never;
 use console_lock_screen::Method;
 use console_panel_user_interface::ui::theme::{LocalPalette, worn};
 use std::error::Error;
-use std::io::Write;
 use std::path::Path;
 use std::process::{ExitCode, Output, Stdio};
 
@@ -73,56 +73,126 @@ enum Attempt {
 }
 
 fn main() -> ExitCode {
-  let arguments: Vec<_> = std::env::args().skip(1).collect();
+  let Ok(arguments) = console_application_settings::command::arguments(std::env::args());
   let Ok(parsed) = selected(&arguments);
+  let Ok(code) = run(parsed);
+
+  code
+}
+
+fn run(parsed: Option<(Approval<'_>, Selection)>) -> Result<ExitCode, Never> {
   let (approval, selection) = match parsed {
     Some(request) => request,
     None => {
       eprintln!(
         "Usage: {WHO} [--choose] RELEASE_TAG | --undo TARGET RELEASE | --choose-undo TARGET RELEASE | --system-upgrade"
       );
-      return ExitCode::FAILURE;
+
+      return Ok(ExitCode::FAILURE);
     }
   };
-
   let result = approve(approval, selection);
 
-  match result {
+  finish(approval, result)
+}
+
+fn finish(approval: Approval<'_>, result: Result<(), DialogError>) -> Result<ExitCode, Never> {
+  Ok(match result {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
-      let message = fault.to_string();
-      let title = match approval.request {
-        Request::SystemUpgrade => "System upgrade failed",
-        Request::Release(_) => "Console update failed",
-      };
-      eprintln!("{WHO}: {message}");
-      let ::core::result::Result::Ok(()) = notice(Notice {
-        title,
-        message: &message,
-      });
-      ExitCode::FAILURE
+      let Ok(code) = failed(approval, fault);
+
+      code
     }
-  }
+  })
+}
+
+fn failed(approval: Approval<'_>, fault: DialogError) -> Result<ExitCode, Never> {
+  let message = fault.to_string();
+  let title = match approval.request {
+    Request::SystemUpgrade => "System upgrade failed",
+    Request::Release(_) => "Console update failed",
+  };
+  eprintln!("{WHO}: {message}");
+  let Ok(()) = notice(Notice {
+    title,
+    message: &message,
+  });
+
+  Ok(ExitCode::FAILURE)
+}
+
+struct Flagged<'a> {
+  flag: &'a str,
+  tag: &'a str,
+}
+
+struct RestoreWords<'a> {
+  flag: &'a str,
+  target: &'a str,
+  label: &'a str,
 }
 
 fn selected(arguments: &[String]) -> Result<Option<(Approval<'_>, Selection)>, Never> {
-  let (request, selection) = match arguments {
-    [tag] => match tag.as_str() {
-      "--system-upgrade" => (Action::SystemUpgrade, Selection::Pattern),
-      _ => (Action::Install(tag), Selection::Pattern),
-    },
-    [flag, tag] => match flag.as_str() {
-      "--choose" => (Action::Install(tag), Selection::Choose),
-      _ => return Ok(None),
-    },
-    [flag, target, label] => match flag.as_str() {
-      "--undo" => (Action::Restore { target, label }, Selection::Pattern),
-      "--choose-undo" => (Action::Restore { target, label }, Selection::Choose),
-      _ => return Ok(None),
-    },
-    _ => return Ok(None),
+  let Ok(chosen) = chosen_action(arguments);
+  let (request, selection) = match chosen {
+    Some(pair) => pair,
+    None => return Ok(None),
   };
-  let approval = match request {
+  let Ok(approval) = approval_for(request);
+
+  Ok(Some((approval, selection)))
+}
+
+fn chosen_action(arguments: &[String]) -> Result<Option<(Action<'_>, Selection)>, Never> {
+  match arguments {
+    [tag] => one_argument(tag),
+    [flag, tag] => choose_install(Flagged { flag, tag }),
+    [flag, target, label] => choose_restore(RestoreWords {
+      flag,
+      target,
+      label,
+    }),
+    _other => Ok(None),
+  }
+}
+
+fn one_argument(tag: &str) -> Result<Option<(Action<'_>, Selection)>, Never> {
+  Ok(Some(match tag {
+    "--system-upgrade" => (Action::SystemUpgrade, Selection::Pattern),
+    _other => (Action::Install(tag), Selection::Pattern),
+  }))
+}
+
+fn choose_install(words: Flagged<'_>) -> Result<Option<(Action<'_>, Selection)>, Never> {
+  Ok(match words.flag {
+    "--choose" => Some((Action::Install(words.tag), Selection::Choose)),
+    _other => None,
+  })
+}
+
+fn choose_restore(words: RestoreWords<'_>) -> Result<Option<(Action<'_>, Selection)>, Never> {
+  Ok(match words.flag {
+    "--undo" => Some((
+      Action::Restore {
+        target: words.target,
+        label: words.label,
+      },
+      Selection::Pattern,
+    )),
+    "--choose-undo" => Some((
+      Action::Restore {
+        target: words.target,
+        label: words.label,
+      },
+      Selection::Choose,
+    )),
+    _other => None,
+  })
+}
+
+fn approval_for(request: Action<'_>) -> Result<Approval<'_>, Never> {
+  Ok(match request {
     Action::Install(tag) => Approval {
       request: Request::Release(tag),
       release: tag,
@@ -144,8 +214,7 @@ fn selected(arguments: &[String]) -> Result<Option<(Approval<'_>, Selection)>, N
       verb: "Upgrade",
       completed: "System packages are up to date",
     },
-  };
-  Ok(Some((approval, selection)))
+  })
 }
 
 enum Action<'a> {
@@ -155,10 +224,7 @@ enum Action<'a> {
 }
 
 fn approve(approval: Approval<'_>, selection: Selection) -> Result<(), DialogError> {
-  let methods = match selection {
-    Selection::Pattern => vec![Method::Pattern],
-    Selection::Choose => available_methods()?,
-  };
+  let methods = methods_for(selection)?;
   let wearing = LocalPalette::run(worn())?;
   let Ok(preferred) =
     console_lock_screen::LocalPreferences::run(console_lock_screen::preferred());
@@ -167,18 +233,32 @@ fn approve(approval: Approval<'_>, selection: Selection) -> Result<(), DialogErr
     preferred,
     feedback: None,
   };
+  let turned = iterate(first, |current| attempt_step(approval, current, &wearing))?;
 
-  iterate(first, |current| {
-    Ok(match attempt(approval, current, &wearing) {
-      Ok(Attempt::Finished) => Step::Halt(Ok(())),
-      Ok(Attempt::Retry { method, feedback }) => Step::Again(dialog::Selection {
-        preferred: Some(method),
-        feedback: Some(feedback),
-        ..current
-      }),
-      Err(fault) => Step::Halt(Err(fault)),
-    })
-  })?
+  turned
+}
+
+fn methods_for(selection: Selection) -> Result<Vec<Method>, DialogError> {
+  match selection {
+    Selection::Pattern => Ok(vec![Method::Pattern]),
+    Selection::Choose => available_methods(),
+  }
+}
+
+fn attempt_step<'a>(
+  approval: Approval<'_>,
+  current: dialog::Selection<'a>,
+  wearing: &Wearing,
+) -> Result<Step<dialog::Selection<'a>, Result<(), DialogError>>, Never> {
+  Ok(match attempt(approval, current, wearing) {
+    Ok(Attempt::Finished) => Step::Halt(Ok(())),
+    Ok(Attempt::Retry { method, feedback }) => Step::Again(dialog::Selection {
+      preferred: Some(method),
+      feedback: Some(feedback),
+      ..current
+    }),
+    Err(fault) => Step::Halt(Err(fault)),
+  })
 }
 
 fn available_methods() -> Result<Vec<Method>, DialogError> {
@@ -206,9 +286,9 @@ fn available_methods() -> Result<Vec<Method>, DialogError> {
   Ok(
     Method::ALL
       .into_iter()
-      .filter(|method| {
+      .reject(|method| {
         let Ok(key) = method.key();
-        reported.lines().any(|line| line == key)
+        !reported.lines().any(|line| line == key)
       })
       .collect(),
   )
@@ -242,16 +322,21 @@ fn submit_result(approval: Approval<'_>, proof: &Proof) -> Result<Attempt, Dialo
   let result = console_program_lifetime::LocalChildren::run(submit(approval.request, proof))?;
 
   match result.status.code() {
-    Some(0) => {
-      let Ok(()) = notice(Notice {
-        title: approval.completed,
-        message: approval.release,
-      });
-      return Ok(Attempt::Finished);
-    }
-    Some(_) | None => {}
+    Some(0) => finished_install(approval),
+    Some(_) | None => retry_or_fail(proof, &result),
   }
+}
 
+fn finished_install(approval: Approval<'_>) -> Result<Attempt, DialogError> {
+  let Ok(()) = notice(Notice {
+    title: approval.completed,
+    message: approval.release,
+  });
+
+  Ok(Attempt::Finished)
+}
+
+fn retry_or_fail(proof: &Proof, result: &Output) -> Result<Attempt, DialogError> {
   let stderr = std::str::from_utf8(&result.stderr)?;
   let message = match stderr.trim().lines().last() {
     Some(line) => line,
@@ -262,6 +347,10 @@ fn submit_result(approval: Approval<'_>, proof: &Proof) -> Result<Attempt, Dialo
     None => message,
   };
 
+  feedback_for(proof, reason)
+}
+
+fn feedback_for(proof: &Proof, reason: &str) -> Result<Attempt, DialogError> {
   let feedback = match reason {
     "administrator authentication was not accepted" => {
       "Authentication was not accepted. Try again."
@@ -270,9 +359,10 @@ fn submit_result(approval: Approval<'_>, proof: &Proof) -> Result<Attempt, Dialo
     "wait a few seconds before trying the update pattern again" => {
       "Wait a few seconds, then try again."
     }
-    _ => return Err(DialogError::from(reason.to_owned())),
+    _other => return Err(DialogError::from(reason.to_owned())),
   };
   let Ok(method) = proof.method();
+
   Ok(Attempt::Retry { method, feedback })
 }
 
@@ -285,6 +375,13 @@ fn submit<'a, Dependency: console_program_lifetime::Children>(
   move |children: &mut Dependency| submit_with(request, proof, children)
 }
 
+struct Launch<'a> {
+  updater: &'a str,
+  command: &'a str,
+  target: &'a str,
+  key: Option<&'a str>,
+}
+
 fn submit_with(
   request: Request<'_>,
   proof: &Proof,
@@ -292,64 +389,91 @@ fn submit_with(
 ) -> Result<Output, DialogError> {
   use console_program_lifetime::Effect;
 
-  let Ok(release_updater) = InternalProgram::Update.path();
+  let plan = launch_plan(request, proof)?;
   let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
-  let Ok(method) = proof.method();
-  let (updater, command, target, key) = match (request, method) {
-    (Request::SystemUpgrade, Method::Pattern) => (
-      SYSTEM_UPGRADE_HELPER,
-      SYSTEM_UPGRADE_ARGUMENT,
-      SYSTEM_UPGRADE_REQUEST,
-      None,
-    ),
-    (Request::SystemUpgrade, Method::Fingerprint | Method::Password) => {
-      return Err(DialogError::from(
-        "System upgrades require the enrolled pattern",
-      ));
-    }
-    (Request::Release(target), Method::Pattern) => {
-      (release_updater, "--install-with-pattern", target, None)
-    }
-    (Request::Release(target), Method::Fingerprint | Method::Password) => {
-      let Ok(key) = method.key();
-      (
-        release_updater,
-        "--install-with-approval",
-        target,
-        Some(key),
-      )
-    }
-  };
   sudo
-    .args(["-n", "--", updater, command])
+    .args(["-n", "--", plan.updater, plan.command])
     .stdin(Stdio::piped())
     .stderr(Stdio::piped());
   let mut child = console_program_lifetime::let_go().run(&mut sudo)?;
   let text = proof.text()?;
   let Ok(held) = child.take_stdin();
   let mut pipe = held.ok_or("the installer did not open an input pipe")?;
-  let sent = match key {
-    Some(method_key) => writeln!(pipe, "{target}\n{method_key}\n{text}"),
-    None => writeln!(pipe, "{target}\n{text}"),
-  };
+  let sent = write_proof(&mut pipe, &plan, text);
   drop(pipe);
-  let result = child.wait_with_output().run(children)?;
 
+  waited(child, children, sent)
+}
+
+fn launch_plan<'a>(request: Request<'a>, proof: &'a Proof) -> Result<Launch<'a>, DialogError> {
+  let Ok(release_updater) = InternalProgram::Update.path();
+  let Ok(method) = proof.method();
+
+  match (request, method) {
+    (Request::SystemUpgrade, Method::Pattern) => Ok(Launch {
+      updater: SYSTEM_UPGRADE_HELPER,
+      command: SYSTEM_UPGRADE_ARGUMENT,
+      target: SYSTEM_UPGRADE_REQUEST,
+      key: None,
+    }),
+    (Request::SystemUpgrade, Method::Fingerprint | Method::Password) => Err(DialogError::from(
+      "System upgrades require the enrolled pattern",
+    )),
+    (Request::Release(target), Method::Pattern) => Ok(Launch {
+      updater: release_updater,
+      command: "--install-with-pattern",
+      target,
+      key: None,
+    }),
+    (Request::Release(target), Method::Fingerprint | Method::Password) => {
+      let Ok(key) = method.key();
+
+      Ok(Launch {
+        updater: release_updater,
+        command: "--install-with-approval",
+        target,
+        key: Some(key),
+      })
+    }
+  }
+}
+
+fn waited(
+  child: console_program_lifetime::Detached,
+  children: &mut impl console_program_lifetime::Children,
+  sent: std::io::Result<()>,
+) -> Result<Output, DialogError> {
+  use console_program_lifetime::Effect;
+
+  let result = child.wait_with_output().run(children)?;
+  accept_sent(sent, &result)?;
+
+  Ok(result)
+}
+
+fn write_proof(pipe: &mut impl std::io::Write, plan: &Launch<'_>, text: &str) -> std::io::Result<()> {
+  match plan.key {
+    Some(method_key) => writeln!(pipe, "{}\n{method_key}\n{text}", plan.target),
+    None => writeln!(pipe, "{}\n{text}", plan.target),
+  }
+}
+
+fn accept_sent(sent: std::io::Result<()>, result: &Output) -> Result<(), DialogError> {
   match result.status.code() {
     Some(0) => {
       sent?;
-    }
-    Some(_) | None => {}
-  }
 
-  Ok(result)
+      Ok(())
+    }
+    Some(_) | None => Ok(()),
+  }
 }
 
 fn notice(
   Notice { title, message }: Notice<'_>,
 ) -> ::core::result::Result<(), ::console_core_never::Never> {
   let Ok(mut notify) =
-    console_notifications::delivery::Options::default().command(title, Some(message));
+    console_notifications_client::delivery::Options::default().command(title, Some(message));
   let _status =
     console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut notify);
   ::core::result::Result::Ok(())

@@ -4,10 +4,13 @@
 //! rescale. `src/utils/img_utils.c` in the fork is the original, and a change
 //! there is a change here.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u8, whole_u32};
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use console_panel_user_interface::ui::shapes::Pixels;
 use std::num::NonZero;
 use std::path::Path;
@@ -19,7 +22,7 @@ pub const RAMP: &str = "$@&B%8WM#ZO0QoahkbdpqwmLCJUYXIjft/\\|()1{}[]l?zcvunxr!<>
 fn levels() -> Result<u32, Never> {
   let Ok(many) = fitted::<_, u32>(RAMP.chars().count());
 
-  Ok(many.saturating_sub(1))
+  Ok(many.within_limits_subtract(1))
 }
 
 pub const CELL_ASPECT: f64 = 20.0 / 8.0;
@@ -143,8 +146,8 @@ pub fn character(rgb: (u8, u8, u8)) -> Result<char, Never> {
   let levels = levels()?;
   let luminance = luminance(rgb)?;
   let lit = u32::from(luminance);
-  let step = lit.saturating_mul(levels).saturating_div(256);
-  let Ok(at) = index(levels.saturating_sub(step));
+  let step = lit.within_limits_multiply(levels).within_limits_divide(256);
+  let Ok(at) = index(levels.within_limits_subtract(step));
 
   Ok(match RAMP.chars().nth(at) {
     Some(mark) => mark,
@@ -200,7 +203,7 @@ pub fn room(rows: u32) -> Result<Cover, Never> {
 }
 
 fn blank_cells(grid: Grid, blank: Cell) -> Result<Vec<Cell>, Never> {
-  let Ok(many) = index(grid.columns.saturating_mul(grid.rows));
+  let Ok(many) = index(grid.columns.within_limits_multiply(grid.rows));
 
   Ok(vec![blank; many.min(const { 256 * 640 })])
 }
@@ -216,26 +219,26 @@ fn laid_out(picture: &Pixels, grid: Grid) -> Result<Cover, Never> {
 
   let bytes = &picture.bytes;
   let (left, top) = (
-    columns.saturating_sub(wide).saturating_div(2),
-    rows.saturating_sub(tall).saturating_div(2),
+    columns.within_limits_subtract(wide).within_limits_divide(2),
+    rows.within_limits_subtract(tall).within_limits_divide(2),
   );
 
   for down in 0..tall.min(rows) {
     for across in 0..wide.min(columns) {
       let Ok(at) = index(
         down
-          .saturating_mul(stride)
-          .saturating_add(across.saturating_mul(CHANNELS)),
+          .within_limits_multiply(stride)
+          .within_limits_add(across.within_limits_multiply(CHANNELS)),
       );
-      let rgb = match bytes.get(at..at.saturating_add(3)) {
+      let rgb = match bytes.get(at..at.within_limits_add(3)) {
         Some([red, green, blue]) => (*red, *green, *blue),
         Some(_) | None => (0, 0, 0),
       };
       let cell = top
-        .saturating_add(down)
-        .saturating_mul(columns)
-        .saturating_add(left)
-        .saturating_add(across);
+        .within_limits_add(down)
+        .within_limits_multiply(columns)
+        .within_limits_add(left)
+        .within_limits_add(across);
       let character = character(rgb)?;
       let Ok(cell_2) = index(cell);
 

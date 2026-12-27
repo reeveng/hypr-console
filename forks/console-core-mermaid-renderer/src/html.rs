@@ -1,5 +1,6 @@
 //! Caller-owned HTML parsing, serialization, and operation controls.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cell::Cell;
 
 use merman_markup::sanitize::{SanitizeFailure, SanitizeOutputSink};
@@ -96,7 +97,7 @@ impl SanitizeOutputSink for HtmlSanitizeSink<'_> {
             .checked_add(nodes)
             .and_then(|work| work.checked_add(retained_bytes.div_ceil(BYTES_PER_WORK_UNIT)))
             .ok_or_else(|| HtmlOutputError::Operation(self.work_meter.arithmetic_overflow()))?;
-        let additional = work.saturating_sub(self.parse_work.get());
+        let additional = work.within_limits_subtract(self.parse_work.get());
         match self.phase {
             OperationPhase::Layout => self.work_meter.charge(additional),
             _ => self.work_meter.charge_emit_work(additional),

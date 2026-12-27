@@ -7,6 +7,8 @@
 //! SVG validation stay owned by `merman`; this crate owns explicit native font contexts and
 //! allocation-aware encoding.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(any(
     feature = "native-fonts",
     feature = "png",
@@ -307,7 +309,7 @@ fn operation_resource_limit_details(
         OperationLedgerError::ResourceLimitExceeded(error) => Some(ExportResourceLimitDetails {
             limit_id: error.id,
             phase: error.resource_phase,
-            actual: error.consumed.saturating_add(error.requested),
+            actual: error.consumed.within_limits_add(error.requested),
             max: error.limit,
             cause: ExportResourceLimitCause::Ceiling,
         }),
@@ -1707,10 +1709,10 @@ impl PreparedPdf {
         self.report
             .filters
             .effective_image_pixels
-            .saturating_mul(8)
-            .saturating_add(self.report.embedded_images.total_pixels.saturating_mul(8))
-            .saturating_add(PDF_ENCODER_OVERHEAD_BYTES)
-            .saturating_add(RECURSIVE_SVG_BACKEND_STACK_BYTES as u64)
+            .within_limits_multiply(8)
+            .within_limits_add(self.report.embedded_images.total_pixels.within_limits_multiply(8))
+            .within_limits_add(PDF_ENCODER_OVERHEAD_BYTES)
+            .within_limits_add(RECURSIVE_SVG_BACKEND_STACK_BYTES as u64)
     }
 
     pub fn encode(self) -> Result<Vec<u8>> {
@@ -1984,11 +1986,11 @@ fn encoding_scheduling_weight_bytes(
 ) -> u64 {
     const ENCODER_OVERHEAD_BYTES: u64 = 1024 * 1024;
     u64::from(plan.width_px)
-        .saturating_mul(u64::from(plan.height_px))
-        .saturating_mul(bytes_per_pixel)
-        .saturating_add(embedded_images.total_pixels.saturating_mul(8))
-        .saturating_add(ENCODER_OVERHEAD_BYTES)
-        .saturating_add(RECURSIVE_SVG_BACKEND_STACK_BYTES as u64)
+        .within_limits_multiply(u64::from(plan.height_px))
+        .within_limits_multiply(bytes_per_pixel)
+        .within_limits_add(embedded_images.total_pixels.within_limits_multiply(8))
+        .within_limits_add(ENCODER_OVERHEAD_BYTES)
+        .within_limits_add(RECURSIVE_SVG_BACKEND_STACK_BYTES as u64)
 }
 
 #[cfg(feature = "png")]
@@ -2335,7 +2337,7 @@ fn plan_svg_conversion_group(
             Some(merman_render::resources::MAX_RESVG_TREE_DEPTH),
         )?;
 
-        let isolation_depth = parent_depth.saturating_add(usize::from(group.should_isolate()));
+        let isolation_depth = parent_depth.within_limits_add(usize::from(group.should_isolate()));
         plan.max_isolation_depth = plan.max_isolation_depth.max(isolation_depth);
         check_svg_conversion_limit(
             "max_isolation_depth",
@@ -2344,7 +2346,7 @@ fn plan_svg_conversion_group(
         )?;
 
         if !group.filters().is_empty() {
-            plan.filtered_groups = plan.filtered_groups.saturating_add(1);
+            plan.filtered_groups = plan.filtered_groups.within_limits_add(1);
         }
         for filter in group.filters() {
             export_checkpoint(control)?;
@@ -2354,7 +2356,7 @@ fn plan_svg_conversion_group(
                 primitives,
                 limits.max_filter_primitives_per_filter,
             )?;
-            plan.filter_primitives = plan.filter_primitives.saturating_add(primitives);
+            plan.filter_primitives = plan.filter_primitives.within_limits_add(primitives);
             check_svg_conversion_limit(
                 "max_total_filter_primitives",
                 plan.filter_primitives,
@@ -2365,14 +2367,14 @@ fn plan_svg_conversion_group(
         for node in group.children() {
             export_checkpoint(control)?;
             if let usvg::Node::Group(child) = node {
-                stack.push((child, isolation_depth, tree_depth.saturating_add(1)));
+                stack.push((child, isolation_depth, tree_depth.within_limits_add(1)));
             } else {
                 charge_svg_conversion_tree_node(plan)?;
             }
             if let usvg::Node::Image(image) = node
                 && matches!(image.kind(), usvg::ImageKind::SVG(_))
             {
-                plan.nested_svg_images = plan.nested_svg_images.saturating_add(1);
+                plan.nested_svg_images = plan.nested_svg_images.within_limits_add(1);
                 check_svg_conversion_limit(
                     "max_nested_svg_images",
                     plan.nested_svg_images,
@@ -2385,14 +2387,14 @@ fn plan_svg_conversion_group(
                 if subroot_result.is_err() {
                     return;
                 }
-                plan.subroots = plan.subroots.saturating_add(1);
+                plan.subroots = plan.subroots.within_limits_add(1);
                 subroot_result =
                     check_svg_conversion_limit("max_subroots", plan.subroots, limits.max_subroots);
                 if subroot_result.is_ok() {
                     subroot_result = plan_svg_conversion_group(
                         subroot,
-                        isolation_depth.saturating_add(1),
-                        tree_depth.saturating_add(1),
+                        isolation_depth.within_limits_add(1),
+                        tree_depth.within_limits_add(1),
                         limits,
                         plan,
                         control,
@@ -2407,7 +2409,7 @@ fn plan_svg_conversion_group(
 
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 fn charge_svg_conversion_tree_node(plan: &mut SvgConversionPlan) -> Result<()> {
-    plan.tree_nodes = plan.tree_nodes.saturating_add(1);
+    plan.tree_nodes = plan.tree_nodes.within_limits_add(1);
     check_svg_conversion_limit(
         merman_render::resources::SVG_BACKEND_TREE_NODES_HARD_CAP_ID,
         plan.tree_nodes,
@@ -2792,7 +2794,7 @@ fn pdf_filter_pixels(
         if width_px == 0 || height_px == 0 {
             return Ok(None);
         }
-        total = total.saturating_add(width_px.saturating_mul(height_px));
+        total = total.within_limits_add(width_px.within_limits_multiply(height_px));
     }
     Ok(Some(total))
 }
@@ -2837,7 +2839,7 @@ fn plan_embedded_data_resources_with_occurrences(
                         .copied()
                         .ok_or(ExportError::SvgParse)?
                 };
-                element_index = element_index.saturating_add(1);
+                element_index = element_index.within_limits_add(1);
                 if is_embedded_image_element(element.local_name().as_ref()) {
                     (element, occurrences)
                 } else {
@@ -2874,10 +2876,10 @@ fn plan_embedded_data_resources_with_occurrences(
                     limit_error = Some(error);
                     return Err(());
                 }
-                resource_bytes = resource_bytes.saturating_add(chunk.len() as u64);
+                resource_bytes = resource_bytes.within_limits_add(chunk.len() as u64);
                 let aggregate = plan
                     .total_bytes
-                    .saturating_add(resource_bytes.saturating_mul(occurrences));
+                    .within_limits_add(resource_bytes.within_limits_multiply(occurrences));
                 if let Some(max) = limit.max_bytes_per_image
                     && resource_bytes > max
                 {
@@ -2904,11 +2906,11 @@ fn plan_embedded_data_resources_with_occurrences(
                 return Err(error);
             }
 
-            plan.resources = plan.resources.saturating_add(occurrences as usize);
+            plan.resources = plan.resources.within_limits_add(occurrences as usize);
             plan.largest_bytes = plan.largest_bytes.max(resource_bytes);
             plan.total_bytes = plan
                 .total_bytes
-                .saturating_add(resource_bytes.saturating_mul(occurrences));
+                .within_limits_add(resource_bytes.within_limits_multiply(occurrences));
         }
     }
     if !raw_element_occurrences.is_empty() && element_index != raw_element_occurrences.len() {
@@ -2963,9 +2965,9 @@ fn plan_embedded_images_in_group(
                     | usvg::ImageKind::GIF(_)
                     | usvg::ImageKind::WEBP(_) => {
                         let pixels = intrinsic_image_pixels(image.size())?;
-                        plan.raster_images = plan.raster_images.saturating_add(1);
+                        plan.raster_images = plan.raster_images.within_limits_add(1);
                         plan.largest_raster_pixels = plan.largest_raster_pixels.max(pixels);
-                        plan.total_pixels = plan.total_pixels.saturating_add(pixels);
+                        plan.total_pixels = plan.total_pixels.within_limits_add(pixels);
                         if let Some(max) = limit.max_pixels_per_image
                             && pixels > max
                         {
@@ -3015,7 +3017,7 @@ fn intrinsic_image_pixels(size: usvg::Size) -> Result<u64> {
             "embedded image dimensions exceed the planner capability",
         ));
     }
-    Ok((width as u64).saturating_mul(height as u64))
+    Ok((width as u64).within_limits_multiply(height as u64))
 }
 
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
@@ -3038,7 +3040,7 @@ fn draw_pdf_page_paint(
     page_size: krilla::geom::Size,
     page_paint: Option<ExportRgbaColor>,
 ) {
-    let Some(color) = page_paint.filter(|color| color.alpha() != 0) else {
+    let Some(color) = page_paint.reject(|color| color.alpha() == 0) else {
         return;
     };
     let Some(opacity) = krilla::num::NormalizedF32::new(f32::from(color.alpha()) / 255.0) else {
@@ -4202,6 +4204,8 @@ mod pdf_feature_tests {
     all(feature = "system-fonts", not(target_family = "wasm"))
 ))]
 mod tests {
+    use console_core_iteration::reject::*;
+    use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
     use super::*;
     use base64::Engine as _;
 
@@ -4299,7 +4303,7 @@ mod tests {
                 if error.id == MAX_EMBEDDED_IMAGE_BYTES_RESOURCE_LIMIT_ID
                     && error.resource_phase == "embedded_image_decode"
                     && error.limit == first_details.max
-                    && error.consumed.saturating_add(error.requested) == first_details.actual
+                    && error.consumed.within_limits_add(error.requested) == first_details.actual
                     && error.provenance.domain == OperationResourceDomain::Export
                     && error.provenance.profile.is_none()
                     && error.provenance.explicit_overrides.is_empty()
@@ -5119,7 +5123,7 @@ mod tests {
         let options = RasterOptions {
             embedded_image_limit: EmbeddedImageLimit::new(
                 Some(one_resource),
-                Some(one_resource.saturating_mul(2)),
+                Some(one_resource.within_limits_multiply(2)),
                 None,
                 None,
             ),
@@ -5852,12 +5856,12 @@ mod tests {
             .as_chunks::<4>()
             .0
             .iter()
-            .filter(|px| {
+            .reject(|px| {
                 let alpha_delta = px[3].abs_diff(background[3]) as u16;
                 let rgb_delta = px[0].abs_diff(background[0]) as u16
                     + px[1].abs_diff(background[1]) as u16
                     + px[2].abs_diff(background[2]) as u16;
-                alpha_delta > 3 || (px[3] > 0 && rgb_delta > 8)
+                !(alpha_delta > 3) && !(px[3] > 0 && rgb_delta > 8)
             })
             .take(16)
             .count();

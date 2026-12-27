@@ -1,5 +1,6 @@
 //! Text regions: symbols from dictionaries set down along strips, each one possibly refined as it goes.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_facsimile_images::Color;
 use console_core_geometry::{Point, Size};
 use console_core_mq_decoding::{Context, Decoder};
@@ -456,8 +457,8 @@ fn instance<'a>(
 }
 
 fn corners(settings: &Settings, size: Size<i32>) -> Result<(i32, i32), Never> {
-  let wide = size.width.saturating_sub(1);
-  let tall = size.height.saturating_sub(1);
+  let wide = size.width.within_limits_subtract(1);
+  let tall = size.height.within_limits_subtract(1);
 
   Ok(match (settings.orientation, settings.corner) {
     (Orientation::Upright, CornerPosition::TopRight | CornerPosition::BottomRight) => (wide, 0),
@@ -474,8 +475,8 @@ fn placed(
   size: Size<i32>,
   along_strip: Point<i32>,
 ) -> Result<Point<i32>, Never> {
-  let wide = size.width.saturating_sub(1);
-  let tall = size.height.saturating_sub(1);
+  let wide = size.width.within_limits_subtract(1);
+  let tall = size.height.within_limits_subtract(1);
   let (along, across) = match settings.orientation {
     Orientation::Upright => (along_strip.x, along_strip.y),
     Orientation::Transposed => (along_strip.y, along_strip.x),
@@ -487,16 +488,16 @@ fn placed(
       y: across,
     },
     (_, CornerPosition::TopRight) => Point {
-      x: along.saturating_sub(wide),
+      x: along.within_limits_subtract(wide),
       y: across,
     },
     (_, CornerPosition::BottomLeft) => Point {
       x: along,
-      y: across.saturating_sub(tall),
+      y: across.within_limits_subtract(tall),
     },
     (_, CornerPosition::BottomRight) => Point {
-      x: along.saturating_sub(wide),
-      y: across.saturating_sub(tall),
+      x: along.within_limits_subtract(wide),
+      y: across.within_limits_subtract(tall),
     },
   })
 }
@@ -557,7 +558,7 @@ fn strip(
 
   strip.t = top;
 
-  for step in 0..=settings.instances.saturating_add(1) {
+  for step in 0..=settings.instances.within_limits_add(1) {
     match ::core::cmp::PartialOrd::partial_cmp(&(count), &(settings.instances)) {
       Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::TooManySymbols),
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
@@ -600,7 +601,7 @@ fn strip(
 
     place(source, symbols, settings, region, (strip.t, &mut current_s))?;
 
-    count = count.saturating_add(1);
+    count = count.within_limits_add(1);
   }
 
   Ok(count)
@@ -778,7 +779,7 @@ pub(crate) fn parse<'a>(
 }
 
 pub(crate) fn code_length(symbols: u32) -> Result<u32, Never> {
-  Ok(32u32.saturating_sub(symbols.saturating_sub(1).leading_zeros()))
+  Ok(32u32.within_limits_subtract(symbols.within_limits_subtract(1).leading_zeros()))
 }
 
 pub(crate) fn decode_region(

@@ -8,6 +8,7 @@ pub(crate) mod embedder;
 mod expr;
 pub(crate) mod includer;
 pub(crate) mod lexer;
+pub(crate) use token::Token;
 pub(crate) mod parser;
 pub(crate) mod resolver;
 mod token;

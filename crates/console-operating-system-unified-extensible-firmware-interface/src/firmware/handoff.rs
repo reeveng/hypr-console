@@ -1,5 +1,6 @@
 //! Bounded UEFI memory-map and boot-services handoff.
 
+use console_core_iteration::reject::*;
 use alloc::vec::Vec;
 use core::fmt;
 use core::ptr;
@@ -43,6 +44,17 @@ pub(super) enum MapReply {
     reason = "the buffer the firmware writes the map into is a slice, measured in `usize`, and `console-core-number-conversion`, where the width is otherwise met, links `std` and so cannot be linked into a kernel"
   )
 )]
+
+fn checked_length(buffer: &[u8], size: u64) -> Result<usize, FirmwareError> {
+  let read_length =
+    usize::try_from(size).map_err(|_too_wide| FirmwareError::Memory(MemoryError::Overflow))?;
+  let _reported_bytes = buffer
+    .get(..read_length)
+    .ok_or(FirmwareError::Memory(MemoryError::Overflow))?;
+
+  Ok(read_length)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit059_no_unchecked_api",
   allow(
@@ -51,17 +63,67 @@ pub(super) enum MapReply {
   )
 )]
 #[cfg_attr(
-  all(target_os = "uefi", dylint_lib = "explicit066_no_heap_after_init"),
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "this allocates the memory-map buffer before ExitBootServices, while the firmware allocator is active"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit069_lock_discipline",
   expect(
     explicit069_lock_discipline,
     reason = "the Release clears the firmware table for the Acquire loads in the global allocator"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  allow(
+    explicit051_no_machine_width,
+    reason = "the buffer the firmware writes the map into is a slice, measured in `usize`, and `console-core-number-conversion`, where the width is otherwise met, links `std` and so cannot be linked into a kernel"
+  )
+)]
+fn leave<T>(
+  services: &AtomicPtr<T>,
+  buffer: &mut Vec<u8>,
+  reading: Reading,
+  exit: &mut impl FnMut(u64) -> Status,
+) -> Result<Option<MemoryMap<'static>>, FirmwareError> {
+  let read_length = checked_length(buffer, reading.size)?;
+  let status = exit(reading.key);
+
+  match status {
+    SUCCESS => {
+      services.store(ptr::null_mut(), Ordering::Release);
+      buffer.truncate(read_length);
+      let held = core::mem::take(buffer);
+      let bytes_2 = held.leak();
+
+      MemoryMap::new(bytes_2, reading.descriptor_size)
+        .map(Some)
+        .map_err(FirmwareError::Memory)
+    }
+    INVALID_PARAMETER => Ok(None),
+    failure => Err(FirmwareError::ExitBootServices(failure)),
+  }
+}
+
+fn attempt<T>(
+  services: &AtomicPtr<T>,
+  buffer: &mut Vec<u8>,
+  response: MapReply,
+  exit: &mut impl FnMut(u64) -> Status,
+) -> Result<Option<MemoryMap<'static>>, FirmwareError> {
+  let reading = match response {
+    MapReply::Ready(reading) => reading,
+    MapReply::NeedsBuffer(needed) => {
+      grow_map_buffer(buffer, needed)?;
+
+      return Ok(None);
+    }
+  };
+
+  leave(services, buffer, reading, exit)
+}
+
+#[cfg_attr(
+  all(target_os = "uefi", dylint_lib = "explicit066_no_heap_after_init"),
+  expect(
+    explicit066_no_heap_after_init,
+    reason = "this allocates the memory-map buffer before ExitBootServices, while the firmware allocator is active"
   )
 )]
 pub(super) fn finish<T>(
@@ -73,33 +135,12 @@ pub(super) fn finish<T>(
 
   for _attempt in 0..ATTEMPTS {
     let response = read(&mut buffer)?;
-    let reading = match response {
-      MapReply::Ready(reading) => reading,
-      MapReply::NeedsBuffer(needed) => {
-        grow_map_buffer(&mut buffer, needed)?;
-        continue;
-      }
-    };
 
-    let read_length = usize::try_from(reading.size)
-      .map_err(|_too_wide| FirmwareError::Memory(MemoryError::Overflow))?;
-    let _reported_bytes = buffer
-      .get(..read_length)
-      .ok_or(FirmwareError::Memory(MemoryError::Overflow))?;
+    let result = attempt(services, &mut buffer, response, &mut exit)?;
 
-    let status = exit(reading.key);
-
-    match status {
-      SUCCESS => {
-        services.store(ptr::null_mut(), Ordering::Release);
-
-        buffer.truncate(read_length);
-        let bytes_2 = buffer.leak();
-
-        return MemoryMap::new(bytes_2, reading.descriptor_size).map_err(FirmwareError::Memory);
-      }
-      INVALID_PARAMETER => {}
-      failure => return Err(FirmwareError::ExitBootServices(failure)),
+    match result {
+      Some(map) => return Ok(map),
+      None => {}
     }
   }
 
@@ -128,7 +169,7 @@ fn grow_map_buffer(buffer: &mut Vec<u8>, needed: u64) -> Result<(), FirmwareErro
     usize::try_from(wanted).map_err(|_wide| FirmwareError::Memory(MemoryError::Overflow))?;
   let additional = capacity
     .checked_sub(buffer.len())
-    .filter(|additional| *additional > 0)
+    .reject(|additional| *additional == 0)
     .ok_or(FirmwareError::MemoryMap(BUFFER_TOO_SMALL))?;
   buffer
     .try_reserve_exact(additional)
@@ -161,8 +202,40 @@ impl fmt::Display for FirmwareError {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use core::cell::Cell;
+
+  fn read_attempt(buffer: &mut [u8], next: u32) -> Result<MapReply, FirmwareError> {
+    match next {
+      1 => {
+        assert!(buffer.is_empty());
+
+        Ok(MapReply::NeedsBuffer(48))
+      }
+      2 | 3 => {
+        let pages = buffer
+          .get_mut(24..)
+          .and_then(<[u8]>::first_chunk_mut::<8>)
+          .ok_or(FirmwareError::MapBufferAllocation)?;
+        *pages = 1u64.to_le_bytes();
+
+        Ok(MapReply::Ready(Reading {
+          size: 48,
+          key: u64::from(next),
+          descriptor_size: 48,
+        }))
+      }
+      _ => Err(FirmwareError::UnstableMap),
+    }
+  }
+
+  fn exit_attempt(next: u32) -> Result<Status, console_core_never::Never> {
+    Ok(match next {
+      1 => INVALID_PARAMETER,
+      _ => SUCCESS,
+    })
+  }
 
   #[test]
   fn grows_the_buffer_and_retries_with_the_new_key() -> Result<(), FirmwareError> {
@@ -173,39 +246,19 @@ mod tests {
       &services,
       |buffer| {
         assert!(!services.load(Ordering::SeqCst).is_null());
-        let next = reads.get().saturating_add(1);
+        let next = reads.get().within_limits_add(1);
         reads.set(next);
 
-        match next {
-          1 => {
-            assert!(buffer.is_empty());
-            Ok(MapReply::NeedsBuffer(48))
-          }
-          2 | 3 => {
-            let pages = buffer
-              .get_mut(24..)
-              .and_then(<[u8]>::first_chunk_mut::<8>)
-              .ok_or(FirmwareError::MapBufferAllocation)?;
-            *pages = 1u64.to_le_bytes();
-            Ok(MapReply::Ready(Reading {
-              size: 48,
-              key: u64::from(next),
-              descriptor_size: 48,
-            }))
-          }
-          _ => Err(FirmwareError::UnstableMap),
-        }
+        read_attempt(buffer, next)
       },
       |key| {
         assert!(!services.load(Ordering::SeqCst).is_null());
         assert_eq!(key, u64::from(reads.get()));
-        let next = exits.get().saturating_add(1);
+        let next = exits.get().within_limits_add(1);
         exits.set(next);
 
-        match next {
-          1 => INVALID_PARAMETER,
-          _ => SUCCESS,
-        }
+        let Ok(status) = exit_attempt(next);
+        status
       },
     );
     let _map = result?;
@@ -222,7 +275,7 @@ mod tests {
     let result = finish(
       &services,
       |_| {
-        let next = reads.get().saturating_add(1);
+        let next = reads.get().within_limits_add(1);
         reads.set(next);
         Ok(MapReply::Ready(Reading {
           size: 0,

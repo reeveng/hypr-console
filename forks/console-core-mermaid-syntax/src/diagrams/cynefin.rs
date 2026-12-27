@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::common_db::LangiumCommonDbFields;
@@ -213,7 +215,7 @@ fn parse_cynefin_model_controlled(
 #[must_use]
 fn trimmed_source_span(source: &str, source_start: usize) -> SourceSpan {
     let trimmed = source.trim();
-    let start = (::core::num::Wrapping(source_start) + ::core::num::Wrapping(source.len().saturating_sub(source.trim_start().len()))).0;
+    let start = (::core::num::Wrapping(source_start) + ::core::num::Wrapping(source.len().within_limits_subtract(source.trim_start().len()))).0;
     SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed.len())).0)
 }
 
@@ -317,7 +319,7 @@ fn construct_cynefin_parse_outcome_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_langium_common_editor_fact(facts, &parsed.fact, "cynefin");
                 }
@@ -377,7 +379,7 @@ fn construct_cynefin_parse_outcome_controlled(
                     #[cfg(feature = "editor-facts")]
                     if let Some(facts) = editor_facts
                         .as_mut()
-                        .filter(|_| editor_demand.captures_rich())
+                        .reject(|_| !editor_demand.captures_rich())
                     {
                         push_domain_fact(facts, domain.clone(), "cynefin domain");
                     }
@@ -407,7 +409,7 @@ fn construct_cynefin_parse_outcome_controlled(
                     #[cfg(feature = "editor-facts")]
                     if let Some(facts) = editor_facts
                         .as_mut()
-                        .filter(|_| editor_demand.captures_rich())
+                        .reject(|_| !editor_demand.captures_rich())
                     {
                         push_payload_fact(
                             facts,
@@ -425,7 +427,7 @@ fn construct_cynefin_parse_outcome_controlled(
                     #[cfg(feature = "editor-facts")]
                     if let Some(facts) = editor_facts
                         .as_mut()
-                        .filter(|_| editor_demand.captures_rich())
+                        .reject(|_| !editor_demand.captures_rich())
                     {
                         push_domain_fact(
                             facts,
@@ -461,7 +463,7 @@ fn construct_cynefin_parse_outcome_controlled(
                             label: transition
                                 .label
                                 .map(|label| label.text)
-                                .filter(|label| !label.is_empty()),
+                                .reject(|label| label.is_empty()),
                         });
                     }
                 }

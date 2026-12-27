@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::Keycode;
 use crate::Keysym;
 use crate::ModifierIndex;
@@ -1123,11 +1125,11 @@ fn parse_u32_1_to_32_str_prefix(
     .find_map(|prefix| {
       spelled
         .split_at_checked(prefix.len())
-        .filter(|(head, _digits)| head.eq_ignore_ascii_case(prefix.as_bytes()))
+        .reject(|(head, _digits)| !head.eq_ignore_ascii_case(prefix.as_bytes()))
         .map(|(_head, digits)| digits)
     })
     .and_then(u32::from_bytes_dec);
-  Ok(number.filter(|group| (1..=u32::BITS).contains(group)))
+  Ok(number.reject(|group| !(1..=u32::BITS).contains(group)))
 }
 
 fn eval_u32_str_prefix(
@@ -1875,7 +1877,7 @@ fn eval_action_mods(
 ) -> Result<Spanned<ResolvedActionMods>, Spanned<EvalError>> {
   let Ok(meaning) = meaning_of(context.interner, context.meaning_cache, expr.val);
 
-  match meaning.filter(|found| matches!(found, Meaning::Usemodmapmods | Meaning::Modmapmods)) {
+  match meaning.reject(|found| !matches!(found, Meaning::Usemodmapmods | Meaning::Modmapmods)) {
     Some(_modmap) => Ok(ResolvedActionMods::ModMap.spanned2(expr.span)),
     None => eval_mods(context.interner, context.meaning_cache, context.vmods, expr)
       .span_map(ResolvedActionMods::Explicit),
@@ -2672,7 +2674,7 @@ impl Element for Symbols<'_> {
     elements.extend(
       found
         .into_iter()
-        .filter(|sym| *sym != syms::NoSymbol)
+        .reject(|sym| *sym == syms::NoSymbol)
         .map(|sym| sym.spanned2(expr.span)),
     );
     Ok(())
@@ -2749,7 +2751,7 @@ fn eval_symbols_list<E: Element>(
   }
 
   match levels.iter().rposition(|level| !level.is_empty()) {
-    Some(last) => levels.truncate(last.saturating_add(1)),
+    Some(last) => levels.truncate(last.within_limits_add(1)),
     None => levels.clear(),
   }
 
@@ -3282,10 +3284,9 @@ fn key_type_named(
 
   match built_in {
     Some(kind) => Ok(KeyTypeRef::BuiltIn(kind)),
-    None => match Membership::from(key_types.key_types.contains_key(&name.val)) {
-      Membership::Included => Ok(KeyTypeRef::Named(name)),
-      Membership::Excluded => Err(UnknownKeyType.spanned2(name.span)),
-    },
+    None => key_types.key_types.get(&name.val)
+      .map(|_| KeyTypeRef::Named(name))
+      .ok_or_else(|| UnknownKeyType.spanned2(name.span)),
   }
 }
 
@@ -3452,18 +3453,4 @@ pub(crate) fn eval_symbols_field(
     None => return Err(UnknownKeyField.spanned2(span)),
   };
   Ok(symbols.spanned2(span))
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

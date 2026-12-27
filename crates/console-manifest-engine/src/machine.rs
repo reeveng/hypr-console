@@ -4,6 +4,8 @@
 //! Nothing here can be tested without a machine, which is exactly why nothing
 //! here decides anything.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::Ownership;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use std::path::{Path, PathBuf};
@@ -62,7 +64,7 @@ pub struct LocalCommands;
 
 impl LocalCommands {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -295,13 +297,13 @@ fn homes() -> Result<Vec<String>, Never> {
   Ok(
     reading
       .flatten()
-      .filter(|found| {
-        console_core_atomic_writes::LocalFiles::run(
+      .reject(|found| {
+        !console_core_atomic_writes::LocalFiles::run(
           console_core_atomic_writes::filesystem::metadata(found.path()),
         )
         .is_ok_and(|metadata| metadata.is_dir())
       })
-      .filter_map(|found| match found.file_name().into_string() {
+      .flat_map(|found| match found.file_name().into_string() {
         Ok(name) => Some(name),
 
         Err(name) => {
@@ -309,10 +311,10 @@ fn homes() -> Result<Vec<String>, Never> {
           None
         }
       })
-      .filter(|name| {
+      .reject(|name| {
         let Ok(who) = who(name);
 
-        who.is_some()
+        who.is_none()
       })
       .collect(),
   )
@@ -331,11 +333,11 @@ fn the_home_it_is_already_in() -> Result<Option<String>, Never> {
   let Ok(homes) = homes();
   let mut theirs: Vec<String> = homes
     .into_iter()
-    .filter(|name| {
+    .reject(|name| {
       let Ok(home) = home_path(User(name));
       let Ok(ours) = Base::Configuration.application_under(&home);
 
-      console_core_atomic_writes::LocalFiles::run(
+      !console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::metadata(ours),
       )
       .is_ok_and(|metadata| metadata.is_dir())
@@ -534,7 +536,7 @@ const MAX_STAGING_BYTES: u32 = 67_108_864;
 fn staging_bytes(from: &Path) -> std::io::Result<Vec<u8>> {
   let held = LocalFiles::run(console_core_atomic_writes::read_prefix(
     from,
-    MAX_STAGING_BYTES.saturating_add(1),
+    MAX_STAGING_BYTES.within_limits_add(1),
   ))?;
 
   match u32::try_from(held.len()) {
@@ -763,7 +765,7 @@ pub fn uncommitted(root: &Path) -> Result<Vec<String>, Never> {
       .out
       .lines()
       .map(|line| line.trim().to_string())
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .collect(),
   )
 }
@@ -866,6 +868,7 @@ fn forget_plan(at: &Path) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   type Failure = Box<dyn std::error::Error>;
@@ -886,11 +889,11 @@ mod tests {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     let file = LocalFiles::run(filesystem::open(&at, &options))?;
-    let length = console_core_atomic_writes::MAX_TEXT_BYTES.saturating_add(1);
+    let length = console_core_atomic_writes::MAX_TEXT_BYTES.within_limits_add(1);
     filesystem::set_file_length(u64::from(length)).run(&mut &file)?;
     let staged = staging_bytes(&at);
 
-    filesystem::set_file_length(u64::from(MAX_STAGING_BYTES).saturating_add(1))
+    filesystem::set_file_length(u64::from(MAX_STAGING_BYTES).within_limits_add(1))
       .run(&mut &file)?;
     let oversized = staging_bytes(&at);
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(

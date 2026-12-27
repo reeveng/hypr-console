@@ -24,11 +24,13 @@ default = ["desktop"]
 desktop = [
     "dep:console-core-arguments",
     "dep:console-core-logging",
-    "dep:console-operating-system-calendar-local",
+    "dep:console-operating-system",
     "dep:console-panel-user-interface",
 ]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-operating-system-calendar.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-time.workspace = true
@@ -37,7 +39,7 @@ console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never.workspace = true
 console-panel-user-interface = { workspace = true, optional = true }
 
-console-operating-system-calendar-local = { workspace = true, optional = true }
+console-operating-system = { workspace = true, optional = true }
 
 [dev-dependencies]
 console-core-number-conversion.workspace = true

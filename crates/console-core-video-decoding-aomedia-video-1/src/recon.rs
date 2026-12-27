@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
@@ -1719,7 +1721,7 @@ fn select_dequantization<'a, BD: BitDepth>(
     Some(weights) => QuantizationMatrix::Weighted(weights),
     None => QuantizationMatrix::Unweighted,
   };
-  let dq_shift = u32::from(selection.dimensions.ctx.saturating_sub(2));
+  let dq_shift = u32::from(selection.dimensions.ctx.within_limits_subtract(2));
   let pixel_depth = match BD::BPC {
     BPC::BPC8 => 8,
     BPC::BPC16 => frame.cur.p.bpc,
@@ -7145,11 +7147,9 @@ pub(crate) fn rav1d_filter_sbrow_cdef<BD: BitDepth>(
   sby: c_int,
 ) -> Rav1dResult {
   {
-    match Membership::from(c.inloop_filters.contains(Rav1dInloopFilterType::CDEF)) {
-      Membership::Excluded => {
-        return Ok(());
-      }
-      Membership::Included => {}
+    match (c.inloop_filters & Rav1dInloopFilterType::CDEF).bits() {
+      0 => return Ok(()),
+      _ => {}
     }
 
     let sequence_header = f.seq_hdr.as_ref().ok_or(EINVAL)?;
@@ -7316,14 +7316,9 @@ pub(crate) fn rav1d_filter_sbrow_lr<BD: BitDepth>(
   sby: c_int,
 ) -> Rav1dResult {
   {
-    match Membership::from(
-      c.inloop_filters
-        .contains(Rav1dInloopFilterType::RESTORATION),
-    ) {
-      Membership::Excluded => {
-        return Ok(());
-      }
-      Membership::Included => {}
+    match (c.inloop_filters & Rav1dInloopFilterType::RESTORATION).bits() {
+      0 => return Ok(()),
+      _ => {}
     }
 
     let y = i32::wrapping_mul(i32::wrapping_mul(sby, f.sb_step), 4);
@@ -7536,7 +7531,7 @@ fn read_palette_size(
   let Ok(symbol) = decode_symbol_adapt8(&mut context.msac, cdf, 6);
   symbol
     .checked_add(2)
-    .filter(|size| *size <= 8)
+    .reject(|size| *size > 8)
     .ok_or(EINVAL)
 }
 
@@ -7839,18 +7834,4 @@ pub(crate) fn rav1d_read_pal_uv<BD: BitDepth>(
 
     pal_sz
   })
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

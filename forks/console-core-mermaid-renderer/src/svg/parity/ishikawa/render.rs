@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::super::roughjs_common::{controlled, ops_to_svg_path_d, parse_hex_color_to_srgba};
 use super::super::*;
 use crate::ishikawa::IshikawaTextThemePlan;
@@ -530,7 +531,7 @@ impl<'a> IshikawaTextTerminalWriter<'a> {
     ) -> Result<()> {
         let transform_x = text.x + dx;
         let transform_y = text.y + dy;
-        let first_y = -((text.lines.len().saturating_sub(1)) as f64 * text.line_height) / 2.0;
+        let first_y = -((text.lines.len().within_limits_subtract(1)) as f64 * text.line_height) / 2.0;
         let _ = write!(
             out,
             r#"<text class="{}" text-anchor="{}" x="{}" y="{}" transform="translate({},{})""#,
@@ -573,7 +574,7 @@ impl<'a> IshikawaTextTerminalWriter<'a> {
         dy: f64,
     ) -> Result<()> {
         let first_y =
-            text.y + dy - ((text.lines.len().saturating_sub(1)) as f64 * text.line_height) / 2.0;
+            text.y + dy - ((text.lines.len().within_limits_subtract(1)) as f64 * text.line_height) / 2.0;
         let _ = write!(
             out,
             r#"<text class="{}" text-anchor="{}" x="{}" y="{}""#,

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -32,8 +33,8 @@ fn render_paths(source: &str, color: &str, seed: u32) -> Vec<String> {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let paths: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("path"))
-        .filter_map(|node| node.attribute("d"))
+        .reject(|node| !node.has_tag_name("path"))
+        .flat_map(|node| node.attribute("d"))
         .map(str::to_owned)
         .collect();
     assert!(!paths.is_empty(), "expected painted paths: {source}");

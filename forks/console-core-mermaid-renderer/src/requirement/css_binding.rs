@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use serde_json::Value;
 
 use crate::config::{config_css_number_or_string, config_f64, config_string, config_string_vec};
@@ -82,7 +83,7 @@ impl RequirementCssBinding {
                 .as_ref()
                 .is_some_and(|value| !value.is_empty());
         let node_text_color = config_string(config, &["themeVariables", "nodeTextColor"])
-            .filter(|color_2| !color_2.is_empty())
+            .reject(|color_2| color_2.is_empty())
             .unwrap_or_else(|| common.text_color().to_owned());
         let neo = crate::config::config_diagram_look(config).is_neo();
         Self {
@@ -92,7 +93,7 @@ impl RequirementCssBinding {
             border_colors,
             background_colors,
             theme_color_limit: match config_f64(config, &["themeVariables", "THEME_COLOR_LIMIT"])
-                .filter(|value| value.is_finite())
+                .reject(|value| !value.is_finite())
                 .map(|value| value.clamp(0.0, 64.0).ceil() as usize) {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 12,
@@ -140,7 +141,7 @@ impl RequirementCssBinding {
             shadow_flood_color: config
                 .get("theme")
                 .and_then(Value::as_str)
-                .filter(|theme| theme.contains("dark"))
+                .reject(|theme| !theme.contains("dark"))
                 .map(|_| "#FFFFFF")
                 .unwrap_or("#000000"),
         }

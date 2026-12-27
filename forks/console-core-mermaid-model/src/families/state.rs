@@ -1,5 +1,6 @@
 //! Canonical State data, model-owned flat documents, and optional full presentation data.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "compat-json")]
 pub mod compat;
 
@@ -143,7 +144,7 @@ impl StateDocumentBuilder {
                 ::core::option::Option::None => {},
             }
 
-            steps = steps.saturating_add(1);
+            steps = steps.within_limits_add(1);
 
             let visited = {
                 let optional_visited = seen.get_mut(id.0);
@@ -174,7 +175,7 @@ impl StateDocumentBuilder {
                     ::core::option::Option::None => {},
                 }
 
-                steps = steps.saturating_add(1);
+                steps = steps.within_limits_add(1);
 
                 match statement {
                     StateStatement::State(state) => {

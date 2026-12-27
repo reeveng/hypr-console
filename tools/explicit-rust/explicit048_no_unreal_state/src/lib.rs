@@ -54,6 +54,7 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 extern crate rustc_hir;
 
 use clippy_utils::diagnostics::span_lint_and_help;
@@ -147,12 +148,12 @@ impl<'tcx> LateLintPass<'tcx> for Explicit048NoUnrealState {
 
         for field in data.fields() {
             if is_flag(field.ty) {
-                flags = flags.saturating_add(1);
+                flags = flags.within_limits_add(1);
                 continue;
             }
 
             if named(field.ty) == Some("Option") {
-                absences = absences.saturating_add(1);
+                absences = absences.within_limits_add(1);
             }
         }
 
@@ -160,7 +161,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit048NoUnrealState {
             return;
         };
 
-        let counted = flags.saturating_add(absences);
+        let counted = flags.within_limits_add(absences);
         let spelled = spellings(counted);
 
         span_lint_and_help(

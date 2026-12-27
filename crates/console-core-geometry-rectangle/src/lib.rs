@@ -12,6 +12,8 @@
 //! `width` and `height` give the extents, which saturate for integer coordinates.
 //! `intersect` clamps a disjoint axis to zero extent. `union` encloses both
 //! rectangles when the input bounds are normalized.
+//! [`Rectangle::center`] gives the midpoint between the origin and the exclusive
+//! corner. Integer coordinates use [`Point::midpoint`]'s rounding toward zero.
 //! [`Rectangle::side_center`] gives the midpoint of a rectangle side.
 //!
 //! [`Rectangle::centered_cover`] takes positive source and destination sizes.
@@ -21,6 +23,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsAdd;
 mod insets;
 
 pub use insets::Insets;
@@ -66,6 +70,11 @@ pub enum CropMinimum {
 }
 
 impl Rectangle<i32> {
+  pub fn center(&self) -> Result<Point<i32>, Never> {
+    let Ok(end) = self.end();
+    self.origin.midpoint(end)
+  }
+
   pub fn from_pixels(origin: Point<i32>, size: Size<u32>) -> Result<Self, Never> {
     let Ok(width) = fitted::<u32, i32>(size.width);
     let Ok(height) = fitted::<u32, i32>(size.height);
@@ -78,26 +87,26 @@ impl Rectangle<i32> {
 }
 
 impl Rectangle<f64> {
+  pub fn center(&self) -> Result<Point<f64>, Never> {
+    let Ok(end) = self.end();
+    self.origin.midpoint(end)
+  }
+
   pub fn side_center(&self, side: Side) -> Result<Point<f64>, Never> {
-    let Ok(bounds) = self.bounds();
+    let Ok(end) = self.end();
+    let Ok(center) = self.origin.midpoint(end);
 
     Ok(match side {
       Side::Top => Point {
-        x: bounds.x0.midpoint(bounds.x1),
-        y: bounds.y0,
+        y: self.origin.y,
+        ..center
       },
-      Side::Bottom => Point {
-        x: bounds.x0.midpoint(bounds.x1),
-        y: bounds.y1,
-      },
+      Side::Bottom => Point { y: end.y, ..center },
       Side::Left => Point {
-        x: bounds.x0,
-        y: bounds.y0.midpoint(bounds.y1),
+        x: self.origin.x,
+        ..center
       },
-      Side::Right => Point {
-        x: bounds.x1,
-        y: bounds.y0.midpoint(bounds.y1),
-      },
+      Side::Right => Point { x: end.x, ..center },
     })
   }
 
@@ -289,7 +298,7 @@ macro_rules! integer_coordinates {
     $(
       impl Coordinate for $coordinate {
         fn add_extent(self, extent: Self) -> Self {
-          self.saturating_add(extent)
+          self.within_limits_add(extent)
         }
       }
 
@@ -309,7 +318,7 @@ macro_rules! integer_coordinates {
         }
 
         const fn extent([start, end]: [$coordinate; 2]) -> Result<$coordinate, Never> {
-          Ok(end.saturating_sub(start))
+          WithinLimits(end).subtract(start)
         }
       }
 
@@ -369,7 +378,41 @@ impl Bounds<f64> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+
+  #[test]
+  fn center_and_bounds_stop_at_the_same_corner_limit() {
+    let button = Rectangle {
+      origin: Point {
+        x: i32::MAX.within_limits_subtract(8),
+        y: 69,
+      },
+      size: Size {
+        width: 32,
+        height: 48,
+      },
+    };
+    assert_eq!(
+      button.center(),
+      Ok(Point {
+        x: i32::MAX.within_limits_subtract(4),
+        y: 93
+      })
+    );
+  }
+
+  #[test]
+  fn center_preserves_fractional_coordinates() {
+    let frame = Rectangle::<f64> {
+      origin: Point { x: -3.0, y: 0.25 },
+      size: Size {
+        width: 5.0,
+        height: 0.5,
+      },
+    };
+    assert_eq!(frame.center(), Ok(Point { x: -0.5, y: 0.5 }));
+  }
 
   #[test]
   fn centered_crop_preserves_each_callers_minimum_extent() {
@@ -429,7 +472,7 @@ mod tests {
   }
 
   #[test]
-  fn integer_extents_saturate_at_the_coordinate_limits() {
+  fn integer_extents_stop_at_the_coordinate_limits() {
     let rectangle = Rectangle {
       origin: Point {
         x: ::core::primitive::u32::wrapping_sub(u32::MAX, 1),

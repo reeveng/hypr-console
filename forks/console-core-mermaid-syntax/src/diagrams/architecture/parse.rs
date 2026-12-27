@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 #[cfg(feature = "editor-facts")]
 use crate::EditorRenamePolicy;
@@ -642,7 +643,7 @@ impl<'a> ArchitectureStatementParser<'a> {
         let start = self.pos;
         self.bump();
         let selection_start = self.pos;
-        let quote = self.peek_char().filter(|ch| matches!(ch, '"' | '\''));
+        let quote = self.peek_char().reject(|ch| !matches!(ch, '"' | '\''));
 
         if let Some(quote_2) = quote {
             self.bump();
@@ -1507,7 +1508,7 @@ fn open_quote_at_end(input: &str) -> Option<char> {
         }
     }
 
-    quote.filter(|_| !escaped)
+    quote.reject(|_| escaped)
 }
 
 #[must_use]
@@ -1754,7 +1755,7 @@ impl ArchitectureTrace {
             for (fact_index, fact) in entry
                 .facts
                 .iter()
-                .filter(|_| editor_demand.captures_rich())
+                .reject(|_| !editor_demand.captures_rich())
                 .enumerate()
             {
                 if fact_index % 128 == 0 {

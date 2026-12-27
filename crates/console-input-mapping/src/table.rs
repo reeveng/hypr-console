@@ -46,11 +46,18 @@ impl LocalMappings {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self {
-      files: LocalFiles,
-      places: LocalPlaces,
-      commands: LocalPrograms,
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
+    |_: &mut ()| {
+      Ok(Self {
+        files: LocalFiles,
+        places: LocalPlaces,
+        commands: LocalPrograms,
+      })
+    }
   }
 }
 
@@ -117,7 +124,7 @@ pub fn special_workspaces<Dependency: MappingServices>()
 
     Ok(
       every
-        .filter_map(|(job, _)| match &job.action {
+        .flat_map(|(job, _)| match &job.action {
           MappedAction::SpecialWorkspace(name) => Some(name.clone()),
           MappedAction::Builtin(_) => None,
         })
@@ -285,37 +292,42 @@ pub fn run_output<Dependency: Programs>(
 }
 
 fn output_with(arguments: &[&str], programs: &mut impl Programs) -> Result<String, Never> {
-  let (program, rest) = match arguments.split_first() {
-    Some((program, rest)) => (program, rest),
-    None => return Ok(String::new()),
-  };
+  match arguments.split_first() {
+    Some((program, rest)) => captured_output(program, rest, arguments, programs),
+    None => Ok(String::new()),
+  }
+}
 
-  Ok(
-    match programs.capture(
-      {
-        let Ok(prepared_command) = console_core_external_programs::command_for(program);
-        prepared_command
-      }
-      .args(rest),
-    ) {
-      Ok(done) => match std::str::from_utf8(&done.stdout) {
-        Ok(text) => text.trim().to_string(),
-        Err(fault) => {
-          console_core_logging::warn!(
-            "{}: command output is not UTF-8: {fault}",
-            arguments.join(" ")
-          );
+fn captured_output(
+  program: &str,
+  rest: &[&str],
+  arguments: &[&str],
+  programs: &mut impl Programs,
+) -> Result<String, Never> {
+  let Ok(mut prepared_command) = console_core_external_programs::command_for(program);
 
-          String::new()
-        }
-      },
+  match programs.capture(prepared_command.args(rest)) {
+    Ok(done) => utf8_output(arguments, &done.stdout),
+    Err(fault) => {
+      console_core_logging::warn!("{}: {fault}", arguments.join(" "));
 
-      Err(fault) => {
-        console_core_logging::warn!("{}: {fault}", arguments.join(" "));
-        String::new()
-      }
-    },
-  )
+      Ok(String::new())
+    }
+  }
+}
+
+fn utf8_output(arguments: &[&str], stdout: &[u8]) -> Result<String, Never> {
+  Ok(match std::str::from_utf8(stdout) {
+    Ok(text) => text.trim().to_string(),
+    Err(fault) => {
+      console_core_logging::warn!(
+        "{}: command output is not UTF-8: {fault}",
+        arguments.join(" ")
+      );
+
+      String::new()
+    }
+  })
 }
 
 #[cfg(test)]

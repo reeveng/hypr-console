@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::class::ClassPreparedSvgTitle;
 use crate::model::{Bounds, ClassNodeLabelPlan, ClassPreparedHtmlLabel, LayoutNode};
 use crate::svg_security::{MermaidNavigationSecurity, prepare_mermaid_navigation_href};
@@ -194,7 +195,7 @@ pub(super) fn render_class_node_shell_open(
     let tooltip = node.tooltip.as_deref().unwrap_or("").trim();
     let has_tooltip = !tooltip.is_empty();
 
-    let link = node.link.as_deref().filter(|s| !s.is_empty());
+    let link = node.link.as_deref().reject(|s| s.is_empty());
     let href = link.and_then(|href| {
         prepare_mermaid_navigation_href(
             href,
@@ -223,7 +224,7 @@ pub(super) fn render_class_node_shell_open(
                     .link_target
                     .as_deref()
                     .map(str::trim)
-                    .filter(|target| !target.is_empty())
+                    .reject(|target| target.is_empty())
             {
                 out.push_str(r#" target=""#);
                 super::super::util::escape_attr_into(out, target);
@@ -1422,6 +1423,7 @@ mod palette_tests {
 
 #[cfg(test)]
 mod typography_tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::environment::TextMeasurementOperation;
     use crate::text::TextMetrics;
@@ -1627,7 +1629,7 @@ mod typography_tests {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let rows: Vec<_> = document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("row text-outer-tspan"))
+            .reject(|node| node.attribute("class") != Some("row text-outer-tspan"))
             .collect();
         assert_eq!(rows.len(), runs[0].metrics.line_count);
         let baseline_em = |row: &roxmltree::Node<'_, '_>| {
@@ -1654,7 +1656,7 @@ mod typography_tests {
         ] {
             let words: Vec<_> = measured
                 .iter()
-                .filter(|(actual, _, _)| *actual == operation)
+                .reject(|(actual, _, _)| *actual != operation)
                 .collect();
             assert_eq!(words.len(), rows.len());
             assert!(
@@ -1708,20 +1710,20 @@ mod typography_tests {
         );
         let visible: String = document
             .descendants()
-            .filter(|child| child.is_text())
-            .filter_map(|child| child.text())
+            .reject(|child| !child.is_text())
+            .flat_map(|child| child.text())
             .collect();
         assert_eq!(visible, "\\\\<span style='font-size:99px'> owner </span>");
         let measured = measurer.measured.lock().unwrap();
         let fallback: Vec<_> = measured
             .iter()
-            .filter(|(operation, _, _)| *operation == TextMeasurementOperation::Wrapped)
+            .reject(|(operation, _, _)| *operation != TextMeasurementOperation::Wrapped)
             .collect();
         assert_eq!(fallback.len(), 1);
         assert_eq!(fallback[0].1, "\\\\");
         let words: Vec<_> = document
             .descendants()
-            .filter(|child| child.attribute("class") == Some("text-inner-tspan"))
+            .reject(|child| child.attribute("class") != Some("text-inner-tspan"))
             .map(|child| child.text().unwrap())
             .collect();
         assert_eq!(
@@ -1734,7 +1736,7 @@ mod typography_tests {
         ] {
             let actual: Vec<_> = measured
                 .iter()
-                .filter(|(actual, _, _)| *actual == operation)
+                .reject(|(actual, _, _)| *actual != operation)
                 .map(|(_, text, _)| text.as_str())
                 .collect();
             assert_eq!(actual, words);

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -394,7 +396,7 @@ fn measurement_operation_count(
     report
         .entries()
         .iter()
-        .filter(|entry| entry.provenance().operation == operation)
+        .reject(|entry| entry.provenance().operation != operation)
         .map(|entry| entry.count())
         .sum()
 }
@@ -402,9 +404,9 @@ fn measurement_operation_count(
 fn assert_sequence_probe_message_trace(requests: &[RecordedSequenceMeasurement]) {
     let message_requests = requests
         .iter()
-        .filter(|request| {
-            request.text.starts_with("probe-")
-                && request.operation == TextMeasurementOperation::MermaidCalculateTextDimensions
+        .reject(|request| {
+            !request.text.starts_with("probe-")
+                || request.operation != TextMeasurementOperation::MermaidCalculateTextDimensions
         })
         .collect::<Vec<_>>();
     let expected_probe_pairs = [
@@ -658,8 +660,8 @@ fn assert_sequence_role_text_style(
                 })
                 && node
                     .descendants()
-                    .filter(|descendant| descendant.is_text())
-                    .filter_map(|descendant| descendant.text())
+                    .reject(|descendant| !descendant.is_text())
+                    .flat_map(|descendant| descendant.text())
                     .any(|text| text.contains(text_fragment))
         })
         .unwrap_or_else(|| panic!("missing {class_name} text containing {text_fragment:?}"));
@@ -720,17 +722,17 @@ fn text_rows_by_class(svg: &str, class_name: &str) -> Vec<String> {
     let document = roxmltree::Document::parse(svg).expect("valid Sequence SVG");
     document
         .descendants()
-        .filter(|node| {
-            node.is_element()
-                && node.tag_name().name() == "text"
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.is_element()
+                || node.tag_name().name() != "text"
+                || !node.attribute("class").is_some_and(|classes| {
                     classes.split_whitespace().any(|class| class == class_name)
                 })
         })
         .map(|node| {
             node.descendants()
-                .filter(|descendant| descendant.is_text())
-                .filter_map(|descendant| descendant.text())
+                .reject(|descendant| !descendant.is_text())
+                .flat_map(|descendant| descendant.text())
                 .collect::<String>()
         })
         .collect()
@@ -875,19 +877,19 @@ fn sequence_control_frame_x(svg: &str, label: &str) -> (f64, f64) {
                 && node.attribute("data-et") == Some("control-structure")
                 && node
                     .descendants()
-                    .filter(|descendant| descendant.is_text())
-                    .filter_map(|descendant| descendant.text())
+                    .reject(|descendant| !descendant.is_text())
+                    .flat_map(|descendant| descendant.text())
                     .any(|text| text.contains(label))
         })
         .unwrap_or_else(|| panic!("missing control structure {label:?}: {svg}"));
 
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
-    for line in group.children().filter(|node| {
-        node.is_element()
-            && node.tag_name().name() == "line"
-            && node.attribute("class") == Some("loopLine")
-            && node.attribute("style").is_none()
+    for line in group.children().reject(|node| {
+        !node.is_element()
+            || node.tag_name().name() != "line"
+            || node.attribute("class") != Some("loopLine")
+            || node.attribute("style").is_some()
     }) {
         let x1 = line
             .attribute("x1")
@@ -1219,9 +1221,9 @@ fn sequence_builtin_route_reuses_message_bound_metrics_within_one_operation() {
                 .measurement()
                 .entries()
                 .iter()
-                .filter(|entry| {
+                .reject(|entry| {
                     entry.provenance().operation
-                        == TextMeasurementOperation::MermaidCalculateTextDimensions
+                        != TextMeasurementOperation::MermaidCalculateTextDimensions
                 })
                 .map(|entry| entry.count())
                 .sum();
@@ -1252,9 +1254,9 @@ fn sequence_builtin_route_reuses_self_and_multiline_message_bounds() {
             .measurement()
             .entries()
             .iter()
-            .filter(|entry| {
+            .reject(|entry| {
                 entry.provenance().operation
-                    == TextMeasurementOperation::MermaidCalculateTextDimensions
+                    != TextMeasurementOperation::MermaidCalculateTextDimensions
             })
             .map(|entry| entry.count())
             .sum::<u64>()
@@ -1319,9 +1321,9 @@ fn sequence_builtin_route_reuses_control_block_message_metrics_through_svg_emiss
             .measurement()
             .entries()
             .iter()
-            .filter(|entry| {
+            .reject(|entry| {
                 entry.provenance().operation
-                    == TextMeasurementOperation::MermaidCalculateTextDimensions
+                    != TextMeasurementOperation::MermaidCalculateTextDimensions
             })
             .map(|entry| entry.count())
             .sum::<u64>();
@@ -1345,9 +1347,9 @@ fn sequence_host_route_preserves_message_measurement_callback_sequence() {
     let message_requests = host
         .requests
         .iter()
-        .filter(|request| {
-            request.text == LABEL
-                && request.operation == TextMeasurementOperation::MermaidCalculateTextDimensions
+        .reject(|request| {
+            request.text != LABEL
+                || request.operation != TextMeasurementOperation::MermaidCalculateTextDimensions
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -1412,11 +1414,11 @@ fn sequence_stateful_host_results_affect_geometry_without_changing_the_callback_
         .report
         .entries()
         .iter()
-        .filter(|entry| {
+        .reject(|entry| {
             let provenance = entry.provenance();
-            provenance.operation == TextMeasurementOperation::MermaidCalculateTextDimensions
-                && provenance.source == TextMeasurementSource::Host
-                && provenance.fallback_reason.is_none()
+            provenance.operation != TextMeasurementOperation::MermaidCalculateTextDimensions
+                || provenance.source != TextMeasurementSource::Host
+                || provenance.fallback_reason.is_some()
         })
         .map(|entry| entry.count())
         .sum::<u64>();
@@ -1723,7 +1725,7 @@ fn sequence_layout_nested_activation_bounds_include_full_stack_with_neo_marker_s
     let c_to_a_edges: Vec<&LayoutEdge> = layout
         .edges
         .iter()
-        .filter(|edge| edge.from == "C" && edge.to == "A")
+        .reject(|edge| edge.from != "C" || edge.to != "A")
         .collect();
     assert_eq!(c_to_a_edges.len(), 3, "expected three C->A messages");
 
@@ -1775,8 +1777,8 @@ sequenceDiagram
     let document = roxmltree::Document::parse(&svg).expect("valid Sequence SVG");
     let control_structures = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g") && node.attribute("data-et") == Some("control-structure")
+        .reject(|node| {
+            !node.has_tag_name("g") || node.attribute("data-et") != Some("control-structure")
         })
         .collect::<Vec<_>>();
     assert_eq!(control_structures.len(), 3);
@@ -1832,7 +1834,7 @@ fn sequence_builtin_neo_box_shadow_fits_the_root_viewport() {
     let mut checked = 0;
     for frame in document
         .descendants()
-        .filter(|node| node.has_tag_name("rect") && node.attribute("class") == Some("rect"))
+        .reject(|node| !node.has_tag_name("rect") || node.attribute("class") != Some("rect"))
     {
         let number = |name| frame.attribute(name).unwrap().parse::<f64>().unwrap();
         let x = number("x");
@@ -1889,8 +1891,8 @@ fn sequence_control_labels_follow_look_height_margin_and_font() {
         let document = roxmltree::Document::parse(&svg).expect("valid Sequence SVG");
         let controls = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("g") && node.attribute("data-et") == Some("control-structure")
+            .reject(|node| {
+                !node.has_tag_name("g") || node.attribute("data-et") != Some("control-structure")
             })
             .collect::<Vec<_>>();
         assert_eq!(controls.len(), 3);
@@ -1991,9 +1993,9 @@ fn sequence_control_titles_use_resolved_message_font_weight() {
         let document = roxmltree::Document::parse(&svg).expect("valid Sequence SVG");
         let titles = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("text")
-                    && matches!(
+            .reject(|node| {
+                !node.has_tag_name("text")
+                    || !matches!(
                         node.attribute("class"),
                         Some("labelText" | "loopText" | "sectionTitle")
                     )
@@ -2223,9 +2225,9 @@ A->>A: probe-message
     let title_requests = observation
         .requests
         .iter()
-        .filter(|request| {
-            request.text == "Configured Diagram Title"
-                && request.operation == TextMeasurementOperation::TitleBBoxX
+        .reject(|request| {
+            request.text != "Configured Diagram Title"
+                || request.operation != TextMeasurementOperation::TitleBBoxX
         })
         .collect::<Vec<_>>();
     assert!(
@@ -2250,7 +2252,7 @@ A->>A: probe-message
         let requests = observation
             .requests
             .iter()
-            .filter(|request| request.text == probe)
+            .reject(|request| request.text != probe)
             .collect::<Vec<_>>();
         assert!(!requests.is_empty(), "{probe} must be measured");
         assert!(
@@ -2354,9 +2356,9 @@ fn sequence_title_measurement_and_css_share_root_font_size_precedence() {
             let title_sizes = host
                 .snapshot()
                 .into_iter()
-                .filter(|exchange| {
-                    exchange.request.text == "Configured root title"
-                        && exchange.request.operation == TextMeasurementOperation::TitleBBoxX
+                .reject(|exchange| {
+                    exchange.request.text != "Configured root title"
+                        || exchange.request.operation != TextMeasurementOperation::TitleBBoxX
                 })
                 .map(|exchange| f64::from_bits(exchange.request.font_size_bits))
                 .collect::<Vec<_>>();
@@ -2519,7 +2521,7 @@ fn sequence_config_hide_unused_participants_shares_layout_and_svg_actor_set() {
         for node in layout
             .nodes
             .iter()
-            .filter(|node| node.id.starts_with("actor-"))
+            .reject(|node| !node.id.starts_with("actor-"))
         {
             let source_node = unfiltered
                 .nodes
@@ -2566,8 +2568,8 @@ fn sequence_config_hide_unused_participants_shares_layout_and_svg_actor_set() {
         for class in ["actor actor-top", "actor actor-bottom"] {
             let mut names = document
                 .descendants()
-                .filter(|node| node.has_tag_name("rect") && node.attribute("class") == Some(class))
-                .filter_map(|node| node.attribute("name"))
+                .reject(|node| !node.has_tag_name("rect") || node.attribute("class") != Some(class))
+                .flat_map(|node| node.attribute("name"))
                 .collect::<Vec<_>>();
             names.sort_unstable();
             let expected = if class == "actor actor-top" || mirror {
@@ -2580,7 +2582,7 @@ fn sequence_config_hide_unused_participants_shares_layout_and_svg_actor_set() {
         let frames = |document: &roxmltree::Document<'_>| {
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("rect") && node.attribute("class") == Some("rect"))
+                .reject(|node| !node.has_tag_name("rect") || node.attribute("class") != Some("rect"))
                 .map(|node| {
                     ["x", "y", "width", "height"].map(|name| {
                         node.attribute(name)
@@ -2693,7 +2695,7 @@ fn sequence_hidden_wrapped_actor_keeps_the_full_source_row_height() {
         let full_row_height = full
             .nodes
             .iter()
-            .filter(|node| node.id.starts_with("actor-top-"))
+            .reject(|node| !node.id.starts_with("actor-top-"))
             .map(|node| node.height)
             .fold(0.0_f64, f64::max);
         assert!(
@@ -2714,7 +2716,7 @@ fn sequence_hidden_wrapped_actor_keeps_the_full_source_row_height() {
         for edge in visible
             .edges
             .iter()
-            .filter(|edge| edge.id.starts_with("msg-"))
+            .reject(|edge| !edge.id.starts_with("msg-"))
         {
             let source_edge = full
                 .edges
@@ -2733,8 +2735,8 @@ fn sequence_hidden_wrapped_actor_keeps_the_full_source_row_height() {
                 .descendants()
                 .any(|node| node.attribute("name") == Some("Idle"))
         );
-        for actor in document.descendants().filter(|node| {
-            node.has_tag_name("rect") && node.attribute("class") == Some("actor actor-top")
+        for actor in document.descendants().reject(|node| {
+            !node.has_tag_name("rect") || node.attribute("class") != Some("actor actor-top")
         }) {
             assert_eq!(
                 actor.attribute("height").unwrap().parse::<f64>().unwrap(),
@@ -2823,9 +2825,9 @@ fn sequence_root_font_size_wins_for_emitted_text_style() {
     let document = roxmltree::Document::parse(&svg).expect("valid Sequence SVG");
     let styled_text = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text")
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.has_tag_name("text")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_whitespace()
                         .any(|class| matches!(class, "actor" | "messageText" | "noteText"))
@@ -2951,15 +2953,15 @@ fn sequence_config_note_align_positions_every_wrapped_and_unwrapped_line() {
             };
             let texts = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("text") && node.attribute("class") == Some("noteText")
+                .reject(|node| {
+                    !node.has_tag_name("text") || node.attribute("class") != Some("noteText")
                 })
                 .collect::<Vec<_>>();
             assert_eq!(texts.len(), 2, "both note lines must survive, wrap={wrap}");
             for text in texts {
                 assert_eq!(text.attribute("text-anchor"), Some(anchor));
                 for node in std::iter::once(text)
-                    .chain(text.children().filter(|node| node.has_tag_name("tspan")))
+                    .chain(text.children().reject(|node| !node.has_tag_name("tspan")))
                 {
                     let x = node
                         .attribute("x")
@@ -3143,7 +3145,7 @@ fn sequence_classic_nested_opt_wraps_from_source_block_width() {
         .unwrap_or_else(|| panic!("unterminated nested opt control group: {group_tail}"));
     let loop_lines: Vec<&str> = extract_paired_tags(&group_tail[..group_end], "text")
         .into_iter()
-        .filter(|tag| tag.contains(r#"class="loopText""#))
+        .reject(|tag| !tag.contains(r#"class="loopText""#))
         .collect();
 
     assert_eq!(
@@ -3334,10 +3336,10 @@ fn sequence_config_numbering_keeps_central_circles_bound_to_autonumber() {
         let b = center("B");
         let circles = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("circle")
-                    && node.attribute("r") == Some("5")
-                    && node.attribute("width") == Some("10")
+            .reject(|node| {
+                !node.has_tag_name("circle")
+                    || node.attribute("r") != Some("5")
+                    || node.attribute("width") != Some("10")
             })
             .map(|node| node.attribute("cx").unwrap().parse::<f64>().unwrap())
             .collect::<Vec<_>>();
@@ -3637,8 +3639,8 @@ end"#;
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| {
-                    node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.attribute("class").is_some_and(|classes| {
                         classes
                             .split_ascii_whitespace()
                             .any(|class| class == "labelBox")
@@ -4776,14 +4778,14 @@ fn assert_sequence_math_glyph_color(root: roxmltree::Node<'_, '_>, expected: [f6
         root
     };
     let mut painted_glyphs = 0;
-    for glyph in root.descendants().filter(|node| {
-        matches!(node.tag_name().name(), "path" | "line" | "rect" | "text")
-            && !node
+    for glyph in root.descendants().reject(|node| {
+        !matches!(node.tag_name().name(), "path" | "line" | "rect" | "text")
+            || node
                 .ancestors()
                 .any(|ancestor| ancestor.has_tag_name("template"))
     }) {
         for (paint, opacity) in [("fill", "fill-opacity"), ("stroke", "stroke-opacity")] {
-            let Some(value) = glyph.attribute(paint).filter(|value| *value != "none") else {
+            let Some(value) = glyph.attribute(paint).reject(|value| *value == "none") else {
                 continue;
             };
             let color = merman_markup::theme_color::ThemeColor::parse(value)
@@ -4888,7 +4890,7 @@ fn sequence_math_role_paint_is_sealed_by_exact_prepared_terminal_occurrences() {
             .unwrap_or_else(|error| panic!("parse Sequence {case} math SVG: {error}"));
         for literal_fallback in document
             .descendants()
-            .filter(|node| node.is_text() && node.text().is_some_and(|text| text.contains("$$")))
+            .reject(|node| !node.is_text() || !node.text().is_some_and(|text| text.contains("$$")))
         {
             assert!(
                 literal_fallback.ancestors().any(|ancestor| {
@@ -4901,7 +4903,7 @@ fn sequence_math_role_paint_is_sealed_by_exact_prepared_terminal_occurrences() {
         }
         let wrappers: Vec<_> = document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("merman-prepared-math"))
+            .reject(|node| node.attribute("class") != Some("merman-prepared-math"))
             .collect();
         assert_eq!(wrappers.len(), expected_math_occurrences, "{case}");
         for wrapper in wrappers {
@@ -4936,7 +4938,7 @@ fn sequence_math_role_paint_is_sealed_by_exact_prepared_terminal_occurrences() {
         let document = roxmltree::Document::parse(native.svg().as_str()).unwrap();
         let projections: Vec<_> = document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("merman-prepared-math-native"))
+            .reject(|node| node.attribute("class") != Some("merman-prepared-math-native"))
             .collect();
         assert_eq!(projections.len(), expected_math_occurrences, "{case}");
         for projection in projections {
@@ -5069,7 +5071,7 @@ fn sequence_math_notes_keep_note_style_inside_control_frames() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let wrappers: Vec<_> = document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("merman-prepared-math"))
+                .reject(|node| node.attribute("class") != Some("merman-prepared-math"))
                 .collect();
             assert_eq!(wrappers.len(), 1, "{block:?}, typed={typed}");
             assert_sequence_math_glyph_color(wrappers[0], expected);
@@ -5242,10 +5244,10 @@ end"#;
     for text_fragment in ["CSSOM Actor", "CSSOM Message", "CSSOM Note", "CSSOM Loop"] {
         let matching = requests
             .iter()
-            .filter(|exchange| {
-                exchange.request.text.contains(text_fragment)
-                    && exchange.request.operation
-                        == TextMeasurementOperation::MermaidCalculateTextDimensions
+            .reject(|exchange| {
+                !exchange.request.text.contains(text_fragment)
+                    || exchange.request.operation
+                        != TextMeasurementOperation::MermaidCalculateTextDimensions
             })
             .collect::<Vec<_>>();
         assert!(
@@ -5254,7 +5256,7 @@ end"#;
         );
         let configured = matching
             .iter()
-            .filter(|exchange| exchange.request.font_family.as_deref() != Some("sans-serif"))
+            .reject(|exchange| exchange.request.font_family.as_deref() == Some("sans-serif"))
             .collect::<Vec<_>>();
         assert!(
             !configured.is_empty()
@@ -5285,9 +5287,9 @@ end"#;
         for operation in operations {
             let matching = requests
                 .iter()
-                .filter(|exchange| {
-                    exchange.request.text.contains(text_fragment)
-                        && exchange.request.operation == operation
+                .reject(|exchange| {
+                    !exchange.request.text.contains(text_fragment)
+                        || exchange.request.operation != operation
                 })
                 .collect::<Vec<_>>();
             assert!(
@@ -5411,7 +5413,7 @@ Note over Alice,Bob: Config Note Weight"#;
                 && node.attribute("class") == Some("noteText")
                 && node
                     .descendants()
-                    .filter_map(|descendant| descendant.text())
+                    .flat_map(|descendant| descendant.text())
                     .any(|text| text.contains("Config Note Weight"))
         })
         .expect("terminal configured note label");
@@ -5532,10 +5534,10 @@ Bob-->>Alice: Second"#;
         assert!(!css.contains(&format!("#{diagram_id} .sequenceNumber{{fill:")));
         let numbers = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("text") && node.attribute("class") == Some("sequenceNumber")
+            .reject(|node| {
+                !node.has_tag_name("text") || node.attribute("class") != Some("sequenceNumber")
             })
-            .filter_map(|node| node.text())
+            .flat_map(|node| node.text())
             .collect::<Vec<_>>();
         assert_eq!(numbers, ["1", "2"]);
         drop(document);
@@ -5782,7 +5784,7 @@ Alice->>Bob: Clear Message"#;
                 && node.attribute("class") == Some("messageText")
                 && node
                     .descendants()
-                    .filter_map(|descendant| descendant.text())
+                    .flat_map(|descendant| descendant.text())
                     .any(|text| text.contains("Clear Message"))
         })
         .expect("terminal cleared message label");
@@ -5930,15 +5932,15 @@ end"#;
     );
     let actor_max_x = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect")
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.has_tag_name("rect")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_ascii_whitespace()
                         .any(|class| class == "actor")
                 })
         })
-        .filter_map(|node| {
+        .flat_map(|node| {
             Some((
                 node.attribute("x")?.parse::<f64>().ok()?,
                 node.attribute("width")?.parse::<f64>().ok()?,
@@ -5948,9 +5950,9 @@ end"#;
         .fold(f64::NEG_INFINITY, f64::max);
     let frame_max_x = control_structure
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("line")
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.has_tag_name("line")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_ascii_whitespace()
                         .any(|class| class == "loopLine")
@@ -5958,7 +5960,7 @@ end"#;
         })
         .flat_map(|node| [node.attribute("x1"), node.attribute("x2")])
         .flatten()
-        .filter_map(|value| value.parse::<f64>().ok())
+        .flat_map(|value| value.parse::<f64>().ok())
         .fold(f64::NEG_INFINITY, f64::max);
     assert!(
         actor_max_x > max_x,
@@ -6119,13 +6121,13 @@ fn sequence_alt_multiple_elses_separators_touch_frame_edges() {
     let line_tags = extract_self_closing_tags(&svg, "line");
     let loop_lines: Vec<&str> = line_tags
         .into_iter()
-        .filter(|t| t.contains(r#"class="loopLine""#))
+        .reject(|t| !t.contains(r#"class="loopLine""#))
         .collect();
 
     let dashed_separators: Vec<&str> = loop_lines
         .iter()
         .copied()
-        .filter(|t| t.contains("stroke-dasharray: 3, 3"))
+        .reject(|t| !t.contains("stroke-dasharray: 3, 3"))
         .collect();
     assert_eq!(
         dashed_separators.len(),
@@ -6217,8 +6219,8 @@ fn sequence_zed_59651_nested_frame_headers_follow_the_preceding_note() {
                     && node.attribute("data-et") == Some("control-structure")
                     && node
                         .descendants()
-                        .filter(|descendant| descendant.is_text())
-                        .filter_map(|descendant| descendant.text())
+                        .reject(|descendant| !descendant.is_text())
+                        .flat_map(|descendant| descendant.text())
                         .any(|text| text.contains(title))
             })
             .unwrap_or_else(|| panic!("control structure containing {title:?}"))
@@ -6226,13 +6228,13 @@ fn sequence_zed_59651_nested_frame_headers_follow_the_preceding_note() {
     let frame_bounds = |group: roxmltree::Node<'_, '_>| {
         let mut horizontal_ys = group
             .children()
-            .filter(|node| {
-                node.is_element()
-                    && node.tag_name().name() == "line"
-                    && node.attribute("class") == Some("loopLine")
-                    && node.attribute("style").is_none()
+            .reject(|node| {
+                !node.is_element()
+                    || node.tag_name().name() != "line"
+                    || node.attribute("class") != Some("loopLine")
+                    || node.attribute("style").is_some()
             })
-            .filter_map(|node| {
+            .flat_map(|node| {
                 let y1 = node.attribute("y1")?.parse::<f64>().ok()?;
                 let y2 = node.attribute("y2")?.parse::<f64>().ok()?;
                 ((y1 - y2).abs() < 0.0001).then_some(y1)
@@ -6319,8 +6321,8 @@ fn sequence_issue_86_nested_loop_and_alt_frames_follow_nested_depth() {
                     && node.attribute("class") == Some("loopText")
                     && node
                         .descendants()
-                        .filter(|descendant| descendant.is_text())
-                        .filter_map(|descendant| descendant.text())
+                        .reject(|descendant| !descendant.is_text())
+                        .flat_map(|descendant| descendant.text())
                         .any(|text| text.contains(label))
             })
             .and_then(|node| node.attribute("y"))
@@ -6553,7 +6555,7 @@ fn sequence_generated_root_typography_shadows_message_config_like_mermaid_11_17_
     for message in ["I'm short", "Short as well"] {
         let matching = requests
             .iter()
-            .filter(|exchange| exchange.request.text == message)
+            .reject(|exchange| exchange.request.text != message)
             .collect::<Vec<_>>();
         assert!(
             !matching.is_empty(),
@@ -6721,12 +6723,12 @@ fn sequence_docs_math_fixture_renders_supported_ratex_formulas() {
     let document = roxmltree::Document::parse(svg).unwrap();
     let inline_formula_count = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("svg")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("svg")
+                || !node
                     .attribute("width")
                     .is_some_and(|value| value.ends_with("em"))
-                && !node
+                || node
                     .ancestors()
                     .any(|ancestor| ancestor.has_tag_name("template"))
         })
@@ -6848,9 +6850,9 @@ fn sequence_root_canvas_contains_terminal_lifelines_without_moving_content() {
                 let content_geometry = |document: &roxmltree::Document<'_>| {
                     document
                         .descendants()
-                        .filter(|node| {
-                            node.attribute("data-et") == Some("life-line")
-                                || (node.has_tag_name("rect") && node.attribute("name").is_some())
+                        .reject(|node| {
+                            node.attribute("data-et") != Some("life-line")
+                                && !(node.has_tag_name("rect") && node.attribute("name").is_some())
                         })
                         .map(|node| {
                             ["x", "y", "width", "height", "x1", "y1", "x2", "y2"]
@@ -6883,9 +6885,9 @@ fn sequence_root_canvas_contains_terminal_lifelines_without_moving_content() {
                     }
                     let canvas_rects = document
                         .descendants()
-                        .filter(|node| {
-                            node.has_tag_name("rect")
-                                && (node.attribute("data-merman-theme-canvas").is_some()
+                        .reject(|node| {
+                            !node.has_tag_name("rect")
+                                || !(node.attribute("data-merman-theme-canvas").is_some()
                                     || node.ancestors().any(|ancestor| {
                                         ancestor
                                             .attribute("data-merman-theme-canvas-layer")
@@ -6906,7 +6908,7 @@ fn sequence_root_canvas_contains_terminal_lifelines_without_moving_content() {
                         );
                         for line in document
                             .descendants()
-                            .filter(|node| node.attribute("data-et") == Some("life-line"))
+                            .reject(|node| node.attribute("data-et") != Some("life-line"))
                         {
                             let y2 = line.attribute("y2").unwrap().parse::<f64>().unwrap();
                             let stroke_radius = line
@@ -7364,9 +7366,9 @@ fn sequence_actor_geometry_reaches_both_rectangles_without_styling_text_or_lifel
         let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
         let actors: Vec<_> = doc
             .descendants()
-            .filter(|n| {
-                n.has_tag_name("rect")
-                    && n.attribute("class")
+            .reject(|n| {
+                !n.has_tag_name("rect")
+                    || !n.attribute("class")
                         .is_some_and(|c| c.split_whitespace().any(|c| c == "actor"))
             })
             .collect();
@@ -7378,7 +7380,7 @@ fn sequence_actor_geometry_reaches_both_rectangles_without_styling_text_or_lifel
         }
         for node in doc
             .descendants()
-            .filter(|n| n.has_tag_name("text") || n.has_tag_name("line"))
+            .reject(|n| !n.has_tag_name("text") && !n.has_tag_name("line"))
         {
             assert!(
                 !node
@@ -7560,9 +7562,9 @@ fn sequence_actor_geometry_public_cyberpunk_recipe_preserves_exchange_and_glow()
         let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
         let actors: Vec<_> = doc
             .descendants()
-            .filter(|n| {
-                n.has_tag_name("rect")
-                    && n.attribute("class")
+            .reject(|n| {
+                !n.has_tag_name("rect")
+                    || !n.attribute("class")
                         .is_some_and(|c| c.split_whitespace().any(|c| c == "actor"))
             })
             .collect();
@@ -7573,8 +7575,8 @@ fn sequence_actor_geometry_public_cyberpunk_recipe_preserves_exchange_and_glow()
         }
         let css: String = doc
             .descendants()
-            .filter(|n| n.has_tag_name("style"))
-            .filter_map(|n| n.text())
+            .reject(|n| !n.has_tag_name("style"))
+            .flat_map(|n| n.text())
             .collect();
         assert!(css.contains(".messageLine0{stroke-width:2px;stroke-dasharray:none;}"));
         assert!(css.contains(".messageLine1{stroke-width:2px;stroke-dasharray:2,2;}"));
@@ -7585,7 +7587,7 @@ fn sequence_actor_geometry_public_cyberpunk_recipe_preserves_exchange_and_glow()
         let doc = roxmltree::Document::parse(outputs.last().unwrap()).unwrap();
         let filters: Vec<_> = doc
             .descendants()
-            .filter(|n| n.has_tag_name("filter"))
+            .reject(|n| !n.has_tag_name("filter"))
             .collect();
         assert_eq!(filters.len(), 21);
         for filter in filters {
@@ -7595,7 +7597,7 @@ fn sequence_actor_geometry_public_cyberpunk_recipe_preserves_exchange_and_glow()
             );
             let deviations: Vec<_> = filter
                 .children()
-                .filter(|n| n.has_tag_name("feGaussianBlur"))
+                .reject(|n| !n.has_tag_name("feGaussianBlur"))
                 .map(|n| n.attribute("stdDeviation").unwrap())
                 .collect();
             let is_frame = filter.attribute("id").unwrap().contains("-loop-")
@@ -7631,7 +7633,7 @@ fn sequence_actor_geometry_public_cyberpunk_recipe_preserves_exchange_and_glow()
             let reference = format!("url(#{})", filter.attribute("id").unwrap());
             let consumers: Vec<_> = doc
                 .descendants()
-                .filter(|n| n.attribute("filter") == Some(reference.as_str()))
+                .reject(|n| n.attribute("filter") != Some(reference.as_str()))
                 .collect();
             assert_eq!(consumers.len(), 1);
             if is_keyword {
@@ -7722,7 +7724,7 @@ fn sequence_actor_geometry_wide_strokes_expand_viewport_without_moving_actors() 
         .collect();
     let actors = |doc: &roxmltree::Document<'_>| {
         doc.descendants()
-            .filter(|n| n.has_tag_name("rect") && n.attribute("name").is_some())
+            .reject(|n| !n.has_tag_name("rect") || n.attribute("name").is_none())
             .map(|n| {
                 ["x", "y", "width", "height"]
                     .map(|key| n.attribute(key).unwrap().parse::<f64>().unwrap())
@@ -7803,7 +7805,7 @@ fn sequence_actor_shadow_binding_clear_and_rule_ownership() {
             let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
             let filters: Vec<_> = doc
                 .descendants()
-                .filter(|n| n.has_tag_name("filter"))
+                .reject(|n| !n.has_tag_name("filter"))
                 .collect();
             assert_eq!(
                 filters.len(),
@@ -7942,7 +7944,7 @@ fn sequence_actor_shadow_viewport_contains_actual_regions_and_source_strokes() {
             |node: roxmltree::Node, name| node.attribute(name).unwrap().parse::<f64>().unwrap();
         for actor in doc
             .descendants()
-            .filter(|n| n.has_tag_name("rect") && n.attribute("filter").is_some())
+            .reject(|n| !n.has_tag_name("rect") || n.attribute("filter").is_none())
         {
             let id = actor
                 .attribute("filter")
@@ -8054,14 +8056,14 @@ fn sequence_message_width_reaches_lines_and_self_paths_without_changing_dash_sem
             let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
             let messages: Vec<_> = doc
                 .descendants()
-                .filter(|n| matches!(n.attribute("class"), Some("messageLine0" | "messageLine1")))
+                .reject(|n| !matches!(n.attribute("class"), Some("messageLine0" | "messageLine1")))
                 .collect();
             assert_eq!(messages.len(), 3);
             assert!(messages.iter().any(|n| n.has_tag_name("path")));
             let css: String = doc
                 .descendants()
-                .filter(|n| n.has_tag_name("style"))
-                .filter_map(|n| n.text())
+                .reject(|n| !n.has_tag_name("style"))
+                .flat_map(|n| n.text())
                 .collect();
             assert!(css.contains(&format!(
                 ".messageLine0{{stroke-width:{width}px;stroke-dasharray:none;}}"
@@ -8223,7 +8225,7 @@ fn sequence_message_width_contains_actual_paths_and_markers_without_layout_margi
                         .attribute("d")
                         .unwrap()
                         .split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace() || c == ',')
-                        .filter(|s| !s.is_empty())
+                        .reject(|s| s.is_empty())
                         .map(|s| s.parse().unwrap())
                         .collect();
                     if right_angles {
@@ -8318,11 +8320,11 @@ fn sequence_message_shadow_binding_clear_and_rule_ownership() {
             let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
             let filters: Vec<_> = doc
                 .descendants()
-                .filter(|n| n.has_tag_name("filter"))
+                .reject(|n| !n.has_tag_name("filter"))
                 .collect();
             let lines: Vec<_> = doc
                 .descendants()
-                .filter(|n| matches!(n.attribute("class"), Some("messageLine0" | "messageLine1")))
+                .reject(|n| !matches!(n.attribute("class"), Some("messageLine0" | "messageLine1")))
                 .collect();
             assert_eq!(lines.len(), 4);
             assert_eq!(filters.len(), if clear == Some(true) { 0 } else { 4 });
@@ -8332,7 +8334,7 @@ fn sequence_message_shadow_binding_clear_and_rule_ownership() {
             }
             assert!(
                 doc.descendants()
-                    .filter(|n| n.has_tag_name("text"))
+                    .reject(|n| !n.has_tag_name("text"))
                     .all(|n| n.attribute("filter").is_none())
             );
             let view: Vec<f64> = doc
@@ -8486,7 +8488,7 @@ fn sequence_note_geometry_shadow_and_clear_reach_rect_terminals() {
             .collect();
         let notes: Vec<_> = doc
             .descendants()
-            .filter(|n| n.has_tag_name("rect") && n.attribute("class") == Some("note"))
+            .reject(|n| !n.has_tag_name("rect") || n.attribute("class") != Some("note"))
             .collect();
         assert_eq!(notes.len(), 3);
         for note in notes {
@@ -8528,7 +8530,7 @@ fn sequence_note_geometry_shadow_and_clear_reach_rect_terminals() {
         }
         assert!(
             doc.descendants()
-                .filter(|n| n.has_tag_name("text"))
+                .reject(|n| !n.has_tag_name("text"))
                 .all(|n| n.attribute("filter").is_none())
         );
         let completion = rendered.into_completion();
@@ -8580,8 +8582,8 @@ fn sequence_note_geometry_clear_source_paint_and_unsupported_facets() {
         assert_eq!(note.attribute("rx"), if clear { None } else { Some("10") });
         let css: String = doc
             .descendants()
-            .filter(|n| n.has_tag_name("style"))
-            .filter_map(|n| n.text())
+            .reject(|n| !n.has_tag_name("style"))
+            .flat_map(|n| n.text())
             .collect();
         assert!(css.contains("stroke:#654321;fill:#123456;"), "{css}");
     }
@@ -8684,7 +8686,7 @@ fn sequence_note_label_shadow_is_text_only_and_clear_preserves_layout() {
         let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
         let labels: Vec<_> = doc
             .descendants()
-            .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some("noteText"))
+            .reject(|n| !n.has_tag_name("text") || n.attribute("class") != Some("noteText"))
             .collect();
         assert_eq!(labels.len(), 3);
         let current: Vec<_> = labels
@@ -8727,7 +8729,7 @@ fn sequence_note_label_shadow_is_text_only_and_clear_preserves_layout() {
         }
         assert!(
             doc.descendants()
-                .filter(|n| n.attribute("filter").is_some())
+                .reject(|n| n.attribute("filter").is_none())
                 .all(|n| n.has_tag_name("text") && n.attribute("class") == Some("noteText"))
         );
         if clear == Some(true) {
@@ -8960,7 +8962,7 @@ fn sequence_loop_label_effects_cover_keyword_primary_and_section_titles() {
             .split_whitespace()
             .map(|v| v.parse().unwrap())
             .collect();
-        for filter in doc.descendants().filter(|n| n.has_tag_name("filter")) {
+        for filter in doc.descendants().reject(|n| !n.has_tag_name("filter")) {
             let [x, y, w, h] = ["x", "y", "width", "height"]
                 .map(|k| filter.attribute(k).unwrap().parse::<f64>().unwrap());
             assert!(
@@ -8973,7 +8975,7 @@ fn sequence_loop_label_effects_cover_keyword_primary_and_section_titles() {
         for class in ["labelText", "loopText", "sectionTitle"] {
             let labels: Vec<_> = doc
                 .descendants()
-                .filter(|n| n.has_tag_name("text") && n.attribute("class") == Some(class))
+                .reject(|n| !n.has_tag_name("text") || n.attribute("class") != Some(class))
                 .collect();
             assert!(!labels.is_empty(), "missing {class}");
             for label in labels {
@@ -8982,7 +8984,7 @@ fn sequence_loop_label_effects_cover_keyword_primary_and_section_titles() {
         }
         assert!(
             doc.descendants()
-                .filter(|n| n.attribute("filter").is_some())
+                .reject(|n| n.attribute("filter").is_none())
                 .all(|n| n.has_tag_name("text")
                     && matches!(
                         n.attribute("class"),
@@ -9074,7 +9076,7 @@ fn sequence_loop_label_effects_preserve_rule_residuals_and_empty_titles() {
             let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
             assert_eq!(
                 doc.descendants()
-                    .filter(|n| n.has_tag_name("filter"))
+                    .reject(|n| !n.has_tag_name("filter"))
                     .count(),
                 1,
                 "empty title has no filter, keyword still does"
@@ -9159,9 +9161,9 @@ A->>U: Work
         let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
         let labels: Vec<_> = doc
             .descendants()
-            .filter(|n| {
-                n.has_tag_name("text")
-                    && n.attribute("class")
+            .reject(|n| {
+                !n.has_tag_name("text")
+                    || !n.attribute("class")
                         .is_some_and(|c| c == "text" || c.split_whitespace().any(|v| v == "actor"))
             })
             .collect();
@@ -9205,7 +9207,7 @@ A->>U: Work
         }
         assert_eq!(
             doc.descendants()
-                .filter(|n| n.has_tag_name("filter"))
+                .reject(|n| !n.has_tag_name("filter"))
                 .count(),
             if clear { 0 } else { 19 }
         );
@@ -9263,7 +9265,7 @@ A->>B: Work
             let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
             assert_eq!(
                 doc.descendants()
-                    .filter(|n| n.has_tag_name("filter"))
+                    .reject(|n| !n.has_tag_name("filter"))
                     .count(),
                 3
             );
@@ -9378,9 +9380,9 @@ fn sequence_activation_geometry_and_effects_reach_nested_terminals() {
         let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
         let rectangles: Vec<_> = doc
             .descendants()
-            .filter(|n| {
-                n.has_tag_name("rect")
-                    && n.attribute("class")
+            .reject(|n| {
+                !n.has_tag_name("rect")
+                    || !n.attribute("class")
                         .is_some_and(|c| c.starts_with("activation"))
             })
             .collect();
@@ -9437,7 +9439,7 @@ fn sequence_lifeline_effects_reach_all_actor_shapes_and_clear_restores_baseline(
         let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
         let lines: Vec<_> = doc
             .descendants()
-            .filter(|n| n.attribute("data-et") == Some("life-line"))
+            .reject(|n| n.attribute("data-et") != Some("life-line"))
             .collect();
         assert_eq!(lines.len(), 8);
         for line in lines {
@@ -9502,7 +9504,7 @@ fn sequence_lifeline_and_activation_effects_keep_source_ownership_and_residuals(
                 let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
                 let filter_count = doc
                     .descendants()
-                    .filter(|n| n.has_tag_name("filter"))
+                    .reject(|n| !n.has_tag_name("filter"))
                     .count();
                 assert_eq!(
                     filter_count,
@@ -9545,13 +9547,13 @@ fn sequence_control_frame_effect_reaches_each_line_and_separator() {
     let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
     let lines: Vec<_> = doc
         .descendants()
-        .filter(|n| n.attribute("class") == Some("loopLine"))
+        .reject(|n| n.attribute("class") != Some("loopLine"))
         .collect();
     assert_eq!(lines.len(), 5);
     assert!(lines.iter().all(|n| n.attribute("filter").is_some()));
     assert!(
         doc.descendants()
-            .filter(|n| n.attribute("class") == Some("labelBox"))
+            .reject(|n| n.attribute("class") != Some("labelBox"))
             .all(|n| n.attribute("filter").is_none())
     );
 }
@@ -9637,7 +9639,7 @@ fn sequence_control_surfaces_keep_effect_clear_and_paint_independent() {
                 ] {
                     let terminals: Vec<_> = doc
                         .descendants()
-                        .filter(|n| n.attribute("class") == Some(class))
+                        .reject(|n| n.attribute("class") != Some(class))
                         .collect();
                     assert_eq!(terminals.len(), count);
                     for terminal in terminals {
@@ -9652,7 +9654,7 @@ fn sequence_control_surfaces_keep_effect_clear_and_paint_independent() {
                 }
                 assert_eq!(
                     doc.descendants()
-                        .filter(|n| n.has_tag_name("filter"))
+                        .reject(|n| !n.has_tag_name("filter"))
                         .count(),
                     usize::from(!clear_frame) * 4 + usize::from(!clear_keyword)
                 );
@@ -9850,8 +9852,8 @@ fn sequence_neo_shadow_and_participant_paints_are_scoped_and_look_specific() {
         let doc = roxmltree::Document::parse(&svg).expect("Sequence SVG");
         let filters: Vec<_> = doc
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("filter") && node.attribute("id") == Some("merman-drop-shadow")
+            .reject(|node| {
+                !node.has_tag_name("filter") || node.attribute("id") != Some("merman-drop-shadow")
             })
             .collect();
         assert_eq!(filters.len(), usize::from(look == "neo"));
@@ -9867,14 +9869,14 @@ fn sequence_neo_shadow_and_participant_paints_are_scoped_and_look_specific() {
             let definitions: Vec<_> = doc
                 .root_element()
                 .children()
-                .filter(|node| node.has_tag_name("defs"))
+                .reject(|node| !node.has_tag_name("defs"))
                 .collect();
             assert_eq!(
                 definitions.last().unwrap().first_element_child(),
                 Some(*filter)
             );
         }
-        for rect in doc.descendants().filter(|node| node.has_tag_name("rect")) {
+        for rect in doc.descendants().reject(|node| !node.has_tag_name("rect")) {
             let class = rect.attribute("class").unwrap_or("");
             if class.starts_with("actor ") || class.starts_with("activation") || class == "note" {
                 assert_eq!(
@@ -9950,14 +9952,14 @@ fn sequence_neo_participant_type_glyphs_share_band_and_shadow() {
     }
     let footer_names: Vec<_> = doc
         .descendants()
-        .filter(|node| {
-            matches!(
+        .reject(|node| {
+            !matches!(
                 node.attribute("class"),
                 Some("actor-man actor-bottom") | Some("actor actor-bottom")
             )
         })
-        .filter(|node| matches!(node.attribute("name"), Some("boundary" | "C" | "E")))
-        .filter_map(|node| node.attribute("name"))
+        .reject(|node| !matches!(node.attribute("name"), Some("boundary" | "C" | "E")))
+        .flat_map(|node| node.attribute("name"))
         .collect();
     assert_eq!(footer_names, ["boundary", "C", "E"]);
 
@@ -10001,9 +10003,9 @@ fn sequence_neo_participant_type_glyphs_share_band_and_shadow() {
     let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
     let labels: Vec<_> = doc
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("text")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.split_ascii_whitespace().any(|part| part == "actor"))
         })
@@ -10037,7 +10039,7 @@ fn sequence_neo_participant_type_glyphs_share_band_and_shadow() {
     }
     let bodies: Vec<_> = doc
         .descendants()
-        .filter(|node| node.attribute("filter") == Some("url(#merman-drop-shadow)"))
+        .reject(|node| node.attribute("filter") != Some("url(#merman-drop-shadow)"))
         .collect();
     assert_eq!(
         bodies.len(),
@@ -10079,7 +10081,7 @@ fn sequence_actor_glyphs_follow_overlays_and_precede_messages_and_popups() {
                 let children: Vec<_> = doc
                     .root_element()
                     .children()
-                    .filter(|n| n.is_element())
+                    .reject(|n| !n.is_element())
                     .collect();
                 let note = children
                     .iter()
@@ -10155,9 +10157,9 @@ fn sequence_activation_palettes_follow_actor_order_across_creation_and_nesting()
                     roxmltree::Document::parse(&svg).expect("Sequence activation palette SVG");
                 let activations: Vec<_> = doc
                     .descendants()
-                    .filter(|node| {
-                        node.has_tag_name("rect")
-                            && node
+                    .reject(|node| {
+                        !node.has_tag_name("rect")
+                            || !node
                                 .attribute("class")
                                 .is_some_and(|class| class.starts_with("activation"))
                     })
@@ -10360,10 +10362,10 @@ fn sequence_redux_glyph_scalar_stroke_reaches_the_visible_body() {
                 source,
             );
             let raw_doc = roxmltree::Document::parse(&raw).unwrap();
-            for wrapper in raw_doc.descendants().filter(|node| {
-                node.has_tag_name("g")
-                    && node.attribute("name") == Some("A")
-                    && node
+            for wrapper in raw_doc.descendants().reject(|node| {
+                !node.has_tag_name("g")
+                    || node.attribute("name") != Some("A")
+                    || !node
                         .attribute("class")
                         .is_some_and(|class| class.starts_with("actor-man "))
             }) {
@@ -10389,10 +10391,10 @@ fn sequence_redux_glyph_scalar_stroke_reaches_the_visible_body() {
                 let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
                 let wrappers: Vec<_> = doc
                     .descendants()
-                    .filter(|node| {
-                        node.has_tag_name("g")
-                            && node.attribute("name") == Some("A")
-                            && node
+                    .reject(|node| {
+                        !node.has_tag_name("g")
+                            || node.attribute("name") != Some("A")
+                            || !node
                                 .attribute("class")
                                 .is_some_and(|class| class.starts_with("actor-man "))
                     })
@@ -10578,9 +10580,9 @@ fn sequence_actor_labels_and_popups_share_resolved_weight() {
         let doc = roxmltree::Document::parse(&svg).expect("Sequence SVG");
         let texts =
             doc.descendants()
-                .filter(|node| {
-                    node.has_tag_name("text")
-                        && (node.attribute("class").is_some_and(|class| {
+                .reject(|node| {
+                    !node.has_tag_name("text")
+                        || !(node.attribute("class").is_some_and(|class| {
                             class.split_whitespace().any(|part| part == "actor")
                         }) || node
                             .ancestors()
@@ -10622,7 +10624,7 @@ fn sequence_numeric_actor_weight_matches_string_in_popup_measurement_and_bounds(
         let requests = observation
             .requests
             .iter()
-            .filter(|request| request.text == "probe-long-popup-label")
+            .reject(|request| request.text != "probe-long-popup-label")
             .collect::<Vec<_>>();
         assert!(
             requests.len() >= 2,
@@ -10721,8 +10723,8 @@ fn sequence_box_titles_share_measured_height_and_use_actor_font_when_drawn() {
     let doc = roxmltree::Document::parse(&observation.render.svg).expect("Sequence SVG");
     let actors = doc
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect") && node.attribute("class") == Some("actor actor-top")
+        .reject(|node| {
+            !node.has_tag_name("rect") || node.attribute("class") != Some("actor actor-top")
         })
         .collect::<Vec<_>>();
     assert_eq!(actors.len(), 2);
@@ -10735,7 +10737,7 @@ fn sequence_box_titles_share_measured_height_and_use_actor_font_when_drawn() {
     }
     let titles = doc
         .descendants()
-        .filter(|node| node.has_tag_name("text") && node.attribute("class") == Some("text"))
+        .reject(|node| !node.has_tag_name("text") || node.attribute("class") != Some("text"))
         .collect::<Vec<_>>();
     assert_eq!(titles.len(), 3, "one text/tspan pair per title line");
     let mut offsets = Vec::new();
@@ -10764,9 +10766,9 @@ fn sequence_box_titles_share_measured_height_and_use_actor_font_when_drawn() {
     }
     offsets.sort_unstable();
     assert_eq!(offsets, [-13, 0, 13]);
-    for request in observation.requests.iter().filter(|request| {
-        request.text.starts_with("probe-")
-            && request.operation == TextMeasurementOperation::MermaidCalculateTextDimensions
+    for request in observation.requests.iter().reject(|request| {
+        !request.text.starts_with("probe-")
+            || request.operation != TextMeasurementOperation::MermaidCalculateTextDimensions
     }) {
         assert_eq!(
             f64::from_bits(request.font_size_bits),
@@ -10860,7 +10862,7 @@ fn sequence_box_wraps_title_before_measurement_and_emission() {
     assert_eq!(actor.attribute("y"), Some("82"));
     let titles = doc
         .descendants()
-        .filter(|node| node.has_tag_name("text") && node.attribute("class") == Some("text"))
+        .reject(|node| !node.has_tag_name("text") || node.attribute("class") != Some("text"))
         .collect::<Vec<_>>();
     assert_eq!(titles.len(), 3);
     let lines = titles
@@ -10881,7 +10883,7 @@ fn sequence_box_wraps_title_before_measurement_and_emission() {
         observation
             .requests
             .iter()
-            .filter(|request| { request.text.starts_with("probe-") })
+            .reject(|request| { !request.text.starts_with("probe-") })
             .all(|request| request.phase == TextMeasurementPhase::SvgBBox
                 && request.operation == TextMeasurementOperation::MermaidCalculateTextDimensions)
     );
@@ -10992,7 +10994,7 @@ fn sequence_family_fonts_match_measurement_and_svg_with_falsy_or_string_global_s
             let requests = observation
                 .requests
                 .iter()
-                .filter(|request| request.text.contains(probe))
+                .reject(|request| !request.text.contains(probe))
                 .collect::<Vec<_>>();
             assert!(!requests.is_empty(), "{config}: {probe} must be measured");
             for request in &requests {
@@ -11010,9 +11012,9 @@ fn sequence_family_fonts_match_measurement_and_svg_with_falsy_or_string_global_s
             );
             let texts = doc
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("text")
-                        && node
+                .reject(|node| {
+                    !node.has_tag_name("text")
+                        || !node
                             .attribute("class")
                             .is_some_and(|value| value.split_whitespace().any(|part| part == class))
                 })
@@ -11071,9 +11073,9 @@ fn sequence_entities_emit_one_layer_without_creating_markup_or_extra_rows() {
         );
         let rows = |class: &str| -> Vec<String> {
             doc.descendants()
-                .filter(|node| {
-                    node.has_tag_name("text")
-                        && node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.has_tag_name("text")
+                        || !node.attribute("class").is_some_and(|classes| {
                             if class == "actor" {
                                 classes.split_whitespace().any(|part| part == "actor")
                             } else {
@@ -11083,11 +11085,11 @@ fn sequence_entities_emit_one_layer_without_creating_markup_or_extra_rows() {
                 })
                 .map(|node| {
                     node.descendants()
-                        .filter(|child| child.is_text())
-                        .filter_map(|child| child.text())
+                        .reject(|child| !child.is_text())
+                        .flat_map(|child| child.text())
                         .collect::<String>()
                 })
-                .filter(|text| text != "B" && text != "ok")
+                .reject(|text| text == "B" || text == "ok")
                 .collect()
         };
         for class in ["actor", "text"] {
@@ -11136,10 +11138,10 @@ fn sequence_entities_measure_the_emitted_text_with_resolved_weight() {
                 let requests: Vec<_> = observation
                     .requests
                     .iter()
-                    .filter(|request| {
-                        request.phase == TextMeasurementPhase::SvgBBox
-                            && request.operation == operation
-                            && expected.contains(&request.text.as_str())
+                    .reject(|request| {
+                        request.phase != TextMeasurementPhase::SvgBBox
+                            || request.operation != operation
+                            || !expected.contains(&request.text.as_str())
                     })
                     .collect();
                 assert!(!requests.is_empty(), "{encoded}/{weight}/{operation:?}");
@@ -11162,9 +11164,9 @@ fn sequence_entities_measure_the_emitted_text_with_resolved_weight() {
             let layout_requests: Vec<_> = observation
                 .requests
                 .iter()
-                .filter(|request| {
-                    request.phase == TextMeasurementPhase::SvgBBox
-                        && request.operation == TextMeasurementOperation::TspanBBoxWidth
+                .reject(|request| {
+                    request.phase != TextMeasurementPhase::SvgBBox
+                        || request.operation != TextMeasurementOperation::TspanBBoxWidth
                 })
                 .collect();
             assert!(
@@ -11177,16 +11179,16 @@ fn sequence_entities_measure_the_emitted_text_with_resolved_weight() {
             for class in ["messageText", "noteText"] {
                 let rows: Vec<_> = doc
                     .descendants()
-                    .filter(|node| {
-                        node.has_tag_name("text") && node.attribute("class") == Some(class)
+                    .reject(|node| {
+                        !node.has_tag_name("text") || node.attribute("class") != Some(class)
                     })
                     .collect();
                 let text: Vec<String> = rows
                     .iter()
                     .map(|node| {
                         node.descendants()
-                            .filter(|child| child.is_text())
-                            .filter_map(|child| child.text())
+                            .reject(|child| !child.is_text())
+                            .flat_map(|child| child.text())
                             .collect()
                     })
                     .collect();

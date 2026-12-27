@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[path = "native_memory/allocator.rs"]
 mod allocator;
 
@@ -170,7 +172,7 @@ fn read_request() -> Result<ProbeRequest, String> {
         .map_err(|error| format!("failed to read request: {error}"))?;
     if bytes.len() as u64 > MAX_REQUEST_BYTES
         || bytes.last() != Some(&b'\n')
-        || bytes.iter().filter(|byte| **byte == b'\n').count() != 1
+        || bytes.iter().reject(|byte| **byte != b'\n').count() != 1
         || bytes.contains(&b'\r')
     {
         return Err("request must be one LF-terminated JSON line of at most 4096 bytes".into());

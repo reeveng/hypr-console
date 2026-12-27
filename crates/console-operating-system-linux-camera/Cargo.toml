@@ -1,0 +1,33 @@
+[package]
+name = "console-operating-system-linux-camera"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux camera capabilities and the frame stream they grant."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-actor.workspace = true
+console-concurrency.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-effect.workspace = true
+console-core-external-programs.workspace = true
+console-core-geometry.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-pixel-buffers.workspace = true
+console-core-portable-pixmap-files = { workspace = true, features = ["stream"] }
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+console-program-lifetime.workspace = true
+console-waiting.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+console-core-portable-network-graphics-files.workspace = true
+
+[dependencies]

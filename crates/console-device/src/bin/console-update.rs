@@ -2,11 +2,13 @@
 //!
 //! While GitHub lists the migration release as latest, fetch its canonical counterpart.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::ffi::{OsStr, OsString};
@@ -30,12 +32,12 @@ use console_device::update_menu::{
   self, Hex, LocalUpdates, PreviousRelease, ReleaseSlot, UndoFault, UpdateError, checked, hex,
   output, undo_target,
 };
-use console_operating_system_linux::program_runtime::commands::finished;
-use console_operating_system_linux::program_runtime::for_each;
-use console_operating_system_linux::unix_stream::{LocalSocket, bind_address};
-use console_operating_system_process_supervision_local::forked;
+use console_operating_system::program_runtime::commands::finished;
+use console_operating_system::program_runtime::for_each;
+use console_operating_system::unix_stream::{LocalSocket, bind_address};
+use console_operating_system::program_lifetime::forked;
 use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::wall_clock::SystemWallClock;
 use console_program_contract::ExitStatus;
 use console_waiting::clock::SystemMonotonicClock;
 
@@ -95,6 +97,7 @@ enum Request {
   ConfigureApproval(approval::Configuration),
   DesktopApproval(approval::Input),
   VerifyApproval(approval::Input),
+  SystemPackages,
 }
 
 enum Validation {
@@ -139,9 +142,20 @@ struct Switch {
 }
 
 fn main() -> ExitCode {
+  let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+
+  match arguments.first().and_then(|argument| argument.to_str()) {
+    Some("--guard-system-upgrade") => {
+      let Ok(code) = system_upgrade::guard();
+
+      return code;
+    }
+    Some(_) | None => {}
+  }
+
   let Ok(caller) = LocalPlaces::run(console_core_places::sudo_invoker());
 
-  match run(caller.as_deref()) {
+  match run(caller.as_deref(), &arguments) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       eprintln!("console-update: {fault}");
@@ -153,61 +167,71 @@ fn main() -> ExitCode {
 fn parse_request(arguments: &[OsString]) -> Result<Request, UpdateError> {
   match arguments {
     [] => Ok(Request::Latest),
-    [word] => match word.to_str() {
-      Some("--help") => Ok(Request::Help),
-      Some("--check") => Ok(Request::Check),
-      Some(update_menu::PROMPT_ARGUMENT) => Ok(Request::Prompt),
-      Some(update_menu::AVAILABLE_UPDATE) => Ok(Request::AvailableUpdate),
-      Some("--rollback") => Ok(Request::Rollback),
-      Some("--rollback-status") => Ok(Request::RollbackStatus),
-      Some("--enroll-pattern") => Ok(Request::EnrollPattern),
-      Some("--forget-pattern") => Ok(Request::ForgetPattern),
-      Some("--pattern-status") => Ok(Request::PatternStatus),
-      Some("--approval-status") => Ok(Request::ApprovalStatus),
-      Some("--install-with-pattern") => Ok(Request::DesktopApproval(approval::Input::Pattern)),
-      Some("--install-with-approval") => Ok(Request::DesktopApproval(approval::Input::Selected)),
-      Some(SYSTEM_UPGRADE_ARGUMENT) => {
-        Ok(Request::DesktopApproval(approval::Input::SystemUpgrade))
-      }
-      Some("--verify-system-upgrade") => {
-        Ok(Request::VerifyApproval(approval::Input::SystemUpgrade))
-      }
-      Some("--verify-pattern-request") => Ok(Request::VerifyApproval(approval::Input::Pattern)),
-      Some("--verify-approval-request") => Ok(Request::VerifyApproval(approval::Input::Selected)),
-      Some(tag) => match version(tag) {
-        Ok(_version) => Ok(Request::Tag(tag.to_owned())),
-        Err(InvalidVersion) => Err(UpdateError::from(USAGE)),
-      },
-      None => Err(UpdateError::from(USAGE)),
-    },
-    [flag, operand] => match (flag.to_str(), operand.to_str()) {
-      (Some("--allow-update-method"), Some(key)) => {
-        let Ok(found) = UpdateAuthentication::from_key(key);
-        let method = found.ok_or(USAGE)?;
-        Ok(Request::ConfigureApproval(approval::Configuration::Allow(
-          method,
-        )))
-      }
-      (Some("--disallow-update-method"), Some(key)) => {
-        let Ok(found) = UpdateAuthentication::from_key(key);
-        let method = found.ok_or(USAGE)?;
-        Ok(Request::ConfigureApproval(
-          approval::Configuration::Disallow(method),
-        ))
-      }
-      (Some("--undo"), Some(target)) => {
-        let _slot = undo_target(target)?;
-        Ok(Request::Undo(target.to_owned()))
-      }
-      _ => Err(UpdateError::from(USAGE)),
-    },
+    [word] => parse_option(word),
+    [flag, operand] => parse_with_operand(flag, operand),
     [_, _, _, ..] => Err(UpdateError::from(USAGE)),
   }
 }
 
-fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
-  let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-  let mut request = parse_request(&arguments)?;
+fn parse_option(word: &OsStr) -> Result<Request, UpdateError> {
+  match word.to_str() {
+    Some("--help") => Ok(Request::Help),
+    Some("--check") => Ok(Request::Check),
+    Some(update_menu::PROMPT_ARGUMENT) => Ok(Request::Prompt),
+    Some(update_menu::AVAILABLE_UPDATE) => Ok(Request::AvailableUpdate),
+    Some("--rollback") => Ok(Request::Rollback),
+    Some("--rollback-status") => Ok(Request::RollbackStatus),
+    Some("--enroll-pattern") => Ok(Request::EnrollPattern),
+    Some("--forget-pattern") => Ok(Request::ForgetPattern),
+    Some("--pattern-status") => Ok(Request::PatternStatus),
+    Some("--approval-status") => Ok(Request::ApprovalStatus),
+    Some("--install-with-pattern") => Ok(Request::DesktopApproval(approval::Input::Pattern)),
+    Some("--install-with-approval") => Ok(Request::DesktopApproval(approval::Input::Selected)),
+    Some(SYSTEM_UPGRADE_ARGUMENT) => {
+      Ok(Request::DesktopApproval(approval::Input::SystemUpgrade))
+    }
+    Some("--verify-system-upgrade") => {
+      Ok(Request::VerifyApproval(approval::Input::SystemUpgrade))
+    }
+    Some("--system-packages") => Ok(Request::SystemPackages),
+    Some("--verify-pattern-request") => Ok(Request::VerifyApproval(approval::Input::Pattern)),
+    Some("--verify-approval-request") => Ok(Request::VerifyApproval(approval::Input::Selected)),
+    Some(tag) => match version(tag) {
+      Ok(_version) => Ok(Request::Tag(tag.to_owned())),
+      Err(InvalidVersion) => Err(UpdateError::from(USAGE)),
+    },
+    None => Err(UpdateError::from(USAGE)),
+  }
+}
+
+fn parse_with_operand(flag: &OsStr, operand: &OsStr) -> Result<Request, UpdateError> {
+  match (flag.to_str(), operand.to_str()) {
+    (Some("--allow-update-method"), Some(key)) => {
+      configure_method(key, approval::Configuration::Allow)
+    }
+    (Some("--disallow-update-method"), Some(key)) => {
+      configure_method(key, approval::Configuration::Disallow)
+    }
+    (Some("--undo"), Some(target)) => {
+      let _slot = undo_target(target)?;
+      Ok(Request::Undo(target.to_owned()))
+    }
+    _ => Err(UpdateError::from(USAGE)),
+  }
+}
+
+fn configure_method(
+  key: &str,
+  change: fn(UpdateAuthentication) -> approval::Configuration,
+) -> Result<Request, UpdateError> {
+  let Ok(found) = UpdateAuthentication::from_key(key);
+  let method = found.ok_or(USAGE)?;
+
+  Ok(Request::ConfigureApproval(change(method)))
+}
+
+fn run(caller: Option<&OsStr>, arguments: &[OsString]) -> Result<(), UpdateError> {
+  let request = parse_request(arguments)?;
   let Ok(live) = console_repository::LocalFiles::run(console_repository::release_root());
 
   match request {
@@ -229,9 +253,18 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::ApprovalStatus
     | Request::ConfigureApproval(_)
     | Request::DesktopApproval(_)
-    | Request::VerifyApproval(_) => {}
+    | Request::VerifyApproval(_)
+    | Request::SystemPackages => {}
   }
 
+  run_as_root(caller, request, live)
+}
+
+fn run_as_root(
+  caller: Option<&OsStr>,
+  mut request: Request,
+  live: &Path,
+) -> Result<(), UpdateError> {
   require_root()?;
 
   let submitted = match request {
@@ -254,7 +287,8 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::ForgetPattern
     | Request::PatternStatus
     | Request::ApprovalStatus
-    | Request::ConfigureApproval(_) => None,
+    | Request::ConfigureApproval(_)
+    | Request::SystemPackages => None,
   };
   let releases = Path::new(RELEASES);
   prepare_release_directory(releases)?;
@@ -283,7 +317,8 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::ForgetPattern
     | Request::ConfigureApproval(_)
     | Request::DesktopApproval(_)
-    | Request::VerifyApproval(_) => {}
+    | Request::VerifyApproval(_)
+    | Request::SystemPackages => {}
   }
 
   let lock_address = SocketAddr::from_abstract_name(b"console/update")?;
@@ -293,6 +328,7 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     Request::EnrollPattern => return approval::enroll(releases),
     Request::ForgetPattern => return approval::forget(releases),
     Request::ConfigureApproval(change) => return approval::configure(releases, change),
+    Request::SystemPackages => return system_upgrade::automatic(releases),
     Request::Help
     | Request::Prompt
     | Request::AvailableUpdate
@@ -340,7 +376,8 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::ApprovalStatus
     | Request::ConfigureApproval(_)
     | Request::DesktopApproval(_)
-    | Request::VerifyApproval(_) => {}
+    | Request::VerifyApproval(_)
+    | Request::SystemPackages => {}
   }
 
   match pending {
@@ -366,7 +403,7 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
 }
 
 fn require_root() -> Result<(), UpdateError> {
-  match Validation::from(rustix::process::geteuid().is_root()) {
+  match Validation::from(console_operating_system::files::effective_user_is_root()) {
     Validation::Accepted => Ok(()),
     Validation::Rejected => Err(UpdateError::from("run console-update as root")),
   }
@@ -380,6 +417,10 @@ fn from_desktop(caller: Option<&OsStr>, input: approval::Input) -> Result<(), Up
     Some(_) | None => return Err(denied()),
   }
 
+  send_approval(input)
+}
+
+fn send_approval(input: approval::Input) -> Result<(), UpdateError> {
   let updater = match input {
     approval::Input::SystemUpgrade => SYSTEM_UPGRADE_HELPER,
     approval::Input::Pattern | approval::Input::Selected => {
@@ -417,6 +458,10 @@ fn prepare_release_directory(releases: &Path) -> Result<(), UpdateError> {
     },
   }
 
+  prepare_release_directory_continued(releases)
+}
+
+fn prepare_release_directory_continued(releases: &Path, ) -> Result<(), UpdateError> {
   let metadata = LocalFiles::run(filesystem::link_metadata(releases))?;
   let private = metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o077 == 0;
 
@@ -438,6 +483,14 @@ fn resumable_tag(
     Direction::Apply => {}
   }
 
+  resumable_tag_continued(live, releases, change)
+}
+
+fn resumable_tag_continued(
+  live: &Path,
+  releases: &Path,
+  change: &Switch,
+) -> Result<Option<String>, UpdateError> {
   let head = checkout_revision(live)?;
   let target = match Equality::from(head.as_deref() == Some(change.after.as_str())) {
     Equality::Equal => live.to_owned(),
@@ -446,7 +499,7 @@ fn resumable_tag(
   let release = marker(&target)?;
   Ok(
     release
-      .filter(|(_, revision)| *revision == change.after)
+      .reject(|(_, revision)| *revision != change.after)
       .map(|(tag, _)| tag),
   )
 }
@@ -487,6 +540,9 @@ fn request_release(
       return restore_release(live, releases, saved.trim());
     }
     Request::Undo(target) => return undo(live, releases, target),
+    Request::SystemPackages => {
+      return Err(UpdateError::from("system software is updated on its own"));
+    }
     Request::Tag(tag) => Some(tag.as_str()),
     Request::Latest
     | Request::Check
@@ -631,6 +687,14 @@ fn check_release_layout(
     }
   }
 
+  check_release_layout_continued(live, release, installed)
+}
+
+fn check_release_layout_continued(
+  live: &Path,
+  release: &Release,
+  installed: Option<&(String, String)>,
+) -> Result<(), UpdateError> {
   let offered = version(&release.tag).map_err(|_| "invalid offered release tag")?;
   let compatible = offered >= FIRST_SHARED_RELEASE
     || (live == Path::new(console_repository::DEVICE_ROOT) && installed.is_some());
@@ -765,7 +829,7 @@ fn notify_update(tag: &str) -> Result<Delivery, UpdateError> {
   }
 
   let body = format!("{tag} is available. Open Console Updates to choose when to install it.");
-  let options = console_notifications::delivery::Options {
+  let options = console_notifications_client::delivery::Options {
     app_name: Some("Console Updates"),
     expire_ms: Some(0),
     ..Default::default()
@@ -865,7 +929,7 @@ fn fetch_release(tag: Option<&str>) -> Result<release_metadata::GitHubRelease, U
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
-  let request = console_operating_system_linux::Effect::run(forked(), &mut metadata)?;
+  let request = console_operating_system::Effect::run(forked(), &mut metadata)?;
   let response = finished(request, None)?;
 
   match response.status {
@@ -908,7 +972,7 @@ fn parse_release(
   let mut uploaded = published
     .assets
     .into_iter()
-    .filter(|asset| asset.name == CONSOLE_BUNDLE && asset.state == "uploaded");
+    .reject(|asset| asset.name != CONSOLE_BUNDLE || asset.state != "uploaded");
   let asset = uploaded.next().ok_or(unsuitable)?;
 
   match Presence::from(uploaded.next().is_some()) {
@@ -1080,10 +1144,10 @@ impl ProgressNotice {
       expire_ms,
     }: Progress<'_>,
   ) -> Result<(), Never> {
-    let options = console_notifications::delivery::Options {
+    let options = console_notifications_client::delivery::Options {
       app_name: Some("Console Updates"),
       expire_ms,
-      id_output: console_notifications::delivery::IdOutput::Requested,
+      id_output: console_notifications_client::delivery::IdOutput::Requested,
       replace_id: self.id,
       ..Default::default()
     };
@@ -1255,7 +1319,7 @@ fn bundle_members(listing: &str) -> Result<BTreeMap<BundleMember<'_>, u64>, Upda
   for line in listing.lines() {
     let (member, size) = bundle_entry(line)?;
     let count = u32::try_from(members.len())?;
-    total = total.saturating_add(size);
+    total = total.within_limits_add(size);
 
     match (
       count.cmp(&MAX_BUNDLE_MEMBERS),
@@ -1371,10 +1435,10 @@ fn extract_bundle_members(
     let file = LocalFiles::run(filesystem::link_metadata(unpacked.join(entry)))?;
 
     match (
-      rustix::fs::FileType::from_raw_mode(file.mode()),
+      file.is_file().then_some(()),
       file.len().cmp(expected),
     ) {
-      (rustix::fs::FileType::RegularFile, std::cmp::Ordering::Equal) => {}
+      (Some(()), std::cmp::Ordering::Equal) => {}
       (_, _) => {
         return Err(UpdateError::from(format!(
           "bundle member {:?} differs from its listing",
@@ -1611,6 +1675,10 @@ fn prepare_configuration_directory(path: &Path) -> Result<(), UpdateError> {
     },
   }
 
+  prepare_configuration_directory_continued(path)
+}
+
+fn prepare_configuration_directory_continued(path: &Path, ) -> Result<(), UpdateError> {
   let metadata = LocalFiles::run(filesystem::link_metadata(path))?;
   let writable_by_root = metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
 
@@ -1672,43 +1740,9 @@ fn switch_effect(
         |mut command| check_desktop_health(command.args([console, "health"])),
       )))
     }
-    SwitchEffect::ReadLiveRevision => {
-      let current = checkout_revision(live)?;
-      let observed = match (
-        current.as_deref() == Some(change.after.as_str()),
-        &change.before,
-      ) {
-        (true, Some(_)) => LiveRevision::Requested,
-        (true, None) => LiveRevision::FirstRelease,
-        (false, _) => LiveRevision::Other,
-      };
-
-      Ok(Report::Observed(observed))
-    }
-    SwitchEffect::RecordRestore => {
-      eprintln!("The release did not pass verification. Restoring the previous release.");
-      remember_held(live, releases)?;
-      change.direction = Direction::Restore;
-      change.record(releases)?;
-
-      Ok(Report::RestoreRecorded)
-    }
-    SwitchEffect::Restore => {
-      let before = change
-        .before
-        .as_deref()
-        .ok_or("the first release has no previous checkout")?;
-      activate(
-        live,
-        other,
-        Revisions {
-          wanted: before,
-          previous: Some(&change.after),
-        },
-      )?;
-
-      Ok(Report::Restored)
-    }
+    SwitchEffect::ReadLiveRevision => observe_revision(live, change),
+    SwitchEffect::RecordRestore => record_restore(live, releases, change),
+    SwitchEffect::Restore => restore_checkout(live, other, change),
     SwitchEffect::Finalize(outcome) => {
       finalize_switch(releases, other, change, outcome)?;
 
@@ -1717,12 +1751,52 @@ fn switch_effect(
   }
 }
 
+fn observe_revision(live: &Path, change: &Switch) -> Result<Report, UpdateError> {
+  let current = checkout_revision(live)?;
+  let observed = match (
+    current.as_deref() == Some(change.after.as_str()),
+    &change.before,
+  ) {
+    (true, Some(_)) => LiveRevision::Requested,
+    (true, None) => LiveRevision::FirstRelease,
+    (false, _) => LiveRevision::Other,
+  };
+
+  Ok(Report::Observed(observed))
+}
+
+fn record_restore(live: &Path, releases: &Path, change: &mut Switch) -> Result<Report, UpdateError> {
+  eprintln!("The release did not pass verification. Restoring the previous release.");
+  remember_held(live, releases)?;
+  change.direction = Direction::Restore;
+  change.record(releases)?;
+
+  Ok(Report::RestoreRecorded)
+}
+
+fn restore_checkout(live: &Path, other: &Path, change: &Switch) -> Result<Report, UpdateError> {
+  let before = change
+    .before
+    .as_deref()
+    .ok_or("the first release has no previous checkout")?;
+  activate(
+    live,
+    other,
+    Revisions {
+      wanted: before,
+      previous: Some(&change.after),
+    },
+  )?;
+
+  Ok(Report::Restored)
+}
+
 fn check_desktop_health(command: &mut Command) -> Result<(), UpdateError> {
   command
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
-  let child = console_operating_system_linux::Effect::run(forked(), command)?;
+  let child = console_operating_system::Effect::run(forked(), command)?;
   let health = finished(child, None)?;
 
   match health.status {
@@ -1770,7 +1844,7 @@ fn finalize_switch(
       };
       LocalFiles::run(filesystem::remove_file(releases.join(PENDING)))?;
 
-      match retire.filter(|saved| saved.trim() != change.slot) {
+      match retire.reject(|saved| saved.trim() == change.slot) {
         Some(saved) => {
           retire_release(releases, saved.trim())?;
         }
@@ -1919,7 +1993,7 @@ fn desktop_command() -> Result<Command, UpdateError> {
   let user = account
     .split(':')
     .next()
-    .filter(|user| !user.is_empty())
+    .reject(|user| user.is_empty())
     .ok_or("the desktop account was not found")?;
   let Ok(mut command) = Program::Runuser.command();
   let Ok(env) = Program::Env.name();
@@ -2005,10 +2079,42 @@ impl ::core::convert::From<bool> for DirectoryKind {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   const TAG: &str = "console-v0.2.0";
   const DIGEST: &str = "aaaaaaaabbbbbbbbccccccccddddddddeeeeeeeeffffffff0000000011111111";
+
+  #[test]
+  fn update_requests_require_the_right_number_of_arguments() {
+    assert!(matches!(parse_request(&[]), Ok(Request::Latest)));
+    assert!(matches!(
+      parse_request(&[OsString::from("--system-packages")]),
+      Ok(Request::SystemPackages)
+    ));
+    assert!(matches!(
+      parse_request(&[OsString::from("--verify-system-upgrade")]),
+      Ok(Request::VerifyApproval(approval::Input::SystemUpgrade))
+    ));
+    assert!(matches!(
+      parse_request(&["--allow-update-method", "password"].map(OsString::from)),
+      Ok(Request::ConfigureApproval(approval::Configuration::Allow(
+        UpdateAuthentication::Password
+      )))
+    ));
+  }
+
+  #[test]
+  fn malformed_update_requests_return_usage() {
+    for arguments in [
+      vec!["--allow-update-method"],
+      vec!["--system-packages", "extra"],
+      vec!["--undo", "one", "two"],
+    ] {
+      let words: Vec<_> = arguments.into_iter().map(OsString::from).collect();
+      assert!(matches!(parse_request(&words), Err(fault) if fault.to_string() == USAGE));
+    }
+  }
 
   fn release_metadata(tag: &str) -> Result<serde_json::Value, Never> {
     Ok(serde_json::json!({
@@ -2227,6 +2333,10 @@ mod tests {
       );
     }
 
+    the_release_parser_rejects_unsafe_or_ambiguous_metadata_continued()
+  }
+
+  fn the_release_parser_rejects_unsafe_or_ambiguous_metadata_continued() -> Result<(), UpdateError> {
     let Ok(mut metadata) = release_metadata(TAG);
     let assets = metadata
       .get_mut("assets")
@@ -2319,7 +2429,7 @@ mod tests {
     assert_eq!(members.get(&BundleMember("bin/console")), Some(&4));
 
     let duplicate = format!("{regular}\n{regular}");
-    let oversized = MAX_EXPANDED_BUNDLE_BYTES.saturating_add(1);
+    let oversized = MAX_EXPANDED_BUNDLE_BYTES.within_limits_add(1);
     let large = format!("-rw-r--r-- 0/0 {oversized} 2026-01-01 00:01 revision");
 
     for rejected in [

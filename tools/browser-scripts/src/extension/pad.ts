@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { pipe } from "effect/Function";
 
-import { when } from "../decision";
+import { reject, rejectSome, when } from "../decision";
 import type { Answers, BrowserApi, MessageOf } from "./api";
 
 type Way = "u" | "r" | "d" | "l";
@@ -81,7 +81,7 @@ interface PadState {
   card: Card | null;
   found: { readonly query: string; readonly many: number; at: number } | null;
   pointer: { readonly x: number; readonly y: number } | null;
-  noting: number | undefined;
+  noting: ReturnType<typeof setTimeout> | undefined;
 }
 
 declare global {
@@ -185,7 +185,7 @@ function styles() {
 function attached(root: ShadowRoot): ShadowRoot {
   pipe(
     Option.fromNullishOr(state.host),
-    Option.filter((host) => !host.isConnected),
+    rejectSome((host) => host.isConnected),
     Option.map((host) => (document.body ?? document.documentElement).appendChild(host)),
   )
   return root
@@ -303,22 +303,22 @@ const visibleStyle = (element: PageElement) => {
 
 const seen = (element: PageElement | null) => pipe(
   Option.fromNullishOr(element),
-  Option.filter((node) => node.isConnected && !node.disabled && node.getAttribute("aria-hidden") !== "true"),
+  rejectSome((node) => !node.isConnected || !!node.disabled || node.getAttribute("aria-hidden") === "true"),
   Option.flatMap((node) => pipe(
     Option.liftPredicate(inViewport)(node.getBoundingClientRect()),
-    Option.filter(() => visibleStyle(node)),
+    rejectSome<DOMRect>(() => !visibleStyle(node)),
   )),
 )
 
 function pressable(): Item[] {
   const found = Array.from(document.querySelectorAll<PageElement>(PRESSABLE)).flatMap((element) => pipe(
     seen(element),
-    Option.filter(() => !state.host?.contains(element)),
+    rejectSome<DOMRect>(() => state.host?.contains(element) === true),
     Option.map((rect) => ({ element, rect })),
     Option.toArray,
   ))
   // Prefer the inner target when a larger target covers the same place.
-  return found.filter(({ element, rect }) => !found.some((other) =>
+  return reject(found, ({ element, rect }) => found.some((other) =>
     other.element !== element && element.contains(other.element) &&
     Math.abs(other.rect.width - rect.width) < 6 && Math.abs(other.rect.height - rect.height) < 6
   )).sort((one, two) => one.rect.top - two.rect.top || one.rect.left - two.rect.left)
@@ -338,16 +338,17 @@ const deeds = () => [
 ]
 
 const hintCopy = {
-  take: { instruction: "Press what is written on it", dismiss: "Y for a new tab · B to put them away" },
+  take: { instruction: "Press what is written on it", dismiss: "Press Y for a new tab. Press B to put them away." },
   new: { instruction: "Open in a new tab", dismiss: "Y or B puts them away" },
 }
 const targetMark = (mark: TargetMark | DeedMark): mark is TargetMark => mark.target !== undefined
+const targets = (hint: Hints) => hint.marks.flatMap((mark) => targetMark(mark) ? [mark] : [])
 
 async function hints(mode: HintMode) {
   const [root, wasm] = await Promise.all([surface(), logic()])
   away()
   const items = Match.value(mode).pipe(
-    Match.when("new", () => pressable().filter(({ element }) => element.closest("a[href]") !== null)),
+    Match.when("new", () => reject(pressable(), ({ element }) => element.closest("a[href]") === null)),
     Match.when("take", pressable),
     Match.exhaustive,
   )
@@ -393,7 +394,7 @@ function away() {
   const previous = state.hints
   state.hints = null
   for (const hint of Option.toArray(Option.fromNullishOr(previous))) {
-    hint.marks.filter(targetMark).forEach(({ node }) => node.remove())
+    targets(hint).forEach(({ node }) => node.remove())
     hint.bar.remove()
   }
 }
@@ -408,7 +409,7 @@ function again() {
 
 function typed(hint: Hints, way: Way) {
   const proposed = hint.typed + way
-  const matching = hint.marks.filter((mark) => mark.label.startsWith(proposed))
+  const matching = reject(hint.marks, (mark) => !mark.label.startsWith(proposed))
   hint.typed = pipe(when(matching.length > 0), Option.match({
     onSome: () => proposed, onNone: () => "",
   }))
@@ -425,7 +426,7 @@ function typed(hint: Hints, way: Way) {
       onNone: () => hint.marks.forEach(({ label, node, wrote }) => {
         const shown = label.startsWith(hint.typed)
         node.classList.toggle("gone", !shown)
-        for (const content of Option.toArray(Option.filter(Option.some(wrote), () => shown))) {
+        for (const content of Option.toArray(Option.map(when(shown), () => wrote))) {
           content.replaceChildren(...drawn(label, hint.typed).childNodes)
         }
       }),
@@ -497,7 +498,7 @@ const owns = (node: Element | null): node is HTMLElement =>
 function take(element: PageElement, mode: HintMode) {
   const link = pipe(
     Option.fromNullishOr(element.closest<HTMLAnchorElement>("a[href]")?.href),
-    Option.filter((url) => mode === "new" && url.length > 0),
+    rejectSome((url) => mode !== "new" || url.length === 0),
   )
   pipe(link, Option.match({
     onSome: (url) => {
@@ -561,7 +562,7 @@ async function raise(asked: CardRequest) {
   const card: Card = { node, list, field, rows: [], at: 0 }
   state.card = card
   const choices = await asked.rows()
-  for (const current of Option.toArray(Option.filter(Option.some(card), () => state.card === card))) {
+  for (const current of Option.toArray(Option.map(when(state.card === card), () => card))) {
     rows(current, choices)
     field?.focus({ preventScroll: true })
     current.at = Math.max(0, choices.findIndex((choice) => choice.key === asked.standing))
@@ -577,7 +578,7 @@ function rows(card: Card, choices: readonly CardRow[]) {
       onNone: () => "says",
     }))
     node.appendChild(make("span", label, row.says))
-    for (const aside of Option.toArray(Option.filter(Option.fromNullishOr(row.aside), (text) => text.length > 0))) {
+    for (const aside of Option.toArray(pipe(Option.fromNullishOr(row.aside), rejectSome((text) => text.length === 0)))) {
       node.appendChild(make("span", "aside", aside))
     }
     node.addEventListener("click", (event) => {
@@ -597,7 +598,7 @@ function mark(card: Card) {
 
 function step(card: Card, by: number) {
   const count = card.rows.length
-  for (const total of Option.toArray(Option.filter(Option.some(count), (size) => size > 0))) {
+  for (const total of Option.toArray(Option.map(when(count > 0), () => count))) {
     card.at = (card.at + by + total) % total
     mark(card)
   }
@@ -713,7 +714,7 @@ async function saying() {
       make("span", "says", found.query),
       tap("↑", "the match before this one", () => next(found, -1)),
       tap("↓", "the next match", () => next(found, 1)),
-      make("span", "quiet", "↑ ↓ for the next one · B when you are done"),
+      make("span", "quiet", "Press ↑ or ↓ to move. Press B when you are done."),
       tap("×", "done looking", unfind),
     )
   }
@@ -762,7 +763,7 @@ function back() {
     Match.when("find", unfind),
     Match.when("page", () => pipe(
       Option.fromNullishOr(document.activeElement),
-      Option.filter(owns),
+      Option.flatMap(Option.liftPredicate(owns)),
       Option.match({
         onSome: (active) => active.blur(),
         onNone: () => pipe(Option.fromNullishOr(state.standing), Option.match({
@@ -866,7 +867,7 @@ function mousemove(event: MouseEvent) {
   const point = { x: event.clientX, y: event.clientY }
   pipe(
     Option.fromNullishOr(state.pointer),
-    Option.filter(() => state.standing !== null),
+    rejectSome(() => state.standing === null),
     Option.match({
       onSome: (pointer) => {
         const distance = Math.abs(point.x - pointer.x) + Math.abs(point.y - pointer.y)
@@ -886,7 +887,7 @@ function moved() {
       requestAnimationFrame(() => {
         movement = "ready"
         for (const hint of Option.toArray(Option.fromNullishOr(state.hints))) {
-          const visible = hint.marks.filter(targetMark).flatMap((mark) => {
+          const visible = targets(hint).flatMap((mark) => {
             const rect = seen(mark.target)
             mark.node.classList.toggle("gone", Option.isNone(rect))
             return pipe(rect, Option.map((bounds) => { mark.rect = bounds; return mark }), Option.toArray)

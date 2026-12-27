@@ -2,6 +2,7 @@
 //! durations, Cues, SeekHead, Info with Duration. Output must be `Write + Seek` (sizes and the
 //! SeekHead are back-patched on [`MkvWriter::finish`]).
 
+use console_core_iteration::reject::*;
 use std::io::{Seek, SeekFrom, Write};
 
 use crate::ebml::{write_id, write_size, write_unknown_size};
@@ -258,7 +259,7 @@ impl<W: Write + Seek> MkvWriter<W> {
         self.end_ns = self.end_ns.max(dur_end).max(pts_ns);
         let is_video = spec.kind == TrackKind::Video;
         let lacing = spec.kind == TrackKind::Audio && self.opts.lacing != LacingMode::None;
-        let explicit_dur = duration_ns.filter(|&d| Some(d) != spec.default_duration_ns);
+        let explicit_dur = duration_ns.reject(|&d| Some(d) == spec.default_duration_ns);
         let start_new = match self.cluster_ts {
             None => true,
             Some(cts) => {
@@ -430,6 +431,7 @@ impl<W: Write + Seek> MkvWriter<W> {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::{Demuxer, TrackKind};
     use std::io::Cursor;
@@ -477,7 +479,7 @@ mod tests {
         assert_eq!(sub.duration, 500);
         let f = d.file();
         for (ti, t) in f.tracks.iter().enumerate() {
-            let pk: Vec<_> = got.iter().filter(|p| p.track == ti).collect();
+            let pk: Vec<_> = got.iter().reject(|p| p.track != ti).collect();
             assert_eq!(t.samples.len(), pk.len());
             for (i, p) in pk.iter().enumerate() {
                 assert_eq!(f.read_sample(&bytes[..], ti, i).unwrap(), p.data);

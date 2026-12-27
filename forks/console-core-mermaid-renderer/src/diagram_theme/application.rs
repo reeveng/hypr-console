@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
@@ -256,9 +257,9 @@ impl RootThemeReport {
         };
         self.mechanisms
             .iter()
-            .filter(|mechanism| {
-                self.output_mutated
-                    || mechanism.applied_capabilities != mechanism.required_capabilities
+            .reject(|mechanism| {
+                !self.output_mutated
+                    && mechanism.applied_capabilities == mechanism.required_capabilities
             })
             .map(move |mechanism| (&mechanism.key, reason))
     }
@@ -428,7 +429,7 @@ pub(crate) fn root_theme_requirements(spec: &DiagramThemeSpec) -> Vec<RootThemeR
         .effects()
         .bindings()
         .iter()
-        .filter(|binding| binding.target() == ThemeTarget::Canvas)
+        .reject(|binding| binding.target() != ThemeTarget::Canvas)
     {
         let graph = spec
             .effects()

@@ -4,6 +4,7 @@
 //! has album and recording review tabs whose actions go through the same
 //! card actor. The panel by the bar has only Now Playing.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 mod artists;
 mod catalog;
 mod conversion;
@@ -27,12 +28,13 @@ use crate::ascii;
 use crate::library::{self, Kind};
 use crate::looking::{self, Song};
 use crate::management::{Request, Status, Task, Work};
-use crate::player::{self, Order, Over, Playing, Sound};
+use console_music_client::player::{self, Order, Over, Playing, Sound};
 use crate::update::{Closes, Music, MusicEffect, MusicEvent, Standing, closes};
 use crate::{album_art, albums, review};
 use console_actor::Actor;
-use console_music_service::selection::{Selection, Visibility};
+use console_music_library::selection::{Selection, Visibility};
 use console_panel_user_interface::card::{Card, Door};
+use console_panel_user_interface::background_job;
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
   ActionOutcome, Active, Aside, Bar, ButtonPress, Handler, LoadedRows, Page, Picture, Row, Rows,
@@ -125,8 +127,8 @@ fn carry(
       showing.replace(row_2)
     }
     Effect::Custom(MusicEffect::Notify(said)) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Music Library"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Music Library"),
         said,
         None,
       ));
@@ -230,7 +232,12 @@ fn playing_card(held: &Panel, playing: &Playing) -> Result<Vec<Row>, Never> {
     title: &playing.title,
     under: under.trim(),
   })?;
-  let scrub = scrub_row()?;
+  let Ok(position) = player::LocalPlayer::run(player::position());
+  let Ok(total) = player::LocalPlayer::run(player::length());
+  let scrub = scrub_row(Scrub {
+    at: position,
+    of: total,
+  })?;
   let at = press_at(held)?;
   let transport = transport_row(held, playing, at)?;
   let walking = walking(held, transport)?;
@@ -271,20 +278,14 @@ fn head_row(head: Head<'_>) -> Result<Row, Never> {
   Row::stacked(Picture::Written(sleeve.to_string()), title, Aside(under))
 }
 
-fn scrub_row() -> Result<Row, Never> {
-  let position = player::LocalPlayer::run(player::position())?;
-  let total = player::LocalPlayer::run(player::length())?;
-  let done = clock(position)?;
+fn scrub_row(scrub: Scrub) -> Result<Row, Never> {
+  let done = clock(scrub.at)?;
 
-  let whole = match total {
-    1.. => clock(total)?,
+  let whole = match scrub.of {
+    1.. => clock(scrub.of)?,
     ..=0 => String::new(),
   };
 
-  let scrub = Scrub {
-    at: position,
-    of: total,
-  };
   let bar = scrub_bar(scrub)?;
 
   let Ok(nothing) = Handler::and_stay(|_| {});
@@ -324,7 +325,7 @@ fn clock(micros: i64) -> Result<String, Never> {
 fn scrub_to(scrub: Scrub, directory: i32) -> Result<player::TrackFraction, Never> {
   let Scrub { at, of } = scrub;
   let target = at
-    .saturating_add(i64::from(directory).saturating_mul(SCRUB))
+    .within_limits_add(i64::from(directory).within_limits_multiply(SCRUB))
     .clamp(0, of);
 
   let Ok(along) = target.float();
@@ -545,8 +546,16 @@ fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
   let backing = held.clone();
   let typing = held.clone();
 
+  let Ok(observe) = background_job::observer(
+    background_job::LocalJobs,
+    background_job::Query::Named(console_program_contract::background_job::MUSIC),
+  );
   let Ok(asked) = Rows::with_completion(move || {
-    let Ok(loaded) = library_rows(&reading, purpose);
+    let jobs = match purpose {
+      Holds::Management => observe(),
+      Holds::Playing | Holds::Library => background_job::Snapshot::Empty,
+    };
+    let Ok(loaded) = library_rows(&reading, purpose, &jobs);
 
     loaded
   });
@@ -588,7 +597,7 @@ fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
   }
 }
 
-fn library_rows(held: &Panel, purpose: Holds) -> Result<LoadedRows, Never> {
+fn library_rows(held: &Panel, purpose: Holds, jobs: &background_job::Snapshot) -> Result<LoadedRows, Never> {
   let folder = music_folder()?;
   let catalog = songs(&folder)?;
   let event = match purpose {
@@ -608,7 +617,7 @@ fn library_rows(held: &Panel, purpose: Holds) -> Result<LoadedRows, Never> {
 
       match typed.as_str() {
         "" => {
-          let Ok(convert) = conversion::row();
+          let Ok(convert) = conversion::row(jobs);
           rows.insert(0, convert);
         }
         _search => {}
@@ -643,7 +652,7 @@ fn now_playing_shortcut() -> Result<Option<Row>, Never> {
   };
   let Ok(does) = Handler::and_stay(|showing| showing.turn_to(4));
   let title = format!(
-    "{} · {}",
+    "{} — {}",
     match playing_3.sound {
       Sound::Playing => "Now Playing",
       Sound::Paused => "Paused",
@@ -735,6 +744,8 @@ pub fn management(_argv: &[String]) -> Result<Card, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use console_panel_user_interface::page::{Heading, Same};
   use std::error::Error;
@@ -752,7 +763,7 @@ mod tests {
       under: "New Order \u{2014} Power, Corruption & Lies",
     });
 
-    let Ok(scrub) = scrub_row();
+    let Ok(scrub) = scrub_row(Scrub { at: 0, of: SINGLE });
     let Ok(play) = ButtonPress::new(Icon::Play, Active::No, |_| ());
     let Ok(pressing) = Row::pressing(vec![play], 0);
 
@@ -771,7 +782,7 @@ mod tests {
     assert_eq!(
       rows
         .iter()
-        .filter(|row| row.heading() == Ok(Heading::Yes))
+        .reject(|row| row.heading() != Ok(Heading::Yes))
         .count(),
       1,
       "a card about one song reads more than its head",
@@ -845,7 +856,7 @@ mod tests {
     );
     let Ok(on) = scrub_to(
       Scrub {
-        at: SINGLE.saturating_sub(1_000_000),
+        at: SINGLE.within_limits_subtract(1_000_000),
         of: SINGLE,
       },
       1,

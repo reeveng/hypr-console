@@ -44,18 +44,23 @@ pub enum Cause<E> {
   Sequential(Box<Cause<E>>, Box<Cause<E>>),
 }
 
+enum Pending<E, F> {
+  Unvisited(Cause<E>),
+  Mapped(Cause<F>),
+}
+
+enum Work<E, F> {
+  Visit(Cause<E>),
+  Finish(Cause<F>),
+}
+
+enum Advanced<E, F> {
+  Again(Work<E, F>),
+  Done(Cause<F>),
+}
+
 impl<E> Cause<E> {
   pub fn map_error<F>(self, mut map: impl FnMut(E) -> F) -> Result<Cause<F>, Never> {
-    enum Pending<E, F> {
-      Unvisited(Cause<E>),
-      Mapped(Cause<F>),
-    }
-
-    enum Work<E, F> {
-      Visit(Cause<E>),
-      Finish(Cause<F>),
-    }
-
     let mut work = Work::Visit(self);
     let mut pending = Vec::new();
 
@@ -67,27 +72,59 @@ impl<E> Cause<E> {
       )
     )]
     loop {
-      work = match work {
-        Work::Visit(Cause::Fail(error)) => Work::Finish(Cause::Fail(map(error))),
-        Work::Visit(Cause::Die(defect)) => Work::Finish(Cause::Die(defect)),
-        Work::Visit(Cause::Interrupt) => Work::Finish(Cause::Interrupt),
-        Work::Visit(Cause::Sequential(first, second)) => {
-          pending.push(Pending::Unvisited(*second));
-          Work::Visit(*first)
-        }
-        Work::Finish(mapped) => match pending.pop() {
-          Some(Pending::Unvisited(second)) => {
-            pending.push(Pending::Mapped(mapped));
-            Work::Visit(second)
-          }
-          Some(Pending::Mapped(first)) => {
-            Work::Finish(Cause::Sequential(Box::new(first), Box::new(mapped)))
-          }
-          None => return Ok(mapped),
-        },
-      };
+      match advance(work, &mut pending, &mut map) {
+        Ok(Advanced::Again(next)) => work = next,
+        Ok(Advanced::Done(mapped)) => return Ok(mapped),
+      }
     }
   }
+}
+
+fn advance<E, F>(
+  work: Work<E, F>,
+  pending: &mut Vec<Pending<E, F>>,
+  map: &mut impl FnMut(E) -> F,
+) -> Result<Advanced<E, F>, Never> {
+  match work {
+    Work::Visit(cause) => Ok(Advanced::Again({
+      let Ok(answer) = visit(cause, pending, map);
+
+      answer
+    })),
+    Work::Finish(mapped) => finish(mapped, pending),
+  }
+}
+
+fn visit<E, F>(
+  cause: Cause<E>,
+  pending: &mut Vec<Pending<E, F>>,
+  map: &mut impl FnMut(E) -> F,
+) -> Result<Work<E, F>, Never> {
+  Ok(match cause {
+    Cause::Fail(error) => Work::Finish(Cause::Fail(map(error))),
+    Cause::Die(defect) => Work::Finish(Cause::Die(defect)),
+    Cause::Interrupt => Work::Finish(Cause::Interrupt),
+    Cause::Sequential(first, second) => {
+      pending.push(Pending::Unvisited(*second));
+      Work::Visit(*first)
+    }
+  })
+}
+
+fn finish<E, F>(
+  mapped: Cause<F>,
+  pending: &mut Vec<Pending<E, F>>,
+) -> Result<Advanced<E, F>, Never> {
+  Ok(match pending.pop() {
+    Some(Pending::Unvisited(second)) => {
+      pending.push(Pending::Mapped(mapped));
+      Advanced::Again(Work::Visit(second))
+    }
+    Some(Pending::Mapped(first)) => {
+      Advanced::Again(Work::Finish(Cause::Sequential(Box::new(first), Box::new(mapped))))
+    }
+    None => Advanced::Done(mapped),
+  })
 }
 
 impl<E: fmt::Display> fmt::Display for Cause<E> {
@@ -122,13 +159,6 @@ pub fn acquire_release<Acquire, Release>(
 impl<Acquire, Release> Resource<Acquire, Release> {
   #[doc = "Acquire and use a resource, then release it with the body's exit. A successful acquisition is released once on success, failure, and interruption. The host feature also captures unwinding panics and runs cleanup."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Exit carries the outcome of both resource use and cleanup"
-    )
-  )]
   pub fn scoped<Context, R, A, E>(
     self,
     context: &mut Context,
@@ -149,13 +179,6 @@ impl<Acquire, Release> Resource<Acquire, Release> {
 
   #[doc = "Release the resource using the same supplied context used for acquisition and the body."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Exit carries the outcome of both resource use and cleanup"
-    )
-  )]
   pub fn scoped_with_context<Context, R, A, E>(
     self,
     context: &mut Context,
@@ -165,40 +188,46 @@ impl<Acquire, Release> Resource<Acquire, Release> {
     Acquire: FnOnce(&mut Context) -> Result<R, E>,
     Release: FnOnce(&mut Context, R, &Exit<A, E>) -> Result<(), E>,
   {
-    let mut resource = match outcome(&mut *context, self.acquire) {
-      Exit::Success(value) => value,
-      Exit::Failure(cause) => return Exit::Failure(cause),
-    };
-    let body = outcome((&mut *context, &mut resource), |(input, acquired)| {
-      Ok::<_, E>(run(input, acquired))
-    });
-    let ended = match body {
-      Exit::Success(exit) => exit,
-      Exit::Failure(cause) => Exit::Failure(cause),
-    };
-    let cleanup = match outcome((context, resource, &ended), |(input, acquired, exit)| {
-      (self.release)(input, acquired, exit)
-    }) {
-      Exit::Success(()) => return ended,
-      Exit::Failure(cause) => cause,
-    };
+    let Ok(result) = console_core_state_machine::scope::run(
+      context,
+      |input| match outcome(input, self.acquire) {
+        Exit::Success(value) => Ok(value),
+        Exit::Failure(cause) => Err(Exit::Failure(cause)),
+      },
+      |input, resource| match outcome((input, resource), |(owner, acquired)| {
+        Ok::<_, E>(run(owner, acquired))
+      }) {
+        Exit::Success(exit) => exit,
+        Exit::Failure(cause) => Exit::Failure(cause),
+      },
+      |input, resource, ended| release_after(self.release, input, resource, ended),
+    );
 
-    match ended {
-      Exit::Success(_) => Exit::Failure(cleanup),
-      Exit::Failure(work) => Exit::Failure(Cause::Sequential(Box::new(work), Box::new(cleanup))),
-    }
+    result
+  }
+}
+
+fn release_after<Context, R, A, E>(
+  release: impl FnOnce(&mut Context, R, &Exit<A, E>) -> Result<(), E>,
+  context: &mut Context,
+  resource: R,
+  ended: Exit<A, E>,
+) -> Exit<A, E> {
+  let cleanup = match outcome((context, resource, &ended), |(input, acquired, exit)| {
+    release(input, acquired, exit)
+  }) {
+    Exit::Success(()) => return ended,
+    Exit::Failure(cause) => cause,
+  };
+
+  match ended {
+    Exit::Success(_) => Exit::Failure(cleanup),
+    Exit::Failure(work) => Exit::Failure(Cause::Sequential(Box::new(work), Box::new(cleanup))),
   }
 }
 
 #[cfg(feature = "host")]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit records the operation's outcome"
-  )
-)]
 fn outcome<Input, A, E>(input: Input, run: impl FnOnce(Input) -> Result<A, E>) -> Exit<A, E> {
   match catch_unwind(AssertUnwindSafe(|| run(input))) {
     Ok(Ok(value)) => Exit::Success(value),
@@ -285,13 +314,6 @@ mod tests {
 
 #[cfg(not(feature = "host"))]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit records the operation's outcome"
-  )
-)]
 fn outcome<Input, A, E>(input: Input, run: impl FnOnce(Input) -> Result<A, E>) -> Exit<A, E> {
   match run(input) {
     Ok(value) => Exit::Success(value),

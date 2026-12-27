@@ -1,5 +1,6 @@
 //! Tracking function call state.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 
 use super::{definition::Definition, error::HintErrorKind, program::Program};
@@ -36,7 +37,7 @@ impl CallStack {
       })
       .ok_or(HintErrorKind::CallStackOverflow)?;
     *top = record;
-    self.len = self.len.saturating_add(1);
+    self.len = self.len.within_limits_add(1);
     Ok(())
   }
 

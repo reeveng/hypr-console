@@ -10,6 +10,8 @@ name = "console-web"
 path = "src/bin/console-web.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true

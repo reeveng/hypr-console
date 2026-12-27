@@ -17,6 +17,7 @@
 //! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 //! THE SOFTWARE.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::char;
 
 use crate::parse::HtmlScanGuard;
@@ -229,7 +230,7 @@ impl<'a> LineStart<'a> {
         for &(tag, kind) in TAGS {
             match rest.get(..tag.len()) {
                 Some(prefix) if prefix.eq_ignore_ascii_case(tag) => {
-                    self.ix = self.ix.saturating_add(tag.len());
+                    self.ix = self.ix.within_limits_add(tag.len());
                     return Some(kind);
                 }
                 Some(_) | None => {}

@@ -1,8 +1,8 @@
 //! Last successful reading and the status of the latest attempt.
-//! The caller serializes reads or filters out superseded replies first.
+//! The caller serializes reads or rejects superseded replies first.
 use crate::Never;
 
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub enum Observation<T, E> {
   #[default]
   Empty,

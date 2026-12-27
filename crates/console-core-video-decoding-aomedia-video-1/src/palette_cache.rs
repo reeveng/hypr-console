@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use console_core_number_conversion::{fixed_index, index};
@@ -107,7 +108,7 @@ pub(super) fn merge_decoded<T: Copy + Ord>(colors: &mut [T], cached: &[T]) -> Ra
     };
     let next_cached = from_cache.peek().copied();
     let selected = match decoded
-      .filter(|value| next_cached.is_none_or(|cached_value| cached_value > *value))
+      .reject(|value| !next_cached.is_none_or(|cached_value| cached_value > *value))
     {
       Some(value) => value,
       None => {

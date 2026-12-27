@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use crate::{OperationControl, OperationControlResult};
 
@@ -482,7 +483,7 @@ pub(super) struct TaskInfo {
 fn split_list_lower(txt: &str) -> Vec<String> {
     txt.to_lowercase()
         .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .map(|s| s.to_string())
         .collect()
 }

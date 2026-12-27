@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use merman_model::OperationControl;
@@ -249,7 +251,7 @@ fn plain_reference_style(style: &str) -> bool {
     !style.to_ascii_lowercase().contains("url")
         && style
             .split(';')
-            .filter(|part| !part.trim().is_empty())
+            .reject(|part| part.trim().is_empty())
             .all(|part| {
                 let Some((property, value)) = part.split_once(':') else {
                     return false;
@@ -773,7 +775,7 @@ fn observe_independent_shadow(
         return Ok(());
     }
     if filter.independent_merge == IndependentMerge::Collecting {
-        let index = filter.expanded_elements.len().saturating_sub(1);
+        let index = filter.expanded_elements.len().within_limits_subtract(1);
         let expected = if index < filter.stages.len() {
             format!("merman-shadow-{index}-shadow")
         } else {
@@ -787,7 +789,7 @@ fn observe_independent_shadow(
             return Ok(());
         }
         let values = exact_attribute_values(reader, element, &["in"])?;
-        if let Some(values) = values.filter(|values| values[0] == expected) {
+        if let Some(values) = values.reject(|values| values[0] != expected) {
             filter.expanded_elements.push(values);
         } else {
             filter.validation = FilterValidation::Invalid;
@@ -798,7 +800,7 @@ fn observe_independent_shadow(
         let values = exact_attribute_values(reader, element, &["result"])?;
         if depth == filter.depth + 1
             && !filter.stages.is_empty()
-            && let Some(values) = values.filter(|values| values[0] == "merman-shadow-stack-result")
+            && let Some(values) = values.reject(|values| values[0] != "merman-shadow-stack-result")
         {
             filter.independent_merge = IndependentMerge::Collecting;
             filter.expanded_elements.push(values);
@@ -1707,7 +1709,7 @@ mod tests {
     const FIRST_ID: &str = "diagram-state-ready-theme-effect-hard-shadow";
     const SECOND_ID: &str = "diagram-state-done-theme-effect-hard-shadow";
 
-    fn filter(id: &str, dx: i32, std_deviation: &str, color: &str) -> String {
+    fn shadow_effect(id: &str, dx: i32, std_deviation: &str, color: &str) -> String {
         format!(
             r#"<filter id="{id}" filterUnits="objectBoundingBox" x="-0.2" y="-0.2" width="1.4" height="1.4" color-interpolation-filters="linearRGB"><feDropShadow in="SourceGraphic" dx="{dx}" dy="5" stdDeviation="{std_deviation}" flood-color="{color}"/></filter>"#
         )
@@ -1716,8 +1718,8 @@ mod tests {
     fn exact_svg() -> String {
         format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><defs>{}{}</defs><g filter="url(#{FIRST_ID})"><rect x="10" y="10" width="50" height="30" fill="#fff"/></g><g filter="url(#{SECOND_ID})"><rect x="100" y="10" width="50" height="30" fill="#fff"/></g></svg>"##,
-            filter(FIRST_ID, 4, "0", "#112233"),
-            filter(SECOND_ID, -3, "8", "rgba(68, 85, 102, 0.5)"),
+            shadow_effect(FIRST_ID, 4, "0", "#112233"),
+            shadow_effect(SECOND_ID, -3, "8", "rgba(68, 85, 102, 0.5)"),
         )
     }
 
@@ -2408,7 +2410,7 @@ mod tests {
         let extra = source
             .replace(
                 "</defs>",
-                &format!("{}</defs>", filter(extra_id, 2, "0", "#112233")),
+                &format!("{}</defs>", shadow_effect(extra_id, 2, "0", "#112233")),
             )
             .replace(
                 "</svg>",
@@ -2422,7 +2424,7 @@ mod tests {
         }
         let duplicate_definition = source.replace(
             "</defs>",
-            &format!("{}</defs>", filter(FIRST_ID, 4, "0", "#112233")),
+            &format!("{}</defs>", shadow_effect(FIRST_ID, 4, "0", "#112233")),
         );
         let duplicate_reference = source.replace(
             "</svg>",
@@ -2439,7 +2441,7 @@ mod tests {
     fn untyped_filter_image_subroot_cannot_import_typed_paint() {
         let svg = format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs>{}<g id="source" filter="url(#{FIRST_ID})"><rect x="10" y="10" width="50" height="30"/></g><filter id="default-shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="100"><feImage href="#source"/></filter></defs><rect width="200" height="100" filter="url(#default-shadow)"/></svg>"##,
-            filter(FIRST_ID, 4, "0", "#112233"),
+            shadow_effect(FIRST_ID, 4, "0", "#112233"),
         );
         let tree = parse_tree(&svg);
         assert!(tree.filters().iter().any(|filter| filter.id() == FIRST_ID));
@@ -2453,7 +2455,7 @@ mod tests {
         {
             let svg = format!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs>{}<filter id="default-shadow"><feGaussianBlur stdDeviation="1"/></filter><pattern id="pattern" patternUnits="userSpaceOnUse" width="20" height="10"><g filter="url(#{pattern_filter})"><rect width="20" height="10"/></g></pattern></defs><rect x="100" y="60" width="20" height="10" fill="url(#pattern)"/><g filter="url(#{consumer_filter})"><rect x="10" y="10" width="50" height="30" fill="url(#pattern)"/></g></svg>"##,
-                filter(FIRST_ID, 4, "0", "#112233"),
+                shadow_effect(FIRST_ID, 4, "0", "#112233"),
             );
             let tree = parse_tree(&svg);
             if pattern_filter == FIRST_ID {
@@ -3266,7 +3268,7 @@ mod tests {
             "</defs>",
             &format!(
                 "{}</defs>",
-                filter("diagram-state-unused-theme-effect-shadow", 2, "1", "#000")
+                shadow_effect("diagram-state-unused-theme-effect-shadow", 2, "1", "#000")
             ),
             1,
         );

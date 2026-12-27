@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman::diagram_theme::{
     DiagramFamilyId, DiagramThemeCompiler, ThemeDesignCompileError, ThemeDesignV1, ThemeRecipeV1,
     ThemeRuleFacetV1, ThemeSupportOutputV1, ThemeSupportQueryV1, ThemeSupportStateV1, ThemeTarget,
@@ -131,8 +132,8 @@ fn property<'a>(node: roxmltree::Node<'a, '_>, key: &str) -> Option<&'a str> {
         .and_then(|style| {
             style
                 .split(';')
-                .filter_map(|part| part.split_once(':'))
-                .filter(|(name, _)| name.trim() == key)
+                .flat_map(|part| part.split_once(':'))
+                .reject(|(name, _)| name.trim() != key)
                 .map(|(_, value)| value.trim())
                 .next_back()
         })
@@ -197,9 +198,9 @@ fn scoped_design_styles_and_palettes_reach_representative_family_writers() {
     let pie = roxmltree::Document::parse(&pie).unwrap();
     let slices = pie
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path")
-                && node.attribute("class").is_some_and(|value| {
+        .reject(|node| {
+            !node.has_tag_name("path")
+                || !node.attribute("class").is_some_and(|value| {
                     value
                         .split_ascii_whitespace()
                         .any(|class| class == "pieCircle")
@@ -210,9 +211,9 @@ fn scoped_design_styles_and_palettes_reach_representative_family_writers() {
     assert_eq!(slices, ["#12ab34", "#3456de"]);
     let swatches = pie
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("rect")
+                || !node
                     .parent()
                     .is_some_and(|parent| parent.attribute("class") == Some("legend"))
         })

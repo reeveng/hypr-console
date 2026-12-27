@@ -1,5 +1,6 @@
 //! Browser visit counts stay in memory and use the dashboard's local day boundaries.
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod profiles;
 mod reader;
 mod schedule;
@@ -97,14 +98,14 @@ impl PageCounts {
       (_, _, std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => {}
     }
 
-    self.month = self.month.saturating_add(count.visits);
+    self.month = self.month.within_limits_add(count.visits);
 
     match count.bucket {
       Bucket::Today => {
-        self.today = self.today.saturating_add(count.visits);
-        self.week = self.week.saturating_add(count.visits);
+        self.today = self.today.within_limits_add(count.visits);
+        self.week = self.week.within_limits_add(count.visits);
       }
-      Bucket::Week => self.week = self.week.saturating_add(count.visits),
+      Bucket::Week => self.week = self.week.within_limits_add(count.visits),
       Bucket::Month => {}
     }
 
@@ -128,7 +129,7 @@ struct Collection {
 
 impl Collection {
   fn record(&mut self, outcome: Result<Vec<Count>, reader::Failure>) -> Result<(), Never> {
-    self.finished = self.finished.saturating_add(1);
+    self.finished = self.finished.within_limits_add(1);
     let counts = match outcome {
       Ok(rows) => rows,
       Err(fault) => {
@@ -136,7 +137,7 @@ impl Collection {
         return Ok(());
       }
     };
-    self.successful = self.successful.saturating_add(1);
+    self.successful = self.successful.within_limits_add(1);
 
     for mut count in counts {
       let url = std::mem::take(&mut count.url);
@@ -218,7 +219,7 @@ fn read(
       }
     },
   };
-  let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+  let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
   let Ok(profile_count) = fitted::<_, u32>(profiles.len());
   let collected = Mutex::new(Collection::default());
   let scanned = console_concurrency::for_each(cores, &profiles, |profile: &Profile| {

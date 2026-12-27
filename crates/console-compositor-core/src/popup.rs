@@ -1,6 +1,7 @@
 //! Popup positioning and the configure handshake. The driver supplies
 //! the constraint rectangle, serials, and buffer I/O.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::{SurfaceEffect, SurfaceRequest};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition};
@@ -113,13 +114,13 @@ impl Positioner {
         let Ok(opposite) = gravity.opposite();
         let Ok(extent) = opposite.offset(length);
         anchor_start
-          .saturating_add(at)
-          .saturating_add(offset)
-          .saturating_sub(extent)
+          .within_limits_add(at)
+          .within_limits_add(offset)
+          .within_limits_subtract(extent)
       };
-      let end = start.saturating_add(available);
+      let end = start.within_limits_add(available);
       let fits = |position: i32| {
-        let far_edge = i64::from(position).saturating_add(i64::from(length));
+        let far_edge = i64::from(position).within_limits_add(i64::from(length));
 
         match (position.cmp(&start), far_edge.cmp(&i64::from(end))) {
           (Ordering::Less, _) | (_, Ordering::Greater) => Fit::Constrained,
@@ -148,7 +149,7 @@ impl Positioner {
         .decide(Adjustment::Slide, fits(flipped));
       let slid = match slide {
         Decision::Retain => flipped,
-        Decision::Adjust => flipped.clamp(start, end.saturating_sub(length).max(start)),
+        Decision::Adjust => flipped.clamp(start, end.within_limits_subtract(length).max(start)),
       };
       let Ok(resize) = alignment.adjustments.decide(Adjustment::Resize, fits(slid));
 
@@ -156,10 +157,10 @@ impl Positioner {
         Decision::Retain => (slid, length),
         Decision::Adjust => {
           let clipped_start = slid.max(start);
-          let clipped_end = slid.saturating_add(length).min(end);
+          let clipped_end = slid.within_limits_add(length).min(end);
 
           match clipped_start.cmp(&clipped_end) {
-            Ordering::Less => (clipped_start, clipped_end.saturating_sub(clipped_start)),
+            Ordering::Less => (clipped_start, clipped_end.within_limits_subtract(clipped_start)),
             Ordering::Equal | Ordering::Greater => (slid, length),
           }
         }

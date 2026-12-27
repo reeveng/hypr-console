@@ -6,11 +6,13 @@
 //! shows. `console-wallpaper` then paints a picture over it, which is what the
 //! device shows and what the nested desktop has nothing to show.
 //!
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_test_stages::Error;
-use console_test_stages::checking::{Body, Check, CheckResult, cannot, expect_ready, same};
+use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, expect_ready, same};
 use console_test_stages::desktop::{Desktop, Installed};
 use console_test_stages::device::{A_MOMENT, Device, Ready};
 
@@ -50,23 +52,12 @@ pub fn picture_names() -> Result<Vec<String>, Unchecked> {
 }
 
 pub fn ground() -> Result<String, Unchecked> {
-  let Ok(root) = console_test_stages::root();
+  let Ok(colors) = console_test_stages::palette::palette();
 
-  let at = root.join("files/etc/systemd/user/console-paper.service");
-  let said = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&at),
-  )
-  .map_err(Unchecked::Machine)?;
-  let Ok(after) = console_core_initialization_files::field(
-    &said,
-    console_core_initialization_files::Under("Service"),
-    console_core_initialization_files::Key("ExecStart"),
-  );
-
-  after
-    .and_then(|after_2| after_2.rsplit_once("console-paper serve "))
-    .map(|(_, color)| color.trim().to_string())
-    .ok_or_else(|| Unchecked::NoGround(at.clone()))
+  colors
+    .get("night")
+    .cloned()
+    .ok_or_else(|| Unchecked::NoGround(std::path::PathBuf::from(console_test_stages::palette::SPENT)))
 }
 
 pub trait Viewport {
@@ -120,16 +111,16 @@ pub fn near(shades: Shades<'_>) -> Result<Shade, Never> {
   let Shades { one, other } = shades;
   let band = |said: &str, at: u32| {
     let Ok(at_2) = console_core_number_conversion::index(at);
-    let two = match said.get(at_2..at_2.saturating_add(2)) {
+    let two = match said.get(at_2..at_2.within_limits_add(2)) {
       Some(two) => two,
       None => NO_DIGITS_THERE,
     };
 
     i32::from_str_radix(two, 16)
   };
-  let alike = (0..3u32).map(|band_2| band_2.saturating_mul(2)).all(|at| {
+  let alike = (0..3u32).map(|band_2| band_2.within_limits_multiply(2)).all(|at| {
     match (band(one, at), band(other, at)) {
-      (Ok(one_2), Ok(other_2)) => one_2.saturating_sub(other_2).abs() <= WITHIN,
+      (Ok(one_2), Ok(other_2)) => one_2.within_limits_subtract(other_2).abs() <= WITHIN,
       _ => false,
     }
   });
@@ -151,30 +142,16 @@ pub fn grounded(screen: &mut impl Viewport) -> CheckResult {
 }
 
 pub fn showing_a_picture(said: &str, names: &[String]) -> Result<String, Unchecked> {
-  let path = said
-    .rsplit_once("image: ")
-    .map(|(_, path)| path.trim())
-    .filter(|path| !path.is_empty())
-    .ok_or_else(|| {
-      let said_2 = said.trim();
-      let showing = match said_2.len() {
-        0 => "nothing",
-        1.. => said_2,
-      };
-
-      Unchecked::ShowingInstead(showing.to_string())
-    })?;
+  let path = picture_path(said)?;
   let named = path
     .rsplit('/')
     .next()
-    .and_then(|file| file.strip_suffix(".webp"))
-    .map(|name| match name.strip_suffix(".still") {
-      Some(moving) => moving,
-      None => name,
-    });
-
+    .and_then(|file| file.strip_suffix(".webp"));
   let name = match named {
-    Some(name) => name,
+    Some(file) => match file.strip_suffix(".still") {
+      Some(still) => still,
+      None => file,
+    },
     None => NOTHING_SAID,
   };
 
@@ -183,6 +160,21 @@ pub fn showing_a_picture(said: &str, names: &[String]) -> Result<String, Uncheck
     .find(|&candidate| candidate == name)
     .map(|_| path.to_string())
     .ok_or_else(|| Unchecked::NotInTheTable(path.to_string(), names.to_vec()))
+}
+
+fn picture_path(said: &str) -> Result<&str, Unchecked> {
+  said
+    .rsplit_once("image: ")
+    .map(|(_, path)| path.trim())
+    .reject(|path| path.is_empty())
+    .ok_or_else(|| {
+      let showing = match said.trim() {
+        "" => "nothing",
+        text => text,
+      };
+
+      Unchecked::ShowingInstead(showing.to_string())
+    })
 }
 
 fn desktop(stage: &mut Desktop) -> CheckResult {
@@ -198,8 +190,27 @@ fn desktop(stage: &mut Desktop) -> CheckResult {
 fn device(stage: &mut Device) -> CheckResult {
   let names = picture_names()?;
   let said = stage.wallpaper()?;
-
   let picture = showing_a_picture(&said, &names)?;
+  let clear = empty_workspace(stage)?;
+  let () = expect_ready(clear, || {
+    "could not get to a workspace with nothing on it".to_string()
+  })?;
+  let ground = ground()?;
+  let behind = stage.background()?;
+  let Ok(near) = near(Shades {
+    one: &behind,
+    other: &ground,
+  });
+
+  same(&near, &Shade::Other, || {
+    format!(
+      "the daemon says it is showing {picture}, but the screen is still #{behind}, which \
+             is the color the unit fills it with before anything is chosen."
+    )
+  })
+}
+
+fn empty_workspace(stage: &mut Device) -> Result<Ready, Why> {
   let mut clear = Ready::NotYet;
 
   for _ in 0..LOOKING {
@@ -218,23 +229,7 @@ fn device(stage: &mut Device) -> CheckResult {
     let Ok(_) = stage.changed(Device::workspace, &was, A_MOMENT);
   }
 
-  expect_ready(clear, || {
-    "could not get to a workspace with nothing on it".to_string()
-  })?;
-
-  let ground = ground()?;
-  let behind = stage.background()?;
-  let Ok(near) = near(Shades {
-    one: &behind,
-    other: &ground,
-  });
-
-  same(&near, &Shade::Other, || {
-    format!(
-      "the daemon says it is showing {picture}, but the screen is still #{behind}, which \
-             is the color the unit fills it with before anything is chosen."
-    )
-  })
+  Ok(clear)
 }
 
 #[cfg(test)]

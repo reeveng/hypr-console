@@ -1,69 +1,75 @@
 //! Various types of number parsers.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::error::Error;
 use crate::Cursor;
 use console_core_font_types::Fixed;
 
 #[inline]
 pub(crate) fn parse_int(cursor: &mut Cursor, b0: u8) -> Result<i32, Error> {
-  Ok(match b0 {
-    32..=246 => ::core::primitive::i32::wrapping_sub(
-      {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(b0);
-        migrated_value
-      },
-      139,
-    ),
-    247..=250 => ::core::primitive::i32::wrapping_add(
-      ::core::primitive::i32::wrapping_add(
-        ::core::primitive::i32::wrapping_mul(
-          ::core::primitive::i32::wrapping_sub(
-            {
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(b0);
-              migrated_value
-            },
-            247,
-          ),
-          256,
-        ),
-        {
-          let read = cursor.read::<u8>()?;
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(read);
-          migrated_value
-        },
-      ),
-      108,
-    ),
-    251..=254 => ::core::primitive::i32::wrapping_sub(
-      ::core::primitive::i32::wrapping_sub(
-        ::core::primitive::i32::wrapping_mul(
-          ::core::primitive::i32::wrapping_neg(::core::primitive::i32::wrapping_sub(
-            {
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(b0);
-              migrated_value
-            },
-            251,
-          )),
-          256,
-        ),
-        {
-          let read = cursor.read::<u8>()?;
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(read);
-          migrated_value
-        },
-      ),
-      108,
-    ),
-    28 => {
-      let read = cursor.read::<i16>()?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(read);
+  match b0 {
+    32..=246 => {
+      let Ok(answer) = parse_int_small(b0);
+
+      Ok(answer)
+    },
+    247..=250 => parse_int_positive_pair(cursor, b0),
+    251..=254 => parse_int_negative_pair(cursor, b0),
+    28 => parse_int_i16(cursor),
+    29 => cursor.read::<i32>().map_err(Error::from),
+    _ => Err(Error::InvalidNumber),
+  }
+}
+
+fn parse_int_small(b0: u8) -> Result<i32, console_core_never::Never> {
+  Ok(::core::primitive::i32::wrapping_sub(
+    {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(b0);
       migrated_value
-    }
-    29 => cursor.read::<i32>()?,
-    _ => {
-      return Err(Error::InvalidNumber);
-    }
-  })
+    },
+    139,
+  ))
+}
+
+fn parse_int_positive_pair(cursor: &mut Cursor, b0: u8) -> Result<i32, Error> {
+  let read = cursor.read::<u8>()?;
+  let Ok(first) = console_core_number_conversion::wrapped::<_, i32>(b0);
+  let Ok(second) = console_core_number_conversion::wrapped::<_, i32>(read);
+
+  Ok(::core::primitive::i32::wrapping_add(
+    ::core::primitive::i32::wrapping_add(
+      ::core::primitive::i32::wrapping_mul(
+        ::core::primitive::i32::wrapping_sub(first, 247),
+        256,
+      ),
+      second,
+    ),
+    108,
+  ))
+}
+
+fn parse_int_negative_pair(cursor: &mut Cursor, b0: u8) -> Result<i32, Error> {
+  let read = cursor.read::<u8>()?;
+  let Ok(first) = console_core_number_conversion::wrapped::<_, i32>(b0);
+  let Ok(second) = console_core_number_conversion::wrapped::<_, i32>(read);
+
+  Ok(::core::primitive::i32::wrapping_sub(
+    ::core::primitive::i32::wrapping_sub(
+      ::core::primitive::i32::wrapping_mul(
+        ::core::primitive::i32::wrapping_neg(::core::primitive::i32::wrapping_sub(first, 251)),
+        256,
+      ),
+      second,
+    ),
+    108,
+  ))
+}
+
+fn parse_int_i16(cursor: &mut Cursor) -> Result<i32, Error> {
+  let read = cursor.read::<i16>()?;
+  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(read);
+
+  Ok(migrated_value)
 }
 
 const BCD_OVERFLOW: Fixed = {
@@ -103,7 +109,7 @@ enum BcdPhase {
 enum BcdRead {
   Continue,
   Finish,
-  Saturated(BcdComponents),
+  ExponentOutOfRange(BcdComponents),
 }
 
 #[derive(Clone, Copy)]
@@ -137,7 +143,7 @@ impl BcdComponents {
         match value.read_nibble(&mut phase, nibble) {
           Ok(BcdRead::Continue) => {}
           Ok(BcdRead::Finish) => break 'outer,
-          Ok(BcdRead::Saturated(replacement)) => return Ok(replacement),
+          Ok(BcdRead::ExponentOutOfRange(replacement)) => return Ok(replacement),
         }
       }
     }
@@ -170,7 +176,7 @@ impl BcdComponents {
         let Ok(exceptional) = self.append_exponent_digit(digit, *phase);
 
         match exceptional {
-          Some(replacement) => return Ok(BcdRead::Saturated(replacement)),
+          Some(replacement) => return Ok(BcdRead::ExponentOutOfRange(replacement)),
           None => {}
         }
       }
@@ -617,15 +623,15 @@ pub(crate) fn parse_fixed_dynamic(cursor: &mut Cursor) -> Result<(Fixed, i32), E
       ) {
         ::core::cmp::Ordering::Greater => {
           const MIN_SCALE_DIGITS: u32 = 5;
-          let digits = num.ilog10().saturating_add(1).max(MIN_SCALE_DIGITS);
-          let initial_exponent = digits.saturating_sub(MIN_SCALE_DIGITS);
+          let digits = num.ilog10().within_limits_add(1).max(MIN_SCALE_DIGITS);
+          let initial_exponent = digits.within_limits_subtract(MIN_SCALE_DIGITS);
           let Ok(index) = console_core_number_conversion::index(initial_exponent);
           let base_divisor = BCD_POWER_TENS
             .get(index)
             .copied()
             .ok_or(Error::InvalidNumber)?;
           let exponent = match num.wrapping_sub(base_divisor).cmp(&BCD_INTEGER_LIMIT) {
-            core::cmp::Ordering::Greater => initial_exponent.saturating_add(1),
+            core::cmp::Ordering::Greater => initial_exponent.within_limits_add(1),
             core::cmp::Ordering::Equal | core::cmp::Ordering::Less => initial_exponent,
           };
           let Ok(scale_index) = console_core_number_conversion::index(exponent);

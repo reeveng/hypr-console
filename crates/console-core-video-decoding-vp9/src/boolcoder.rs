@@ -56,6 +56,7 @@ impl<'a> BoolDecoder<'a> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use crate::places::length;
   use crate::testing::Xorshift;
@@ -76,7 +77,7 @@ mod tests {
         position: 0,
         value: 0,
         range: 255,
-        remaining: bytes.wrapping_mul(8).saturating_sub(8),
+        remaining: bytes.wrapping_mul(8).within_limits_subtract(8),
       };
 
       for _bit in 0..8 {
@@ -122,7 +123,7 @@ mod tests {
         }
       };
 
-      for _doubling in 0..self.range.leading_zeros().saturating_sub(24) {
+      for _doubling in 0..self.range.leading_zeros().within_limits_subtract(24) {
         let next = match self.remaining {
           0 => 0,
           _left => {

@@ -327,6 +327,7 @@ fn write_sequence_text_surface_css_group(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::diagram_theme::{
         CanvasPaint, DiagramThemeCompiler, DiagramThemeSpec, ThemeRule, ThemeRuleSet,
@@ -658,7 +659,7 @@ mod tests {
         assert!(css.contains(r#"#seq .noteText,#seq .noteText>tspan{fill:#eeeeee;stroke:none;}"#));
 
 
-        for rule in css.split('}').filter(|rule| rule.contains(".noteText")) {
+        for rule in css.split('}').reject(|rule| !rule.contains(".noteText")) {
             assert!(!rule.contains("font-weight"), "{rule}");
         }
         assert!(css.contains(r#"#seq .activation0{fill:#010203;stroke:#040506;}"#));

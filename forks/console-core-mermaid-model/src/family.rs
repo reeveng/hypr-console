@@ -165,7 +165,7 @@ pub fn diagram_family_selectors() -> &'static [DiagramFamilySelector] {
     SELECTORS.get_or_init(|| {
         FAMILY_CATALOG
             .iter()
-            .filter_map(|family| {
+            .flat_map(|family| {
                 family.selector.map(|feature| DiagramFamilySelector {
                     logical_family_kind: family.id.as_str(),
                     feature,

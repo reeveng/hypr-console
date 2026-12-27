@@ -6,6 +6,7 @@
 //! CRC-8 over the rest, and a header that fails it is refused here, so a sync word found
 //! in the middle of audio is told apart from a frame by this file alone.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::{
@@ -155,7 +156,7 @@ fn sample_rate<B: ReadBytes>(encoded: u32, reader: &mut B) -> Result<Option<u32>
     0xc => {
       let kilohertz = reader.read_u8()?;
 
-      u32::from(kilohertz).saturating_mul(1000)
+      u32::from(kilohertz).within_limits_multiply(1000)
     }
     0xd => {
       let hertz = reader.read_be_u16()?;
@@ -165,7 +166,7 @@ fn sample_rate<B: ReadBytes>(encoded: u32, reader: &mut B) -> Result<Option<u32>
     0xe => {
       let tens = reader.read_be_u16()?;
 
-      u32::from(tens).saturating_mul(10)
+      u32::from(tens).within_limits_multiply(10)
     }
     _ => return decode_error("flac: sample rate set to reserved value"),
   };
@@ -190,7 +191,7 @@ fn bits_per_sample(encoded: u32) -> Result<Option<u32>> {
 
 fn channel_assignment(encoded: u32) -> Result<ChannelAssignment> {
   match encoded {
-    0x0..=0x7 => Ok(ChannelAssignment::Independent(encoded.saturating_add(1))),
+    0x0..=0x7 => Ok(ChannelAssignment::Independent(encoded.within_limits_add(1))),
     0x8 => Ok(ChannelAssignment::LeftSide),
     0x9 => Ok(ChannelAssignment::RightSide),
     0xa => Ok(ChannelAssignment::MidSide),

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::diagrams::scan::leading_whitespace_len;
@@ -481,7 +483,7 @@ fn parse_xychart_statement(
     macro_rules! parse_keyword {
         ($keyword:literal, $parse:expr, $variant:path) => {
             if let Some(rest) = strip_keyword(statement_text, $keyword) {
-                let rest_start = statement_start + statement_text.len().saturating_sub(rest.len());
+                let rest_start = statement_start + statement_text.len().within_limits_subtract(rest.len());
                 return $parse(rest, rest_start).map($variant);
             }
         };
@@ -490,7 +492,7 @@ fn parse_xychart_statement(
     parse_keyword!("title", parse_text_source, ParsedXyChartStatement::Title);
 
     if let Some(rest) = strip_keyword(statement_text, "accTitle") {
-        let rest_start = (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(statement_text.len().saturating_sub(rest.len()))).0;
+        let rest_start = (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(statement_text.len().within_limits_subtract(rest.len()))).0;
         return parse_colon_value_source(rest, rest_start, "accTitle")
             .map(ParsedXyChartStatement::AccessibilityTitle);
     }
@@ -527,7 +529,7 @@ fn construct_xychart_semantic_source_controlled(
     let mut statements = syntax
         .statements
         .into_iter()
-        .filter(|statement| !statement.text.trim().is_empty());
+        .reject(|statement| statement.text.trim().is_empty());
 
     let Some(header) = statements.next() else {
         return Ok(XyChartParseOutcome {
@@ -909,7 +911,7 @@ fn parse_header(stmt: &str, statement_start: usize, state: &mut XyChartState) ->
         return Ok(());
     }
 
-    let rem_start = trimmed_start.wrapping_add(t.len().saturating_sub(rem.len()));
+    let rem_start = trimmed_start.wrapping_add(t.len().within_limits_subtract(rem.len()));
     Err(Error::diagram_parse_exact(
         "xychart".to_string(),
         format!("invalid chart orientation: {rem}"),
@@ -995,7 +997,7 @@ impl<'a> SpannedSlice<'a> {
 
     #[must_use]
     fn trim(self) -> Self {
-        let leading = self.text.len().saturating_sub(self.text.trim_start().len());
+        let leading = self.text.len().within_limits_subtract(self.text.trim_start().len());
         let text = &self.text[leading..];
         let trimmed_len = text.trim_end().len();
         Self {
@@ -1106,9 +1108,9 @@ fn parse_text_prefix_source<'a>(
 
     let bracket_start = text.find('[');
     let range_start = range_suffix_start(text);
-    let arrow_start = text.find("-->").filter(|offset| {
-        *offset == 0
-            || text[..*offset]
+    let arrow_start = text.find("-->").reject(|offset| {
+        *offset != 0
+            && !text[..*offset]
                 .chars()
                 .next_back()
                 .is_some_and(char::is_whitespace)
@@ -1619,7 +1621,7 @@ fn parse_data_point_list_in_brackets_spanned(
     input: &str,
     input_start: usize,
 ) -> Result<(Vec<ParsedDataPoint>, SourceSpan)> {
-    let leading = input.len().saturating_sub(input.trim_start().len());
+    let leading = input.len().within_limits_subtract(input.trim_start().len());
     let t = input.trim_start();
     let t_start = (::core::num::Wrapping(input_start) + ::core::num::Wrapping(leading)).0;
     let (inner, inner_start) = extract_bracket_inner_spanned(t, t_start)?;
@@ -1720,7 +1722,7 @@ fn parse_data_point_label_spanned(input: &str, input_start: usize) -> Result<Spa
     let rest = &body[end.wrapping_add(1)..];
 
     if !rest.trim().is_empty() {
-        let leading = rest.len().saturating_sub(rest.trim_start().len());
+        let leading = rest.len().within_limits_subtract(rest.trim_start().len());
         return Err(Error::diagram_parse_exact(
             "xychart".to_string(),
             "unexpected trailing tokens after data label".to_string(),
@@ -1742,7 +1744,7 @@ fn parse_data_point_label_spanned(input: &str, input_start: usize) -> Result<Spa
 
 fn extract_bracket_inner_spanned(input: &str, input_start: usize) -> Result<(&str, usize)> {
     let t = input.trim_start();
-    let t_start = (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len().saturating_sub(t.len()))).0;
+    let t_start = (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len().within_limits_subtract(t.len()))).0;
 
     if !t.starts_with('[') {
         return Err(Error::diagram_parse_insertion_point(
@@ -1819,7 +1821,7 @@ fn extract_bracket_inner_spanned(input: &str, input_start: usize) -> Result<(&st
                 let rest_2 = &t[idx.wrapping_add(1)..];
 
                 if !rest_2.trim().is_empty() {
-                    let trailing_start = rest_2.len().saturating_sub(rest_2.trim_start().len());
+                    let trailing_start = rest_2.len().within_limits_subtract(rest_2.trim_start().len());
                     let trailing = rest_2.trim();
                     let start = (::core::num::Wrapping(t_start) + ::core::num::Wrapping(idx)).0.wrapping_add(1).wrapping_add(trailing_start);
                     return Err(Error::diagram_parse_exact(
@@ -1938,7 +1940,7 @@ struct XyChartSyntaxFragments {
 impl SpannedStatement {
     #[must_use]
     fn trimmed_start(&self) -> usize {
-        self.start.wrapping_add(self.text.len().saturating_sub(self.text.trim_start().len()))
+        self.start.wrapping_add(self.text.len().within_limits_subtract(self.text.trim_start().len()))
     }
 }
 
@@ -1959,7 +1961,7 @@ fn split_statements_spanned_controlled(
     while let Some((idx, ch)) = iter.next() {
         if idx >= next_checkpoint {
             control.checkpoint()?;
-            next_checkpoint = idx.saturating_add(4096);
+            next_checkpoint = idx.within_limits_add(4096);
         }
 
         if cur.is_empty() {

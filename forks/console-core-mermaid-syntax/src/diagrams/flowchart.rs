@@ -1,3 +1,8 @@
+use console_core_iteration::reject::*;
+
+#[cfg(feature = "editor-facts")]
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(all(
     feature = "presentation",
     any(feature = "diagram-flowchart", feature = "diagram-swimlane")
@@ -536,7 +541,7 @@ fn parse_flowchart_ast_controlled<M: FlowchartMetadata>(
     let mut emitted = 0usize;
     let tokens = Lexer::new(code).with_control(control).take_while(|_| {
         let active = !emitted.is_multiple_of(128) || control.checkpoint().is_ok();
-        emitted = emitted.saturating_add(1);
+        emitted = emitted.within_limits_add(1);
         active
     });
     let parsed = flowchart_grammar::FlowchartAstParser::new().parse(
@@ -821,7 +826,7 @@ impl FlowchartTokenTrace {
             .iter()
             .take_while(move |_| {
                 let active = !emitted.is_multiple_of(128) || control.checkpoint().is_ok();
-                emitted = emitted.saturating_add(1);
+                emitted = emitted.within_limits_add(1);
                 active
             })
             .map(|item| match item {
@@ -833,7 +838,7 @@ impl FlowchartTokenTrace {
 
     #[cfg(feature = "editor-facts")]
     fn editor_tokens(&self) -> impl Iterator<Item = &FlowchartToken> {
-        self.items.iter().filter_map(|item| match item {
+        self.items.iter().flat_map(|item| match item {
             FlowchartTracedItem::Token(token)
             | FlowchartTracedItem::RecoveredToken { token, .. } => Some(token),
             FlowchartTracedItem::LexerError(_) => None,
@@ -851,7 +856,7 @@ fn construct_flowchart_token_trace(
     FLOWCHART_TOKEN_TRACE_CONSTRUCTION_COUNT.set(
         FLOWCHART_TOKEN_TRACE_CONSTRUCTION_COUNT
             .get()
-            .saturating_add(1),
+            .within_limits_add(1),
     );
 
     let mut items = Vec::new();
@@ -1726,7 +1731,7 @@ pub(super) fn shape_value_expected_span(
                 pos += ch.len_utf8();
             }
             ']' | ')' => {
-                depth = depth.saturating_sub(1);
+                depth = depth.within_limits_subtract(1);
                 pos += ch.len_utf8();
             }
             _ => {
@@ -2191,7 +2196,7 @@ fn flow_node_to_model(
             {
                 match render_label_source_needs_provenance(label_raw)
                     .then(|| sanitized_node_render_label_source(&n, config))
-                    .filter(|source| *source != label) {
+                    .reject(|source| *source == label) {
                     Some(source) => {
                         sources.insert_node(n.id.clone(), source);
                     },
@@ -2241,7 +2246,7 @@ fn flow_edge_to_model<M: FlowchartMetadata>(
             let render_label_source = e
                 .label
                 .as_deref()
-                .filter(|raw| render_label_source_needs_provenance(raw))
+                .reject(|raw| !render_label_source_needs_provenance(raw))
                 .map(|raw| sanitized_render_label_source(raw, meta.diagram_config()));
 
             if let (Some(label), Some(source)) = (&label, render_label_source)
@@ -2394,7 +2399,7 @@ fn flow_subgraph_to_model(
         Some((index, sources)) => {
             let render_title_source = render_label_source_needs_provenance(&sg.title)
                 .then(|| sanitized_render_label_source(&sg.title, config))
-                .filter(|source| *source != title);
+                .reject(|source| *source == title);
             sources.insert_subgraph(sg.id.clone(), index, render_title_source);
         },
         ::core::option::Option::None => {},
@@ -2415,6 +2420,7 @@ fn flow_subgraph_to_model(
 
 #[cfg(all(test, any(feature = "diagram-flowchart", feature = "diagram-swimlane")))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[cfg(feature = "presentation")]
@@ -2776,11 +2782,11 @@ mod tests {
         let symbols: Vec<_> = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "S")
+            .reject(|symbol| symbol.name != "S")
             .collect();
         let declarations: Vec<_> = symbols
             .iter()
-            .filter(|symbol| symbol.kind == EditorSemanticKind::Namespace)
+            .reject(|symbol| symbol.kind != EditorSemanticKind::Namespace)
             .collect();
         assert_eq!(declarations.len(), 2);
         assert_ne!(declarations[0].selection, declarations[1].selection);

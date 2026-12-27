@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -141,8 +143,8 @@ impl RadarAxisPaintPlan {
             .family_mechanism_routes()
             .iter()
             .copied()
-            .filter(|route| {
-                matches!(
+            .reject(|route| {
+                !matches!(
                     route.mechanism(),
                     FamilyThemeMechanism::RuleFacet {
                         target: ThemeTarget::Axis,
@@ -405,15 +407,15 @@ impl RadarAxisPaintReceipt {
             && index == self.next_line
             && self.next_line == self.next_label
             && class == "radarAxisLine";
-        self.next_line = self.next_line.saturating_add(1);
+        self.next_line = self.next_line.within_limits_add(1);
     }
 
     pub(crate) fn record_axis_label(&mut self, index: usize, class: &str) {
         self.valid &= self.css == [true; 3]
             && index == self.next_label
-            && self.next_line == self.next_label.saturating_add(1)
+            && self.next_line == self.next_label.within_limits_add(1)
             && class == "radarAxisLabel";
-        self.next_label = self.next_label.saturating_add(1);
+        self.next_label = self.next_label.within_limits_add(1);
     }
 
     #[must_use]

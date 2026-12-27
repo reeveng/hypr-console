@@ -3,9 +3,12 @@
 //! The menu's search box narrows the list of applications. A line that narrows
 //! it to nothing is a question, and this is where questions go.
 //!
-//! An address is opened and everything else is searched for. Told apart by
-//! shape, because there is nothing to ask: a line with a space in it is not an
-//! address, and one ending in a dot and letters is nothing else.
+//! Decide locally before sending a question to the search provider. A web
+//! address may include a port, a local host, or spaces in its path. Reject
+//! malformed web addresses instead of searching for their contents.
+
+use console_core_iteration::reject::*;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
 
 use console_core_atomic_writes::Effect;
 use console_core_never::Never;
@@ -103,29 +106,26 @@ pub fn choose<SettingsStore: Store>(key: &str) -> impl Effect<(), Never, Setting
 }
 
 pub fn address(said: &str, engine: &Engine) -> Result<Option<String>, Never> {
-  let said_2 = said.trim();
-
-  match said_2.len() {
-    0 => return Ok(None),
-    1.. => {}
-  }
-
-  let typed = a_site(said_2)?;
-
-  Ok(Some(match typed {
-    Typed::ASite => with_a_scheme(said_2)?,
+  let input = said.trim();
+  let Ok(typed) = destination(input);
+  Ok(match typed {
+    Typed::Invalid => None,
+    Typed::Address => Some(input.replace(' ', "%20")),
+    Typed::ASite => Some(format!("https://{}", input.replace(' ', "%20"))),
     Typed::AQuestion => {
-      let question = encoded(said_2)?;
-
-      engine.search_url(&question)?
+      let Ok(question) = encoded(input);
+      let Ok(url) = engine.search_url(&question);
+      Some(url)
     }
-  }))
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Typed {
+  Address,
   ASite,
   AQuestion,
+  Invalid,
 }
 
 impl From<bool> for Typed {
@@ -137,59 +137,132 @@ impl From<bool> for Typed {
   }
 }
 
-fn a_site(said: &str) -> Result<Typed, Never> {
-  let mut words = said.split_whitespace();
+fn destination(input: &str) -> Result<Typed, Never> {
+  let supplied = input.split_once("://").reject(|(scheme, _)| {
+    !scheme.starts_with(|letter: char| letter.is_ascii_alphabetic())
+      || !scheme
+        .chars()
+        .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '+' | '-' | '.'))
+  });
 
-  match (words.next(), words.next()) {
-    (Some(_), None) => {}
-    (Some(_), Some(_)) | (None, None) | (None, Some(_)) => return Ok(Typed::AQuestion),
-  }
-
-  let before = match said.split(['/', '?', '#']).next() {
-    Some(before) => before,
-    None => said,
-  };
-
-  let host = a_host(before)?;
-
-  Ok(Typed::from(said.contains("://") || host == Typed::ASite))
-}
-
-fn a_host(said: &str) -> Result<Typed, Never> {
-  let labels: Vec<&str> = said.split('.').collect();
-
-  let last = match labels.last() {
-    Some(last) => last,
-    None => return Ok(Typed::AQuestion),
-  };
-
-  let named = labels.len() > 1
-    && labels.iter().all(|label| !label.is_empty())
-    && last.len() > 1
-    && last.chars().all(char::is_alphabetic);
-
-  Ok(Typed::from(named))
-}
-
-enum Scheme {
-  Supplied,
-  DefaultHttps,
-}
-
-impl From<bool> for Scheme {
-  fn from(supplied: bool) -> Self {
-    match supplied {
-      true => Self::Supplied,
-      false => Self::DefaultHttps,
+  match (input, supplied) {
+    ("", _) => Ok(Typed::Invalid),
+    (_, Some(parts)) => explicit_site(parts),
+    (_, None) => {
+      let Ok(site) = authority(input);
+      implicit_site(site)
     }
   }
 }
 
-fn with_a_scheme(said: &str) -> Result<String, Never> {
-  Ok(match Scheme::from(said.contains("://")) {
-    Scheme::Supplied => said.to_string(),
-    Scheme::DefaultHttps => format!("https://{said}"),
+fn authority(rest: &str) -> Result<&str, Never> {
+  Ok(match rest.split_once(['/', '?', '#']) {
+    Some((site, _)) => site,
+    None => rest,
   })
+}
+
+fn explicit_site((scheme, rest): (&str, &str)) -> Result<Typed, Never> {
+  let Ok(site) = authority(rest);
+  let web = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
+  let malformed = site.is_empty() || site.contains(char::is_whitespace);
+  Ok(match (web, malformed) {
+    (true, true) => Typed::Invalid,
+    _ => Typed::Address,
+  })
+}
+
+fn implicit_site(site: &str) -> Result<Typed, Never> {
+  const RESERVED: &[&str] = &[
+    "http",
+    "https",
+    "file",
+    "mailto",
+    "data",
+    "javascript",
+    "about",
+    "blob",
+    "tel",
+  ];
+  let scheme = site.split_once(':').map(|(name, _)| name);
+  let protected = scheme.reject(|name| !RESERVED.iter().any(|key| key.eq_ignore_ascii_case(name)));
+
+  match (
+    protected,
+    site.rsplit_once('@'),
+    site.contains(char::is_whitespace),
+  ) {
+    (Some(_), _, _) | (None, Some(_), true) => Ok(Typed::Invalid),
+    (None, Some((_, name)), false) => host_and_port(name),
+    (None, None, _) => host_and_port(site),
+  }
+}
+
+fn host_and_port(host: &str) -> Result<Typed, Never> {
+  match host.strip_prefix('[') {
+    Some(rest) => ipv6((host, rest)),
+    None => match host.split_once(':') {
+      Some(parts) => site_with_port(parts),
+      None => a_host(host),
+    },
+  }
+}
+
+fn ipv6((host, rest): (&str, &str)) -> Result<Typed, Never> {
+  let parsed = match rest.strip_suffix(']') {
+    Some(literal) => literal.parse::<Ipv6Addr>().map(|_| ()),
+    None => host.parse::<SocketAddrV6>().map(|_| ()),
+  };
+  Ok(match parsed {
+    Ok(()) => Typed::ASite,
+    Err(_bad_literal_or_port) => Typed::Invalid,
+  })
+}
+
+fn site_with_port((name, port): (&str, &str)) -> Result<Typed, Never> {
+  let Ok(host) = a_host(name);
+  let short_name = name.contains(char::is_alphabetic)
+    && name
+      .chars()
+      .all(|letter| letter.is_alphanumeric() || letter == '-');
+  let numeric = port.starts_with(|digit: char| digit.is_ascii_digit());
+
+  match (host, short_name, numeric) {
+    (Typed::ASite, _, false) => Ok(Typed::Invalid),
+    (Typed::ASite, _, true) | (_, true, true) => numbered_port(port),
+    _ => Ok(Typed::AQuestion),
+  }
+}
+
+fn numbered_port(port: &str) -> Result<Typed, Never> {
+  Ok(match port.parse::<u16>() {
+    Ok(_) => Typed::ASite,
+    Err(_port_out_of_range) => Typed::Invalid,
+  })
+}
+
+fn a_host(said: &str) -> Result<Typed, Never> {
+  let host = match said.strip_suffix('.') {
+    Some(absolute) => absolute,
+    None => said,
+  };
+
+  match host.parse::<Ipv4Addr>() {
+    Ok(_) => Ok(Typed::ASite),
+    Err(_not_ipv4) => domain(host),
+  }
+}
+
+fn domain(host: &str) -> Result<Typed, Never> {
+  let named = host.rsplit_once('.').is_some_and(|(_, last)| {
+    last.len() > 1
+      && last.chars().all(char::is_alphabetic)
+      && host
+        .split('.')
+        .all(|label| !label.is_empty() && !label.contains(char::is_whitespace))
+  });
+
+  Ok(Typed::from(host.eq_ignore_ascii_case("localhost") || named))
 }
 
 fn encoded(said: &str) -> Result<String, Never> {
@@ -300,11 +373,50 @@ mod tests {
   }
 
   #[test]
+  fn local_addresses_ports_and_paths_do_not_go_to_search() -> Result<(), Box<dyn Error>> {
+    let engine = duck()?;
+
+    for site in [
+      "localhost",
+      "localhost:3000/admin?token=private",
+      "127.0.0.1:8080/path",
+      "192.168.1.1",
+      "intranet:8000/documents",
+      "[::1]",
+      "[2001:db8::1]:8080/a",
+      "example.org:443/a?next=https://example.net",
+      "example.org/path?next=https://example.net",
+    ] {
+      assert_eq!(address(site, engine), Ok(Some(format!("https://{site}"))));
+    }
+
+    assert_eq!(
+      address("http://localhost:3000/my file?key=a b", engine),
+      Ok(Some("http://localhost:3000/my%20file?key=a%20b".to_owned()))
+    );
+
+    for malformed in [
+      "https://",
+      "https:/private",
+      "https://two words/key",
+      "localhost:99999/token",
+      "intranet:99999/admin",
+      "mailto:person@example.org?subject=private",
+      "file:/private/file",
+    ] {
+      assert_eq!(address(malformed, engine), Ok(None));
+    }
+
+    Ok(())
+  }
+
+  #[test]
   fn what_is_not_quite_an_address_is_a_question() -> Result<(), Box<dyn Error>> {
     let duck = duck()?;
 
     for said in [
       "3.14",
+      "10:30",
       "st. peter",
       "hello world",
       "wofi",

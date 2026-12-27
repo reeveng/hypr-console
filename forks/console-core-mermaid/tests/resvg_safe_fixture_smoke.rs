@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::svg::{SvgPipeline, SvgRenderOptions, TextMeasurementPolicy};
 use merman::{
     OperationControl, ParseOptions, RenderOutput, RenderRequest, Renderer,
@@ -128,7 +129,7 @@ fn fixture_paths_for_dirs(family_dirs: &[&str]) -> Vec<PathBuf> {
             entries
                 .flatten()
                 .map(|entry| entry.path())
-                .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("mmd")),
+                .reject(|path| path.extension().and_then(|ext| ext.to_str()) != Some("mmd")),
         );
     }
 
@@ -180,8 +181,8 @@ fn fixture_sample_paths() -> Vec<PathBuf> {
         let mut candidates = entries
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("mmd"))
-            .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("basic.mmd"))
+            .reject(|path| path.extension().and_then(|ext| ext.to_str()) != Some("mmd"))
+            .reject(|path| path.file_name().and_then(|name| name.to_str()) == Some("basic.mmd"))
             .collect::<Vec<_>>();
         candidates.sort();
 
@@ -288,7 +289,7 @@ fn audit_family_filter(family_dirs: &[&'static str]) -> Option<BTreeSet<&'static
     let requested = raw
         .split(',')
         .map(str::trim)
-        .filter(|part| !part.is_empty())
+        .reject(|part| part.is_empty())
         .map(|part| part.to_ascii_lowercase())
         .collect::<BTreeSet<_>>();
     if requested.is_empty() {
@@ -299,7 +300,7 @@ fn audit_family_filter(family_dirs: &[&'static str]) -> Option<BTreeSet<&'static
         family_dirs
             .iter()
             .copied()
-            .filter(|family| requested.contains(*family))
+            .reject(|family| !requested.contains(*family))
             .collect(),
     )
 }
@@ -308,7 +309,7 @@ fn audit_name_filter() -> Option<String> {
     std::env::var("MERMAN_RESVG_SAFE_AUDIT_FILTER")
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
 }
 
 #[derive(Debug, Clone)]
@@ -542,7 +543,7 @@ fn assert_resvg_safe_output(name: &str, source: &str, svg: &str) {
         "refY",
         "style",
     ];
-    for node in document.descendants().filter(roxmltree::Node::is_element) {
+    for node in document.descendants().reject(|item| !roxmltree::Node::is_element(item)) {
         for attribute in node.attributes() {
             if VISUAL_ATTRIBUTES
                 .iter()
@@ -669,7 +670,7 @@ fn assert_png_has_visible_non_background_ink(name: &str, png_bytes: &[u8]) {
         .as_chunks::<4>()
         .0
         .iter()
-        .filter(|px| rgba_pixel_visibly_differs_from_background(*px, background))
+        .reject(|px| !rgba_pixel_visibly_differs_from_background(*px, background))
         .take(16)
         .count();
     assert!(

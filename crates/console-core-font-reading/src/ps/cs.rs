@@ -1,5 +1,6 @@
 //! Parsing and evaluation of charstrings.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::{
   Cursor, FontData, FontRead, Presence,
   model::pen::OutlinePen,
@@ -671,7 +672,7 @@ where
 
       RLineCurve => {
         let Ok(remaining) = self.coords_remaining();
-        let line_count = remaining.saturating_sub(6).div_ceil(2);
+        let line_count = remaining.within_limits_subtract(6).div_ceil(2);
 
         for _ in 0..line_count {
           let [dx, dy] = self.stack.fixed_array::<2>(self.stack_ix)?;
@@ -1017,13 +1018,13 @@ where
       )?;
     }
 
-    self.stack.drop(num_args.saturating_sub(num_points));
+    self.stack.drop(num_args.within_limits_subtract(num_points));
     Ok(())
   }
 
   #[must_use]
   fn coords_remaining(&self) -> core::result::Result<u64, console_core_never::Never> {
-    Ok(self.stack.len().saturating_sub(self.stack_ix))
+    Ok(self.stack.len().within_limits_subtract(self.stack_ix))
   }
 
   fn ensure_open(&mut self) -> core::result::Result<(), console_core_never::Never> {

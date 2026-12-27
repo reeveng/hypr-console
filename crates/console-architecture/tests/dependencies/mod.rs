@@ -6,14 +6,17 @@
 //! including the notification integration check's freedesktop tools. The
 //! stock session helper and Console's installed binary share a basename.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 mod responsibilities;
 mod tiers;
+mod wayland;
 
 use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use cargo_metadata::MetadataCommand;
+use cargo_metadata::{Dependency, MetadataCommand, Package};
 use console_core_directory_listing::Descend;
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -46,12 +49,17 @@ const OWNERS: &[(&str, &[Program])] = &[
     ],
   ),
   ("console-boot-entries", &[Program::Bootctl]),
+  ("console-operating-system-linux-gio", &[Program::Gio]),
   (
-    "console-operating-system-linux",
-    &[Program::Gio, Program::Grim, Program::NotifySend],
+    "console-operating-system-linux-notifications",
+    &[Program::NotifySend],
   ),
   (
-    "console-operating-system-calendar-linux",
+    "console-operating-system-linux-screen-capture",
+    &[Program::Grim],
+  ),
+  (
+    "console-operating-system-linux-calendar",
     &[Program::Calendar],
   ),
   ("console-bus", &[Program::Busctl, Program::Gdbus]),
@@ -103,7 +111,7 @@ impl<'a> CommandWords<'a> {
     let exact: BTreeSet<_> = words.into_iter().collect();
     let basenames = exact
       .iter()
-      .filter_map(|word| word.rsplit('/').next())
+      .flat_map(|word| word.rsplit('/').next())
       .collect();
 
     Ok(Self { exact, basenames })
@@ -118,10 +126,7 @@ impl<'a> CommandWords<'a> {
     let found =
       self.exact.contains(wanted.name) || basename.is_some_and(|word| words.contains(word));
 
-    Ok(match Membership::from(found) {
-      Membership::Included => Spelled::Yes,
-      Membership::Excluded => Spelled::No,
-    })
+    Ok(Spelled::from(found))
   }
 }
 
@@ -137,35 +142,72 @@ fn only_the_backends_use_their_external_program_variants() -> Result<(), Failure
   )?;
 
   for entry in crates {
-    let directory = entry?;
-    let at = directory.path();
-    let package = directory.file_name();
-    let Ok(files) = LocalSources::run(sources::under(&at.join("src")));
-
-    for source in files {
-      let relative = source.strip_prefix(&packages)?;
-      let text = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(&source),
-      )?;
-      let live = match Membership::from(without_tests.contains(relative)) {
-        Membership::Included => text
-          .split_once("\nmod tests {")
-          .map_or(text.as_str(), |(code, _)| code),
-        Membership::Excluded => text.as_str(),
-      };
-      let checked = references.iter().filter(|owned| {
-        let notification_fixture = relative == Path::new(NOTIFICATION_CHECK)
-          && matches!(owned.program, Program::NotifySend | Program::Gdbus);
-        !notification_fixture && package != owned.owner
-      });
-      let Ok(found) = program_violations(relative, live, checked);
-      violations.extend(found);
-    }
+    let mut walk = BackendWalk {
+      packages: &packages,
+      references: &references,
+      without_tests: &without_tests,
+      violations: &mut violations,
+    };
+    let item = entry?;
+    note_crate(&mut walk, item)?;
   }
 
   assert!(violations.is_empty(), "{violations:#?}");
 
   Ok(())
+}
+
+struct BackendWalk<'a> {
+  packages: &'a Path,
+  references: &'a [OwnedProgram],
+  without_tests: &'a BTreeSet<&'a Path>,
+  violations: &'a mut BTreeSet<String>,
+}
+
+fn note_crate(
+  walk: &mut BackendWalk<'_>,
+  directory: console_core_atomic_writes::filesystem::DirectoryEntry,
+) -> Result<(), Failure> {
+  let at = directory.path();
+  let package = directory.file_name();
+  let Ok(files) = LocalSources::run(sources::under(&at.join("src")));
+
+  for source in files {
+    note_source(walk, &package, &source)?;
+  }
+
+  Ok(())
+}
+
+fn note_source(
+  walk: &mut BackendWalk<'_>,
+  package: &std::ffi::OsString,
+  source: &Path,
+) -> Result<(), Failure> {
+  let relative = source.strip_prefix(walk.packages)?;
+  let text = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(source),
+  )?;
+  let Ok(live) = live_text(walk.without_tests, relative, &text);
+  let checked = walk.references.iter().reject(|owned| {
+    package == owned.owner
+      || (relative == Path::new(NOTIFICATION_CHECK)
+        && matches!(owned.program, Program::NotifySend | Program::Gdbus))
+  });
+  let Ok(found) = program_violations(relative, live, checked);
+  walk.violations.extend(found);
+
+  Ok(())
+}
+
+fn live_text<'a>(
+  without_tests: &BTreeSet<&Path>,
+  relative: &Path,
+  text: &'a str,
+) -> Result<&'a str, Never> {
+  Ok(without_tests.get(relative)
+    .and_then(|_| text.split_once("\nmod tests {"))
+    .map_or(text, |(code, _)| code))
 }
 
 fn program_violations<'a>(
@@ -176,40 +218,91 @@ fn program_violations<'a>(
   let mut violations = BTreeSet::new();
 
   for (line, code) in (1_u64..).zip(contents.lines().map(str::trim_start)) {
-    match Membership::from(code.starts_with("//")) {
-      Membership::Included => continue,
-      Membership::Excluded => {}
-    }
-
-    let Ok(literals) = literal_program_arguments(code);
-    let typed = code.contains("Program::");
-
-    match Membership::from(typed || !literals.exact.is_empty()) {
-      Membership::Included => {}
-      Membership::Excluded => continue,
-    }
-
-    for owned in references.clone() {
-      let qualified = typed
-        && (sources::spells(code, Word(&owned.qualified)) == Ok(Spelled::Yes)
-          || sources::spells(code, Word(&owned.aliased)) == Ok(Spelled::Yes));
-      let Ok(named) = literals.names(owned);
-
-      match (qualified.then_some(()), named) {
-        (None, Spelled::No) => {}
-        (Some(()), _) | (None, Spelled::Yes) => {
-          let _ = violations.insert(format!(
-            "{}:{line} uses {:?}. Use {}.",
-            file.display(),
-            owned.program,
-            owned.owner,
-          ));
-        }
-      }
-    }
+    let Ok(()) = note_line(file, line, code, references.clone(), &mut violations);
   }
 
   Ok(violations)
+}
+
+fn note_line<'a>(
+  file: &Path,
+  line: u64,
+  code: &str,
+  references: impl Iterator<Item = &'a OwnedProgram> + Clone,
+  violations: &mut BTreeSet<String>,
+) -> Result<(), Never> {
+  match code.as_bytes() {
+    [b'/', b'/', ..] => return Ok(()),
+    _ => {}
+  }
+
+  let Ok(literals) = literal_program_arguments(code);
+  let typed = Spelled::from(code.contains("Program::"));
+
+  match (typed, literals.exact.len()) {
+    (Spelled::No, 0) => Ok(()),
+    _ => {
+      let mut walk = LineWalk {
+        file,
+        line,
+        code,
+        typed,
+        literals: &literals,
+        violations,
+      };
+      note_references(&mut walk, references)
+    }
+  }
+}
+
+struct LineWalk<'a> {
+  file: &'a Path,
+  line: u64,
+  code: &'a str,
+  typed: Spelled,
+  literals: &'a CommandWords<'a>,
+  violations: &'a mut BTreeSet<String>,
+}
+
+fn note_references<'a>(
+  walk: &mut LineWalk<'_>,
+  references: impl Iterator<Item = &'a OwnedProgram>,
+) -> Result<(), Never> {
+  for owned in references {
+    let Ok(()) = note_owned(walk, owned);
+  }
+
+  Ok(())
+}
+
+fn note_owned(walk: &mut LineWalk<'_>, owned: &OwnedProgram) -> Result<(), Never> {
+  let Ok(qualified) = match walk.typed {
+    Spelled::No => Ok(Spelled::No),
+    Spelled::Yes => spelled_program(walk.code, owned),
+  };
+  let Ok(named) = walk.literals.names(owned);
+
+  match (qualified, named) {
+    (Spelled::No, Spelled::No) => {}
+    (Spelled::Yes, _) | (Spelled::No, Spelled::Yes) => {
+      let _ = walk.violations.insert(format!(
+        "{}:{} uses {:?}. Use {}.",
+        walk.file.display(),
+        walk.line,
+        owned.program,
+        owned.owner,
+      ));
+    }
+  }
+
+  Ok(())
+}
+
+fn spelled_program(code: &str, owned: &OwnedProgram) -> Result<Spelled, Never> {
+  match sources::spells(code, Word(&owned.qualified)) {
+    Ok(Spelled::Yes) => Ok(Spelled::Yes),
+    Ok(Spelled::No) => sources::spells(code, Word(&owned.aliased)),
+  }
 }
 
 fn literal_program_arguments(code: &str) -> Result<CommandWords<'_>, Never> {
@@ -221,57 +314,15 @@ fn literal_program_arguments(code: &str) -> Result<CommandWords<'_>, Never> {
   ]
   .into_iter()
   .flat_map(|call| code.match_indices(call))
-  .filter_map(|(at, called)| {
+  .flat_map(|(at, called)| {
     code
-      .get(at.saturating_add(called.len())..)
+      .get(at.within_limits_add(called.len())..)
       .and_then(|arguments| arguments.trim_start().strip_prefix('"'))
       .and_then(|value| value.split_once('"'))
       .map(|(word, _)| word)
   });
 
   CommandWords::from_words(literals)
-}
-
-#[test]
-fn the_wayland_backend_owns_direct_protocol_dependencies() -> Result<(), Failure> {
-  let root = console_repository::LocalFiles::run(console_repository::root())?;
-  let mut metadata = MetadataCommand::new();
-  let workspace = metadata.current_dir(root).no_deps().exec()?;
-  let mut violations = BTreeSet::new();
-
-  for package in workspace.workspace_packages() {
-    'over_dependency_2: for dependency in &package.dependencies {
-      let name = dependency.name.as_str();
-      let owner = match (name, dependency.optional.then_some(())) {
-        ("wayland-scanner", Some(())) => "console-compositor",
-        ("wayland-scanner", None) => {
-          violations.insert(format!(
-            "{} must make wayland-scanner optional",
-            package.name
-          ));
-          continue 'over_dependency_2;
-        }
-        (_, _) => match Membership::from(name.starts_with("wayland-")) {
-          Membership::Included => "console-wayland",
-          Membership::Excluded => continue 'over_dependency_2,
-        },
-      };
-
-      match Equality::from(package.name.as_str() == owner) {
-        Equality::Unequal => {
-          violations.insert(format!(
-            "{} depends on {}. Use {owner}.",
-            package.name, dependency.name
-          ));
-        }
-        Equality::Equal => {}
-      }
-    }
-  }
-
-  assert!(violations.is_empty(), "{violations:#?}");
-
-  Ok(())
 }
 
 #[test]
@@ -284,22 +335,38 @@ fn first_party_applications_use_the_panel_user_interface() -> Result<(), Failure
   for package in workspace
     .workspace_packages()
     .into_iter()
-    .filter(|package| package.name.as_str().starts_with("console-application-"))
+    .reject(|package| !package.name.as_str().starts_with("console-application-"))
   {
-    for dependency in &package.dependencies {
-      match dependency.name.as_str() {
-        "console-core-shapes" | "console-draw-painting" | "console-draw-surface" => {
-          violations.insert(format!(
-            "{} depends on {}. Use console-panel-user-interface.",
-            package.name, dependency.name
-          ));
-        }
-        _ => {}
-      }
-    }
+    let Ok(()) = note_application(package, &mut violations);
   }
 
   assert!(violations.is_empty(), "{violations:#?}");
+  Ok(())
+}
+
+fn note_application(package: &Package, violations: &mut BTreeSet<String>) -> Result<(), Never> {
+  for dependency in &package.dependencies {
+    let Ok(()) = note_panel_dependency(package, dependency, violations);
+  }
+
+  Ok(())
+}
+
+fn note_panel_dependency(
+  package: &Package,
+  dependency: &Dependency,
+  violations: &mut BTreeSet<String>,
+) -> Result<(), Never> {
+  match dependency.name.as_str() {
+    "console-core-shapes" | "console-draw-painting" | "console-draw-surface" => {
+      violations.insert(format!(
+        "{} depends on {}. Use console-panel-user-interface.",
+        package.name, dependency.name
+      ));
+    }
+    _ => {}
+  }
+
   Ok(())
 }
 
@@ -341,62 +408,15 @@ fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
   let mut seen_fixtures = BTreeSet::new();
 
   for file in files {
-    let relative = file.strip_prefix(&root)?;
-    let Ok(language) = ConfigurationLanguage::from_path(&file);
-    let contents = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&file),
-    )?;
-
-    'commands: for (line, text) in (1_u64..).zip(contents.lines()) {
-      let Ok(candidate) = command_text(language, text, &references);
-      let command = match candidate {
-        Some(named) => named,
-        None => continue 'commands,
-      };
-
-      match Equality::from(hooks.get(relative).copied() == Some(command.trim())) {
-        Equality::Equal => {
-          let _ = timeout_hooks.insert(relative.to_path_buf());
-          continue 'commands;
-        }
-        Equality::Unequal => {}
-      }
-
-      let Ok(words) = CommandWords::from_words(
-        command
-          .split(|ch: char| !ch.is_ascii_alphanumeric() && !"/_-".contains(ch))
-          .map(|word| word.trim_start_matches('-')),
-      );
-
-      'programs: for owned in &references {
-        let Ok(named) = words.names(owned);
-
-        match named {
-          Spelled::No => continue 'programs,
-          Spelled::Yes => {}
-        }
-
-        let Ok(vm_command) = vm_fixture_command(relative, command.trim(), owned.program);
-
-        match vm_command {
-          Some(spelling) => {
-            assert!(
-              seen_fixtures.insert(spelling),
-              "duplicate VM fixture command {spelling}"
-            );
-            continue 'programs;
-          }
-          None => {}
-        }
-
-        let _ = violations.insert(format!(
-          "{}:{line} uses {}. Use {}.",
-          relative.display(),
-          owned.name,
-          owned.owner,
-        ));
-      }
-    }
+    let mut walk = ShipWalk {
+      root: &root,
+      hooks: &hooks,
+      references: &references,
+      violations: &mut violations,
+      timeout_hooks: &mut timeout_hooks,
+      seen_fixtures: &mut seen_fixtures,
+    };
+    note_shipped(&mut walk, &file)?;
   }
 
   assert!(violations.is_empty(), "{violations:#?}");
@@ -411,6 +431,136 @@ fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
   );
 
   Ok(())
+}
+
+struct ShipWalk<'a> {
+  root: &'a Path,
+  hooks: &'a BTreeMap<&'a Path, &'a str>,
+  references: &'a [OwnedProgram],
+  violations: &'a mut BTreeSet<String>,
+  timeout_hooks: &'a mut BTreeSet<PathBuf>,
+  seen_fixtures: &'a mut BTreeSet<&'static str>,
+}
+
+fn note_shipped(walk: &mut ShipWalk<'_>, file: &Path) -> Result<(), Failure> {
+  let relative = file.strip_prefix(walk.root)?;
+  let Ok(language) = ConfigurationLanguage::from_path(file);
+  let contents = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(file),
+  )?;
+
+  for (line, text) in (1_u64..).zip(contents.lines()) {
+    note_command(walk, relative, language, line, text)?;
+  }
+
+  Ok(())
+}
+
+fn note_command(
+  walk: &mut ShipWalk<'_>,
+  relative: &Path,
+  language: ConfigurationLanguage,
+  line: u64,
+  text: &str,
+) -> Result<(), Failure> {
+  let Ok(candidate) = command_text(language, text, walk.references);
+
+  match candidate {
+    Some(command) => note_named_command(walk, relative, line, command),
+    None => Ok(()),
+  }
+}
+
+fn note_named_command(
+  walk: &mut ShipWalk<'_>,
+  relative: &Path,
+  line: u64,
+  command: &str,
+) -> Result<(), Failure> {
+  match Equality::from(walk.hooks.get(relative).copied() == Some(command.trim())) {
+    Equality::Equal => {
+      let _ = walk.timeout_hooks.insert(relative.to_path_buf());
+
+      Ok(())
+    }
+    Equality::Unequal => note_programs(walk, relative, line, command),
+  }
+}
+
+fn note_programs(
+  walk: &mut ShipWalk<'_>,
+  relative: &Path,
+  line: u64,
+  command: &str,
+) -> Result<(), Failure> {
+  let Ok(words) = CommandWords::from_words(
+    command
+      .split(|ch: char| !ch.is_ascii_alphanumeric() && !"/_-".contains(ch))
+      .map(|word| word.trim_start_matches('-')),
+  );
+
+  for owned in walk.references {
+    let named = NamedCommand {
+      relative,
+      line,
+      command,
+      words: &words,
+      owned,
+    };
+    note_program(walk, named)?;
+  }
+
+  Ok(())
+}
+
+struct NamedCommand<'a> {
+  relative: &'a Path,
+  line: u64,
+  command: &'a str,
+  words: &'a CommandWords<'a>,
+  owned: &'a OwnedProgram,
+}
+
+fn note_program(walk: &mut ShipWalk<'_>, named: NamedCommand<'_>) -> Result<(), Failure> {
+  let relative = named.relative;
+  let line = named.line;
+  let command = named.command;
+  let words = named.words;
+  let owned = named.owned;
+  let Ok(named_2) = words.names(owned);
+
+  match named_2 {
+    Spelled::No => Ok(()),
+    Spelled::Yes => note_named_program(walk, relative, line, command, owned),
+  }
+}
+
+fn note_named_program(
+  walk: &mut ShipWalk<'_>,
+  relative: &Path,
+  line: u64,
+  command: &str,
+  owned: &OwnedProgram,
+) -> Result<(), Failure> {
+  let Ok(vm_command) = vm_fixture_command(relative, command.trim(), owned.program);
+
+  match vm_command {
+    Some(spelling) => walk
+      .seen_fixtures
+      .insert(spelling)
+      .then_some(())
+      .ok_or_else(|| Failure::from(format!("duplicate VM fixture command {spelling}"))),
+    None => {
+      let _ = walk.violations.insert(format!(
+        "{}:{line} uses {}. Use {}.",
+        relative.display(),
+        owned.name,
+        owned.owner,
+      ));
+
+      Ok(())
+    }
+  }
 }
 
 fn vm_fixture_command(
@@ -450,22 +600,30 @@ fn configuration_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(),
   );
 
   for entry in entries {
-    let path = entry?;
-    let extension = path.extension().and_then(|ending| ending.to_str());
+    let item = entry?;
+    keep_configuration(files, item)?;
+  }
 
-    match extension {
-      Some("service" | "conf" | "desktop" | "lua" | "nix" | "sh") => {
-        let kind = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::link_metadata(&path),
-        )?;
+  Ok(())
+}
 
-        match RegularFile::from(kind.file_type().is_file()) {
-          RegularFile::Regular => files.push(path),
-          RegularFile::Other => {}
-        }
-      }
-      Some(_) | None => {}
-    }
+fn keep_configuration(files: &mut Vec<PathBuf>, path: PathBuf) -> Result<(), Failure> {
+  let extension = path.extension().and_then(|ending| ending.to_str());
+
+  match extension {
+    Some("service" | "conf" | "desktop" | "lua" | "nix" | "sh") => keep_regular(files, path),
+    Some(_) | None => Ok(()),
+  }
+}
+
+fn keep_regular(files: &mut Vec<PathBuf>, path: PathBuf) -> Result<(), Failure> {
+  let kind = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(&path),
+  )?;
+
+  match RegularFile::from(kind.file_type().is_file()) {
+    RegularFile::Regular => files.push(path),
+    RegularFile::Other => {}
   }
 
   Ok(())
@@ -496,31 +654,41 @@ fn command_text<'a>(
   let text = line.trim();
 
   match text.as_bytes() {
-    [b'#' | b';', ..] | [b'-', b'-', ..] => return Ok(None),
-    _ => {}
+    [b'#' | b';', ..] | [b'-', b'-', ..] => Ok(None),
+    _ => language_command(language, text, references),
   }
+}
 
+fn language_command<'a>(
+  language: ConfigurationLanguage,
+  text: &'a str,
+  references: &[OwnedProgram],
+) -> Result<Option<&'a str>, Never> {
   match language {
-    ConfigurationLanguage::Script => return Ok(Some(text)),
-    ConfigurationLanguage::Nix => {
-      let Ok(shell) = starts_shell_command(text, references);
-
-      match (text.contains("/bin/").then_some(()), shell) {
-        (Some(()), _) | (None, Spelled::Yes) => return Ok(Some(text)),
-        (None, Spelled::No) => {}
-      }
-    }
-    ConfigurationLanguage::Directives => {}
+    ConfigurationLanguage::Script => Ok(Some(text)),
+    ConfigurationLanguage::Nix => nix_command(text, references),
+    ConfigurationLanguage::Directives => directive_command(text),
   }
+}
 
+fn nix_command<'a>(text: &'a str, references: &[OwnedProgram]) -> Result<Option<&'a str>, Never> {
+  let Ok(shell) = starts_shell_command(text, references);
+
+  match (text.contains("/bin/").then_some(()), shell) {
+    (Some(()), _) | (None, Spelled::Yes) => Ok(Some(text)),
+    (None, Spelled::No) => directive_command(text),
+  }
+}
+
+fn directive_command(text: &str) -> Result<Option<&str>, Never> {
   Ok(text.split_once('=').and_then(|(key, value)| {
     let named = key.trim();
-    (named.starts_with("Exec")
-      || named == "TryExec"
+    (named == "TryExec"
+      || named.starts_with("Exec")
+      || named.starts_with("exec")
       || named.starts_with("on-")
-      || named.ends_with("_cmd")
-      || named.starts_with("exec"))
-    .then_some(value)
+      || named.ends_with("_cmd"))
+      .then_some(value)
   }))
 }
 
@@ -535,26 +703,9 @@ fn starts_shell_command(line: &str, references: &[OwnedProgram]) -> Result<Spell
         .iter()
         .any(|owned| words.names(owned) == Ok(Spelled::Yes));
 
-      Ok(match Membership::from(recognized) {
-        Membership::Included => Spelled::Yes,
-        Membership::Excluded => Spelled::No,
-      })
+      Ok(Spelled::from(recognized))
     }
     None => Ok(Spelled::No),
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }
 

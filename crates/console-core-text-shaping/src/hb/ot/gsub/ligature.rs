@@ -151,7 +151,7 @@ impl WouldApply for LigatureSet<'_> {
         };
         value
       })
-      .filter_map(Result::ok)
+      .flat_map(Result::ok)
       .any(|lig| lig.would_apply(ctx) == GlyphMatch::Matched),
     )
   }
@@ -214,7 +214,7 @@ impl ApplyLigatureSet for LigatureSet<'_> {
       Flag::Set => {
         let Ok(ligatures_items) = ligatures.iter();
 
-        for lig in ligatures_items.filter_map(Result::ok) {
+        for lig in ligatures_items.flat_map(Result::ok) {
           let Ok(lig_apply) = lig.apply(ctx);
 
           match Presence::from(lig_apply.is_some()) {
@@ -239,7 +239,7 @@ impl ApplyLigatureSet for LigatureSet<'_> {
 
         let Ok(ligatures_items_2) = ligatures.iter();
 
-        for lig in ligatures_items_2.filter_map(|lig| match lig {
+        for lig in ligatures_items_2.flat_map(|lig| match lig {
           Ok(value_) => Some(value_),
           Err(_unreadable_font_data) => None,
         }) {
@@ -479,7 +479,7 @@ fn collect_seconds(
     let Ok(value) = ligature_sets.iter();
     value
   })
-  .filter_map(Result::ok)
+  .flat_map(Result::ok)
   {
     let Ok(ligatures) = lig_set.ligatures();
 
@@ -503,7 +503,7 @@ fn collect_seconds(
       let Ok(value) = ligatures.iter();
       value
     })
-    .filter_map(Result::ok)
+    .flat_map(Result::ok)
     {
       let Ok(component_glyph_ids) = lig.component_glyph_ids();
 

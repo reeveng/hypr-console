@@ -21,6 +21,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 extern crate alloc;
 
 use alloc::vec;
@@ -107,9 +108,9 @@ fn decode(bytes: &[u8], extent: Extent) -> Result<Picture, GifError> {
 }
 
 fn affordable(size: Size<u32>) -> Result<(), GifError> {
-  let area = u64::from(size.width).saturating_mul(u64::from(size.height));
+  let area = u64::from(size.width).within_limits_multiply(u64::from(size.height));
 
-  match area.saturating_mul(RGBA) {
+  match area.within_limits_multiply(RGBA) {
     0..=MOST_BYTES => Ok(()),
     _too_large => Err(GifError::TooLarge),
   }
@@ -118,10 +119,10 @@ fn affordable(size: Size<u32>) -> Result<(), GifError> {
 fn painted(screen: &Screen<'_>, frame: &Frame<'_>, indices: &[u8]) -> Result<Vec<u8>, GifError> {
   let Ok(area) = index(
     u64::from(screen.size.width)
-      .saturating_mul(u64::from(screen.size.height))
-      .saturating_mul(RGBA),
+      .within_limits_multiply(u64::from(screen.size.height))
+      .within_limits_multiply(RGBA),
   );
-  let Ok(line) = index(u64::from(screen.size.width).saturating_mul(RGBA));
+  let Ok(line) = index(u64::from(screen.size.width).within_limits_multiply(RGBA));
   let Ok(wide) = index(frame.size.width);
   let Ok(order) = rows(frame);
   let palette = frame.table.as_chunks::<3>().0;
@@ -147,7 +148,7 @@ fn painted(screen: &Screen<'_>, frame: &Frame<'_>, indices: &[u8]) -> Result<Vec
   let mut rgba = vec![0u8; area];
 
   for (row, down) in indices.chunks(wide.max(1)).zip(order) {
-    let Ok(down_2) = index(down.saturating_add(frame.place.y));
+    let Ok(down_2) = index(down.within_limits_add(frame.place.y));
 
     match rgba.chunks_exact_mut(line.max(1)).nth(down_2) {
       Some(line_2) => {

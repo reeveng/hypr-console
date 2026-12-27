@@ -8,6 +8,7 @@
 //! overflowed would have done and what a release build of the reference
 //! decoder does with it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::{cell::Cell, cmp::Ordering};
 
 use console_core_byte_streams::ReadBitsLtr;
@@ -261,7 +262,7 @@ impl Predictor {
       0xffff.. => 0,
     };
     run.mb = 0;
-    run.zero_run_end = position.saturating_add(1).saturating_add(zeros);
+    run.zero_run_end = position.within_limits_add(1).within_limits_add(zeros);
 
     Ok(())
   }
@@ -299,14 +300,14 @@ impl Predictor {
 
     let Ok(()) = accumulate(rest.iter_mut().take(order), *first, clip);
 
-    self.filter(out, clip)
+    self.reconstruct_samples(out, clip)
   }
 
-  fn filter(&mut self, out: &mut [i32], clip: u32) -> Result<(), DecodeError> {
+  fn reconstruct_samples(&mut self, out: &mut [i32], clip: u32) -> Result<(), DecodeError> {
     let Ok(order) = index(self.lpc_order);
     let cells = Cell::from_mut(out).as_slice_of_cells();
 
-    for window in cells.windows(order.saturating_add(2)) {
+    for window in cells.windows(order.within_limits_add(2)) {
       let parts = window.split_first().and_then(|(past, rest)| {
         rest
           .split_last()

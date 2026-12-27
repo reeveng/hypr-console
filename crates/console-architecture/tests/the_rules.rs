@@ -11,6 +11,9 @@
 //! and neither is a crate's use of its own definitions, so "names" below means
 //! a crate reaching across into another one.
 
+#[cfg(feature = "map")]
+use console_core_iteration::reject::*;
+
 mod dependencies;
 
 #[cfg(feature = "map")]
@@ -55,7 +58,7 @@ fn ratchet(rule: &str, found: BTreeSet<String>, excused: &[(&str, &str)]) -> Res
 #[cfg(feature = "map")]
 const COMPOSITOR_EVENTS_EXCUSED: [(&str, &str); 2] = [
   (
-    "console-events",
+    "console-events-service",
     "the pool: the one connection to the compositor's events, told to everyone else",
   ),
   (
@@ -73,7 +76,7 @@ fn nothing_but_the_pool_opens_the_compositors_events() -> Result<(), Failure> {
 
   let Ok(()) = ratchet(
     "these reach for the compositor's event socket themselves; subscribe to EventGroup::Compositor through \
-         console_events instead",
+         console_events_client instead",
     found,
     &COMPOSITOR_EVENTS_EXCUSED,
   );
@@ -86,7 +89,7 @@ const SOURCELESS: [(&str, &str); 1] = [(
   "Units",
   "systemd says a unit changed only to a connection holding `Subscribe` open, and a monitor never asks; \
      what it wants is a program that subscribes and stays, which is not a line in sources.rs \
-     (console-events/src/sources.rs says the rest)",
+     (console-events-service/src/sources.rs says the rest)",
 )];
 
 #[cfg(feature = "map")]
@@ -99,12 +102,12 @@ fn every_event_group_the_pool_serves_has_a_source() -> Result<(), Failure> {
 
   assert!(
     !handled.is_empty(),
-    "nothing in console_events::sources::hold_with handles an event group, so this rule asks nothing; \
+    "nothing in console_events_service::sources::hold_with handles an event group, so this rule asks nothing; \
          the lint has lost the function"
   );
 
   let Ok(()) = ratchet(
-    "a program can subscribe to these event groups and nothing in console_events::sources::hold_with says anything on them",
+    "a program can subscribe to these event groups and nothing in console_events_service::sources::hold_with says anything on them",
     handled.difference(&sourced).cloned().collect(),
     &SOURCELESS,
   );
@@ -113,7 +116,11 @@ fn every_event_group_the_pool_serves_has_a_source() -> Result<(), Failure> {
 }
 
 #[cfg(feature = "map")]
-const TICKING: [(&str, &str); 7] = [
+const TICKING: [(&str, &str); 5] = [
+  (
+    "console-launcher",
+    "the launcher batches path changes for 300 ms and reconciles the file index after five minutes of silence while it has observers",
+  ),
   (
     "console-application-music",
     "`music-bar` draws its line again every ten seconds underneath its Player and Compositor \
@@ -130,21 +137,8 @@ const TICKING: [(&str, &str); 7] = [
          `nmcli monitor` never says how strong the signal is. When both go this line goes with them",
   ),
   (
-    "console-lock-screen",
-    "the password availability request has a bounded receive during lock-screen preparation",
-  ),
-  (
     "console-panel-service",
     "the service bounds each wait for a panel's first drawing",
-  ),
-  (
-    "console-operating-system-linux",
-    "the loop that carries out the timers and subscriptions other programs ask for; the clock is theirs",
-  ),
-  (
-    "console-input-controller",
-    "the profile loader asks the bus again every second until it answers, which is waiting for a thing to \
-         come up rather than reading an event group again",
   ),
 ];
 
@@ -157,12 +151,12 @@ fn nothing_both_subscribes_and_keeps_a_clock() -> Result<(), Failure> {
   let timing: BTreeSet<_> = architecture
     .facts
     .iter()
-    .filter(|fact| fact.kind == Kind::Timer && fact.what != "deadline")
+    .reject(|fact| fact.kind != Kind::Timer || fact.what == "deadline")
     .map(|fact| &fact.package)
     .collect();
   let found = subscribing
     .keys()
-    .filter(|package| timing.contains(package))
+    .reject(|package| !timing.contains(package))
     .cloned()
     .collect();
 

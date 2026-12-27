@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::environment::RenderSession;
 use crate::{Error, LayoutAdaptation, LayoutOptions, RenderCapability, Result};
 use merman_model::OperationPhase;
@@ -78,8 +79,8 @@ fn semantic_flowchart_requires_math(model: &diagrams::flowchart::FlowchartModel)
     model
         .nodes
         .iter()
-        .filter_map(|node| node.label.as_deref())
-        .chain(model.edges.iter().filter_map(|edge| edge.label.as_deref()))
+        .flat_map(|node| node.label.as_deref())
+        .chain(model.edges.iter().flat_map(|edge| edge.label.as_deref()))
         .chain(
             model
                 .subgraphs
@@ -122,19 +123,19 @@ fn parsed_render_requires_math(parsed: &PresentationDiagram) -> bool {
         RenderSemanticModel::Agentflow(model) => model
             .vertices
             .iter()
-            .filter_map(|node| node.label.as_deref())
-            .chain(model.edges.iter().filter_map(|edge| edge.label.as_deref()))
+            .flat_map(|node| node.label.as_deref())
+            .chain(model.edges.iter().flat_map(|edge| edge.label.as_deref()))
             .chain(
                 model
                     .sub_graphs
                     .iter()
-                    .filter_map(|graph| graph.title.as_deref()),
+                    .flat_map(|graph| graph.title.as_deref()),
             )
             .chain(
                 model
                     .connectors
                     .iter()
-                    .filter_map(|connector| connector.title.as_deref()),
+                    .flat_map(|connector| connector.title.as_deref()),
             )
             .any(crate::math::contains_delimited_math),
         #[cfg(feature = "diagram-class")]
@@ -410,7 +411,7 @@ pub fn plan_render(
     let missing = required
         .iter()
         .copied()
-        .filter(|capability| !capability_is_available(*capability, session))
+        .reject(|capability| capability_is_available(*capability, session))
         .collect();
     let plan = RenderCapabilityPlan {
         diagram_type: meta.diagram_type.clone(),

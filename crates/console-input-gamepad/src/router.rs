@@ -215,8 +215,13 @@ impl From<bool> for RoutedButton {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[cfg(feature = "read")]
   use crate::GamepadError;
+  #[cfg(feature = "read")]
   use crate::profile::{Kind, Profile, Source, Target};
+  #[cfg(feature = "read")]
+  use console_core_arithmetic::WithinLimitsAdd;
+  #[cfg(feature = "read")]
   use std::path::Path;
 
   fn legion() -> Result<BTreeSet<String>, Never> {
@@ -238,6 +243,7 @@ mod tests {
     )
   }
 
+  #[cfg(feature = "read")]
   fn written(router: &Router) -> Result<Profile, GamepadError> {
     let Ok(yaml) = router.yaml();
 
@@ -266,6 +272,7 @@ mod tests {
     assert!(yaml.contains("LeftTrigger - a layer, held"));
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn a_trigger_reaches_the_pad_as_a_trigger() -> Result<(), Box<dyn std::error::Error>> {
     let Ok(legion_go) = legion_go();
@@ -311,6 +318,7 @@ mod tests {
     assert!(!yaml.contains("ThirdShoulder"));
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn what_it_writes_is_a_profile_that_reads_back() -> Result<(), GamepadError> {
     let Ok(legion) = legion();
@@ -323,7 +331,7 @@ mod tests {
     assert_eq!(profile.publishes("mouse"), Ok(Has::Yes));
     assert_eq!(
       profile.mappings.len(),
-      router.buttons.len().saturating_add(4)
+      router.buttons.len().within_limits_add(4)
     );
     assert!(
       profile
@@ -344,6 +352,7 @@ mod tests {
     assert!(yaml.contains("speed_pps: 900"), "{yaml}");
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn the_machine_this_grew_on_is_routed_whole() -> Result<(), GamepadError> {
     let Ok(legion_go) = legion_go();
@@ -356,6 +365,7 @@ mod tests {
     Ok(())
   }
 
+  #[cfg(feature = "read")]
   #[test]
   fn a_device_with_almost_nothing_still_gets_a_profile() -> Result<(), GamepadError> {
     let bare: BTreeSet<String> = ["Gamepad:Button:South"]

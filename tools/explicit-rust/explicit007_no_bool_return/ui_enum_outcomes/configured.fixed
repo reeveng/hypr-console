@@ -2,6 +2,7 @@
 // edition:2024
 
 mod bytes {
+    use super::reject::Reject;
     enum ByteClass {
         Control,
         Data,
@@ -22,7 +23,7 @@ mod bytes {
     }
 
     pub fn count(bytes: &[u8]) -> usize {
-        bytes.iter().filter(|&&byte| ::core::matches!(classify(byte), self::ByteClass::Control)).count()
+        bytes.iter().reject(|&&byte| !::core::matches!(classify(byte), self::ByteClass::Control)).count()
     }
 
     pub fn answer(byte: u8) -> usize {
@@ -33,3 +34,6 @@ mod bytes {
 fn main() {
     let _ = (bytes::count(&[0, 1, 27]), bytes::answer(1));
 }
+
+#[path = "../../../../crates/console-core-iteration/src/reject.rs"]
+pub mod reject;

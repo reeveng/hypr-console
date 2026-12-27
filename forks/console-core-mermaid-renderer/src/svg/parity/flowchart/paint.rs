@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::render_input::{
     FlowchartRenderEdge, FlowchartRenderInputs, prepare_flowchart_render_inputs,
 };
@@ -151,7 +152,7 @@ pub(super) fn with_flowchart_paint_context<T>(
     > = swimlane_layout
         .into_iter()
         .flat_map(|layout_4| layout_4.edges.iter().zip(layout_4.edge_owners.iter()))
-        .filter_map(|(layout_edge, owner)| {
+        .flat_map(|(layout_edge, owner)| {
             let label_node_id = layout_edge.label_node_id.as_deref()?;
             let edge = edges_by_key.get(&owner).copied()?;
             Some((label_node_id, edge))
@@ -212,7 +213,7 @@ pub(super) fn with_flowchart_paint_context<T>(
     let recursive_clusters: FixedSet<&str> = layout
         .dom_node_order_by_root
         .keys()
-        .filter(|id| !id.is_empty())
+        .reject(|id| id.is_empty())
         .map(String::as_str)
         .collect();
 
@@ -516,7 +517,7 @@ impl FlowchartEdgeLabels {
             positions: FixedMap::default(),
             synthetic: hierarchy
                 .rendered_node_ids()
-                .filter_map(|id| {
+                .flat_map(|id| {
                     ctx.swimlane_edge_label_edges_by_node_id
                         .get(id)
                         .map(|edge| edge.key)
@@ -690,7 +691,7 @@ fn prepare_query_rough_paths(
     let mut needed: FixedSet<_> = ctx
         .edge_order
         .iter()
-        .filter_map(|edge| {
+        .flat_map(|edge| {
             let route = routes.get(&edge.key)?;
             (labels.position(edge.key).is_some()
                 && !route.geom.line_hop_applied
@@ -708,7 +709,7 @@ fn prepare_query_rough_paths(
         for edge in hierarchy
             .ordered_edges()
             .iter()
-            .filter(|edge| needed.contains(&edge.key))
+            .reject(|edge| !needed.contains(&edge.key))
         {
             prepare_rough_edge_paths(ctx, std::slice::from_ref(edge), routes)?;
         }
@@ -827,6 +828,7 @@ pub(super) fn edge_geometry(
 
 #[cfg(all(test, feature = "diagram-flowchart"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     fn with_source<T>(
@@ -962,7 +964,7 @@ mod tests {
             let document = crate::xml_dom::Document::parse(&svg).unwrap();
             let actual: FixedMap<_, _> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("path") && node.attribute("data-points").is_some())
+                .reject(|node| !node.has_tag_name("path") || node.attribute("data-points").is_none())
                 .map(|node| {
                     (
                         node.attribute("data-id").unwrap().to_owned(),

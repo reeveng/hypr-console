@@ -7,6 +7,8 @@
 //! the keyboard tab order. `Targets::focus_scroll` gives the offset that
 //! brings a keyboard target into its viewport.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_color::Oklch;
@@ -184,7 +186,7 @@ impl<A: Copy + PartialEq> Targets<A> {
       self
         .entries
         .iter()
-        .filter(|target| target.action == action)
+        .reject(|target| target.action != action)
         .find_map(|target| target.visible),
     )
   }
@@ -210,7 +212,7 @@ impl<A: Copy + PartialEq> Targets<A> {
         .entries
         .iter()
         .map(|target| target.action)
-        .filter_map(&include)
+        .flat_map(&include)
     };
     let mut actions = candidates();
     Ok(match direction {
@@ -344,8 +346,8 @@ impl<A: Copy + PartialEq> Frame<A> {
     let layers = self
       .shapes
       .split_at_checked(boundary)
-      .filter(|(backdrop, _)| {
-        !backdrop.is_empty() && !backdrop.iter().any(|shape| matches!(shape, Shape::Clip(_)))
+      .reject(|(backdrop, _)| {
+        backdrop.is_empty() || backdrop.iter().any(|shape| matches!(shape, Shape::Clip(_)))
       });
     let (background, foreground) = match layers {
       Some(parts) => parts,
@@ -405,7 +407,7 @@ impl PaintCache {
     let matching = self
       .background
       .take()
-      .filter(|painted| painted.frame == frame && painted.shapes == shapes);
+      .reject(|painted| painted.frame != frame || painted.shapes != shapes);
     let painting = match matching {
       Some(painted) => painted,
       None => {
@@ -427,8 +429,8 @@ impl PaintCache {
 fn blank_pixels(size: Size<u32>) -> std::io::Result<Vec<u8>> {
   const MAX_WAYLAND_BUFFER_BYTES: u64 = 2_147_483_647;
   let count = u64::from(size.width)
-    .saturating_mul(u64::from(size.height))
-    .saturating_mul(4);
+    .within_limits_multiply(u64::from(size.height))
+    .within_limits_multiply(4);
 
   match count.cmp(&MAX_WAYLAND_BUFFER_BYTES) {
     Ordering::Greater => {
@@ -745,7 +747,7 @@ impl<A: Copy + PartialEq> Canvas<A> {
     let remaining = area
       .size
       .width
-      .saturating_sub(u32::cast_signed(measured.width))
+      .within_limits_subtract(u32::cast_signed(measured.width))
       .max(0);
     let left = match layout.align {
       Align::Left => 0,
@@ -761,7 +763,7 @@ impl<A: Copy + PartialEq> Canvas<A> {
         area
           .size
           .height
-          .saturating_sub(measured_height)
+          .within_limits_subtract(measured_height)
           .max(0)
           .wrapping_div(2)
       }

@@ -32,36 +32,56 @@ impl ScreenDeclaration {
     );
 
     let block = found.ok_or(Undeclared::NoScreen)?;
-
-    let Ok(said) = after(&block, Named("mode"));
-
-    let mode = said.ok_or(Undeclared::NoMode)?;
-    let (wide, rest) = mode.split_once('x').ok_or(Undeclared::ModeShape)?;
-    let (tall, refresh) = rest.split_once('@').ok_or(Undeclared::NoRefresh)?;
-    let wide_2 = number(wide)?;
-    let tall_2 = number(tall)?;
-    let refresh_2 = number(refresh)?;
-    let Ok(found_2) = after(&block, Named("scale"));
-
-    let said_2 = found_2.ok_or(Undeclared::NoScale)?;
-    let scale = said_2.parse().map_err(|_| Undeclared::ScaleNotANumber)?;
-
-    let Ok(found_3) = after(&block, Named("transform"));
-
-    let turn = found_3.ok_or(Undeclared::NoTransform)?;
-    let numbered = number(&turn)?;
-    let transform = Transform::of(i64::from(numbered)).map_err(Undeclared::NotATransform)?;
+    let mode = declared_mode(&block)?;
+    let scale = declared_scale(&block)?;
+    let transform = declared_transform(&block)?;
 
     Ok(Self {
-      mode: Size {
-        width: wide_2,
-        height: tall_2,
-      },
-      refresh: refresh_2,
+      mode: mode.0,
+      refresh: mode.1,
       scale: OutputScale(scale),
       transform,
     })
   }
+}
+
+fn declared_mode(block: &str) -> Result<(Size<u32>, u32), Undeclared> {
+  let Ok(said) = after(block, Named("mode"));
+  let mode = said.ok_or(Undeclared::NoMode)?;
+
+  parsed_mode(&mode)
+}
+
+fn parsed_mode(mode: &str) -> Result<(Size<u32>, u32), Undeclared> {
+  let (wide, rest) = mode.split_once('x').ok_or(Undeclared::ModeShape)?;
+  let (tall, refresh) = rest.split_once('@').ok_or(Undeclared::NoRefresh)?;
+
+  let wide_2 = number(wide)?;
+  let tall_2 = number(tall)?;
+  let refresh_2 = number(refresh)?;
+
+  Ok((
+    Size {
+      width: wide_2,
+      height: tall_2,
+    },
+    refresh_2,
+  ))
+}
+
+fn declared_scale(block: &str) -> Result<f64, Undeclared> {
+  let Ok(found) = after(block, Named("scale"));
+  let said = found.ok_or(Undeclared::NoScale)?;
+
+  said.parse().map_err(|_| Undeclared::ScaleNotANumber)
+}
+
+fn declared_transform(block: &str) -> Result<Transform, Undeclared> {
+  let Ok(found) = after(block, Named("transform"));
+  let turn = found.ok_or(Undeclared::NoTransform)?;
+  let numbered = number(&turn)?;
+
+  Transform::of(i64::from(numbered)).map_err(Undeclared::NotATransform)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +107,7 @@ impl fmt::Display for Undeclared {
       Undeclared::NoScale => write!(to, "the screen says nothing about its scale"),
       Undeclared::ScaleNotANumber => write!(to, "that scale is not a number"),
       Undeclared::NoTransform => write!(to, "the screen says nothing about its transform"),
-      Undeclared::NotATransform(fault) => write!(to, "{fault}"),
+      Undeclared::NotATransform(inner) => write!(to, "{inner}"),
       Undeclared::NotAWholeNumber(said) => write!(to, "{said:?} is not a whole number"),
     }
   }
@@ -124,28 +144,33 @@ fn after(block: &str, name: Named<'_>) -> Result<Option<String>, Never> {
     None => return Ok(None),
   };
 
-  let rest = after_name.trim_start();
+  after_equals(after_name)
+}
 
+fn after_equals(after_name: &str) -> Result<Option<String>, Never> {
+  let rest = after_name.trim_start();
   let valued = match rest.strip_prefix('=') {
     Some(valued) => valued,
     None => return Ok(None),
   };
-
-  let rest_2 = valued.trim_start();
-  let said: String = match rest_2.strip_prefix('"') {
-    Some(quoted) => quoted
-      .chars()
-      .take_while(|character| *character != '"')
-      .collect(),
-    None => rest_2
-      .chars()
-      .take_while(|character| character.is_ascii_digit() || *character == '.')
-      .collect(),
-  };
+  let Ok(said) = field_said(valued.trim_start());
 
   Ok(match said.as_str() {
     "" => None,
     _nonempty => Some(said),
+  })
+}
+
+fn field_said(rest: &str) -> Result<String, Never> {
+  Ok(match rest.strip_prefix('"') {
+    Some(quoted) => quoted
+      .chars()
+      .take_while(|character| *character != '"')
+      .collect(),
+    None => rest
+      .chars()
+      .take_while(|character| character.is_ascii_digit() || *character == '.')
+      .collect(),
   })
 }
 

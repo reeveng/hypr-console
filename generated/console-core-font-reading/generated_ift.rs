@@ -567,77 +567,77 @@ impl<'a> PatchMapFormat1<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_0_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_0_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_1_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn field_flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_2_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(PatchMapFieldPresenceFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(PatchMapFieldPresenceFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn compatibility_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.field_flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(CompatibilityId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(CompatibilityId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn max_entry_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.compatibility_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn max_glyph_map_entry_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.max_entry_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.max_glyph_map_entry_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Uint24::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Uint24::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_map_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feature_map_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_map_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -647,14 +647,14 @@ impl<'a> PatchMapFormat1<'a> {
         let start = previous.end;
         let Ok(value_7) = transforms::max_value_bitmap_len(max_entry_index);
 
-        let end = start.saturating_add(value_7.saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_7.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn url_template_length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.applied_entries_bitmap_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -665,14 +665,14 @@ impl<'a> PatchMapFormat1<'a> {
         let Ok(value_8) = transforms::to_u64(url_template_length);
 
         let end =
-            start.saturating_add(value_8.saturating_mul(u8::RAW_BYTE_LEN));
+            start.within_limits_add(value_8.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn patch_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.url_template_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -683,7 +683,7 @@ impl<'a> PatchMapFormat1<'a> {
         let Ok(presence) = field_flags.contains(PatchMapFieldPresenceFlags::CFF_CHARSTRINGS_OFFSET);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u32::RAW_BYTE_LEN)
+                start.within_limits_add(u32::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -697,7 +697,7 @@ impl<'a> PatchMapFormat1<'a> {
         let Ok(presence) = field_flags.contains(PatchMapFieldPresenceFlags::CFF2_CHARSTRINGS_OFFSET);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u32::RAW_BYTE_LEN)
+                start.within_limits_add(u32::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -857,7 +857,7 @@ impl<'a> GlyphMap<'a> {
 
     pub fn first_mapped_glyph_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -871,7 +871,7 @@ impl<'a> GlyphMap<'a> {
 
         let Ok(max_entry_index) = self.max_entry_index();
         let Ok(size_or_zero) = transforms::size_or_zero(<U8Or16 as ComputeSize>::compute_size(&max_entry_index));
-        let end = start.saturating_add(value_11.saturating_mul(
+        let end = start.within_limits_add(value_11.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -996,7 +996,7 @@ impl<'a> FeatureMap<'a> {
 
     pub fn feature_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1008,7 +1008,7 @@ impl<'a> FeatureMap<'a> {
 
         let Ok(max_entry_index) = self.max_entry_index();
         let Ok(size_or_zero) = transforms::size_or_zero(<FeatureRecord as ComputeSize>::compute_size(&max_entry_index));
-        let end = start.saturating_add(value_14.saturating_mul(
+        let end = start.within_limits_add(value_14.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -1019,7 +1019,7 @@ impl<'a> FeatureMap<'a> {
         let start = previous.end;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -1369,77 +1369,77 @@ impl<'a> PatchMapFormat2<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_0_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_0_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_1_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn field_flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_2_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(PatchMapFieldPresenceFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(PatchMapFieldPresenceFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn compatibility_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.field_flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(CompatibilityId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(CompatibilityId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn default_patch_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.compatibility_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.default_patch_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Uint24::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Uint24::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entries_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_id_string_data_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entries_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn url_template_length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_id_string_data_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1450,7 +1450,7 @@ impl<'a> PatchMapFormat2<'a> {
         let Ok(value_20) = transforms::to_u64(url_template_length);
 
         let end =
-            start.saturating_add(value_20.saturating_mul(u8::RAW_BYTE_LEN));
+            start.within_limits_add(value_20.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -1461,7 +1461,7 @@ impl<'a> PatchMapFormat2<'a> {
         let Ok(presence) = field_flags.contains(PatchMapFieldPresenceFlags::CFF_CHARSTRINGS_OFFSET);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u32::RAW_BYTE_LEN)
+                start.within_limits_add(u32::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -1475,7 +1475,7 @@ impl<'a> PatchMapFormat2<'a> {
         let Ok(presence) = field_flags.contains(PatchMapFieldPresenceFlags::CFF2_CHARSTRINGS_OFFSET);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u32::RAW_BYTE_LEN)
+                start.within_limits_add(u32::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -1578,7 +1578,7 @@ impl<'a> MappingEntries<'a> {
         let start = 0u64;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -1701,7 +1701,7 @@ impl<'a> EntryData<'a> {
 
     pub fn format_flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(EntryFormatFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(EntryFormatFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1712,7 +1712,7 @@ impl<'a> EntryData<'a> {
         let Ok(presence) = format_flags.contains(EntryFormatFlags::FEATURES_AND_DESIGN_SPACE);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u8::RAW_BYTE_LEN)
+                start.within_limits_add(u8::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -1733,7 +1733,7 @@ impl<'a> EntryData<'a> {
             Presence::Present => {
                 let Ok(value_24) = transforms::to_u64(feature_count);
 
-            start.saturating_add(value_24.saturating_mul(Tag::RAW_BYTE_LEN))
+            start.within_limits_add(value_24.within_limits_multiply(Tag::RAW_BYTE_LEN))
             }
             Presence::Absent => start,
         };
@@ -1747,7 +1747,7 @@ impl<'a> EntryData<'a> {
         let Ok(presence) = format_flags.contains(EntryFormatFlags::FEATURES_AND_DESIGN_SPACE);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -1768,8 +1768,8 @@ impl<'a> EntryData<'a> {
             Presence::Present => {
                 let Ok(value_25) = transforms::to_u64(design_space_count);
 
-            start.saturating_add(value_25
-                    .saturating_mul(DesignSpaceSegment::RAW_BYTE_LEN))
+            start.within_limits_add(value_25
+                    .within_limits_multiply(DesignSpaceSegment::RAW_BYTE_LEN))
             }
             Presence::Absent => start,
         };
@@ -1783,7 +1783,7 @@ impl<'a> EntryData<'a> {
         let Ok(presence) = format_flags.contains(EntryFormatFlags::CHILD_INDICES);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(MatchModeAndCount::RAW_BYTE_LEN)
+                start.within_limits_add(MatchModeAndCount::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -1804,7 +1804,7 @@ impl<'a> EntryData<'a> {
             Presence::Present => {
                 let Ok(value_26) = transforms::to_u64(match_mode_and_count.count());
 
-            start.saturating_add(value_26.saturating_mul(Uint24::RAW_BYTE_LEN))
+            start.within_limits_add(value_26.within_limits_multiply(Uint24::RAW_BYTE_LEN))
             }
             Presence::Absent => start,
         };
@@ -1816,7 +1816,7 @@ impl<'a> EntryData<'a> {
         let start = previous.end;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -2305,7 +2305,7 @@ impl<'a> IdStringData<'a> {
         let start = 0u64;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -2417,28 +2417,28 @@ impl<'a> TableKeyedPatch<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Tag::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Tag::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn compatibility_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(CompatibilityId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(CompatibilityId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn patches_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.compatibility_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2448,7 +2448,7 @@ impl<'a> TableKeyedPatch<'a> {
         let start = previous.end;
         let Ok(value_38) = transforms::add(patches_count, 1_u64);
 
-        let end = start.saturating_add(value_38.saturating_mul(Offset32::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_38.within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -2559,21 +2559,21 @@ impl<'a> TablePatch<'a> {
 
     pub fn tag_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Tag::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Tag::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.tag_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(TablePatchFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(TablePatchFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn max_uncompressed_length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2582,7 +2582,7 @@ impl<'a> TablePatch<'a> {
         let start = previous.end;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -2968,35 +2968,35 @@ impl<'a> GlyphKeyedPatch<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Tag::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Tag::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(GlyphKeyedFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(GlyphKeyedFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn compatibility_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(CompatibilityId::RAW_BYTE_LEN);
+        let end = start.within_limits_add(CompatibilityId::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn max_uncompressed_length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.compatibility_id_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3005,7 +3005,7 @@ impl<'a> GlyphKeyedPatch<'a> {
         let start = previous.end;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -3414,14 +3414,14 @@ impl<'a> GlyphPatches<'a> {
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn table_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -3433,8 +3433,8 @@ impl<'a> GlyphPatches<'a> {
 
         let Ok(flags) = self.flags();
         let Ok(size_or_zero) = transforms::size_or_zero(<U16Or24 as ComputeSize>::compute_size(&flags));
-        let end = start.saturating_add(value_51
-                .saturating_mul(size_or_zero));
+        let end = start.within_limits_add(value_51
+                .within_limits_multiply(size_or_zero));
         Ok(start..end)
     }
 
@@ -3444,7 +3444,7 @@ impl<'a> GlyphPatches<'a> {
         let start = previous.end;
         let Ok(value_52) = transforms::to_u64(table_count);
 
-        let end = start.saturating_add(value_52.saturating_mul(Tag::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_52.within_limits_multiply(Tag::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -3455,8 +3455,8 @@ impl<'a> GlyphPatches<'a> {
         let start = previous.end;
         let Ok(value_53) = transforms::multiply_add(glyph_count, table_count, 1_u64);
 
-        let end = start.saturating_add(value_53
-                .saturating_mul(Offset32::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_53
+                .within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -3542,7 +3542,7 @@ impl<'a> GlyphData<'a> {
         let start = 0u64;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }

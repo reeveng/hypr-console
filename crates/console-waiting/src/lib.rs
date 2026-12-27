@@ -169,10 +169,11 @@ pub fn confirm<TimeSource: Clock, Subject, Target, Sample, Failure>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use alloc::{string::String, vec, vec::Vec};
   use clock::TestClock;
-  use console_core_time::Duration;
+  use console_core_time::{Duration, DurationArithmetic};
   use core::cell::Cell;
 
   #[test]
@@ -188,7 +189,7 @@ mod tests {
         &mut reads,
         target,
         |count| {
-          *count = count.saturating_add(1);
+          *count = count.within_limits_add(1);
           Ok(*count)
         },
         |wanted, sample| match wanted {
@@ -230,7 +231,7 @@ mod tests {
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(20), Duration::from_millis(50));
     let Ok(found) = Effect::run(
       until_some_handed(patience, &mut asks, |count| {
-        *count = (*count).saturating_add(1);
+        *count = (*count).within_limits_add(1);
 
         Ok(None::<()>)
       }),
@@ -253,7 +254,7 @@ mod tests {
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(10), Duration::from_secs(1));
     let Ok(found) = Effect::run(
       until_some_handed(patience, &mut asks, |count| {
-        *count = (*count).saturating_add(1);
+        *count = (*count).within_limits_add(1);
 
         Ok(
           match ::core::cmp::PartialOrd::partial_cmp(&(*count), &(3)) {
@@ -304,7 +305,7 @@ mod tests {
 
     fn pause(&mut self, gap: Duration) -> Result<(), Never> {
       self.paused.push(gap);
-      self.elapsed.set(self.elapsed.get().saturating_add(gap));
+      self.elapsed.set(self.elapsed.get().within_limits_add(gap));
 
       Ok(())
     }
@@ -321,8 +322,8 @@ mod tests {
     let mut handed = (&elapsed, 0_u32);
     let found = Effect::run(
       until_some_handed_result(patience, &mut handed, |(measured, asks)| {
-        measured.set(measured.get().saturating_add(Duration::from_secs(2)));
-        *asks = asks.saturating_add(1);
+        measured.set(measured.get().within_limits_add(Duration::from_secs(2)));
+        *asks = asks.within_limits_add(1);
 
         Ok::<Option<()>, u32>(None)
       }),
@@ -341,7 +342,7 @@ mod tests {
     let Ok(patience) = Schedule::asking_every(Duration::from_millis(0), Duration::from_secs(30));
     let Ok(found) = Effect::run(
       until_some_handed(patience, &mut asks, |count| {
-        *count = (*count).saturating_add(1);
+        *count = (*count).within_limits_add(1);
 
         Ok(None::<()>)
       }),
@@ -361,7 +362,7 @@ mod tests {
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(1), Duration::from_millis(500));
     let Ok(_found) = Effect::run(
       until_some_handed(patience, &mut asks, |count| {
-        *count = (*count).saturating_add(1);
+        *count = (*count).within_limits_add(1);
 
         Ok(None::<()>)
       }),
@@ -380,7 +381,7 @@ mod tests {
     let asks = Cell::new(0_u32);
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(10), Duration::from_millis(1));
     let Ok(found) = clock::LiveClock::run(until_some(patience, || {
-      asks.set(asks.get().saturating_add(1));
+      asks.set(asks.get().within_limits_add(1));
 
       Ok(
         match ::core::cmp::PartialOrd::partial_cmp(&(asks.get()), &(2)) {
@@ -411,7 +412,7 @@ mod tests {
     let mut asks = 0_u32;
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(10), Duration::from_millis(1));
     let Ok(waited) = clock::LiveClock::run(until_handed(patience, &mut asks, |count| {
-      *count = (*count).saturating_add(1);
+      *count = (*count).within_limits_add(1);
 
       Ok(
         match ::core::cmp::PartialOrd::partial_cmp(&(*count), &(3)) {

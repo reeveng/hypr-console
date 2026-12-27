@@ -107,6 +107,7 @@ pub mod types {
 
 #[doc(hidden)]
 pub(crate) mod codegen_prelude {
+  pub use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   pub use crate::array::{ComputedArray, VarLenArray};
   pub use crate::font_data::{Cursor, FontData};
   pub use crate::offset::{Offset, ResolveNullableOffset, ResolveOffset};

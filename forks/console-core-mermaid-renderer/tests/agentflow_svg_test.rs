@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::diagram_theme::{
@@ -29,12 +30,12 @@ fn agentflow_eager_hierarchy_markers_match_upstream_definitions() {
             let actual = roxmltree::Document::parse(&svg).unwrap();
             let expected = roxmltree::Document::parse(upstream).unwrap();
             let mut ids = std::collections::BTreeSet::new();
-            for id in actual.descendants().filter_map(|node| node.attribute("id")) {
+            for id in actual.descendants().flat_map(|node| node.attribute("id")) {
                 assert!(ids.insert(id), "{backend}: duplicate SVG id {id}");
             }
             let markers = actual
                 .descendants()
-                .filter(|node| node.has_tag_name("marker"))
+                .reject(|node| !node.has_tag_name("marker"))
                 .collect::<Vec<_>>();
             assert_eq!(markers.len(), 14, "{backend}: eager marker registry");
             let scope = markers[0]
@@ -55,7 +56,7 @@ fn agentflow_eager_hierarchy_markers_match_upstream_definitions() {
                             && node.attribute("id").is_some_and(|id| id.ends_with(suffix))
                     })
                     .unwrap();
-                for attribute in reference.attributes().filter(|attr| attr.name() != "id") {
+                for attribute in reference.attributes().reject(|attr| attr.name() == "id") {
                     assert_eq!(marker.attribute(attribute.name()), Some(attribute.value()));
                 }
                 let path = marker.children().find(|node| node.is_element()).unwrap();
@@ -196,7 +197,7 @@ fn agentflow_nested_collapse_keeps_pinned_dagre_segments_and_label_dom_order() {
         let document = roxmltree::Document::parse(svg).unwrap();
         let paths = document
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
             .map(|node| EdgeSignature {
                 id: node.attribute("data-id").unwrap().to_owned(),
                 start_marker: node.attribute("marker-start").is_some(),
@@ -205,7 +206,7 @@ fn agentflow_nested_collapse_keeps_pinned_dagre_segments_and_label_dom_order() {
                     .attribute("d")
                     .unwrap()
                     .chars()
-                    .filter(|ch| ch.is_ascii_alphabetic())
+                    .reject(|ch| !ch.is_ascii_alphabetic())
                     .collect(),
             })
             .collect();
@@ -215,7 +216,7 @@ fn agentflow_nested_collapse_keeps_pinned_dagre_segments_and_label_dom_order() {
             .unwrap();
         let labels = label_group
             .children()
-            .filter(roxmltree::Node::is_element)
+            .reject(|item| !roxmltree::Node::is_element(item))
             .map(|node| {
                 if node.attribute("class") == Some("edgeLabel") {
                     node.children()
@@ -234,8 +235,8 @@ fn agentflow_nested_collapse_keeps_pinned_dagre_segments_and_label_dom_order() {
             .collect();
         let mut helper_dom_ids = std::collections::HashSet::new();
         for helper_id in ["inner---inner---1", "inner---inner---2"] {
-            let mut matches = document.descendants().filter(|node| {
-                if canonical_ids {
+            let mut matches = document.descendants().reject(|node| {
+                !if canonical_ids {
                     node.attribute("data-id") == Some(helper_id)
                         && node.attribute("data-et") == Some("edge-label")
                 } else {
@@ -268,7 +269,7 @@ fn agentflow_nested_collapse_keeps_pinned_dagre_segments_and_label_dom_order() {
         if canonical_ids {
             let ids = document
                 .descendants()
-                .filter_map(|node| node.attribute("id"))
+                .flat_map(|node| node.attribute("id"))
                 .collect::<Vec<_>>();
             assert_eq!(
                 ids.len(),
@@ -358,7 +359,7 @@ fn agentflow_parallel_dagre_loops_replace_metadata_without_moving_the_first_slot
     let document = roxmltree::Document::parse(&svg).unwrap();
     let paths: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .collect();
     assert_eq!(
         paths
@@ -396,7 +397,7 @@ fn agentflow_parallel_dagre_loops_replace_metadata_without_moving_the_first_slot
     assert_eq!(
         labels
             .descendants()
-            .filter_map(|node| node.attribute("data-id"))
+            .flat_map(|node| node.attribute("data-id"))
             .collect::<Vec<_>>(),
         expected
     );
@@ -406,8 +407,8 @@ fn agentflow_parallel_dagre_loops_replace_metadata_without_moving_the_first_slot
         .unwrap();
     let visible: String = middle
         .descendants()
-        .filter(roxmltree::Node::is_text)
-        .filter_map(|node| node.text())
+        .reject(|item| !roxmltree::Node::is_text(item))
+        .flat_map(|node| node.text())
         .collect();
     assert_eq!(
         visible, "second loop",
@@ -420,8 +421,8 @@ fn agentflow_parallel_dagre_loops_replace_metadata_without_moving_the_first_slot
             .unwrap();
         let visible: String = helper_label
             .descendants()
-            .filter(roxmltree::Node::is_text)
-            .filter_map(|node| node.text())
+            .reject(|item| !roxmltree::Node::is_text(item))
+            .flat_map(|node| node.text())
             .collect();
         assert!(
             visible.is_empty(),
@@ -619,7 +620,7 @@ fn agentflow_hand_drawn_containers_keep_flow_group_paint() {
         let shape = container.children().find(|node| node.is_element()).unwrap();
         let paths: Vec<_> = shape
             .children()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .collect();
         assert_eq!(
             paths.len(),
@@ -659,15 +660,15 @@ C@{label: "`**literal**`", labelType: text}
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let text_content = |node: roxmltree::Node<'_, '_>| {
             node.descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<String>()
         };
         let nodes: Vec<_> = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("g")
-                    && node.attribute("class").is_some_and(|classes| {
+            .reject(|node| {
+                !node.has_tag_name("g")
+                    || !node.attribute("class").is_some_and(|classes| {
                         classes.split_whitespace().any(|class| class == "node")
                     })
             })
@@ -1500,7 +1501,7 @@ fn agentflow_collapsed_only_label_reuses_its_prepared_subgraph_owner_and_local_f
             assert_eq!(
                 document
                     .descendants()
-                    .filter(|node| node.attribute("data-et") == Some("node"))
+                    .reject(|node| node.attribute("data-et") != Some("node"))
                     .count(),
                 1
             );
@@ -1544,7 +1545,7 @@ fn agentflow_cluster_typed_paint_reaches_hand_drawn_fill_and_border_paths() {
         let shape = cluster.children().find(|node| node.is_element()).unwrap();
         let paths = shape
             .children()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .collect::<Vec<_>>();
         assert_eq!(paths.len(), if transparent { 1 } else { 2 });
         let border = paths.last().unwrap();
@@ -1742,7 +1743,7 @@ fn agentflow_local_font_source_precedence_is_per_property_and_keeps_relative_siz
 fn agentflow_test_html_font_size(node: roxmltree::Node<'_, '_>, base_px: f64) -> (f64, usize) {
     let mut ancestors = node
         .ancestors()
-        .filter(|node| node.is_element())
+        .reject(|node| !node.is_element())
         .collect::<Vec<_>>();
     ancestors.reverse();
     let mut size = base_px;
@@ -1751,8 +1752,8 @@ fn agentflow_test_html_font_size(node: roxmltree::Node<'_, '_>, base_px: f64) ->
         let Some(value) = ancestor.attribute("style").and_then(|style| {
             style
                 .split(';')
-                .filter_map(|declaration| declaration.split_once(':'))
-                .filter(|(property, _)| property.trim() == "font-size")
+                .flat_map(|declaration| declaration.split_once(':'))
+                .reject(|(property, _)| property.trim() != "font-size")
                 .map(|(_, value)| value.trim().trim_end_matches("!important").trim())
                 .next_back()
         }) else {
@@ -2201,7 +2202,7 @@ fn agentflow_basic_effects_use_the_shared_classic_and_neo_body_edge_and_label_te
                 let document = roxmltree::Document::parse(rendered.svg()).unwrap();
                 let applications = document
                     .descendants()
-                    .filter_map(|node| {
+                    .flat_map(|node| {
                         agentflow_theme_filter_reference(node).map(|reference| (node, reference))
                     })
                     .collect::<Vec<_>>();
@@ -2210,9 +2211,9 @@ fn agentflow_basic_effects_use_the_shared_classic_and_neo_body_edge_and_label_te
                     let node = agentflow_element(&document, node_id, "node");
                     assert_eq!(
                         node.children()
-                            .filter(|shape| {
-                                shape.has_tag_name("rect")
-                                    && agentflow_theme_filter_reference(*shape).is_some()
+                            .reject(|shape| {
+                                !shape.has_tag_name("rect")
+                                    || agentflow_theme_filter_reference(*shape).is_none()
                             })
                             .count(),
                         1,
@@ -2225,7 +2226,7 @@ fn agentflow_basic_effects_use_the_shared_classic_and_neo_body_edge_and_label_te
                     assert_eq!(
                         label
                             .descendants()
-                            .filter_map(agentflow_theme_filter_reference)
+                            .flat_map(agentflow_theme_filter_reference)
                             .count(),
                         1,
                         "{backend}, {look}: missing {node_id} label filter"
@@ -2234,7 +2235,7 @@ fn agentflow_basic_effects_use_the_shared_classic_and_neo_body_edge_and_label_te
                 assert_eq!(
                     applications
                         .iter()
-                        .filter(|(node, _)| { node.attribute("data-edge") == Some("true") })
+                        .reject(|(node, _)| { node.attribute("data-edge") != Some("true") })
                         .count(),
                     1,
                     "{backend}, {look}: missing edge path filter"
@@ -2245,7 +2246,7 @@ fn agentflow_basic_effects_use_the_shared_classic_and_neo_body_edge_and_label_te
                     .unwrap();
                 let label_applications = edge_label
                     .descendants()
-                    .filter(|node| agentflow_theme_filter_reference(*node).is_some())
+                    .reject(|node| agentflow_theme_filter_reference(*node).is_none())
                     .collect::<Vec<_>>();
                 assert_eq!(label_applications.len(), 1);
                 if html {
@@ -2285,9 +2286,9 @@ fn agentflow_basic_effects_use_the_shared_classic_and_neo_body_edge_and_label_te
                 assert_eq!(
                     document
                         .descendants()
-                        .filter(|node| {
-                            node.has_tag_name("filter")
-                                && node
+                        .reject(|node| {
+                            !node.has_tag_name("filter")
+                                || !node
                                     .attribute("id")
                                     .is_some_and(|id| id.contains("-theme-effect-"))
                         })
@@ -2324,7 +2325,7 @@ fn agentflow_theme_filter_reference<'a, 'input>(
                     .then(|| value.trim().trim_end_matches("!important").trim())
             })
         })
-        .filter(|value| value.starts_with("url(#") && value.contains("-theme-effect-"))
+        .reject(|value| !value.starts_with("url(#") || !value.contains("-theme-effect-"))
 }
 
 #[test]

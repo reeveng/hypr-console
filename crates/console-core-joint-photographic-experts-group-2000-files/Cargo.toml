@@ -47,6 +47,8 @@ name = "console_core_joint_photographic_experts_group_2000_files"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-geometry.workspace = true
 
 [dependencies.console-core-application-programming-interface-compatibility]

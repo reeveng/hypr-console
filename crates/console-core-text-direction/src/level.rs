@@ -10,6 +10,8 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#BD2>
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use core::fmt;
 
 use console_core_never::Never;
@@ -76,11 +78,11 @@ impl Level {
       Direction::RightToLeft => self.0.checked_add(1).map(|number| number | ODD),
     };
 
-    Ok(next.filter(|number| *number <= DEEPEST_EXPLICIT).map(Level))
+    Ok(next.reject(|number| *number > DEEPEST_EXPLICIT).map(Level))
   }
 
   pub(crate) fn raised(self, by: u8) -> Result<Level, Never> {
-    Ok(Level(self.0.saturating_add(by).min(DEEPEST)))
+    Ok(Level(self.0.within_limits_add(by).min(DEEPEST)))
   }
 
   pub(crate) fn strong_class(self) -> Result<BidiClass, Never> {

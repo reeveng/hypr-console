@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 mod catalogue;
 mod detail_view;
 mod footprint;
@@ -188,9 +190,9 @@ enum Reply {
 type ReplyWork = Box<dyn FnOnce() -> Reply + Send>;
 
 #[cfg(not(test))]
-type StoreNotifications = console_notifications::LocalNotifications;
+type StoreNotifications = console_notifications_client::LocalNotifications;
 #[cfg(test)]
-use tests::StoreNotifications;
+type StoreNotifications = console_notifications_client::saying::RecordedNotifications;
 
 fn notify(
   delivery: &mut StoreNotifications,
@@ -198,8 +200,8 @@ fn notify(
   body: Option<&str>,
 ) -> Result<(), Infallible> {
   let effect =
-    console_notifications::notify(console_notifications::Application(TITLE), summary, body);
-  let Ok(()) = console_notifications::saying::Effect::run(effect, delivery);
+    console_notifications_client::notify(console_notifications_client::Application(TITLE), summary, body);
+  let Ok(()) = console_notifications_client::saying::Effect::run(effect, delivery);
   Ok(())
 }
 
@@ -363,13 +365,13 @@ impl Shop {
     match (self.page, query.trim()) {
       (Page::Browse, "") => catalogue::featured(),
       (Page::Browse, _) => self.results_for_view(),
-      (Page::Installed, filter) => {
-        let terms: Vec<_> = filter.split_whitespace().map(str::to_lowercase).collect();
+      (Page::Installed, search) => {
+        let terms: Vec<_> = search.split_whitespace().map(str::to_lowercase).collect();
         Ok(
           self
             .installed
             .iter()
-            .filter_map(|entry| {
+            .flat_map(|entry| {
               let Ok(selected) = catalogue::matching(&entry.package, &terms);
               selected
             })
@@ -385,10 +387,10 @@ impl Shop {
       .results
       .values()
       .flat_map(|result| &result.packages)
-      .filter(|package| {
+      .reject(|package| {
         let Ok(included) = self.catalogue.includes(package);
 
-        included.is_some()
+        included.is_none()
       });
     let mut packages: Vec<_> = self
       .cached_results
@@ -406,7 +408,7 @@ impl Shop {
     let suggestions: Vec<_> = self
       .suggestions
       .iter()
-      .filter(|suggestion| !present.contains(&suggestion.source))
+      .reject(|suggestion| present.contains(&suggestion.source))
       .cloned()
       .collect();
     packages.extend(suggestions);
@@ -420,7 +422,7 @@ impl Shop {
         .results
         .values()
         .fold(self.cached_results.total, |total, result| {
-          total.saturating_add(result.total)
+          total.within_limits_add(result.total)
         }),
     )
   }
@@ -758,9 +760,9 @@ impl Shop {
   fn search_event(&mut self, event: search::Request) -> Result<Editing, Infallible> {
     let Ok(turn) = search::Search::transition(std::mem::take(&mut self.search), event);
     self.search = turn.state;
-    let changed = match Emptiness::from(turn.effects.is_empty()) {
-      Emptiness::Empty => Editing::Unchanged,
-      Emptiness::Nonempty => Editing::Updated,
+    let changed = match turn.effects.as_slice() {
+      [] => Editing::Unchanged,
+      [_, ..] => Editing::Updated,
     };
 
     for effect in turn.effects {
@@ -1052,9 +1054,8 @@ impl Shop {
   }
 
   fn footprint_event(&mut self, request: footprint::Request) -> Result<(), Infallible> {
-    let Ok(turn) = footprint::Footprint::handle(std::mem::take(&mut self.footprint), request);
-    self.footprint = turn.state;
-    let footprint::Read { ticket, query } = match turn.effect {
+    let Ok(effect) = footprint::Footprint::apply_to(&mut self.footprint, request);
+    let footprint::Read { ticket, query } = match effect {
       Some(read) => read,
       None => return Ok(()),
     };
@@ -1069,9 +1070,7 @@ impl Shop {
           "Console Store could not start reading package size: {fault}"
         );
         let event = footprint::Request::Finished(ticket, None);
-        let Ok(completed) =
-          footprint::Footprint::handle(std::mem::take(&mut self.footprint), event);
-        self.footprint = completed.state;
+        let Ok(_finished) = footprint::Footprint::apply_to(&mut self.footprint, event);
       }
     }
 
@@ -1379,9 +1378,9 @@ impl Shop {
     let entry = match current {
       Some(row) => {
         let Ok(last) =
-          console_core_number_conversion::fitted::<_, i32>(frame.entries.len().saturating_sub(1));
+          console_core_number_conversion::fitted::<_, i32>(frame.entries.len().within_limits_subtract(1));
         let Ok(next) = console_core_number_conversion::fitted::<_, u32>(
-          row.saturating_add(step).clamp(0, last),
+          row.within_limits_add(step).clamp(0, last),
         );
         let Ok(index) = console_core_number_conversion::index(next);
 
@@ -1397,8 +1396,8 @@ impl Shop {
     let Ok(bottom) = area.bottom();
     let Ok(view_bottom) = frame.scroll_area.bottom();
     let needed = match area.origin.y.cmp(&frame.scroll_area.origin.y) {
-      Ordering::Less => area.origin.y.saturating_sub(frame.scroll_area.origin.y),
-      Ordering::Equal | Ordering::Greater => bottom.saturating_sub(view_bottom).max(0),
+      Ordering::Less => area.origin.y.within_limits_subtract(frame.scroll_area.origin.y),
+      Ordering::Equal | Ordering::Greater => bottom.within_limits_subtract(view_bottom).max(0),
     };
     self.focus = Some(action);
     self.scroll_by(needed, frame)
@@ -1423,13 +1422,13 @@ impl Shop {
   fn backspace(&mut self) -> Result<WindowFlow, Infallible> {
     let Ok(query) = self.query();
 
-    match Emptiness::from(query.is_empty()) {
-      Emptiness::Nonempty => {
+    match query {
+      "" => self.action(Action::Close),
+      _ => {
         let Ok(()) = self.clear_query();
         self.focus = None;
         Ok(WindowFlow::Stay)
       }
-      Emptiness::Empty => self.action(Action::Close),
     }
   }
 
@@ -1443,7 +1442,7 @@ impl Shop {
 
     let Ok(letter) = press.key.char();
 
-    match (self.focus, letter.filter(|value| !value.is_control())) {
+    match (self.focus, letter.reject(|value| value.is_control())) {
       (Some(Action::Search), _) | (_, Some(_)) => self.focus = Some(Action::Search),
       (_, None) => return Ok(()),
     }
@@ -1498,7 +1497,7 @@ impl Shop {
   ) -> core::result::Result<(), core::convert::Infallible> {
     let Ok(page) = view::PageView::current(self);
     let Ok(scroll) = self.scroll.current(page);
-    let next = scroll.saturating_add(by);
+    let next = scroll.within_limits_add(by);
     self.scroll_to(next, frame)
   }
 
@@ -1716,7 +1715,7 @@ impl StoreWindow {
         self.gesture = self
           .gesture
           .take()
-          .filter(|gesture| matches!(gesture.drag, Drag::Scrollbar(_)));
+          .reject(|gesture| !matches!(gesture.drag, Drag::Scrollbar(_)));
         self.drawing = Drawing::Pending;
       }
       Editing::Unchanged => {}
@@ -2053,7 +2052,7 @@ impl StoreWindow {
       target,
       drag: Drag::Click,
     });
-    let title_bottom = f64::from(strip::MARGIN.saturating_add(strip::HEIGHT));
+    let title_bottom = f64::from(strip::MARGIN.within_limits_add(strip::HEIGHT));
 
     match (target, point.y.partial_cmp(&title_bottom)) {
       (None, Some(Ordering::Less)) => {
@@ -2160,7 +2159,7 @@ fn main() -> ExitCode {
 
   match (args.first().map(String::as_str), args.as_slice()) {
     (
-      Some(console_operating_system_linux::program_runtime::background_job::queue::WORKER),
+      Some(console_operating_system::program_runtime::background_job::queue::WORKER),
       [_, key],
     ) => {
       return match installation::perform(key) {
@@ -2197,50 +2196,15 @@ fn main() -> ExitCode {
   }
 }
 
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimits, WithinLimitsAdd};
   use super::*;
   use std::path::{Component, Path, PathBuf};
 
   use console_core_places::{Base, LocalPlaces};
-  use console_core_state_machine::Never;
-  use console_notifications::saying::Delivery;
   use console_panel_user_interface::ui::shapes::Shape;
   use console_waiting::{Outcome, Ready, Schedule, until_handed};
-
-  #[derive(Default)]
-  pub(super) struct StoreNotifications {
-    posted: Vec<std::process::Command>,
-  }
-
-  impl Delivery for StoreNotifications {
-    fn post(&mut self, command: std::process::Command) -> Result<(), Never> {
-      self.posted.push(command);
-      Ok(())
-    }
-
-    fn capture(
-      &mut self,
-      _arguments: &[String],
-      _waiting: Duration,
-    ) -> Result<Option<String>, Never> {
-      Ok(None)
-    }
-  }
 
   fn key(key: Keysym) -> Result<PhysicalKeyPress, Infallible> {
     let Ok(translated) = KeyPress::unmodified(key);
@@ -2349,7 +2313,7 @@ mod tests {
   }
 
   #[test]
-  fn installed_search_filters_the_local_shelf_without_scheduling_sources()
+  fn installed_search_rejects_unmatched_local_entries_without_scheduling_sources()
   -> Result<(), Box<dyn std::error::Error>> {
     let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     let zen = Package {
@@ -2409,9 +2373,9 @@ mod tests {
     let Ok(frame) = view::draw(&shop, WINDOW, &theme);
     let (action, area) = frame.entries.first().ok_or("Missing first package")?;
     let expected = strip::CONTENT_TOP
-      .saturating_add(strip::HEIGHT)
-      .saturating_add(strip::GAP)
-      .saturating_add(4);
+      .within_limits_add(strip::HEIGHT)
+      .within_limits_add(strip::GAP)
+      .within_limits_add(4);
     assert_eq!(area.origin.y, expected);
     assert_eq!(*action, Action::Details(0));
     assert!(!frame.canvas.shapes.iter().any(|shape| matches!(shape,
@@ -2565,8 +2529,8 @@ mod tests {
     let (featured, area) = *entry;
     assert_eq!(featured, Action::Details(0));
     let point = Point {
-      x: f64::from(area.origin.x.saturating_add(20)),
-      y: f64::from(area.origin.y.saturating_add(20)),
+      x: f64::from(area.origin.x.within_limits_add(20)),
+      y: f64::from(area.origin.y.within_limits_add(20)),
     };
     let Ok(hit) = frame.canvas.targets.action(point);
     assert_eq!(hit, Some(featured));
@@ -2670,7 +2634,11 @@ mod tests {
   }
 
   fn check_painting(frame: &Frame) -> Result<(), Box<dyn std::error::Error>> {
-    const BYTES: u32 = WINDOW.width.saturating_mul(WINDOW.height).saturating_mul(4);
+    const BYTES: u32 = {
+      let Ok(partial) = WithinLimits(WINDOW.width).multiply(WINDOW.height);
+      let Ok(value) = WithinLimits(partial).multiply(4);
+      value
+    };
     let Ok(length) = console_core_number_conversion::index(BYTES);
     let mut pixels = vec![0; length.min(const { 4 * 1024 * 1024 })];
     console_panel_user_interface::ui::painting::onto(

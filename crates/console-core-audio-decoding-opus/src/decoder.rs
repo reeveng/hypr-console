@@ -11,6 +11,8 @@
 //! The stream is always decoded at 48 kHz, so every frame length here is a count of samples at
 //! that rate and the window the fades use is read one sample at a time.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 
 use console_core_computer_concepts::Bit;
@@ -237,7 +239,7 @@ impl StreamDecoder {
     let Ok(additional) = index(duration.wrapping_mul(width));
     let mut done = 0u32;
 
-    lane.resize(lane.len().saturating_add(additional.min(11_520)), 0.0);
+    lane.resize(lane.len().within_limits_add(additional.min(11_520)), 0.0);
 
     for _piece in 0..duration {
       match done.cmp(&duration) {
@@ -268,7 +270,7 @@ impl StreamDecoder {
     self.bandwidth = packet.toc.bandwidth;
     self.frame_size = size;
     self.stream_channels = packet.toc.layout;
-    lane.resize(lane.len().saturating_add(additional.min(11_520)), 0.0);
+    lane.resize(lane.len().within_limits_add(additional.min(11_520)), 0.0);
 
     for frame in &packet.frames {
       let Ok(rest) = tail(lane, start.wrapping_add(made.wrapping_mul(width)));
@@ -477,7 +479,7 @@ impl StreamDecoder {
         }
       }
       Mode::Hybrid | Mode::CeltOnly => {
-        let changed = self.previous.filter(|previous| *previous != mode);
+        let changed = self.previous.reject(|previous| *previous == mode);
 
         match (changed, self.previous_redundancy) {
           (Some(_), Redundancy::Absent | Redundancy::CeltToSilk) => {

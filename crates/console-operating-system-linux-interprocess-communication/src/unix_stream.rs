@@ -4,6 +4,7 @@
 //! A subscription may wait between messages. The remaining fragments of a
 //! started message share a deadline. An exchange can also cap the first wait.
 
+use console_core_time::ElapsedTime;
 use console_core_time::Duration;
 use std::io::{self, BufReader, IoSlice, Read, Write};
 use std::net::Shutdown;
@@ -57,7 +58,7 @@ impl LocalSocket {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -412,7 +413,7 @@ pub fn receive_line(
 
 fn time_left(deadline: Instant) -> io::Result<Duration> {
   let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
-  let span = deadline.saturating_duration_since(now);
+  let span = deadline.time_since_or_zero(now);
 
   match span {
     Duration::ZERO => Err(io::Error::from(io::ErrorKind::TimedOut)),

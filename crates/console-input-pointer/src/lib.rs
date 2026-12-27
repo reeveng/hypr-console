@@ -36,6 +36,7 @@
 //!
 //! Everything here is the decision; `console-point` is the compositor.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::fmt;
 
 use console_core_arguments::{
@@ -239,7 +240,7 @@ fn measured(line: &CommandLine<NoSubcommand>) -> Result<Measured, Never> {
 
 pub fn from_the_corner(at: Point<u32>, corner: Point<i64>) -> Result<Point<u32>, Unsaid> {
   let moved = |place: u32, edge: i64| match u32::try_from(edge) {
-    Ok(edge_2) => Ok(edge_2.saturating_add(place)),
+    Ok(edge_2) => Ok(edge_2.within_limits_add(place)),
     Err(_) => Err(Unsaid::OffTheScreen(edge)),
   };
 
@@ -254,9 +255,9 @@ pub fn on_the_screen(at: Point<u32>, room: Size<u32>) -> Result<Where, Never> {
 }
 
 pub fn approach(at: Point<u32>, room: Size<u32>) -> Result<Point<u32>, Never> {
-  let toward = |place: u32, size: u32| match place.saturating_mul(2).cmp(&size) {
-    core::cmp::Ordering::Less => place.saturating_add(NUDGE),
-    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => place.saturating_sub(NUDGE),
+  let toward = |place: u32, size: u32| match place.within_limits_multiply(2).cmp(&size) {
+    core::cmp::Ordering::Less => place.within_limits_add(NUDGE),
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => place.within_limits_subtract(NUDGE),
   };
 
   Ok(Point {
@@ -267,6 +268,7 @@ pub fn approach(at: Point<u32>, room: Size<u32>) -> Result<Point<u32>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
 
   fn parse(said: &str) -> Result<Request, Reason> {
@@ -501,16 +503,16 @@ mod tests {
     assert_eq!(
       approach(Point { x: 1024, y: 640 }, room),
       Ok(Point {
-        x: 1024_u32.saturating_sub(NUDGE),
-        y: 640_u32.saturating_sub(NUDGE)
+        x: 1024_u32.within_limits_subtract(NUDGE),
+        y: 640_u32.within_limits_subtract(NUDGE)
       }),
       "the far one"
     );
     assert_eq!(
       approach(Point { x: 512, y: 320 }, room),
       Ok(Point {
-        x: 512_u32.saturating_sub(NUDGE),
-        y: 320_u32.saturating_sub(NUDGE)
+        x: 512_u32.within_limits_subtract(NUDGE),
+        y: 320_u32.within_limits_subtract(NUDGE)
       }),
       "the middle itself"
     );

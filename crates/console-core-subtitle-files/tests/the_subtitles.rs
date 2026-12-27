@@ -126,6 +126,7 @@ fn a_file_marked_utf8_is_read_without_its_mark() {
 fn what_shows_is_every_line_due_at_that_moment_and_nothing_after_its_end() {
   let cues = [cue!(1.0, 3.0, ["first"]), cue!(2.0, 4.0, ["second"])];
 
+  assert_eq!(showing(&cues, Seconds(f64::NAN)), Ok(Vec::new()));
   assert_eq!(showing(&cues, Seconds(0.5)), Ok(Vec::new()));
   assert_eq!(
     showing(&cues, Seconds(2.5)),

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::Result;
 use crate::layout_work::OperationLayoutWorkControl;
 use crate::model::{Bounds, KanbanDiagramLayout, KanbanItemLayout, KanbanSectionLayout};
@@ -113,17 +115,17 @@ impl KanbanPreparedArtifact {
 
 
         let owner_bytes = std::mem::size_of::<Self>()
-            .saturating_add(
+            .within_limits_add(
                 self.sections
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<KanbanPreparedMarkdownLabel>()),
+                    .within_limits_multiply(std::mem::size_of::<KanbanPreparedMarkdownLabel>()),
             )
-            .saturating_add(
+            .within_limits_add(
                 self.items
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<KanbanPreparedItem>()),
+                    .within_limits_multiply(std::mem::size_of::<KanbanPreparedItem>()),
             );
-        let bytes = payloads.fold(owner_bytes, usize::saturating_add);
+        let bytes = payloads.fold(owner_bytes, usize::within_limits_add);
         let work = OperationLayoutWorkControl::new(std::sync::Arc::clone(work_meter));
         self._retained_text = Some({ let checked_value = work.reserve_prepared_text_retained_bytes(bytes)?; checked_value });
         Ok(self)
@@ -260,7 +262,7 @@ fn prepare_kanban_ticket_link(
     ticket: Option<&str>,
     effective_config: &merman_model::presentation::PresentationConfig,
 ) -> Option<KanbanPreparedTicketLink> {
-    let ticket_3 = ticket.filter(|ticket_2| !ticket_2.is_empty())?;
+    let ticket_3 = ticket.reject(|ticket_2| ticket_2.is_empty())?;
     let checked_value = ticket_base_url?;
     let ticket_url = replace_first_like_javascript(checked_value, "#TICKET#", ticket_3);
     let href = prepare_mermaid_navigation_href(
@@ -346,7 +348,7 @@ fn prepare_kanban_metadata_label(
 
 
     let html = text
-        .filter(|text_2| !text_2.is_empty())
+        .reject(|text_2| text_2.is_empty())
         .map_or_else(String::new, |text_3| {
             merman_markup::sanitize::sanitize_xhtml(
                 &format!(
@@ -389,37 +391,37 @@ fn prepare_kanban_metadata_label(
 
 #[must_use]
 fn kanban_layout_work_units(model: &KanbanDiagramRenderModel) -> usize {
-    let sections = model.nodes.iter().filter(|node| node.is_group).count();
+    let sections = model.nodes.iter().reject(|node| !node.is_group).count();
     let items = model
         .nodes
         .iter()
-        .filter(|node| node.parent_id.is_some())
+        .reject(|node| node.parent_id.is_none())
         .count();
     let non_empty_detail_labels = model
         .nodes
         .iter()
-        .filter(|node| node.parent_id.is_some())
+        .reject(|node| node.parent_id.is_none())
         .fold(0usize, |count, node| {
             count
-                .saturating_add(usize::from(
+                .within_limits_add(usize::from(
                     node.ticket.as_deref().is_some_and(|text| !text.is_empty()),
                 ))
-                .saturating_add(usize::from(
+                .within_limits_add(usize::from(
                     node.assigned
                         .as_deref()
                         .is_some_and(|text| !text.is_empty()),
                 ))
         });
     let detail_measurement_work =
-        non_empty_detail_labels.saturating_mul(KANBAN_DETAIL_LABEL_MEASUREMENT_PASSES);
+        non_empty_detail_labels.within_limits_multiply(KANBAN_DETAIL_LABEL_MEASUREMENT_PASSES);
 
     model
         .nodes
         .len()
-        .saturating_mul(2)
-        .saturating_add(sections.saturating_mul(2))
-        .saturating_add(items.saturating_mul(3))
-        .saturating_add(detail_measurement_work)
+        .within_limits_multiply(2)
+        .within_limits_add(sections.within_limits_multiply(2))
+        .within_limits_add(items.within_limits_multiply(3))
+        .within_limits_add(detail_measurement_work)
 }
 
 #[cfg(test)]
@@ -530,7 +532,7 @@ pub(crate) fn prepare_kanban_diagram_typed_with_work_meter(
         .map(|(_, items)| {
             model.nodes[items.start..items.end]
                 .iter()
-                .filter(|node| node.parent_id.is_some())
+                .reject(|node| node.parent_id.is_none())
                 .count()
         })
         .sum();
@@ -545,7 +547,7 @@ pub(crate) fn prepare_kanban_diagram_typed_with_work_meter(
     for (_, items) in &section_inputs {
         for node in model.nodes[items.start..items.end]
             .iter()
-            .filter(|node| node.parent_id.is_some())
+            .reject(|node| node.parent_id.is_none())
         {
             let prepared_title = prepare_kanban_title_label(
                 &markdown,
@@ -664,7 +666,7 @@ pub(crate) fn prepare_kanban_diagram_typed_with_work_meter(
 
         for item in model.nodes[item_range.start..item_range.end]
             .iter()
-            .filter(|node| node.parent_id.is_some())
+            .reject(|node| node.parent_id.is_none())
         {
             let width = item_width;
 
@@ -955,6 +957,7 @@ pub(crate) fn prepare_kanban_artifact_from_layout_for_test(
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsAdd;
     use super::{
         kanban_layout_work_units, layout_kanban_diagram_typed,
         prepare_kanban_diagram_typed_with_work_meter, replace_first_like_javascript,
@@ -999,7 +1002,7 @@ mod tests {
 
     impl TextMeasurer for CountingTextMeasurer {
         fn measure(&self, text: &str, style: &TextStyle) -> TextMetrics {
-            self.calls.set(self.calls.get().saturating_add(1));
+            self.calls.set(self.calls.get().within_limits_add(1));
             self.inner.measure(text, style)
         }
     }

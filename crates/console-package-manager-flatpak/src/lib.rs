@@ -25,6 +25,13 @@ pub enum Installation {
 }
 
 impl Installation {
+  pub fn interactive_install(self, remote: &str, application: &str) -> Result<Command, Never> {
+    let Ok(mut command) = Program::Flatpak.command_from(std::path::Path::new("/usr/bin"));
+    let Ok(scope) = self.option();
+    command.args(["install", scope, "--", remote, application]);
+    Ok(command)
+  }
+
   #[must_use]
   fn option(self) -> Result<&'static str, Never> {
     Ok(match self {
@@ -73,7 +80,7 @@ pub fn applications<ProgramService: Programs>(
     Ok(
       output
         .lines()
-        .filter_map(|line| {
+        .flat_map(|line| {
           let Ok(parsed) = application(line, installation);
 
           parsed

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 extern crate std;
 
 use super::*;
@@ -37,7 +39,7 @@ fn direct_packets_respect_fifo_and_charge_nothing_after_delivery() -> Result<(),
     ..
   } = Kernel::boot(MACHINE)?;
   let child_job =
-    kernel.create_job(root, root_job, ByteCount(HANDLE_COST.0.saturating_mul(2)))?;
+    kernel.create_job(root, root_job, ByteCount(HANDLE_COST.0.within_limits_multiply(2)))?;
   let child = kernel.create_process(root, child_job)?;
   let receive = bootstrap(&mut kernel, child.id)?;
   let parent = ChannelHandle {
@@ -201,8 +203,8 @@ fn a_fixed_packet_read_preserves_order_capabilities_and_charges() -> Result<(), 
   let sender_after_close = kernel.budget(root, root_job)?;
   let returned_charge = HANDLE_COST
     .0
-    .saturating_mul(2)
-    .saturating_add(OBJECT_COST.0);
+    .within_limits_multiply(2)
+    .within_limits_add(OBJECT_COST.0);
   let expected_sender_charge = starting_sender_charge
     .charged
     .0
@@ -1235,8 +1237,8 @@ fn a_message_is_its_writers_until_it_is_read_and_then_nobodys() -> Result<(), Ha
         quiet
           .charged
           .0
-          .saturating_add(8)
-          .saturating_add(MESSAGE_COST.0)
+          .within_limits_add(8)
+          .within_limits_add(MESSAGE_COST.0)
       )
     })
   );
@@ -1248,14 +1250,14 @@ fn a_message_is_its_writers_until_it_is_read_and_then_nobodys() -> Result<(), Ha
     kernel.budget(root, writers),
     Ok(Budget {
       share: SHARE,
-      charged: ByteCount(quiet.charged.0.saturating_sub(HANDLE_COST.0))
+      charged: ByteCount(quiet.charged.0.within_limits_subtract(HANDLE_COST.0))
     })
   );
   assert_eq!(
     kernel.budget(root, readers),
     Ok(Budget {
       share: SHARE,
-      charged: ByteCount(waiting.charged.0.saturating_add(HANDLE_COST.0))
+      charged: ByteCount(waiting.charged.0.within_limits_add(HANDLE_COST.0))
     })
   );
 
@@ -1288,7 +1290,7 @@ fn a_reader_with_no_budget_for_what_a_message_carries_leaves_it_waiting_and_its_
     kernel.budget(root, root_job),
     Ok(Budget {
       share: before.share,
-      charged: ByteCount(before.charged.0.saturating_add(MESSAGE_COST.0))
+      charged: ByteCount(before.charged.0.within_limits_add(MESSAGE_COST.0))
     })
   );
   assert_eq!(
@@ -1486,7 +1488,7 @@ fn taking_back_after_many_moves_leaves_no_copy_in_a_table_in_a_message_or_in_a_c
   let _steps = kernel.revoked(root, lent)?;
 
   let Ok(left) = everywhere(&kernel);
-  let survivors: Vec<&HandleId> = left.keys().filter(|id| copies.contains(id)).collect();
+  let survivors: Vec<&HandleId> = left.keys().reject(|id| !copies.contains(id)).collect();
 
   assert!(survivors.is_empty());
   assert_eq!(made_from(&mut kernel, root, lent), Ok(BTreeSet::new()));
@@ -1565,7 +1567,7 @@ fn taking_back_costs_what_is_taken_back_and_nothing_else_however_much_the_kernel
   let mut quiet = crowded(0)?;
   let mut busy = crowded(512)?;
   let in_two_tables_and_one_message =
-    Steps(TABLE_STEPS.saturating_mul(2).saturating_add(MESSAGE_STEPS));
+    Steps(TABLE_STEPS.within_limits_multiply(2).within_limits_add(MESSAGE_STEPS));
 
   assert_eq!(quiet.kernel.processes.len(), 2);
   assert_eq!(busy.kernel.processes.len(), 514);

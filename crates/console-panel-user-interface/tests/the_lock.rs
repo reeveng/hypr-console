@@ -23,8 +23,8 @@ use std::process::Stdio;
 use console_core_external_programs::command_for;
 use console_core_never::Never;
 use console_core_processes::pipe::TimedReader;
-use console_operating_system_linux::Effect;
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system::Effect;
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_program_lifetime::LocalChildren;
 use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
@@ -114,7 +114,7 @@ fn ended(up: &mut BoundToParent) -> Result<Ended, Failure> {
   match exited {
     Some(_status) => Ok(Ended::Yes),
     None => {
-      let _terminated = LiveClock::run(up.terminate_within(PATIENCE))?;
+      let _terminated = LiveClock::run(up.kill_and_wait(PATIENCE))?;
 
       Ok(Ended::No)
     }
@@ -212,7 +212,7 @@ fn a_picker_on_its_way_is_left_to_come() -> Result<(), Failure> {
     "the menu that was coming was cancelled by the press that waited for it"
   );
 
-  let _cleaned_up = LiveClock::run(coming.terminate_within(PATIENCE))?;
+  let _cleaned_up = LiveClock::run(coming.kill_and_wait(PATIENCE))?;
 
   Ok(())
 }
@@ -225,7 +225,7 @@ fn a_picker_whose_window_has_gone_hands_the_screen_over() -> Result<(), Failure>
 
   assert_eq!(answer, "yes");
 
-  let _exit = LiveClock::run(last.terminate_within(PATIENCE))?;
+  let _exit = LiveClock::run(last.kill_and_wait(PATIENCE))?;
 
   Ok(())
 }
@@ -238,7 +238,7 @@ fn a_picker_that_never_draws_is_taken_over() -> Result<(), Failure> {
 
   assert_eq!(answer, "yes");
 
-  let _exit = LiveClock::run(never.terminate_within(PATIENCE))?;
+  let _exit = LiveClock::run(never.kill_and_wait(PATIENCE))?;
 
   Ok(())
 }

@@ -14,6 +14,7 @@
 //! user texts named by one, the comments, the dates that are dates, and the
 //! pictures. A genre is the list a `TCON` frame spells, numbers and all.
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod frames;
 mod header;
 mod timestamp;
@@ -74,7 +75,7 @@ pub(crate) fn leading<R: Read + Seek>(
   let Ok(length) = source.length();
   let mut tag: Option<Id3v2> = None;
 
-  'tags: for _tag in 0..length.wrapping_div(10).saturating_add(1) {
+  'tags: for _tag in 0..length.wrapping_div(10).within_limits_add(1) {
     let at = source.at()?;
     let signature = source.upto(3)?;
 

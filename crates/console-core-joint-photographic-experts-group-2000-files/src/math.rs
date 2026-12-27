@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -214,7 +215,7 @@ impl SimdBuffer {
   fn padded_length(original_len: u64) -> core::result::Result<u64, console_core_never::Never> {
     let Ok(lanes) = console_core_number_conversion::fixed_index(SIMD_WIDTH);
     let padding = lanes.wrapping_sub(original_len.wrapping_rem(lanes.max(1)));
-    Ok(original_len.saturating_add(padding))
+    Ok(original_len.within_limits_add(padding))
   }
 
   pub(crate) fn samples_mut(

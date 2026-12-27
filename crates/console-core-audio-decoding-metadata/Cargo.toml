@@ -33,6 +33,8 @@ name = "the_tags"
 required-features = ["playback"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-time = { workspace = true, optional = true }
 console-content-types = { path = "../console-content-types", default-features = false, optional = true }
 console-core-bytes = { workspace = true, features = ["alloc"] }

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::config::config_bool;
 use crate::elk_options::layout_options as elk_layout_options;
 use crate::layout_work::ElkOperationWorkControl;
@@ -182,7 +184,7 @@ fn projected_flowchart_edges(
         .edges
         .iter()
         .enumerate()
-        .filter_map(|(semantic_index, edge)| {
+        .flat_map(|(semantic_index, edge)| {
             super::project_flowchart_edge(edge, render_label_sources)
                 .map(|projected| (semantic_index, projected))
         })
@@ -681,16 +683,16 @@ fn mermaid_elk_group_depths(
             continue;
         }
 
-        generation = generation.saturating_add(1);
+        generation = generation.within_limits_add(1);
         let mut path = Vec::new();
         let mut current = start;
         let terminal_depth = loop {
             if state[current] == 2 {
-                break Some(depths[current].saturating_add(1));
+                break Some(depths[current].within_limits_add(1));
             }
             if active_generation[current] == generation {
                 let cycle_start = active_position[current];
-                let cycle_len = path.len().saturating_sub(cycle_start);
+                let cycle_len = path.len().within_limits_subtract(cycle_start);
                 for &index in &path[cycle_start..] {
                     depths[index] = cycle_len;
                     state[index] = 2;
@@ -700,7 +702,7 @@ fn mermaid_elk_group_depths(
                 for &index in path[..cycle_start].iter().rev() {
                     depths[index] = prefix_depth;
                     state[index] = 2;
-                    prefix_depth = prefix_depth.saturating_add(1);
+                    prefix_depth = prefix_depth.within_limits_add(1);
                 }
                 break None;
             }
@@ -728,7 +730,7 @@ fn mermaid_elk_group_depths(
         for &index in path.iter().rev() {
             depths[index] = depth;
             state[index] = 2;
-            depth = depth.saturating_add(1);
+            depth = depth.within_limits_add(1);
         }
     }
 
@@ -747,7 +749,7 @@ fn normalize_flow_direction(dir: &str) -> String {
 fn endpoint_cluster(id: &str, layout_node_by_id: &HashMap<&str, &LayoutNode>) -> Option<String> {
     layout_node_by_id
         .get(id)
-        .filter(|node| node.is_cluster)
+        .reject(|node| !node.is_cluster)
         .map(|node| node.id.clone())
 }
 
@@ -1043,10 +1045,10 @@ fn project_collapsed_flowchart_model(
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| {
+        .reject(|(_, node)| {
             render_label_sources
                 .collapsed_replacement(node.id.as_str())
-                .is_none()
+                .is_some()
         })
         .map(|(owner_index, node)| {
             node_owner_indices.push(owner_index);
@@ -1058,7 +1060,7 @@ fn project_collapsed_flowchart_model(
         .edges
         .iter()
         .enumerate()
-        .filter_map(|(owner_index, edge)| {
+        .flat_map(|(owner_index, edge)| {
             super::project_flowchart_edge(edge, render_label_sources).inspect(|_| {
                 edge_owner_indices.push(owner_index);
             })
@@ -1487,7 +1489,7 @@ fn first_elk_parent_cycle_assignment(
     let mut queue = indegree
         .iter()
         .enumerate()
-        .filter_map(|(index, &degree)| (degree == 0).then_some(index))
+        .flat_map(|(index, &degree)| (degree == 0).then_some(index))
         .collect::<VecDeque<_>>();
     while let Some(index) = queue.pop_front() {
         let Some(parent_index) = next_by_index[index] else {
@@ -1930,6 +1932,7 @@ mod browser_measurements_tests;
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use indexmap::IndexMap;
     use merman_core::{MermaidEngine, ParseOptions};
@@ -2447,7 +2450,7 @@ C["$$x$$"] -->|"$$x$$"| D
             let clusters = layout
                 .clusters
                 .iter()
-                .filter(|cluster| cluster.id == "X")
+                .reject(|cluster| cluster.id != "X")
                 .collect::<Vec<_>>();
             assert_eq!(clusters.len(), 1, "{layout:?}");
             assert_eq!(clusters[0].title, "First title");
@@ -3964,8 +3967,8 @@ C["$$x$$"] -->|"$$x$$"| D
                         let entries = graph
                             .nodes
                             .iter()
-                            .filter(|node| {
-                                node.layer_constraint == Some(elk::LayerConstraint::First)
+                            .reject(|node| {
+                                node.layer_constraint != Some(elk::LayerConstraint::First)
                             })
                             .map(|node| node.id.as_str())
                             .collect::<Vec<_>>();
@@ -4013,7 +4016,7 @@ C["$$x$$"] -->|"$$x$$"| D
             let entries = graph
                 .nodes
                 .iter()
-                .filter(|node| node.layer_constraint == Some(elk::LayerConstraint::First))
+                .reject(|node| node.layer_constraint != Some(elk::LayerConstraint::First))
                 .map(|node| node.id.as_str())
                 .collect::<Vec<_>>();
             assert_eq!(entries, vec![if group_first { "group" } else { "A" }]);

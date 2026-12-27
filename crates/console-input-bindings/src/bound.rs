@@ -28,6 +28,7 @@
 //! job still happens on the way in, in the same breath as saying where the job
 //! went.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use console_core_never::Never;
@@ -40,7 +41,7 @@ use crate::keys::{self, KeyKind};
 
 pub const NOTHING: &str = "";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Words)]
 pub enum Input {
   #[words(word = "pad", says = "Controller")]
   Pad,
@@ -122,18 +123,15 @@ impl Binding {
 
   pub fn fits(&self, on: Input, held: &[&str], pressed: &str) -> Result<Fits, Never> {
     let Ok(played) = self.played();
+    let held_words: BTreeSet<&str> = held.iter().copied().collect();
 
-    #[cfg_attr(
-      dylint_lib = "explicit028_no_search_in_a_loop",
-      allow(
-        explicit028_no_search_in_a_loop,
-        reason = "the words held down on one binding against the words held down now, and neither is longer than a hand"
-      )
-    )]
     let ours = played == Played::ByAPress
       && self.on == on
       && self.pressed == pressed
-      && self.held.iter().all(|word| held.contains(&word.as_str()));
+      && self
+        .held
+        .iter()
+        .all(|word| held_words.contains(word.as_str()));
 
     Ok(Fits::from(ours))
   }
@@ -150,34 +148,9 @@ impl Binding {
       1.. => {}
     }
 
-    let (on, gesture) = match said_2.split_once(':') {
-      Some((word, rest)) => {
-        let Ok(named) = Input::of_word(word.trim());
-
-        let on = match named {
-          Some(on) => on,
-          None => {
-            return Err(Unbound::NoSuchInput(
-              word.trim().to_string(),
-              said_2.to_string(),
-            ));
-          }
-        };
-
-        (on, rest.trim())
-      }
-      None => (Input::Pad, said_2),
-    };
-
-    let mut words: Vec<&str> = gesture.split('+').map(str::trim).collect();
-    let pressed = match words.pop() {
-      Some(pressed) => pressed.to_string(),
-      None => String::new(),
-    };
-    let held: Vec<String> = words.iter().map(|word| (*word).to_string()).collect();
-
+    let (on, gesture) = input_and_gesture(said_2)?;
+    let Ok((held, pressed)) = pressed_word(gesture);
     let binding = Binding { on, held, pressed };
-
     binding.makes_sense()?;
 
     Ok(binding)
@@ -190,59 +163,102 @@ impl Binding {
     }
   }
 
-  fn on_the_pad(&self) -> Result<(), Unbound> {
+  fn pressed_button(&self) -> Result<(), Unbound> {
     let Ok(trigger) = vocabulary::is_trigger(&self.pressed);
 
     match trigger {
-      Names::ATrigger => {
-        return Err(Unbound::ATrigger(self.pressed.clone(), self.to_string()));
-      }
-      Names::AButton => {}
-    }
+      Names::ATrigger => Err(Unbound::ATrigger(self.pressed.clone(), self.to_string())),
+      Names::AButton => {
+        vocabulary::button_name(&self.pressed)
+          .map_err(|_unnamed| Unbound::NotOnThisMachine(self.pressed.clone()))?;
 
-    vocabulary::button_name(&self.pressed)
-      .map_err(|_unnamed| Unbound::NotOnThisMachine(self.pressed.clone()))?;
+        Ok(())
+      }
+    }
+  }
+
+  fn held_button(&self, word: &str) -> Result<(), Unbound> {
+    let Ok(trigger) = vocabulary::is_trigger(word);
+
+    match trigger {
+      Names::ATrigger => Ok(()),
+      Names::AButton => {
+        vocabulary::button_name(word)
+          .map_err(|_unnamed| Unbound::NotOnThisMachine(word.to_owned()))?;
+
+        Ok(())
+      }
+    }
+  }
+
+  fn on_the_pad(&self) -> Result<(), Unbound> {
+    self.pressed_button()?;
 
     for word in &self.held {
-      let Ok(trigger_2) = vocabulary::is_trigger(word);
-
-      match trigger_2 {
-        Names::ATrigger => continue,
-        Names::AButton => {}
-      }
-
-      vocabulary::button_name(word)
-        .map_err(|_unnamed| Unbound::NotOnThisMachine(word.clone()))?;
+      self.held_button(word)?;
     }
 
     Ok(())
   }
 
-  fn on_the_keyboard(&self) -> Result<(), Unbound> {
+  fn pressed_key(&self) -> Result<(), Unbound> {
     let Ok(modifier) = keys::is_a_modifier(&self.pressed);
 
     match modifier {
-      KeyKind::AModifier => {
-        return Err(Unbound::AModifier(self.pressed.clone(), self.to_string()));
-      }
-      KeyKind::AKey => {}
-    }
+      KeyKind::AModifier => Err(Unbound::AModifier(self.pressed.clone(), self.to_string())),
+      KeyKind::AKey => {
+        keys::key_named(&self.pressed)?;
 
-    keys::key_named(&self.pressed)?;
+        Ok(())
+      }
+    }
+  }
+
+  fn on_the_keyboard(&self) -> Result<(), Unbound> {
+    self.pressed_key()?;
 
     for word in &self.held {
-      let Ok(modifier_2) = keys::is_a_modifier(word);
-
-      match modifier_2 {
-        KeyKind::AModifier => {}
-        KeyKind::AKey => {
-          return Err(Unbound::AKey(word.clone()));
-        }
-      }
+      held_key(word)?;
     }
 
     Ok(())
   }
+}
+
+fn held_key(word: &str) -> Result<(), Unbound> {
+  let Ok(modifier) = keys::is_a_modifier(word);
+
+  match modifier {
+    KeyKind::AModifier => Ok(()),
+    KeyKind::AKey => Err(Unbound::AKey(word.to_owned())),
+  }
+}
+
+fn input_and_gesture(said: &str) -> Result<(Input, &str), Unbound> {
+  let (word, rest) = match said.split_once(':') {
+    Some(parts) => parts,
+    None => return Ok((Input::Pad, said)),
+  };
+  let Ok(named) = Input::of_word(word.trim());
+
+  match named {
+    Some(on) => Ok((on, rest.trim())),
+    None => Err(Unbound::NoSuchInput(
+      word.trim().to_string(),
+      said.to_string(),
+    )),
+  }
+}
+
+fn pressed_word(gesture: &str) -> Result<(Vec<String>, String), Never> {
+  let mut words: Vec<&str> = gesture.split('+').map(str::trim).collect();
+  let pressed = match words.pop() {
+    Some(pressed) => pressed.to_string(),
+    None => String::new(),
+  };
+  let held = words.iter().map(|word| (*word).to_string()).collect();
+
+  Ok((held, pressed))
 }
 
 impl fmt::Display for Binding {

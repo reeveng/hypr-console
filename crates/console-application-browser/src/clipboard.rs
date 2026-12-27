@@ -2,8 +2,8 @@
 
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::unix_stream::LocalSocket;
+use console_operating_system::Effect;
+use console_operating_system::unix_stream::LocalSocket;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::net::Shutdown;
@@ -11,8 +11,8 @@ use std::process::Stdio;
 
 use console_core_internal_programs::InternalProgram;
 use console_core_internal_programs::LocalInternalPrograms;
-use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_stdout};
-use console_operating_system_linux::unix_stream::{Within, connect};
+use console_operating_system::program_runtime::commands::{CaptureBudget, capture_stdout};
+use console_operating_system::unix_stream::{Within, connect};
 use serde_json::{Value, json};
 
 const MAX_REPLY_BYTES: u32 = 300 * 1024;
@@ -31,25 +31,29 @@ fn decode_reply(bytes: &[u8]) -> io::Result<ClipboardReply> {
     .find(|byte| !byte.is_ascii_whitespace());
 
   match leading {
-    Some(b'"') => {
-      let status: String = serde_json::from_slice(bytes)?;
-
-      match status.as_str() {
-        "Done" => Ok(ClipboardReply::Copied),
-        "Unavailable" => Ok(ClipboardReply::Unavailable),
-        _ => Err(io::Error::other("unknown clipboard reply status")),
-      }
-    }
-    Some(b'{') => {
-      let mut fields: BTreeMap<String, String> = serde_json::from_slice(bytes)?;
-      let text = fields.remove("Text");
-
-      match (text, fields.is_empty().then_some(())) {
-        (Some(value), Some(())) => Ok(ClipboardReply::Text(value)),
-        _ => Err(io::Error::other("invalid clipboard text reply")),
-      }
-    }
+    Some(b'"') => decode_status(bytes),
+    Some(b'{') => decode_text(bytes),
     Some(_) | None => Err(io::Error::other("invalid clipboard reply")),
+  }
+}
+
+fn decode_status(bytes: &[u8]) -> io::Result<ClipboardReply> {
+  let status: String = serde_json::from_slice(bytes)?;
+
+  match status.as_str() {
+    "Done" => Ok(ClipboardReply::Copied),
+    "Unavailable" => Ok(ClipboardReply::Unavailable),
+    _ => Err(io::Error::other("unknown clipboard reply status")),
+  }
+}
+
+fn decode_text(bytes: &[u8]) -> io::Result<ClipboardReply> {
+  let mut fields: BTreeMap<String, String> = serde_json::from_slice(bytes)?;
+  let text = fields.remove("Text");
+
+  match (text, fields.is_empty()) {
+    (Some(value), true) => Ok(ClipboardReply::Text(value)),
+    _ => Err(io::Error::other("invalid clipboard text reply")),
   }
 }
 
@@ -76,7 +80,7 @@ fn exchange_on_socket(encoded: &[u8]) -> io::Result<Vec<u8>> {
   let directory = runtime.ok_or_else(|| io::Error::other("no clipboard runtime directory"))?;
   let path = directory.join("console-clipboard/history.sock");
   let connection = connect(&path).run(&mut LocalSocket)?;
-  let mut timed = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
+  let mut timed = console_operating_system::unix_stream::SystemMonotonicClock::run(
     Within::new(&connection, DEADLINE),
   )?;
   timed.write_all(encoded)?;
@@ -144,6 +148,7 @@ fn read_command() -> io::Result<Option<String>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   struct ClipboardFixture {
     reply: Result<&'static [u8], io::ErrorKind>,
@@ -156,7 +161,7 @@ mod tests {
     }
 
     fn read_command(&mut self) -> io::Result<Option<String>> {
-      self.fallback_calls = self.fallback_calls.saturating_add(1);
+      self.fallback_calls = self.fallback_calls.within_limits_add(1);
       Ok(Some("command text".to_owned()))
     }
   }

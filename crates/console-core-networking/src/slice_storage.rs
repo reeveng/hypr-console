@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use core::ops::{Deref, DerefMut};
 
 #[derive(Debug)]
@@ -57,11 +58,11 @@ use core::ops::{Bound, RangeBounds};
 fn bounds(range: impl RangeBounds<u32>, length: u32) -> Result<core::ops::Range<u32>, Never> {
   let first = match range.start_bound() {
     Bound::Included(at) => *at,
-    Bound::Excluded(at) => at.saturating_add(1),
+    Bound::Excluded(at) => at.within_limits_add(1),
     Bound::Unbounded => 0,
   };
   let last = match range.end_bound() {
-    Bound::Included(at) => at.saturating_add(1),
+    Bound::Included(at) => at.within_limits_add(1),
     Bound::Excluded(at) => *at,
     Bound::Unbounded => length,
   };

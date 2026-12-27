@@ -39,6 +39,8 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_iteration::reject::*;
+
 extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
@@ -64,7 +66,7 @@ const SECRETS: [&str; 7] = ["password", "passphrase", "passkey", "passcode", "pi
 
 fn names_a_secret(named: &str) -> bool {
     let lowered = named.to_ascii_lowercase();
-    let mut parts = lowered.split('_').filter(|part| !part.is_empty());
+    let mut parts = lowered.split('_').reject(|part| part.is_empty());
 
     lowered.contains("pin_code") || parts.any(|part| SECRETS.contains(&part) || part == "pin")
 }

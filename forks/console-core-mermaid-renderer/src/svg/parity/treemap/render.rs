@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::super::*;
 use crate::treemap::{
     TREEMAP_SECTION_HEADER_HEIGHT_PX, TREEMAP_SECTION_INNER_PADDING_PX, TREEMAP_TITLE_CLASS,
@@ -53,7 +55,7 @@ fn treemap_exponential_parts(value: f64, significant_digits: usize) -> Option<(S
         return None;
     }
 
-    let raw = format!("{:.*e}", significant_digits.saturating_sub(1), value.abs());
+    let raw = format!("{:.*e}", significant_digits.within_limits_subtract(1), value.abs());
     let (mantissa, exponent) = raw.split_once('e')?;
     let digits = mantissa.replace('.', "");
     let exponent_2 = match exponent.parse::<i32>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }?;
@@ -372,7 +374,7 @@ fn measure_treemap_computed_length(
     style: &crate::text::TextStyle,
     work_meter: &crate::resources::OperationWorkMeter,
 ) -> Result<f64> {
-    work_meter.charge(1usize.saturating_add(text.len().div_ceil(64)))?;
+    work_meter.charge(1usize.within_limits_add(text.len().div_ceil(64)))?;
     Ok(measurer.measure_svg_text_computed_length_px(text, style))
 }
 
@@ -527,18 +529,18 @@ pub(crate) fn render_treemap_diagram_svg(
         .is_some_and(|s| !s.trim().is_empty());
 
     let measurer = options.text_measurer();
-    let title = layout.title.as_deref().filter(|t| !t.trim().is_empty());
+    let title = layout.title.as_deref().reject(|t| t.trim().is_empty());
     let mut typography_theme_receipt = typography_theme.begin_terminal_receipt(layout);
     let title_shift_y = layout.title_height;
     let (title_text_style, title_bbox) = if let Some(title_2) = title {
         options
             .work_meter()
-            .charge(1usize.saturating_add(theme.title_font_size.len().div_ceil(64)))?;
+            .charge(1usize.within_limits_add(theme.title_font_size.len().div_ceil(64)))?;
         let title_text_style = typography_theme.title_text_style(&theme.title_font_size);
-        let measurement_work = 1usize.saturating_add(title_2.len().div_ceil(64));
+        let measurement_work = 1usize.within_limits_add(title_2.len().div_ceil(64));
         options
             .work_meter()
-            .charge(measurement_work.saturating_mul(2))?;
+            .charge(measurement_work.within_limits_multiply(2))?;
         let style = title_text_style.style();
         let w = measurer
             .measure_svg_raw_text_bbox_width_px(title_2, style)
@@ -739,7 +741,7 @@ pub(crate) fn render_treemap_diagram_svg(
     out.push_str("<g/>");
     out.checkpoint()?;
 
-    if let Some(title_5) = layout.title.as_deref().filter(|t| !t.trim().is_empty()) {
+    if let Some(title_5) = layout.title.as_deref().reject(|t| t.trim().is_empty()) {
         let _ = write!(
             &mut out,
             r#"<text x="{x}" y="{y}" class="{class}" text-anchor="middle" dominant-baseline="middle">{text}</text>"#,
@@ -858,7 +860,7 @@ pub(crate) fn render_treemap_diagram_svg(
             _ => {
                 options
                     .work_meter()
-                    .charge(1usize.saturating_add(section.name.len().div_ceil(64)))?;
+                    .charge(1usize.within_limits_add(section.name.len().div_ceil(64)))?;
                 section.name.clone()
             },
         };
@@ -919,7 +921,7 @@ pub(crate) fn render_treemap_diagram_svg(
                 let ellipsis = "...";
                 options
                     .work_meter()
-                    .charge(1usize.saturating_add(label_text.len().div_ceil(64)))?;
+                    .charge(1usize.within_limits_add(label_text.len().div_ceil(64)))?;
                 let candidate_capacity = label_text
                     .len()
                     .checked_add(ellipsis.len())
@@ -1074,7 +1076,7 @@ pub(crate) fn render_treemap_diagram_svg(
         let group_class = if let Some(cls) = leaf
             .class_selector
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
+            .reject(|s| s.trim().is_empty())
         {
             format!("treemapNode treemapLeafGroup leaf{i} {cls}x")
         } else {

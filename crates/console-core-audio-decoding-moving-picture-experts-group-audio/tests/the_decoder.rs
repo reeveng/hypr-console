@@ -20,6 +20,8 @@
 //! from the start and from a seek, since it is the reader that decides which
 //! earlier frames a frame needs.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::error::Error;
 use std::io::Cursor;
 
@@ -142,18 +144,18 @@ fn take(
         drained.bytes.extend(
           lanes
             .iter()
-            .filter_map(|lane| lane.get(at_2))
+            .flat_map(|lane| lane.get(at_2))
             .flat_map(|sample| sample.to_le_bytes()),
         );
       }
 
-      drained.packets = drained.packets.saturating_add(1);
+      drained.packets = drained.packets.within_limits_add(1);
 
       Ok(Outcome::Decoded)
     }
     Ok(_) => refused("the decoder did not make f32"),
     Err(_declined) => {
-      drained.refused = drained.refused.saturating_add(1);
+      drained.refused = drained.refused.within_limits_add(1);
 
       Ok(Outcome::Rejected)
     }
@@ -249,7 +251,7 @@ fn expected(name: &str) -> Result<Vec<&'static str>, Failure> {
   Ok(
     include_str!("goldens/streams.txt")
       .lines()
-      .filter(|line| line.starts_with(&prefix))
+      .reject(|line| !line.starts_with(&prefix))
       .collect(),
   )
 }

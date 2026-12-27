@@ -1,5 +1,6 @@
 //! Flowchart v2 image square shape.
 
+use console_core_iteration::reject::*;
 use crate::svg::parity::flowchart::types::{FlowchartRenderCtx, FlowchartRenderDetails};
 use crate::svg::parity::{escape_xml_display, fmt_display};
 
@@ -13,7 +14,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn try_render_image_square(
     details: &mut FlowchartRenderDetails,
 ) -> Option<super::super::emission::FlowchartNodeLabelEmissionReceipt> {
 
-    if let Some(img_href) = common.node_img.filter(|s| !s.trim().is_empty()) {
+    if let Some(img_href) = common.node_img.reject(|s| s.trim().is_empty()) {
         let (
             label_padding,
             top_label,

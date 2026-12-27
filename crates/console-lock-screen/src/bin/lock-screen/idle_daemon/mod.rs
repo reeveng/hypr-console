@@ -7,17 +7,17 @@ use console_compositor::{LocalCompositor, socket::Connection};
 use console_concurrency::HostWorkers;
 use console_core_never::Never;
 use console_core_parallel_execution::{Worker, Workers};
-use console_events::subscription::{self, Subscriptions};
+use console_events_client::subscription::{self, Subscriptions};
 use console_lock_screen::idle::policy::{Input, Request, Session, Timer};
 use console_lock_screen::idle::service::{self, Host, Work};
 use console_lock_screen::idle::{self, Action, Profile};
 use console_lock_screen::{LocalPreferences, LockScreen, Preferences};
 use console_operating_system_battery::{Battery, power_source};
-use console_operating_system_battery_local::LocalBattery;
-use console_operating_system_linux::{Effect, run_shared, unix_datagram};
+use console_operating_system::battery::LocalBattery;
+use console_operating_system::{Effect, run_shared, unix_datagram};
 use console_program_contract::EventGroup;
 use console_readiness::LocalServiceManager;
-use console_wayland::LocalWayland;
+use console_operating_system::wayland::LocalWayland;
 
 mod actions;
 mod bus;
@@ -149,7 +149,7 @@ fn run_with(services: &mut impl Services) -> Result<()> {
     logind_idle,
   };
   let actions = services.actions()?;
-  let mut host = Serving {
+  let host = Serving {
     seat,
     login,
     screen_saver,
@@ -159,10 +159,16 @@ fn run_with(services: &mut impl Services) -> Result<()> {
     services,
     power,
   };
-  let done = service::serve(input).run(&mut host);
-  let Ok(()) = host.actions.close();
-
-  done.map_err(Failure::from)
+  service::serve(input)
+    .provide_scoped(
+      move |_: &mut ()| Ok(host),
+      |_, running, outcome| {
+        let Ok(()) = running.actions.close();
+        outcome
+      },
+    )
+    .run(&mut ())
+    .map_err(Failure::from)
 }
 
 struct Configuration {

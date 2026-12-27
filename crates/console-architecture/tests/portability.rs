@@ -92,3 +92,24 @@ fn a_portable_application_library_cannot_reach_around_its_configuration_capabili
   );
   Ok(())
 }
+
+#[test]
+fn portable_contracts_reject_platform_types_exposed_through_facades() -> Result<(), Failure> {
+  let collected = facts::read(concat!(
+    r#"{"package":"contract","target":"lib","kind":"host-access","what":"platform rustix::io::Errno"}"#,
+    "\n",
+    r#"{"package":"contract","target":"lib","kind":"host-access","what":"platform wayland_client::Connection"}"#,
+    "\n",
+  ))?;
+  let portable = BTreeSet::from([String::from("contract")]);
+  let Ok(found) = facts::portable_violations(&collected, &portable);
+  assert_eq!(
+    found,
+    BTreeSet::from([
+      String::from("contract (lib) reaches platform rustix::io::Errno"),
+      String::from("contract (lib) reaches platform wayland_client::Connection"),
+    ])
+  );
+
+  Ok(())
+}

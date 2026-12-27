@@ -239,7 +239,7 @@ fn hand_drawn_circle_style(styles: &[String]) -> String {
     styles
         .iter()
         .flat_map(|raw| crate::flowchart::flowchart_split_mermaid_style_decls(raw))
-        .filter_map(|decl| {
+        .flat_map(|decl| {
             crate::mermaid_style::parse_safe_style_decl(decl)
                 .map(|(key, value)| format!("{key}:{value}"))
         })

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::config::json_f64;
 use crate::model::{TreemapDiagramLayout, TreemapLeafLayout, TreemapSectionLayout};
 use crate::resources::OperationWorkMeter;
@@ -101,7 +103,7 @@ fn push_node(
                         node,
                         Some(child),
                         Some(idx),
-                        current_depth.saturating_add(1),
+                        current_depth.within_limits_add(1),
                     ));
                 }
             },
@@ -133,7 +135,7 @@ fn compute_sum(nodes: &mut [HierNode], idx: usize, work_meter: &OperationWorkMet
                 + node
                     .children
                     .iter()
-                    .filter_map(|&child_idx| nodes.get(child_idx).map(|child| child.value))
+                    .flat_map(|&child_idx| nodes.get(child_idx).map(|child| child.value))
                     .sum::<f64>();
 
             if !sum.is_finite() {
@@ -315,7 +317,7 @@ fn join_class_styles_with_work(
             .ok_or_else(|| work_meter.arithmetic_overflow())?,
     )?;
 
-    let mut joined = String::with_capacity(total_bytes.saturating_sub(1));
+    let mut joined = String::with_capacity(total_bytes.within_limits_subtract(1));
 
     for (index, style) in styles.iter().enumerate() {
         match index {
@@ -659,11 +661,11 @@ pub(crate) fn layout_treemap_diagram_typed_with_work_meter(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         })
         .map(str::to_owned);
 
@@ -740,7 +742,7 @@ pub(crate) fn layout_treemap_diagram_typed_with_work_meter(
 
     let branch_nodes = descendants_bfs(&nodes, root_idx, work_meter)?
         .into_iter()
-        .filter(|&idx| !nodes[idx].children.is_empty())
+        .reject(|&idx| nodes[idx].children.is_empty())
         .collect::<Vec<_>>();
 
     let mut sections = Vec::with_capacity(branch_nodes.len());
@@ -762,7 +764,7 @@ pub(crate) fn layout_treemap_diagram_typed_with_work_meter(
         });
     }
 
-    let mut leaves = Vec::with_capacity(preorder.len().saturating_sub(branch_nodes.len()));
+    let mut leaves = Vec::with_capacity(preorder.len().within_limits_subtract(branch_nodes.len()));
 
     for &idx in &preorder {
         if !nodes[idx].children.is_empty() {

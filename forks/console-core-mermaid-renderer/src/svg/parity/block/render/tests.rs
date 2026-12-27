@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use crate::environment::RenderEnvironment;
 use crate::resources::{
@@ -373,7 +374,7 @@ fn block_base_marker_definitions_preserve_historical_bytes() {
     let document = crate::xml_dom::Document::parse(svg).unwrap();
     let markers = document
         .descendants()
-        .filter(|node| node.has_tag_name("marker"))
+        .reject(|node| !node.has_tag_name("marker"))
         .collect::<Vec<_>>();
     assert_eq!(markers.len(), 12);
     let range = markers.first().unwrap().range().start..markers.last().unwrap().range().end;

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -865,7 +867,7 @@ fn class_edge_label_layout_and_writer_share_html_labels_precedence() {
                     && node.attribute("class") == Some("edgeLabel")
                     && node
                         .descendants()
-                        .filter_map(|descendant| descendant.text())
+                        .flat_map(|descendant| descendant.text())
                         .any(|text| text.contains("relates"))
             })
             .expect("visible Class relation label");
@@ -1665,7 +1667,7 @@ classDiagram
         .attribute("aria-roledescription")
         .expect("Class diagram role");
     assert_eq!(diagram_role, "classDiagram");
-    for marker_id in marker_ids.iter().filter(|id| !id.ends_with("-margin")) {
+    for marker_id in marker_ids.iter().reject(|id| id.ends_with("-margin")) {
         let marker = document
             .descendants()
             .find(|node| {
@@ -1893,10 +1895,10 @@ fn class_direct_edge_scalar_reaches_relation_paths_and_only_their_referenced_mar
             let document = roxmltree::Document::parse(svg).expect("valid themed Class SVG");
             let relation_paths = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path")
-                        && node.attribute("data-edge") == Some("true")
-                        && node
+                .reject(|node| {
+                    !node.has_tag_name("path")
+                        || node.attribute("data-edge") != Some("true")
+                        || !node
                             .attribute("data-id")
                             .is_some_and(|id| id.starts_with("id_"))
                 })
@@ -2046,7 +2048,7 @@ fn class_direct_node_surfaces_reach_html_and_native_terminals() {
             .expect("Class Account terminal node");
         let terminal_paths = node
             .descendants()
-            .filter(|terminal| terminal.has_tag_name("path"))
+            .reject(|terminal| !terminal.has_tag_name("path"))
             .collect::<Vec<_>>();
         assert!(
             terminal_paths
@@ -2118,7 +2120,7 @@ fn class_direct_node_surfaces_reach_html_and_native_terminals() {
             node.has_tag_name("text")
                 && node
                     .descendants()
-                    .filter_map(|descendant| descendant.text())
+                    .flat_map(|descendant| descendant.text())
                     .any(|text| text.contains("Account"))
         })
         .unwrap_or_else(|| panic!("native Class Account label: {native_svg}"));
@@ -2622,7 +2624,7 @@ fn class_svg_labels_emit_the_structured_source_color_they_claim_owns_paint() {
     assert!(
         source_label
             .descendants()
-            .filter_map(|node| node.text())
+            .flat_map(|node| node.text())
             .any(|text| text.contains("SourceOwned")),
         "the source-colored terminal must own the visible title: {}",
         rendered.svg(),
@@ -2815,7 +2817,7 @@ fn class_unsupported_ordinal_stroke_does_not_suppress_static_stroke_on_other_rel
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid themed Class SVG");
     let relation_paths = document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .collect::<Vec<_>>();
     assert_eq!(relation_paths.len(), 2, "{}", rendered.svg());
     assert!(
@@ -2898,8 +2900,8 @@ fn class_explicit_site_and_secure_source_line_color_outrank_typed_edge_stroke() 
                 let document = roxmltree::Document::parse(&svg).expect("valid owned Class SVG");
                 let paths = document
                     .descendants()
-                    .filter(|node| {
-                        node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                    .reject(|node| {
+                        !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(paths.len(), 2);
@@ -3004,9 +3006,9 @@ note for X "outside"
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let ids = document
             .descendants()
-            .filter(|node| node.has_tag_name("path"))
-            .filter_map(|node| node.attribute("data-id"))
-            .filter(|id| id.starts_with("edgeNote"))
+            .reject(|node| !node.has_tag_name("path"))
+            .flat_map(|node| node.attribute("data-id"))
+            .reject(|id| !id.starts_with("edgeNote"))
             .collect::<Vec<_>>();
         assert_eq!(
             ids,
@@ -3381,8 +3383,8 @@ fn class_and_er_elk_missing_sections_paint_clipped_linear_edges_and_centered_lab
             if projection == "ClassDiagramV2" {
                 let terminals: Vec<_> = document
                     .descendants()
-                    .filter(|node| {
-                        node.has_tag_name("g") && node.attribute("class") == Some("edgeTerminals")
+                    .reject(|node| {
+                        !node.has_tag_name("g") || node.attribute("class") != Some("edgeTerminals")
                     })
                     .collect();
                 assert_eq!(terminals.len(), 2, "both cardinalities must be painted");
@@ -3927,7 +3929,7 @@ fn class_svg_nested_namespace_relation_endpoints_share_node_coordinate_frame() {
             .attribute("d")
             .expect("class outer path data")
             .split_whitespace()
-            .filter_map(|component| {
+            .flat_map(|component| {
                 component
                     .strip_prefix('M')
                     .or_else(|| component.strip_prefix('L'))
@@ -3986,8 +3988,8 @@ fn class_svg_nested_namespace_subgraphs_keep_mermaid_wrapper_structure() {
         .expect("nested namespace root wrapper");
     let child_classes = wrapper
         .children()
-        .filter(|node| node.is_element())
-        .filter_map(|node| node.attribute("class"))
+        .reject(|node| !node.is_element())
+        .flat_map(|node| node.attribute("class"))
         .collect::<Vec<_>>();
     assert_eq!(
         child_classes.get(..4),
@@ -4025,10 +4027,10 @@ X --> Y
         .expect("outer X-to-Y edge path");
     let outer_edge_roots = outer_edge
         .ancestors()
-        .filter(|node| {
-            node.is_element()
-                && node.tag_name().name() == "g"
-                && node.attribute("class") == Some("root")
+        .reject(|node| {
+            !node.is_element()
+                || node.tag_name().name() != "g"
+                || node.attribute("class") != Some("root")
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -4047,10 +4049,10 @@ X --> Y
         .expect("internal note edge path");
     let note_edge_roots = note_edge
         .ancestors()
-        .filter(|node| {
-            node.is_element()
-                && node.tag_name().name() == "g"
-                && node.attribute("class") == Some("root")
+        .reject(|node| {
+            !node.is_element()
+                || node.tag_name().name() != "g"
+                || node.attribute("class") != Some("root")
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -4062,8 +4064,8 @@ X --> Y
     for root in [note_edge_roots[1], note_edge_roots[0]] {
         let child_classes = root
             .children()
-            .filter(|node| node.is_element())
-            .filter_map(|node| node.attribute("class"))
+            .reject(|node| !node.is_element())
+            .flat_map(|node| node.attribute("class"))
             .collect::<Vec<_>>();
         assert_eq!(
             child_classes,
@@ -4096,10 +4098,10 @@ A --> Outside
         .expect("namespace-crossing edge path");
     let crossing_edge_root_count = crossing_edge
         .ancestors()
-        .filter(|node| {
-            node.is_element()
-                && node.tag_name().name() == "g"
-                && node.attribute("class") == Some("root")
+        .reject(|node| {
+            !node.is_element()
+                || node.tag_name().name() != "g"
+                || node.attribute("class") != Some("root")
         })
         .count();
     assert_eq!(
@@ -4109,11 +4111,11 @@ A --> Outside
     assert_eq!(
         document
             .descendants()
-            .filter(|node| {
-                node.is_element()
-                    && node.tag_name().name() == "g"
-                    && node.attribute("class") == Some("root")
-                    && node.attribute("transform").is_some()
+            .reject(|node| {
+                !node.is_element()
+                    || node.tag_name().name() != "g"
+                    || node.attribute("class") != Some("root")
+                    || node.attribute("transform").is_none()
             })
             .count(),
         0,
@@ -4359,18 +4361,18 @@ classDiagram
     let document = roxmltree::Document::parse(&svg).expect("valid Class SVG");
     let labels = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("g")
+                || !node
                     .attribute("class")
                     .is_some_and(|classes| classes.split_whitespace().any(|class| class == "label"))
         })
         .map(|node| {
             let rows = node
                 .descendants()
-                .filter(|descendant| {
-                    descendant.has_tag_name("tspan")
-                        && descendant.attribute("class").is_some_and(|classes| {
+                .reject(|descendant| {
+                    !descendant.has_tag_name("tspan")
+                        || !descendant.attribute("class").is_some_and(|classes| {
                             classes
                                 .split_whitespace()
                                 .any(|class| class == "text-outer-tspan")
@@ -4378,7 +4380,7 @@ classDiagram
                 })
                 .map(|row| {
                     row.descendants()
-                        .filter_map(|descendant| descendant.text().filter(|_| descendant.is_text()))
+                        .flat_map(|descendant| descendant.text().reject(|_| !descendant.is_text()))
                         .collect::<String>()
                 })
                 .collect::<Vec<_>>();
@@ -4426,8 +4428,8 @@ fn class_theme_background_reaches_both_html_and_svg_relation_labels() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let backgrounds = document
                 .descendants()
-                .filter(|node| {
-                    if html_labels {
+                .reject(|node| {
+                    !if html_labels {
                         node.has_tag_name("div") && node.attribute("class") == Some("labelBkg")
                             || node.has_tag_name("span")
                                 && node.attribute("class") == Some("edgeLabel")
@@ -4526,8 +4528,8 @@ fn class_edge_label_background_selector_has_no_runtime_label_group_consumer() {
             let document = roxmltree::Document::parse(&rendered).expect("valid Class SVG");
             let groups = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("g") && node.attribute("class") == Some("edgeLabel")
+                .reject(|node| {
+                    !node.has_tag_name("g") || node.attribute("class") != Some("edgeLabel")
                 })
                 .collect::<Vec<_>>();
             assert!(!groups.is_empty(), "look={look}, htmlLabels={html_labels}");
@@ -4538,8 +4540,8 @@ fn class_edge_label_background_selector_has_no_runtime_label_group_consumer() {
             );
             let css = document
                 .descendants()
-                .filter(|node| node.has_tag_name("style"))
-                .filter_map(|node| node.text())
+                .reject(|node| !node.has_tag_name("style"))
+                .flat_map(|node| node.text())
                 .collect::<String>();
             assert!(css.contains(".edgeLabel[data-look=\"neo\"]"));
             assert!(css.contains(".labelBkg"));
@@ -4730,7 +4732,7 @@ fn class_edge_scalar_evidence_tracks_the_winning_facet_across_rule_grouping() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             for path in document
                 .descendants()
-                .filter(|node| node.attribute("data-edge") == Some("true"))
+                .reject(|node| node.attribute("data-edge") != Some("true"))
             {
                 let style = path.attribute("style").unwrap();
                 assert!(style.contains("stroke:#2244bb !important"));
@@ -4783,7 +4785,7 @@ fn class_edge_clear_or_gradient_stroke_blocks_fill_fallback() {
             assert!(
                 document
                     .descendants()
-                    .filter(|node| node.attribute("data-edge") == Some("true"))
+                    .reject(|node| node.attribute("data-edge") != Some("true"))
                     .all(|node| {
                         node.attribute("style")
                             .is_none_or(|style| !style.contains("#bb1122"))
@@ -4892,12 +4894,12 @@ fn class_cluster_scalar_reaches_namespace_rectangles() {
                         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
                         let rectangles = document
                             .descendants()
-                            .filter(|node| {
-                                node.has_tag_name("rect")
-                                    && node
+                            .reject(|node| {
+                                !node.has_tag_name("rect")
+                                    || node
                                         .parent_element()
                                         .and_then(|parent| parent.attribute("class"))
-                                        == Some("cluster undefined")
+                                        != Some("cluster undefined")
                             })
                             .collect::<Vec<_>>();
                         assert_eq!(rectangles.len(), 1);
@@ -5133,7 +5135,7 @@ fn class_extracted_namespace_receipts_follow_source_relations() {
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let relations = document
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
             .collect::<Vec<_>>();
         assert_eq!(relations.len(), 2);
         assert!(relations[0].attribute("data-id").unwrap().contains("X"));
@@ -5383,7 +5385,7 @@ fn class_diagram_title_reconciles_absence_and_unsupported_ordinals() {
         assert!(
             document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("classDiagramTitleText"))
+                .reject(|node| node.attribute("class") != Some("classDiagramTitleText"))
                 .all(|node| node.attribute("style").is_none())
         );
         let evidence =
@@ -5427,10 +5429,10 @@ fn class_namespace_title_scalar_has_a_direct_terminal() {
                     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
                     let labels = document
                         .descendants()
-                        .filter(|node| {
-                            node.has_tag_name("span")
-                                && node.attribute("class") == Some("nodeLabel")
-                                && node.ancestors().any(|parent| {
+                        .reject(|node| {
+                            !node.has_tag_name("span")
+                                || node.attribute("class") != Some("nodeLabel")
+                                || !node.ancestors().any(|parent| {
                                     parent.attribute("class") == Some("cluster-label")
                                 })
                         })
@@ -5969,19 +5971,19 @@ note for Account "Audit note"
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let has_paint = |node: roxmltree::Node<'_, '_>| {
             node.descendants()
-                .filter(|terminal| {
-                    terminal.is_text() && !terminal.text().unwrap().trim().is_empty()
+                .reject(|terminal| {
+                    !terminal.is_text() || terminal.text().unwrap().trim().is_empty()
                 })
                 .all(|terminal| {
                     ["color", "fill"].into_iter().all(|property| {
                         terminal
                             .ancestors()
                             .take_while(|ancestor| Some(*ancestor) != node.parent())
-                            .filter_map(|ancestor| ancestor.attribute("style"))
+                            .flat_map(|ancestor| ancestor.attribute("style"))
                             .find_map(|style| {
                                 style
                                     .split(';')
-                                    .filter_map(|declaration| {
+                                    .flat_map(|declaration| {
                                         let (name, value) = declaration.split_once(':')?;
                                         (name.trim() == property).then_some(
                                             value.trim().trim_end_matches("!important").trim(),
@@ -6016,9 +6018,9 @@ note for Account "Audit note"
         ] {
             let terminals = document
                 .descendants()
-                .filter(|node| {
-                    node.is_element()
-                        && node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.is_element()
+                        || !node.attribute("class").is_some_and(|classes| {
                             classes.split_whitespace().any(|value| value == class)
                         })
                 })
@@ -6038,8 +6040,8 @@ note for Account "Audit note"
             .unwrap();
         let paint_owners = account
             .descendants()
-            .filter(|node| {
-                node.attribute("style")
+            .reject(|node| {
+                !node.attribute("style")
                     .is_some_and(|style| style.contains("color:#123456"))
             })
             .collect::<Vec<_>>();
@@ -6285,8 +6287,8 @@ fn class_elk_and_dagre_labels_follow_the_requested_dom_mode() {
                     .expect("label in the requested DOM mode");
                 let text = label
                     .descendants()
-                    .filter(|node| node.is_text())
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.is_text())
+                    .flat_map(|node| node.text())
                     .collect::<String>();
                 assert!(
                     text.contains(expected_text),
@@ -6295,8 +6297,8 @@ fn class_elk_and_dagre_labels_follow_the_requested_dom_mode() {
             }
             let visible = document
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<String>();
             assert!(visible.contains("completeOperation()"));
         }
@@ -6385,8 +6387,8 @@ fn class_elk_line_hops_only_change_crossing_paths() {
         .map(|document| {
             document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                .reject(|node| {
+                    !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                 })
                 .map(|node| (node.attribute("data-id").unwrap(), node))
                 .collect::<BTreeMap<_, _>>()
@@ -6439,7 +6441,7 @@ fn class_elk_line_hops_only_change_crossing_paths() {
                 .unwrap();
             group
                 .descendants()
-                .filter_map(|node| node.attribute("transform"))
+                .flat_map(|node| node.attribute("transform"))
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -6467,8 +6469,8 @@ fn class_elk_neo_hops_rewrite_the_original_dashed_marker_mask() {
         .map(|document| {
             document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                .reject(|node| {
+                    !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                 })
                 .map(|node| (node.attribute("data-id").unwrap(), node))
                 .collect::<BTreeMap<_, _>>()
@@ -6537,11 +6539,11 @@ fn class_elk_svg_interface_wraps_long_words_without_wrapping_namespace_titles() 
         let owner = document.descendants().find(|node| node.attribute("id") == Some("merman-interface0")).unwrap();
         let rect = owner.children().find(|node| node.has_tag_name("rect")).unwrap();
         let rows = |owner: roxmltree::Node<'_, '_>| {
-            owner.descendants().filter(|node| node.attribute("class").is_some_and(|classes| {
+            owner.descendants().reject(|node| !node.attribute("class").is_some_and(|classes| {
                 classes.split_whitespace().any(|class| class == "text-outer-tspan")
             })).count()
         };
-        let visible = owner.descendants().filter(|node| node.is_text()).filter_map(|node| node.text()).collect::<String>();
+        let visible = owner.descendants().reject(|node| !node.is_text()).flat_map(|node| node.text()).collect::<String>();
         assert_eq!(visible, label, "wrapping must retain every character");
         let namespace = document.descendants().find(|node| node.attribute("id") == Some("merman-NamespaceTitleMustRemainUnwrapped")).unwrap();
         assert_eq!(rows(namespace), 1, "ELK ordinary namespace titles stay unwrapped");
@@ -6573,8 +6575,8 @@ fn class_elk_rewrites_detected_crossings_even_when_hops_are_squeezed_out() {
         .map(|document| {
             document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                .reject(|node| {
+                    !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                 })
                 .map(|node| {
                     (
@@ -6587,7 +6589,7 @@ fn class_elk_rewrites_detected_crossings_even_when_hops_are_squeezed_out() {
         .collect::<Vec<_>>();
     let rewritten_without_a_visible_hop = paths[0]
         .iter()
-        .filter(|(id, original)| **original != paths[1][*id] && paths[1][*id] == paths[2][*id])
+        .reject(|(id, original)| **original == paths[1][*id] || paths[1][*id] != paths[2][*id])
         .count();
     assert!(
         rewritten_without_a_visible_hop > 0,
@@ -6632,7 +6634,7 @@ fn class_cardinality_terminals_share_measured_bounds_and_centered_inner_in_both_
             let document = roxmltree::Document::parse(&svg).unwrap();
             let terminals: Vec<_> = document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("edgeTerminals"))
+                .reject(|node| node.attribute("class") != Some("edgeTerminals"))
                 .collect();
             assert_eq!(terminals.len(), 2);
             for ((terminal, metrics), text) in terminals
@@ -6646,8 +6648,8 @@ fn class_cardinality_terminals_share_measured_bounds_and_centered_inner_in_both_
                     .unwrap();
                 let content: String = inner
                     .descendants()
-                    .filter(|node| node.is_text())
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.is_text())
+                    .flat_map(|node| node.text())
                     .collect();
                 assert_eq!(
                     content, text,
@@ -6747,11 +6749,11 @@ fn class_node_background_fill_preserves_typed_label_paint() {
             } {
                 let color = terminal
                     .ancestors()
-                    .filter_map(|ancestor| ancestor.attribute("style"))
+                    .flat_map(|ancestor| ancestor.attribute("style"))
                     .find_map(|style| {
                         style
                             .split(';')
-                            .filter_map(|declaration| {
+                            .flat_map(|declaration| {
                                 let (name, value) = declaration.split_once(':')?;
                                 (name.trim() == *property)
                                     .then_some(value.trim().trim_end_matches("!important").trim())
@@ -6778,7 +6780,7 @@ fn class_node_background_fill_preserves_typed_label_paint() {
 fn class_svg_member_escape_normalization_matches_layout_and_visible_text() {
     for layout in ["dagre", "elk"]
         .into_iter()
-        .filter(|layout| *layout != "elk" || cfg!(feature = "layout-elk"))
+        .reject(|layout| *layout == "elk" && !cfg!(feature = "layout-elk"))
     {
         for suffix in ["longfieldname", "longmethodname()"] {
             let mut widths = Vec::new();
@@ -6819,8 +6821,8 @@ fn class_svg_member_escape_normalization_matches_layout_and_visible_text() {
                     .unwrap();
                 let content = class
                     .descendants()
-                    .filter(|node| node.is_text())
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.is_text())
+                    .flat_map(|node| node.text())
                     .collect::<String>();
                 assert_eq!(
                     content,
@@ -6907,8 +6909,8 @@ fn class_svg_empty_note_does_not_claim_typed_text_fill_when_node_is_source_owned
                 .unwrap();
             let text = note_label
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<String>();
             assert_eq!(text, if visible { "Audit" } else { "" });
             let node = document
@@ -6959,8 +6961,8 @@ fn class_svg_literal_title_keeps_typed_text_fill_for_markdown_empty_alias() {
     assert_eq!(
         title
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect::<String>(),
         "\\\\"
     );
@@ -7027,7 +7029,7 @@ fn class_svg_empty_markdown_members_restore_source_row_for_layout_and_emission()
     );
     for layout in ["dagre", "elk"]
         .into_iter()
-        .filter(|layout| *layout != "elk" || cfg!(feature = "layout-elk"))
+        .reject(|layout| *layout == "elk" && !cfg!(feature = "layout-elk"))
     {
         let mut widths = Vec::new();
         for count in [1, 2, 3, 4] {
@@ -7069,8 +7071,8 @@ fn class_svg_empty_markdown_members_restore_source_row_for_layout_and_emission()
                 .unwrap();
             let visible = class
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<String>();
             let expected = match count {
                 1 => "A",
@@ -7096,7 +7098,7 @@ fn class_svg_empty_markdown_members_restore_source_row_for_layout_and_emission()
                     .unwrap();
                 assert_eq!(outer.text(), Some("\\\\"));
                 assert_eq!(
-                    outer.children().filter(|node| node.is_element()).count(),
+                    outer.children().reject(|node| !node.is_element()).count(),
                     0,
                     "shapeUtil fallback replaces inner tspans with literal textContent"
                 );
@@ -7110,6 +7112,7 @@ fn class_svg_empty_markdown_members_restore_source_row_for_layout_and_emission()
 }
 
 mod class_svg_terminal_contracts {
+    use console_core_iteration::reject::*;
     use super::*;
     use merman_render::environment::{
         MeasurementProfileId, TextMeasurementPolicy, TextMeasurementProfile,
@@ -7270,8 +7273,8 @@ mod class_svg_terminal_contracts {
 
     fn text(node: roxmltree::Node<'_, '_>) -> String {
         node.descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect()
     }
 
@@ -7287,7 +7290,7 @@ mod class_svg_terminal_contracts {
         assert_eq!(text(title), "MM ii plain");
         let words = title
             .descendants()
-            .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+            .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
             .collect::<Vec<_>>();
         assert_eq!(words.len(), 3);
         for word in &words {
@@ -7314,7 +7317,7 @@ mod class_svg_terminal_contracts {
         assert_eq!(text(edge), "MM ii plain");
         let words = edge
             .descendants()
-            .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+            .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
             .collect::<Vec<_>>();
         assert_eq!(words[0].attribute("font-weight"), Some("bold"));
         assert_eq!(words[1].attribute("font-weight"), Some("normal"));
@@ -7352,12 +7355,12 @@ mod class_svg_terminal_contracts {
             assert_eq!(text(title), "&g t", "{layout_engine}");
             let rows = title
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("row text-outer-tspan"))
+                .reject(|node| node.attribute("class") != Some("row text-outer-tspan"))
                 .collect::<Vec<_>>();
             assert_eq!(rows.len(), 1, "{layout_engine}");
             let words = rows[0]
                 .children()
-                .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+                .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
                 .collect::<Vec<_>>();
             assert_eq!(words.len(), 2, "{layout_engine}");
             assert_eq!(text(words[0]), "&g");
@@ -7407,14 +7410,14 @@ mod class_svg_terminal_contracts {
                 assert_eq!(
                     title
                         .descendants()
-                        .filter(|node| node.attribute("class") == Some("row text-outer-tspan"))
+                        .reject(|node| node.attribute("class") != Some("row text-outer-tspan"))
                         .count(),
                     row_count,
                     "{layout_engine}: {source}"
                 );
                 let words = title
                     .descendants()
-                    .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+                    .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
                     .collect::<Vec<_>>();
                 assert_eq!(words.len(), word_count, "{layout_engine}: {source}");
                 assert!(
@@ -7481,7 +7484,7 @@ mod class_svg_terminal_contracts {
                     .expect("literal fallback outer tspan");
                 assert_eq!(outer.text().unwrap_or_default(), expected, "{source}");
                 assert_eq!(
-                    outer.children().filter(|node| node.is_element()).count(),
+                    outer.children().reject(|node| !node.is_element()).count(),
                     0,
                     "shapeUtil replaces inner tspans with literal textContent: {source}"
                 );

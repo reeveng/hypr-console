@@ -15,7 +15,7 @@ fn group_ids(groups: &Array<'_>) -> Result<Vec<ObjectIdentifier>, console_core_n
 
   Ok(
     items
-      .filter_map(|item| {
+      .flat_map(|item| {
         let Ok(reference) = item.as_obj_ref();
         reference.map(ObjectIdentifier::from)
       })

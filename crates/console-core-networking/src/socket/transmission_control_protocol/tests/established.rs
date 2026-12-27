@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::*;
 
 #[test]
@@ -788,7 +789,7 @@ fn test_established_options_reduce_payload_when_local_mss_limited()
       ack_number: Some(REMOTE_SEQ + 1),
       payload: {
         let Ok(payload) =
-          crate::slice_storage::region(&[0; 1460], ..EFFECTIVE_MSS.saturating_sub(12));
+          crate::slice_storage::region(&[0; 1460], ..EFFECTIVE_MSS.within_limits_subtract(12));
         payload
       },
       timestamp: Some(TransmissionControlProtocolTimestampRepresentation { tsval: 1, tsecr: 0 }),
@@ -823,7 +824,7 @@ fn test_established_options_reduce_payload_when_remote_mss_limited()
       ack_number: Some(REMOTE_SEQ + 1),
       payload: {
         let Ok(payload) =
-          crate::slice_storage::region(&[0; 1460], ..EFFECTIVE_MSS.saturating_sub(12));
+          crate::slice_storage::region(&[0; 1460], ..EFFECTIVE_MSS.within_limits_subtract(12));
         payload
       },
       timestamp: Some(TransmissionControlProtocolTimestampRepresentation { tsval: 1, tsecr: 0 }),
@@ -879,7 +880,7 @@ fn test_established_tiny_mss_with_options_makes_progress()
       ack_number: Some(REMOTE_SEQ + 1),
       payload: {
         let Ok(payload) =
-          crate::slice_storage::region(&[0; 1460], ..MIN_REMOTE_MSS.saturating_sub(12));
+          crate::slice_storage::region(&[0; 1460], ..MIN_REMOTE_MSS.within_limits_subtract(12));
         payload
       },
       timestamp: Some(TransmissionControlProtocolTimestampRepresentation {

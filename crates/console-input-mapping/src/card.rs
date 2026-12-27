@@ -75,95 +75,10 @@ fn carry(
   showing: &dyn Showing,
 ) -> Result<(), Never> {
   match effect {
-    Effect::Custom(MappingEffect::Notify(said)) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Controller Mapping"),
-        said,
-        None,
-      ));
-    }
-    Effect::Notify(notice) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Controller Mapping"),
-        &notice.summary,
-        notice.body.as_deref(),
-      ));
-    }
-
-    Effect::Custom(MappingEffect::Sure) => {
-      let Ok(putting) = putting_back();
-
-      showing.sure(
-        PUT_BACK_SURE,
-        Subject(""),
-        &[PUT_BACK_YES],
-        Box::new(move |showing_2, _| {
-          let Ok(()) = press(&putting, MappingEvent::Sure, showing_2);
-        }),
-      );
-    }
-
-    Effect::Custom(MappingEffect::AskForWorkspaceName) => {
-      let waiting = setting.clone();
-      #[cfg_attr(
-        dylint_lib = "explicit081_no_shared_ownership",
-        expect(
-          explicit081_no_shared_ownership,
-          reason = "the panel retains its text-prompt callback"
-        )
-      )]
-      let answer: Answer = std::sync::Arc::new(move |page, name| {
-        let Ok(()) = press(
-          &waiting,
-          MappingEvent::SpecialWorkspaceNamed(name.to_owned()),
-          page,
-        );
-      });
-
-      showing.ask_aloud("Special workspace name", Initial(""), answer);
-    }
-
-    Effect::Custom(MappingEffect::RegisterSpecialWorkspace(command)) => {
-      let Ok(task) = console_panel_user_interface::tasks::Task::of(command.clone());
-      let Ok(attributed) = task.from_application(console_notifications::Application("Buttons"));
-      let Ok(register) = attributed.then(|answer| {
-        Ok(match answer.status {
-          ExitStatus::Success | ExitStatus::Interrupt => None,
-          ExitStatus::Failure(_) => Some(Notification {
-            summary: "Could not add the special workspace shortcut".to_owned(),
-            body: Some(answer.error_output.trim().to_owned()),
-          }),
-        })
-      });
-
-      showing.run(register);
-    }
-
-    Effect::Run(runs) => {
-      let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
-
-      showing.run(task);
-    }
-
-    Effect::Write(writing) => {
-      let Ok(path) = file_paths::decode(&writing.path);
-
-      match console_core_atomic_writes::LocalFiles::run(table::write_contents(
-        path,
-        &writing.contents,
-      )) {
-        Ok(()) => {}
-        Err(fault) => {
-          let Ok(()) =
-            console_notifications::LocalNotifications::run(console_notifications::notify(
-              console_notifications::Application("Controller Mapping"),
-              "Could not save controller mappings",
-              Some(&fault.to_string()),
-            ));
-        }
-      }
-    }
-
+    Effect::Custom(custom) => carry_custom(custom, setting, showing),
+    Effect::Notify(notice) => tell(&notice.summary, notice.body.as_deref()),
+    Effect::Run(runs) => run_task(runs, showing),
+    Effect::Write(writing) => write_table(writing),
     Effect::Stream(_)
     | Effect::Fork(_)
     | Effect::Interrupt(_)
@@ -172,10 +87,114 @@ fn carry(
     | Effect::Subscribe(_)
     | Effect::Unsubscribe(_)
     | Effect::Print(_)
-    | Effect::Stop(_) => {}
+    | Effect::Stop(_) => Ok(()),
   }
+}
+
+fn carry_custom(
+  custom: &MappingEffect,
+  setting: &Setting,
+  showing: &dyn Showing,
+) -> Result<(), Never> {
+  match custom {
+    MappingEffect::Notify(said) => tell(said, None),
+    MappingEffect::Sure => sure_put_back(showing),
+    MappingEffect::AskForWorkspaceName => ask_workspace_name(setting, showing),
+    MappingEffect::RegisterSpecialWorkspace(command) => register_workspace(command, showing),
+  }
+}
+
+fn tell(summary: &str, body: Option<&str>) -> Result<(), Never> {
+  let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+    console_notifications_client::Application("Controller Mapping"),
+    summary,
+    body,
+  ));
 
   Ok(())
+}
+
+fn sure_put_back(showing: &dyn Showing) -> Result<(), Never> {
+  let Ok(putting) = putting_back();
+
+  showing.sure(
+    PUT_BACK_SURE,
+    Subject(""),
+    &[PUT_BACK_YES],
+    Box::new(move |showing_2, _| {
+      let Ok(()) = press(&putting, MappingEvent::Sure, showing_2);
+    }),
+  );
+
+  Ok(())
+}
+
+fn ask_workspace_name(setting: &Setting, showing: &dyn Showing) -> Result<(), Never> {
+  let waiting = setting.clone();
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the panel retains its text-prompt callback"
+    )
+  )]
+  let answer: Answer = std::sync::Arc::new(move |page, name| {
+    let Ok(()) = press(
+      &waiting,
+      MappingEvent::SpecialWorkspaceNamed(name.to_owned()),
+      page,
+    );
+  });
+
+  showing.ask_aloud("Special workspace name", Initial(""), answer);
+
+  Ok(())
+}
+
+fn register_workspace(
+  command: &console_program_contract::Command,
+  showing: &dyn Showing,
+) -> Result<(), Never> {
+  let Ok(task) = console_panel_user_interface::tasks::Task::of(command.clone());
+  let Ok(attributed) = task.from_application(console_notifications_client::Application("Buttons"));
+  let Ok(register) = attributed.then(workspace_registered);
+
+  showing.run(register);
+
+  Ok(())
+}
+
+fn workspace_registered(
+  answer: &console_program_contract::Answer,
+) -> Result<Option<Notification>, Never> {
+  match answer.status {
+    ExitStatus::Success | ExitStatus::Interrupt => Ok(None),
+    ExitStatus::Failure(_) => Ok(Some(Notification {
+      summary: "Could not add the special workspace shortcut".to_owned(),
+      body: Some(answer.error_output.trim().to_owned()),
+    })),
+  }
+}
+
+fn run_task(runs: &console_program_contract::Command, showing: &dyn Showing) -> Result<(), Never> {
+  let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
+
+  showing.run(task);
+
+  Ok(())
+}
+
+fn write_table(writing: &FileWrite) -> Result<(), Never> {
+  let Ok(path) = file_paths::decode(&writing.path);
+  let saved = console_core_atomic_writes::LocalFiles::run(table::write_contents(
+    path,
+    &writing.contents,
+  ));
+
+  match saved {
+    Ok(()) => Ok(()),
+    Err(fault) => tell("Could not save controller mappings", Some(&fault.to_string())),
+  }
 }
 
 fn wrote_initial(writing: &FileWrite) -> Result<(), Unmapped> {
@@ -262,8 +281,8 @@ fn removed(part: &Part, binding: &Binding, showing: &dyn Showing) -> Result<(), 
   match changed {
     Ok(()) => showing.refresh(),
     Err(fault) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Controller Mapping"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Controller Mapping"),
         "Could not remove the controller binding",
         Some(&fault.to_string()),
       ));
@@ -315,7 +334,9 @@ fn one_input(on: Input) -> Result<Vec<Row>, Never> {
   Ok(listed)
 }
 
-fn pages() -> Result<Vec<Page>, Never> {
+mod shortcuts;
+
+fn pages(application: Option<Section>) -> Result<Vec<Page>, Never> {
   let mut pages = Vec::new();
 
   for on in EVERY {
@@ -331,7 +352,8 @@ fn pages() -> Result<Vec<Page>, Never> {
   }
 
   let Ok(table) = LocalMappings::run(table::table());
-  let Ok(reference) = reference(&table);
+  let Ok(mut reference) = reference(&table);
+  reference.extend(application);
 
   for section in reference {
     let Ok(page) = guided(&section);
@@ -407,7 +429,7 @@ pub fn card(argv: &[String]) -> Result<Card, Never> {
   let Ok(opened) = Setup::initial_transition(&setting, None);
   let Ok(Transition { state: _, effects }) = Setup::transition(opened.state, Event::Opened);
 
-  let writings = effects.iter().filter_map(|effect| {
+  let writings = effects.iter().flat_map(|effect| {
     let Ok(writing) = effect.as_file_write();
 
     writing
@@ -420,8 +442,9 @@ pub fn card(argv: &[String]) -> Result<Card, Never> {
     }
   }
 
-  let Ok(card) = Card::new(|| {
-    let Ok(pages) = pages();
+  let Ok(application) = shortcuts::focused();
+  let Ok(card) = Card::new(move || {
+    let Ok(pages) = pages(application);
 
     pages
   });

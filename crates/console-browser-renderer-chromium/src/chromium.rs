@@ -2,22 +2,34 @@
 //! adapter reads compositor updates from its private DevTools pipe.
 //! Chromium reads descriptor 3 and writes to descriptor 4. The launch wrapper
 //! copies the child's standard streams to those descriptors before redirecting them.
+//! Filter requests before a proxy can resolve them. DNS rules also cover direct lookups.
+//! Chromium may omit target updates when only the document title changes.
+//! Keep the notification binding out of the site's JavaScript environment.
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 #[path = "chromium/context.rs"]
 mod context;
+#[path = "chromium/events.rs"]
+mod events;
+use events::{DevtoolsEvent, DownloadEvent, PageEvent, TargetEvent, decode_message};
 #[path = "chromium/host.rs"]
 mod host;
+#[path = "chromium/preferences.rs"]
+mod preferences;
 #[path = "chromium/reading.rs"]
 mod reading;
 #[path = "chromium/recovery.rs"]
 pub(crate) mod recovery;
-use console_operating_system_linux::program_runtime::background_job::queue::BrowserTransfer;
+#[path = "chromium/requests.rs"]
+mod requests;
+use console_operating_system::program_runtime::background_job::queue::BrowserTransfer;
 use console_program_contract::background_job::Activity;
 
 use console_core_time::Duration;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
@@ -26,9 +38,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use console_browser_renderer::{Effect, MAX_SIDE, invalid};
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::whole;
+use console_browser_renderer::keys::PageKey;
+use console_browser_renderer::privacy::Browsing;
+use console_browser_renderer::tracking::{self, TITLE_BINDING};
+use console_browser_renderer::{Effect, Instruction, MAX_SIDE, invalid};
 use console_core_external_programs::Program;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -36,35 +49,32 @@ use console_core_number_conversion::{fitted, index};
 use console_core_processes::pipe::LocalPipes;
 use console_core_processes::pipe::TimedPipe;
 use console_core_state_machine::SingleEffectMachine;
+use console_core_web_engine::page_tools::{self, TextRequest};
 use console_core_web_engine::{
-  DownloadState, Event, FindDirection, FrameLayout, READER_SCRIPT, Request, decoded_request,
-  encoded_event,
+  DownloadState, Event, FindDirection, FrameLayout, LoadEvent, PageCommand, PageInput,
+  PageUpdate, Request, TabCommand, encoded_event,
 };
 use console_operating_system_files::transactions::{descriptor_metadata, open_path_descriptor};
-use console_operating_system_linux::unix_stream::{MonotonicClock, SystemMonotonicClock};
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system::unix_stream::{MonotonicClock, SystemMonotonicClock};
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::{FileType, OFlags, fcntl_setfl};
-use rustix::pipe::{PipeFlags, pipe_with};
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
-use serde_json::value::{RawValue, to_raw_value};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_files::transactions::{EntryKind, entry_kind};
 use serde_json::{Map, Value, json};
 
-use console_browser_downloads::{Id, Name};
+use console_browser_downloads::{Id, Name, Staging};
 
 const MESSAGE_LIMIT: u64 = 32 * 1024 * 1024;
+const STARTUP_WAIT: Duration = Duration::from_secs(45);
 const IO_WAIT: Duration = Duration::from_secs(15);
-const INBOUND_IDLE: Timespec = Timespec {
-  tv_sec: 5,
-  tv_nsec: 0,
-};
+const INBOUND_IDLE: console_core_time::Duration = console_core_time::Duration::new(5, 0);
 pub(crate) const POOL_FLAG: &str = "--chromium-pool";
 
 struct Pipe {
   incoming: BufReader<File>,
   outgoing: TimedPipe,
   _process: BoundToParent,
+  staging: Option<Staging>,
   message: Vec<u8>,
   pending: VecDeque<Message>,
   next_id: u64,
@@ -88,11 +98,13 @@ struct DebuggingPipes {
 trait DebuggingProcess: DebuggingTransport {
   fn prepare_profile(&mut self, profile: &Path) -> io::Result<()>;
 
+  fn download_staging(&mut self) -> Result<Option<Staging>, Never>;
+
   fn pipes(&mut self) -> io::Result<DebuggingPipes>;
 
   fn start(&mut self, command: &mut Command) -> io::Result<BoundToParent>;
 
-  fn monitor_exit(&mut self, process: Pid) -> io::Result<OwnedFd>;
+  fn monitor_exit(&mut self, process: std::num::NonZeroI32) -> io::Result<OwnedFd>;
 
   fn wait_for_exit(&mut self, monitor: &OwnedFd) -> io::Result<()>;
 
@@ -103,7 +115,7 @@ struct LocalDebuggingTransport;
 
 impl LocalDebuggingTransport {
   fn run<Value, Failure>(effect: impl Effect<Value, Failure, Self>) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -123,13 +135,28 @@ impl DebuggingTransport for LocalDebuggingTransport {
 
 impl DebuggingProcess for LocalDebuggingTransport {
   fn prepare_profile(&mut self, profile: &Path) -> io::Result<()> {
-    write_preferences(profile)
+    preferences::write(profile)
+  }
+
+  fn download_staging(&mut self) -> Result<Option<Staging>, Never> {
+    use console_browser_downloads::{LocalDownloads, folder};
+
+    let prepared =
+      LocalDownloads::run(folder()).and_then(|root| LocalDownloads::run(Staging::new(&root)));
+
+    Ok(match prepared {
+      Ok(area) => Some(area),
+      Err(fault) => {
+        console_core_logging::warn!("browser downloads unavailable: {fault}");
+        None
+      }
+    })
   }
 
   fn pipes(&mut self) -> io::Result<DebuggingPipes> {
-    let (browser_input, outgoing) = pipe_with(PipeFlags::CLOEXEC)?;
-    let (incoming, browser_output) = pipe_with(PipeFlags::CLOEXEC)?;
-    fcntl_setfl(&incoming, OFlags::NONBLOCK)?;
+    let (browser_input, outgoing) = console_operating_system_descriptors::transfer_pipe()?;
+    let (incoming, browser_output) = console_operating_system_descriptors::transfer_pipe()?;
+    console_operating_system_descriptors::nonblocking(&incoming)?;
     let requests = LocalPipes::run(TimedPipe::new(outgoing))?;
 
     Ok(DebuggingPipes {
@@ -144,18 +171,15 @@ impl DebuggingProcess for LocalDebuggingTransport {
     Effect::run(alongside(), command)
   }
 
-  fn monitor_exit(&mut self, process: Pid) -> io::Result<OwnedFd> {
-    pidfd_open(process, PidfdFlags::empty()).map_err(io::Error::from)
+  fn monitor_exit(&mut self, process: std::num::NonZeroI32) -> io::Result<OwnedFd> {
+    console_operating_system::processes::observe_exit(process)
   }
 
   fn wait_for_exit(&mut self, monitor: &OwnedFd) -> io::Result<()> {
-    let mut watched = [PollFd::new(monitor, PollFlags::IN)];
-    let timeout = Timespec {
-      tv_sec: 2,
-      tv_nsec: 0,
-    };
+    let mut watched = [WatchSource::new(monitor, Conditions::READABLE)];
+    let timeout = console_core_time::Duration::new(2, 0);
 
-    match poll(&mut watched, Some(&timeout)) {
+    match wait_sources(&mut watched, Some(&timeout)) {
       Ok(0) => Err(io::Error::from(io::ErrorKind::TimedOut)),
       Ok(_) => Ok(()),
       Err(fault) => Err(io::Error::from(fault)),
@@ -167,125 +191,68 @@ impl DebuggingProcess for LocalDebuggingTransport {
   }
 }
 
-type Preferences = BTreeMap<String, Box<RawValue>>;
-
-fn write_preferences(profile: &Path) -> io::Result<()> {
-  let defaults = profile.join("Default");
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    &defaults,
-  ))?;
-  let path = defaults.join("Preferences");
-  let mut preferences = match LocalFiles::run(console_core_atomic_writes::read_bytes(&path)) {
-    Ok(bytes) => {
-      let previous: &RawValue = serde_json::from_slice(&bytes)?;
-      preference_object(previous)?
-    }
-    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-      std::cmp::Ordering::Equal => Preferences::new(),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
-    },
-  };
-  set_private_preferences(&mut preferences)?;
-  let bytes = serde_json::to_vec(&preferences)?;
-
-  LocalFiles::run(whole(&path, &bytes)).map_err(io::Error::other)
-}
-
-fn preference_object(raw: &RawValue) -> io::Result<Preferences> {
-  match raw.get().trim_start().as_bytes().first() {
-    Some(b'{') => serde_json::from_str(raw.get()).map_err(io::Error::from),
-    Some(_) | None => Ok(Preferences::new()),
-  }
-}
-
-fn preference_group(
-  preferences: &mut Preferences,
-  name: &str,
-  update: impl FnOnce(&mut Preferences) -> io::Result<()>,
-) -> io::Result<()> {
-  let mut group = match preferences.get(name) {
-    Some(previous) => preference_object(previous)?,
-    None => Preferences::new(),
-  };
-  update(&mut group)?;
-  let encoded = to_raw_value(&group)?;
-  preferences.insert(name.to_owned(), encoded);
-  Ok(())
-}
-
-fn set_private_preferences(preferences: &mut Preferences) -> io::Result<()> {
-  preference_group(preferences, "intl", |intl| {
-    let languages = to_raw_value("en-US")?;
-    intl.insert("selected_languages".to_owned(), languages);
-    Ok(())
-  })?;
-  preference_group(preferences, "profile", |profile| {
-    let cookie_mode = to_raw_value(&1_u8)?;
-    profile.insert("cookie_controls_mode".to_owned(), cookie_mode);
-
-    preference_group(profile, "default_content_setting_values", |contents| {
-      let blocked = to_raw_value(&2_u8)?;
-
-      for permission in [
-        "media_stream_camera",
-        "media_stream_mic",
-        "geolocation",
-        "sensors",
-        "hid_guard",
-        "serial_guard",
-        "usb_guard",
-        "bluetooth_guard",
-        "bluetooth_scanning",
-        "clipboard",
-        "local_fonts",
-      ] {
-        contents.insert(permission.to_owned(), blocked.clone());
-      }
-
-      Ok(())
-    })
-  })?;
-
-  preference_group(preferences, "webrtc", |webrtc| {
-    let policy = to_raw_value("disable_non_proxied_udp")?;
-    webrtc.insert("ip_handling_policy".to_owned(), policy);
-    Ok(())
-  })
-}
-
 #[cfg(test)]
-mod preference_tests {
+mod policy_tests {
   use super::*;
 
   #[test]
-  fn privacy_updates_leave_other_chromium_preferences_intact() -> io::Result<()> {
-    let mut preferences: Preferences = serde_json::from_str(
-      r#"{"browser":[true,42],"profile":{"default_content_setting_values":{"font_size":14,"media_stream_camera":1}}}"#,
-    )?;
-    set_private_preferences(&mut preferences)?;
-    let browser = preferences
-      .get("browser")
-      .ok_or_else(|| invalid("browser preferences lost"))?;
-    assert_eq!(browser.get(), "[true,42]");
-    let profile = preferences
-      .get("profile")
-      .ok_or_else(|| invalid("profile preferences lost"))?;
-    let profile_groups = preference_object(profile)?;
-    let contents = profile_groups
-      .get("default_content_setting_values")
-      .ok_or_else(|| invalid("content preferences lost"))?;
-    let settings = preference_object(contents)?;
-    assert_eq!(
-      settings.get("font_size").map(|value| value.get()),
-      Some("14")
-    );
-    assert_eq!(
-      settings.get("media_stream_camera").map(|value| value.get()),
-      Some("2")
-    );
+  fn tracker_rules_cover_absolute_names_and_respect_label_boundaries() {
+    let Ok(flag) = tracker_rules();
+    let rules = flag.trim_start_matches("--host-resolver-rules=");
 
+    for expected in [
+      "MAP google-analytics.com ~NOTFOUND",
+      "MAP *.google-analytics.com ~NOTFOUND",
+      "MAP google-analytics.com. ~NOTFOUND",
+      "MAP *.google-analytics.com. ~NOTFOUND",
+    ] {
+      assert!(rules.split(", ").any(|rule| rule == expected));
+    }
+
+    assert!(rules.split(", ").all(|rule| {
+      rule.starts_with("MAP ")
+        && rule.ends_with(" ~NOTFOUND")
+        && (!rule.contains('*') || rule.starts_with("MAP *."))
+    }));
+  }
+
+  #[test]
+  fn title_notifications_are_scoped_to_the_attached_page() -> io::Result<()> {
+    let input = serde_json::from_slice(
+      br#"{"sessionId":"tab","method":"Runtime.bindingCalled","params":{"name":"consoleTitleChanged","payload":"Updated"}}"#,
+    )?;
+    let message = decode_message(input)?;
+    assert!(
+      matches!(message, Message::Event(Some(session), DevtoolsEvent::Page(PageEvent::TitleChanged(title))) if session == "tab" && title == "Updated")
+    );
+    let unknown = serde_json::from_slice(
+      br#"{"sessionId":"tab","method":"Runtime.bindingCalled","params":{"name":"other"}}"#,
+    )?;
+    let other = decode_message(unknown)?;
+    assert!(matches!(other, Message::Ignored));
     Ok(())
   }
+}
+
+fn tracker_rules() -> Result<String, Never> {
+  let mut rules = String::from("--host-resolver-rules=");
+  let mut separator = "";
+
+  for domain in console_browser_renderer::tracking::HOSTS {
+    for prefix in ["", "*."] {
+      for suffix in ["", "."] {
+        rules.push_str(separator);
+        rules.push_str("MAP ");
+        rules.push_str(prefix);
+        rules.push_str(domain);
+        rules.push_str(suffix);
+        rules.push_str(" ~NOTFOUND");
+        separator = ", ";
+      }
+    }
+  }
+
+  Ok(rules)
 }
 
 impl Pipe {
@@ -297,21 +264,40 @@ impl Pipe {
     move |transport: &mut Dependency| Self::start_with(profile, diagnostics, transport)
   }
 
-  fn start_with(
-    profile: PathBuf,
+  fn command(
+    profile: &Path,
+    selected: &Path,
+    staging: Option<&Staging>,
     diagnostics: Diagnostics,
-    transport: &mut impl DebuggingProcess,
-  ) -> io::Result<Self> {
-    transport.prepare_profile(&profile)?;
-    let pipes = transport.pipes()?;
-    let Ok(mut command) = Program::Sh.command();
+  ) -> Result<Command, Never> {
+    use console_operating_system::processes::sandbox::Isolation;
+
+    let Ok(mut command) = Isolation::Browser.command();
+    command
+      .arg("--ro-bind")
+      .arg(selected)
+      .arg(selected)
+      .arg("--bind")
+      .arg(profile)
+      .arg(profile);
+
+    match staging {
+      Some(area) => {
+        command.arg("--bind").arg(area.as_ref()).arg(area.as_ref());
+      }
+      None => {}
+    }
+
+    let Ok(shell) = Program::Sh.name();
+    command.args(["--", shell]);
     let Ok(chromium) = Program::Chromium.name();
     let stderr = match diagnostics {
       Diagnostics::Show => Stdio::inherit(),
       Diagnostics::Disabled => Stdio::null(),
     };
     let mut profile_flag = OsString::from("--user-data-dir=");
-    profile_flag.push(&profile);
+    profile_flag.push(profile);
+    let Ok(rules) = tracker_rules();
     command
       .args([
         "-c",
@@ -332,17 +318,32 @@ impl Pipe {
         "--disable-reading-from-canvas",
         "--disable-webgl",
         "--disable-blink-features=ComputePressure",
-        "--disable-features=WebGPUService",
+        "--disable-features=WebGPUService,NetworkTimeServiceQuerying,AutofillServerCommunication",
         "--no-pings",
         "--gcm-checkin-url=https://127.0.0.1:0/",
         "--gcm-registration-url=https://127.0.0.1:0/",
         "--gcm-mcs-endpoint=https://127.0.0.1:0/",
       ])
+      .arg(rules)
       .arg(profile_flag)
-      .env("TZ", "UTC")
-      .stdin(Stdio::from(pipes.browser_input))
-      .stdout(Stdio::from(pipes.browser_output))
       .stderr(stderr);
+    Ok(command)
+  }
+
+  fn start_with(
+    root: PathBuf,
+    diagnostics: Diagnostics,
+    transport: &mut impl DebuggingProcess,
+  ) -> io::Result<Self> {
+    let selected = root.join("selected");
+    let profile = root.join("chromium");
+    transport.prepare_profile(&profile)?;
+    let Ok(staging) = transport.download_staging();
+    let pipes = transport.pipes()?;
+    let Ok(mut command) = Self::command(&profile, &selected, staging.as_ref(), diagnostics);
+    command
+      .stdin(Stdio::from(pipes.browser_input))
+      .stdout(Stdio::from(pipes.browser_output));
 
     let process = transport.start(&mut command)?;
 
@@ -350,6 +351,7 @@ impl Pipe {
       incoming: BufReader::new(pipes.replies),
       outgoing: pipes.requests,
       _process: process,
+      staging,
       message: Vec::new(),
       pending: VecDeque::new(),
       next_id: 1,
@@ -374,10 +376,21 @@ impl Pipe {
     transport: &mut impl DebuggingTransport,
   ) -> io::Result<u64> {
     let id = self.next_id;
-    let checked_value = id
+    let next = id
       .checked_add(1)
       .ok_or_else(|| invalid("DevTools request numbers exhausted"))?;
-    self.next_id = checked_value;
+    let wire = Self::encode(id, session, method, parameters)?;
+    self.next_id = next;
+    self.write_message(&wire, transport)?;
+    Ok(id)
+  }
+
+  fn encode(
+    id: u64,
+    session: Option<&str>,
+    method: &str,
+    parameters: Value,
+  ) -> io::Result<Vec<u8>> {
     let mut message = Map::from_iter([
       ("id".to_string(), Value::from(id)),
       ("method".to_string(), Value::from(method)),
@@ -393,41 +406,53 @@ impl Pipe {
 
     let mut wire = serde_json::to_vec(&message)?;
     let Ok(length) = fitted::<_, u64>(wire.len());
-
     let () = (length < MESSAGE_LIMIT)
       .then_some(())
       .ok_or_else(|| invalid("the Chromium request is larger than the pipe message limit"))?;
-
     wire.push(0);
+    Ok(wire)
+  }
+
+  fn write_message(
+    &self,
+    mut remaining: &[u8],
+    transport: &mut impl DebuggingTransport,
+  ) -> io::Result<()> {
     let Ok(now) = transport.now();
     let until = deadline(now)?;
-    let mut remaining = wire.as_slice();
 
     for _ in 0..MESSAGE_LIMIT {
       match remaining {
-        [] => return Ok(id),
-        [_, ..] => {}
+        [] => return Ok(()),
+        [_, ..] => {
+          let rest = self.write_chunk(remaining, until, transport)?;
+          remaining = rest;
+        }
       }
-
-      let Ok(current) = transport.now();
-      let wait = remaining_time(until, current)?;
-      let written = transport.write(&self.outgoing, remaining, wait)?;
-
-      match written {
-        0 => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-        _ => {}
-      }
-
-      let Ok(advanced) = index(written);
-      let checked_value_2 = remaining
-        .get(advanced..)
-        .ok_or_else(|| invalid("the pipe reported an oversized write"))?;
-      remaining = checked_value_2;
     }
 
-    match remaining {
-      [] => Ok(id),
-      [_, ..] => Err(invalid("Chromium accepted too many partial writes")),
+    remaining
+      .is_empty()
+      .then_some(())
+      .ok_or_else(|| invalid("Chromium accepted too many partial writes"))
+  }
+
+  fn write_chunk<'a>(
+    &self,
+    bytes: &'a [u8],
+    until: Instant,
+    transport: &mut impl DebuggingTransport,
+  ) -> io::Result<&'a [u8]> {
+    let Ok(now) = transport.now();
+    let wait = remaining_time(until, now)?;
+    let written = transport.write(&self.outgoing, bytes, wait)?;
+    let Ok(advanced) = index(written);
+
+    match written {
+      0 => Err(io::Error::from(io::ErrorKind::WriteZero)),
+      _ => bytes
+        .get(advanced..)
+        .ok_or_else(|| invalid("the pipe reported an oversized write")),
     }
   }
 
@@ -447,41 +472,74 @@ impl Pipe {
     self.message.clear();
 
     for _ in 0..MESSAGE_LIMIT {
-      let Ok(budget) = message_room(&self.message);
-      let room = match budget {
-        MessageRoom::Available(room) => room,
-        MessageRoom::Full => return Err(invalid("Chromium sent an oversized reply")),
-      };
-      let Ok(now) = transport.now();
-      let wait = remaining_time(until, now)?;
-
-      let input = match self.incoming.fill_buf() {
-        Ok([]) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-        Ok(bytes) => bytes,
-        Err(fault) => match (
-          fault.kind() == io::ErrorKind::WouldBlock,
-          fault.kind() == io::ErrorKind::Interrupted,
-        ) {
-          (true, _) => {
-            transport.wait_for_input(self.incoming.get_ref(), wait)?;
-
-            continue;
-          }
-          (false, true) => continue,
-          (false, false) => return Err(fault),
-        },
-      };
-      let Ok(FrameStep { consumed, status }) = append_frame_bytes(&mut self.message, input, room);
-      let Ok(read) = index(consumed);
-      self.incoming.consume(read);
+      let status = self.read_chunk(until, transport)?;
 
       match status {
-        FrameStatus::Complete => return decode_message(&self.message),
+        FrameStatus::Complete => return self.received(transport),
         FrameStatus::Incomplete => {}
       }
     }
 
     Err(invalid("Chromium sent an oversized reply"))
+  }
+
+  fn read_chunk(
+    &mut self,
+    until: Instant,
+    transport: &mut impl DebuggingTransport,
+  ) -> io::Result<FrameStatus> {
+    let Ok(now) = transport.now();
+    let wait = remaining_time(until, now)?;
+    let room = self.remaining_room()?;
+    let input = match self.incoming.fill_buf() {
+      Ok([]) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+      Ok(bytes) => bytes,
+      Err(fault) => return self.input_fault(fault, wait, transport),
+    };
+    let Ok(FrameStep { consumed, status }) = append_frame_bytes(&mut self.message, input, room);
+    let Ok(read) = index(consumed);
+    self.incoming.consume(read);
+    Ok(status)
+  }
+
+  fn remaining_room(&self) -> io::Result<u64> {
+    let Ok(budget) = message_room(&self.message);
+
+    match budget {
+      MessageRoom::Available(room) => Ok(room),
+      MessageRoom::Full => Err(invalid("Chromium sent an oversized reply")),
+    }
+  }
+
+  fn input_fault(
+    &self,
+    fault: io::Error,
+    wait: Duration,
+    transport: &mut impl DebuggingTransport,
+  ) -> io::Result<FrameStatus> {
+    match (
+      fault.kind() == io::ErrorKind::WouldBlock,
+      fault.kind() == io::ErrorKind::Interrupted,
+    ) {
+      (true, _) => transport
+        .wait_for_input(self.incoming.get_ref(), wait)
+        .map(|()| FrameStatus::Incomplete),
+      (false, true) => Ok(FrameStatus::Incomplete),
+      (false, false) => Err(fault),
+    }
+  }
+
+  fn received(&mut self, transport: &mut impl DebuggingTransport) -> io::Result<Message> {
+    let envelope: Map<String, Value> = serde_json::from_slice(&self.message)?;
+
+    match envelope.get("method").and_then(Value::as_str) {
+      Some("Fetch.requestPaused") => {
+        let reply = requests::decide(&envelope)?;
+        let _sent = self.send_with(Some(reply.session), reply.method, reply.params, transport)?;
+        Ok(Message::Ignored)
+      }
+      Some(_) | None => decode_message(envelope),
+    }
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -503,34 +561,45 @@ impl Pipe {
   ) -> io::Result<Value> {
     let id = self.send(session, method, parameters).run(transport)?;
     let Ok(now) = transport.now();
-    let until = deadline(now)?;
+    let until = reply_deadline(now, method)?;
+    let reply = self
+      .wait_for_reply(id, until, transport)
+      .map_err(|fault| io::Error::new(fault.kind(), format!("Chromium {method}: {fault}")))?;
+    reply.outcome(method)
+  }
 
+  fn wait_for_reply(
+    &mut self,
+    id: u64,
+    until: Instant,
+    transport: &mut impl DebuggingTransport,
+  ) -> io::Result<Reply> {
     for _ in 0..4096 {
       let message = self.read(until).run(transport)?;
-      let reply = match message {
-        Message::Reply(reply) => match reply.id.cmp(&id) {
-          std::cmp::Ordering::Equal => reply,
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-            self.pending.push_back(Message::Reply(reply));
-            continue;
-          }
-        },
-        Message::Ignored => continue,
-        pending @ (Message::Event(_) | Message::PageEvent(..)) => {
-          self.pending.push_back(pending);
-          continue;
-        }
-      };
+      let Ok(matched) = self.route_reply(message, id);
 
-      return match reply.error {
-        Some(error) => Err(io::Error::other(format!("{method}: {error}"))),
-        None => reply
-          .result
-          .ok_or_else(|| invalid("Chromium returned a reply without a result")),
-      };
+      match matched {
+        Some(reply) => return Ok(reply),
+        None => {}
+      }
     }
 
     Err(invalid("Chromium did not reply after 4096 messages"))
+  }
+
+  fn route_reply(&mut self, message: Message, id: u64) -> Result<Option<Reply>, Never> {
+    match message {
+      Message::Reply(reply) => match reply.id.cmp(&id) {
+        std::cmp::Ordering::Equal => return Ok(Some(reply)),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          self.pending.push_back(Message::Reply(reply))
+        }
+      },
+      Message::Ignored => {}
+      pending @ Message::Event(..) => self.pending.push_back(pending),
+    }
+
+    Ok(None)
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -539,7 +608,7 @@ impl Pipe {
       let Ok(process_id) = self._process.id();
       let process_number = i32::try_from(process_id).map_err(io::Error::other)?;
       let process =
-        Pid::from_raw(process_number).ok_or_else(|| invalid("Chromium did not start"))?;
+        std::num::NonZeroI32::new(process_number).ok_or_else(|| invalid("Chromium did not start"))?;
       let monitor = transport.monitor_exit(process)?;
       self.send(None, "Browser.close", json!({})).run(transport)?;
       transport.wait_for_exit(&monitor)?;
@@ -570,6 +639,15 @@ fn deadline(now: Instant) -> io::Result<Instant> {
     .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
 }
 
+fn reply_deadline(now: Instant, method: &str) -> io::Result<Instant> {
+  match method {
+    "Target.setDiscoverTargets" => now
+      .checked_add(STARTUP_WAIT)
+      .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut)),
+    _ => deadline(now),
+  }
+}
+
 fn remaining_time(until: Instant, now: Instant) -> io::Result<Duration> {
   until
     .checked_duration_since(now)
@@ -577,12 +655,13 @@ fn remaining_time(until: Instant, now: Instant) -> io::Result<Duration> {
 }
 
 fn ready_for_input(pipe: &File, wait: Duration) -> io::Result<()> {
-  let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
-  let mut descriptors = [PollFd::new(pipe, PollFlags::IN)];
+  let timeout = wait;
+  let mut descriptors = [WatchSource::new(pipe, Conditions::READABLE)];
 
-  match poll(&mut descriptors, Some(&timeout)) {
+  match wait_sources(&mut descriptors, Some(&timeout)) {
     Ok(0) => Err(io::Error::from(io::ErrorKind::TimedOut)),
-    Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
+    Ok(_) => Ok(()),
+    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(()),
     Err(fault) => Err(io::Error::from(fault)),
   }
 }
@@ -610,10 +689,9 @@ fn append_frame_bytes(
   room: u64,
 ) -> Result<FrameStep, Never> {
   let Ok(limit) = index(room);
-  let bounded = match incoming.get(..limit) {
-    Some(prefix) => prefix,
-    None => incoming,
-  };
+  let bounded = incoming
+    .get(..limit)
+    .map_or(incoming, core::convert::identity);
   let piece = match bounded.split_inclusive(|byte| *byte == 0).next() {
     Some(prefix) => prefix,
     None => bounded,
@@ -659,7 +737,7 @@ mod frame_tests {
 fn message_room(bytes: &[u8]) -> Result<MessageRoom, Never> {
   let Ok(used) = fitted::<_, u64>(bytes.len());
 
-  Ok(match MESSAGE_LIMIT.saturating_sub(used) {
+  Ok(match MESSAGE_LIMIT.within_limits_subtract(used) {
     0 => MessageRoom::Full,
     remaining => MessageRoom::Available(remaining),
   })
@@ -667,8 +745,7 @@ fn message_room(bytes: &[u8]) -> Result<MessageRoom, Never> {
 
 enum Message {
   Reply(Reply),
-  Event(DevtoolsEvent),
-  PageEvent(String, DevtoolsEvent),
+  Event(Option<String>, DevtoolsEvent),
   Ignored,
 }
 
@@ -679,17 +756,15 @@ struct Reply {
   error: Option<Value>,
 }
 
-enum DevtoolsEvent {
-  Screencast(ScreencastFrame),
-  Finished,
-  Crashed(String),
-  TargetChanged(TargetInfo),
-  TargetCreated(TargetInfo),
-  TargetClosed(String),
-  DownloadStarted(Id, PendingDownload),
-  DownloadProgress(Id),
-  DownloadEnded(Id, DownloadEnd),
-  FileChooser(u64),
+impl Reply {
+  fn outcome(self, method: &str) -> io::Result<Value> {
+    match self.error {
+      Some(error) => Err(io::Error::other(format!("{method}: {error}"))),
+      None => self
+        .result
+        .ok_or_else(|| invalid("Chromium returned a reply without a result")),
+    }
+  }
 }
 
 enum DownloadEnd {
@@ -702,6 +777,43 @@ struct PendingDownload {
   transfer: Option<BrowserTransfer>,
   name: Name,
   site: Option<String>,
+}
+
+impl PendingDownload {
+  fn publish(self, staging: &Path, id: &Id, completed_at: SystemTime) -> io::Result<()> {
+    let save = || {
+      console_browser_downloads::LocalDownloads::run(console_browser_downloads::publish(
+        staging,
+        id,
+        &self.name,
+        self.site.as_deref(),
+        completed_at,
+      ))
+    };
+
+    match self.transfer {
+      Some(job) => job.publish(save),
+      None => save(),
+    }
+  }
+
+  fn prepare(&mut self, mode: Browsing, page: &str) -> Result<(), Never> {
+    match mode {
+      Browsing::Private => {
+        self.address = None;
+        self.site = None;
+      }
+      Browsing::Standard => {
+        self.site = self.site.take().or_else(|| {
+          let Ok(site) = console_browser_downloads::source_site(page);
+
+          site.map(str::to_owned)
+        });
+      }
+    }
+
+    Ok(())
+  }
 }
 
 struct ScreencastFrame {
@@ -717,204 +829,35 @@ struct TargetInfo {
   title: Option<String>,
 }
 
-fn decode_message(bytes: &[u8]) -> io::Result<Message> {
-  let mut envelope: Map<String, Value> = serde_json::from_slice(bytes)?;
-  let reply_id = envelope.get("id").and_then(Value::as_u64);
-  let Ok(session) = take_string(&mut envelope, "sessionId");
-
-  match reply_id {
-    Some(id) => {
-      return Ok(Message::Reply(Reply {
-        id,
-        session,
-        result: envelope.remove("result"),
-        error: envelope.remove("error"),
-      }));
-    }
-    None => {}
-  }
-
-  let Ok(method) = take_string(&mut envelope, "method");
-  let Ok(params) = take_object(&mut envelope, "params");
-
-  let decoded = match (method.as_deref(), params) {
-    (Some("Page.screencastFrame"), Some(params_2)) => decode_frame(params_2),
-    (Some("Page.screencastFrame"), None) => {
-      Err(invalid("Chromium sent a frame without parameters"))
-    }
-    (Some("Page.loadEventFired"), _) => Ok(Message::Event(DevtoolsEvent::Finished)),
-    (Some("Page.fileChooserOpened"), Some(params_7)) => Ok(
-      match params_7.get("backendNodeId").and_then(Value::as_u64) {
-        Some(id) => Message::Event(DevtoolsEvent::FileChooser(id)),
-        None => Message::Ignored,
-      },
-    ),
-    (Some("Browser.downloadWillBegin" | "Page.downloadWillBegin"), Some(mut params_5)) => {
-      let Ok(guid) = take_string(&mut params_5, "guid");
-      let Ok(name) = take_string(&mut params_5, "suggestedFilename");
-      let site = params_5
-        .get("url")
-        .and_then(Value::as_str)
-        .and_then(|address| {
-          let Ok(source) = console_browser_downloads::source_site(address);
-
-          source
-        });
-
-      Ok(match (guid.as_deref().map(Id::parse), name) {
-        (Some(Ok(id)), Some(filename)) => {
-          let Ok(suggested) = Name::suggested(&filename);
-
-          Message::Event(DevtoolsEvent::DownloadStarted(
-            id,
-            PendingDownload {
-              transfer: None,
-              address: params_5
-                .get("url")
-                .and_then(Value::as_str)
-                .and_then(|url| {
-                  let Ok(link) = recovery::address(url);
-                  link
-                })
-                .map(str::to_owned),
-              name: suggested,
-              site: site.map(str::to_owned),
-            },
-          ))
-        }
-        (Some(Err(console_browser_downloads::InvalidId)) | None, _) | (Some(Ok(_)), None) => {
-          Message::Ignored
-        }
-      })
-    }
-    (Some("Browser.downloadProgress" | "Page.downloadProgress"), Some(mut params_6)) => {
-      let Ok(guid) = take_string(&mut params_6, "guid");
-      let state = match params_6.get("state").and_then(Value::as_str) {
-        Some("inProgress") => {
-          return Ok(match guid.as_deref().map(Id::parse) {
-            Some(Ok(id)) => Message::Event(DevtoolsEvent::DownloadProgress(id)),
-            Some(Err(console_browser_downloads::InvalidId)) | None => Message::Ignored,
-          });
-        }
-        Some("completed") => DownloadEnd::Completed,
-        Some("canceled") => DownloadEnd::Canceled,
-        Some(_) | None => return Ok(Message::Ignored),
-      };
-
-      Ok(match guid.as_deref().map(Id::parse) {
-        Some(Ok(id)) => Message::Event(DevtoolsEvent::DownloadEnded(id, state)),
-        Some(Err(console_browser_downloads::InvalidId)) | None => Message::Ignored,
-      })
-    }
-    (Some("Target.targetCrashed"), Some(mut params_3)) => {
-      let Ok(id) = take_string(&mut params_3, "targetId");
-
-      Ok(match id {
-        Some(id_2) => Message::Event(DevtoolsEvent::Crashed(id_2)),
-        None => Message::Ignored,
-      })
-    }
-    (Some("Target.targetDestroyed"), Some(mut params_8)) => {
-      let Ok(target) = take_string(&mut params_8, "targetId");
-      Ok(target.map_or(Message::Ignored, |id| {
-        Message::Event(DevtoolsEvent::TargetClosed(id))
-      }))
-    }
-    (
-      Some(method_2 @ ("Target.targetInfoChanged" | "Target.targetCreated")),
-      Some(mut params_4),
-    ) => {
-      let Ok(info) = take_object(&mut params_4, "targetInfo");
-
-      match info {
-        Some(info_2) => {
-          let Ok(event) = target_event(method_2, info_2);
-
-          Ok(event)
-        }
-        None => Ok(Message::Ignored),
-      }
-    }
-    _ => Ok(Message::Ignored),
-  }?;
-  Ok(match (session, decoded) {
-    (Some(session_2), Message::Event(event)) => Message::PageEvent(session_2, event),
-    (_, decoded_2) => decoded_2,
-  })
-}
-
-fn take_string(fields: &mut Map<String, Value>, name: &str) -> Result<Option<String>, Never> {
-  Ok(match fields.remove(name) {
-    Some(Value::String(word)) => Some(word),
-    Some(
-      Value::Object(_) | Value::Array(_) | Value::Number(_) | Value::Bool(_) | Value::Null,
-    )
-    | None => None,
-  })
-}
-
-fn take_object(
-  fields: &mut Map<String, Value>,
-  name: &str,
-) -> Result<Option<Map<String, Value>>, Never> {
-  Ok(match fields.remove(name) {
-    Some(Value::Object(fields_2)) => Some(fields_2),
-    Some(
-      Value::String(_) | Value::Array(_) | Value::Number(_) | Value::Bool(_) | Value::Null,
-    )
-    | None => None,
-  })
-}
-
-fn decode_frame(mut fields: Map<String, Value>) -> io::Result<Message> {
-  let session = fields
-    .get("sessionId")
-    .and_then(Value::as_u64)
-    .ok_or_else(|| invalid("Chromium sent a frame without a session"))?;
-  let Ok(image) = take_string(&mut fields, "data");
-  let image_2 = image.ok_or_else(|| invalid("Chromium sent a frame without pixels"))?;
-
-  Ok(Message::Event(DevtoolsEvent::Screencast(ScreencastFrame {
-    session,
-    image: image_2,
-  })))
-}
-
-fn target_event(method: &str, mut fields: Map<String, Value>) -> Result<Message, Never> {
-  match DevtoolsTargetKind::from(fields.get("type").and_then(Value::as_str) != Some("page")) {
-    DevtoolsTargetKind::Other => {
-      return Ok(Message::Ignored);
-    }
-    DevtoolsTargetKind::Page => {}
-  }
-
-  let Ok(target) = take_string(&mut fields, "targetId");
-  let id = match target {
-    Some(id) => id,
-    None => return Ok(Message::Ignored),
-  };
-  let Ok(url) = take_string(&mut fields, "url");
-  let Ok(title) = take_string(&mut fields, "title");
-  let Ok(context) = take_string(&mut fields, "browserContextId");
-  let Ok(opener) = take_string(&mut fields, "openerId");
-
-  let target_2 = TargetInfo {
-    id,
-    context,
-    opener,
-    url,
-    title,
-  };
-  Ok(Message::Event(match method {
-    "Target.targetCreated" => DevtoolsEvent::TargetCreated(target_2),
-    _ => DevtoolsEvent::TargetChanged(target_2),
-  }))
-}
-
 #[derive(Clone, Copy)]
 enum Direction {
   Previous,
   Next,
+}
+
+impl Direction {
+  fn history_entry(self, details: &Value) -> Result<Option<&Value>, Never> {
+    let adjacent = details
+      .get("currentIndex")
+      .and_then(Value::as_i64)
+      .and_then(|current| match self {
+        Self::Previous => current.checked_sub(1),
+        Self::Next => current.checked_add(1),
+      });
+    let position = match adjacent.map(u32::try_from) {
+      Some(Ok(page)) => page,
+      Some(Err(_outside_history)) => return Ok(None),
+      None => return Ok(None),
+    };
+    let Ok(offset) = index(position);
+
+    Ok(
+      details
+        .get("entries")
+        .and_then(|entries| entries.get(offset))
+        .and_then(|entry| entry.get("id")),
+    )
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -927,6 +870,14 @@ struct HistoryRequest {
 enum Appearance {
   Foreground { snapshot: Option<u64> },
   Background,
+}
+
+enum ReplyPurpose {
+  Snapshot,
+  Navigation,
+  Article,
+  History(Direction),
+  Other,
 }
 
 enum Delivery {
@@ -960,6 +911,20 @@ struct PageTarget {
   address: String,
 }
 
+fn create_context(pipe: &mut Pipe) -> io::Result<String> {
+  let result = LocalDebuggingTransport::run(pipe.call(
+    None,
+    "Target.createBrowserContext",
+    json!({ "disposeOnDetach": true }),
+  ))?;
+
+  result
+    .get("browserContextId")
+    .and_then(Value::as_str)
+    .map(str::to_owned)
+    .ok_or_else(|| invalid("Chromium did not identify its private browser context"))
+}
+
 fn open_target_in_context(pipe: &mut Pipe, context: &str) -> io::Result<(String, String)> {
   let new_page = json!({ "url": "about:blank", "browserContextId": context });
   let devtools = &mut *pipe;
@@ -976,16 +941,17 @@ fn open_target_in_context(pipe: &mut Pipe, context: &str) -> io::Result<(String,
     json!({ "targetId": target }),
   ))?;
 
-  let () = (!(info
-    .get("targetInfo")
-    .and_then(|info_2| info_2.get("browserContextId"))
-    .and_then(Value::as_str)
-    != Some(context)))
-  .then_some(())
-  .ok_or_else(|| invalid("Chromium placed a tab outside its private context"))?;
+  let owner = info
+    .pointer("/targetInfo/browserContextId")
+    .and_then(Value::as_str);
+  let () = (owner == Some(context))
+    .then_some(())
+    .ok_or_else(|| invalid("Chromium placed a tab outside its private context"))?;
 
   Ok((target, session))
 }
+
+const BROWSER_WORLD: &str = "console-browser";
 
 fn attach(pipe: &mut Pipe, target: &str) -> io::Result<String> {
   let attached = LocalDebuggingTransport::run(pipe.call(
@@ -997,7 +963,14 @@ fn attach(pipe: &mut Pipe, target: &str) -> io::Result<String> {
     .get("sessionId")
     .and_then(Value::as_str)
     .ok_or_else(|| invalid("Chromium did not attach its page"))?;
+  enable_page(pipe, session)?;
+  Ok(session.to_owned())
+}
+
+fn enable_page(pipe: &mut Pipe, session: &str) -> io::Result<()> {
   LocalDebuggingTransport::run(pipe.call(Some(session), "Page.enable", json!({})))?;
+  requests::install(pipe, session)?;
+  install_page_policy(pipe, session)?;
   LocalDebuggingTransport::run(pipe.call(
     Some(session),
     "Page.setInterceptFileChooserDialog",
@@ -1008,7 +981,22 @@ fn attach(pipe: &mut Pipe, target: &str) -> io::Result<String> {
     "Emulation.setEmulatedMedia",
     json!({ "features": [{ "name": "prefers-color-scheme", "value": "dark" }] }),
   ))?;
-  Ok(session.to_owned())
+  Ok(())
+}
+
+fn install_page_policy(pipe: &mut Pipe, session: &str) -> io::Result<()> {
+  LocalDebuggingTransport::run(pipe.call(Some(session), "Runtime.enable", json!({})))?;
+  LocalDebuggingTransport::run(pipe.call(
+    Some(session),
+    "Runtime.addBinding",
+    json!({ "name": TITLE_BINDING, "executionContextName": BROWSER_WORLD }),
+  ))?;
+  LocalDebuggingTransport::run(pipe.call(
+    Some(session),
+    "Page.addScriptToEvaluateOnNewDocument",
+    json!({ "worldName": BROWSER_WORLD, "source": tracking::SCRIPT }),
+  ))?;
+  Ok(())
 }
 
 #[must_use = "run the effect to sample the completion time"]
@@ -1027,6 +1015,7 @@ fn completion_time<'clock, Clock: WallClock>() -> impl Effect<SystemTime, io::Er
 
 struct Chromium {
   channel: OwnedFd,
+  mode: Browsing,
   target: String,
   session: String,
   openers: Vec<PageTarget>,
@@ -1036,7 +1025,6 @@ struct Chromium {
   frame: Delivery,
   history: Option<HistoryRequest>,
   reader: reading::State,
-  title_request: Option<u64>,
   navigation_request: Option<u64>,
   file_chooser: Option<u64>,
   zoom: u16,
@@ -1049,32 +1037,16 @@ struct Chromium {
 impl Chromium {
   fn start(
     pipe: &mut Pipe,
-    channel: OwnedFd,
     context: &str,
-    staging: Option<PathBuf>,
+    host::Attachment { channel, mode }: host::Attachment,
   ) -> io::Result<Self> {
     let (target, session) = open_target_in_context(pipe, context)?;
-    let download_settings = match staging.as_ref().and_then(|path| path.to_str()) {
-      Some(path) => json!({
-        "behavior": "allowAndName", "downloadPath": path, "eventsEnabled": true, "browserContextId": context
-      }),
-      None => json!({ "behavior": "deny", "eventsEnabled": true, "browserContextId": context }),
-    };
-
-    match LocalDebuggingTransport::run(pipe.call(
-      None,
-      "Browser.setDownloadBehavior",
-      download_settings,
-    )) {
-      Ok(_) => {}
-      Err(fault) => {
-        console_core_logging::warn!("could not configure Chromium downloads: {fault}")
-      }
-    }
-
+    let staging = pipe.staging.as_ref().map(|area| area.as_ref().to_owned());
+    Self::configure_downloads(pipe, context, staging.as_deref())?;
     let Ok(reading) = reading::Reading::initialize(&(), None);
     let mut browser = Self {
       channel,
+      mode,
       target,
       session,
       openers: Vec::new(),
@@ -1087,7 +1059,6 @@ impl Chromium {
       frame: Delivery::Available,
       history: None,
       reader: reading.state,
-      title_request: None,
       navigation_request: None,
       file_chooser: None,
       zoom: 100,
@@ -1107,6 +1078,27 @@ impl Chromium {
     browser.start_screencast(pipe)?;
 
     Ok(browser)
+  }
+
+  fn configure_downloads(
+    pipe: &mut Pipe,
+    context: &str,
+    staging: Option<&Path>,
+  ) -> io::Result<()> {
+    let download_settings = match staging.and_then(Path::to_str) {
+      Some(path) => json!({
+        "behavior": "allowAndName", "downloadPath": path, "eventsEnabled": true, "browserContextId": context
+      }),
+      None => json!({ "behavior": "deny", "eventsEnabled": true, "browserContextId": context }),
+    };
+
+    LocalDebuggingTransport::run(pipe.call(
+      None,
+      "Browser.setDownloadBehavior",
+      download_settings,
+    ))?;
+
+    Ok(())
   }
 
   fn command(&mut self, pipe: &mut Pipe, method: &str, parameters: Value) -> io::Result<u64> {
@@ -1183,15 +1175,16 @@ impl Chromium {
     };
 
     match ViewportChange::from(viewport == self.viewport) {
-      ViewportChange::Current => {}
-      ViewportChange::Resize => {
-        self.viewport = viewport;
-        self.command(pipe, "Emulation.setDeviceMetricsOverride", json!({
-        "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false
-      }))?;
-      }
+      ViewportChange::Current => Ok(()),
+      ViewportChange::Resize => self.apply_viewport(pipe, viewport),
     }
+  }
 
+  fn apply_viewport(&mut self, pipe: &mut Pipe, viewport: Size<u32>) -> io::Result<()> {
+    self.command(pipe, "Emulation.setDeviceMetricsOverride", json!({
+      "width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false
+    }))?;
+    self.viewport = viewport;
     Ok(())
   }
 
@@ -1207,109 +1200,138 @@ impl Chromium {
 
   fn control(&mut self, pipe: &mut Pipe, request: Request) -> io::Result<()> {
     match request {
-      Request::Open(address) => {
-        let unchanged = address == "about:blank"
-          && self.address == address
-          && self.navigation_request.is_none();
+      Request::Open(address) => self.open(pipe, address),
+      Request::Resize(size) => self.resize(pipe, size),
+      Request::Reload => self.command(pipe, "Page.reload", json!({})).map(|_| ()),
+      Request::Input(input) => self.input(pipe, input),
+      Request::Command(command) => self.page_command(pipe, command),
+    }
+  }
 
-        match NavigationChange::from(unchanged) {
-          NavigationChange::Current => self.event(&Event::Finished, None)?,
-          NavigationChange::Navigate => {
-            self.file_chooser = None;
-            let Ok(()) = self.clear_snapshot();
-            self.event(&Event::Started, None)?;
-            let command = self.command(pipe, "Page.navigate", json!({ "url": address }))?;
-            self.navigation_request = Some(command);
-          }
-        }
-      }
-      Request::Resize(size) => self.resize(pipe, size)?,
-      Request::Back => self.request_history(pipe, Direction::Previous)?,
-      Request::Forward => self.request_history(pipe, Direction::Next)?,
-      Request::Reload => {
-        self.command(pipe, "Page.reload", json!({}))?;
-      }
-      Request::Stop => {
-        self.command(pipe, "Page.stopLoading", json!({}))?;
-      }
-      Request::Click(at) => {
-        self.pointer = at;
+  fn open(&mut self, pipe: &mut Pipe, address: String) -> io::Result<()> {
+    let unchanged =
+      address == "about:blank" && self.address == address && self.navigation_request.is_none();
 
-        for state in ["mousePressed", "mouseReleased"] {
-          self.command(
-            pipe,
-            "Input.dispatchMouseEvent",
-            json!({
-              "type": state, "button": "left", "clickCount": 1, "x": at.x, "y": at.y
-            }),
-          )?;
-        }
+    match NavigationChange::from(unchanged) {
+      NavigationChange::Current => self.event(&Event::Load(LoadEvent::Finished), None),
+      NavigationChange::Navigate => self.navigate(pipe, address),
+    }
+  }
+
+  fn navigate(&mut self, pipe: &mut Pipe, address: String) -> io::Result<()> {
+    self.file_chooser = None;
+    let Ok(()) = self.clear_snapshot();
+    self.event(&Event::Load(LoadEvent::Started), None)?;
+    let command = self.command(pipe, "Page.navigate", json!({ "url": address }))?;
+    self.navigation_request = Some(command);
+    Ok(())
+  }
+
+  fn input(&mut self, pipe: &mut Pipe, input: PageInput) -> io::Result<()> {
+    match input {
+      PageInput::Click(at) => self.click(pipe, at),
+      PageInput::Scroll(by) => self.command(pipe, "Input.dispatchMouseEvent", json!({
+        "type": "mouseWheel", "x": self.pointer.x, "y": self.pointer.y, "deltaX": by.x, "deltaY": by.y
+      })).map(|_| ()),
+      PageInput::Text(text) | PageInput::Paste(text) => self.command(pipe, "Input.insertText", json!({ "text": text })).map(|_| ()),
+      PageInput::Key(key) => self.key(pipe, &key),
+    }
+  }
+
+  fn click(&mut self, pipe: &mut Pipe, at: Point<f64>) -> io::Result<()> {
+    self.pointer = at;
+
+    for state in ["mousePressed", "mouseReleased"] {
+      self.command(
+        pipe,
+        "Input.dispatchMouseEvent",
+        json!({
+          "type": state, "button": "left", "clickCount": 1, "x": at.x, "y": at.y
+        }),
+      )?;
+    }
+
+    Ok(())
+  }
+
+  fn page_command(&mut self, pipe: &mut Pipe, command: PageCommand) -> io::Result<()> {
+    match command {
+      PageCommand::Tab(tab) => self.tab_command(pipe, tab),
+      PageCommand::Extract(request) => self.extract(pipe, request),
+      PageCommand::Find { text, direction } => self.find(pipe, &text, direction),
+      PageCommand::Zoom(percent) => {
+        self.zoom = percent.clamp(50, 200);
+        let Ok(()) = self.apply_zoom(pipe);
+        Ok(())
       }
-      Request::Scroll(by) => {
-        self.command(pipe, "Input.dispatchMouseEvent", json!({
-          "type": "mouseWheel", "x": self.pointer.x, "y": self.pointer.y, "deltaX": by.x, "deltaY": by.y
-        }))?;
+      PageCommand::Upload { chooser, location } => self.upload(pipe, chooser, &location),
+    }
+  }
+
+  fn tab_command(&mut self, pipe: &mut Pipe, command: TabCommand) -> io::Result<()> {
+    match command {
+      TabCommand::Back => self.request_history(pipe, Direction::Previous),
+      TabCommand::Forward => self.request_history(pipe, Direction::Next),
+      TabCommand::Stop => self
+        .command(pipe, "Page.stopLoading", json!({}))
+        .map(|_| ()),
+      TabCommand::ClosePopup => self.close_popup(pipe),
+      TabCommand::Visible(visible) => self.visibility(pipe, TabVisibility::from(visible)),
+    }
+  }
+
+  fn visibility(&mut self, pipe: &mut Pipe, visibility: TabVisibility) -> io::Result<()> {
+    match visibility {
+      TabVisibility::Shown => self.show(pipe),
+      TabVisibility::Hidden => self.hide(pipe),
+    }
+  }
+
+  fn close_popup(&mut self, pipe: &mut Pipe) -> io::Result<()> {
+    match self.openers.as_slice() {
+      [_, ..] => {
+        LocalDebuggingTransport::run(pipe.send(
+          None,
+          "Target.closeTarget",
+          json!({ "targetId": self.target }),
+        ))?;
       }
-      Request::Text(text) | Request::Paste(text) => {
-        self.command(pipe, "Input.insertText", json!({ "text": text }))?;
-      }
-      Request::CopySelection => {
-        let Ok(selection) = self.page_tool(
-          pipe,
-          r#"(() => {
-          const field = document.activeElement;
-          if (field?.type === 'password') return '';
-          if (Number.isInteger(field?.selectionStart) && Number.isInteger(field?.selectionEnd))
-            return field.value.slice(field.selectionStart, field.selectionEnd);
-          return window.getSelection()?.toString() ?? '';
-        })()"#,
-        );
+      [] => {}
+    }
+
+    Ok(())
+  }
+
+  fn extract(&mut self, pipe: &mut Pipe, request: TextRequest) -> io::Result<()> {
+    match request {
+      TextRequest::Article(id) => self.advance_reader(pipe, reading::Request::Start(id)),
+      TextRequest::Selection(_) => {
+        let Ok(script) = request.script();
+        let Ok(selection) = self.page_tool(pipe, &script);
         let text = match selection
           .get("result")
           .and_then(|result| result.get("value"))
           .and_then(Value::as_str)
         {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => "",
+          Some(present) => present,
+          None => "",
         };
-        self.event(&Event::Selection(text.to_owned()), None)?;
+        let Ok(reply) = request.reply(text.to_owned());
+        self.event(&reply, None)
       }
-      Request::Key(key) => self.key(pipe, &key)?,
-      Request::Read(id) => self.advance_reader(pipe, reading::Request::Start(id))?,
-      Request::Find { text, direction } => {
-        let backward = direction == FindDirection::Previous;
-        let expression = format!("window.find({}, false, {backward}, true)", json!(text));
-        let Ok(result) = self.page_tool(pipe, &expression);
-        let found = match result
-          .get("result")
-          .and_then(|result_2| result_2.get("value"))
-          .and_then(Value::as_bool)
-        {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => false,
-        };
-        self.event(&Event::FindResult(found), None)?;
-      }
-      Request::Zoom(percent) => {
-        self.zoom = percent.clamp(50, 200);
-        let Ok(()) = self.apply_zoom(pipe);
-      }
-      Request::Upload { chooser, location } => self.upload(pipe, chooser, &location)?,
-      Request::ClosePopup => match self.openers.as_slice() {
-        [_, ..] => {
-          LocalDebuggingTransport::run(pipe.send(
-            None,
-            "Target.closeTarget",
-            json!({ "targetId": self.target }),
-          ))?;
-        }
-        [] => {}
-      },
-      Request::Visible(true) => self.show(pipe)?,
-      Request::Visible(false) => self.hide(pipe)?,
     }
+  }
 
-    Ok(())
+  fn find(&mut self, pipe: &mut Pipe, text: &str, direction: FindDirection) -> io::Result<()> {
+    let Ok(expression) = page_tools::find(text, direction);
+    let Ok(result) = self.page_tool(pipe, &expression);
+    let found = result
+      .get("result")
+      .and_then(|reply| reply.get("value"))
+      .and_then(Value::as_bool)
+      == Some(true);
+
+    self.event(&Event::Update(PageUpdate::FindResult(found)), None)
   }
 
   fn request_history(&mut self, pipe: &mut Pipe, direction: Direction) -> io::Result<()> {
@@ -1366,30 +1388,8 @@ impl Chromium {
     &mut self,
     pipe: &mut Pipe,
   ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      let zoom = self.zoom;
-      let Ok(_discarded_reply) = self.page_tool(
-        pipe,
-        &format!(
-          r#"(() => {{
-      const style = document.documentElement?.style;
-      if (!style) return;
-      if ({zoom} === 100) {{
-        const previous = window.consolePageZoom;
-        if (!previous) return;
-        style.setProperty('zoom', previous.value, previous.priority);
-        delete window.consolePageZoom;
-        return;
-      }}
-      window.consolePageZoom ??= {{
-        value: style.getPropertyValue('zoom'),
-        priority: style.getPropertyPriority('zoom')
-      }};
-      style.setProperty('zoom', '{zoom}%', 'important');
-    }})()"#
-        ),
-      );
-    };
+    let Ok(script) = page_tools::zoom(self.zoom);
+    let Ok(_discarded_reply) = self.page_tool(pipe, &script);
 
     Ok(())
   }
@@ -1402,57 +1402,49 @@ impl Chromium {
       std::cmp::Ordering::Equal => {}
     }
 
-    let Ok(decoded) = console_core_file_uniform_resource_locators::path(location);
-    let path = match decoded.filter(|candidate| candidate.is_absolute()) {
-      Some(path) => path,
+    let Ok(checked) = Self::upload_path(location);
+    let name = match checked {
+      Some(name) => name,
       None => return Ok(()),
     };
-    let opened = match open_path_descriptor(&path) {
-      Ok(opened) => opened,
-      Err(fault) => {
-        console_core_logging::debug!("Chromium upload file could not be opened: {fault}");
-        return Ok(());
-      }
-    };
-    let attributes = match descriptor_metadata(&opened) {
-      Ok(attributes) => attributes,
-      Err(fault) => {
-        console_core_logging::debug!("Chromium upload file could not be inspected: {fault}");
-        return Ok(());
-      }
-    };
 
-    let kind = FileType::from_raw_mode(attributes.st_mode);
-    let name = match (kind, path.to_str()) {
-      (FileType::RegularFile, Some(name)) => name,
-      _ => return Ok(()),
-    };
-
-    self.file_chooser = None;
     self.command(
       pipe,
       "DOM.setFileInputFiles",
       json!({ "backendNodeId": chooser, "files": [name] }),
     )?;
+    self.file_chooser = None;
     Ok(())
   }
 
+  fn upload_path(location: &str) -> Result<Option<String>, Never> {
+    let Ok(decoded) = console_core_file_uniform_resource_locators::path(location);
+    let path = match decoded.reject(|candidate| !candidate.is_absolute()) {
+      Some(path) => path,
+      None => return Ok(None),
+    };
+    let metadata = open_path_descriptor(&path).and_then(|opened| descriptor_metadata(&opened));
+
+    Ok(match metadata {
+      Ok(attributes) => {
+        let kind = entry_kind(attributes.st_mode);
+        path
+          .to_str()
+          .reject(|_| matches!(kind, EntryKind::Other))
+          .map(str::to_owned)
+      }
+      Err(fault) => {
+        console_core_logging::debug!("Chromium upload file unavailable: {}", fault.kind());
+        None
+      }
+    })
+  }
+
   fn key(&mut self, pipe: &mut Pipe, key: &str) -> io::Result<()> {
-    let code = match key {
-      "BackSpace" => ("Backspace", 8),
-      "Tab" => ("Tab", 9),
-      "Return" => ("Enter", 13),
-      "Escape" => ("Escape", 27),
-      "Page_Up" => ("PageUp", 33),
-      "Page_Down" => ("PageDown", 34),
-      "End" => ("End", 35),
-      "Home" => ("Home", 36),
-      "Left" => ("ArrowLeft", 37),
-      "Up" => ("ArrowUp", 38),
-      "Right" => ("ArrowRight", 39),
-      "Down" => ("ArrowDown", 40),
-      "Delete" => ("Delete", 46),
-      _ => return Ok(()),
+    let Ok(named) = PageKey::named(key);
+    let code = match named {
+      Some(code) => code,
+      None => return Ok(()),
     };
 
     for state in ["rawKeyDown", "keyUp"] {
@@ -1460,7 +1452,7 @@ impl Chromium {
         pipe,
         "Input.dispatchKeyEvent",
         json!({
-          "type": state, "key": code.0, "code": code.0, "windowsVirtualKeyCode": code.1
+          "type": state, "key": code.key, "code": code.key, "windowsVirtualKeyCode": code.virtual_code
         }),
       )?;
     }
@@ -1469,121 +1461,115 @@ impl Chromium {
   }
 
   fn reply(&mut self, pipe: &mut Pipe, reply: Reply) -> io::Result<()> {
-    let snapshot = match self.appearance {
+    let Ok(purpose) = self.reply_purpose(reply.id);
+
+    match purpose {
+      ReplyPurpose::Snapshot => self.snapshot_reply(reply.result),
+      ReplyPurpose::Navigation => self.navigation_reply(reply.result),
+      ReplyPurpose::Article => self.advance_reader(
+        pipe,
+        reading::Request::Reply {
+          command: reply.id,
+          result: reply.result,
+        },
+      ),
+      ReplyPurpose::History(direction) => {
+        self.history = None;
+        self.visit_history(pipe, direction, reply.result.as_ref())
+      }
+      ReplyPurpose::Other => Ok(()),
+    }
+  }
+
+  fn reply_purpose(&self, id: u64) -> Result<ReplyPurpose, Never> {
+    let Ok(snapshot) = self.pending_snapshot();
+    let Ok(awaiting) = self.reader.awaiting();
+    let history = self.history.reject(|request| request.id != id);
+
+    Ok(
+      match (
+        snapshot == Some(id),
+        self.navigation_request == Some(id),
+        awaiting == Some(id),
+        history,
+      ) {
+        (true, _, _, _) => ReplyPurpose::Snapshot,
+        (_, true, _, _) => ReplyPurpose::Navigation,
+        (_, _, true, _) => ReplyPurpose::Article,
+        (_, _, _, Some(request)) => ReplyPurpose::History(request.direction),
+        (_, _, _, None) => ReplyPurpose::Other,
+      },
+    )
+  }
+
+  fn pending_snapshot(&self) -> Result<Option<u64>, Never> {
+    Ok(match self.appearance {
       Appearance::Foreground { snapshot } => snapshot,
       Appearance::Background => None,
-    };
+    })
+  }
 
-    match snapshot.cmp(&Some(reply.id)) {
-      std::cmp::Ordering::Equal => {
-        let Ok(()) = self.clear_snapshot();
+  fn snapshot_reply(&mut self, result: Option<Value>) -> io::Result<()> {
+    let Ok(()) = self.clear_snapshot();
+    let data = result
+      .as_ref()
+      .and_then(|value| value.get("data"))
+      .and_then(Value::as_str);
 
-        match reply
-          .result
-          .as_ref()
-          .and_then(|result| result.get("data").and_then(Value::as_str))
-        {
-          Some(image) => {
-            self.offer_frame(image.to_owned())?;
-          }
-          ::core::option::Option::None => {}
-        }
+    match data {
+      Some(image) => self.offer_frame(image.to_owned()),
+      None => Ok(()),
+    }
+  }
 
-        return Ok(());
+  fn navigation_reply(&mut self, result: Option<Value>) -> io::Result<()> {
+    self.navigation_request = None;
+    let download = result
+      .as_ref()
+      .and_then(|value| value.get("isDownload"))
+      .and_then(Value::as_bool);
+
+    match download {
+      Some(true) => {
+        self.event(&Event::Address(self.address.clone()), None)?;
+        self.event(&Event::Load(LoadEvent::Finished), None)
       }
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
+      Some(false) | None => Ok(()),
     }
-
-    match self.navigation_request.cmp(&Some(reply.id)) {
-      std::cmp::Ordering::Equal => {
-        self.navigation_request = None;
-        let download = reply
-          .result
-          .as_ref()
-          .and_then(|result| result.get("isDownload"));
-
-        match download.and_then(Value::as_bool) {
-          Some(true) => {
-            self.event(&Event::Address(self.address.clone()), None)?;
-            self.event(&Event::Finished, None)?;
-          }
-          Some(false) | None => {}
-        }
-      }
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-    }
-
-    let Ok(awaiting) = self.reader.awaiting();
-
-    match awaiting.cmp(&Some(reply.id)) {
-      std::cmp::Ordering::Equal => {
-        return self.advance_reader(
-          pipe,
-          reading::Request::Reply {
-            command: reply.id,
-            result: reply.result,
-          },
-        );
-      }
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-    }
-
-    match self.title_request {
-      Some(asked) => match asked.cmp(&reply.id) {
-        std::cmp::Ordering::Equal => {
-          self.title_request = None;
-          let title = reply
-            .result
-            .as_ref()
-            .and_then(|result| result.get("result"))
-            .and_then(|result| result.get("value"))
-            .and_then(Value::as_str);
-
-          match title {
-            Some(title_2) => self.event(&Event::Title(title_2.to_owned()), None)?,
-            None => {}
-          }
-        }
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-      },
-      None => {}
-    }
-
-    match self.history.filter(|request| request.id == reply.id) {
-      Some(history) => {
-        self.history = None;
-
-        match reply.result.as_ref() {
-          Some(value) => self.visit_history(pipe, history.direction, value)?,
-          None => {}
-        }
-      }
-      None => {}
-    }
-
-    Ok(())
   }
 
   fn advance_reader(&mut self, pipe: &mut Pipe, request: reading::Request) -> io::Result<()> {
-    let Ok(turn) = reading::Reading::handle(std::mem::take(&mut self.reader), request);
-    self.reader = turn.state;
+    let Ok(effect) = reading::Reading::apply_to(&mut self.reader, request);
 
     use reading::Effect;
-    let command = match turn.effect {
-      Some(Effect::FindMainFrame) => self.command(pipe, "Page.getFrameTree", json!({}))?,
+    let outgoing = match effect {
+      Some(Effect::FindMainFrame) => self.command(pipe, "Page.getFrameTree", json!({})),
       Some(Effect::CreateWorld(frame)) => self.command(
         pipe,
         "Page.createIsolatedWorld",
         json!({ "frameId": frame, "worldName": "console-reader" }),
-      )?,
-      Some(Effect::ReadText(context)) => self.command(
-        pipe,
-        "Runtime.evaluate",
-        json!({ "contextId": context, "expression": READER_SCRIPT, "returnByValue": true }),
-      )?,
-      Some(Effect::Publish { id, text }) => return self.event(&Event::Reader(id, text), None),
+      ),
+      Some(Effect::ReadText(context)) => {
+        let Ok(script) = page_tools::article();
+        self.command(
+          pipe,
+          "Runtime.evaluate",
+          json!({ "contextId": context, "expression": script, "returnByValue": true }),
+        )
+      }
+      Some(Effect::Publish { id, text }) => {
+        return self.event(
+          &Event::Update(PageUpdate::Text(TextRequest::Article(id), text)),
+          None,
+        );
+      }
       None => return Ok(()),
     };
+    self.reader_sent(outgoing)
+  }
+
+  fn reader_sent(&mut self, outgoing: io::Result<u64>) -> io::Result<()> {
+    let command = outgoing?;
     let Ok(sent) = reading::Reading::handle(
       std::mem::take(&mut self.reader),
       reading::Request::Sent(command),
@@ -1597,29 +1583,12 @@ impl Chromium {
     &mut self,
     pipe: &mut Pipe,
     direction: Direction,
-    details: &Value,
+    details: Option<&Value>,
   ) -> io::Result<()> {
-    let current = match details.get("currentIndex").and_then(Value::as_i64) {
-      Some(current) => current,
-      None => return Ok(()),
-    };
-    let next = match direction {
-      Direction::Previous => current.checked_sub(1),
-      Direction::Next => current.checked_add(1),
-    };
-    let adjacent = match next {
-      Some(adjacent) => adjacent,
-      None => return Ok(()),
-    };
-    let page = match u32::try_from(adjacent) {
-      Ok(page) => page,
-      Err(_outside_history) => return Ok(()),
-    };
-    let Ok(position) = index(page);
-    let entry = details
-      .get("entries")
-      .and_then(|entries| entries.get(position))
-      .and_then(|entry| entry.get("id"));
+    let entry = details.and_then(|history| {
+      let Ok(adjacent) = direction.history_entry(history);
+      adjacent
+    });
 
     match entry {
       Some(id) => {
@@ -1642,53 +1611,78 @@ impl Chromium {
     clock: &impl WallClock,
   ) -> io::Result<()> {
     match event {
-      DevtoolsEvent::Screencast(frame) => self.frame(pipe, frame),
-      DevtoolsEvent::Finished => self.load_completed(pipe),
-      DevtoolsEvent::Crashed(target) => match target.cmp(&self.target) {
-        std::cmp::Ordering::Equal => Err(io::Error::other("the Chromium page process exited")),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(()),
-      },
-      DevtoolsEvent::TargetChanged(info) => self.target_info(info),
-      DevtoolsEvent::TargetCreated(info) => self.open_popup(pipe, info),
-      DevtoolsEvent::TargetClosed(id) => self.target_closed(pipe, &id),
-      DevtoolsEvent::FileChooser(id) => {
-        self.file_chooser = Some(id);
-        self.event(&Event::FileChooser(id), None)
-      }
-      DevtoolsEvent::DownloadProgress(id) => {
-        match self
-          .downloads
-          .get(&id)
-          .and_then(|job| job.transfer.as_ref())
-          .map(BrowserTransfer::activity)
-        {
-          Some(Ok(Activity::Idle)) => {
-            let Ok(guid) = id.as_str();
-            LocalDebuggingTransport::run(pipe.send(
-              None,
-              "Browser.cancelDownload",
-              json!({"guid":guid, "browserContextId":self.context}),
-            ))?;
-            self.downloads.remove(&id);
-          }
-          Some(Err(fault)) => console_core_logging::warn!("checking browser download: {fault}"),
-          Some(Ok(Activity::Running)) | None => {}
-        }
-
-        Ok(())
-      }
-      DevtoolsEvent::DownloadStarted(id, download) => self.download_started(id, download),
-      DevtoolsEvent::DownloadEnded(id, state) => self.download_ended(id, state, clock),
+      DevtoolsEvent::Page(page) => self.page_event(pipe, page),
+      DevtoolsEvent::Target(target) => self.target_event(pipe, target),
+      DevtoolsEvent::Download(download) => self.download_event(pipe, download, clock),
     }
   }
 
+  fn page_event(&mut self, pipe: &mut Pipe, event: PageEvent) -> io::Result<()> {
+    match event {
+      PageEvent::Screencast(frame) => self.frame(pipe, frame),
+      PageEvent::Finished => self.load_completed(pipe),
+      PageEvent::TitleChanged(title) => self.event(&Event::Title(title), None),
+      PageEvent::FileChooser(id) => {
+        self.file_chooser = Some(id);
+        self.event(&Event::Update(PageUpdate::FileChooser(id)), None)
+      }
+    }
+  }
+
+  fn target_event(&mut self, pipe: &mut Pipe, event: TargetEvent) -> io::Result<()> {
+    match event {
+      TargetEvent::Crashed(target) => self.crashed(&target),
+      TargetEvent::Changed(info) => self.target_info(info),
+      TargetEvent::Created(info) => self.open_popup(pipe, info),
+      TargetEvent::Closed(id) => self.target_closed(pipe, &id),
+    }
+  }
+
+  fn crashed(&self, target: &str) -> io::Result<()> {
+    match target.cmp(&self.target) {
+      std::cmp::Ordering::Equal => Err(io::Error::other("the Chromium page process exited")),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(()),
+    }
+  }
+
+  fn download_event(
+    &mut self,
+    pipe: &mut Pipe,
+    event: DownloadEvent,
+    clock: &impl WallClock,
+  ) -> io::Result<()> {
+    match event {
+      DownloadEvent::Started(id, download) => self.download_started(id, download),
+      DownloadEvent::Progress(id) => self.download_progress(pipe, id),
+      DownloadEvent::Ended(id, state) => self.download_ended(id, state, clock),
+    }
+  }
+
+  fn download_progress(&mut self, pipe: &mut Pipe, id: Id) -> io::Result<()> {
+    match self
+      .downloads
+      .get(&id)
+      .and_then(|job| job.transfer.as_ref())
+      .map(BrowserTransfer::activity)
+    {
+      Some(Ok(Activity::Idle)) => {
+        let Ok(guid) = id.as_str();
+        LocalDebuggingTransport::run(pipe.send(
+          None,
+          "Browser.cancelDownload",
+          json!({"guid":guid, "browserContextId":self.context}),
+        ))?;
+        self.downloads.remove(&id);
+      }
+      Some(Err(fault)) => console_core_logging::warn!("checking browser download: {fault}"),
+      Some(Ok(Activity::Running)) | None => {}
+    }
+
+    Ok(())
+  }
+
   fn download_started(&mut self, id: Id, mut download: PendingDownload) -> io::Result<()> {
-    download.site = download.site.or_else(|| {
-      let Ok(site) = console_browser_downloads::source_site(&self.address);
-
-      site.map(str::to_owned)
-    });
-
+    let Ok(()) = download.prepare(self.mode, &self.address);
     let Ok(filename) = download.name.as_str();
     let Ok(guid) = id.as_str();
 
@@ -1711,7 +1705,10 @@ impl Chromium {
     }
 
     self.event(
-      &Event::Download(DownloadState::Started, filename.to_owned()),
+      &Event::Update(PageUpdate::Download(
+        DownloadState::Started,
+        filename.to_owned(),
+      )),
       None,
     )?;
     self.downloads.insert(id, download);
@@ -1726,13 +1723,7 @@ impl Chromium {
       }
     }
 
-    self.event(&Event::Finished, None)?;
-    let request = self.command(
-      pipe,
-      "Runtime.evaluate",
-      json!({ "expression": "document.title", "returnByValue": true }),
-    )?;
-    self.title_request = Some(request);
+    self.event(&Event::Load(LoadEvent::Finished), None)?;
     self.snapshot(pipe)
   }
 
@@ -1752,47 +1743,45 @@ impl Chromium {
     &mut self,
     id: Id,
     state: DownloadEnd,
-    mut clock: &impl WallClock,
+    clock: &impl WallClock,
   ) -> io::Result<()> {
-    let PendingDownload {
-      name,
-      site,
-      transfer,
-      ..
-    } = match self.downloads.remove(&id) {
-      Some(download) => download,
+    let download = match self.downloads.remove(&id) {
+      Some(pending) => pending,
       None => return Ok(()),
     };
-    let Ok(filename) = name.as_str();
-    let outcome = match (state, self.staging.as_ref()) {
+    let Ok(name) = download.name.as_str();
+    let filename = name.to_owned();
+    let outcome = match (state, self.staging.as_deref()) {
       (DownloadEnd::Completed, Some(staging)) => {
-        let completed_at = completion_time().run(&mut clock)?;
-
-        let publish = || {
-          console_browser_downloads::LocalDownloads::run(console_browser_downloads::publish(
-            staging,
-            &id,
-            &name,
-            site.as_deref(),
-            completed_at,
-          ))
-        };
-        let saved = match transfer {
-          Some(job) => job.publish(publish),
-          None => publish(),
-        };
-
-        match saved {
-          Ok(()) => DownloadState::Saved,
-          Err(fault) => {
-            console_core_logging::warn!("could not save browser download {filename:?}: {fault}");
-            DownloadState::Failed
-          }
-        }
+        let Ok(saved) = Self::publish_download(download, staging, &id, clock);
+        saved
       }
       (DownloadEnd::Completed, None) | (DownloadEnd::Canceled, _) => DownloadState::Failed,
     };
-    self.event(&Event::Download(outcome, filename.to_owned()), None)
+
+    self.event(
+      &Event::Update(PageUpdate::Download(outcome, filename)),
+      None,
+    )
+  }
+
+  fn publish_download(
+    download: PendingDownload,
+    staging: &Path,
+    id: &Id,
+    mut clock: &impl WallClock,
+  ) -> Result<DownloadState, Never> {
+    let saved = completion_time()
+      .run(&mut clock)
+      .and_then(|time| download.publish(staging, id, time));
+
+    Ok(match saved {
+      Ok(()) => DownloadState::Saved,
+      Err(fault) => {
+        console_core_logging::warn!("could not save browser download: {}", fault.kind());
+        DownloadState::Failed
+      }
+    })
   }
 
   fn target_info(&mut self, info: TargetInfo) -> io::Result<()> {
@@ -1801,67 +1790,68 @@ impl Chromium {
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(()),
     }
 
-    match info
-      .url
-      .filter(|url| url != &self.address && !url.starts_with("chrome-error:"))
-    {
+    self.update_address(info.url)?;
+
+    match info.title {
+      Some(title) => self.event(&Event::Title(title), None),
+      None => Ok(()),
+    }
+  }
+
+  fn update_address(&mut self, address: Option<String>) -> io::Result<()> {
+    match address.reject(|url| url == &self.address || url.starts_with("chrome-error:")) {
       Some(url) => {
         self.file_chooser = None;
         self.address = url.clone();
-        self.event(&Event::Address(url), None)?;
+        self.event(&Event::Address(url), None)
       }
-      None => {}
+      None => Ok(()),
     }
-
-    match info.title {
-      Some(title) => self.event(&Event::Title(title), None)?,
-      None => {}
-    }
-
-    Ok(())
   }
 
   fn open_popup(&mut self, pipe: &mut Pipe, info: TargetInfo) -> io::Result<()> {
     match info.opener.as_deref().cmp(&Some(self.target.as_str())) {
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-        return Ok(());
-      }
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(()),
       std::cmp::Ordering::Equal => {}
     }
 
     match self.openers.len().cmp(&5) {
       std::cmp::Ordering::Greater | std::cmp::Ordering::Equal => {
-        LocalDebuggingTransport::run(pipe.send(
-          None,
-          "Target.closeTarget",
-          json!({ "targetId": info.id }),
-        ))?;
-        return Ok(());
+        Self::decline_popup(pipe, info.id)
       }
-      std::cmp::Ordering::Less => {}
+      std::cmp::Ordering::Less => self.attach_popup(pipe, info),
     }
+  }
 
-    let attached = attach(pipe, &info.id);
-    let session = match attached {
+  fn decline_popup(pipe: &mut Pipe, target: String) -> io::Result<()> {
+    LocalDebuggingTransport::run(pipe.send(
+      None,
+      "Target.closeTarget",
+      json!({ "targetId": target }),
+    ))
+    .map(|_| ())
+  }
+
+  fn attach_popup(&mut self, pipe: &mut Pipe, info: TargetInfo) -> io::Result<()> {
+    let session = match attach(pipe, &info.id) {
       Ok(session) => session,
       Err(fault) => {
         console_core_logging::debug!("Chromium popup unavailable: {}", fault.kind());
-        return Ok(());
+        return Self::decline_popup(pipe, info.id);
       }
     };
+
     self.command(pipe, "Page.stopScreencast", json!({}))?;
-    let address = match info.url.filter(|url| !url.is_empty()) {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => <::std::string::String as ::core::convert::From<
-        &::core::primitive::str,
-      >>::from("about:blank"),
-    };
+    let address = info
+      .url
+      .reject(String::is_empty)
+      .map_or_else(|| "about:blank".to_owned(), core::convert::identity);
     self.openers.push(PageTarget {
       id: std::mem::replace(&mut self.target, info.id),
       session: std::mem::replace(&mut self.session, session),
       address: std::mem::replace(&mut self.address, address),
     });
-    self.event(&Event::Popup(true), None)?;
+    self.event(&Event::Update(PageUpdate::Popup(true)), None)?;
     self.page_changed(pipe)
   }
 
@@ -1891,14 +1881,16 @@ impl Chromium {
       .and_then(Value::as_str)
       .map_or(previous.address, str::to_owned);
     self.page_changed(pipe)?;
-    self.event(&Event::Popup(!self.openers.is_empty()), None)
+    self.event(
+      &Event::Update(PageUpdate::Popup(!self.openers.is_empty())),
+      None,
+    )
   }
 
-  fn page_changed(&mut self, pipe: &mut Pipe) -> io::Result<()> {
+  fn clear_page_requests(&mut self) -> Result<(), Never> {
     self.history = None;
     self.file_chooser = None;
     self.navigation_request = None;
-    self.title_request = None;
     let Ok(()) = self.clear_snapshot();
     let Ok(reader) = reading::Reading::initialize(&(), None);
     self.reader = reader.state;
@@ -1910,22 +1902,24 @@ impl Chromium {
       Delivery::Available => {}
     }
 
-    let viewport = self.viewport;
-    self.viewport = Size {
-      width: 1,
-      height: 1,
-    };
-    self.resize(pipe, viewport)?;
+    Ok(())
+  }
 
+  fn resume_painting(&mut self, pipe: &mut Pipe) -> io::Result<()> {
     match self.appearance {
       Appearance::Foreground { .. } => {
         self.command(pipe, "Page.bringToFront", json!({}))?;
-        self.start_screencast(pipe)?;
+        self.start_screencast(pipe)
       }
-      Appearance::Background => {}
+      Appearance::Background => Ok(()),
     }
+  }
 
-    self.event(&Event::Started, None)?;
+  fn page_changed(&mut self, pipe: &mut Pipe) -> io::Result<()> {
+    let Ok(()) = self.clear_page_requests();
+    self.apply_viewport(pipe, self.viewport)?;
+    self.resume_painting(pipe)?;
+    self.event(&Event::Load(LoadEvent::Started), None)?;
     self.event(&Event::Address(self.address.clone()), None)?;
     self.load_completed(pipe)
   }
@@ -1963,58 +1957,67 @@ impl Chromium {
     let size =
       console_core_portable_network_graphics_files::measured(&png).map_err(io::Error::other)?;
 
-    match FrameSize::from(
-      size.width > MAX_SIDE || size.height > MAX_SIDE || size != self.viewport,
-    ) {
-      FrameSize::Stale => return Ok(()),
-      FrameSize::Current => {}
-    }
+    let Ok(status) = self.frame_size(size);
 
+    match status {
+      FrameSize::Stale => Ok(()),
+      FrameSize::Current => self.deliver_frame(&png, size),
+    }
+  }
+
+  fn frame_size(&self, size: Size<u32>) -> Result<FrameSize, Never> {
+    Ok(FrameSize::from(
+      size.width > MAX_SIDE || size.height > MAX_SIDE || size != self.viewport,
+    ))
+  }
+
+  fn deliver_frame(&mut self, png: &[u8], size: Size<u32>) -> io::Result<()> {
     let picture =
-      console_core_portable_network_graphics_files::decoded(&png).map_err(io::Error::other)?;
+      console_core_portable_network_graphics_files::decoded(png).map_err(io::Error::other)?;
     let layout = FrameLayout::rgba(size)
       .map_err(|_invalid_layout| invalid("invalid Chromium frame dimensions"))?;
     let _pixels = layout
       .pixels(&picture.bytes)
       .map_err(|_wrong_buffer_length| invalid("Chromium sent a short frame"))?;
-    let frame_2 = console_browser_renderer::LocalRenderer::run(
-      console_browser_renderer::sealed(&picture.bytes),
-    )?;
-    self.event(&Event::Frame(size), Some(&frame_2))?;
+    let frame = console_browser_renderer::LocalRenderer::run(console_browser_renderer::sealed(
+      &picture.bytes,
+    ))?;
+    self.event(&Event::Frame(size), Some(&frame))?;
     self.frame = Delivery::WaitingForRelease(None);
-
     Ok(())
   }
 
   fn parent_request(&mut self, pipe: &mut Pipe) -> io::Result<()> {
-    let packet = console_browser_renderer::LocalRenderer::run(
-      console_browser_renderer::receive(self.channel.as_fd()),
+    let instruction = console_browser_renderer::LocalRenderer::run(
+      console_browser_renderer::instruction(self.channel.as_fd()),
     )?;
 
-    let () = packet
-      .frame
-      .is_none()
-      .then_some(())
-      .ok_or_else(|| invalid("an engine request carried memory"))?;
-
-    match packet.line.as_str() {
-      console_browser_renderer::RELEASED => {
-        match std::mem::replace(&mut self.frame, Delivery::Available) {
-          Delivery::WaitingForRelease(Some(frame)) => self.publish_frame(frame)?,
-          Delivery::Available | Delivery::WaitingForRelease(None) => {}
-        }
-      }
-      line => {
-        let Ok(request) = decoded_request(line);
-
-        match request {
-          Some(command) => self.control(pipe, command)?,
-          None => {}
-        }
-      }
+    match instruction {
+      Some(Instruction::Release) => self.release_frame(),
+      Some(Instruction::Command(command)) => self.control(pipe, command),
+      None => Ok(()),
     }
+  }
 
-    Ok(())
+  fn release_frame(&mut self) -> io::Result<()> {
+    match std::mem::replace(&mut self.frame, Delivery::Available) {
+      Delivery::WaitingForRelease(Some(frame)) => self.publish_frame(frame),
+      Delivery::Available | Delivery::WaitingForRelease(None) => Ok(()),
+    }
+  }
+}
+
+enum TabVisibility {
+  Shown,
+  Hidden,
+}
+
+impl From<bool> for TabVisibility {
+  fn from(visible: bool) -> Self {
+    match visible {
+      true => Self::Shown,
+      false => Self::Hidden,
+    }
   }
 }
 
@@ -2025,20 +2028,6 @@ pub(crate) fn pool_main<Channel: AsFd>(
 ) -> impl Effect<(), io::Error, Channel> {
   move |channel: &mut Channel| {
     LocalDebuggingTransport::run(host::shared(profile, diagnostics, channel.as_fd()))
-  }
-}
-
-enum DevtoolsTargetKind {
-  Other,
-  Page,
-}
-
-impl From<bool> for DevtoolsTargetKind {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Other,
-      false => Self::Page,
-    }
   }
 }
 

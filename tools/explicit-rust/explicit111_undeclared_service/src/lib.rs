@@ -304,6 +304,16 @@ impl<'tcx> LateLintPass<'tcx> for Explicit111UndeclaredService {
   ) {
     let tcx = cx.tcx;
     let mut bounds = Vec::new();
+    // A caller through the trait can see only the trait's promise. Check it
+    // independently of any limits on the implementation or its module.
+    let contract = tcx
+      .opt_associated_item(item.to_def_id())
+      .and_then(|method| method.trait_item_def_id());
+    if let Some(method) = contract
+      && let Some(allowed) = limit(tcx, method)
+    {
+      bounds.push((method, allowed));
+    }
     let mut current = Some(item.to_def_id());
     while let Some(id) = current {
       if (id == item.to_def_id() || tcx.def_kind(id) == DefKind::Mod)
@@ -334,7 +344,11 @@ impl<'tcx> LateLintPass<'tcx> for Explicit111UndeclaredService {
             chain.first().copied().unwrap_or(span),
             format!("service limit excludes `Service::{required}`"),
             |diagnostic| {
-              diagnostic.span_note(tcx.def_span(*owner), "limit declared here");
+              if Some(*owner) == contract {
+                diagnostic.note(format!("required by trait method `{}`", tcx.def_path_str(*owner)));
+              } else {
+                diagnostic.span_note(tcx.def_span(*owner), "limit declared here");
+              }
               for &step in chain {
                 diagnostic.span_note(step, "through this call");
               }

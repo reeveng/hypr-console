@@ -1,6 +1,7 @@
 //! A temporary keyboard selection for a layer that normally declines focus.
 
-use console_core_time::Duration;
+use console_core_time::ElapsedTime;
+use console_core_time::{Duration, DurationArithmetic};
 use std::ops::ControlFlow;
 use std::time::Instant;
 
@@ -135,8 +136,8 @@ impl<A: Copy + Eq> Selection<A> {
 
 fn acquisition_timeout(started: Instant, now: Instant) -> Result<Duration, Never> {
   Ok(match now.checked_duration_since(started) {
-    Some(elapsed) => ACQUIRE.saturating_sub(elapsed),
-    None => ACQUIRE.saturating_add(started.saturating_duration_since(now)),
+    Some(elapsed) => ACQUIRE.within_limits_subtract(elapsed),
+    None => ACQUIRE.within_limits_add(started.time_since_or_zero(now)),
   })
 }
 

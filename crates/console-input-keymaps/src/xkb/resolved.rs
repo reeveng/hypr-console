@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::Keycode;
 use crate::Keysym;
 use crate::ModifierIndex;
@@ -228,57 +229,49 @@ impl Written {
   }
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub(crate) enum BuiltInKeytype {
-  OneLevel,
-  Alphabetic,
-  Keypad,
-  TwoLevel,
-  FourLevelAlphabetic,
-  FourLevelSemialphabetic,
-  FourLevelKeypad,
-  FourLevel,
-}
-
-impl Variant for BuiltInKeytype {
-  const ALL: &'static [Self] = &[
-    BuiltInKeytype::OneLevel,
-    BuiltInKeytype::Alphabetic,
-    BuiltInKeytype::Keypad,
-    BuiltInKeytype::TwoLevel,
-    BuiltInKeytype::FourLevelAlphabetic,
-    BuiltInKeytype::FourLevelSemialphabetic,
-    BuiltInKeytype::FourLevelKeypad,
-    BuiltInKeytype::FourLevel,
-  ];
-
-  fn position(self) -> u32 {
-    match self {
-      BuiltInKeytype::OneLevel => 0,
-      BuiltInKeytype::Alphabetic => 1,
-      BuiltInKeytype::Keypad => 2,
-      BuiltInKeytype::TwoLevel => 3,
-      BuiltInKeytype::FourLevelAlphabetic => 4,
-      BuiltInKeytype::FourLevelSemialphabetic => 5,
-      BuiltInKeytype::FourLevelKeypad => 6,
-      BuiltInKeytype::FourLevel => 7,
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  allow(
+    explicit080_macro_budget,
+    reason = "A single list keeps the built-in key types, their positions and their XKB names together."
+  )
+)]
+macro_rules! built_in_keytypes {
+  ($($kind:ident => ($position:literal, $name:literal)),+ $(,)?) => {
+    #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+    pub(crate) enum BuiltInKeytype {
+      $($kind,)+
     }
-  }
+
+    impl Variant for BuiltInKeytype {
+      const ALL: &'static [Self] = &[$(Self::$kind,)+];
+
+      fn position(self) -> u32 {
+        match self {
+          $(Self::$kind => $position,)+
+        }
+      }
+    }
+
+    impl BuiltInKeytype {
+      pub(crate) const fn name(self) -> Result<&'static str, Never> {
+        Ok(match self {
+          $(Self::$kind => $name,)+
+        })
+      }
+    }
+  };
 }
 
-impl BuiltInKeytype {
-  pub(crate) const fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      BuiltInKeytype::OneLevel => "ONE_LEVEL",
-      BuiltInKeytype::Alphabetic => "ALPHABETIC",
-      BuiltInKeytype::Keypad => "KEYPAD",
-      BuiltInKeytype::TwoLevel => "TWO_LEVEL",
-      BuiltInKeytype::FourLevelAlphabetic => "FOUR_LEVEL_ALPHABETIC",
-      BuiltInKeytype::FourLevelSemialphabetic => "FOUR_LEVEL_SEMIALPHABETIC",
-      BuiltInKeytype::FourLevelKeypad => "FOUR_LEVEL_KEYPAD",
-      BuiltInKeytype::FourLevel => "FOUR_LEVEL",
-    })
-  }
+built_in_keytypes! {
+  OneLevel => (0, "ONE_LEVEL"),
+  Alphabetic => (1, "ALPHABETIC"),
+  Keypad => (2, "KEYPAD"),
+  TwoLevel => (3, "TWO_LEVEL"),
+  FourLevelAlphabetic => (4, "FOUR_LEVEL_ALPHABETIC"),
+  FourLevelSemialphabetic => (5, "FOUR_LEVEL_SEMIALPHABETIC"),
+  FourLevelKeypad => (6, "FOUR_LEVEL_KEYPAD"),
+  FourLevel => (7, "FOUR_LEVEL"),
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -396,7 +389,7 @@ impl GroupsRedirect {
       GroupsRedirect::Clamp => Redirect::Clamp,
       GroupsRedirect::Redirect(r) => {
         let Ok(raw) = r.raw();
-        Redirect::Fixed(raw.saturating_sub(1))
+        Redirect::Fixed(raw.within_limits_subtract(1))
       }
     })
   }

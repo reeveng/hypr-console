@@ -33,6 +33,7 @@
 //! A confirmed boot clears its rollback selection before committing the good
 //! record. A retry after either write can then finish the same confirmation.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 
 use console_core_iteration::{Step, iterate};
@@ -157,11 +158,31 @@ impl Machine for BootRecord {
         let Ok(()) = effects.offer(Effect::Remember(generation));
 
         Ok(State::Remembering(OneShot::Leave))
-      }
+      },
       (State::Clearing(_), Report::Selected(Err(fault))) => Ok(State::Finished(Err(fault))),
-      (State::Selecting, Report::Selected(result)) => Ok(State::Finished(result)),
-      (unchanged, _) => Ok(unchanged),
+      split_rest => handle_continued(split_rest.0, split_rest.1, effects),
     }
+  }
+}
+
+fn handle_continued(
+  state: State,
+  report: Report,
+  effects: &mut Queue<Effect>,
+) -> Result<State, Never> {
+  match (state, report) {
+    (State::Selecting, Report::Selected(result)) => Ok(State::Finished(result)),
+    split_rest => handle_continued_2(split_rest.0, split_rest.1, effects),
+  }
+}
+
+fn handle_continued_2(
+  state: State,
+  report: Report,
+  _effects: &mut Queue<Effect>,
+) -> Result<State, Never> {
+  match (state, report) {
+    (unchanged, _) => Ok(unchanged),
   }
 }
 
@@ -230,7 +251,7 @@ fn way_back(kept: &[Generation]) -> Result<Option<SnapshotNumber>, Never> {
     newest_first
       .into_iter()
       .take_while(|one| one.boot == Boot::Pending)
-      .filter_map(|one| one.before)
+      .flat_map(|one| one.before)
       .last(),
   )
 }
@@ -255,7 +276,7 @@ pub fn started(kept: &[Generation]) -> Result<Decided, Never> {
   match newest_3.boot {
     Boot::Good => Ok(NOTHING),
     Boot::Pending => {
-      let tries = newest_3.tries.saturating_add(1);
+      let tries = newest_3.tries.within_limits_add(1);
       let Ok(one_shot) = armed(kept, tries);
 
       Ok(Decided {
@@ -325,11 +346,11 @@ pub fn failed(kept: &[Generation]) -> Result<Decided, Never> {
 
 #[cfg(test)]
 mod tests {
-  use std::os::unix::process::ExitStatusExt;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::path::Path;
 
-  use rustix::io::Errno;
-  use rustix::process::{Signal, getpid, kill_process};
+  use console_operating_system::program_lifetime::LocalSignals;
+  use console_program_lifetime::Insistence;
 
   use super::*;
   use crate::generations::State;
@@ -432,14 +453,14 @@ mod tests {
       at: &Path,
       write: impl FnOnce() -> Result<(), Unapplied>,
     ) -> Result<(), Unapplied> {
-      let now = self.completed.get().saturating_add(1);
+      let now = self.completed.get().within_limits_add(1);
       let full = matches!(self.failure, Failure::DiskFullBefore(cut) if cut == now);
 
       match BootWrite::from(full) {
         BootWrite::Full => {
           let fault = console_core_atomic_writes::Unwritten::Filling(
             at.to_path_buf(),
-            std::io::Error::from(Errno::NOSPC),
+            std::io::Error::from(std::io::ErrorKind::StorageFull),
           );
 
           return Err(Unapplied::from(fault));
@@ -453,7 +474,7 @@ mod tests {
 
       match BootWriteInterruption::from(killed) {
         BootWriteInterruption::Killed => {
-          let _sent = kill_process(getpid(), Signal::KILL);
+          let _sent = LocalSignals::interrupt_current(Insistence::Insist);
           Err(Unapplied::BootRecordingStopped)
         }
         BootWriteInterruption::Continued => Ok(()),
@@ -566,7 +587,7 @@ mod tests {
               .env("CONSOLE_BOOT_RECORDING_CUT", cut.to_string())
               .stdout(std::process::Stdio::null()),
             )?;
-            assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
+            assert!(LocalSignals::interrupted_by(status, Insistence::Insist));
           }
           Failure::None => return Err(Box::from("missing injected failure")),
         }

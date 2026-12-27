@@ -4,6 +4,7 @@
 //! trailing bits. Unpadded decoding requires only alphabet characters.
 //! Display streams standard padded Base64 directly to the formatter.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -92,7 +93,7 @@ pub fn decode_padded(input: &[u8]) -> Result<Bytes, InvalidBase64> {
     [_, ..] => return Err(InvalidBase64(InvalidBase64Details::Padding)),
   }
 
-  let mut output = Vec::with_capacity(blocks.len().saturating_mul(3));
+  let mut output = Vec::with_capacity(blocks.len().within_limits_multiply(3));
 
   for &[first, second, rest @ ..] in blocks {
     let a = alphabet_value(first)?;
@@ -199,7 +200,7 @@ where
   pub fn feed(&mut self, input: &[u8]) -> Result<(), DecodeError<E>> {
     for &byte in input {
       match byte {
-        b'=' => self.padding_symbols = self.padding_symbols.saturating_add(1),
+        b'=' => self.padding_symbols = self.padding_symbols.within_limits_add(1),
         b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' => {}
         symbol => self.symbol(symbol)?,
       }
@@ -227,7 +228,7 @@ where
     self.bit_buffer = self.bit_buffer.wrapping_shl(6) | u32::from(value);
 
     match self.buffer_bit_length {
-      ..18 => self.buffer_bit_length = self.buffer_bit_length.saturating_add(6),
+      ..18 => self.buffer_bit_length = self.buffer_bit_length.within_limits_add(6),
       18.. => {
         let [_high, first, second, third] = self.bit_buffer.to_be_bytes();
 
@@ -283,7 +284,7 @@ impl fmt::Display for Encoded<'_> {
       }
 
       let Ok(group_count) = fixed_index(block.len());
-      let Ok(written) = index(group_count.saturating_mul(4));
+      let Ok(written) = index(group_count.within_limits_multiply(4));
       let portion = output.as_flattened().get(..written).ok_or(fmt::Error)?;
 
       write_ascii(to, portion)?;

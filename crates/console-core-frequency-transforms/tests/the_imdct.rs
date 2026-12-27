@@ -8,6 +8,8 @@
 //! Beside them the transform is held to the definition, summed directly in
 //! double precision, so the digests cannot agree on something that is wrong.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_frequency_transforms::{
   TransformError,
   mdct::{Imdct, Scale},
@@ -51,7 +53,7 @@ fn sparse([count, at]: [u32; 2]) -> Result<Vec<f32>, Never> {
 
 fn transformed(transform: &mut Imdct, spec: &[f32]) -> Result<Vec<f32>, TransformError> {
   let Ok(length) = index(spec.len());
-  let mut out = vec![7.0; length.saturating_mul(2).min(131072)];
+  let mut out = vec![7.0; length.within_limits_multiply(2).min(131072)];
 
   transform.imdct(spec, &mut out)?;
 
@@ -72,11 +74,11 @@ fn rows() -> Result<Vec<(String, u64)>, TransformError> {
     for &scale in scales {
       let mut transform = Imdct::new_scaled(n, Scale(scale))?;
       let Ok(first) = dense(u64::from(n), n);
-      let Ok(again) = dense(u64::from(n).saturating_add(1), n);
+      let Ok(again) = dense(u64::from(n).within_limits_add(1), n);
       let Ok(low) = sparse([n, 0]);
       let Ok(second) = sparse([n, 1]);
       let Ok(middle) = sparse([n, n.wrapping_shr(1)]);
-      let Ok(last) = sparse([n, n.saturating_sub(1)]);
+      let Ok(last) = sparse([n, n.within_limits_subtract(1)]);
 
       for (name, spec) in [
         ("dense", first),
@@ -109,12 +111,12 @@ fn every_size_transforms_as_it_did_before_the_rewrite() -> Result<(), TransformE
   let found = rows()?;
   let wrong: Vec<&str> = found
     .iter()
-    .filter(|(name, digest)| {
+    .reject(|(name, digest)| {
       GOLDEN
         .iter()
         .find(|(wanted, _)| wanted == name)
         .map(|(_, expected)| expected)
-        != Some(digest)
+        == Some(digest)
     })
     .map(|(name, _)| name.as_str())
     .collect();
@@ -130,7 +132,7 @@ fn analytic(spec: &[f32], n: u32, scale: Scale) -> Result<Vec<f64>, Never> {
   let step = PI / (2.0 * (2.0 * count));
 
   Ok(
-    (0..n.saturating_mul(2))
+    (0..n.within_limits_multiply(2))
       .map(|i| {
         let accumulated: f64 = spec
           .iter()
@@ -152,8 +154,8 @@ fn every_size_agrees_with_the_definition() -> Result<(), TransformError> {
   for n in [4u32, 8, 16, 32, 64, 256, 1024] {
     for scale in [
       1.0,
-      2.0 / f64::from(n.saturating_mul(2)).sqrt().powi(2),
-      (2.0 / f64::from(n.saturating_mul(2))).sqrt(),
+      2.0 / f64::from(n.within_limits_multiply(2)).sqrt().powi(2),
+      (2.0 / f64::from(n.within_limits_multiply(2))).sqrt(),
     ] {
       let Ok(spec) = dense(u64::from(n), n);
       let mut transform = Imdct::new_scaled(n, Scale(scale))?;

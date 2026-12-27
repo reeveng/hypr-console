@@ -11,6 +11,7 @@
 //! The damaged transcript was recorded from this reader. Its recovery is also checked against
 //! the clean stream ending before the damaged page, without a transcript as the answer.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_audio_decoding_interfaces::formats::{
   FormatOptions, FormatReader, GaplessPlayback, SeekMode, SeekTo, Track,
 };
@@ -386,7 +387,7 @@ fn counting_step(
   (mut reader, count): (OggReader, u32),
 ) -> Result<Step<(OggReader, u32), u32>, Never> {
   match reader.next_packet() {
-    Ok(_packet) => Ok(Step::Again((reader, count.saturating_add(1)))),
+    Ok(_packet) => Ok(Step::Again((reader, count.within_limits_add(1)))),
     Err(_ended) => Ok(Step::Halt(count)),
   }
 }

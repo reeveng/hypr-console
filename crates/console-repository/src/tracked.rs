@@ -11,6 +11,7 @@
 //! file whose name is not UTF-8 is still a file in the tree, and reading it
 //! lossily would hand a caller a path that does not exist.
 
+use console_core_iteration::reject::*;
 use std::ffi::OsStr;
 use std::fmt;
 use std::os::unix::ffi::OsStrExt;
@@ -71,7 +72,7 @@ fn read_tracked(root: &Path, programs: &mut impl Programs) -> Result<Vec<PathBuf
   done
     .stdout
     .split(|byte| *byte == 0)
-    .filter(|name| !name.is_empty())
+    .reject(|name| name.is_empty())
     .map(|name| {
       let path = PathBuf::from(OsStr::from_bytes(name));
 

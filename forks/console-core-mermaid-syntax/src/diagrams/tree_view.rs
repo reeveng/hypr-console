@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 #[cfg(feature = "editor-facts")]
@@ -384,7 +386,7 @@ fn parse_tree_view_input_controlled(
                 let field = parsed.fact.field;
                 let value = parsed.fact.value.clone();
                 #[cfg(feature = "editor-facts")]
-                if let Some(facts) = editor_facts.as_mut().filter(|_| demand.captures_rich()) {
+                if let Some(facts) = editor_facts.as_mut().reject(|_| !demand.captures_rich()) {
                     push_langium_common_editor_fact(facts, &parsed.fact, "tree view");
                 }
 
@@ -449,7 +451,7 @@ fn parse_tree_view_input_controlled(
         ) {
             Ok(Some(node)) => {
                 #[cfg(feature = "editor-facts")]
-                if let Some(facts) = editor_facts.as_mut().filter(|_| demand.captures_rich()) {
+                if let Some(facts) = editor_facts.as_mut().reject(|_| !demand.captures_rich()) {
                     push_tree_view_node_editor_facts(facts, &node);
                 }
                 nodes.push(node);
@@ -460,7 +462,7 @@ fn parse_tree_view_input_controlled(
                 let leading = statement
                     .line
                     .len()
-                    .saturating_sub(statement.line.trim_start().len());
+                    .within_limits_subtract(statement.line.trim_start().len());
                 let span = SourceSpan::new(
                     statement.line_start.wrapping_add(leading),
                     statement.line_start.wrapping_add(leading).wrapping_add(trimmed.len()),
@@ -511,7 +513,7 @@ fn tree_view_body_start_controlled(
             continue;
         }
 
-        let leading = visible.len().saturating_sub(visible.trim_start().len());
+        let leading = visible.len().within_limits_subtract(visible.trim_start().len());
         let span = SourceSpan::new(offset.wrapping_add(leading), offset.wrapping_add(leading).wrapping_add(trimmed.len()));
 
         let Some(trailing) = trimmed.strip_prefix("treeView-beta") else {
@@ -615,7 +617,7 @@ fn tree_view_input_to_model(
         arena[parent].children.push(idx);
         stack.push(idx);
 
-        if stack.len().saturating_sub(1) > MAX_DIAGRAM_NESTING_DEPTH {
+        if stack.len().within_limits_subtract(1) > MAX_DIAGRAM_NESTING_DEPTH {
             return Err(format!(
                 "treeView nesting depth exceeds {MAX_DIAGRAM_NESTING_DEPTH}"
             ));
@@ -649,7 +651,7 @@ fn arena_node_to_model(arena: &[ArenaNode], idx: usize) -> TreeViewNode {
             let children = node
                 .children
                 .iter()
-                .filter_map(|&child_idx| models.get_mut(child_idx).and_then(Option::take))
+                .flat_map(|&child_idx| models.get_mut(child_idx).and_then(Option::take))
                 .collect();
             models[node_idx] = Some(TreeViewNode {
                 id: node.id,
@@ -737,7 +739,7 @@ fn tree_view_line_view<'a>(
             return Ok(None);
         }
 
-        let content_offset = line.len().saturating_sub(rest.len());
+        let content_offset = line.len().within_limits_subtract(rest.len());
         return Ok(Some(TreeViewLineView {
             indent,
             content,
@@ -920,7 +922,7 @@ fn normalize_tree_view_node_name(
         (
             name,
             TREE_VIEW_DIRECTORY_NODE_TYPE.to_string(),
-            raw_selection_end.saturating_sub('/'.len_utf8()),
+            raw_selection_end.within_limits_subtract('/'.len_utf8()),
         )
     } else {
         (
@@ -1152,7 +1154,7 @@ fn is_tree_view_box_drawing_only(line: &str) -> bool {
 
 #[must_use]
 fn find_next_tree_view_annotation_start(s: &str, from: usize) -> Option<usize> {
-    for (idx, _) in s.char_indices().filter(|(idx, _)| *idx >= from) {
+    for (idx, _) in s.char_indices().reject(|(idx, _)| !(*idx >= from)) {
         let valid_class = s[idx..].starts_with(":::")
             && tree_view_class_name_end(s, skip_ascii_whitespace(s, ::core::primitive::usize::wrapping_add(idx, 3))).is_some();
 

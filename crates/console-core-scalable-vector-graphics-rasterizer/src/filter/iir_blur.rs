@@ -23,6 +23,7 @@
 //! Anisotropic Diffusion," SIAM J. on Numerical Analysis, vol. 31, no. 2,
 //! pp. 590-605, 1994.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{BlurDeviation, Error, ImageAxis, ImageRefMut};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -200,7 +201,7 @@ struct FilterLine<'a> {
 
 impl FilterLine<'_> {
   fn sample(&mut self, offset: u64) -> Result<Option<&mut f64>, Never> {
-    let Ok(location) = index(self.origin.saturating_add(offset.saturating_mul(self.step)));
+    let Ok(location) = index(self.origin.within_limits_add(offset.within_limits_multiply(self.step)));
 
     Ok(self.buffer.get_mut(location))
   }
@@ -227,7 +228,7 @@ impl FilterLine<'_> {
   }
 
   fn reverse(&mut self) -> Result<(), Never> {
-    let last = self.span.saturating_sub(1);
+    let last = self.span.within_limits_subtract(1);
     let Ok(final_sample) = self.sample(last);
     let mut previous = match final_sample {
       Some(final_sample_2) => *final_sample_2,

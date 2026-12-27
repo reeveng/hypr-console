@@ -158,11 +158,15 @@ fn integer_with_nonzero_bound(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
                 .trait_of_assoc(called)
                 .is_some_and(|which| cx.tcx.is_diagnostic_item(sym::Ord, which)));
     let nonzero = |operand| matches!(constants.eval(operand), Some(Constant::Int(value)) if value != 0);
-    if inherent_integer_method && method.as_str() == "saturating_mul" {
+    let shared_arithmetic = cx.tcx.crate_name(called.krate).as_str() == "console_core_arithmetic";
+    if (inherent_integer_method && method.as_str() == "saturating_mul")
+        || (shared_arithmetic && method.as_str() == "within_limits_multiply")
+    {
         return nonzero(left) && nonzero(right);
     }
-    let saturating_sum = inherent_integer_method && method.as_str() == "saturating_add";
-    (maximum || saturating_sum) && (nonzero(left) || nonzero(right))
+    let within_limits_sum = (inherent_integer_method && method.as_str() == "saturating_add")
+        || (shared_arithmetic && method.as_str() == "within_limits_add");
+    (maximum || within_limits_sum) && (nonzero(left) || nonzero(right))
 }
 
 fn fixed_array_copy(

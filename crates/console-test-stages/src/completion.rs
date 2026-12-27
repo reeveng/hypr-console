@@ -23,29 +23,43 @@ pub(crate) fn wait<C: Clock, M, E>(
 ) -> Result<Outcome, E> {
   let Ok(schedule) = Schedule::of(patience);
   let mut handed_2 = (handed, &mut question);
-  let found = console_waiting::Effect::run(
-    console_waiting::until_some_handed_result(
-      schedule,
-      &mut handed_2,
-      |(handed_3, question_2)| {
-        let Ok(stop) = interrupt();
+  let found = asked(schedule, &mut handed_2, &interrupt, clock)?;
 
-        match stop {
-          Stop::Requested => return Ok(Some(Outcome::RanOut)),
-          Stop::No => {}
-        }
+  finished(found)
+}
 
-        let ready = question_2(handed_3)?;
-
-        Ok(match ready {
-          Ready::Yes => Some(Outcome::Happened),
-          Ready::NotYet => None,
-        })
-      },
-    ),
+fn asked<C: Clock, M, E>(
+  schedule: Schedule,
+  handed: &mut (&mut M, &mut impl FnMut(&mut M) -> Result<Ready, E>),
+  interrupt: &impl Fn() -> Result<Stop, Never>,
+  clock: &mut C,
+) -> Result<Option<Outcome>, E> {
+  console_waiting::Effect::run(
+    console_waiting::until_some_handed_result(schedule, handed, |pair| step(pair, interrupt)),
     clock,
-  )?;
+  )
+}
 
+fn step<M, E>(
+  (handed, question): &mut (&mut M, &mut impl FnMut(&mut M) -> Result<Ready, E>),
+  interrupt: &impl Fn() -> Result<Stop, Never>,
+) -> Result<Option<Outcome>, E> {
+  let Ok(stop) = interrupt();
+
+  match stop {
+    Stop::Requested => return Ok(Some(Outcome::RanOut)),
+    Stop::No => {}
+  }
+
+  let ready = question(handed)?;
+
+  Ok(match ready {
+    Ready::Yes => Some(Outcome::Happened),
+    Ready::NotYet => None,
+  })
+}
+
+fn finished<E>(found: Option<Outcome>) -> Result<Outcome, E> {
   Ok(match found {
     Some(outcome) => outcome,
     None => Outcome::RanOut,
@@ -54,6 +68,7 @@ pub(crate) fn wait<C: Clock, M, E>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_waiting::clock::TestClock;
 
@@ -96,7 +111,7 @@ mod tests {
       &mut queries,
       Duration::from_secs(10),
       |queries_2| {
-        *queries_2 = queries_2.saturating_add(1);
+        *queries_2 = queries_2.within_limits_add(1);
 
         Ok::<_, Never>(match *queries_2 {
           1 => Ready::NotYet,
@@ -135,7 +150,7 @@ mod tests {
       &mut queries,
       Duration::from_secs(10),
       |queries_2| {
-        *queries_2 = queries_2.saturating_add(1);
+        *queries_2 = queries_2.within_limits_add(1);
 
         Ok::<_, Never>(Ready::NotYet)
       },

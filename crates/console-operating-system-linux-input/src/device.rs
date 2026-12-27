@@ -15,6 +15,8 @@
 //! read the pad is not told about the lid switch. A reader follows the
 //! descriptor’s mode. Polling callers set `nonblocking` before reading.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
@@ -70,8 +72,8 @@ impl Device {
     let name = path
       .parent()
       .zip(path.file_name())
-      .filter(|(parent, name)| {
-        *parent == Path::new(INPUT) && name.as_encoded_bytes().starts_with(NODE)
+      .reject(|(parent, name)| {
+        *parent != Path::new(INPUT) || !name.as_encoded_bytes().starts_with(NODE)
       })
       .map(|(_, name)| name)
       .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
@@ -126,7 +128,7 @@ impl Device {
     Ok(
       names
         .iter()
-        .filter_map(|name| {
+        .flat_map(|name| {
           let opened = directory
             .read_node(name.as_ref(), ReadMode::Blocking)
             .and_then(|file| Self::describe(&Path::new(INPUT).join(name), file));
@@ -261,9 +263,9 @@ fn set_in(bytes: &[u8]) -> Result<Vec<u16>, Never> {
     (0_u16..)
       .zip(bytes)
       .flat_map(|(at, byte)| {
-        (0..BYTE).filter_map(move |bit| match byte & 1_u8.wrapping_shl(u32::from(bit)) {
+        (0..BYTE).flat_map(move |bit| match byte & 1_u8.wrapping_shl(u32::from(bit)) {
           0 => None,
-          _ => Some(at.saturating_mul(BYTE).saturating_add(bit)),
+          _ => Some(at.within_limits_multiply(BYTE).within_limits_add(bit)),
         })
       })
       .collect(),

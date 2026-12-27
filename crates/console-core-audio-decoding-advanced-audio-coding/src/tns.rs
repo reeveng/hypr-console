@@ -5,6 +5,7 @@
 //! coefficients here, by the recursion the standard gives, before they are
 //! applied to the lines of the window they belong to.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::f32::consts;
 
 use console_core_audio_decoding_interfaces::errors::Result;
@@ -87,7 +88,7 @@ impl Filter {
       Resolution::Coarse => (3, 4),
     };
     let bits = match compress {
-      Bit::One => resolution_bits.saturating_sub(1),
+      Bit::One => resolution_bits.within_limits_subtract(1),
       Bit::Zero => resolution_bits,
     };
     let reflection = Reflection {
@@ -120,8 +121,8 @@ struct Reflection {
 
 impl Reflection {
   fn read<B: ReadBitsLtr>(&self, bs: &mut B) -> Result<[f32; 20]> {
-    let sign_mask = 1u8.wrapping_shl(self.bits.saturating_sub(1));
-    let negative_mask = !(1u8.wrapping_shl(self.bits).saturating_sub(1));
+    let sign_mask = 1u8.wrapping_shl(self.bits.within_limits_subtract(1));
+    let negative_mask = !(1u8.wrapping_shl(self.bits).within_limits_subtract(1));
     let base = f32::from(self.factor_base);
     let positive_factor = (base - 0.5) / consts::FRAC_PI_2;
     let negative_factor = (base + 0.5) / consts::FRAC_PI_2;
@@ -155,18 +156,18 @@ fn lpc(reflection: &[f32; 20], order: u32) -> Result<Coefficients> {
   let mut scratch = [0.0; 21];
 
   for stage in 1..=order {
-    let last = stage.saturating_sub(1);
+    let last = stage.within_limits_subtract(1);
     let latest = reflection.at(last)?;
 
     for i in 1..stage {
-      let earlier = coef.at(i.saturating_sub(1))?;
-      let mirrored = coef.at(stage.saturating_sub(i).saturating_sub(1))?;
+      let earlier = coef.at(i.within_limits_subtract(1))?;
+      let mirrored = coef.at(stage.within_limits_subtract(i).within_limits_subtract(1))?;
 
       scratch.put(i, earlier + latest * mirrored)?;
     }
 
     for j in 0..last {
-      let moved = scratch.at(j.saturating_add(1))?;
+      let moved = scratch.at(j.within_limits_add(1))?;
 
       coef.put(j, moved)?;
     }
@@ -254,16 +255,16 @@ impl Tns {
         let top = bottom;
         let filter = self.filters.cell((window, slot))?;
 
-        bottom = top.saturating_sub(filter.length);
+        bottom = top.within_limits_subtract(filter.length);
 
         match filter.order {
           0 => {}
           _ => {
-            let base = window.saturating_mul(128);
+            let base = window.within_limits_multiply(128);
             let low = bands.at(bottom.min(limit))?;
             let high = bands.at(top.min(limit))?;
 
-            filter.apply(base.saturating_add(low)..base.saturating_add(high), coeffs)?;
+            filter.apply(base.within_limits_add(low)..base.within_limits_add(high), coeffs)?;
           }
         }
       }
@@ -275,7 +276,7 @@ impl Tns {
   fn edge_count(bands: &[u32]) -> Result<u32> {
     let Ok(count) = fitted::<_, u32>(bands.len());
 
-    Ok(count.saturating_sub(1))
+    Ok(count.within_limits_subtract(1))
   }
 }
 
@@ -290,7 +291,7 @@ impl Filter {
   fn filter_upward(&self, span: std::ops::Range<u32>, coeffs: &mut Spectrum) -> Result<()> {
     for (done, line) in (0u32..).zip(span) {
       for tap in 0..self.order.min(done) {
-        let earlier = coeffs.at(line.saturating_sub(tap).saturating_sub(1))?;
+        let earlier = coeffs.at(line.within_limits_subtract(tap).within_limits_subtract(1))?;
         let predictor = self.coef.at(tap)?;
         let current = coeffs.at(line)?;
 
@@ -304,7 +305,7 @@ impl Filter {
   fn filter_downward(&self, span: std::ops::Range<u32>, coeffs: &mut Spectrum) -> Result<()> {
     for (done, line) in (0u32..).zip(span.rev()) {
       for tap in 0..self.order.min(done) {
-        let later = coeffs.at(line.saturating_add(tap).saturating_add(1))?;
+        let later = coeffs.at(line.within_limits_add(tap).within_limits_add(1))?;
         let predictor = self.coef.at(tap)?;
         let current = coeffs.at(line)?;
 

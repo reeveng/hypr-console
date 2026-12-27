@@ -1,6 +1,7 @@
 //! Collect a child’s output and status within a deadline and stream budgets.
 
-use console_core_time::Duration;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_time::{Duration, DurationArithmetic};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Output, Stdio};
@@ -34,6 +35,12 @@ const PIPE_POLL: Duration = Duration::from_millis(50);
 const EXIT_POLL: Duration = Duration::from_millis(10);
 const REMAINING_PASSES: u32 = 1024;
 
+#[doc = "Launch a configured command. The caller takes responsibility for reaping the child."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn start_command() -> impl Effect<Child, io::Error, Command> {
+  Command::spawn
+}
+
 #[doc = "Capture both streams within one deadline. Callers configure standard input."]
 #[must_use = "this effect does nothing until it is run"]
 pub fn capture_command(budget: CaptureBudget) -> impl Effect<Output, io::Error, Command> {
@@ -52,7 +59,7 @@ fn capture_with_stderr(
   stderr: Stdio,
 ) -> impl Effect<Output, io::Error, Command> {
   move |command: &mut Command| {
-    let child = command.stdout(Stdio::piped()).stderr(stderr).spawn()?;
+    let child = start_command().run(command.stdout(Stdio::piped()).stderr(stderr))?;
 
     collect_child(child, budget, &mut IgnoreOutput)
   }
@@ -64,7 +71,7 @@ pub fn command_status(
   time: Duration,
 ) -> impl Effect<std::process::ExitStatus, io::Error, Command> {
   move |command: &mut Command| {
-    let mut child = command.spawn()?;
+    let mut child = start_command().run(command)?;
     drop(child.stdin.take());
 
     match wait_child(&mut child, time) {
@@ -212,7 +219,7 @@ impl<P, Report: OutputReport> Reading<'_, P, Report> {
   fn pass(&mut self, try_wait: CheckExit<P>) -> io::Result<Drain> {
     let (status, passes) = match self.phase {
       ChildPhase::Running => {
-        let exited = try_wait(self.child)?;
+        let exited = crate::exit_observation(try_wait(self.child))?;
 
         match exited {
           Some(status) => (status, REMAINING_PASSES),
@@ -223,7 +230,7 @@ impl<P, Report: OutputReport> Reading<'_, P, Report> {
     };
     self.phase = ChildPhase::Exited {
       status,
-      passes: passes.saturating_sub(1),
+      passes: passes.within_limits_subtract(1),
     };
     let progress = self
       .capture
@@ -240,7 +247,7 @@ impl<P, Report: OutputReport> Reading<'_, P, Report> {
 
   fn read_while_running(&mut self) -> io::Result<Drain> {
     let Ok(elapsed) = SystemMonotonicClock::elapsed_since(self.started);
-    let remaining = self.budget.time.saturating_sub(elapsed);
+    let remaining = self.budget.time.within_limits_subtract(elapsed);
 
     match remaining {
       Duration::ZERO => {
@@ -376,7 +383,7 @@ impl Capture {
     let Ok(stored) = console_core_number_conversion::fixed_index(output.len());
     let Ok(incoming) = console_core_number_conversion::fixed_index(bytes.len());
 
-    match stored.saturating_add(incoming).cmp(&limit) {
+    match stored.within_limits_add(incoming).cmp(&limit) {
       std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
         output.extend_from_slice(bytes);
 
@@ -453,14 +460,14 @@ pub fn wait_child(child: &mut Child, time: Duration) -> io::Result<ExitStatus> {
   let Ok(started) = monotonic_now();
   let Ok(exit) = exit_descriptor(child);
   let waited = iterate(child, |pending| {
-    match pending.try_wait() {
+    match crate::exit_observation(pending.try_wait()) {
       Ok(Some(status)) => return Ok(Step::Halt(Ok(status))),
       Err(fault) => return Ok(Step::Halt(Err(fault))),
       Ok(None) => {}
     }
 
     let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
-    let remaining = time.saturating_sub(elapsed);
+    let remaining = time.within_limits_subtract(elapsed);
 
     match remaining {
       Duration::ZERO => Ok(Step::Halt(Err(io::Error::new(

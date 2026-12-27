@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 #[cfg(feature = "editor-facts")]
 use crate::family::EditorFactsDemand;
@@ -247,7 +248,7 @@ fn state_flat_documents_preserve_dividers_and_nested_semantic_order() {
         model
             .edges
             .iter()
-            .filter(|edge| edge.classes == "transition")
+            .reject(|edge| edge.classes != "transition")
             .map(|edge| edge.label.as_str())
             .collect::<Vec<_>>(),
         ["ready", "done", "next", ""]
@@ -256,7 +257,7 @@ fn state_flat_documents_preserve_dividers_and_nested_semantic_order() {
         model
             .nodes
             .iter()
-            .filter(|node| node.shape == "note")
+            .reject(|node| node.shape != "note")
             .count(),
         1
     );

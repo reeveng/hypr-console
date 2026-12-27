@@ -1,10 +1,5 @@
-# Rebuilding the font fixtures
+# Font fixtures
 
-```sh
-cargo run --locked -p console-development-tasks --example rebuild-font-fixtures
-```
-
-The runner installs the pinned FontTools and FreeType versions from
-`requirements.txt` in its virtual environment. It uses those implementations
-to compile fixture fonts and record reference outlines. Use `--venv PATH` to
-reuse an existing environment.
+The tests use the checked-in fonts and reference outlines. The original
+fixture generators used FontTools 4.60.2 and freetype-py 2.4.0.
+Keep source files and their reference data together when updating fixtures.

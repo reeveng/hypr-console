@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -120,7 +121,7 @@ fn render_class(layout: &str, node_style: &str) -> (String, Arc<FontRequests>) {
 fn class_html_final_labels_use_displayed_css_fonts_while_budget_probe_stays_root_first() {
     for layout in ["dagre", "elk"]
         .into_iter()
-        .filter(|layout| *layout != "elk" || cfg!(feature = "layout-elk"))
+        .reject(|layout| *layout == "elk" && !cfg!(feature = "layout-elk"))
     {
         let (svg, requests) = render_class(layout, "");
         assert!(

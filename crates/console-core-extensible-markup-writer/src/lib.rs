@@ -5,6 +5,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 extern crate alloc;
 
 use alloc::string::{FromUtf8Error, String};
@@ -257,7 +258,7 @@ impl XmlWriter {
         self.buf.push(b'\n');
 
         let Ok(depth) = fitted::<_, u64>(self.depth_stack.len());
-        let Ok(()) = self.write_indent(depth.saturating_sub(1), self.opt.indent);
+        let Ok(()) = self.write_indent(depth.within_limits_subtract(1), self.opt.indent);
         let Ok(()) = self.write_indent(1, self.opt.attributes_indent);
       }
     }
@@ -298,15 +299,15 @@ impl XmlWriter {
 
       match replacement {
         Some(replacement_2) => {
-          let Ok(range) = indices(at..at.saturating_add(1));
+          let Ok(range) = indices(at..at.within_limits_add(1));
 
           drop(self.buf.splice(range, replacement_2.iter().copied()));
 
           let Ok(length) = fitted::<_, u64>(replacement_2.len());
 
-          at = at.saturating_add(length);
+          at = at.within_limits_add(length);
         }
-        None => at = at.saturating_add(1),
+        None => at = at.within_limits_add(1),
       }
     }
 

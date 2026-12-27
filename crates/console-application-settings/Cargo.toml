@@ -49,8 +49,41 @@ path = "src/bin/console-hotkey.rs"
 name = "console-scale"
 path = "src/bin/console-scale.rs"
 
+[[bin]]
+name = "console-power"
+path = "src/bin/console-power.rs"
+
+[[bin]]
+name = "console-theme"
+path = "src/bin/console-theme.rs"
+
+[[bin]]
+name = "console-display"
+path = "src/bin/console-display.rs"
+
+[[bin]]
+name = "console-status-bar"
+path = "src/bin/console-status-bar.rs"
+
+[[bin]]
+name = "console-language"
+path = "src/bin/console-language.rs"
+
+[[bin]]
+name = "console-general"
+path = "src/bin/console-general.rs"
+
+[[bin]]
+name = "console-book-appearance"
+path = "src/bin/console-book-appearance.rs"
+
+[[bin]]
+name = "console-security"
+path = "src/bin/console-security.rs"
+
 [dependencies]
-console-operating-system-battery-local.workspace = true
+console-operating-system.workspace = true
+console-core-arithmetic.workspace = true
 console-operating-system-battery.workspace = true
 console-core-time.workspace = true
 console-application-settings-battery = { path = "../console-application-settings-battery" }
@@ -68,6 +101,9 @@ console-application-settings-status-bar = { path = "../console-application-setti
 console-application-settings-theme = { path = "../console-application-settings-theme" }
 console-application-settings-wallpaper = { path = "../console-application-settings-wallpaper" }
 console-battery.workspace = true
+console-battery-alert-settings.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 console-bus.workspace = true
 console-compositor.workspace = true
 console-core-arguments.workspace = true
@@ -85,17 +121,20 @@ console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-state-machine.workspace = true
 console-core-words.workspace = true
-console-events.workspace = true
+console-default-applications.workspace = true
+console-input-alphabets.workspace = true
+console-events-client.workspace = true
 console-home-screen.workspace = true
 console-input-event-devices.workspace = true
 console-lock-screen.workspace = true
 console-login-greeter.workspace = true
 console-login-pattern.workspace = true
 console-login-window.workspace = true
-console-night-light.workspace = true
-console-notifications.workspace = true
+console-night-light-client.workspace = true
+console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
+console-response-times.workspace = true
 console-screen.workspace = true
 console-sound-effects.workspace = true
 console-status-bar.workspace = true
@@ -106,7 +145,6 @@ serde_json = "1"
 [dev-dependencies]
 console-application-settings-controls = { path = "../console-application-settings-controls", features = ["testing"] }
 console-core-controls.workspace = true
-console-application-books.workspace = true
 console-default-applications.workspace = true
 console-response-times.workspace = true
 console-bluetooth-client = { workspace = true, features = ["written"] }

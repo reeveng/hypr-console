@@ -26,6 +26,7 @@
 //! one puts every other picker into `Closing` at once, which is what keeps a
 //! settings tab tapped from lighting beside the tab it is about to replace.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_compositor::Layer;
@@ -36,7 +37,7 @@ use console_core_state_machine::{
 };
 use console_onscreen::Up;
 
-use crate::settings::SettingsTab;
+use console_panel_user_interface::settings::SettingsTab;
 use crate::showing::{BarAction, Lit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -232,18 +233,15 @@ impl Panels {
     let up_2: BTreeSet<Panel> = up.iter().copied().collect();
     let arrived = up_2
       .iter()
-      .filter(|panel| !self.phases.contains_key(panel))
+      .reject(|panel| self.phases.contains_key(panel))
       .map(|panel| (*panel, Phase::Closed));
     let phases = self
       .phases
       .iter()
       .map(|(panel, phase)| (*panel, *phase))
       .chain(arrived)
-      .filter_map(|(panel, phase)| {
-        let standing = match Membership::from(up_2.contains(&panel)) {
-          Membership::Included => Up::OnScreen,
-          Membership::Excluded => Up::NotThere,
-        };
+      .flat_map(|(panel, phase)| {
+        let standing = up_2.get(&panel).map_or(Up::NotThere, |_| Up::OnScreen);
         let Ok(seen) = self.seen(panel, phase, standing, &up_2);
 
         match seen {
@@ -405,27 +403,13 @@ pub fn on_screen(layers: &[Layer], tab: Option<&str>) -> Result<Vec<Panel>, Neve
   Ok(
     named
       .into_iter()
-      .filter_map(|(panel, standing)| match standing {
+      .flat_map(|(panel, standing)| match standing {
         Up::OnScreen => Some(panel),
         Up::NotThere => None,
       })
       .chain(settings_tab)
       .collect(),
   )
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

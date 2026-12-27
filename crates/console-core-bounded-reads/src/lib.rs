@@ -14,6 +14,7 @@
 //! A line reserves space for its delimiter before appending. Its fragments
 //! survive temporary I/O failures. Clear it after consuming a complete line.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::io::{self, BufRead, Read};
 use std::string::FromUtf8Error;
 
@@ -99,7 +100,7 @@ impl Line {
     let Ok(total) = fixed_index(self.bytes.len());
     let too_long = ReadError::TooLong { limit: self.limit };
 
-    match total.saturating_add(incoming).cmp(&u64::from(self.limit)) {
+    match total.within_limits_add(incoming).cmp(&u64::from(self.limit)) {
       std::cmp::Ordering::Less => {}
       std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => return Err(too_long),
     }
@@ -109,7 +110,7 @@ impl Line {
     self.bytes.extend_from_slice(data);
 
     match part {
-      LinePart::Complete => input.consume(stop.saturating_add(1)),
+      LinePart::Complete => input.consume(stop.within_limits_add(1)),
       LinePart::Partial | LinePart::End => input.consume(stop),
     }
 
@@ -275,7 +276,7 @@ pub fn payload<Reader: Read + ?Sized>(limit: u32) -> impl Effect<Bytes, ReadErro
 fn read_payload(reader: impl Read, limit: u32) -> Result<Bytes, ReadError> {
   let budget = u64::from(limit).min(MAX_READ_BYTES);
   let Ok(allowed) = fitted::<_, u32>(budget);
-  let mut bounded = reader.take(budget.saturating_add(1));
+  let mut bounded = reader.take(budget.within_limits_add(1));
   let mut buffer = Vec::new();
 
   bounded.read_to_end(&mut buffer).map_err(ReadError::Io)?;

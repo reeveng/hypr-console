@@ -1,5 +1,6 @@
 //! Flowchart final viewBox/content-bounds preparation.
 
+use console_core_iteration::reject::*;
 use console_core_perfect_hash::collections::FixedMap;
 
 use super::super::timing::RenderTiming;
@@ -117,7 +118,7 @@ pub(in crate::svg::parity::flowchart) fn prepare_flowchart_rendered_bounds<'data
     if let Some(effects) = ctx
         .node_effects
         .get()
-        .filter(|plan| plan.has_paint_bounds())
+        .reject(|plan| !plan.has_paint_bounds())
     {
         for node in &layout.nodes {
             effects.include_bounds(
@@ -144,7 +145,7 @@ pub(in crate::svg::parity::flowchart) fn prepare_flowchart_rendered_bounds<'data
         ]
         .into_iter()
         .enumerate()
-        .filter_map(|(index, label)| label.map(|label_2| (index, label_2)))
+        .flat_map(|(index, label)| label.map(|label_2| (index, label_2)))
         {
 
 
@@ -209,7 +210,7 @@ pub(in crate::svg::parity::flowchart) fn prepare_flowchart_viewbox_bounds<'data>
 
     let diagram_title_2 = diagram_title
         .map(str::trim)
-        .filter(|t| !t.is_empty())
+        .reject(|t| t.is_empty())
         .map(str::to_owned);
 
     let mut bbox_min_x = base_bounds.min_x + ctx.tx;

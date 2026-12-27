@@ -30,8 +30,8 @@ use console_input_dictation::comparing::{
 };
 use console_input_dictation::{RECORDING_FORMAT, RECORDING_STOP_TIMEOUT};
 
-use console_operating_system_linux::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
-use console_operating_system_linux::program_runtime::{Clock, Interpreter};
+use console_operating_system::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
+use console_operating_system::program_runtime::{Clock, Interpreter};
 use console_program_contract::Event;
 
 const NOTHING_TIMED: u128 = 0;
@@ -366,8 +366,8 @@ fn main() -> ExitCode {
     job,
   };
   let mut machine = Machine { recording: None };
-  let Ok(code) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::program_runtime::run::<Compare, Machine>(
+  let Ok(code) = console_operating_system::Effect::run(
+    console_operating_system::program_runtime::run::<Compare, Machine>(
       COMMAND.name,
       &comparison,
     ),

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -376,7 +378,7 @@ fn requirement_palette_property(
         .split('}')
         .next()?
         .split(';')
-        .filter_map(|declaration| declaration.split_once(':'))
+        .flat_map(|declaration| declaration.split_once(':'))
         .find_map(|(name, value)| (name == property).then(|| value.to_owned()))
 }
 
@@ -390,12 +392,12 @@ fn assert_requirement_has_no_typed_paint_override(
         .descendants()
         .find(|node| node.attribute("id") == Some(node_id))
         .expect("visible Requirement paint node");
-    for path in node.descendants().filter(|node| node.has_tag_name("path")) {
+    for path in node.descendants().reject(|node| !node.has_tag_name("path")) {
         for (name, value) in path
             .attribute("style")
             .unwrap_or_default()
             .split(';')
-            .filter_map(|declaration| declaration.split_once(':'))
+            .flat_map(|declaration| declaration.split_once(':'))
         {
             if name.trim() == property {
                 assert_ne!(
@@ -584,12 +586,12 @@ fn requirement_title_static_fill_and_clear_override_text_fallback() {
         .unwrap();
     let baseline_title_fill = baseline_css
         .split('}')
-        .filter_map(|rule| rule.split_once('{'))
+        .flat_map(|rule| rule.split_once('{'))
         .find(|(selector, _)| selector.trim() == baseline_root_selector)
         .and_then(|(_, declarations)| {
             declarations
                 .split(';')
-                .filter_map(|declaration| declaration.split_once(':'))
+                .flat_map(|declaration| declaration.split_once(':'))
                 .find(|(property, _)| property.trim() == "fill")
                 .map(|(_, value)| value.trim())
         })
@@ -809,8 +811,8 @@ fn requirement_relation_paint_is_portable_for_lines_and_referenced_markers() {
                 );
                 let edges = document
                     .descendants()
-                    .filter(|node| {
-                        node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                    .reject(|node| {
+                        !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                     })
                     .collect::<Vec<_>>();
                 assert!(edges.len() >= 3, "ordinary, contains and self-loop paths");
@@ -1032,14 +1034,14 @@ fn requirement_svg_labels_cover_nodes_relationships_and_self_loop_anchors() {
             .expect("semantic node");
         assert_eq!(
             node.descendants()
-                .filter(|node| node.has_tag_name("foreignObject"))
+                .reject(|node| !node.has_tag_name("foreignObject"))
                 .count(),
             0,
             "{id}"
         );
         let labels: Vec<_> = node
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .collect();
         assert_eq!(
             labels.len(),
@@ -1058,8 +1060,8 @@ fn requirement_svg_labels_cover_nodes_relationships_and_self_loop_anchors() {
         .unwrap();
     let text = req
         .descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect::<String>();
     assert!(text.contains("Strong and emphasis & entity"), "{text}");
     for (word, property, value) in [
@@ -1075,7 +1077,7 @@ fn requirement_svg_labels_cover_nodes_relationships_and_self_loop_anchors() {
     }
     assert!(
         req.descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .all(|label| {
                 label
                     .attribute("style")
@@ -1103,12 +1105,12 @@ fn requirement_svg_labels_cover_nodes_relationships_and_self_loop_anchors() {
     );
     assert!(
         req.descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .all(|node| node.attribute("text-anchor").is_none())
     );
     let edge_labels: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("data-id").is_some())
+        .reject(|node| !node.has_tag_name("g") || node.attribute("data-id").is_none())
         .collect();
     assert!(!edge_labels.is_empty());
     for label in edge_labels {
@@ -1154,7 +1156,7 @@ fn requirement_default_labels_match_explicit_html_labels() {
         .unwrap();
     assert_eq!(
         req.descendants()
-            .filter(|node| node.has_tag_name("foreignObject"))
+            .reject(|node| !node.has_tag_name("foreignObject"))
             .count(),
         6
     );
@@ -1300,7 +1302,7 @@ fn requirement_svg_labels_measure_with_svg_mode_and_portable_typed_typography() 
     assert_eq!(
         calls
             .iter()
-            .filter(|call| call.operation == TextMeasurementOperation::Wrapped)
+            .reject(|call| call.operation != TextMeasurementOperation::Wrapped)
             .count(),
         0,
         "SVG labels use literal tspan bounds instead of generic wrapping"
@@ -1310,7 +1312,7 @@ fn requirement_svg_labels_measure_with_svg_mode_and_portable_typed_typography() 
         TextMeasurementOperation::TspanBBoxHeight,
         TextMeasurementOperation::CreateTextBBoxYOffset,
     ] {
-        let terminal_calls = calls.iter().filter(|call| call.operation == operation);
+        let terminal_calls = calls.iter().reject(|call| call.operation != operation);
         assert!(terminal_calls.clone().next().is_some(), "{operation:?}");
         assert!(terminal_calls.clone().all(|call| {
             call.style.font_family.as_deref() == Some(expected_font.as_str())
@@ -1429,7 +1431,7 @@ fn requirement_source_fonts_reach_node_measurement_and_retire_inherited_claims()
                     .with_text_measurement_policy(TextMeasurementPolicy::uniform(profile)),
             );
             let calls = calls.lock().unwrap();
-            let terminal_calls = calls.iter().filter(|call| call.is_terminal(html_labels));
+            let terminal_calls = calls.iter().reject(|call| !call.is_terminal(html_labels));
             assert!(terminal_calls.clone().next().is_some());
             assert!(
                 terminal_calls.clone().all(|call| {
@@ -1527,7 +1529,7 @@ fn requirement_source_font_faces_reach_measurement_and_override_name_defaults() 
                 let calls = calls.lock().unwrap();
                 let node_calls = calls
                     .iter()
-                    .filter(|call| call.is_terminal(html_labels) && call.style.font_size == 32.0)
+                    .reject(|call| !call.is_terminal(html_labels) || call.style.font_size != 32.0)
                     .map(|call| &call.style);
                 assert!(node_calls.clone().count() > 0);
                 let matches_source = |style: &&TextStyle| {
@@ -1563,13 +1565,13 @@ fn requirement_source_font_faces_reach_measurement_and_override_name_defaults() 
                     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
                     let multiline_labels = document
                         .descendants()
-                        .filter(|node| {
-                            node.has_tag_name("text")
-                                && node
+                        .reject(|node| {
+                            !node.has_tag_name("text")
+                                || !(node
                                     .children()
-                                    .filter(|row| row.has_tag_name("tspan"))
+                                    .reject(|row| !row.has_tag_name("tspan"))
                                     .count()
-                                    > 1
+                                    > 1)
                         })
                         .collect::<Vec<_>>();
                     assert!(
@@ -1579,7 +1581,7 @@ fn requirement_source_font_faces_reach_measurement_and_override_name_defaults() 
                     for label in multiline_labels {
                         for word in label
                             .descendants()
-                            .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+                            .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
                         {
                             let style = word.attribute("style").unwrap_or("").to_ascii_lowercase();
                             let first_row = word
@@ -1649,7 +1651,7 @@ fn requirement_svg_source_faces_override_markdown_but_html_keeps_child_faces() {
         let calls = calls.lock().unwrap();
         let node_calls = calls
             .iter()
-            .filter(|call| call.is_terminal(html_labels) && call.style.font_size == 32.0)
+            .reject(|call| !call.is_terminal(html_labels) || call.style.font_size != 32.0)
             .map(|call| &call.style);
         assert!(node_calls.clone().count() > 0);
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
@@ -1694,7 +1696,7 @@ fn requirement_svg_source_faces_override_markdown_but_html_keeps_child_faces() {
             }
             let words = document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+                .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
                 .collect::<Vec<_>>();
             assert!(
                 words
@@ -2191,7 +2193,7 @@ fn same_named_requirement_and_element_render_one_default_fill_terminal() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("id") == Some(node_id))
+            .reject(|node| node.attribute("id") != Some(node_id))
             .count(),
         1
     );
@@ -2214,7 +2216,7 @@ fn same_named_requirement_and_element_share_one_typed_fill_receipt() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("id") == Some(node_id))
+            .reject(|node| node.attribute("id") != Some(node_id))
             .count(),
         1
     );
@@ -2608,7 +2610,7 @@ fn requirement_source_styles_reject_css_injection_tokens() {
         .expect("unsafe Requirement node");
     let emitted_styles = requirement
         .descendants()
-        .filter_map(|node| node.attribute("style"))
+        .flat_map(|node| node.attribute("style"))
         .collect::<Vec<_>>()
         .join(";");
 
@@ -2927,7 +2929,7 @@ fn requirement_redux_fallback_palettes_yield_to_typed_paint() {
                         let expected = config["themeVariables"][channel]
                             .as_array()
                             .and_then(|colors| {
-                                colors.iter().filter_map(serde_json::Value::as_str).next()
+                                colors.iter().flat_map(serde_json::Value::as_str).next()
                             })
                             .expect("the matched source palette has a first color");
                         assert_eq!(palette_paint, expected, "{origin} {palette} {property}");
@@ -2966,7 +2968,7 @@ fn requirement_redux_fallback_palettes_yield_to_typed_paint() {
             assert!(
                 document
                     .descendants()
-                    .filter_map(|node| node.text())
+                    .flat_map(|node| node.text())
                     .any(|text| text.contains("Themed requirement"))
             );
             drop(document);
@@ -3058,7 +3060,7 @@ fn requirement_explicit_palette_arrays_own_only_valid_paint_channels() {
                         .as_array()
                         .unwrap()
                         .iter()
-                        .filter_map(serde_json::Value::as_str)
+                        .flat_map(serde_json::Value::as_str)
                     {
                         assert!(
                             !rendered.metadata().effective_config.as_value()["themeVariables"]
@@ -3092,7 +3094,7 @@ fn requirement_explicit_palette_arrays_own_only_valid_paint_channels() {
                         rendered.metadata().effective_config.as_value()["themeVariables"][channel]
                             .as_array()
                             .and_then(|colors| {
-                                colors.iter().filter_map(serde_json::Value::as_str).next()
+                                colors.iter().flat_map(serde_json::Value::as_str).next()
                             })
                             .expect("the explicit palette channel has a first final color");
                     assert_eq!(
@@ -3230,7 +3232,7 @@ fn requirement_palette_ownership_follows_each_visible_color_slot() {
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let terminals = document
         .descendants()
-        .filter(|node| node.attribute("id") == Some("requirement-theme-shared"))
+        .reject(|node| node.attribute("id") != Some("requirement-theme-shared"))
         .collect::<Vec<_>>();
     assert_eq!(terminals.len(), 1);
     assert_eq!(terminals[0].attribute("data-color-id"), Some("color-1"));
@@ -3749,20 +3751,20 @@ requirement "W<br/>WW WW" {
             node.has_tag_name("text")
                 && node
                     .children()
-                    .filter(|row| row.has_tag_name("tspan"))
+                    .reject(|row| !row.has_tag_name("tspan"))
                     .count()
                     == 2
                 && node
                     .descendants()
-                    .filter(|child| child.is_text())
-                    .filter_map(|child| child.text())
+                    .reject(|child| !child.is_text())
+                    .flat_map(|child| child.text())
                     .collect::<String>()
                     == "WWW WW"
         })
         .expect("two-row requirement name");
     let rows = label
         .children()
-        .filter(|row| row.has_tag_name("tspan"))
+        .reject(|row| !row.has_tag_name("tspan"))
         .collect::<Vec<_>>();
     let first_word = rows[0]
         .children()
@@ -3776,7 +3778,7 @@ requirement "W<br/>WW WW" {
     );
     let later_words = rows[1]
         .children()
-        .filter(|word| word.has_tag_name("tspan"))
+        .reject(|word| !word.has_tag_name("tspan"))
         .collect::<Vec<_>>();
     assert_eq!(later_words.len(), 2);
     for word in later_words {

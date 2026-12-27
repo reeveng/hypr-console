@@ -1,6 +1,7 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{BlurDeviation, Error, ImageAxis, ImageRefMut};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -73,10 +74,10 @@ fn box_radii(PixelDeviation(deviation): PixelDeviation) -> Result<Radii, Never> 
   let ideal_width = (sigma_variance / PASSES).sqrt() + 1.0;
   let Ok(floor) = toward_zero_u32(f64::from(ideal_width.floor()));
   let lower = match floor & 1 {
-    0 => floor.saturating_sub(1).max(1),
+    0 => floor.within_limits_subtract(1).max(1),
     _ => floor,
   };
-  let upper = lower.saturating_add(2);
+  let upper = lower.within_limits_add(2);
   let Ok(lower_width) = nearest_f32_from_u64(u64::from(lower));
   let ideal_count = (sigma_variance
     - PASSES * lower_width * lower_width
@@ -84,8 +85,8 @@ fn box_radii(PixelDeviation(deviation): PixelDeviation) -> Result<Radii, Never> 
     - 3.0 * PASSES)
     / (-4.0 * lower_width - 4.0);
   let Ok(short_passes) = toward_zero_u8(f64::from(ideal_count.round()));
-  let short_radius = ::core::primitive::u32::wrapping_div(lower.saturating_sub(1), 2);
-  let long_radius = ::core::primitive::u32::wrapping_div(upper.saturating_sub(1), 2);
+  let short_radius = ::core::primitive::u32::wrapping_div(lower.within_limits_subtract(1), 2);
+  let long_radius = ::core::primitive::u32::wrapping_div(upper.within_limits_subtract(1), 2);
 
   Ok([0_u8, 1, 2, 3, 4].map(|pass| {
     match ::core::cmp::PartialOrd::partial_cmp(&(pass), &(short_passes)) {
@@ -162,7 +163,7 @@ impl LineWindow {
       }
     }
 
-    let Ok(location) = index(self.origin.saturating_add(offset.saturating_mul(self.step)));
+    let Ok(location) = index(self.origin.within_limits_add(offset.within_limits_multiply(self.step)));
 
     Ok(source.get(location).copied())
   }
@@ -183,7 +184,7 @@ fn blur_line(window: LineWindow, input: &[Rgba8], output: &mut [Rgba8]) -> Resul
   }
 
   for position in 0..window.length {
-    let Ok(entering) = window.pixel(input, position.saturating_add(window.radius));
+    let Ok(entering) = window.pixel(input, position.within_limits_add(window.radius));
 
     match entering {
       Some(pixel) => {
@@ -192,7 +193,7 @@ fn blur_line(window: LineWindow, input: &[Rgba8], output: &mut [Rgba8]) -> Resul
       None => {}
     }
 
-    let leaving = position.checked_sub(window.radius.saturating_add(1));
+    let leaving = position.checked_sub(window.radius.within_limits_add(1));
 
     match leaving {
       Some(leaving_2) => {
@@ -211,7 +212,7 @@ fn blur_line(window: LineWindow, input: &[Rgba8], output: &mut [Rgba8]) -> Resul
     let Ok(location) = index(
       window
         .origin
-        .saturating_add(position.saturating_mul(window.step)),
+        .within_limits_add(position.within_limits_multiply(window.step)),
     );
     let Ok(color) = total.color(window.reciprocal);
 
@@ -230,7 +231,7 @@ struct PixelTotal([u64; 4]);
 impl PixelTotal {
   fn add(&mut self, pixel: Rgba8) -> Result<(), Never> {
     for (total, channel) in self.0.iter_mut().zip(pixel) {
-      *total = total.saturating_add(u64::from(channel));
+      *total = total.within_limits_add(u64::from(channel));
     }
 
     Ok(())
@@ -238,7 +239,7 @@ impl PixelTotal {
 
   fn remove(&mut self, pixel: Rgba8) -> Result<(), Never> {
     for (total, channel) in self.0.iter_mut().zip(pixel) {
-      *total = total.saturating_sub(u64::from(channel));
+      *total = total.within_limits_subtract(u64::from(channel));
     }
 
     Ok(())

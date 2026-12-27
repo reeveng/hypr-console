@@ -88,7 +88,7 @@ impl<'a> TreeViewConfigView<'a> {
             .map(|values| {
                 values
                     .iter()
-                    .filter_map(|(key_2, value)| {
+                    .flat_map(|(key_2, value)| {
                         value.as_str().map(|value_2| (key_2.clone(), value_2.to_string()))
                     })
                     .collect()

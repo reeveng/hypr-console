@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use crate::diagram_theme::{ResolvedStyleProperty, ThemeTarget};
@@ -129,7 +130,7 @@ impl ClassThemeOutcomes {
 
         self.summary.diagram_title_visible = visible;
         self.summary.diagram_title_paint = selected
-            .filter(|_| visible)
+            .reject(|_| !visible)
             .map(|(rule, style)| (rule, emitted_style == Some(style)));
     }
 

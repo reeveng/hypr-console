@@ -1,5 +1,7 @@
 #![allow(clippy::needless_range_loop)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::{FcoseRandom, NoopWorkControl, SimEdge, SimNode, WorkControl};
 use crate::WorkFailure;
 
@@ -136,7 +138,7 @@ pub(super) fn apply_spectral_start_positions<W: WorkControl + ?Sized>(
 
             let ideal = match edges
                 .iter()
-                .filter(|edge| edge.a < n_real && edge.b < n_real)
+                .reject(|edge| !(edge.a < n_real) || !(edge.b < n_real))
                 .map(|e| e.ideal_length)
                 .find(|v| v.is_finite() && *v > 0.0) {
                 ::core::option::Option::Some(option_value) => option_value,
@@ -500,7 +502,7 @@ fn build_transformed_adjacency(
     for (leaf, node) in nodes.iter().enumerate() {
         parent_element[leaf] = match node
             .parent
-            .filter(|parent| *parent < compound_count)
+            .reject(|parent| !(*parent < compound_count))
             .map(|parent| n_real.wrapping_add(parent)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => root_element,
@@ -509,7 +511,7 @@ fn build_transformed_adjacency(
 
     for (compound, parent) in compound_parent.iter().copied().enumerate() {
         parent_element[n_real.wrapping_add(compound)] = match parent
-            .filter(|parent_2| *parent_2 < compound_count)
+            .reject(|parent_2| !(*parent_2 < compound_count))
             .map(|parent_3| n_real.wrapping_add(parent_3)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => root_element,
@@ -578,7 +580,7 @@ fn build_transformed_adjacency(
 
     let mut compounds_deep_first: Vec<usize> = (0..compound_count).collect();
     compounds_deep_first
-        .sort_by_key(|compound| std::cmp::Reverse(depth[n_real.saturating_add(*compound)]));
+        .sort_by_key(|compound| std::cmp::Reverse(depth[n_real.within_limits_add(*compound)]));
 
 
 
@@ -588,7 +590,7 @@ fn build_transformed_adjacency(
 
     for (leaf, node) in nodes.iter().enumerate() {
         let parent = {
-            let optional_parent = node.parent.filter(|parent| *parent < compound_count);
+            let optional_parent = node.parent.reject(|parent| !(*parent < compound_count));
 
             match optional_parent {
                 Some(matched_parent) => matched_parent,
@@ -838,7 +840,7 @@ fn direct_child_below(
     depth: &[usize],
     ancestors: &[Vec<usize>],
 ) -> usize {
-    let steps = depth[leaf].saturating_sub(depth[scope]).saturating_sub(1);
+    let steps = depth[leaf].within_limits_subtract(depth[scope]).within_limits_subtract(1);
     lift_element(leaf, steps, ancestors)
 }
 
@@ -1013,7 +1015,7 @@ fn bfs_fill_column(
                 ::core::primitive::bool::then_some(dist[u] == -1, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    dist[u] = dist[v].saturating_add(1);
+                    dist[u] = dist[v].within_limits_add(1);
                     q.push_back(u);
                 },
                 ::core::option::Option::None => {},
@@ -1530,8 +1532,8 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
     let wantu = true;
     let wantv = true;
 
-    let nct = (m.saturating_sub(1)).min(n);
-    let nrt = (n.saturating_sub(2)).min(m);
+    let nct = (m.within_limits_subtract(1)).min(n);
+    let nrt = (n.within_limits_subtract(2)).min(m);
 
     let k_max = nct.max(nrt);
 
@@ -1749,7 +1751,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
 
                         u[kk][kk] += 1.0;
 
-                        for i in 0..kk.saturating_sub(1) {
+                        for i in 0..kk.within_limits_subtract(1) {
                             u[i][kk] = 0.0;
                         }
                     },
@@ -2068,7 +2070,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     e[ju.wrapping_add(1)] *= cs;
 
                     match {
-                        ::core::primitive::bool::then_some(wantu && (j as usize) < m.saturating_sub(1), ())
+                        ::core::primitive::bool::then_some(wantu && (j as usize) < m.within_limits_subtract(1), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             for i in 0..m {
@@ -2127,7 +2129,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     s.swap(ku_2, ku_2.wrapping_add(1));
 
                     match {
-                        ::core::primitive::bool::then_some(wantv && (k as usize) < n.saturating_sub(1), ())
+                        ::core::primitive::bool::then_some(wantv && (k as usize) < n.within_limits_subtract(1), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             for i in 0..n {
@@ -2138,7 +2140,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     }
 
                     match {
-                        ::core::primitive::bool::then_some(wantu && (k as usize) < m.saturating_sub(1), ())
+                        ::core::primitive::bool::then_some(wantu && (k as usize) < m.within_limits_subtract(1), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             for i in 0..m {

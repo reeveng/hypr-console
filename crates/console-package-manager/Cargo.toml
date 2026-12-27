@@ -17,6 +17,7 @@ system = ["dep:console-package-manager-pacman"]
 tools = ["dep:console-core-never", "dep:console-package-manager-mise", "dep:console-repository"]
 
 [dependencies]
+console-core-iteration.workspace = true
 console-program-lifetime.workspace = true
 console-core-atomic-writes = { workspace = true, optional = true }
 console-core-external-programs = { workspace = true, optional = true }

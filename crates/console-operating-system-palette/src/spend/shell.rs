@@ -23,6 +23,7 @@ pub fn spend(palette: &Palette) -> Result<String, Short> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::spend::tests::blossom;
   use std::error::Error;
@@ -32,7 +33,7 @@ mod tests {
     let palette = blossom()?;
     let spent = spend(&palette)?;
 
-    for line in spent.lines().filter(|line| line.contains('=')) {
+    for line in spent.lines().reject(|line| !line.contains('=')) {
       let (name, _) = line.split_once('=').ok_or("an assignment")?;
       assert!(!name.ends_with(' '), "{line:?} pads before the equals sign");
       assert!(!name.starts_with(' '), "{line:?} is indented");
@@ -49,7 +50,7 @@ mod tests {
     for name in ROLES {
       let assigned: Vec<&str> = sh
         .lines()
-        .filter(|line| line.starts_with(&format!("{name}=")))
+        .reject(|line| !line.starts_with(&format!("{name}=")))
         .collect();
       assert_eq!(assigned.len(), 1, "{name} is assigned as {assigned:?}");
     }
@@ -62,7 +63,7 @@ mod tests {
     let palette = blossom()?;
     let spent = spend(&palette)?;
 
-    for line in spent.lines().filter(|line| line.contains('=')) {
+    for line in spent.lines().reject(|line| !line.contains('=')) {
       let (_, value) = line.split_once('=').ok_or("an assignment")?;
       assert_eq!(value.len(), 6, "{line:?}");
       assert!(

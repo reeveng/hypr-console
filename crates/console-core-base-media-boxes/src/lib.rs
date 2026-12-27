@@ -19,6 +19,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 mod codes;
@@ -126,7 +128,7 @@ impl BoxHeader {
       UserTypeField::Absent => None,
     };
 
-    match size.filter(|total| *total < required) {
+    match size.reject(|total| *total >= required) {
       Some(smaller) => Err(BoxError::InvalidSize {
         kind: opening.kind,
         size: smaller,

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::{
     CssOverridePolicy, CssOverridePostprocessor, GitGraphBranchLabelBaselinePostprocessor,
     RootBackgroundPostprocessor, ScopedCssPostprocessor, SvgPipeline, SvgPipelinePreset,
@@ -49,7 +50,7 @@ impl SvgOutputPolicy {
         match self
             .root_background_color
             .as_deref()
-            .filter(|color| !color.trim().is_empty()) {
+            .reject(|color| color.trim().is_empty()) {
             Some(color) => {
                 pipeline.push_postprocessor_preserving_prepared_math(RootBackgroundPostprocessor::new(
                     color.trim(),
@@ -61,7 +62,7 @@ impl SvgOutputPolicy {
         match self
             .scoped_css
             .as_deref()
-            .filter(|css| !css.trim().is_empty()) {
+            .reject(|css| css.trim().is_empty()) {
             Some(css) => {
                 pipeline.push_postprocessor(
                     ScopedCssPostprocessor::new(css.to_string())

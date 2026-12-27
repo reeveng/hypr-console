@@ -1,30 +1,36 @@
 //! Music Library actions for the named conversion job.
 
 use console_core_never::Never;
-use console_notifications::Application;
-use console_operating_system_linux::program_runtime::background_job::queue::MUSIC;
-use console_panel_user_interface::background_job::{Submission, job_row, scheduled, status};
+use console_notifications_client::Application;
+use console_panel_user_interface::background_job::{Snapshot, Submission, job_row, unavailable};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Row, Showing, Subject, YET,
 };
 use console_panel_user_interface::tasks::STOP;
+use console_program_contract::background_job::MUSIC;
 use console_program_contract::background_job::{Action, Outcome, Pausable, Status, Work};
 
 const MUSIC_LIBRARY: Application = Application("Music Library");
 
-pub(super) fn row() -> Result<Row, Never> {
-  let Ok(entries) = console_panel_user_interface::background_job::LocalJobs::run(scheduled());
+pub(super) fn row(snapshot: &Snapshot) -> Result<Row, Never> {
+  let listing = match snapshot {
+    Snapshot::Ready(listing) => listing,
+    Snapshot::Empty | Snapshot::Reading(_) | Snapshot::Failed { .. } => {
+      return unavailable();
+    }
+  };
 
-  match entries
-    .iter()
-    .find(|entry| entry.work == Work::ConvertMusic)
-  {
-    Some(entry) => return job_row(entry),
-    None => {}
-  }
-
-  let Ok(job) =
-    console_core_state_machine::portable::Effect::run(status(MUSIC), &mut Default::default());
+  let job = match (
+    listing
+      .entries
+      .iter()
+      .find(|entry| entry.work == Work::ConvertMusic),
+    listing.named,
+  ) {
+    (Some(entry), _) => return job_row(entry),
+    (None, None) => return unavailable(),
+    (None, Some(status)) => status,
+  };
 
   match job {
     Status::Idle | Status::Finished { .. } => {
@@ -92,4 +98,27 @@ fn start(showing: &dyn Showing) -> Result<(), Never> {
     application: MUSIC_LIBRARY,
     failure: "Could not start Music Library conversion",
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_panel_user_interface::background_job::Listing;
+
+  #[test]
+  fn an_unconfirmed_conversion_never_offers_to_start_or_stop() {
+    let Ok(listing) = Listing {
+      entries: Vec::new(),
+      active: Vec::new(),
+      named: Some(Status::Idle),
+    }.retain();
+    let current = Snapshot::Ready(listing);
+    let Ok(idle) = row(&current);
+    assert!(idle.does.is_some());
+    let mut state = current;
+    let Ok(()) = state.begin();
+    let Ok(()) = state.resolve(Err(std::io::ErrorKind::PermissionDenied));
+    let Ok(unknown) = row(&state);
+    assert!(unknown.does.is_none() && unknown.more.is_none());
+  }
 }

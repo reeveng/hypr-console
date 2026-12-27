@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(test)]
 use crate::RenderResourcePolicy;
 use crate::model::{Bounds, SankeyDiagramLayout, SankeyLinkLayout, SankeyNodeLayout};
@@ -15,8 +16,8 @@ fn sankey_layout_work_units(model: &SankeyDiagramModel) -> usize {
     let nodes = model.graph.nodes.len();
     let links = model.graph.links.len();
     let base_work = nodes
-        .saturating_add(links)
-        .saturating_mul(SANKEY_BASE_LAYOUT_PASSES.saturating_add(SANKEY_RELAXATION_ITERATIONS));
+        .within_limits_add(links)
+        .within_limits_multiply(SANKEY_BASE_LAYOUT_PASSES.within_limits_add(SANKEY_RELAXATION_ITERATIONS));
 
 
 
@@ -28,23 +29,23 @@ fn sankey_layout_work_units(model: &SankeyDiagramModel) -> usize {
     for link in &model.graph.links {
         source_degrees
             .entry(link.source.as_str())
-            .and_modify(|degree| *degree = degree.saturating_add(1))
+            .and_modify(|degree| *degree = degree.within_limits_add(1))
             .or_insert(1);
         target_degrees
             .entry(link.target.as_str())
-            .and_modify(|degree| *degree = degree.saturating_add(1))
+            .and_modify(|degree| *degree = degree.within_limits_add(1))
             .or_insert(1);
     }
 
     let adjacency_scan_work = model.graph.links.iter().fold(0usize, |total, link| {
-        total.saturating_add(
+        total.within_limits_add(
             match source_degrees
                 .get(link.source.as_str())
                 .copied() {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
             }
-                .saturating_add(
+                .within_limits_add(
                     match target_degrees
                         .get(link.target.as_str())
                         .copied() {
@@ -55,9 +56,9 @@ fn sankey_layout_work_units(model: &SankeyDiagramModel) -> usize {
         )
     });
     let relaxation_scan_work =
-        adjacency_scan_work.saturating_mul(SANKEY_RELAXATION_ITERATIONS.saturating_mul(2));
+        adjacency_scan_work.within_limits_multiply(SANKEY_RELAXATION_ITERATIONS.within_limits_multiply(2));
 
-    base_work.saturating_add(relaxation_scan_work)
+    base_work.within_limits_add(relaxation_scan_work)
 }
 
 use std::cmp::Ordering;
@@ -116,7 +117,7 @@ fn compute_node_depths(nodes: &mut [Node], links: &[Link]) -> Result<()> {
     let mut queue = remaining_incoming
         .iter()
         .enumerate()
-        .filter_map(|(index, &incoming)| (incoming == 0).then_some(index))
+        .flat_map(|(index, &incoming)| (incoming == 0).then_some(index))
         .collect::<VecDeque<_>>();
     let mut processed = 0usize;
 
@@ -126,7 +127,7 @@ fn compute_node_depths(nodes: &mut [Node], links: &[Link]) -> Result<()> {
 
         for &link_index in &nodes[source].source_links {
             let target = links[link_index].target;
-            nodes[target].depth = nodes[target].depth.max(depth.saturating_add(1));
+            nodes[target].depth = nodes[target].depth.max(depth.within_limits_add(1));
 
             match (1, &mut remaining_incoming[target]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
@@ -153,7 +154,7 @@ fn compute_node_heights(nodes: &mut [Node], links: &[Link]) -> Result<()> {
     let mut queue = remaining_outgoing
         .iter()
         .enumerate()
-        .filter_map(|(index, &outgoing)| (outgoing == 0).then_some(index))
+        .flat_map(|(index, &outgoing)| (outgoing == 0).then_some(index))
         .collect::<VecDeque<_>>();
     let mut processed = 0usize;
 
@@ -163,7 +164,7 @@ fn compute_node_heights(nodes: &mut [Node], links: &[Link]) -> Result<()> {
 
         for &link_index in &nodes[target].target_links {
             let source = links[link_index].source;
-            nodes[source].height = nodes[source].height.max(height.saturating_add(1));
+            nodes[source].height = nodes[source].height.max(height.within_limits_add(1));
 
             match (1, &mut remaining_outgoing[source]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 

@@ -27,6 +27,7 @@
 //! it took longer than a frame lasts. The three planes are drawn on cores of
 //! their own, counted once by whoever draws many pictures.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
@@ -131,7 +132,7 @@ fn weights(colour: Colour, height: u32) -> Result<Weights, Never> {
 #[inline(always)]
 fn channel(value: i32) -> Result<u8, Never> {
   let [low, ..] = value
-    .saturating_add(HALF)
+    .within_limits_add(HALF)
     .wrapping_shr(FRACTION)
     .clamp(0, 255)
     .to_le_bytes();
@@ -180,7 +181,7 @@ impl Sample for u16 {
   #[inline(always)]
   fn eight(self, depth: u32) -> u8 {
     let [low, ..] = self
-      .wrapping_shr(depth.saturating_sub(8))
+      .wrapping_shr(depth.within_limits_subtract(8))
       .min(255)
       .to_le_bytes();
 
@@ -199,7 +200,7 @@ fn scaled_down(at: u32, sides: (u32, u32)) -> Result<u32, Never> {
   let (chroma, whole) = sides;
 
   let scaled = match u64::from(at)
-    .saturating_mul(u64::from(chroma))
+    .within_limits_multiply(u64::from(chroma))
     .checked_div(u64::from(whole))
   {
     Some(scaled) => scaled,
@@ -286,17 +287,17 @@ fn drawn<T: Sample>(
   let [luma, blue, red] = planes;
   let Ok(area) = index(
     u64::from(stored.width)
-      .saturating_mul(u64::from(stored.height))
-      .saturating_mul(4),
+      .within_limits_multiply(u64::from(stored.height))
+      .within_limits_multiply(4),
   );
 
-  match (area, area.cmp(&luma.len().saturating_mul(4))) {
+  match (area, area.cmp(&luma.len().within_limits_multiply(4))) {
     (0, _) | (_, Ordering::Greater) => return Ok(Vec::new()),
     (_, Ordering::Equal | Ordering::Less) => {}
   }
 
-  let Ok(line) = index(u64::from(stored.width).saturating_mul(4));
-  let mut rgba = vec![0u8; area.min(luma.len().saturating_mul(4))];
+  let Ok(line) = index(u64::from(stored.width).within_limits_multiply(4));
+  let mut rgba = vec![0u8; area.min(luma.len().within_limits_multiply(4))];
   let Ok(weights) = weights(colour, stored.height);
   let colouring = Colouring {
     matrix: colour.matrix,
@@ -462,7 +463,7 @@ fn coloured_at(
 ) -> Result<Vec<u8>, Never> {
   let [luma, blue, red] = planes;
   let Ok(weights) = weights(colour, tall);
-  let Ok(area) = index(u64::from(made.width).saturating_mul(u64::from(made.height)));
+  let Ok(area) = index(u64::from(made.width).within_limits_multiply(u64::from(made.height)));
 
   let mut rgba = [0, 0, 0, u8::MAX].repeat(area.min(luma.len()));
   let pixels = rgba.as_chunks_mut::<4>().0.iter_mut();
@@ -565,6 +566,7 @@ impl Picture {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -707,7 +709,7 @@ mod tests {
       turn: Turn::Upright,
     };
     let Ok(one) = Cores::one();
-    let several = std::num::NonZeroU32::MIN.saturating_add(2);
+    let several = std::num::NonZeroU32::MIN.within_limits_add(2);
     let Ok(three) = Cores::limited(several);
     let Ok(serial) = picture.color_pixels_at(chroma, one);
     let Ok(parallel) = picture.color_pixels_at(chroma, three);

@@ -1,5 +1,6 @@
 
 
+use console_core_iteration::reject::*;
 use string_cache::DefaultAtom;
 
 fn main() {
@@ -9,7 +10,7 @@ fn main() {
     for word in text.split_whitespace() {
         let seen_before = interned_stuff
             .iter()
-            .filter(|interned_word| interned_word == &word)
+            .reject(|interned_word| interned_word != &word)
             .count();
         if seen_before > 0 {
             println!(r#"Seen the word "{}" {} times"#, word, seen_before);

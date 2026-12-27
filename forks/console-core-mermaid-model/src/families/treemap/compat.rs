@@ -1,5 +1,6 @@
 //! Bounded Mermaid-compatible JSON projection of completed Treemap data.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(test)]
 use super::TreemapDiagramModel;
 use super::{TreemapClassDef, TreemapDiagramRenderModel, TreemapNode, TreemapOutputPresence};
@@ -128,7 +129,7 @@ fn project_prepared_controlled(
             Some(children) => {
                 for &child in children.iter().rev() {
                     control.checkpoint()?;
-                    stack.push((child, level.saturating_add(1)));
+                    stack.push((child, level.within_limits_add(1)));
                 }
             },
             ::core::option::Option::None => {},
@@ -214,39 +215,39 @@ fn estimate_compatibility_json_bytes(
     let mut total = 2usize;
     let field_count = 8usize;
 
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "type",
         json_string_serialized_bytes(meta.diagram_type),
     ));
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "title",
         json_optional_string_bytes(model.title.as_deref()),
     ));
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "accTitle",
         json_optional_string_bytes(model.acc_title.as_deref()),
     ));
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "accDescr",
         json_optional_string_bytes(model.acc_descr.as_deref()),
     ));
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "root",
         estimate_nested_node_tree_bytes(model, class_style_bytes, control)?,
     ));
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "nodes",
         estimate_flat_node_array_bytes(model, class_style_bytes, control)?,
     ));
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "classes",
         estimate_classes_value_bytes(&model.classes, control)?,
     ));
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "config",
         json_value_serialized_bytes(meta.config.as_value(), control)?,
     ));
-    total = total.saturating_add(field_count.saturating_sub(1));
+    total = total.within_limits_add(field_count.within_limits_subtract(1));
     Ok(total)
 }
 
@@ -269,8 +270,8 @@ fn estimate_nested_node_tree_bytes(
             ::core::option::Option::None => {},
         }
 
-        visited = visited.saturating_add(1);
-        total = total.saturating_add(estimate_node_map_bytes(
+        visited = visited.within_limits_add(1);
+        total = total.within_limits_add(estimate_node_map_bytes(
             node,
             model.compiled_styles(id),
             true,
@@ -325,16 +326,16 @@ fn estimate_flat_node_array_bytes(
             ::core::option::Option::None => {},
         }
 
-        visited = visited.saturating_add(1);
+        visited = visited.within_limits_add(1);
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(visited), &::core::convert::identity(1)); _explicit_ordering } {
             ::core::cmp::Ordering::Greater => {
-                total = total.saturating_add(1);
+                total = total.within_limits_add(1);
             },
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
         }
 
-        total = total.saturating_add(estimate_node_map_bytes(
+        total = total.within_limits_add(estimate_node_map_bytes(
             node,
             model.compiled_styles(Some(id)),
             false,
@@ -349,7 +350,7 @@ fn estimate_flat_node_array_bytes(
                     children_2
                         .iter()
                         .rev()
-                        .map(|&id_2| (id_2, level.saturating_add(1))),
+                        .map(|&id_2| (id_2, level.within_limits_add(1))),
                 );
             },
             ::core::option::Option::None => {},
@@ -370,14 +371,14 @@ fn estimate_node_map_bytes(
 ) -> OperationControlResult<usize> {
     let mut total = 2usize;
     let mut fields = 1usize;
-    total = total.saturating_add(json_field_bytes(
+    total = total.within_limits_add(json_field_bytes(
         "name",
         json_string_serialized_bytes(&node.name),
     ));
 
     if include_children && let Some(children) = node.children.as_ref() {
-        fields = fields.saturating_add(1);
-        total = total.saturating_add(json_field_bytes(
+        fields = fields.within_limits_add(1);
+        total = total.within_limits_add(json_field_bytes(
             "children",
             json_array_overhead(children.len()),
         ));
@@ -385,8 +386,8 @@ fn estimate_node_map_bytes(
 
     match node.value.as_ref() {
         Some(value) => {
-            fields = fields.saturating_add(1);
-            total = total.saturating_add(json_field_bytes(
+            fields = fields.within_limits_add(1);
+            total = total.within_limits_add(json_field_bytes(
                 "value",
                 json_value_serialized_bytes(value, control)?,
             ));
@@ -396,8 +397,8 @@ fn estimate_node_map_bytes(
 
     match node.class_selector.as_deref() {
         Some(class_selector) => {
-            fields = fields.saturating_add(1);
-            total = total.saturating_add(json_field_bytes(
+            fields = fields.within_limits_add(1);
+            total = total.within_limits_add(json_field_bytes(
                 "classSelector",
                 json_string_serialized_bytes(class_selector),
             ));
@@ -406,27 +407,27 @@ fn estimate_node_map_bytes(
     }
 
     if let Some(styles) = compiled_styles {
-        fields = fields.saturating_add(1);
-        total = total.saturating_add(json_field_bytes(
+        fields = fields.within_limits_add(1);
+        total = total.within_limits_add(json_field_bytes(
             "cssCompiledStyles",
             estimate_string_array_bytes(styles, control)?,
         ));
     } else if let Some(selector) = node.class_selector.as_deref()
         && let Some(&styles_bytes) = class_style_bytes.get(selector)
     {
-        fields = fields.saturating_add(1);
-        total = total.saturating_add(json_field_bytes("cssCompiledStyles", styles_bytes));
+        fields = fields.within_limits_add(1);
+        total = total.within_limits_add(json_field_bytes("cssCompiledStyles", styles_bytes));
     }
 
     match level {
         Some(level_2) => {
-            fields = fields.saturating_add(1);
-            total = total.saturating_add(json_field_bytes("level", level_2.to_string().len()));
+            fields = fields.within_limits_add(1);
+            total = total.within_limits_add(json_field_bytes("level", level_2.to_string().len()));
         },
         ::core::option::Option::None => {},
     }
 
-    Ok(total.saturating_add(fields.saturating_sub(1)))
+    Ok(total.within_limits_add(fields.within_limits_subtract(1)))
 }
 
 fn estimate_class_style_arrays<'a>(
@@ -451,8 +452,8 @@ fn estimate_class_style_arrays<'a>(
             ::core::option::Option::Some(()) => {
                 class_style_bytes.insert(
                     id.as_str(),
-                    json_array_overhead(1).saturating_add(
-                        joined_style_json_content_bytes(&class_def.styles, control)?.saturating_add(2),
+                    json_array_overhead(1).within_limits_add(
+                        joined_style_json_content_bytes(&class_def.styles, control)?.within_limits_add(2),
                     ),
                 );
             },
@@ -480,22 +481,22 @@ fn estimate_classes_value_bytes(
         }
 
         let mut class_total = 2usize;
-        class_total = class_total.saturating_add(json_field_bytes(
+        class_total = class_total.within_limits_add(json_field_bytes(
             "id",
             json_string_serialized_bytes(&class_def.id),
         ));
-        class_total = class_total.saturating_add(json_field_bytes(
+        class_total = class_total.within_limits_add(json_field_bytes(
             "styles",
             estimate_string_array_bytes(&class_def.styles, control)?,
         ));
-        class_total = class_total.saturating_add(json_field_bytes(
+        class_total = class_total.within_limits_add(json_field_bytes(
             "textStyles",
             estimate_string_array_bytes(&class_def.text_styles, control)?,
         ));
-        class_total = class_total.saturating_add(2);
-        total = total.saturating_add(json_string_serialized_bytes(name));
-        total = total.saturating_add(1);
-        total = total.saturating_add(class_total);
+        class_total = class_total.within_limits_add(2);
+        total = total.within_limits_add(json_string_serialized_bytes(name));
+        total = total.within_limits_add(1);
+        total = total.within_limits_add(class_total);
     }
 
     control.checkpoint()?;
@@ -518,7 +519,7 @@ fn estimate_string_array_bytes(
             ::core::option::Option::None => {},
         }
 
-        total = total.saturating_add(json_string_serialized_bytes(value));
+        total = total.within_limits_add(json_string_serialized_bytes(value));
     }
 
     Ok(total)
@@ -543,11 +544,11 @@ fn joined_style_json_content_bytes(
         match index {
             0 => {},
             _ => {
-                total = total.saturating_add(json_string_content_bytes(";"));
+                total = total.within_limits_add(json_string_content_bytes(";"));
             },
         }
 
-        total = total.saturating_add(json_string_content_bytes(style));
+        total = total.within_limits_add(json_string_content_bytes(style));
     }
 
     Ok(total)
@@ -583,29 +584,29 @@ fn json_value_serialized_bytes(
             ::core::option::Option::None => {},
         }
 
-        visited = visited.saturating_add(1);
+        visited = visited.within_limits_add(1);
 
         match task {
             Task::Value(value_2) => match value_2 {
-                Value::Null => total = total.saturating_add(4),
+                Value::Null => total = total.within_limits_add(4),
                 Value::Bool(value_3) => {
-                    total = total.saturating_add(match {
+                    total = total.within_limits_add(match {
                         ::core::primitive::bool::then_some(*value_3, ())
                     } {
                         ::core::option::Option::Some(()) => { 4 },
                         ::core::option::Option::None => { 5 },
                     });
                 }
-                Value::Number(value_4) => total = total.saturating_add(value_4.to_string().len()),
+                Value::Number(value_4) => total = total.within_limits_add(value_4.to_string().len()),
                 Value::String(value_5) => {
-                    total = total.saturating_add(json_string_serialized_bytes(value_5));
+                    total = total.within_limits_add(json_string_serialized_bytes(value_5));
                 }
                 Value::Array(values) => {
-                    total = total.saturating_add(json_array_overhead(values.len()));
+                    total = total.within_limits_add(json_array_overhead(values.len()));
                     tasks.push(Task::Array { values, index: 0 });
                 }
                 Value::Object(values) => {
-                    total = total.saturating_add(json_object_overhead(values.len()));
+                    total = total.within_limits_add(json_object_overhead(values.len()));
                     tasks.push(Task::Object {
                         entries: values.iter(),
                         remaining: values.len(),
@@ -618,7 +619,7 @@ fn json_value_serialized_bytes(
                         Some(value_6) => {
                             tasks.push(Task::Array {
                                 values,
-                                index: index.saturating_add(1),
+                                index: index.within_limits_add(1),
                             });
                             tasks.push(Task::Value(value_6));
                         },
@@ -634,11 +635,11 @@ fn json_value_serialized_bytes(
                     && let Some((key, value_7)) = entries.next()
                 {
                     total = total
-                        .saturating_add(json_string_serialized_bytes(key))
-                        .saturating_add(1);
+                        .within_limits_add(json_string_serialized_bytes(key))
+                        .within_limits_add(1);
                     tasks.push(Task::Object {
                         entries,
-                        remaining: remaining.saturating_sub(1),
+                        remaining: remaining.within_limits_subtract(1),
                     });
                     tasks.push(Task::Value(value_7));
                 }
@@ -652,7 +653,7 @@ fn json_value_serialized_bytes(
 #[must_use]
 fn json_string_content_bytes(value: &str) -> usize {
     value.bytes().fold(0usize, |total, byte| {
-        total.saturating_add(match byte {
+        total.within_limits_add(match byte {
             b'"' | b'\\' | 0x08 | 0x09 | 0x0a | 0x0c | 0x0d => 2,
             0x00..=0x1f => 6,
             _ => 1,
@@ -662,7 +663,7 @@ fn json_string_content_bytes(value: &str) -> usize {
 
 #[must_use]
 fn json_string_serialized_bytes(value: &str) -> usize {
-    json_string_content_bytes(value).saturating_add(2)
+    json_string_content_bytes(value).within_limits_add(2)
 }
 
 #[must_use]
@@ -673,18 +674,18 @@ fn json_optional_string_bytes(value: Option<&str>) -> usize {
 #[must_use]
 fn json_field_bytes(key: &str, value_bytes: usize) -> usize {
     json_string_serialized_bytes(key)
-        .saturating_add(1)
-        .saturating_add(value_bytes)
+        .within_limits_add(1)
+        .within_limits_add(value_bytes)
 }
 
 #[must_use]
 fn json_array_overhead(item_count: usize) -> usize {
-    2usize.saturating_add(item_count.saturating_sub(1))
+    2usize.within_limits_add(item_count.within_limits_subtract(1))
 }
 
 #[must_use]
 fn json_object_overhead(field_count: usize) -> usize {
-    2usize.saturating_add(field_count.saturating_sub(1))
+    2usize.within_limits_add(field_count.within_limits_subtract(1))
 }
 
 #[must_use]

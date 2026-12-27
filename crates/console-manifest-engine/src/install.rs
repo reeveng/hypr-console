@@ -9,6 +9,7 @@
 //! beside the path, which is the difference between a file no one compares and a
 //! file that happens to match today.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 
@@ -31,20 +32,6 @@ impl From<bool> for OwnerText {
     match found {
       true => Self::Found,
       false => Self::Absent,
-    }
-  }
-}
-
-enum FileContents {
-  Identical,
-  Different,
-}
-
-impl From<bool> for FileContents {
-  fn from(identical: bool) -> Self {
-    match identical {
-      true => Self::Identical,
-      false => Self::Different,
     }
   }
 }
@@ -136,7 +123,24 @@ impl State {
 pub fn source_of(source: &Path, live: &str) -> Result<PathBuf, Unapplied> {
   let relative = LiveFile::parse(live)?;
 
-  Ok(source.join(relative))
+  let Ok(path) = relative.source_path();
+
+  Ok(source.join(path))
+}
+
+fn worn_content(live: &str, user: User<'_>, tree: &[u8]) -> Result<Vec<u8>, Never> {
+  let home = PathBuf::from(format!("/home/{}", user.0));
+
+  Ok(
+    match console_operating_system_palette::wear::expected(live, tree, &home, Path::new("/")) {
+      Ok(Some(worn)) => worn,
+      Ok(None) => tree.to_vec(),
+      Err(fault) => {
+        console_core_logging::warn!("wearing the current theme for {live}: {fault}");
+        tree.to_vec()
+      }
+    },
+  )
 }
 
 pub fn content_on_machine(held: &[u8], user: User<'_>) -> Result<Vec<u8>, Never> {
@@ -193,10 +197,11 @@ pub fn state(
         Written::Once => State::WrittenOnce,
         Written::Always => {
           let Ok(content) = content_on_machine(&held, user);
+          let Ok(expected) = worn_content(&on, user, &content);
 
-          match FileContents::from(content == there) {
-            FileContents::Identical => State::Ok,
-            FileContents::Different => State::Differs,
+          match UpToDate::contents(&expected, &there) {
+            Ok(UpToDate::Yes) => State::Ok,
+            Ok(UpToDate::No) => State::Differs,
           }
         }
       },
@@ -225,7 +230,7 @@ pub fn parent_directories(live: &str) -> Result<Vec<PathBuf>, Never> {
     .parent()
     .into_iter()
     .flat_map(Path::ancestors)
-    .filter(|directory| !directory.as_os_str().is_empty() && *directory != Path::new("/"))
+    .reject(|directory| directory.as_os_str().is_empty() || *directory == Path::new("/"))
     .map(Path::to_path_buf)
     .collect();
   directories.reverse();
@@ -252,6 +257,21 @@ mod tests {
     assert_eq!(
       launcher,
       PathBuf::from("/etc/console/files/usr/local/bin/launcher")
+    );
+
+    Ok(())
+  }
+
+  #[test]
+  fn librewolf_reads_the_typed_preferences_under_its_required_name() -> Result<(), Failure> {
+    let source = Path::new("files");
+    let declared = "/home/@user@/.librewolf/console/user.js";
+    let Ok(installed) = on_machine(declared, LIVING_HERE);
+
+    assert_eq!(installed, "/home/ada/.librewolf/console/user.js");
+    assert_eq!(
+      source_of(source, declared)?,
+      source.join("home/@user@/.librewolf/console/user.ts")
     );
 
     Ok(())

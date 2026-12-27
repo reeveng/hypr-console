@@ -35,20 +35,52 @@ pub enum ParseError {
 impl fmt::Display for ParseError {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      ParseError::Truncated => to.write_str("the snapshot ends before the state does"),
-      ParseError::NotASnapshot => to.write_str("this is not a snapshot of a machine"),
-      ParseError::Corrupt => to.write_str("the snapshot's sum does not match what it holds"),
-      ParseError::Trailing => to.write_str("the snapshot goes on after the state has ended"),
-      ParseError::UnknownTag(tag) => write!(
-        to,
-        "the snapshot names a case, {tag}, that this layout does not have"
-      ),
-      ParseError::NotText => to.write_str("the snapshot holds text that is not UTF-8"),
-      ParseError::Version(Version(found)) => write!(
-        to,
-        "the snapshot was written by layout {found}, which nothing here reads"
-      ),
+      ParseError::Truncated
+      | ParseError::NotASnapshot
+      | ParseError::Corrupt
+      | ParseError::Trailing
+      | ParseError::NotText => plain(self, to),
+      ParseError::UnknownTag(_) | ParseError::Version(_) => named(self, to),
     }
+  }
+}
+
+fn plain(error: &ParseError, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  match error {
+    ParseError::Truncated => to.write_str("the snapshot ends before the state does"),
+    ParseError::NotASnapshot => to.write_str("this is not a snapshot of a machine"),
+    ParseError::Corrupt | ParseError::Trailing | ParseError::NotText => remainder(error, to),
+    ParseError::UnknownTag(_) | ParseError::Version(_) => Ok(()),
+  }
+}
+
+fn remainder(error: &ParseError, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  match error {
+    ParseError::Corrupt => to.write_str("the snapshot's sum does not match what it holds"),
+    ParseError::Trailing => to.write_str("the snapshot goes on after the state has ended"),
+    ParseError::NotText => to.write_str("the snapshot holds text that is not UTF-8"),
+    ParseError::Truncated
+    | ParseError::NotASnapshot
+    | ParseError::UnknownTag(_)
+    | ParseError::Version(_) => Ok(()),
+  }
+}
+
+fn named(error: &ParseError, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  match error {
+    ParseError::UnknownTag(tag) => write!(
+      to,
+      "the snapshot names a case, {tag}, that this layout does not have"
+    ),
+    ParseError::Version(Version(found)) => write!(
+      to,
+      "the snapshot was written by layout {found}, which nothing here reads"
+    ),
+    ParseError::Truncated
+    | ParseError::NotASnapshot
+    | ParseError::Corrupt
+    | ParseError::Trailing
+    | ParseError::NotText => Ok(()),
   }
 }
 

@@ -26,7 +26,16 @@ pub fn palette() -> Result<BTreeMap<String, String>, console_core_never::Never> 
     }
   };
 
-  read(&said)
+  let Ok(settings) =
+    console_operating_system_palette::LocalPalette::run(console_palette::current_settings());
+
+  match console_core_color::palette::with_theme(&said, &settings) {
+    Ok(colors) => Ok(colors),
+    Err(fault) => {
+      console_core_logging::warn!("console-test-stages: wearing the palette: {fault}");
+      read(&said)
+    }
+  }
 }
 
 #[cfg(test)]

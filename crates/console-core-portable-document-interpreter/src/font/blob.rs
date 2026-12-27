@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::font::outline::OutlinePath;
 use crate::font::{FontData, UNITS_PER_EM, owned_font_data, retained_font_data};
 use console_core_font_metrics::console_core_font_reading::FontRead;
@@ -177,7 +178,7 @@ impl CffFontBlob {
     Ok(
       charset
         .iter()
-        .filter_map(|(gid, sid)| {
+        .flat_map(|(gid, sid)| {
           let bytes = self.0.get().cff.string(sid)?;
           let checked_value = match std::str::from_utf8(bytes) {
             ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
@@ -426,7 +427,7 @@ fn record_custom_names(
     let name = match DEFAULT_GLYPH_NAMES.get(slot) {
       Some(built_in) => Some(*built_in),
       None => custom
-        .get(slot.saturating_sub(DEFAULT_GLYPH_NAMES.len()))
+        .get(slot.within_limits_subtract(DEFAULT_GLYPH_NAMES.len()))
         .copied()
         .flatten(),
     };

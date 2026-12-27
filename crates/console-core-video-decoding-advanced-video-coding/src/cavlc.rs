@@ -382,6 +382,7 @@ pub(crate) fn residual_block(
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use console_core_video_decoding_bitstream::{BitWriter, Field};
 
@@ -389,7 +390,7 @@ mod tests {
     Ok(
       codes
         .iter()
-        .filter(|c| !c.is_empty())
+        .reject(|c| c.is_empty())
         .map(|c| {
           0.5f64.powi({
             let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i32>(c.len());

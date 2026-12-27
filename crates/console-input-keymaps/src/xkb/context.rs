@@ -178,39 +178,68 @@ impl Context {
       Ok(()) => {}
     }
 
-    match tokens.len() {
-      0 => {
-        let Ok(push_fatal) = diagnostics.push_fatal(
-          &mut compilation.map,
-          DiagnosticKind::UnexpectedEof,
-          ad_hoc_display!("keymap is empty").spanned2(span),
-        );
-        return Err(push_fatal);
-      }
-      1.. => {}
+    require_tokens(diagnostics, &mut compilation.map, span, &tokens)?;
+
+    parse_and_handle(diagnostics, &mut compilation, tokens, files)
+  }
+}
+
+fn parse_and_handle(
+  diagnostics: &mut DiagnosticSink,
+  compilation: &mut Compilation,
+  mut tokens: Vec<Spanned<kccgst::Token>>,
+  files: &mut dyn FileSystem,
+) -> Result<Keymap, Diagnostic> {
+  let parsed = parse_item(
+    &mut compilation.map,
+    diagnostics,
+    &compilation.interner,
+    &mut compilation.meaning_cache,
+    &tokens,
+    0,
+    &mut compilation.remaining_runtime,
+  );
+  tokens.clear();
+
+  let mut item = match parsed_item(diagnostics, &mut compilation.map, parsed) {
+    Ok(item) => item,
+    Err(fatal) => return Err(fatal),
+  };
+  let Ok(keymap) = compilation.handle_item(diagnostics, &mut item.val, files);
+  Ok(keymap)
+}
+
+fn require_tokens(
+  diagnostics: &mut DiagnosticSink,
+  map: &mut CodeMap,
+  span: crate::xkb::span::Span,
+  tokens: &[Spanned<kccgst::Token>],
+) -> Result<(), Diagnostic> {
+  match tokens {
+    [] => {
+      let Ok(push_fatal) = diagnostics.push_fatal(
+        map,
+        DiagnosticKind::UnexpectedEof,
+        ad_hoc_display!("keymap is empty").spanned2(span),
+      );
+      Err(push_fatal)
     }
+    [_, ..] => Ok(()),
+  }
+}
 
-    let parsed = parse_item(
-      &mut compilation.map,
-      diagnostics,
-      &compilation.interner,
-      &mut compilation.meaning_cache,
-      &tokens,
-      0,
-      &mut compilation.remaining_runtime,
-    );
-    tokens.clear();
-
-    let mut item = match parsed {
-      Ok(p) => p,
-      Err(e) => {
-        let Ok(diagnostic_kind) = e.val.diagnostic_kind();
-        let Ok(push_fatal) = diagnostics.push_fatal(&mut compilation.map, diagnostic_kind, e);
-        return Err(push_fatal);
-      }
-    };
-    let Ok(keymap) = compilation.handle_item(diagnostics, &mut item.val, files);
-    Ok(keymap)
+fn parsed_item(
+  diagnostics: &mut DiagnosticSink,
+  map: &mut CodeMap,
+  parsed: Result<Spanned<Item>, Spanned<kccgst::parser::error::ParserError>>,
+) -> Result<Spanned<Item>, Diagnostic> {
+  match parsed {
+    Ok(item) => Ok(item),
+    Err(error) => {
+      let Ok(diagnostic_kind) = error.val.diagnostic_kind();
+      let Ok(push_fatal) = diagnostics.push_fatal(map, diagnostic_kind, error);
+      Err(push_fatal)
+    }
   }
 }
 

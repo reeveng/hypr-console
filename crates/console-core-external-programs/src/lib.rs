@@ -26,12 +26,18 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "std")]
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 #[cfg(feature = "std")]
-use std::{path::Path, process::Command};
+use std::{
+  path::{Path, PathBuf},
+  process::Command,
+};
 
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
@@ -63,7 +69,7 @@ impl LocalPrograms {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -151,6 +157,7 @@ macro_rules! programs {
 programs! {
     Alacritty, "alacritty", Origin::Package("alacritty");
     Bootctl, "bootctl", Origin::Arch;
+    Bubblewrap, "bwrap", Origin::Package("bubblewrap");
     Busctl, "busctl", Origin::Arch;
     Calendar, "cal", Origin::Arch;
     Cargo, "cargo", Origin::Package("rust");
@@ -158,7 +165,7 @@ programs! {
     Cat, "cat", Origin::Arch;
     Cc, "cc", Origin::Developing;
     Chmod, "chmod", Origin::Arch;
-    Chromium, "chromium", Origin::Package("chromium");
+    Chromium, "chromium", Origin::Optional;
     Cmake, "cmake", Origin::Package("cmake");
     Cp, "cp", Origin::Arch;
     Curl, "curl", Origin::Package("curl");
@@ -205,7 +212,9 @@ programs! {
     Nmcli, "nmcli", Origin::Package("networkmanager");
     NotifySend, "notify-send", Origin::Package("libnotify");
     Osascript, "/usr/bin/osascript", Origin::Optional;
+    Paccache, "paccache", Origin::Package("pacman-contrib");
     Pacman, "pacman", Origin::Arch;
+    PacmanConf, "pacman-conf", Origin::Arch;
     Pactl, "pactl", Origin::Package("libpulse");
     Passwd, "passwd", Origin::Arch;
     Pgrep, "pgrep", Origin::Arch;
@@ -217,7 +226,6 @@ programs! {
     PwCat, "pw-cat", Origin::Package("pipewire-audio");
     PwMetadata, "pw-metadata", Origin::Package("pipewire");
     PwRecord, "pw-record", Origin::Package("pipewire-audio");
-    Python3, "python3", Origin::Developing;
     QemuX86_64, "qemu-system-x86_64", Origin::Developing;
     Rm, "rm", Origin::Arch;
     Runuser, "runuser", Origin::Arch;
@@ -242,6 +250,7 @@ programs! {
     Syncthing, "syncthing", Origin::Package("syncthing");
     Systemctl, "systemctl", Origin::Arch;
     Tesseract, "tesseract", Origin::Package("tesseract");
+    SystemdAnalyze, "systemd-analyze", Origin::Arch;
     SystemdInhibit, "systemd-inhibit", Origin::Arch;
     SystemdRun, "systemd-run", Origin::Arch;
     SystemdSysusers, "systemd-sysusers", Origin::Arch;
@@ -258,6 +267,7 @@ programs! {
     WindowsPowerShell, "powershell.exe", Origin::Optional;
     XdgOpen, "xdg-open", Origin::Package("xdg-utils");
     XdgSettings, "xdg-settings", Origin::Package("xdg-utils");
+    UpdateDesktopDatabase, "update-desktop-database", Origin::Optional;
     Yay, "yay", Origin::Optional;
     YtDlp, "yt-dlp", Origin::Package("yt-dlp");
 }
@@ -434,20 +444,33 @@ fn capture<Word: AsRef<str>, P: Programs>(
     Some((program, rest)) => (program, rest),
     None => return Err(Unprinted::Absent),
   };
-
   let name = program.as_ref();
-  let Ok(resolution) = console_core_processes::launch_resolution();
-  let executable = match resolution {
-    console_core_processes::LaunchResolution::Search => provide(name)
-      .run(programs)
-      .map_err(|fault| Unprinted::Unran(name.to_string(), fault))?,
-    console_core_processes::LaunchResolution::System => std::path::PathBuf::from(name),
-  };
-
+  let executable = executable(name, programs)?;
   let mut command = Command::new(executable);
   command.args(rest.iter().map(AsRef::as_ref));
 
-  match programs.capture(&mut command) {
+  read_output(name, &mut command, programs)
+}
+
+#[cfg(feature = "std")]
+fn executable<P: Programs>(name: &str, programs: &mut P) -> Result<PathBuf, Unprinted> {
+  let Ok(resolution) = console_core_processes::launch_resolution();
+
+  match resolution {
+    console_core_processes::LaunchResolution::Search => provide(name)
+      .run(programs)
+      .map_err(|fault| Unprinted::Unran(name.to_string(), fault)),
+    console_core_processes::LaunchResolution::System => Ok(PathBuf::from(name)),
+  }
+}
+
+#[cfg(feature = "std")]
+fn read_output<P: Programs>(
+  name: &str,
+  command: &mut Command,
+  programs: &mut P,
+) -> Result<String, Unprinted> {
+  match programs.capture(command) {
     Ok(done) => {
       String::from_utf8(done.stdout).map_err(|fault| Unprinted::NotText(name.to_string(), fault))
     }
@@ -462,7 +485,7 @@ pub fn path<ProgramService: Programs>() -> impl Effect<Option<String>, Never, Pr
     let Ok(configured) = programs.path_setting();
     let text = configured.as_deref().and_then(std::ffi::OsStr::to_str);
 
-    Ok(text.filter(|value| !value.is_empty()).map(str::to_owned))
+    Ok(text.reject(|value| value.is_empty()).map(str::to_owned))
   }
 }
 

@@ -1,5 +1,6 @@
 //! The element encodings pinned with values taken from the reader as it stood before it was held to the rules.
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_extensible_binary_meta_language::{
   Children, Condition, Extent, Size, VintBits, float, int, read_id, read_size, read_svint,
   read_vint, string, uint, vint_len, write_id, write_size, write_unknown_size,
@@ -395,7 +396,7 @@ fn a_walk_that_ended_stays_ended() {
 fn an_all_ones_vint_is_unknown_only_as_a_size() {
   for width in 1..=8u32 {
     let Ok(bytes) = unknown(width);
-    let bits = width.saturating_mul(7);
+    let bits = width.within_limits_multiply(7);
     let value = 1u64.wrapping_shl(bits).wrapping_sub(1);
 
     assert_eq!(
@@ -404,7 +405,7 @@ fn an_all_ones_vint_is_unknown_only_as_a_size() {
     );
     assert_eq!(read_size(&bytes), Ok(Some((Size::Unknown, width))));
     let Ok(bias_plus_one) = console_core_number_conversion::fitted::<u64, i64>(
-      1u64.wrapping_shl(bits.saturating_sub(1)),
+      1u64.wrapping_shl(bits.within_limits_subtract(1)),
     );
 
     assert_eq!(read_svint(&bytes), Ok(Some((bias_plus_one, width))));

@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-navigation = { path = "../console-application-settings-navigation" }
 console-compositor.workspace = true
@@ -21,10 +23,10 @@ console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-screen-orientation.workspace = true
 console-core-words.workspace = true
-console-events.workspace = true
+console-events-client.workspace = true
 console-home-screen.workspace = true
-console-night-light.workspace = true
-console-notifications.workspace = true
+console-night-light-client.workspace = true
+console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 console-screen.workspace = true

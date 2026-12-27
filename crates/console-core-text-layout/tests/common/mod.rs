@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::path::{Component, Path, PathBuf};
 
 use console_core_geometry::Size;
@@ -187,9 +188,9 @@ impl DrawTestCfg {
     let Ok(mut buffer) = Buffer::new(&mut fonts_2, metrics);
     let Ok(mut buffer_2) = buffer.borrow_with(&mut fonts_2);
     let Ok(width) =
-      console_core_number_conversion::narrow_f32(f64::from(self.canvas_width.saturating_sub(10)));
+      console_core_number_conversion::narrow_f32(f64::from(self.canvas_width.within_limits_subtract(10)));
     let Ok(height) = console_core_number_conversion::narrow_f32(f64::from(
-      self.canvas_height.saturating_sub(10),
+      self.canvas_height.within_limits_subtract(10),
     ));
     let Ok(attrs) = self.font.as_attrs();
     let Ok(()) = buffer_2.set_wrap(self.wrap);
@@ -247,8 +248,8 @@ fn rasterized(
     color,
     &mut raster,
     |raster_2, x, y, width, height, color_2| {
-      let Ok(x_2) = console_core_number_conversion::narrow_f32(f64::from(x.saturating_add(5)));
-      let Ok(y_2) = console_core_number_conversion::narrow_f32(f64::from(y.saturating_add(5)));
+      let Ok(x_2) = console_core_number_conversion::narrow_f32(f64::from(x.within_limits_add(5)));
+      let Ok(y_2) = console_core_number_conversion::narrow_f32(f64::from(y.within_limits_add(5)));
       let Ok(width_2) = console_core_number_conversion::narrow_f32(f64::from(width));
       let Ok(height_2) = console_core_number_conversion::narrow_f32(f64::from(height));
       let rect = {

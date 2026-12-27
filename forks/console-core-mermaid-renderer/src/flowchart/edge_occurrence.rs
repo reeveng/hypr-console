@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::FlowEdge;
 use std::collections::{HashMap, HashSet};
 
@@ -91,7 +92,7 @@ impl FlowchartEdgeTransportPlan {
 
                 while reserved.contains(candidate.as_str()) || used.contains(&candidate) {
                     candidate = format!("{base}_{suffix:020}");
-                    suffix = suffix.saturating_add(1);
+                    suffix = suffix.within_limits_add(1);
                 }
 
                 candidate

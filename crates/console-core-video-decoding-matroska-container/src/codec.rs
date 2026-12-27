@@ -6,6 +6,7 @@
 //! carry no `CodecPrivate`, so their `AudioSpecificConfig` is written here from the Audio element,
 //! with the SBR extension signalled explicitly where the ID asks for it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{format, string::String, vec, vec::Vec};
 
@@ -185,7 +186,7 @@ fn split_xiph(private: &[u8]) -> Result<Vec<Vec<u8>>, Never> {
       let headers: Option<Vec<Vec<u8>>> = frames
         .iter()
         .map(|frame| {
-          let Ok(range) = indices(frame.offset..frame.offset.saturating_add(frame.len));
+          let Ok(range) = indices(frame.offset..frame.offset.within_limits_add(frame.len));
 
           private.get(range).map(<[u8]>::to_vec)
         })

@@ -4,6 +4,8 @@
 //!
 //! Note: this file is being split into submodules to keep individual algorithms focused.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::graphlib::{Graph, GraphOptions};
 use crate::work::{ceil_log2, checked_add, checked_mul};
 use crate::{EdgeLabel, GraphLabel, NodeLabel, NoopWorkControl, WorkControl, WorkError};
@@ -694,7 +696,7 @@ impl GraphToLocal {
             Self::Dense(values) => values
                 .get(graph_ix)
                 .copied()
-                .filter(|&local_ix| local_ix != NONE),
+                .reject(|&local_ix| local_ix == NONE),
             Self::Sparse(values) => values.get(&graph_ix).copied(),
         }
     }
@@ -929,7 +931,7 @@ impl<'a> BkWorkspace<'a> {
 
             layer_entries = checked_add(layer_entries, layer.len())?;
             adjacent_layer_pairs =
-                checked_add(adjacent_layer_pairs, layer.len().saturating_sub(1))?;
+                checked_add(adjacent_layer_pairs, layer.len().within_limits_subtract(1))?;
         }
 
         let node_count = nodes.len();
@@ -958,7 +960,7 @@ impl<'a> BkWorkspace<'a> {
                 g.for_each_edge_ix(|from_graph_ix, to_graph_ix, _, _| {
                     let to_local = graph_to_local
                         .get(to_graph_ix)
-                        .filter(|&ix| ix < node_count);
+                        .reject(|&ix| !(ix < node_count));
                     let to_local_2 = match to_local {
                         Some(matched_to_local) => matched_to_local,
                         ::core::option::Option::None => return,
@@ -975,7 +977,7 @@ impl<'a> BkWorkspace<'a> {
 
                     let from_local = graph_to_local
                         .get(from_graph_ix)
-                        .filter(|&ix| ix < node_count);
+                        .reject(|&ix| !(ix < node_count));
 
                     match {
                         ::core::primitive::bool::then_some(!saw_predecessor[to_local_2], ())
@@ -1043,7 +1045,7 @@ impl<'a> BkWorkspace<'a> {
                     {
                         let node_local = graph_to_local
                             .get(node_graph_ix)
-                            .filter(|&ix| ix < node_count);
+                            .reject(|&ix| !(ix < node_count));
                         let node_local_2 = match node_local {
                             Some(matched_node_local) => matched_node_local,
                             ::core::option::Option::None => continue,
@@ -1060,7 +1062,7 @@ impl<'a> BkWorkspace<'a> {
 
                         let neighbor_local = graph_to_local
                             .get(neighbor_graph_ix)
-                            .filter(|&ix| ix < node_count);
+                            .reject(|&ix| !(ix < node_count));
 
                         match {
                             ::core::primitive::bool::then_some(!saw_predecessor[node_local_2], ())
@@ -2291,7 +2293,7 @@ pub fn balance(
             ::core::option::Option::None => {},
         }
 
-        let mut vals: Vec<f64> = xss.values().filter_map(|xs| xs.get(v).copied()).collect();
+        let mut vals: Vec<f64> = xss.values().flat_map(|xs| xs.get(v).copied()).collect();
         vals.sort_by(|a, b| a.total_cmp(b));
 
         match {
@@ -2315,6 +2317,7 @@ pub fn position_x(g: &Graph<NodeLabel, EdgeLabel, GraphLabel>) -> HashMap<String
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[derive(Default)]
@@ -2763,7 +2766,7 @@ mod tests {
             work_control
                 .charges
                 .iter()
-                .filter(|&&units| units == successor_sort_work)
+                .reject(|&&units| units != successor_sort_work)
                 .count(),
             1
         );

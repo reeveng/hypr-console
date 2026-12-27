@@ -12,6 +12,7 @@
 //! `[what a person reads]` are Apple's for a screen; as a name they are only
 //! ever offered, never assumed.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -76,7 +77,7 @@ fn spoken(words: &str) -> String {
 fn options_of(right: &str) -> Vec<String> {
     let cut = [" -- ", ";", ", where", ", for", ", the", ", whichever"]
         .iter()
-        .filter_map(|mark| right.find(mark))
+        .flat_map(|mark| right.find(mark))
         .min()
         .unwrap_or(right.len());
     let mut kept = String::new();
@@ -94,7 +95,7 @@ fn options_of(right: &str) -> Vec<String> {
         .flat_map(|piece| piece.split(" or "))
         .flat_map(|piece| piece.split('|'))
         .map(str::trim)
-        .filter(|piece| is_identifier(piece) || qualified(piece).is_some())
+        .reject(|piece| !is_identifier(piece) && qualified(piece).is_none())
         .map(str::to_string)
         .collect()
 }
@@ -139,7 +140,7 @@ fn parse(text: &str) -> Vocabulary {
                     Some(inside) if named.iter().any(|n| n == inside) => inside.to_string(),
                     _ => named.first().cloned().unwrap_or_default(),
                 };
-                let module = inside.filter(|inside| !named.iter().any(|n| n == inside));
+                let module = inside.reject(|inside| named.iter().any(|n| n == inside));
 
                 for place in places.split(',').map(str::trim) {
                     let place = match module {

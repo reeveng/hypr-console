@@ -1,6 +1,7 @@
 //! Stable identities and reading order for the desktop bar's three sections.
 //! Widget variant order decides the default order within a section.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -11,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::preferences::{
   Item, MAX_PREFERENCE_BYTES, Placement, Preferences, Resource, Visibility,
 };
-use crate::settings::SettingsTab;
+use crate::settings::Indicator;
+use console_panel_user_interface::settings::SettingsTab;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -228,7 +230,7 @@ impl Arrangement {
           Movement::Earlier => group
             .iter()
             .take_while(|one| *one != widget)
-            .filter(|one| visible(one))
+            .reject(|one| !visible(one))
             .last(),
           Movement::Later => group
             .iter()

@@ -3,6 +3,7 @@
 //! the complete HDR property and framebuffer change in a single transaction.
 //! Normal scanout teardown restores the CRTC and its previous framebuffer.
 
+use console_core_iteration::reject::*;
 use super::{Card, Frame, Head, Power, hdr};
 use console_core_never::Never;
 use drm::control::{
@@ -306,8 +307,8 @@ impl Head {
       let primary = plane
         .crtc()
         .zip(plane.framebuffer())
-        .filter(|(controller, framebuffer)| {
-          *controller == self.controller && *framebuffer == self.first.framebuffer
+        .reject(|(controller, framebuffer)| {
+          *controller != self.controller || *framebuffer != self.first.framebuffer
         })
         .map(|_| handle);
 

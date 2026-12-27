@@ -41,6 +41,7 @@
 //! The last tab lists every zone's city. Choosing another city clears the
 //! cached forecast for the previous location.
 
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use core::cmp::Ordering;
 use std::path::PathBuf;
@@ -48,7 +49,7 @@ use std::path::PathBuf;
 use console_core_atomic_writes::LocalFiles;
 use console_defaults::{LocalDefaults, Store};
 use console_operating_system_wall_clock::{WallClock, wall_time};
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::wall_clock::SystemWallClock;
 
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
@@ -430,7 +431,7 @@ fn hours(hours: &[Hour], now: LocalTime) -> Result<Vec<Row>, Never> {
 
   for hour in hours
     .iter()
-    .filter(|hour| hour.at >= this_hour)
+    .reject(|hour| hour.at < this_hour)
     .take(across)
   {
     let Ok(when) = hour_named(hour.at, now);
@@ -582,6 +583,7 @@ fn percent(said: Percent) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
 
   const WEDNESDAY_NOON: LocalTime = LocalTime(1_790_164_800);
@@ -600,7 +602,7 @@ mod tests {
   fn the_first_day_is_today_and_the_rest_are_named() {
     let Ok(first) = day_named(WEDNESDAY_NOON, WEDNESDAY_NOON);
     let Ok(second) = day_named(
-      LocalTime(WEDNESDAY_NOON.0.saturating_add(86_400)),
+      LocalTime(WEDNESDAY_NOON.0.within_limits_add(86_400)),
       WEDNESDAY_NOON,
     );
 
@@ -636,14 +638,14 @@ mod tests {
       rain: Some(Percent(20)),
       code,
     };
-    let midnight = WEDNESDAY_NOON.0.saturating_sub(43_200);
+    let midnight = WEDNESDAY_NOON.0.within_limits_subtract(43_200);
     let hours = vec![
-      hour(midnight.saturating_sub(3_600), Some(0)),
+      hour(midnight.within_limits_subtract(3_600), Some(0)),
       hour(midnight, Some(0)),
       hour(WEDNESDAY_NOON.0, Some(61)),
-      hour(midnight.saturating_add(86_400), None),
+      hour(midnight.within_limits_add(86_400), None),
     ];
-    let Ok(rows) = the_day(&hours, LocalTime(WEDNESDAY_NOON.0.saturating_add(900)));
+    let Ok(rows) = the_day(&hours, LocalTime(WEDNESDAY_NOON.0.within_limits_add(900)));
     let said: Vec<(&str, &str)> = rows
       .iter()
       .map(|row| (row.says.as_str(), row.aside.as_str()))
@@ -660,7 +662,7 @@ mod tests {
 
   #[test]
   fn the_first_hour_is_now_and_the_rest_are_the_clock() {
-    let quarter_past = LocalTime(WEDNESDAY_NOON.0.saturating_add(900));
+    let quarter_past = LocalTime(WEDNESDAY_NOON.0.within_limits_add(900));
 
     assert_eq!(
       hour_named(WEDNESDAY_NOON, quarter_past),
@@ -668,7 +670,7 @@ mod tests {
     );
     assert_eq!(
       hour_named(
-        LocalTime(WEDNESDAY_NOON.0.saturating_add(10_800)),
+        LocalTime(WEDNESDAY_NOON.0.within_limits_add(10_800)),
         quarter_past
       ),
       Ok("15".to_string())

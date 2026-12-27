@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::*;
 use futures::executor::block_on;
 use serde_json::json;
@@ -1086,7 +1087,7 @@ fn parse_er_editor_facts_distinguish_declarations_implicit_entities_and_referenc
         facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == name && symbol.kind == EditorSemanticKind::Struct)
+            .reject(|symbol| symbol.name != name || symbol.kind != EditorSemanticKind::Struct)
             .collect::<Vec<_>>()
     };
 
@@ -1244,7 +1245,7 @@ fn parse_er_editor_facts_preserve_every_crlf_unicode_occurrence_span() {
         let actual = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == name)
+            .reject(|symbol| symbol.name != name)
             .map(|symbol| symbol.selection)
             .collect::<Vec<_>>();
         assert_eq!(
@@ -1490,7 +1491,7 @@ fn parse_er_editor_direction_selection_tracks_the_matched_rule() {
         let selected = facts
             .expected_syntax
             .iter()
-            .filter(|expected| expected.kind == EditorExpectedSyntaxKind::CardinalDirectionValue)
+            .reject(|expected| expected.kind != EditorExpectedSyntaxKind::CardinalDirectionValue)
             .collect::<Vec<_>>();
         assert_eq!(selected.len(), 1, "{statement}");
         let start = source.rfind(value).unwrap();

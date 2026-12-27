@@ -18,7 +18,7 @@ use std::io::{self, Read};
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 
-use console_core_iteration::Step;
+use console_core_iteration::{Reject, Step};
 use console_core_logging::warn;
 use console_core_never::Never;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -101,14 +101,12 @@ impl Devices {
     };
     let known: HashSet<PathBuf> = self.held.iter().map(|device| device.path.clone()).collect();
 
-    for name in names {
+    let candidates = names.into_iter().map(|name| {
       let path = Path::new(INPUT).join(&name);
+      (name, path)
+    });
 
-      match Membership::from(known.contains(&path)) {
-        Membership::Included => continue,
-        Membership::Excluded => {}
-      }
-
+    for (name, path) in candidates.reject(|(_, path)| known.contains(path)) {
       match self
         .directory
         .read_node(name.as_ref(), ReadMode::Nonblocking)
@@ -205,7 +203,7 @@ impl Devices {
       let also_ready = Ready::from(also_poll.is_some_and(|fd| !fd.revents().is_empty()));
       let readable = (0..)
         .zip(waiting_2)
-        .filter_map(|(index, fd)| (!fd.revents().is_empty()).then_some(index))
+        .flat_map(|(index, fd)| (!fd.revents().is_empty()).then_some(index))
         .collect();
 
       (timed_out, plugged, also_ready, readable)
@@ -259,9 +257,9 @@ impl Devices {
     let mut buffer = EMPTY_BATCH;
 
     for (at, mut device) in (0..).zip(std::mem::take(&mut self.held)) {
-      match Membership::from(readable.contains(&at)) {
-        Membership::Included => {}
-        Membership::Excluded => {
+      match Ready::from(readable.contains(&at)) {
+        Ready::Yes => {}
+        Ready::No => {
           kept.push(device);
           continue;
         }
@@ -372,20 +370,6 @@ fn span(info: &AbsInfo) -> Result<Span, Never> {
     least: info.minimum,
     most: info.maximum,
   })
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

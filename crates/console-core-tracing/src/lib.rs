@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_time::Duration;
+use console_core_time::{Duration, DurationArithmetic};
 
 use console_core_never::Never;
 use console_waiting::clock::Clock;
@@ -34,16 +34,31 @@ pub struct Observation {
   pub phase: Phase,
 }
 
-pub struct Span<'clock, C: Clock, R: Fn(Observation)> {
+#[doc = "Only elapsed time is needed. An asynchronous clock cannot block to pause."]
+pub trait Timeline {
+  fn timestamp(&self) -> Result<Duration, Never>;
+}
+
+impl<C: Clock> Timeline for C {
+  fn timestamp(&self) -> Result<Duration, Never> {
+    self.elapsed()
+  }
+}
+
+pub struct Span<'clock, C: Timeline, R: Fn(Observation)> {
   clock: &'clock C,
   record: R,
   description: Descriptor,
   began: Duration,
 }
 
-impl<'clock, C: Clock, R: Fn(Observation)> Span<'clock, C, R> {
+impl<'clock, C: Timeline, R: Fn(Observation)> Span<'clock, C, R> {
+  pub fn id(&self) -> Result<SpanId, Never> {
+    Ok(self.description.id)
+  }
+
   pub fn started(clock: &'clock C, record: R, description: Descriptor) -> Result<Self, Never> {
-    let Ok(began) = clock.elapsed();
+    let Ok(began) = clock.timestamp();
     record(Observation {
       span: description,
       at: began,
@@ -59,10 +74,10 @@ impl<'clock, C: Clock, R: Fn(Observation)> Span<'clock, C, R> {
   }
 }
 
-impl<C: Clock, R: Fn(Observation)> Drop for Span<'_, C, R> {
+impl<C: Timeline, R: Fn(Observation)> Drop for Span<'_, C, R> {
   fn drop(&mut self) {
-    let Ok(at) = self.clock.elapsed();
-    let duration = at.saturating_sub(self.began);
+    let Ok(at) = self.clock.timestamp();
+    let duration = at.within_limits_subtract(self.began);
     (self.record)(Observation {
       span: self.description,
       at,
@@ -71,6 +86,7 @@ impl<C: Clock, R: Fn(Observation)> Drop for Span<'_, C, R> {
   }
 }
 
+#[cfg(feature = "logging")]
 pub fn log(observation: Observation) -> Result<(), Never> {
   let Observation { span, at, phase } = observation;
   console_core_logging::info!(
@@ -97,7 +113,7 @@ mod tests {
     }
 
     fn pause(&mut self, gap: Duration) -> Result<(), Never> {
-      self.0.set(self.0.get().saturating_add(gap));
+      self.0.set(self.0.get().within_limits_add(gap));
 
       Ok(())
     }

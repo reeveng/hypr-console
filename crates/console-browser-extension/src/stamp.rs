@@ -9,6 +9,8 @@
 //! Neither of those is a thing to remember by hand. What was packed is written
 //! down beside what it was packed as, and the two together answer both.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +66,7 @@ pub fn version_of(bytes: &[u8]) -> Result<Option<String>, Never> {
   let after_key = bytes
     .windows(VERSION.len().max(1))
     .position(|window| window == VERSION)
-    .and_then(|start| bytes.get(start.saturating_add(VERSION.len())..));
+    .and_then(|start| bytes.get(start.within_limits_add(VERSION.len())..));
   let mut parts = match after_key {
     Some(rest) => rest.splitn(2, |byte| *byte == b'"'),
     None => return Ok(None),
@@ -80,7 +82,7 @@ pub fn version_of(bytes: &[u8]) -> Result<Option<String>, Never> {
 
   Ok(
     said
-      .filter(|text| !text.is_empty() && !text.contains(char::REPLACEMENT_CHARACTER))
+      .reject(|text| text.is_empty() || text.contains(char::REPLACEMENT_CHARACTER))
       .map(str::to_owned),
   )
 }

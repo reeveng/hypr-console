@@ -26,6 +26,8 @@
 //! A code is written low bit first like everything else in the stream but is
 //! read from its high bit, so each is kept reversed and written as it is kept.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::{vec, vec::Vec};
 use core::cmp::Ordering;
 
@@ -66,7 +68,7 @@ impl BitWriter {
     let kept = u64::from(field.value) & 1u64.wrapping_shl(width).wrapping_sub(1);
 
     self.word |= kept.wrapping_shl(self.count);
-    self.count = self.count.saturating_add(width);
+    self.count = self.count.within_limits_add(width);
 
     match self.count {
       WORD.. => {
@@ -74,7 +76,7 @@ impl BitWriter {
 
         self.bytes.extend_from_slice(&low.to_le_bytes());
         self.word = self.word.wrapping_shr(WORD);
-        self.count = self.count.saturating_sub(WORD);
+        self.count = self.count.within_limits_subtract(WORD);
       }
       0..WORD => {}
     }
@@ -126,7 +128,7 @@ impl Codebook {
     let shorter = core::iter::once(0u16).chain(count.iter().skip(1).copied());
 
     for (slot, counted) in next.iter_mut().skip(1).zip(shorter) {
-      code = code.saturating_add(u32::from(counted)).wrapping_shl(1);
+      code = code.within_limits_add(u32::from(counted)).wrapping_shl(1);
       *slot = code;
     }
 
@@ -142,11 +144,11 @@ impl Codebook {
 
       let wide_reversed = assigned
         .reverse_bits()
-        .wrapping_shr(WORD.saturating_sub(u32::from(*length)));
+        .wrapping_shr(WORD.within_limits_subtract(u32::from(*length)));
       let Ok(reversed) = fitted::<u32, u16>(wide_reversed);
 
       codes.push(reversed);
-      *assigned = assigned.saturating_add(1);
+      *assigned = assigned.within_limits_add(1);
     }
 
     Ok(Codebook {
@@ -190,7 +192,7 @@ impl Codebook {
         .iter()
         .zip(&self.lengths)
         .fold(0u64, |bits, (count, length)| {
-          bits.saturating_add(u64::from(*count).saturating_mul(u64::from(*length)))
+          bits.within_limits_add(u64::from(*count).within_limits_multiply(u64::from(*length)))
         }),
     )
   }
@@ -199,7 +201,7 @@ impl Codebook {
 fn lengths(counts: &[u32], longest: u8) -> Result<Vec<u8>, Never> {
   let mut used: Vec<(u32, u16)> = (0u32..crate::SYMBOLS)
     .zip(counts)
-    .filter(|(_, count)| **count > 0)
+    .reject(|(_, count)| **count <= 0)
     .map(|(position, count)| {
       let Ok(symbol) = fitted::<u32, u16>(position);
 
@@ -263,12 +265,12 @@ fn lightest(
   let Ok(leaf) = index(fronts.leaf);
   let Ok(made) = index(fronts.joined);
   let past_the_leaf = Fronts {
-    leaf: fronts.leaf.saturating_add(1),
+    leaf: fronts.leaf.within_limits_add(1),
     joined: fronts.joined,
   };
   let past_the_joined = Fronts {
     leaf: fronts.leaf,
-    joined: fronts.joined.saturating_add(1),
+    joined: fronts.joined.within_limits_add(1),
   };
   let a_leaf = |weight: u64| Claimed {
     node: Node::Leaf(fronts.leaf),
@@ -319,7 +321,7 @@ fn joined(leaves: &[u64]) -> Result<Vec<(u64, [Node; 2])>, Never> {
     match two {
       Some([first, second]) => {
         joined.push((
-          first.weight.saturating_add(second.weight),
+          first.weight.within_limits_add(second.weight),
           [first.node, second.node],
         ));
         fronts = second.fronts;
@@ -341,7 +343,7 @@ fn depths(leaves: &[u64]) -> Result<Vec<u32>, Never> {
     let Ok(at) = index(made);
 
     let below = match joined_depths.get(at) {
-      Some(here) => here.saturating_add(1),
+      Some(here) => here.within_limits_add(1),
       None => 0,
     };
 
@@ -377,16 +379,16 @@ fn limited(depths: &[u32], longest: u8) -> Result<Vec<u8>, Never> {
     let Ok(at) = index((*depth).min(ceiling));
 
     match count.get_mut(at) {
-      Some(counted) => *counted = counted.saturating_add(1),
+      Some(counted) => *counted = counted.within_limits_add(1),
       None => {}
     }
   }
 
   let total = (0u32..).zip(count).fold(0u64, |total, (length, counted)| {
-    total.saturating_add(u64::from(counted).wrapping_shl(ceiling.saturating_sub(length)))
+    total.within_limits_add(u64::from(counted).wrapping_shl(ceiling.within_limits_subtract(length)))
   });
 
-  for _over in 0..total.saturating_sub(1u64.wrapping_shl(ceiling)) {
+  for _over in 0..total.within_limits_subtract(1u64.wrapping_shl(ceiling)) {
     let Ok(()) = moved_up(&mut count, ceiling);
   }
 
@@ -416,13 +418,13 @@ fn moved_up(count: &mut [u32; 16], ceiling: u32) -> Result<(), Never> {
   for (length, change) in [
     (ceiling, Change::Less),
     (split, Change::Less),
-    (split.saturating_add(1), Change::Two),
+    (split.within_limits_add(1), Change::Two),
   ] {
     let Ok(at) = index(length);
 
     match (count.get_mut(at), change) {
-      (Some(counted), Change::Less) => *counted = counted.saturating_sub(1),
-      (Some(counted), Change::Two) => *counted = counted.saturating_add(2),
+      (Some(counted), Change::Less) => *counted = counted.within_limits_subtract(1),
+      (Some(counted), Change::Two) => *counted = counted.within_limits_add(2),
       (None, Change::Less | Change::Two) => {}
     }
   }
@@ -438,6 +440,8 @@ enum Change {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
   use crate::{Bits, Code};
   use alloc::boxed::Box;
@@ -446,9 +450,9 @@ mod tests {
     Ok(
       lengths
         .iter()
-        .filter(|length| **length > 0)
+        .reject(|length| **length == 0)
         .fold(0u64, |used, length| {
-          used.saturating_add(1u64.wrapping_shl(DEEPEST.saturating_sub(u32::from(*length))))
+          used.within_limits_add(1u64.wrapping_shl(DEEPEST.within_limits_subtract(u32::from(*length))))
         }),
     )
   }
@@ -510,7 +514,7 @@ mod tests {
     let fibonacci: Vec<u32> = (0..30)
       .scan((1u32, 1u32), |(a, b), _| {
         let next = *a;
-        let following = a.saturating_add(*b);
+        let following = a.within_limits_add(*b);
 
         *a = *b;
         *b = following;
@@ -585,7 +589,7 @@ mod tests {
       let Ok(at) = index(*symbol);
 
       match counts.get_mut(at) {
-        Some(count) => *count = count.saturating_add(1),
+        Some(count) => *count = count.within_limits_add(1),
         None => {}
       }
     }

@@ -28,6 +28,7 @@
 //! a format worth editing is a decoder and an encoder added when somebody
 //! meets it.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -89,12 +90,12 @@ pub fn crop_region(framed: &Framed, of: Size<u32>) -> Result<Option<Region>, Nev
   let Ok(placed) = framed.zoom.place(of, framed.room);
   let Ok(across) = whole_u32(placed.from.x);
   let Ok(down) = whole_u32(placed.from.y);
-  let across_2 = across.min(of.width.saturating_sub(1));
-  let down_2 = down.min(of.height.saturating_sub(1));
+  let across_2 = across.min(of.width.within_limits_subtract(1));
+  let down_2 = down.min(of.height.within_limits_subtract(1));
   let Ok(wide) = whole_u32(placed.seen.width);
   let Ok(tall) = whole_u32(placed.seen.height);
-  let wide_2 = wide.clamp(1, of.width.saturating_sub(across_2).max(1));
-  let tall_2 = tall.clamp(1, of.height.saturating_sub(down_2).max(1));
+  let wide_2 = wide.clamp(1, of.width.within_limits_subtract(across_2).max(1));
+  let tall_2 = tall.clamp(1, of.height.within_limits_subtract(down_2).max(1));
 
   Ok(Some(Region {
     from: Point {
@@ -137,7 +138,7 @@ pub fn changed(bitmap: &Bitmap, change: Change) -> Result<Bitmap, Never> {
           rows_2
             .iter()
             .rev()
-            .filter_map(move |row| row.get(column))
+            .flat_map(move |row| row.get(column))
             .copied()
         })
         .collect(),
@@ -149,7 +150,7 @@ pub fn changed(bitmap: &Bitmap, change: Change) -> Result<Bitmap, Never> {
         .flat_map(|column| {
           rows_2
             .iter()
-            .filter_map(move |row| row.get(column))
+            .flat_map(move |row| row.get(column))
             .copied()
         })
         .collect(),
@@ -165,8 +166,8 @@ pub fn changed(bitmap: &Bitmap, change: Change) -> Result<Bitmap, Never> {
       let left = from.x.min(width);
       let top = from.y.min(height);
       let kept = Size {
-        width: size.width.min(width.saturating_sub(left)),
-        height: size.height.min(height.saturating_sub(top)),
+        width: size.width.min(width.within_limits_subtract(left)),
+        height: size.height.min(height.within_limits_subtract(top)),
       };
       let Ok(left_2) = index(left);
       let Ok(top_2) = index(top);
@@ -361,10 +362,17 @@ pub struct LocalEdits {
 
 impl LocalEdits {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self {
-      pictures: LocalPictureSources,
-      files: LocalFiles,
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| {
+      Ok(Self {
+        pictures: LocalPictureSources,
+        files: LocalFiles,
+      })
+    }
   }
 }
 
@@ -438,6 +446,7 @@ fn save_with(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use std::error::Error;
 
   use super::*;
@@ -611,11 +620,11 @@ mod tests {
     let kept = region.as_ref().ok_or("a zoomed picture keeps something")?;
 
     assert!(
-      kept.from.x.saturating_add(kept.size.width) <= 4001,
+      kept.from.x.within_limits_add(kept.size.width) <= 4001,
       "{region:?}"
     );
     assert!(
-      kept.from.y.saturating_add(kept.size.height) <= 2999,
+      kept.from.y.within_limits_add(kept.size.height) <= 2999,
       "{region:?}"
     );
 
@@ -697,7 +706,7 @@ mod tests {
   }
 
   fn red(size: Size<u32>) -> Result<Vec<u8>, Never> {
-    let Ok(area) = index(u64::from(size.width).saturating_mul(u64::from(size.height)));
+    let Ok(area) = index(u64::from(size.width).within_limits_multiply(u64::from(size.height)));
 
     Ok([255, 0, 0, 255].repeat(area))
   }

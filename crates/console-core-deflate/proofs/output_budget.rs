@@ -1,5 +1,6 @@
 //! DEFLATE writes stay within the caller's expanded-output budget.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{BackReference, DeflateError, Output};
 use alloc::vec::Vec;
 
@@ -13,7 +14,7 @@ fn output_budget_arithmetic_cannot_wrap_or_exceed_the_limit() {
     written,
     most: limit,
   };
-  let total = u64::from(written).saturating_add(u64::from(amount));
+  let total = u64::from(written).within_limits_add(u64::from(amount));
   let held = output.room(amount);
 
   match held {

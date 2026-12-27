@@ -1,5 +1,7 @@
 //! Source snapshots, inventories and guarded application of compiler suggestions.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::edits::{Outcome, fingerprint};
 use serde_json::{Value, json};
 use std::{
@@ -99,7 +101,7 @@ pub fn inventory<'a>(
     for message in records {
         let Some(rule) = message["code"]["code"]
             .as_str()
-            .filter(|rule| rule.starts_with("explicit"))
+            .reject(|rule| !rule.starts_with("explicit"))
         else {
             continue;
         };
@@ -122,7 +124,7 @@ pub fn inventory<'a>(
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|span| span["is_primary"] == true)
+            .reject(|span| span["is_primary"] != true)
         {
             let Some(name) = span["file_name"].as_str() else {
                 continue;
@@ -228,7 +230,7 @@ pub fn write_findings<'a>(
         if let Some(help) = help {
             writeln!(output, "  help: {help}")?;
         }
-        if let Some(suggestion) = suggestion.filter(|text| Some(*text) != help) {
+        if let Some(suggestion) = suggestion.reject(|text| Some(*text) == help) {
             writeln!(output, "  suggestion: {suggestion}")?;
         }
         if help.is_none() && suggestion.is_none() {
@@ -254,7 +256,7 @@ fn span_anchor(span: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|line| line["text"].as_str().map(str::trim))
+        .flat_map(|line| line["text"].as_str().map(str::trim))
         .collect();
     fingerprint(lines.join("\n").as_bytes())
 }
@@ -302,7 +304,7 @@ struct ReviewPattern<'a> {
 
 fn review_patterns<'a>(sites: impl IntoIterator<Item = &'a Value>) -> Vec<Value> {
     let mut patterns = BTreeMap::<(&str, &str), ReviewPattern<'_>>::new();
-    for site in sites.into_iter().filter(|site| site["automatic"] == false) {
+    for site in sites.into_iter().reject(|site| site["automatic"] != false) {
         let rule = site["rule"].as_str().unwrap_or_default();
         let guidance = site["help"]
             .as_str()
@@ -339,7 +341,7 @@ fn machine_suggestions(message: &Value) -> impl Iterator<Item = &[Value]> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|child| {
+        .flat_map(|child| {
             let spans = child["spans"].as_array()?;
             (!spans.is_empty()
                 && spans.iter().all(|span| {
@@ -397,7 +399,7 @@ fn owned_suggestions<'a>(
     message: &'a Value,
     packages: &'a BTreeMap<String, PathBuf>,
 ) -> impl Iterator<Item = Group> + 'a {
-    machine_suggestions(message).filter_map(move |spans| {
+    machine_suggestions(message).flat_map(move |spans| {
         let group = spans
             .iter()
             .map(|span| Replacement::from_span(root, span))
@@ -427,7 +429,7 @@ pub fn plan_suggestions<'a>(
     let mut by_site = BTreeMap::<_, BTreeSet<Group>>::new();
     for message in records
         .into_iter()
-        .filter(|record| selected_rule(record, rules))
+        .reject(|record| !selected_rule(record, rules))
     {
         let Some(primary) = message["spans"]
             .as_array()
@@ -455,7 +457,7 @@ pub fn plan_suggestions<'a>(
     let mut accepted = BTreeMap::<PathBuf, BTreeSet<Replacement>>::new();
     let mut used = BTreeSet::new();
     let mut fixes = Vec::new();
-    for mut suggestions in by_site.into_values().filter(|groups| groups.len() == 1) {
+    for mut suggestions in by_site.into_values().reject(|groups| groups.len() != 1) {
         let Some(group) = suggestions.pop_first() else {
             continue;
         };
@@ -623,11 +625,11 @@ pub fn automatic_packages(
     rules: &[String],
 ) -> BTreeMap<String, usize> {
     let mut groups = BTreeMap::<String, BTreeSet<Group>>::new();
-    for message in records.iter().filter(|record| selected_rule(record, rules)) {
+    for message in records.iter().reject(|record| !selected_rule(record, rules)) {
         for group in owned_suggestions(root, message, packages) {
             let owners: BTreeSet<_> = group
                 .iter()
-                .filter_map(|edit| {
+                .flat_map(|edit| {
                     packages
                         .iter()
                         .find(|(name, directory)| inside_package(root, &edit.file, name, directory))
@@ -649,17 +651,17 @@ pub fn automatic_packages(
 }
 
 pub fn choose_batch(costs: &BTreeMap<String, usize>, target: usize) -> Vec<String> {
-    let mut ranked: Vec<_> = costs.iter().filter(|(_, cost)| **cost > 0).collect();
+    let mut ranked: Vec<_> = costs.iter().reject(|(_, cost)| !(**cost > 0)).collect();
     ranked.sort_by_key(|(name, cost)| (std::cmp::Reverse(**cost), *name));
 
     let mut chosen = vec![];
     let mut count = 0usize;
     for (name, cost) in ranked {
-        if !chosen.is_empty() && count.saturating_add(*cost) > target {
+        if !chosen.is_empty() && count.within_limits_add(*cost) > target {
             continue;
         }
         chosen.push(name.clone());
-        count = count.saturating_add(*cost);
+        count = count.within_limits_add(*cost);
     }
     chosen
 }
@@ -667,7 +669,7 @@ pub fn choose_batch(costs: &BTreeMap<String, usize>, target: usize) -> Vec<Strin
 pub fn backup(root: &Path, snapshot: &Snapshot, directory: &Path) -> Outcome<()> {
     verify(root, snapshot)?;
     fs::create_dir_all(directory)?;
-    for name in snapshot.keys().filter(|name| name.ends_with(".rs")) {
+    for name in snapshot.keys().reject(|name| !name.ends_with(".rs")) {
         let saved = directory.join(name);
         fs::create_dir_all(saved.parent().ok_or("backup has no parent")?)?;
         fs::copy(path(root, name)?, saved)?;
@@ -682,7 +684,7 @@ pub fn backup(root: &Path, snapshot: &Snapshot, directory: &Path) -> Outcome<()>
 #[cfg(test)]
 fn seal_backup(root: &Path, before: &Snapshot, directory: &Path) -> Outcome<Snapshot> {
     let mut changed = Snapshot::new();
-    for (name, expected) in before.iter().filter(|(name, _)| name.ends_with(".rs")) {
+    for (name, expected) in before.iter().reject(|(name, _)| !name.ends_with(".rs")) {
         let current = fingerprint(&fs::read(path(root, name)?)?);
         if current != *expected {
             changed.insert(name.clone(), current);

@@ -1,3 +1,4 @@
+use console_core_time::ElapsedTime;
 use std::sync::Condvar;
 use std::time::Instant;
 
@@ -71,7 +72,7 @@ impl<T> TimedMutex<T> {
     let initial_slot = self.value.lock();
 
     let outcome = iterate(initial_slot, |mut slot| {
-      let remaining = deadline.saturating_duration_since(now());
+      let remaining = deadline.time_since_or_zero(now());
 
       match remaining {
         Duration::ZERO => return Ok(Step::Halt(None)),

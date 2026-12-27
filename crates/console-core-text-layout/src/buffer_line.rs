@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use core::mem;
 
@@ -175,56 +176,8 @@ impl BufferLine {
       let Ok(ending) = other.ending();
       self.ending = ending;
 
-      let Ok(defaults) = other.attrs_list.defaults();
-      let Ok(own_defaults) = self.attrs_list.defaults();
-
-      match Equality::from(defaults == own_defaults) {
-        Equality::Unequal => {
-          let Ok(()) = self.attrs_list.add_span(
-            (match console_core_number_conversion::fitted::<_, u32>(len) {
-              Ok(value) => value,
-            })
-              ..u32::saturating_add(
-                match console_core_number_conversion::fitted::<_, u32>(len) {
-                  Ok(value) => value,
-                },
-                match console_core_number_conversion::fitted::<_, u32>(
-                  match other.text() {
-                    Ok(value) => value,
-                  }
-                  .len(),
-                ) {
-                  Ok(value) => value,
-                },
-              ),
-            &match other.attrs_list.defaults() {
-              Ok(value) => value,
-            },
-          );
-        }
-        Equality::Equal => {}
-      }
-
-      let Ok(spans_iter) = other.attrs_list.spans_iter();
-
-      for (other_range, attrs) in spans_iter {
-        let range = u32::saturating_add(
-          other_range.start,
-          match console_core_number_conversion::fitted::<_, u32>(len) {
-            Ok(value) => value,
-          },
-        )
-          ..u32::saturating_add(
-            other_range.end,
-            match console_core_number_conversion::fitted::<_, u32>(len) {
-              Ok(value) => value,
-            },
-          );
-
-        let Ok(attrs_attrs) = attrs.as_attrs();
-
-        let Ok(()) = self.attrs_list.add_span(range, &attrs_attrs);
-      }
+      let Ok(()) = append_default_span(self, other, len);
+      let Ok(()) = append_other_spans(self, other, len);
 
       let Ok(()) = self.reset();
 
@@ -250,7 +203,61 @@ impl BufferLine {
       Ok(new)
     }
   }
+}
 
+fn append_default_span(
+  line: &mut BufferLine,
+  other: &BufferLine,
+  len: u32,
+) -> Result<(), console_core_never::Never> {
+  let Ok(defaults) = other.attrs_list.defaults();
+  let Ok(own_defaults) = line.attrs_list.defaults();
+
+  match Equality::from(defaults == own_defaults) {
+    Equality::Unequal => {
+      let Ok(end) = appended_end(other, len);
+      let Ok(defaults_2) = other.attrs_list.defaults();
+      let Ok(()) = line.attrs_list.add_span(len..end, &defaults_2);
+
+      Ok(())
+    }
+    Equality::Equal => Ok(()),
+  }
+}
+
+fn appended_end(other: &BufferLine, len: u32) -> Result<u32, console_core_never::Never> {
+  let Ok(text) = other.text();
+  let Ok(added) = console_core_number_conversion::fitted::<_, u32>(text.len());
+
+  Ok(u32::within_limits_add(len, added))
+}
+
+fn append_other_spans(
+  line: &mut BufferLine,
+  other: &BufferLine,
+  len: u32,
+) -> Result<(), console_core_never::Never> {
+  let Ok(spans_iter) = other.attrs_list.spans_iter();
+
+  for (other_range, attrs) in spans_iter {
+    let Ok(range) = shifted_range(other_range, len);
+    let Ok(attrs_attrs) = attrs.as_attrs();
+    let Ok(()) = line.attrs_list.add_span(range, &attrs_attrs);
+  }
+
+  Ok(())
+}
+
+fn shifted_range(
+  other_range: &core::ops::Range<u32>,
+  len: u32,
+) -> Result<core::ops::Range<u32>, console_core_never::Never> {
+  Ok(
+    u32::within_limits_add(other_range.start, len)..u32::within_limits_add(other_range.end, len),
+  )
+}
+
+impl BufferLine {
   pub fn reset(&mut self) -> Result<(), console_core_never::Never> {
     {
       self.metadata = None;

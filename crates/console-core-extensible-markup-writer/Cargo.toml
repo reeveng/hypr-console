@@ -23,6 +23,7 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/RazrFalcon/xmlwriter"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 

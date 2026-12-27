@@ -1,5 +1,6 @@
 //! Iterative JSON value ownership used by configuration and explicit projections.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 mod managed;
 pub use managed::ManagedJson;
 
@@ -64,12 +65,12 @@ pub fn clone_value_nonrecursive_controlled(
             return Err(cancelled);
         }
 
-        visited_nodes = visited_nodes.saturating_add(1);
+        visited_nodes = visited_nodes.within_limits_add(1);
         let current_ptr = std::ptr::from_ref(current);
 
         match ::core::primitive::bool::then_some(visited, ()) {
             ::core::option::Option::Some(()) => {
-                retained_bytes = retained_bytes.saturating_add(value_clone_weight(current));
+                retained_bytes = retained_bytes.within_limits_add(value_clone_weight(current));
 
                 match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(retained_bytes), &::core::convert::identity(max_retained_bytes)); _explicit_ordering } {
                     ::core::cmp::Ordering::Greater => {
@@ -150,7 +151,7 @@ pub fn clone_value_nonrecursive_controlled(
                 }
 
                 let structural_weight = value_structural_weight(current);
-                retained_bytes = retained_bytes.saturating_add(structural_weight);
+                retained_bytes = retained_bytes.within_limits_add(structural_weight);
 
                 match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(retained_bytes), &::core::convert::identity(max_retained_bytes)); _explicit_ordering } {
                     ::core::cmp::Ordering::Greater => {
@@ -165,12 +166,12 @@ pub fn clone_value_nonrecursive_controlled(
                 match current {
                     Value::Array(items) => {
                         for item in items.iter().rev() {
-                            stack.push((item, false, depth.saturating_add(1)));
+                            stack.push((item, false, depth.within_limits_add(1)));
                         }
                     }
                     Value::Object(entries) => {
                         for child in entries.values().rev() {
-                            stack.push((child, false, depth.saturating_add(1)));
+                            stack.push((child, false, depth.within_limits_add(1)));
                         }
                     }
                     Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
@@ -199,14 +200,14 @@ pub fn clone_value_nonrecursive_controlled(
 #[must_use]
 fn value_structural_weight(value: &Value) -> usize {
     match value {
-        Value::Array(items) => items.len().saturating_mul(size_of::<Value>()),
+        Value::Array(items) => items.len().within_limits_multiply(size_of::<Value>()),
         Value::Object(entries) => entries.iter().fold(
-            entries.len().saturating_mul(
+            entries.len().within_limits_multiply(
                 size_of::<String>()
-                    .saturating_add(size_of::<Value>())
-                    .saturating_add(size_of::<usize>().saturating_mul(4)),
+                    .within_limits_add(size_of::<Value>())
+                    .within_limits_add(size_of::<usize>().within_limits_multiply(4)),
             ),
-            |weight, (key, _)| weight.saturating_add(key.len()),
+            |weight, (key, _)| weight.within_limits_add(key.len()),
         ),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => 0,
     }
@@ -214,7 +215,7 @@ fn value_structural_weight(value: &Value) -> usize {
 
 #[must_use]
 fn value_clone_weight(value: &Value) -> usize {
-    size_of::<Value>().saturating_add(match value {
+    size_of::<Value>().within_limits_add(match value {
         Value::String(value_2) => value_2.len(),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => 0,
     })
@@ -227,8 +228,8 @@ pub fn estimated_value_owned_heap_bytes(value: &Value) -> usize {
 
     while let Some(current) = stack.pop() {
         retained_bytes = retained_bytes
-            .saturating_add(value_structural_weight(current))
-            .saturating_add(value_clone_weight(current));
+            .within_limits_add(value_structural_weight(current))
+            .within_limits_add(value_clone_weight(current));
 
         match current {
             Value::Array(items) => stack.extend(items),
@@ -283,7 +284,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn number_projection_does_not_saturate_at_the_rounded_i64_upper_bound() {
+    fn number_projection_keeps_the_rounded_upper_bound_as_a_float() {
         let upper_bound = i64::MAX as f64;
         let projected = number_value(upper_bound);
         assert_eq!(projected.as_f64(), Some(upper_bound));

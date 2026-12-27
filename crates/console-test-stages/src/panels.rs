@@ -83,10 +83,11 @@
 //! }
 //! ```
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_places::LocalPlaces;
-use rustix::fs::flock;
 use std::path::Path;
 
 use console_core_directory_listing::Descend;
@@ -108,8 +109,17 @@ impl Room {
     let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
     let at = runtime.join(ONE_AT_A_TIME);
 
-    let held = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::open_lock_file(&at),
+    let Ok(held) = opened_lock(&at);
+    let Ok(()) = lock_room(&held, &at);
+
+    Ok(Room(held))
+  }
+}
+
+fn opened_lock(at: &std::path::Path) -> Result<Option<std::fs::File>, Never> {
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::open_lock_file(at),
     ) {
       Ok(file) => Some(file),
       Err(fault) => {
@@ -117,29 +127,35 @@ impl Room {
 
         None
       }
-    };
+    },
+  )
+}
 
-    match &held {
-      Some(file) => match flock(file, rustix::fs::FlockOperation::LockExclusive) {
-        Ok(()) => {}
-        Err(fault) => {
-          console_core_logging::warn!(
-            "console-test-stages: {}: waiting for the lock: {fault}",
-            at.display()
-          );
-        }
-      },
-      None => {}
-    }
-
-    Ok(Room(held))
+fn lock_room(held: &Option<std::fs::File>, at: &std::path::Path) -> Result<(), Never> {
+  match held {
+    Some(file) => lock_file(file, at),
+    None => Ok(()),
   }
+}
+
+fn lock_file(file: &std::fs::File, at: &std::path::Path) -> Result<(), Never> {
+  match console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), file) {
+    Ok(()) => {}
+    Err(fault) => {
+      console_core_logging::warn!(
+        "console-test-stages: {}: waiting for the lock: {fault}",
+        at.display()
+      );
+    }
+  }
+
+  Ok(())
 }
 
 impl Drop for Room {
   fn drop(&mut self) {
     match &self.0 {
-      Some(file) => match flock(file, rustix::fs::FlockOperation::Unlock) {
+      Some(file) => match console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::unlock(), file) {
         Ok(()) => {}
         Err(fault) => {
           console_core_logging::warn!(
@@ -155,71 +171,135 @@ impl Drop for Room {
 const PROGRAMS: &str = "bin";
 
 fn built_since_the_panel_code(program: &Path) -> Result<(), Error> {
-  let when = |at: &Path| -> Option<std::time::SystemTime> {
-    let about = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&at),
-    ) {
-      Ok(about) => about,
-      Err(_unreadable) => return None,
-    };
-
-    match RegularFile::from(about.is_file()) {
-      RegularFile::Regular => {}
-      RegularFile::Other => return None,
-    }
-
-    let when = match about.modified() {
-      Ok(when) => when,
-      Err(_unstamped) => return None,
-    };
-
-    Some(when)
-  };
-
   let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
   let library = crates.map(|at| at.join("console-panel-user-interface").join("src"));
 
-  let library_3 = match library {
-    Some(library_2) => library_2,
-    None => return Ok(()),
-  };
+  match library {
+    Some(library_2) => compare_build(program, &library_2),
+    None => Ok(()),
+  }
+}
 
+fn compare_build(program: &Path, library: &Path) -> Result<(), Error> {
   let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(&library_3, |at| {
-      match at.file_name().and_then(std::ffi::OsStr::to_str) {
-        Some(PROGRAMS) => Descend::Past,
-        Some(_) | None => Descend::Into,
-      }
+    console_core_directory_listing::recursive(library, |at| {
+      let Ok(descend) = descend_bin(at);
+
+      descend
     }),
   );
-
   let mut newest = listing
-    .filter_map(|entry| match entry {
-      Ok(at) => Some(at),
-      Err(_unreadable) => None,
-    })
-    .filter(|at| at.extension().is_some_and(|it| it == "rs" || it == "css"))
-    .filter_map(|at| when(&at))
-    .max();
+    .flat_map(|entry| {
+      let Ok(at) = listed_entry(entry);
 
-  let its_own = program
-    .file_name()
-    .and_then(|named| match RelativePath::new(Path::new(named)) {
-      Ok(source) => Some(library_3.join(PROGRAMS).join(source).with_extension("rs")),
-      Err(_no_source_name) => None,
-    });
+      at
+    })
+    .reject(|at| !matches!(source_file(at), Ok(Source::Yes)))
+    .flat_map(|at| {
+      let Ok(when) = stamp_of(&at);
+
+      when
+    })
+    .max();
+  let Ok(its_own) = own_source(program, library);
 
   match its_own {
-    Some(at) => newest = newest.max(when(&at)),
+    Some(at) => {
+      let Ok(when) = stamp_of(&at);
+      newest = newest.max(when);
+    }
     None => {}
   }
 
-  match (newest, when(program)) {
-    (Some(edited), Some(built)) => match built.cmp(&edited) {
-      core::cmp::Ordering::Less => Err(Error::Stale(program.to_path_buf())),
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(()),
-    },
+  let Ok(built) = stamp_of(program);
+
+  freshness(newest, built, program)
+}
+
+fn descend_bin(at: &Path) -> Result<Descend, Never> {
+  Ok(match at.file_name().and_then(std::ffi::OsStr::to_str) {
+    Some(PROGRAMS) => Descend::Past,
+    Some(_) | None => Descend::Into,
+  })
+}
+
+fn listed_entry<E>(entry: Result<std::path::PathBuf, E>) -> Result<Option<std::path::PathBuf>, Never> {
+  Ok(match entry {
+    Ok(at) => Some(at),
+    Err(_unreadable) => None,
+  })
+}
+
+enum Source {
+  Yes,
+  No,
+}
+
+fn source_file(at: &Path) -> Result<Source, Never> {
+  Ok(match at.extension().and_then(std::ffi::OsStr::to_str) {
+    Some("rs") | Some("css") => Source::Yes,
+    Some(_) | None => Source::No,
+  })
+}
+
+fn stamp_of(at: &Path) -> Result<Option<std::time::SystemTime>, Never> {
+  let about = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(at),
+  ) {
+    Ok(about) => about,
+    Err(_unreadable) => return Ok(None),
+  };
+
+  match RegularFile::from(about.is_file()) {
+    RegularFile::Regular => stamped(about),
+    RegularFile::Other => Ok(None),
+  }
+}
+
+fn stamped(about: std::fs::Metadata) -> Result<Option<std::time::SystemTime>, Never> {
+  Ok(match about.modified() {
+    Ok(when) => Some(when),
+    Err(_unstamped) => None,
+  })
+}
+
+fn own_source(program: &Path, library: &Path) -> Result<Option<std::path::PathBuf>, Never> {
+  Ok(program.file_name().and_then(|named| {
+    let Ok(source) = source_path(named, library);
+
+    source
+  }))
+}
+
+fn source_path(
+  named: &std::ffi::OsStr,
+  library: &Path,
+) -> Result<Option<std::path::PathBuf>, Never> {
+  Ok(match RelativePath::new(Path::new(named)) {
+    Ok(source) => Some(library.join(PROGRAMS).join(source).with_extension("rs")),
+    Err(_no_source_name) => None,
+  })
+}
+
+fn freshness(
+  newest: Option<std::time::SystemTime>,
+  built: Option<std::time::SystemTime>,
+  program: &Path,
+) -> Result<(), Error> {
+  match (newest, built) {
+    (Some(edited), Some(built_2)) => stale_or_ok(built_2, edited, program),
     (Some(_), None) | (None, Some(_)) | (None, None) => Ok(()),
+  }
+}
+
+fn stale_or_ok(
+  built: std::time::SystemTime,
+  edited: std::time::SystemTime,
+  program: &Path,
+) -> Result<(), Error> {
+  match built.cmp(&edited) {
+    core::cmp::Ordering::Less => Err(Error::Stale(program.to_path_buf())),
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(()),
   }
 }
 
@@ -337,62 +417,71 @@ impl Panel {
 
   pub fn descriptions(&mut self) -> Result<Vec<Description>, Error> {
     match &self.read {
-      Some(read) => return Ok(read.clone()),
-      None => {}
+      Some(read) => Ok(read.clone()),
+      None => self.describe_now(),
     }
+  }
 
-    let _ = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
-    )
-    .map_err(|fault| {
-      Error::Machine(std::io::Error::new(
-        fault.kind(),
-        "panel scenarios require a test VM. Run just test e2e-panels",
-      ))
-    })?;
+  fn describe_now(&mut self) -> Result<Vec<Description>, Error> {
+    require_vm()?;
     let Ok(_room) = Room::for_one_more();
     let Ok(program) = LocalInternalPrograms::run(
       console_core_internal_programs::beside_this_program(&self.program),
     );
+    self.require_built(&program)?;
+    self.prepare_told()?;
+    let said = self.run_describe()?;
 
+    self.read_told(&said)
+  }
+
+  fn require_built(&self, program: &Path) -> Result<(), Error> {
     let built = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&program),
+      console_core_atomic_writes::filesystem::metadata(program),
     )
     .is_ok_and(|entry| entry.is_file());
 
     match RegularFile::from(built) {
-      RegularFile::Regular => built_since_the_panel_code(&program)?,
-      RegularFile::Other => return Err(Error::NotBuilt(program)),
-    }
+      RegularFile::Regular => {
+        built_since_the_panel_code(program)?;
 
+        Ok(())
+      }
+      RegularFile::Other => Err(Error::NotBuilt(program.to_path_buf())),
+    }
+  }
+
+  fn prepare_told(&self) -> Result<(), Error> {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_folders(&self.here),
     )
     .map_err(Error::Machine)?;
-
     let told = self.here.join("told.jsonl");
+
     missing_is_removed(console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_file(&told),
     ))
     .map_err(Error::Machine)?;
 
+    Ok(())
+  }
+
+  fn run_describe(&mut self) -> Result<std::process::Output, Error> {
+    let told = self.here.join("told.jsonl");
     let opening = format!(
       "CONSOLE_PANEL_TELLS={} {} {}",
       told.display(),
       self.program,
       self.arguments.join(" ")
     );
-
     let Ok(desktop) = LocalInternalPrograms::run(
       console_core_internal_programs::beside_this_program("console-desktop"),
     );
     let Ok(mut nesting) = console_core_external_programs::command_for(desktop);
     nesting.arg("describe");
-
     nesting.arg("--bare");
     nesting.args(["--open", &opening]);
     nesting.args(["--until", &told.display().to_string()]);
-
     let Ok(script) = self.script(&told);
 
     match script {
@@ -407,16 +496,24 @@ impl Panel {
       &mut nesting,
     )
     .map_err(Error::Machine)?;
+    self.refuse_nested(&said)?;
 
+    Ok(said)
+  }
+
+  fn refuse_nested(&self, said: &std::process::Output) -> Result<(), Error> {
     match said.status.code() {
-      Some(0) => {}
+      Some(0) => Ok(()),
       Some(_) | None => {
         let Ok(why) = why(&said.stderr);
 
-        return Err(Error::NotNested(self.program.clone(), why));
+        Err(Error::NotNested(self.program.clone(), why))
       }
     }
+  }
 
+  fn read_told(&mut self, said: &std::process::Output) -> Result<Vec<Description>, Error> {
+    let told = self.here.join("told.jsonl");
     let read = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(&told),
     )
@@ -425,9 +522,12 @@ impl Panel {
 
       Error::SaidNothingDrawn(self.program.clone(), fault, why)
     })?;
-
     let every = description::every(&read)?;
 
+    self.store_descriptions(every)
+  }
+
+  fn store_descriptions(&mut self, every: Vec<Description>) -> Result<Vec<Description>, Error> {
     match every.len() {
       0 => Err(Error::DrewNothing(self.program.clone())),
       1.. => {
@@ -439,19 +539,21 @@ impl Panel {
   }
 }
 
-fn why(said: &[u8]) -> Result<String, Never> {
-  let heard_before = |line: &&str| {
-    !line.is_empty()
-      && !line.starts_with("> ")
-      && !line.starts_with("(EE) ")
-      && !line.starts_with("(WW) ")
-      && !line.starts_with("(II) ")
-      && !line.starts_with("The XKEYBOARD keymap compiler")
-      && !line.starts_with("Errors from xkbcomp")
-      && !line.starts_with("unable to lock lockfile")
-      && !line.starts_with("Hyprland already running")
-  };
+fn require_vm() -> Result<(), Error> {
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
+  )
+  .map_err(|fault| {
+    Error::Machine(std::io::Error::new(
+      fault.kind(),
+      "panel scenarios require a test VM. Run just test e2e-panels",
+    ))
+  })?;
 
+  Ok(())
+}
+
+fn why(said: &[u8]) -> Result<String, Never> {
   let all = match std::str::from_utf8(said) {
     Ok(text) => text,
     Err(fault) => return Ok(format!("the nested panel printed invalid UTF-8: {fault}")),
@@ -459,11 +561,85 @@ fn why(said: &[u8]) -> Result<String, Never> {
   let worth: Vec<&str> = all
     .lines()
     .map(str::trim_end)
-    .filter(heard_before)
+    .reject(|line| !matches!(kept_line(line), Ok(Kept::Yes)))
     .collect();
 
+  told_lines(&worth)
+}
+
+enum Kept {
+  Yes,
+  No,
+}
+
+enum Empty {
+  Yes,
+  No,
+}
+
+impl From<bool> for Empty {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+enum Prefix {
+  Yes,
+  No,
+}
+
+impl From<bool> for Prefix {
+  fn from(prefixed: bool) -> Self {
+    match prefixed {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+fn kept_line(line: &str) -> Result<Kept, Never> {
+  match Empty::from(line.is_empty()) {
+    Empty::Yes => Ok(Kept::No),
+    Empty::No => noise_line(line),
+  }
+}
+
+fn noise_line(line: &str) -> Result<Kept, Never> {
+  match (
+    Prefix::from(line.starts_with("> ")),
+    Prefix::from(line.starts_with("(EE) ")),
+    Prefix::from(line.starts_with("(WW) ")),
+    Prefix::from(line.starts_with("(II) ")),
+  ) {
+    (Prefix::No, Prefix::No, Prefix::No, Prefix::No) => later_noise(line),
+    (Prefix::Yes, _, _, _)
+    | (_, Prefix::Yes, _, _)
+    | (_, _, Prefix::Yes, _)
+    | (_, _, _, Prefix::Yes) => Ok(Kept::No),
+  }
+}
+
+fn later_noise(line: &str) -> Result<Kept, Never> {
+  match (
+    Prefix::from(line.starts_with("The XKEYBOARD keymap compiler")),
+    Prefix::from(line.starts_with("Errors from xkbcomp")),
+    Prefix::from(line.starts_with("unable to lock lockfile")),
+    Prefix::from(line.starts_with("Hyprland already running")),
+  ) {
+    (Prefix::No, Prefix::No, Prefix::No, Prefix::No) => Ok(Kept::Yes),
+    (Prefix::Yes, _, _, _)
+    | (_, Prefix::Yes, _, _)
+    | (_, _, Prefix::Yes, _)
+    | (_, _, _, Prefix::Yes) => Ok(Kept::No),
+  }
+}
+
+fn told_lines(worth: &[&str]) -> Result<String, Never> {
   let Ok(many) = console_core_number_conversion::fitted::<_, u32>(worth.len());
-  let Ok(from) = console_core_number_conversion::index(many.saturating_sub(TOLD_LINES));
+  let Ok(from) = console_core_number_conversion::index(many.within_limits_subtract(TOLD_LINES));
 
   Ok(match worth.get(from..) {
     Some(said_2) => said_2.join("\n"),
@@ -477,11 +653,11 @@ pub fn every_offer_answered(card: &Description) -> Result<(), Error> {
   let missing: Vec<String> = card
     .lines
     .iter()
-    .filter(|line| line.offers == Offers::Yes && line.bare == Bare::No)
-    .filter(|line| {
+    .reject(|line| line.offers != Offers::Yes || line.bare != Bare::No)
+    .reject(|line| {
       let Ok(worn) = line.spot("else");
 
-      worn.is_none()
+      worn.is_some()
     })
     .map(|line| {
       let Ok(said) = said_of(line);
@@ -501,10 +677,10 @@ pub fn one_mark_for_one_subject(card: &Description) -> Result<(), Error> {
     card
       .lines
       .iter()
-      .filter(|line| {
+      .reject(|line| {
         let Ok(worn) = line.spot("else");
 
-        worn.is_some()
+        worn.is_none()
       })
       .count(),
   );
@@ -521,10 +697,10 @@ pub fn every_mark_reachable(card: &Description) -> Result<(), Error> {
   let Ok(every) = card.every_spot();
   let off: Vec<String> = every
     .into_iter()
-    .filter(|spot| {
+    .reject(|spot| {
       let Ok(reachable) = description::reachable(spot, card.room);
 
-      reachable == Reachable::No
+      reachable != Reachable::No
     })
     .map(|spot| format!("{} at {:?} of {:?}", spot.name, spot.at, spot.big))
     .collect();
@@ -557,7 +733,7 @@ pub fn every_row_draws_what_it_carries(card: &Description) -> Result<(), Error> 
       let cells = line
         .cells
         .iter()
-        .filter(move |cell| !drew.contains(cell))
+        .reject(move |cell| drew.contains(cell))
         .map(move |cell| format!("{said} draws no cell {cell:?}"));
 
       words.into_iter().chain(cells.collect::<Vec<_>>())

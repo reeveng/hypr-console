@@ -11,6 +11,7 @@
 //! language, and if this one ever stops agreeing with them then every number
 //! in the report is a number no one should trust.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -78,26 +79,11 @@ fn decimal_triple(said: &str) -> Result<Triple, Never> {
   let mut left = said;
 
   for band in 0..3u8 {
-    let Ok((digits, after)) = run_of(left, |character| character.is_ascii_digit());
+    let Ok(next) = decimal_band(left, band);
 
-    match digits.len() {
-      1..=3 => {}
-      0 | 4.. => return Ok(Triple::Other),
-    }
-
-    left = match band {
-      2 => after,
-      _ => {
-        let past = match after.strip_prefix(',') {
-          Some(past) => past,
-          None => return Ok(Triple::Other),
-        };
-
-        match past.strip_prefix(char::is_whitespace) {
-          Some(spaced) => spaced,
-          None => past,
-        }
-      }
+    left = match next {
+      Some(rest) => rest,
+      None => return Ok(Triple::Other),
     };
   }
 
@@ -107,10 +93,56 @@ fn decimal_triple(said: &str) -> Result<Triple, Never> {
   })
 }
 
+fn decimal_band(left: &str, band: u8) -> Result<Option<&str>, Never> {
+  let Ok((digits, after)) = run_of(left, |character| character.is_ascii_digit());
+
+  match digits.len() {
+    1..=3 => after_digits(after, band),
+    0 | 4.. => Ok(None),
+  }
+}
+
+fn after_digits(after: &str, band: u8) -> Result<Option<&str>, Never> {
+  match band {
+    2 => Ok(Some(after)),
+    _ => separated(after),
+  }
+}
+
+fn separated(after: &str) -> Result<Option<&str>, Never> {
+  let past = match after.strip_prefix(',') {
+    Some(past) => past,
+    None => return Ok(None),
+  };
+
+  Ok(Some(match past.strip_prefix(char::is_whitespace) {
+    Some(spaced) => spaced,
+    None => past,
+  }))
+}
+
 fn color_at<'a>(
   rest: &'a str,
   line: Option<&'a str>,
 ) -> Result<Option<(String, &'a str)>, Never> {
+  let Ok(marked) = marked_color(rest);
+
+  match marked {
+    Some(found) => Ok(Some(found)),
+    None => named_color(rest, line),
+  }
+}
+
+fn marked_color(rest: &str) -> Result<Option<(String, &str)>, Never> {
+  let Ok(hashed) = prefixed_hex(rest);
+
+  match hashed {
+    Some(found) => Ok(Some(found)),
+    None => rgba_color(rest),
+  }
+}
+
+fn prefixed_hex(rest: &str) -> Result<Option<(String, &str)>, Never> {
   for prefix in ["#", "0x"] {
     let Ok(word) = match rest.strip_prefix(prefix) {
       Some(after) => hex_word(after),
@@ -123,87 +155,114 @@ fn color_at<'a>(
     }
   }
 
+  Ok(None)
+}
+
+fn rgba_color(rest: &str) -> Result<Option<(String, &str)>, Never> {
   let Ok(six) = match rest.strip_prefix("rgba(") {
     Some(after) => hex_six(after),
     None => Ok(None),
   };
 
-  match six.and_then(|(code, after)| after.strip_prefix("ff)").map(|after_2| (code, after_2))) {
-    Some((code, after)) => return Ok(Some((code.to_string(), after))),
-    None => {}
-  }
+  Ok(
+    match six.and_then(|(code, after)| after.strip_prefix("ff)").map(|after_2| (code, after_2))) {
+      Some((code, after)) => Some((code.to_string(), after)),
+      None => None,
+    },
+  )
+}
 
-  let line_3 = match line {
-    Some(line_2) => line_2,
+fn named_color<'a>(
+  rest: &'a str,
+  candidate: Option<&'a str>,
+) -> Result<Option<(String, &'a str)>, Never> {
+  let line = match candidate {
+    Some(line) => line,
     None => return Ok(None),
   };
-  let Ok((named, after)) = run_of(line_3, IS_WORD);
-
+  let Ok((named, after)) = run_of(line, IS_WORD);
   let value = match (named.is_empty(), after.strip_prefix('=')) {
     (false, Some(value)) => value,
     (true, Some(_)) | (true, None) | (false, None) => return Ok(None),
   };
-
-  let past_line = match rest.strip_prefix(line_3) {
+  let past_line = match rest.strip_prefix(line) {
     Some(past_line) => past_line,
     None => return Ok(None),
   };
-  let Ok(six_2) = hex_six(value);
 
-  match six_2 {
-    Some((code, "")) => return Ok(Some((code.to_string(), past_line))),
-    Some(_) | None => {}
+  let Ok(color) = assigned_color(value);
+
+  Ok(color.map(|code| (code, past_line)))
+}
+
+fn assigned_color(value: &str) -> Result<Option<String>, Never> {
+  let Ok(six) = hex_six(value);
+
+  match six {
+    Some((code, "")) => Ok(Some(code.to_string())),
+    Some(_) | None => {
+      let Ok(decimal) = decimal_triple(value);
+
+      Ok(match decimal {
+        Triple::Decimal => Some(value.to_string()),
+        Triple::Other => None,
+      })
+    }
   }
-
-  let Ok(decimal) = decimal_triple(value);
-
-  Ok(match decimal {
-    Triple::Decimal => Some((value.to_string(), past_line)),
-    Triple::Other => None,
-  })
 }
 
 fn colors_in(text: &str) -> Result<Vec<String>, Never> {
-  let found = iterate(
-    (Vec::new(), text, Opens::Line),
-    |(mut found, rest, opens)| {
-      match rest.len() {
-        0 => return Ok(Step::Halt(found)),
-        1.. => {}
-      }
-
-      let line = match opens {
-        Opens::Line => rest.split('\n').next(),
-        Opens::Within => None,
-      };
-      let Ok(color) = color_at(rest, line);
-
-      let (rest_2, opens_3) = match color {
-        Some((code, after)) => {
-          found.push(code);
-
-          (after, Opens::Within)
-        }
-        None => {
-          let mut chars = rest.chars();
-
-          let opens_2 = match chars.next() {
-            Some('\n') => Opens::Line,
-            Some(_) | None => Opens::Within,
-          };
-
-          (chars.as_str(), opens_2)
-        }
-      };
-
-      Ok(Step::Again((found, rest_2, opens_3)))
-    },
-  );
+  let found = iterate((Vec::new(), text, Opens::Line), color_step);
 
   Ok(match found {
     Ok(found_2) => found_2,
     Err(_endless) => Vec::new(),
   })
+}
+
+fn color_step(
+  state: (Vec<String>, &str, Opens),
+) -> Result<Step<(Vec<String>, &str, Opens), Vec<String>>, Never> {
+  let (mut found, rest, opens) = state;
+
+  match rest.len() {
+    0 => return Ok(Step::Halt(found)),
+    1.. => {}
+  }
+
+  let line = match opens {
+    Opens::Line => rest.split('\n').next(),
+    Opens::Within => None,
+  };
+  let Ok(color) = color_at(rest, line);
+  let Ok((rest_2, opens_3)) = stepped(color, rest, &mut found);
+
+  Ok(Step::Again((found, rest_2, opens_3)))
+}
+
+fn stepped<'a>(
+  color: Option<(String, &'a str)>,
+  rest: &'a str,
+  found: &mut Vec<String>,
+) -> Result<(&'a str, Opens), Never> {
+  match color {
+    Some((code, after)) => {
+      found.push(code);
+
+      Ok((after, Opens::Within))
+    }
+    None => advanced(rest),
+  }
+}
+
+fn advanced(rest: &str) -> Result<(&str, Opens), Never> {
+  let mut chars = rest.chars();
+  let opens = match chars.next() {
+    Some('\n') => Opens::Line,
+    Some(_) | None => Opens::Within,
+  };
+
+  Ok((chars.as_str(), opens))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,36 +287,45 @@ fn holds_a_color(text: &str) -> Result<Holding, Never> {
 }
 
 fn names_asked(code: &str) -> Result<Vec<String>, Never> {
-  let found = iterate((Vec::new(), code), |(mut found, left)| {
-    let after = match left.split_once('@') {
-      Some((_, after)) => after,
-      None => return Ok(Step::Halt(found)),
-    };
-
-    let variable = after
-      .chars()
-      .next()
-      .filter(|character| character.is_ascii_alphabetic() || *character == '_')
-      .map(|_| {
-        let Ok(parsed) = run_of(after, IS_NAME);
-        parsed
-      });
-
-    let left_2 = match variable {
-      Some((name, rest)) => {
-        found.push(name.to_string());
-
-        rest
-      }
-      None => after,
-    };
-
-    Ok(Step::Again((found, left_2)))
-  });
+  let found = iterate((Vec::new(), code), name_step);
 
   Ok(match found {
     Ok(found_2) => found_2,
     Err(_endless) => Vec::new(),
+  })
+}
+
+fn name_step(
+  state: (Vec<String>, &str),
+) -> Result<Step<(Vec<String>, &str), Vec<String>>, Never> {
+  let (mut found, left) = state;
+  let after = match left.split_once('@') {
+    Some((_, after)) => after,
+    None => return Ok(Step::Halt(found)),
+  };
+  let left_2 = take_name(after, &mut found)?;
+
+  Ok(Step::Again((found, left_2)))
+}
+
+fn take_name<'a>(after: &'a str, found: &mut Vec<String>) -> Result<&'a str, Never> {
+  let variable = after
+    .chars()
+    .next()
+    .reject(|character| !character.is_ascii_alphabetic() && *character != '_')
+    .map(|_| {
+      let Ok(parsed) = run_of(after, IS_NAME);
+
+      parsed
+    });
+
+  Ok(match variable {
+    Some((name, rest)) => {
+      found.push(name.to_string());
+
+      rest
+    }
+    None => after,
   })
 }
 
@@ -278,25 +346,7 @@ fn property_held(line: &str) -> Result<Option<String>, Never> {
 }
 
 fn properties_asked(code: &str) -> Result<Vec<(String, char)>, Never> {
-  let found = iterate((Vec::new(), code), |(mut found, left)| {
-    let after = match left.split_once("var(") {
-      Some((_, after)) => after,
-      None => return Ok(Step::Halt(found)),
-    };
-
-    let Ok(asked) = asked_at(after);
-
-    let left_2 = match asked {
-      Some((name, closed, rest)) => {
-        found.push((name, closed));
-
-        rest
-      }
-      None => after,
-    };
-
-    Ok(Step::Again((found, left_2)))
-  });
+  let found = iterate((Vec::new(), code), property_step);
 
   Ok(match found {
     Ok(found_2) => found_2,
@@ -304,11 +354,37 @@ fn properties_asked(code: &str) -> Result<Vec<(String, char)>, Never> {
   })
 }
 
+fn property_step(
+  state: (Vec<(String, char)>, &str),
+) -> Result<Step<(Vec<(String, char)>, &str), Vec<(String, char)>>, Never> {
+  let (mut found, left) = state;
+  let after = match left.split_once("var(") {
+    Some((_, after)) => after,
+    None => return Ok(Step::Halt(found)),
+  };
+  let Ok(asked) = asked_at(after);
+  let left_2 = match asked {
+    Some((name, closed, rest)) => {
+      found.push((name, closed));
+
+      rest
+    }
+    None => after,
+  };
+
+  Ok(Step::Again((found, left_2)))
+}
+
 fn asked_at(after: &str) -> Result<Option<(String, char, &str)>, Never> {
   let named = match after.trim_start().strip_prefix("--") {
     Some(named) => named,
     None => return Ok(None),
   };
+
+  closed_name(named)
+}
+
+fn closed_name(named: &str) -> Result<Option<(String, char, &str)>, Never> {
   let Ok((run, tail)) = run_of(named, IS_NAME);
 
   match run.len() {
@@ -317,7 +393,6 @@ fn asked_at(after: &str) -> Result<Option<(String, char, &str)>, Never> {
   }
 
   let mut chars = tail.trim_start().chars();
-
   let closed = match chars.next() {
     Some(closed) => closed,
     None => return Ok(None),
@@ -330,6 +405,13 @@ fn asked_at(after: &str) -> Result<Option<(String, char, &str)>, Never> {
 }
 
 fn every_file(files: &Path) -> Result<Vec<(PathBuf, String)>, Never> {
+  let Ok(mut paths) = listed(files);
+
+  paths.sort();
+  read_paths(paths)
+}
+
+fn listed(files: &Path) -> Result<Vec<PathBuf>, Never> {
   let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
     console_core_directory_listing::recursive(files, |at| {
       match at.file_name().and_then(std::ffi::OsStr::to_str) {
@@ -339,30 +421,41 @@ fn every_file(files: &Path) -> Result<Vec<(PathBuf, String)>, Never> {
     }),
   );
 
-  let mut paths: Vec<PathBuf> = listing
-    .filter_map(|entry| match entry {
-      Ok(path) => (!path.ends_with("__pycache__")).then_some(path),
-      Err(_unlisted) => None,
-    })
-    .collect();
+  Ok(
+    listing
+      .flat_map(|entry| match entry {
+        Ok(path) => (!path.ends_with("__pycache__")).then_some(path),
+        Err(_unlisted) => None,
+      })
+      .collect(),
+  )
+}
 
-  paths.sort();
-
+fn read_paths(paths: Vec<PathBuf>) -> Result<Vec<(PathBuf, String)>, Never> {
   let mut carried = Vec::new();
 
   for path in paths {
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&path),
-    )
-    .map(String::from_utf8)
-    {
-      Ok(Ok(text)) => carried.push((path, text)),
-      Ok(Err(_not_text)) => {}
-      Err(_unread) => continue,
+    let contents = read_carried(&path)?;
+
+    match contents {
+      Some(text) => carried.push((path, text)),
+      None => {}
     }
   }
 
   Ok(carried)
+}
+
+fn read_carried(path: &Path) -> Result<Option<String>, Never> {
+  let read = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(path),
+  );
+
+  Ok(match read.map(String::from_utf8) {
+    Ok(Ok(text)) => Some(text),
+    Ok(Err(_not_text)) => None,
+    Err(_unreadable) => None,
+  })
 }
 
 fn forms<'a>(codes: impl Iterator<Item = &'a str>) -> Result<BTreeSet<String>, Never> {
@@ -415,7 +508,7 @@ fn sheets(root: &Path) -> Result<Vec<(PathBuf, String)>, Never> {
     sheets.extend(
       carried
         .into_iter()
-        .filter(|(path, _)| path.extension().is_some_and(|end| end == "css")),
+        .reject(|(path, _)| !path.extension().is_some_and(|end| end == "css")),
     );
   }
 
@@ -437,6 +530,7 @@ fn shown<'a>(path: &'a Path, under: &Path) -> Result<std::path::Display<'a>, Nev
 }
 
 mod the_names {
+  use console_core_iteration::reject::*;
   use super::*;
 
   #[test]
@@ -457,8 +551,8 @@ mod the_names {
       .flat_map(|(_, said)| {
         said
           .lines()
-          .filter_map(|line| line.trim().strip_prefix("@define-color "))
-          .filter_map(|rest| rest.split_whitespace().next())
+          .flat_map(|line| line.trim().strip_prefix("@define-color "))
+          .flat_map(|rest| rest.split_whitespace().next())
           .map(str::to_string)
       })
       .collect();
@@ -477,7 +571,7 @@ mod the_names {
 
         for name in names
           .into_iter()
-          .filter(|name| !(rules.contains(name.as_str()) || defined.contains(name)))
+          .reject(|name| rules.contains(name.as_str()) || defined.contains(name))
         {
           let Ok(shown) = shown(path, &files);
 
@@ -506,7 +600,7 @@ mod the_names {
     let defined: BTreeSet<String> = sheets
       .iter()
       .flat_map(|(_, said)| {
-        said.lines().filter_map(|line| {
+        said.lines().flat_map(|line| {
           let Ok(held) = property_held(line);
 
           held
@@ -528,7 +622,7 @@ mod the_names {
 
         for (name, _) in asked
           .into_iter()
-          .filter(|(name, closed)| *closed != ',' && !defined.contains(name))
+          .reject(|(name, closed)| *closed == ',' || defined.contains(name))
         {
           let Ok(shown) = shown(path, &files);
 
@@ -709,14 +803,11 @@ mod the_palette {
 mod the_tree {
   use super::*;
 
-  #[test]
-  fn no_file_anywhere_carries_a_color_from_outside_the_palette() -> Result<(), Box<dyn Error>> {
-    let root = root()?;
-    let spent = spent()?;
+  fn known_colors(spent: &[(String, String)]) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let lift = bright_lift()?;
-    let mut lifted: Vec<String> = Vec::new();
+    let mut lifted = Vec::new();
 
-    for (_, code) in &spent {
+    for (_, code) in spent {
       let Ok(code_2) = console_core_color::lift(code, lift);
 
       lifted.push(code_2);
@@ -724,7 +815,15 @@ mod the_tree {
 
     let Ok(declared) = forms(spent.iter().map(|(_, code)| code.as_str()));
     let Ok(brightened) = forms(lifted.iter().map(String::as_str));
-    let known: BTreeSet<String> = declared.into_iter().chain(brightened).collect();
+
+    Ok(declared.into_iter().chain(brightened).collect())
+  }
+
+  #[test]
+  fn no_file_anywhere_carries_a_color_from_outside_the_palette() -> Result<(), Box<dyn Error>> {
+    let root = root()?;
+    let spent = spent()?;
+    let known = known_colors(&spent)?;
     let Ok(carried) = every_file(&root.join("files"));
 
     for (path, text) in carried {
@@ -753,7 +852,7 @@ mod the_tree {
       "home/@user@/.config/console/palette.css",
       "home/@user@/.config/console/palette.toml",
       "home/@user@/.librewolf/console/chrome/palette.css",
-      "home/@user@/.librewolf/console/user.js",
+      "home/@user@/.librewolf/console/user.ts",
       "usr/local/lib/console/palette.sh",
       "usr/share/icons/console-placeholder.svg",
     ]
@@ -837,35 +936,45 @@ fn spent() -> Result<Vec<(String, String)>, Box<dyn Error>> {
   let report = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(root.join("theme/report.md")),
   )?;
+
+  colors_from_report(&report)
+}
+
+fn colors_from_report(report: &str) -> Result<Vec<(String, String)>, Box<dyn Error>> {
   let mut spent = Vec::new();
 
   for line in report.lines() {
-    let mut cells = line.split('|').map(str::trim);
+    let Ok(color) = color_from_line(line);
 
-    let (name, code) = match (cells.next(), cells.next(), cells.next()) {
-      (Some(""), Some(name), Some(code)) => (name, code),
-      (Some(_), Some(_), Some(_))
-      | (Some(_), Some(_), None)
-      | (Some(_), None, _)
-      | (None, _, _) => continue,
-    };
-
-    match (name.starts_with('`'), code.starts_with("`#")) {
-      (true, true) => {}
-      (true, false) | (false, true) | (false, false) => continue,
-    }
-
-    let code_2 = code.trim_matches('`').trim_start_matches('#');
-
-    let color = (code_2.len() == 6
-      && code_2
-        .chars()
-        .all(|character| character.is_ascii_hexdigit()))
-    .then(|| (name.trim_matches('`').to_string(), code_2.to_string()));
     spent.extend(color);
   }
 
   Ok(spent)
+}
+
+fn color_from_line(line: &str) -> Result<Option<(String, String)>, Never> {
+  let mut cells = line.split('|').map(str::trim);
+  let (name, code) = match (cells.next(), cells.next(), cells.next()) {
+    (Some(""), Some(name), Some(code)) => (name, code),
+    (Some(_), Some(_), Some(_))
+    | (Some(_), Some(_), None)
+    | (Some(_), None, _)
+    | (None, _, _) => return Ok(None),
+  };
+
+  match (name.starts_with('`'), code.starts_with("`#")) {
+    (true, true) => {}
+    (true, false) | (false, true) | (false, false) => return Ok(None),
+  }
+
+  let code_2 = code.trim_matches('`').trim_start_matches('#');
+  let color = (code_2.len() == 6
+    && code_2
+      .chars()
+      .all(|character| character.is_ascii_hexdigit()))
+  .then(|| (name.trim_matches('`').to_string(), code_2.to_string()));
+
+  Ok(color)
 }
 
 fn bright_lift() -> Result<f64, Box<dyn Error>> {

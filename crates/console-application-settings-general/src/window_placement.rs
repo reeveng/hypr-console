@@ -150,7 +150,7 @@ fn toggle_task() -> Result<Task, Never> {
   let Ok(command) = Command::internal(InternalProgram::SettingsPanel, &[TOGGLE_WINDOW_PLACEMENT]);
   let Ok(task) = Task::of(command);
 
-  let Ok(attributed) = task.from_application(console_notifications::Application("Settings"));
+  let Ok(attributed) = task.from_application(console_notifications_client::Application("Settings"));
   attributed.then(|answer| {
     Ok(match answer.status {
       ExitStatus::Success | ExitStatus::Interrupt => None,

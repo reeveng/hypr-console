@@ -1,20 +1,26 @@
 //! A panel can submit a background job effect and observe its activity after
 //! returning to the page or reopening the window.
 
+use console_core_iteration::reject::*;
+use console_core_synchronization::nonpoison::Mutex;
+use std::io;
 use std::path::Path;
+
+use crate::page::{Retained, retained};
+use console_core_state_machine::observation::Observation;
 
 use crate::background_work::Pool;
 use console_core_effect::{Exit, Runtime};
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
-use console_events::again::Worth;
-use console_notifications::Application;
-use console_operating_system_linux::program_runtime::background_job::{
+use console_events_client::again::Worth;
+use console_notifications_client::Application;
+use console_operating_system::program_runtime::background_job::{
   BackgroundJobs, DirectoryChange, active_names, changed, changes, queue,
 };
 use console_program_contract::EventGroup;
 use console_program_contract::background_job::{
-  Action, Activity, Control, FileOperation, Media, Name, Status, Work,
+  Action, Activity, Control, FileOperation, Intent, Key, Media, Name, Pausable, Status, Work,
 };
 use console_program_runtime::background_job;
 
@@ -23,18 +29,35 @@ pub struct LocalJobs;
 
 impl LocalJobs {
   pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
 pub trait JobSource {
   fn active(&self) -> std::io::Result<Vec<String>>;
 
-  fn scheduled(&self) -> std::io::Result<Vec<queue::Entry>>;
+  fn scheduled(&self, query: Query) -> io::Result<Vec<Job>>;
+
+  fn status(&self, job: Name) -> io::Result<Status>;
 
   fn queue_changes(&mut self) -> std::io::Result<EventGroup>;
 
   fn job_changes(&mut self) -> Result<Option<EventGroup>, Never>;
+}
+
+fn observe_entry(entry: queue::Entry) -> io::Result<Job> {
+  let Ok(name) = entry.name();
+  let activity = match entry.intent {
+    Intent::Ready | Intent::Retry | Intent::LastAttempt => entry.activity()?,
+    Intent::Failed | Intent::Paused | Intent::Removed => Activity::Idle,
+  };
+  Ok(Job {
+    key: entry.key,
+    work: entry.work,
+    intent: entry.intent,
+    name,
+    activity,
+  })
 }
 
 impl JobSource for LocalJobs {
@@ -42,8 +65,24 @@ impl JobSource for LocalJobs {
     active_names()
   }
 
-  fn scheduled(&self) -> std::io::Result<Vec<queue::Entry>> {
-    queue::entries()
+  fn scheduled(&self, query: Query) -> io::Result<Vec<Job>> {
+    let entries = queue::observed_entries()?;
+    entries
+      .into_iter()
+      .reject(|entry| match query {
+        Query::All => false,
+        Query::Matching(accepts) => !accepts(&entry.work),
+        Query::Named(wanted) => {
+          let Ok(name) = entry.name();
+          name != wanted.0
+        }
+      })
+      .map(observe_entry)
+      .collect()
+  }
+
+  fn status(&self, job: Name) -> io::Result<Status> {
+    background_job::Platform::status(&BackgroundJobs, job)
   }
 
   fn queue_changes(&mut self) -> std::io::Result<EventGroup> {
@@ -57,7 +96,6 @@ impl JobSource for LocalJobs {
 
 use crate::frames::{Notice, tell};
 use crate::page::{ActionOutcome, Aside, Handler, Page, Row, Rows, Showing, Subject};
-use console_core_effect::{Pausable, pausable::Intent};
 
 pub struct Submission {
   pub action: Action,
@@ -70,7 +108,7 @@ pub fn watch<Source: JobSource>(page: Page) -> impl Effect<Page, Never, Source> 
   move |source: &mut Source| {
     let observing = match source.queue_changes() {
       Ok(group) => {
-        let Ok(watching) = page.with_subscription(group, console_events::again::always);
+        let Ok(watching) = page.with_subscription(group, console_events_client::again::always);
 
         watching
       }
@@ -88,35 +126,112 @@ pub fn watch<Source: JobSource>(page: Page) -> impl Effect<Page, Never, Source> 
   }
 }
 
-#[must_use = "this effect does nothing until it is run"]
-pub fn activity(job: Name) -> impl Effect<Activity, Never, Runtime> {
-  move |runtime: &mut Runtime| {
-    let effect = background_job::activity(job);
+#[doc = "A row can inspect this value without access to the queue, runtime or filesystem."]
+pub struct Job {
+  pub key: Key,
+  pub work: Work,
+  pub intent: Intent,
+  pub name: String,
+  pub activity: Activity,
+}
 
-    Ok(match runtime.run(effect, BackgroundJobs) {
-      Exit::Success(activity) => activity,
-      Exit::Failure(fault) => {
-        console_core_logging::warn!("checking background job {job:?}: {fault}");
+#[derive(Clone, Copy)]
+pub enum Query {
+  Matching(fn(&Work) -> bool),
+  All,
+  Named(Name),
+}
 
-        Activity::Idle
-      }
-    })
+pub struct Listing {
+  pub entries: Vec<Job>,
+  pub active: Vec<String>,
+  pub named: Option<Status>,
+}
+
+impl Listing {
+  pub fn retain(self) -> Result<Retained<Self>, Never> {
+    retained(self)
   }
 }
 
-#[must_use = "this effect does nothing until it is run"]
-pub fn status(job: Name) -> impl Effect<Status, Never, Runtime> {
-  move |runtime: &mut Runtime| {
-    let effect = background_job::status(job);
+pub type Snapshot = Observation<Retained<Listing>, io::ErrorKind>;
 
-    Ok(match runtime.run(effect, BackgroundJobs) {
-      Exit::Success(status) => status,
-      Exit::Failure(fault) => {
-        console_core_logging::warn!("reading background job outcome {job:?}: {fault}");
-        Status::Idle
-      }
-    })
+pub struct Unavailable;
+
+pub fn find(
+  snapshot: &Snapshot,
+  matches: impl Fn(&Work) -> bool,
+) -> Result<Option<&Job>, Unavailable> {
+  match snapshot {
+    Snapshot::Ready(listing) => Ok(listing.entries.iter().find(|job| matches(&job.work))),
+    Snapshot::Empty | Snapshot::Reading(_) | Snapshot::Failed { .. } => Err(Unavailable),
   }
+}
+
+fn named_status(
+  source: &impl JobSource,
+  entries: &[Job],
+  name: Name,
+) -> io::Result<Option<Status>> {
+  entries
+    .iter()
+    .find(|job| job.name == name.0)
+    .map_or_else(|| source.status(name).map(Some), |_| Ok(None))
+}
+
+fn read(source: &impl JobSource, query: Query) -> io::Result<Listing> {
+  let entries = source.scheduled(query)?;
+  let listing = Listing {
+    entries,
+    active: Vec::new(),
+    named: None,
+  };
+
+  match query {
+    Query::Matching(_) => Ok(listing),
+    Query::All => source.active().map(|active| Listing { active, ..listing }),
+    Query::Named(name) => {
+      named_status(source, &listing.entries, name).map(|named| Listing { named, ..listing })
+    }
+  }
+}
+
+#[doc = "One reader per computed page. The panel coalesces invalidations while the row"]
+#[doc = "worker is busy. A concurrent preview may borrow the last result but cannot"]
+#[doc = "publish a competing read. No guard is held while the provider runs."]
+pub fn observer(source: impl JobSource, query: Query) -> Result<impl Fn() -> Snapshot, Never> {
+  let last = Mutex::new(Snapshot::Empty);
+  Ok(move || {
+    {
+      let mut state = last.lock();
+
+      match &*state {
+        Snapshot::Reading(_) => return state.clone(),
+        Snapshot::Empty | Snapshot::Ready(_) | Snapshot::Failed { .. } => {
+          let Ok(()) = state.begin();
+        }
+      }
+    }
+
+    let result = match read(&source, query) {
+      Ok(listing) => {
+        let Ok(value) = listing.retain();
+        Ok(value)
+      }
+      Err(fault) => {
+        console_core_logging::warn!("reading background jobs: {fault}");
+        Err(fault.kind())
+      }
+    };
+    let mut state = last.lock();
+    let Ok(()) = state.resolve(result);
+    state.clone()
+  })
+}
+
+#[doc = "Keep old data visible without authorizing any stale job controls."]
+pub fn unavailable() -> Result<Row, Never> {
+  Row::placeholder("Background job status unavailable")
 }
 
 fn refresh(line: &str) -> Result<Worth, Never> {
@@ -165,7 +280,7 @@ fn report(
 ) -> Result<(), Never> {
   console_core_logging::warn!("{failure}: {fault}");
 
-  console_notifications::LocalNotifications::run(console_notifications::notify(
+  console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
     application,
     failure,
     None,
@@ -197,65 +312,40 @@ pub fn schedule(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn scheduled<Source: JobSource>() -> impl Effect<Vec<queue::Entry>, Never, Source> {
-  move |source: &mut Source| {
-    Ok(match source.scheduled() {
-      Ok(entries) => entries,
-      Err(fault) => {
-        console_core_logging::warn!("reading background jobs: {fault}");
-        Vec::new()
-      }
-    })
-  }
-}
-
-#[must_use = "this effect does nothing until it is run"]
 pub fn page<Source: JobSource + Clone + Send + Sync + 'static>()
 -> impl Effect<Page, Never, Source> {
   move |source: &mut Source| {
-    let reader = source.clone();
-    let Ok(rows) = Rows::computed(move || match job_rows(&reader) {
-      Ok(rows) => rows,
-      Err(fault) => {
-        console_core_logging::warn!("listing background jobs: {fault}");
-        let Ok(row) = Row::text("Could not read background jobs", Aside(""));
-
-        vec![row]
-      }
+    let Ok(read) = observer(source.clone(), Query::All);
+    let Ok(rows) = Rows::computed(move || {
+      let Ok(rows) = job_rows(&read());
+      rows
     });
     let Ok(page) = Page::new("Background Jobs", rows);
-
     watch(page).run(source)
   }
 }
 
-fn job_rows(source: &impl JobSource) -> std::io::Result<Vec<Row>> {
-  let entries = source.scheduled()?;
-  let active = source.active()?;
-  let mut scheduled_names = std::collections::BTreeSet::new();
+fn job_rows(snapshot: &Snapshot) -> Result<Vec<Row>, Never> {
   let mut rows = Vec::new();
 
-  for entry in &entries {
-    let Ok(name) = entry.name();
-    let _inserted = scheduled_names.insert(name);
-    let Ok(row) = job_row(entry);
+  match snapshot {
+    Snapshot::Ready(listing) => {
+      let Ok(()) = append_jobs(&mut rows, listing, "Running", job_row);
+    }
+    Snapshot::Empty | Snapshot::Reading(_) | Snapshot::Failed { .. } => {
+      let Ok(row) = unavailable();
+      rows.push(row);
+      let Ok(previous) = snapshot.snapshot();
 
-    rows.push(row);
-  }
-
-  for name in active
-    .into_iter()
-    .filter(|name| !scheduled_names.contains(name))
-  {
-    let Ok(row) = Row::text(&name.replace('-', " "), Aside("Running"));
-
-    rows.push(row);
+      for listing in previous.iter() {
+        let Ok(()) = append_jobs(&mut rows, listing, "Last known", stale_row);
+      }
+    }
   }
 
   match rows.as_slice() {
     [] => {
       let Ok(empty) = Row::text("No background jobs", Aside(""));
-
       rows.push(empty);
     }
     [_, ..] => {}
@@ -264,14 +354,41 @@ fn job_rows(source: &impl JobSource) -> std::io::Result<Vec<Row>> {
   Ok(rows)
 }
 
-pub fn job_row(entry: &queue::Entry) -> Result<Row, Never> {
-  let title = match &entry.work {
+fn append_jobs(
+  rows: &mut Vec<Row>,
+  current: &Listing,
+  aside: &str,
+  render: fn(&Job) -> Result<Row, Never>,
+) -> Result<(), Never> {
+  let mut names = std::collections::BTreeSet::new();
+
+  for entry in &current.entries {
+    let _inserted = names.insert(&entry.name);
+    let Ok(row) = render(entry);
+    rows.push(row);
+  }
+
+  for name in current.active.iter().reject(|name| names.contains(*name)) {
+    let Ok(row) = Row::text(&name.replace('-', " "), Aside(aside));
+    rows.push(row);
+  }
+
+  Ok(())
+}
+
+pub fn stale_row(entry: &Job) -> Result<Row, Never> {
+  let Ok(title) = title(entry);
+  Row::text(&title, Aside("Last known"))
+}
+
+fn title(entry: &Job) -> Result<String, Never> {
+  Ok(match &entry.work {
     Work::AnalyzeMusic => "Scan Music for Possible Duplicates".to_owned(),
-    Work::Artwork { album, .. } => format!("Find Album Art · {album}"),
+    Work::Artwork { album, .. } => format!("Find Album Art for {album}"),
     Work::DictationModel => "Download Dictation Model".to_owned(),
     Work::DictationEngine => "Set Up Dictation".to_owned(),
-    Work::Install { title, .. } => format!("Install · {title}"),
-    Work::BrowserDownload { filename, .. } => format!("Browser · {filename}"),
+    Work::Install { title, .. } => format!("Install {title}"),
+    Work::BrowserDownload { filename, .. } => format!("Browser download ({filename})"),
     Work::File { path, operation } => {
       let verb = match operation {
         FileOperation::ConvertFolder => "Convert All Media",
@@ -280,7 +397,7 @@ pub fn job_row(entry: &queue::Entry) -> Result<Row, Never> {
         FileOperation::Copy { .. } => "Copy",
         FileOperation::Move { .. } => "Move",
       };
-      format!("{verb} · {path}")
+      format!("{verb} {path}")
     }
     Work::ConvertMusic => "Convert Music to Opus".to_owned(),
     Work::Download { media, title, .. } => {
@@ -290,26 +407,26 @@ pub fn job_row(entry: &queue::Entry) -> Result<Row, Never> {
         Media::Book => "Book",
       };
 
-      format!("{kind} · {title}")
+      format!("{kind} — {title}")
     }
-  };
+  })
+}
+
+pub fn job_row(entry: &Job) -> Result<Row, Never> {
+  let Ok(title) = title(entry);
   let (aside, primary) = match entry.intent {
-    Intent::Paused => ("Paused · Resume", Control::Resume),
-    Intent::Failed => ("Failed · Retry", Control::Resume),
+    Intent::Paused => ("Paused (Resume)", Control::Resume),
+    Intent::Failed => ("Failed (Retry)", Control::Resume),
     Intent::Ready | Intent::Retry | Intent::LastAttempt => {
-      let aside = match entry.activity() {
-        Ok(Activity::Running) if matches!(entry.work, Work::Install { .. }) => {
+      let aside = match entry.activity {
+        Activity::Running if matches!(entry.work, Work::Install { .. }) => {
           return Row::text(&title, Aside("Installing"));
         }
-        Ok(Activity::Running) => "Running · Pause",
-        Ok(Activity::Idle) => match entry.intent {
-          Intent::Retry | Intent::LastAttempt => "Retry pending · Pause",
-          Intent::Ready | Intent::Paused | Intent::Failed | Intent::Removed => "Queued · Pause",
+        Activity::Running => "Running (Pause)",
+        Activity::Idle => match entry.intent {
+          Intent::Retry | Intent::LastAttempt => "Retry pending (Pause)",
+          Intent::Ready | Intent::Paused | Intent::Failed | Intent::Removed => "Queued (Pause)",
         },
-        Err(fault) => {
-          console_core_logging::warn!("checking background job: {fault}");
-          "Status unknown · Pause"
-        }
       };
 
       (aside, Control::Pause)
@@ -354,7 +471,11 @@ mod tests {
       Ok(Vec::new())
     }
 
-    fn scheduled(&self) -> std::io::Result<Vec<queue::Entry>> {
+    fn status(&self, _: Name) -> io::Result<Status> {
+      Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+
+    fn scheduled(&self, _: Query) -> io::Result<Vec<Job>> {
       assert_eq!(self.reads.try_send("entries"), Ok(()));
       Ok(Vec::new())
     }
@@ -378,18 +499,74 @@ mod tests {
     assert!(observed.try_iter().next().is_none());
     let Ok(_page) = request.run(&mut source);
     assert!(observed.try_iter().eq(["queue", "jobs"]));
-    let Ok(entries) = scheduled().run(&mut source);
-    assert!(entries.is_empty());
+    let Ok(read) = observer(source, Query::Matching(|_| true));
+    assert!(matches!(read(), Snapshot::Ready(listing) if listing.entries.is_empty()));
     assert!(observed.try_iter().eq(["entries"]));
   }
 
   #[test]
+  fn a_failed_named_read_is_never_an_idle_job() {
+    let (reads, _seen) = std::sync::mpsc::sync_channel(2);
+    let Ok(read) = observer(Recorded { reads }, Query::Named(Name("job")));
+    assert!(matches!(
+      read(),
+      Snapshot::Failed {
+        previous: None,
+        error: io::ErrorKind::PermissionDenied,
+      }
+    ));
+  }
+
+  #[test]
+  fn a_failed_read_preserves_jobs_without_controls_until_an_empty_success() {
+    let mut snapshot = Snapshot::Empty;
+    let Ok(listing) = retained(Listing {
+      entries: vec![Job {
+        key: Key(1),
+        work: Work::ConvertMusic,
+        intent: Intent::Ready,
+        name: String::from("music"),
+        activity: Activity::Running,
+      }],
+      named: None,
+      active: vec![String::from("music")],
+    });
+    let Ok(()) = snapshot.resolve(Ok(listing));
+    let Ok(live) = job_rows(&snapshot);
+    assert_eq!(live.len(), 1);
+    assert!(live.iter().all(|row| row.does.is_some()));
+    let Ok(()) = snapshot.begin();
+    let Ok(()) = snapshot.resolve(Err(io::ErrorKind::InvalidData));
+    let Ok(stale) = job_rows(&snapshot);
+    assert_eq!(stale.len(), 2);
+    assert!(stale.iter().any(|row| row.aside == "Last known"));
+    assert!(
+      stale
+        .iter()
+        .all(|row| row.does.is_none() && row.more.is_none())
+    );
+    let Ok(empty) = retained(Listing {
+      entries: Vec::new(),
+      active: Vec::new(),
+      named: None,
+    });
+    let Ok(()) = snapshot.resolve(Ok(empty));
+    let Ok(rows) = job_rows(&snapshot);
+    assert!(matches!(rows.as_slice(), [row] if row.says == "No background jobs"));
+  }
+
+  #[test]
   fn a_paused_job_offers_resume_and_a_separate_cancellation() -> std::io::Result<()> {
-    let mut entry = queue::Entry::capture(Work::ConvertMusic)?;
-    entry.intent = Intent::Paused;
+    let entry = Job {
+      key: Key(1),
+      name: String::from("music"),
+      intent: Intent::Paused,
+      activity: Activity::Idle,
+      work: Work::ConvertMusic,
+    };
     let Ok(row) = job_row(&entry);
     assert_eq!(row.says, "Convert Music to Opus");
-    assert_eq!(row.aside, "Paused · Resume");
+    assert_eq!(row.aside, "Paused (Resume)");
     assert!(row.does.is_some());
     assert!(row.more.is_some());
     Ok(())

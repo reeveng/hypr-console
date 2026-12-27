@@ -20,7 +20,7 @@
 //!
 //! That is the whole reason this exists as a crate rather than a script:
 //! [`unswept`] is the rule, it is arithmetic over sets, and
-//! `tests/every_removal_is_swept.rs` is what puts a repository's real history
+//! `console-manifest-engine/tests/every_removal_is_swept.rs` is what puts a repository's real history
 //! into it.
 //!
 //! The rule now covers less than it did. Since [`RECORDED_SINCE`] every apply
@@ -45,6 +45,8 @@
 //! it in. The engine carries the steps out. Nothing is deleted --
 //! `console-migrate` set that precedent for the rename and its attic is still on
 //! the device, which is how anyone can still tell that sweep did what it said.
+
+use console_core_iteration::reject::*;
 
 pub mod done;
 pub mod history;
@@ -93,10 +95,10 @@ pub fn unswept(
   Ok(
     ever
       .iter()
-      .filter(|(holds, _)| !now.contains(*holds))
-      .filter(|(holds, _)| !swept.contains(*holds))
-      .filter(|(holds, _)| !on_purpose.contains(*holds))
-      .filter(|(holds, _)| !recorded.contains(*holds))
+      .reject(|(holds, _)| now.contains(*holds))
+      .reject(|(holds, _)| swept.contains(*holds))
+      .reject(|(holds, _)| on_purpose.contains(*holds))
+      .reject(|(holds, _)| recorded.contains(*holds))
       .map(|(holds, section)| Unswept {
         holds: holds.clone(),
         section: *section,
@@ -180,13 +182,14 @@ pub enum Recorded {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
 
   fn ever(entries: &[(Section, &str)]) -> Result<BTreeMap<String, Section>, Never> {
     Ok(
       entries
         .iter()
-        .filter_map(|(section, entry)| {
+        .flat_map(|(section, entry)| {
           let Ok(holds) = holds(*section, entry);
 
           holds.map(|holds_2| (holds_2, *section))
@@ -199,7 +202,7 @@ mod tests {
     Ok(
       entries
         .iter()
-        .filter_map(|(section, entry)| {
+        .flat_map(|(section, entry)| {
           let Ok(holds) = holds(*section, entry);
 
           holds
@@ -306,7 +309,7 @@ mod tests {
 
   #[test]
   fn a_commit_before_the_generations_began_is_one_no_machine_remembers() {
-    let Ok(before) = recording_state(RECORDED_SINCE.saturating_sub(1));
+    let Ok(before) = recording_state(RECORDED_SINCE.within_limits_subtract(1));
     let Ok(since) = recording_state(RECORDED_SINCE);
 
     assert_eq!(before, Recorded::No);

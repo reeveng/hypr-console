@@ -1,5 +1,6 @@
 //! The integer decoding procedure of A.2 and the symbol identifier decoding of A.3.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 
 use console_core_mq_decoding::{Context, Decoder};
@@ -99,8 +100,8 @@ impl Identifier {
   pub(crate) fn decode(&mut self, decoder: &mut Decoder<'_>) -> Result<u32, DecodeError> {
     let mut previous = 1u32;
     let mask = 1u32
-      .wrapping_shl(self.length.saturating_add(1))
-      .saturating_sub(1);
+      .wrapping_shl(self.length.within_limits_add(1))
+      .within_limits_subtract(1);
 
     for _place in 0..self.length {
       let bit = arithmetic::bit(decoder, &mut self.contexts, previous & mask)?;
@@ -108,6 +109,6 @@ impl Identifier {
       previous = previous.wrapping_shl(1) | bit;
     }
 
-    Ok(previous.saturating_sub(1u32.wrapping_shl(self.length)))
+    Ok(previous.within_limits_subtract(1u32.wrapping_shl(self.length)))
   }
 }

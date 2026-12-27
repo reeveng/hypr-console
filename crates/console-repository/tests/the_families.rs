@@ -45,6 +45,7 @@
 //! takes a human reading. The walk that asks those questions is beside the
 //! crate rule itself.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -95,7 +96,7 @@ const HOST_PROVIDERS: &[(&str, &str)] = &[
   ),
   (
     "console-core-atomic-writes",
-    "console-operating-system-files",
+    "console-operating-system-atomic-writes",
   ),
   (
     "console-core-byte-sources",
@@ -233,23 +234,29 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
 
   let reaching: Vec<String> = held
     .iter()
-    .filter(|(named, _)| named.starts_with(FAMILY))
+    .reject(|(named, _)| !named.starts_with(FAMILY))
     .flat_map(|(named, said)| {
       let Ok(on) = depends_on(said);
 
       on.into_iter()
-        .filter(move |(kind, dependency)| {
+        .reject(move |(kind, dependency)| {
+          let file_transactions = matches!(
+            named.as_str(),
+            "console-core-directory-listing" | "console-core-places"
+          ) && *kind == DependencyKind::Library
+            && dependency == "console-operating-system-files"
+            && said.contains("console-operating-system-files = { workspace = true, features = [\"transactions\"] }");
           let hosted_font_compute = named == "console-core-font-reading"
-            && dependency == "console-operating-system-linux"
+            && dependency == "console-operating-system"
             && said
-              .contains("hosted-compute = [\"std\", \"dep:console-operating-system-linux\"]")
+              .contains("hosted-compute = [\"std\", \"dep:console-operating-system\"]")
             && said
-              .contains("console-operating-system-linux = { workspace = true, optional = true }");
+              .contains("console-operating-system = { workspace = true, optional = true }");
 
           let hosted_rasterization = named == "console-core-scalable-vector-graphics-rasterizer"
-            && dependency == "console-operating-system-linux"
-            && said.contains("hosted-compute = [\"dep:console-operating-system-linux\"]")
-            && said.contains("[dependencies.console-operating-system-linux]\nworkspace = true\noptional = true");
+            && dependency == "console-operating-system"
+            && said.contains("hosted-compute = [\"dep:console-operating-system\"]")
+            && said.contains("[dependencies.console-operating-system]\nworkspace = true\noptional = true");
           let media_types = dependency == "console-content-types"
             && matches!(named.as_str(), "console-core-audio-decoding-metadata"
               | "console-core-electronic-publication-files"
@@ -259,12 +266,13 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
           let test_provider = *kind == DependencyKind::Test
             && TEST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()));
 
-          !dependency.starts_with(FAMILY)
-            && !test_provider
-            && !hosted_rasterization
-            && !media_types
-            && !hosted_font_compute
-            && !HOST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))
+          dependency.starts_with(FAMILY)
+            || test_provider
+            || file_transactions
+            || hosted_rasterization
+            || media_types
+            || hosted_font_compute
+            || HOST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))
         })
         .map(move |(_, target)| format!("{named} -> {target}"))
     })
@@ -283,7 +291,7 @@ fn every_crate_in_the_tree_says_what_family_it_is_in() -> Result<(), Box<dyn Err
   let held = manifests()?;
   let strange: Vec<&String> = held
     .keys()
-    .filter(|named| !named.starts_with("console-"))
+    .reject(|named| named.starts_with("console-"))
     .collect();
 
   assert!(
@@ -329,9 +337,10 @@ fn named_with(denied: &[&str]) -> Result<Vec<String>, Box<dyn Error>> {
     .flat_map(|named| {
       named
         .split('-')
-        .filter(|word| denied_2.contains(*word))
-        .filter(|word| {
-          !matches!(
+        .reject(|word| !denied_2.contains(*word))
+        .reject(|word| *word == "service" && named.ends_with("-service"))
+        .reject(|word| {
+          matches!(
             (named.as_str(), *word),
             (
               "console-core-audio-decoding-base-media-container"
@@ -371,16 +380,12 @@ fn no_crate_is_named_for_the_mechanism_it_happens_to_be() -> Result<(), Box<dyn 
   let names = named_with(&MECHANISMS)?;
   let mechanical: Vec<_> = names
     .into_iter()
-    .filter(|name| {
-      !matches!(
+    .reject(|name| {
+      matches!(
         name.as_str(),
         "console-application-task-manager, for manager"
           | "console-package-manager, for manager"
           | "console-package-manager-flatpak, for manager"
-          | "console-compositor-service-wayland, for service"
-          | "console-panel-service, for service"
-          | "console-network-service, for service"
-          | "console-music-service, for service"
           | "console-package-manager-mise, for manager"
           | "console-package-manager-nix, for manager"
           | "console-package-manager-pacman, for manager"
@@ -398,7 +403,7 @@ fn no_crate_is_named_for_the_mechanism_it_happens_to_be() -> Result<(), Box<dyn 
 
 const MACHINE: [&str; 3] = ["std::fs", "std::env", "std::process"];
 
-const EDGES: [(&str, &str); 20] = [
+const EDGES: [(&str, &str); 19] = [
   (
     "console-core-filesystem-contract",
     "the nonblocking file provider returns an open file",
@@ -422,10 +427,6 @@ const EDGES: [(&str, &str); 20] = [
   (
     "console-core-arguments",
     "a program's edge, where its words come in and its exit code goes out, written once",
-  ),
-  (
-    "console-core-atomic-writes",
-    "the file writer EXPLICIT040 sends every write through",
   ),
   (
     "console-core-external-programs",
@@ -498,14 +499,14 @@ fn a_core_crate_reaches_the_machine_only_where_it_is_the_edge() -> Result<(), Bo
 
   let reaching: Vec<String> = held
     .keys()
-    .filter(|named| named.starts_with(FAMILY))
-    .filter(|named| !allowed.contains(&named.as_str()))
+    .reject(|named| !named.starts_with(FAMILY))
+    .reject(|named| allowed.contains(&named.as_str()))
     .flat_map(|named| {
       let Ok(files) = crate_sources(&root, named);
 
       files
         .into_iter()
-        .filter_map(|at| {
+        .flat_map(|at| {
           match console_core_atomic_writes::LocalFiles::run(
             console_core_atomic_writes::filesystem::read_text(&at),
           ) {
@@ -516,7 +517,7 @@ fn a_core_crate_reaches_the_machine_only_where_it_is_the_edge() -> Result<(), Bo
         .flat_map(move |(at, said)| {
           MACHINE
             .iter()
-            .filter(|reach| said.contains(*reach))
+            .reject(|reach| !said.contains(*reach))
             .map(|reach| format!("{named} names {reach} in {}", at.display()))
             .collect::<Vec<String>>()
         })
@@ -538,13 +539,13 @@ fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<
 
   let stale: Vec<String> = EDGES
     .iter()
-    .filter(|(named, _why)| {
+    .reject(|(named, _why)| {
       let gone = !held.contains_key(*named);
 
       let Ok(files) = crate_sources(&root, named);
       let quiet = files
         .into_iter()
-        .filter_map(|at| {
+        .flat_map(|at| {
           match console_core_atomic_writes::LocalFiles::run(
             console_core_atomic_writes::filesystem::read_text(at),
           ) {
@@ -554,7 +555,7 @@ fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<
         })
         .all(|said| MACHINE.iter().all(|reach| !said.contains(reach)));
 
-      gone || quiet
+      !gone && !quiet
     })
     .map(|(named, why)| format!("{named}, {why}"))
     .collect();

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
@@ -110,7 +111,7 @@ impl GitGraphTextPaintPlan {
         };
         plan.title = title
             .map(str::trim)
-            .filter(|title_2| !title_2.is_empty())
+            .reject(|title_2| title_2.is_empty())
             .map(Into::into);
         let resolve = SingleTitleFillPlan::resolve(
             theme_2,
@@ -444,7 +445,7 @@ impl GitGraphTextPaintPlan {
                     },
                 );
             } else if observation.direct & visible != 0 {
-                let capabilities = self.fills.iter().enumerate().filter_map(|(i, fill)| {
+                let capabilities = self.fills.iter().enumerate().flat_map(|(i, fill)| {
                     (observation.direct & visible & (1 << i) != 0)
                         .then(|| fill.as_ref().map(DirectStaticPaint::capability))
                         .flatten()

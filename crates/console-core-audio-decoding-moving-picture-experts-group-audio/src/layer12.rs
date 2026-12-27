@@ -15,6 +15,7 @@
 //! The scale factor table has a sixty-fourth entry the standard does not: some
 //! streams use index 63, and silence is the answer that decodes them.
 
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use std::marker::PhantomData;
 
 use console_core_audio_decoding_interfaces::audio::{AudioBuffer, Signal};
@@ -153,7 +154,7 @@ pub fn centered(sample: [u32; 2]) -> Infallible<i16> {
   let [raw, bits] = sample;
   let Ok(raw_2) = fitted::<u32, i32>(raw);
   let Ok(held) =
-    fitted::<i32, i16>(raw_2.saturating_sub(1i32.wrapping_shl(bits.saturating_sub(1))));
+    fitted::<i32, i16>(raw_2.within_limits_subtract(1i32.wrapping_shl(bits.within_limits_subtract(1))));
 
   Ok(held)
 }
@@ -167,7 +168,7 @@ fn render(
   let Block { slots, lanes } = block;
   let Ok(channels) = index(header.channels);
 
-  out.render_reserved(Some(slots.saturating_mul(32)))?;
+  out.render_reserved(Some(slots.within_limits_multiply(32)))?;
 
   for (lane, (state, samples)) in (0u32..).zip(synthesis.iter_mut().zip(lanes)).take(channels) {
     let Ok(value_1) = out.chan_mut(lane);

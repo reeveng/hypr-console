@@ -38,6 +38,9 @@ fn binary_call<'tcx>(
 }
 
 fn integer_method<'tcx>(cx: &LateContext<'tcx>, id: DefId, ty: Ty<'tcx>) -> bool {
+    if cx.tcx.crate_name(id.krate).as_str() == "console_core_arithmetic" {
+        return ty.is_integral();
+    }
     cx.tcx
         .inherent_impl_of_assoc(id)
         .is_some_and(|implementation| {
@@ -283,6 +286,9 @@ fn stable_bound<'tcx>(
                             | "saturating_add"
                             | "saturating_sub"
                             | "saturating_mul"
+                            | "within_limits_add"
+                            | "within_limits_subtract"
+                            | "within_limits_multiply"
                             | "min"
                             | "max"
                     ))
@@ -325,8 +331,8 @@ fn integer_update<'tcx>(
 ) -> bool {
     let name = cx.tcx.item_name(id);
     let matches_direction = match direction {
-        BinOpKind::Add => matches!(name.as_str(), "wrapping_add" | "saturating_add"),
-        BinOpKind::Sub => matches!(name.as_str(), "wrapping_sub" | "saturating_sub"),
+        BinOpKind::Add => matches!(name.as_str(), "wrapping_add" | "saturating_add" | "within_limits_add"),
+        BinOpKind::Sub => matches!(name.as_str(), "wrapping_sub" | "saturating_sub" | "within_limits_subtract"),
         _ => false,
     };
     matches_direction && integer_method(cx, id, ty)

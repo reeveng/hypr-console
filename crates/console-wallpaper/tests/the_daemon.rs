@@ -191,13 +191,7 @@ fn a_runtime_timer_selects_dusk_and_shutdown_discards_the_pending_forecast() -> 
   Ok(())
 }
 
-#[test]
-fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<(), Failure> {
-  let table: Set = toml::from_str("[[picture]]\nname = 'bundled'\nsays = 'Bundled'")?;
-  let folder = PathBuf::from("/home/ada/.config/console");
-  let directory = folder.join("wallpaper-rules");
-  let group = EventGroup::Path(folder);
-  let watch = Subscription::EventGroup(group.clone());
+fn rule_script(watch: &Subscription) -> Result<Vec<Script>, Failure> {
   let Ok((weather, _)) = attempt(1, Duration::from_secs(30), ExitStatus::Success);
   let mut expected = vec![
     plain(Effect::Subscribe(COMPOSITOR)),
@@ -228,9 +222,35 @@ fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<()
   expected.extend(configured);
   expected.extend([
     plain(Effect::Unsubscribe(COMPOSITOR)),
-    plain(Effect::Unsubscribe(watch)),
+    plain(Effect::Unsubscribe(watch.clone())),
   ]);
+
   let Ok(script) = expected.into_iter().collect::<Result<Vec<_>, Never>>();
+
+  Ok(script)
+}
+
+#[test]
+fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<(), Failure> {
+  let table: Set = toml::from_str("[[picture]]\nname = 'bundled'\nsays = 'Bundled'")?;
+  let folder = PathBuf::from("/home/ada/.config/console");
+  let directory = folder.join("wallpaper-rules");
+  let group = EventGroup::Path(folder);
+  let watch = Subscription::EventGroup(group.clone());
+  let script = rule_script(&watch)?;
+  let showing = show_rule(&table, &directory, group, script)?;
+
+  assert_eq!(showing, Some(PathBuf::from("/pictures/my-photo.gif")));
+
+  Ok(())
+}
+
+fn show_rule(
+  table: &Set,
+  directory: &std::path::Path,
+  group: EventGroup,
+  script: Vec<Script>,
+) -> Result<Option<PathBuf>, Failure> {
   let Ok(mut simulation) = Simulation::new(script, Subscribed::No);
   simulation.schedule(
     Duration::from_secs(1),
@@ -244,20 +264,15 @@ fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<()
   let input = Input {
     going: Going::KeepGoing,
     pictures: &table.pictures,
-    rule_directory: Some(&directory),
+    rule_directory: Some(directory),
   };
   let finished = console_program_runtime::Effect::run(
     execute::<Sun, _>(&input, Limit::Turns(40)),
     &mut simulation,
   )?;
-
-  assert_eq!(
-    finished.state.showing,
-    Some(PathBuf::from("/pictures/my-photo.gif"))
-  );
   simulation.finish()?;
 
-  Ok(())
+  Ok(finished.state.showing)
 }
 
 #[test]
@@ -273,31 +288,7 @@ fn offline_retries_back_off_and_a_success_restores_the_normal_interval() -> Resu
     (2, 62, None, ExitStatus::Failure(Some(28))),
     (3, 183, Some(Weather::Rain), ExitStatus::Success),
   ] {
-    match id {
-      1 => {}
-      _retry => {
-        expected.push(locate());
-      }
-    }
-
-    let Ok((asking, answer)) = attempt(id, Duration::from_secs(1), status);
-    expected.extend([
-      Ok(asking),
-      custom(
-        WallpaperEffect::ReadWeather(answer),
-        WallpaperEvent::Weather(weather),
-      ),
-    ]);
-
-    match weather {
-      Some(observed) => {
-        let publish = WallpaperEffect::PublishWeather(observed);
-        expected.push(plain(Effect::Custom(publish)));
-      }
-      None => {}
-    }
-
-    expected.push(observation(SUNSET, at, Wanted::default()));
+    let Ok(()) = record_attempt(&mut expected, self::RecordAttemptArguments { id, at }, weather, status);
   }
 
   expected.push(plain(Effect::Unsubscribe(COMPOSITOR)));
@@ -317,46 +308,20 @@ fn offline_retries_back_off_and_a_success_restores_the_normal_interval() -> Resu
   let attempts: Vec<_> = simulation
     .events
     .iter()
-    .filter_map(|event| match event {
-      Event::Tick(
-        Timer {
-          name: "wallpaper weather",
-          ..
-        },
-        elapsed,
-      ) => Some(elapsed.as_secs()),
-      Event::Tick(..)
-      | Event::Opened
-      | Event::Modified(_)
-      | Event::Replied(_)
-      | Event::Written(_)
-      | Event::Chosen(_)
-      | Event::Stopping
-      | Event::Custom(_) => None,
+    .flat_map(|event| {
+      let Ok(tick) = weather_tick(event);
+
+      tick
     })
     .collect();
   let delays: Vec<_> = simulation
     .effects
     .iter()
     .flatten()
-    .filter_map(|effect| match effect {
-      Effect::Subscribe(Subscription::Once(Timer {
-        name: "wallpaper weather",
-        interval,
-      })) => Some(interval.as_secs()),
-      Effect::Subscribe(_)
-      | Effect::Unsubscribe(_)
-      | Effect::Write(_)
-      | Effect::Run(_)
-      | Effect::Stream(_)
-      | Effect::Fork(_)
-      | Effect::Interrupt(_)
-      | Effect::Prompt(_)
-      | Effect::Spawn(_)
-      | Effect::Notify(_)
-      | Effect::Print(_)
-      | Effect::Stop(_)
-      | Effect::Custom(_) => None,
+    .flat_map(|effect| {
+      let Ok(delay) = weather_delay(effect);
+
+      delay
     })
     .collect();
 
@@ -475,6 +440,101 @@ fn scene_change(
   })
 }
 
+fn record_attempt(
+  expected: &mut Vec<Result<Script, Never>>,
+  RecordAttemptArguments { id, at }: RecordAttemptArguments,
+  weather: Option<Weather>,
+  status: ExitStatus,
+) -> Result<(), Never> {
+  match id {
+    1 => {}
+    _retry => expected.push(locate()),
+  }
+
+  let Ok((asking, answer)) = attempt(id, Duration::from_secs(1), status);
+  expected.extend([
+    Ok(asking),
+    custom(
+      WallpaperEffect::ReadWeather(answer),
+      WallpaperEvent::Weather(weather),
+    ),
+  ]);
+
+  match weather {
+    Some(observed) => {
+      let publish = WallpaperEffect::PublishWeather(observed);
+      expected.push(plain(Effect::Custom(publish)));
+    }
+    None => {}
+  }
+
+  expected.push(observation(SUNSET, at, Wanted::default()));
+
+  Ok(())
+}
+
+struct RecordAttemptArguments {
+  id: u64,
+  at: u64,
+}
+
+fn weather_tick(event: &Event<WallpaperEvent>) -> Result<Option<u64>, Never> {
+  Ok(match event {
+    Event::Tick(
+      Timer {
+        name: "wallpaper weather",
+        ..
+      },
+      elapsed,
+    ) => Some(elapsed.as_secs()),
+    Event::Tick(..)
+    | Event::Opened
+    | Event::Modified(_)
+    | Event::Replied(_)
+    | Event::Written(_)
+    | Event::Chosen(_)
+    | Event::Stopping
+    | Event::Custom(_) => None,
+  })
+}
+
+fn weather_delay(effect: &Effect<WallpaperEffect>) -> Result<Option<u64>, Never> {
+  Ok(match effect {
+    Effect::Subscribe(Subscription::Once(Timer {
+      name: "wallpaper weather",
+      interval,
+    })) => Some(interval.as_secs()),
+    Effect::Subscribe(_)
+    | Effect::Unsubscribe(_)
+    | Effect::Write(_)
+    | Effect::Run(_)
+    | Effect::Stream(_)
+    | Effect::Fork(_)
+    | Effect::Interrupt(_)
+    | Effect::Prompt(_)
+    | Effect::Spawn(_)
+    | Effect::Notify(_)
+    | Effect::Print(_)
+    | Effect::Stop(_)
+    | Effect::Custom(_) => None,
+  })
+}
+
+fn schedule_readings(
+  simulation: &mut Simulation<WallpaperEvent, WallpaperEffect>,
+  readings: [(u64, Option<&str>); 4],
+) -> Result<(), Failure> {
+  for (elapsed, selection) in readings {
+    let Ok(reading) = scene_reading(elapsed, selection);
+    simulation.schedule(
+      Duration::from_secs(elapsed),
+      Wake::Event(Event::Custom(reading)),
+    )?;
+  }
+
+  Ok(())
+}
+
 #[test]
 fn live_scene_changes_retry_and_follow_the_latest_selection() -> Result<(), Failure> {
   let first = Some("/scenes/sea");
@@ -516,13 +576,7 @@ fn live_scene_changes_retry_and_follow_the_latest_selection() -> Result<(), Fail
   .collect::<Result<Vec<_>, Never>>();
   let Ok(mut simulation) = Simulation::new(script, Subscribed::No);
 
-  for (elapsed, selection) in [(1, first), (3, second), (5, second), (6, None)] {
-    let Ok(reading) = scene_reading(elapsed, selection);
-    simulation.schedule(
-      Duration::from_secs(elapsed),
-      Wake::Event(Event::Custom(reading)),
-    )?;
-  }
+  schedule_readings(&mut simulation, [(1, first), (3, second), (5, second), (6, None)])?;
 
   simulation.schedule(
     Duration::from_secs(2),

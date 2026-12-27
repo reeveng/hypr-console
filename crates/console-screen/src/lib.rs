@@ -263,6 +263,7 @@ fn named_screen(monitors: &[Monitor]) -> Result<Option<(String, Screen)>, Never>
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use std::error::Error;
 
@@ -414,7 +415,7 @@ mod tests {
       .collect();
 
     for (at, corner) in corners.iter().enumerate() {
-      for other in corners.iter().skip(at.saturating_add(1)) {
+      for other in corners.iter().skip(at.within_limits_add(1)) {
         assert_ne!(
           corner, other,
           "two turns put the top left corner in one place"

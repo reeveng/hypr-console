@@ -3,6 +3,7 @@
 //! This mirrors Dagre's `acyclic.js`. Mermaid uses the default (DFS-based) variant by default,
 //! but can opt into the greedy strategy.
 
+use console_core_iteration::reject::*;
 use crate::graphlib::{EdgeKey, Graph};
 use crate::work::{ceil_log2, checked_add, checked_mul, checked_n_log_n};
 use crate::{EdgeLabel, GraphLabel, NodeLabel};
@@ -99,7 +100,7 @@ pub(crate) fn run_controlled(
 
     let mut reverse_names = ReverseNameGen::default();
 
-    for e in fas.into_iter().filter(|e| e.v != e.w) {
+    for e in fas.into_iter().reject(|e| e.v == e.w) {
         let label = {
             let optional_label = g.edge_by_key(&e).cloned();
 

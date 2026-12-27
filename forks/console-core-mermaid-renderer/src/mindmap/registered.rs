@@ -1,5 +1,6 @@
 //! Mindmap projections for Mermaid's registered graph layout loaders.
 
+use console_core_iteration::reject::*;
 use super::{MindmapEdgeModel, MindmapModel, compute_bounds};
 use crate::layout_work::OperationLayoutWorkControl;
 use crate::model::{LayoutEdge, LayoutNode, LayoutPoint, MindmapDiagramLayout};
@@ -38,7 +39,7 @@ pub(super) fn dagre(
         match config
             .get(key)
             .and_then(Value::as_f64)
-            .filter(|value| value.is_finite() && !::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
+            .reject(|value| !value.is_finite() || ::core::matches!(::core::primitive::f64::classify(*value), ::core::num::FpCategory::Zero)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 50.0,
         }

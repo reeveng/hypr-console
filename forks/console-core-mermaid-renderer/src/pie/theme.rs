@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
@@ -507,7 +508,7 @@ impl PieThemePlan {
     pub(crate) fn slice_stroke_css(&self) -> Option<&str> {
         self.stroke
             .as_ref()
-            .filter(|stroke| stroke.slice_site)
+            .reject(|stroke| !stroke.slice_site)
             .map(|stroke| stroke.css.as_ref())
     }
 
@@ -515,7 +516,7 @@ impl PieThemePlan {
     pub(crate) fn outer_stroke_css(&self) -> Option<&str> {
         self.stroke
             .as_ref()
-            .filter(|stroke| stroke.outer_site)
+            .reject(|stroke| !stroke.outer_site)
             .map(|stroke| stroke.css.as_ref())
     }
 
@@ -783,7 +784,7 @@ impl PieThemeReceipt {
         emitted_class: &str,
         emitted_stroke: Option<&str>,
     ) {
-        let Some(stroke) = plan.stroke.as_ref().filter(|stroke| stroke.slice_site) else {
+        let Some(stroke) = plan.stroke.as_ref().reject(|stroke| !stroke.slice_site) else {
             self.values_match = false;
             return;
         };
@@ -804,7 +805,7 @@ impl PieThemeReceipt {
         emitted_class: &str,
         emitted_stroke: Option<&str>,
     ) {
-        let Some(stroke) = plan.stroke.as_ref().filter(|stroke| stroke.outer_site) else {
+        let Some(stroke) = plan.stroke.as_ref().reject(|stroke| !stroke.outer_site) else {
             self.values_match = false;
             return;
         };

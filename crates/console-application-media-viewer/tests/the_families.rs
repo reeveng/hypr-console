@@ -14,6 +14,7 @@
 //! settings panel will never write, so the panel would be offered and never
 //! chosen. Both are silent, and both are a failing test here.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -82,7 +83,7 @@ fn claimed() -> Result<BTreeSet<String>, Failure> {
     types
       .split(';')
       .map(str::trim)
-      .filter(|said_2| !said_2.is_empty())
+      .reject(|said_2| said_2.is_empty())
       .map(str::to_string)
       .collect(),
   )
@@ -93,7 +94,7 @@ fn family() -> Result<BTreeSet<String>, Never> {
 
   for kind in KINDS
     .iter()
-    .filter(|kind| kind.editor.is_none() && SHOWN.contains(&kind.mime.as_ref()))
+    .reject(|kind| kind.editor.is_some() || !SHOWN.contains(&kind.mime.as_ref()))
   {
     let Ok(every) = kind.every();
 
@@ -186,8 +187,8 @@ fn this_desktop_takes_the_whole_family_or_none_of_it() -> Result<(), Failure> {
   let held = mimeapps()?;
   let ours: BTreeSet<String> = held
     .lines()
-    .filter_map(|line| line.split_once('='))
-    .filter(|(_, opens)| opens.trim() == "console-media-viewer.desktop")
+    .flat_map(|line| line.split_once('='))
+    .reject(|(_, opens)| opens.trim() != "console-media-viewer.desktop")
     .map(|(mime, _)| mime.trim().to_string())
     .collect();
 
@@ -217,7 +218,7 @@ fn no_type_is_handed_to_two_panels() -> Result<(), Failure> {
   let held = mimeapps()?;
   let mut seen: BTreeSet<&str> = BTreeSet::new();
 
-  for (mime, _) in held.lines().filter_map(|line| line.split_once('=')) {
+  for (mime, _) in held.lines().flat_map(|line| line.split_once('=')) {
     let kind = mime.trim();
 
     assert!(seen.insert(kind), "{kind} is set twice");
@@ -234,7 +235,7 @@ fn every_decoder_a_claimed_type_needs_is_a_package_the_manifest_names() -> Resul
   let Ok(packages) = console_application_media_viewer::decoding::packages();
   let missing: Vec<&str> = packages
     .into_iter()
-    .filter(|one| !named.contains(one))
+    .reject(|one| named.contains(one))
     .collect();
 
   assert!(
@@ -271,7 +272,7 @@ fn nothing_is_installed_for_a_type_this_panel_does_not_claim() -> Result<(), Fai
   let spare: Vec<&str> = console_application_media_viewer::decoding::DECODERS
     .iter()
     .map(|one| one.mime.as_ref())
-    .filter(|mime| !claimed.contains(*mime))
+    .reject(|mime| claimed.contains(*mime))
     .collect();
 
   assert!(

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::model::{
     Bounds, EventModelingBoxLayout, EventModelingDiagramLayout, EventModelingRelationLayout,
     EventModelingSwimlaneLayout,
@@ -466,7 +468,7 @@ fn find_next_available_index(
     ::core::primitive::i64::wrapping_add(swimlanes
         .keys()
         .copied()
-        .filter(|index| *index > boundary_min && *index < boundary_max)
+        .reject(|index| !(*index > boundary_min) || !(*index < boundary_max))
         .fold(boundary_min, i64::max), 1)
 }
 
@@ -647,13 +649,13 @@ impl EventModelingPreparedHtmlLabel {
 
 
         const OWNER_SLOT_BYTES: usize = 192;
-        let owner_bytes = std::mem::size_of::<Self>().saturating_add(OWNER_SLOT_BYTES);
+        let owner_bytes = std::mem::size_of::<Self>().within_limits_add(OWNER_SLOT_BYTES);
         work_meter.preflight_prepared_text_retained_bytes(owner_bytes)?;
         let parse_work = std::cell::Cell::new(0);
         let max = work_meter
             .remaining_prepared_text_retained_bytes()
             .map_or(usize::MAX, |remaining| {
-                remaining.saturating_sub(owner_bytes)
+                remaining.within_limits_subtract(owner_bytes)
             });
         let sink = HtmlSanitizeSink::new(
             max,
@@ -737,7 +739,7 @@ impl EventModelingPreparedHtmlLabel {
         let work_control =
             crate::layout_work::OperationLayoutWorkControl::new(Arc::clone(work_meter));
         let reservation = work_control
-            .reserve_prepared_text_retained_bytes(owner_bytes.saturating_add(xhtml.capacity()))?;
+            .reserve_prepared_text_retained_bytes(owner_bytes.within_limits_add(xhtml.capacity()))?;
         Ok(Self {
             xhtml,
             dimension,
@@ -762,7 +764,7 @@ fn eventmodeling_sanitize_result(
         Err(SanitizeFailure::Output(HtmlOutputError::Operation(error))) => Err(<crate::Error as ::core::convert::From<crate::resources::OperationWorkError>>::from(error)),
         Err(SanitizeFailure::Output(HtmlOutputError::Limit { attempted })) => {
             work_meter
-                .preflight_prepared_text_retained_bytes(owner_bytes.saturating_add(attempted))?;
+                .preflight_prepared_text_retained_bytes(owner_bytes.within_limits_add(attempted))?;
             Ok(String::new())
         }
 

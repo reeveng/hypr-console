@@ -2,6 +2,7 @@
 //! says how to decode the rest, and the blocks a demuxer keeps (seek points, cues, the
 //! application's own bytes).
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::ascii;
 use std::cmp::Ordering;
 
@@ -164,10 +165,10 @@ impl StreamInfo {
 
     let channels_enc = br.read_bits_leq32(3)?;
 
-    let channels = flac_channels_to_channels(channels_enc.saturating_add(1))?;
+    let channels = flac_channels_to_channels(channels_enc.within_limits_add(1))?;
 
     let bits_enc = br.read_bits_leq32(5)?;
-    let bits_per_sample = bits_enc.saturating_add(1);
+    let bits_per_sample = bits_enc.within_limits_add(1);
 
     match bits_per_sample {
       4..=32 => {}

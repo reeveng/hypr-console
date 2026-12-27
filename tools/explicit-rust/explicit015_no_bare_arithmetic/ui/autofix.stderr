@@ -60,7 +60,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL | fn unknown_overflow(value: u32) -> u32 { value + 1 }
    |                                          ^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/autofix.rs:23:35
@@ -68,7 +68,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL | fn underflow(value: u32) -> u32 { (value & 7) - 1 }
    |                                   ^^^^^^^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/autofix.rs:25:50
@@ -76,7 +76,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL | fn signed_division_overflow(value: i32) -> i32 { value / -1 }
    |                                                  ^^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/autofix.rs:27:38
@@ -84,7 +84,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL | fn zero_divisor(value: u32) -> u32 { value / 0 }
    |                                      ^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/autofix.rs:29:37
@@ -92,7 +92,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL | fn invalid_shift(value: u8) -> u8 { value << 8 }
    |                                     ^^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/autofix.rs:31:40
@@ -100,7 +100,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL | fn negative_shift(value: i32) -> i32 { value >> -1 }
    |                                        ^^^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/autofix.rs:33:42
@@ -108,7 +108,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL | fn unknown_negation(value: i32) -> i32 { -value }
    |                                          ^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/autofix.rs:35:53
@@ -116,7 +116,7 @@ error: bare integer arithmetic is an implicit panic in one profile and a silent 
 LL | fn compound(value: &mut u32, effect: fn() -> u32) { *value += effect(); }
    |                                                     ^^^^^^^^^^^^^^^^^^
    |
-   = help: name the policy: `checked_*`, `saturating_*`, or `wrapping_*`, and meet what comes back
+   = help: name the policy: `checked_*`, `within_limits_*`, or `wrapping_*`, and meet what comes back
 
 error: bare integer arithmetic is an implicit panic in one profile and a silent wrap in the other
   --> $DIR/autofix.rs:37:62

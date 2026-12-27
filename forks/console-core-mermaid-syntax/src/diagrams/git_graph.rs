@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::common_db::LangiumCommonDbFields;
@@ -620,7 +622,7 @@ impl GitGraphDb {
                 Some(t) => t
                     .into_iter()
                     .map(|v| sanitize_text(&v, config))
-                    .filter(|tag| !tag.is_empty())
+                    .reject(|tag| tag.is_empty())
                     .collect::<Vec<_>>(),
                 None => {
                     let mut tag = format!("cherry-pick:{}", source_commit.id);
@@ -746,7 +748,7 @@ fn config_i64(config: &MermaidConfig, dotted_path: &str) -> Option<i64> {
 fn seeded_gitgraph_prng(config: &MermaidConfig) -> Option<XorShift64Star> {
     config_i64(config, "gitGraph.seed")
         .and_then(|v| match u64::try_from(v) { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None })
-        .filter(|v| *v != 0)
+        .reject(|v| *v == 0)
         .map(XorShift64Star::new)
 }
 
@@ -819,14 +821,14 @@ impl<'a> LineParser<'a> {
 
     fn skip_ws(&mut self, control: &crate::OperationControl) -> crate::OperationControlResult<()> {
         control.checkpoint()?;
-        let mut next_checkpoint = self.pos.saturating_add(4096);
+        let mut next_checkpoint = self.pos.within_limits_add(4096);
 
         while self.peek_char().is_some_and(|c| c.is_whitespace()) {
             self.bump();
 
             if self.pos >= next_checkpoint {
                 control.checkpoint()?;
-                next_checkpoint = self.pos.saturating_add(4096);
+                next_checkpoint = self.pos.within_limits_add(4096);
             }
         }
 
@@ -844,7 +846,7 @@ impl<'a> LineParser<'a> {
     ) -> crate::OperationControlResult<Option<SpannedValue>> {
         self.skip_ws(control)?;
         let start = self.pos;
-        let mut next_checkpoint = self.pos.saturating_add(4096);
+        let mut next_checkpoint = self.pos.within_limits_add(4096);
 
         while let Some(c) = self.peek_char() {
             if c.is_whitespace() || c == ':' {
@@ -855,7 +857,7 @@ impl<'a> LineParser<'a> {
 
             if self.pos >= next_checkpoint {
                 control.checkpoint()?;
-                next_checkpoint = self.pos.saturating_add(4096);
+                next_checkpoint = self.pos.within_limits_add(4096);
             }
         }
 
@@ -937,7 +939,7 @@ impl<'a> LineParser<'a> {
         }
 
         let start = self.pos;
-        let mut next_checkpoint = self.pos.saturating_add(4096);
+        let mut next_checkpoint = self.pos.within_limits_add(4096);
 
         while let Some(c) = self.peek_char() {
             if c.is_whitespace() {
@@ -948,7 +950,7 @@ impl<'a> LineParser<'a> {
 
             if self.pos >= next_checkpoint {
                 control.checkpoint()?;
-                next_checkpoint = self.pos.saturating_add(4096);
+                next_checkpoint = self.pos.within_limits_add(4096);
             }
         }
 
@@ -982,14 +984,14 @@ impl<'a> LineParser<'a> {
     ) -> crate::OperationControlResult<Result<SpannedValue>> {
         self.skip_ws(control)?;
         let start = self.pos;
-        let mut next_checkpoint = self.pos.saturating_add(4096);
+        let mut next_checkpoint = self.pos.within_limits_add(4096);
 
         while self.peek_char().is_some_and(|ch| !ch.is_whitespace()) {
             self.bump();
 
             if self.pos >= next_checkpoint {
                 control.checkpoint()?;
-                next_checkpoint = self.pos.saturating_add(4096);
+                next_checkpoint = self.pos.within_limits_add(4096);
             }
         }
 
@@ -1210,7 +1212,7 @@ fn parse_git_graph_command(
         return Ok(None);
     }
 
-    let trimmed_start = visible.len().saturating_sub(visible.trim_start().len());
+    let trimmed_start = visible.len().within_limits_subtract(visible.trim_start().len());
     let statement_span = SourceSpan::new(
         (::core::num::Wrapping(line_start) + ::core::num::Wrapping(trimmed_start)).0,
         (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(trimmed_start)).0) + ::core::num::Wrapping(trimmed.len())).0,
@@ -2099,7 +2101,7 @@ fn collect_gitgraph_commands(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_langium_common_editor_fact(facts, &parsed.fact, "gitGraph");
                 }
@@ -2141,7 +2143,7 @@ fn collect_gitgraph_commands(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     command.push_editor_facts_controlled(facts, control)?;
                 }
@@ -2248,6 +2250,7 @@ fn apply_git_graph_commands_controlled(
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::{MermaidEngine, ParseDiagnosticSpanKind, ParseOptions, RenderSemanticModel};
     use futures::executor::block_on;
@@ -2295,7 +2298,7 @@ mod tests {
             .cloned()
             .unwrap_or_default()
             .iter()
-            .filter_map(|c| c["id"].as_str().map(|s| s.to_string()))
+            .flat_map(|c| c["id"].as_str().map(|s| s.to_string()))
             .collect()
     }
 
@@ -2447,7 +2450,7 @@ merge feature id:"M1"
             facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == name)
+                .reject(|symbol| symbol.name != name)
                 .map(|symbol| symbol.role)
                 .collect::<Vec<_>>()
         };
@@ -2485,7 +2488,7 @@ merge feature id:"M1"
         let feature_symbols = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "feature")
+            .reject(|symbol| symbol.name != "feature")
             .collect::<Vec<_>>();
         assert!(feature_symbols[0].role.contributes_completion());
         assert!(feature_symbols[0].role.contributes_outline());
@@ -2500,7 +2503,7 @@ merge feature id:"M1"
             let symbols = facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == name)
+                .reject(|symbol| symbol.name != name)
                 .collect::<Vec<_>>();
             assert_eq!(symbols[0].kind, EditorSemanticKind::Object);
             assert_eq!(symbols[1].kind, EditorSemanticKind::Object);
@@ -2863,7 +2866,7 @@ merge feature id:"M1"
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter_map(|b| b["name"].as_str())
+                .flat_map(|b| b["name"].as_str())
                 .collect::<Vec<_>>(),
             vec!["main", "branch"]
         );
@@ -2879,7 +2882,7 @@ merge feature id:"M1"
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter_map(|b| b["name"].as_str())
+                .flat_map(|b| b["name"].as_str())
                 .collect::<Vec<_>>(),
             vec!["main", "test3", "test2", "test1"]
         );
@@ -2890,7 +2893,7 @@ merge feature id:"M1"
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter_map(|b| b["name"].as_str())
+                .flat_map(|b| b["name"].as_str())
                 .collect::<Vec<_>>(),
             vec!["main", "test2", "test3", "test1"]
         );
@@ -3075,7 +3078,7 @@ merge feature id:"M1"
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|v| v.get("message").and_then(|message| message.as_str()))
+            .flat_map(|v| v.get("message").and_then(|message| message.as_str()))
             .collect::<Vec<_>>();
         assert!(warnings.contains(&"Commit ID working on MDR already exists"));
         assert_eq!(

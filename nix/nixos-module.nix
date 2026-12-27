@@ -1,5 +1,6 @@
 { config, lib, pkgs, specialArgs ? {}, ... }:
 let
+  reject = import ./reject.nix;
   cfg = config.services.consoleDesktop;
   consoleSource = specialArgs.consoleSource or ../.;
   source = cfg.source;
@@ -25,16 +26,16 @@ let
       "${package}/bin/" "${environment}/bin/" cfg.user ] text;
 
   # Retain the project's service definitions, including their restart and
-  # confinement choices. The Arch manifest health check is not a NixOS check.
+  # confinement choices. The Arch health check and host setup require pacman.
   unitRoot = source + "/files/etc/systemd/user";
   omitted = [ "console.target" "console-health.service" "console-health.timer"
-    "console-return.service" "syncthing.service" ];
-  unitNames = builtins.filter (name:
-    lib.hasPrefix "console" name
-    && (builtins.readDir unitRoot).${name} == "regular"
-    && !(builtins.elem name omitted)
+    "console-first-run.service" "console-return.service" "syncthing.service" ];
+  unitNames = reject (name:
+    !lib.hasPrefix "console" name
+    || (builtins.readDir unitRoot).${name} != "regular"
+    || builtins.elem name omitted
   ) (builtins.attrNames (builtins.readDir unitRoot));
-  wanted = builtins.filter (name: !(builtins.elem name omitted)) manifest.services;
+  wanted = reject (name: builtins.elem name omitted) manifest.services;
   units = builtins.listToAttrs (map (name: {
     inherit name;
     value.text = replace (builtins.readFile (unitRoot + "/${name}"));
@@ -48,7 +49,7 @@ let
     "wireplumber.service.d/console-playback-gain.conf" ];
 
   seedPrefix = "/home/@user@/.config/console/";
-  seedNames = builtins.filter (name: lib.hasPrefix seedPrefix name) manifest.files;
+  seedNames = reject (name: !lib.hasPrefix seedPrefix name) manifest.files;
   seeds = pkgs.runCommand "console-configuration-seeds" {} (
     lib.concatMapStringsSep "\n" (name:
       let relative = lib.removePrefix seedPrefix name;
@@ -141,10 +142,17 @@ in
       type = lib.types.path;
       default = if builtins.isAttrs consoleSource then consoleSource.outPath else consoleSource;
     };
+    browserEngines = lib.mkOption {
+      type = lib.types.nonEmptyListOf (lib.types.enum [ "webkit" "servo" "chromium" ]);
+      default = [ "webkit" ];
+      example = [ "webkit" "servo" ];
+      description = "Browser engines to install with the default Console desktop package.";
+    };
     package = lib.mkOption {
       type = lib.types.package;
       default = pkgs.callPackage ./package.nix {
         src = source;
+        inherit (cfg) browserEngines;
         withRustCompositor = cfg.rustCompositor.enable;
       };
     };

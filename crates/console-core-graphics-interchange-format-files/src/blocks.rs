@@ -11,6 +11,7 @@
 //! the first frame looks, which index in it is transparent, and it is the one
 //! read; the rest are walked past.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 
 use core::ops::Range;
@@ -72,12 +73,12 @@ struct Walk {
 pub(crate) fn screen(bytes: &[u8]) -> Result<Screen<'_>, GifError> {
   let (size, flags) = described(bytes)?;
   let long = table_length(flags)?;
-  let table = taken(bytes, SCREEN..SCREEN.saturating_add(long))?;
+  let table = taken(bytes, SCREEN..SCREEN.within_limits_add(long))?;
 
   Ok(Screen {
     size,
     table,
-    at: SCREEN.saturating_add(long),
+    at: SCREEN.within_limits_add(long),
   })
 }
 
@@ -145,13 +146,13 @@ fn walked(bytes: &[u8], walk: Walk) -> Result<Option<Walk>, GifError> {
   match label {
     [FRAME, _] => Ok(None),
     [EXTENSION, GRAPHIC_CONTROL] => {
-      let clear = controlled(bytes, walk.at.saturating_add(2))?;
-      let past = skipped(bytes, walk.at.saturating_add(2))?;
+      let clear = controlled(bytes, walk.at.within_limits_add(2))?;
+      let past = skipped(bytes, walk.at.within_limits_add(2))?;
 
       Ok(Some(Walk { at: past, clear }))
     }
     [EXTENSION, _] => {
-      let past = skipped(bytes, walk.at.saturating_add(2))?;
+      let past = skipped(bytes, walk.at.within_limits_add(2))?;
 
       Ok(Some(Walk {
         at: past,
@@ -178,8 +179,8 @@ fn controlled(bytes: &[u8], at: u32) -> Result<Option<u8>, GifError> {
 }
 
 fn frame<'a>(bytes: &'a [u8], screen: &Screen<'a>, walk: Walk) -> Result<Frame<'a>, GifError> {
-  let palette = walk.at.saturating_add(DESCRIBED);
-  let described = taken(bytes, walk.at.saturating_add(1)..palette)?;
+  let palette = walk.at.within_limits_add(DESCRIBED);
+  let described = taken(bytes, walk.at.within_limits_add(1)..palette)?;
 
   let [l0, l1, t0, t1, w0, w1, h0, h1, flags] = match described.first_chunk::<9>() {
     Some(described_2) => *described_2,
@@ -187,7 +188,7 @@ fn frame<'a>(bytes: &'a [u8], screen: &Screen<'a>, walk: Walk) -> Result<Frame<'
   };
 
   let long = table_length(flags)?;
-  let after = palette.saturating_add(long);
+  let after = palette.within_limits_add(long);
   let own = taken(bytes, palette..after)?;
 
   let table = match (own, screen.table) {
@@ -196,14 +197,14 @@ fn frame<'a>(bytes: &'a [u8], screen: &Screen<'a>, walk: Walk) -> Result<Frame<'
     ([], []) => return Err(GifError::Corrupt),
   };
 
-  let least = taken(bytes, after..after.saturating_add(1))?;
+  let least = taken(bytes, after..after.within_limits_add(1))?;
 
   let least_3 = match least {
     [least_2 @ 1..=11] => u32::from(*least_2),
     _ => return Err(GifError::Corrupt),
   };
 
-  let packed = gathered(bytes, after.saturating_add(1))?;
+  let packed = gathered(bytes, after.within_limits_add(1))?;
 
   let lacing = match flags & INTERLACED {
     INTERLACED => Lacing::Interlaced,
@@ -229,7 +230,7 @@ fn frame<'a>(bytes: &'a [u8], screen: &Screen<'a>, walk: Walk) -> Result<Frame<'
 
 fn table_length(flags: u8) -> Result<u32, GifError> {
   Ok(match flags & HAS_A_PALETTE {
-    HAS_A_PALETTE => 3u32.wrapping_shl(u32::from(flags & 0x07).saturating_add(1)),
+    HAS_A_PALETTE => 3u32.wrapping_shl(u32::from(flags & 0x07).within_limits_add(1)),
     _ => 0,
   })
 }
@@ -246,9 +247,9 @@ fn taken(bytes: &[u8], span: Range<u32>) -> Result<&[u8], GifError> {
 
 fn skipped(bytes: &[u8], at: u32) -> Result<u32, GifError> {
   let walked = iterate(at, |at_2| {
-    Ok(match taken(bytes, at_2..at_2.saturating_add(1)) {
-      Ok([0]) => Step::Halt(Ok(at_2.saturating_add(1))),
-      Ok([long]) => Step::Again(at_2.saturating_add(1).saturating_add(u32::from(*long))),
+    Ok(match taken(bytes, at_2..at_2.within_limits_add(1)) {
+      Ok([0]) => Step::Halt(Ok(at_2.within_limits_add(1))),
+      Ok([long]) => Step::Again(at_2.within_limits_add(1).within_limits_add(u32::from(*long))),
       Ok(_) => Step::Halt(Err(GifError::Corrupt)),
       Err(fault) => Step::Halt(Err(fault)),
     })
@@ -262,21 +263,21 @@ fn skipped(bytes: &[u8], at: u32) -> Result<u32, GifError> {
 
 fn gathered(bytes: &[u8], at: u32) -> Result<Vec<u8>, GifError> {
   let walked = iterate((at, Vec::new()), |(at_2, mut packed)| {
-    let long = match taken(bytes, at_2..at_2.saturating_add(1)) {
+    let long = match taken(bytes, at_2..at_2.within_limits_add(1)) {
       Ok([long]) => u32::from(*long),
       Ok(_) => return Ok(Step::Halt(Err(GifError::Corrupt))),
       Err(fault) => return Ok(Step::Halt(Err(fault))),
     };
 
-    let start = at_2.saturating_add(1);
+    let start = at_2.within_limits_add(1);
 
     Ok(
-      match (long, taken(bytes, start..start.saturating_add(long))) {
+      match (long, taken(bytes, start..start.within_limits_add(long))) {
         (0, _) => Step::Halt(Ok(packed)),
         (_, Ok(block)) => {
           packed.extend_from_slice(block);
 
-          Step::Again((start.saturating_add(long), packed))
+          Step::Again((start.within_limits_add(long), packed))
         }
         (_, Err(fault)) => Step::Halt(Err(fault)),
       },

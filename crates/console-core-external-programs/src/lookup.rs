@@ -110,22 +110,48 @@ fn search<P: Programs>(
       defaults
     }
   };
+
+  located(directories, name, access, programs)
+}
+
+fn located<P: Programs>(
+  directories: impl IntoIterator<Item = PathBuf>,
+  name: &ProgramName<'_>,
+  access: impl Fn(&Path) -> io::Result<()>,
+  programs: &mut P,
+) -> io::Result<PathBuf> {
   let mut fault = io::Error::new(
     io::ErrorKind::NotFound,
     "not found in the executable search path",
   );
 
   for directory in directories {
-    match check(&directory.join(name), &access, programs) {
-      Ok(executable) => return Ok(executable),
-      Err(error) => match error.kind().cmp(&io::ErrorKind::NotFound) {
-        std::cmp::Ordering::Equal => continue,
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => fault = error,
-      },
+    match found_in(&directory, name, &access, programs, &mut fault) {
+      Ok(Some(executable)) => return Ok(executable),
+      Ok(None) => {}
     }
   }
 
   Err(fault)
+}
+
+fn found_in<P: Programs>(
+  directory: &Path,
+  name: &ProgramName<'_>,
+  access: &impl Fn(&Path) -> io::Result<()>,
+  programs: &mut P,
+  fault: &mut io::Error,
+) -> ::core::result::Result<Option<PathBuf>, ::console_core_never::Never> {
+  Ok(match check(&directory.join(name), access, programs) {
+    Ok(executable) => Some(executable),
+    Err(error) => match error.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => None,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        *fault = error;
+        None
+      }
+    },
+  })
 }
 
 fn check<P: Programs>(

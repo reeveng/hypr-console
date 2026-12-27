@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::*;
 use crate::diagrams::scan::{LineCursor, leading_whitespace_len, starts_with_case_insensitive};
 #[cfg(feature = "editor-facts")]
@@ -73,7 +75,7 @@ fn parse_key_colon_value_spanned<'a>(
         return None;
     }
 
-    let leading = line.len().saturating_sub(trimmed.len());
+    let leading = line.len().within_limits_subtract(trimmed.len());
     let after_key_start = key.len();
     let after_key = &trimmed[after_key_start..];
     let after_key_ws = leading_whitespace_len(after_key);
@@ -104,7 +106,7 @@ fn parse_click_statement(
         return Ok(None);
     }
 
-    let leading = line.len().saturating_sub(trimmed.len());
+    let leading = line.len().within_limits_subtract(trimmed.len());
     let after_click = &trimmed["click".len()..];
     let rest_leading = leading_whitespace_len(after_click);
     let rest_start = "click".len().wrapping_add(rest_leading);
@@ -479,7 +481,7 @@ fn parse_gantt_keyword_arg_spanned<'a>(
         return None;
     }
 
-    let leading = line.len().saturating_sub(trimmed.len());
+    let leading = line.len().within_limits_subtract(trimmed.len());
     let start = (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(rest_start)).0;
     Some(SpannedText {
         text,
@@ -509,7 +511,7 @@ impl GanttAccDescrBlock {
             return None;
         }
 
-        let leading = line.len().saturating_sub(trimmed.len());
+        let leading = line.len().within_limits_subtract(trimmed.len());
         let after_key = &trimmed["accDescr".len()..];
         let after_key_ws = leading_whitespace_len(after_key);
         let open_offset = leading.wrapping_add("accDescr".len()).wrapping_add(after_key_ws);
@@ -764,7 +766,7 @@ fn push_gantt_payload_symbol(
 #[must_use]
 fn gantt_statement_span(line: &str, line_start: usize) -> SourceSpan {
     let trimmed_line = line.trim_start();
-    let leading = line.len().saturating_sub(trimmed_line.len());
+    let leading = line.len().within_limits_subtract(trimmed_line.len());
     SourceSpan::new(
         (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0,
         (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(trimmed_line.len())).0,
@@ -981,7 +983,7 @@ struct SpannedText<'a> {
 impl<'a> SpannedText<'a> {
     #[must_use]
     fn trim(self) -> Option<Self> {
-        let leading = self.text.len().saturating_sub(self.text.trim_start().len());
+        let leading = self.text.len().within_limits_subtract(self.text.trim_start().len());
         let text = &self.text[leading..];
         let trimmed_len = text.trim_end().len();
 
@@ -1514,7 +1516,7 @@ fn raw_task_to_semantic_task(t: RawTask, date_format: &str) -> Result<GanttTask>
 fn relative_dependency_ids(value: &str, keyword: &str) -> Option<Vec<String>> {
     relative_ref_ids(value.trim(), keyword).map(|ids| {
         ids.split(' ')
-            .filter(|id| !id.is_empty())
+            .reject(|id| id.is_empty())
             .map(str::to_string)
             .collect()
     })
@@ -1950,7 +1952,7 @@ fn parse_gantt_statement(
         return Ok(Ok(()));
     }
 
-    let leading = stripped.len().saturating_sub(task_stmt.len());
+    let leading = stripped.len().within_limits_subtract(task_stmt.len());
     #[cfg(feature = "editor-facts")]
     let statement_span =
         SourceSpan::new(line_start + leading, line_start + leading + task_stmt.len());
@@ -1960,7 +1962,7 @@ fn parse_gantt_statement(
         let editor_fields = fields
             .iter()
             .copied()
-            .filter_map(SpannedText::trim)
+            .flat_map(SpannedText::trim)
             .collect::<Vec<_>>();
         collect_gantt_task_field_symbols(&editor_fields, statement_span, facts);
     }

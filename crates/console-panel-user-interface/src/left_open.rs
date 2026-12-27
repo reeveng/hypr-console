@@ -31,7 +31,7 @@ use console_core_atomic_writes::{Reader, Stored, Writer, open_lock_file, publish
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_places::Locations;
-use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
+use console_operating_system::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{Launch, Platform, Streams};

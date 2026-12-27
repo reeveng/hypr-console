@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -85,7 +87,7 @@ impl InfoSurfaceReceipt {
             .matches_terminal(text, font_size_px, x, y);
 
         if !text.trim().is_empty() {
-            self.version_text_count = self.version_text_count.saturating_add(1);
+            self.version_text_count = self.version_text_count.within_limits_add(1);
         }
 
         self.version_fill_css = fill_css.map(Into::into);
@@ -350,7 +352,7 @@ impl InfoTypographyThemePlan {
             let Some(fill) = self
                 .text_fill
                 .as_ref()
-                .filter(|fill| fill.rule_index() == route.rule_index)
+                .reject(|fill| fill.rule_index() != route.rule_index)
             else {
                 evidence.mark_not_applicable(route.key.clone());
                 continue;

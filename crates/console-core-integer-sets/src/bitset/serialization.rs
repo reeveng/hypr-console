@@ -5,6 +5,7 @@
 //! value is past the end of the integer domain is a fault rather than a wrap.
 //! Each list is bounded by the number of pages in the integer domain.
 
+use console_core_arithmetic::WithinLimits;
 use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
@@ -38,7 +39,10 @@ struct PagedSet {
   length: u64,
 }
 
-const MAX_PAGES: u32 = (u32::MAX / WIDTH.get()).saturating_add(1);
+const MAX_PAGES: u32 = {
+  let Ok(count) = WithinLimits(u32::MAX / WIDTH.get()).add(1);
+  count
+};
 
 #[derive(serde::Serialize)]
 #[serde(transparent)]
@@ -160,6 +164,7 @@ impl<'de> serde::Deserialize<'de> for U32Set {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use serde::de::Visitor;
   use serde::de::value::{Error, SeqDeserializer};
@@ -200,7 +205,7 @@ mod tests {
     let decoded: U32Set = crate::test_support::Required::required(serde_json::from_str(last))?;
     let refused: Result<U32Set, serde_json::Error> = serde_json::from_str(past);
 
-    assert_eq!(decoded, U32Set::from_iter([u32::MAX.saturating_sub(511)]));
+    assert_eq!(decoded, U32Set::from_iter([u32::MAX.within_limits_subtract(511)]));
 
     match refused {
       Ok(_accepted) => Err(crate::TestFailure::UnexpectedSuccess),

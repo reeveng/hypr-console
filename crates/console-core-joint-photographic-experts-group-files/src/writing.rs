@@ -19,6 +19,7 @@
 //! anything see-through in it wants a PNG. Nor is an orientation written,
 //! since the pixels handed over are already the right way up.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -155,7 +156,7 @@ fn coding(quality: Quality) -> Result<Coding, Never> {
 fn segment(bytes: &mut Vec<u8>, segment: (u8, &[u8])) -> Result<(), JpegError> {
   let (marker, payload) = segment;
 
-  let long = match u16::try_from(payload.len().saturating_add(2)) {
+  let long = match u16::try_from(payload.len().within_limits_add(2)) {
     Ok(long) => long,
     Err(_longer_than_a_segment) => return Err(JpegError::TooLarge),
   };
@@ -249,11 +250,11 @@ fn scan(picture: &Image<'_>, coding: &Coding) -> Result<Vec<u8>, Never> {
 fn planes(picture: &Image<'_>, strip: (u32, u32)) -> Result<Planes, Never> {
   let (down, across) = strip;
   let size = picture.size;
-  let wide = across.saturating_mul(SQUARE);
+  let wide = across.within_limits_multiply(SQUARE);
   let Ok(width) = index(size.width);
-  let Ok(room) = index(wide.saturating_mul(SQUARE));
+  let Ok(room) = index(wide.within_limits_multiply(SQUARE));
   let Ok(stretched) = index(wide);
-  let first = down.saturating_mul(SQUARE);
+  let first = down.within_limits_multiply(SQUARE);
   #[cfg_attr(
     dylint_lib = "explicit088_no_arriving_length",
     expect(
@@ -263,8 +264,8 @@ fn planes(picture: &Image<'_>, strip: (u32, u32)) -> Result<Planes, Never> {
   )]
   let [mut luma, mut blue, mut red] = [(); 3].map(|()| Vec::with_capacity(room));
 
-  for row in first..first.saturating_add(SQUARE) {
-    let Ok(from) = index(row.min(size.height.saturating_sub(1)));
+  for row in first..first.within_limits_add(SQUARE) {
+    let Ok(from) = index(row.min(size.height.within_limits_subtract(1)));
 
     let row_3 = match picture.pixels.chunks(width.max(1)).nth(from) {
       Some(row_2) => row_2,
@@ -310,7 +311,7 @@ fn ycbcr(pixel: [u8; 4]) -> Result<[f32; 3], Never> {
 }
 
 fn halved(plane: &[f32], wide: u32) -> Result<Vec<f32>, Never> {
-  let Ok(pair) = index(wide.saturating_mul(2));
+  let Ok(pair) = index(wide.within_limits_multiply(2));
   let Ok(row) = index(wide);
   let mut halved = Vec::with_capacity(plane.len().div_ceil(4));
 
@@ -360,7 +361,7 @@ fn square_put(
   before: Before,
 ) -> Result<Before, Never> {
   let (planes, square) = at;
-  let left = square.saturating_mul(SQUARE);
+  let left = square.within_limits_multiply(SQUARE);
   let [dc_luminance, ac_luminance] = &coding.luminance_tables;
   let [dc_chrominance, ac_chrominance] = &coding.chrominance_tables;
   let luminance = Tables {
@@ -375,9 +376,9 @@ fn square_put(
 
   for (x, y) in [
     (left, 0),
-    (left.saturating_add(BLOCK), 0),
+    (left.within_limits_add(BLOCK), 0),
     (left, BLOCK),
-    (left.saturating_add(BLOCK), BLOCK),
+    (left.within_limits_add(BLOCK), BLOCK),
   ] {
     let Ok(samples) = block(&planes.luma, planes.wide, Point { x, y });
     let Ok(quantized) = fdct::quantized(&samples, &coding.basis, &coding.luminance);
@@ -388,7 +389,7 @@ fn square_put(
 
   let half = planes.wide.div_euclid(2);
   let corner = Point {
-    x: square.saturating_mul(BLOCK),
+    x: square.within_limits_multiply(BLOCK),
     y: 0,
   };
   let mut colors = [before.blue, before.red];

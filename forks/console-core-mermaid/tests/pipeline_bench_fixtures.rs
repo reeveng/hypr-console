@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[cfg(all(feature = "svg", feature = "layout-cytoscape"))]
 use std::fs;
 #[cfg(all(feature = "svg", feature = "layout-cytoscape"))]
@@ -114,7 +116,7 @@ fn pipeline_bench_fixtures_are_benchmarkable() {
                 .unwrap_or_else(|err| panic!("read {} entry: {err}", fixtures_dir.display()))
                 .path()
         })
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("mmd"))
+        .reject(|path| path.extension().and_then(|ext| ext.to_str()) != Some("mmd"))
         .collect::<Vec<_>>();
     fixtures.sort();
     assert!(!fixtures.is_empty(), "no pipeline bench fixtures found");

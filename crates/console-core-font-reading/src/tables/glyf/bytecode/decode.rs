@@ -152,6 +152,7 @@ pub fn decode_all(
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::{Opcode, OperandEncoding};
 
   #[test]
@@ -212,8 +213,8 @@ mod tests {
   #[test]
   fn non_push_ops() -> Result<(), super::DecodeError> {
     let non_push_ops: Vec<_> = (0..=255)
-      .filter(|b| {
-        matches!(
+      .reject(|b| {
+        !matches!(
           Opcode::from_byte(*b).operand_encoding(),
           OperandEncoding::NoInlineOperands
         )

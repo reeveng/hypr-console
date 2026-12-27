@@ -747,7 +747,7 @@ mod tests {
 
     #[cfg(feature = "compat-json")]
     #[test]
-    fn width_projection_matches_parse_int_without_saturating_to_u64() {
+    fn width_projection_matches_parse_int_beyond_the_largest_integer() {
         for (source_width, expected) in [
             ("0", serde_json::Value::Null),
             ("00042", serde_json::json!(42.0)),

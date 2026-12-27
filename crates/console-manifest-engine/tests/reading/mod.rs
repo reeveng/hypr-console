@@ -40,6 +40,8 @@
   reason = "every test binary compiles this whole module and each one asks it for a different half"
 )]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -101,7 +103,7 @@ pub fn missing(excused: &[&'static str]) -> Result<Vec<&'static str>, Never> {
   Ok(
     excused
       .iter()
-      .filter(|named| match BuildName::parse(named) {
+      .reject(|named| !match BuildName::parse(named) {
         Ok(name) => !console_core_atomic_writes::LocalFiles::run(
           console_core_atomic_writes::filesystem::metadata(crates.join(name)),
         )
@@ -130,12 +132,12 @@ pub fn files_containing(said: &str, excused: &[&str]) -> Result<Vec<String>, Fai
   Ok(
     sources
       .into_iter()
-      .filter(|(_, held)| {
+      .reject(|(_, held)| {
         let Ok(kept) = without_tests(held);
         let Ok(kept_2) = without_comments(&kept);
         let Ok(kept_3) = without_the_tree(&kept_2);
 
-        kept_3.contains(said)
+        !kept_3.contains(said)
       })
       .map(|(at, _)| at.display().to_string())
       .collect(),
@@ -146,7 +148,7 @@ fn without_the_tree(said: &str) -> Result<String, Never> {
   Ok(
     said
       .lines()
-      .filter(|line| !line.contains(TREE))
+      .reject(|line| line.contains(TREE))
       .collect::<Vec<&str>>()
       .join("\n"),
   )
@@ -158,11 +160,11 @@ pub fn naming(word: &str, excused: &[&str]) -> Result<Vec<String>, Failure> {
   Ok(
     sources
       .into_iter()
-      .filter(|(_, said)| {
+      .reject(|(_, said)| {
         let Ok(kept) = without_tests(said);
         let Ok(kept_2) = without_comments(&kept);
 
-        spells(&kept_2, Word(word)) == Ok(Spelled::Yes)
+        spells(&kept_2, Word(word)) != Ok(Spelled::Yes)
       })
       .map(|(at, _)| at.display().to_string())
       .collect(),
@@ -247,8 +249,8 @@ fn past_the_body(said: &str) -> Result<&str, Never> {
     };
 
     let now = match letter {
-      '{' => depth.saturating_add(1),
-      '}' => depth.saturating_sub(1),
+      '{' => depth.within_limits_add(1),
+      '}' => depth.within_limits_subtract(1),
       _ => depth,
     };
 

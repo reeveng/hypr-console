@@ -1,6 +1,8 @@
 # Console frame transfers on battery power
 
-17 December 2026 · [Measurements](compositor-transfers.csv) · [Earlier three-round comparison](compositor-frame-costs.md)
+17 December 2026
+
+[Measurements](compositor-transfers.csv), [Earlier three-round comparison](compositor-frame-costs.md)
 
 **At 60 Hz, Console used 6.25% of one CPU core, down from 8.00% in
 the previous build.** Hyprland used 8.25%. Console cut scaled capture

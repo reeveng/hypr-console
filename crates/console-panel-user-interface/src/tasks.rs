@@ -45,13 +45,14 @@
 //! The host keeps running tasks across panel openings so their rows can still
 //! show progress and offer a way to stop them.
 
+use console_core_iteration::reject::*;
 use console_actor::{Actor, SendError};
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
-use console_notifications::Application;
-use console_notifications::saying::LiveNotification;
-use console_operating_system_linux::program_runtime::commands::{self, Linux, Timing};
-use console_operating_system_process_supervision_local::ProcessIdentity;
+use console_notifications_client::Application;
+use console_notifications_client::saying::LiveNotification;
+use console_operating_system::program_runtime::commands::{self, Linux, Timing};
+use console_operating_system::program_lifetime::ProcessIdentity;
 use console_program_contract::{Answer, Command, ExitStatus, Notification};
 use console_program_lifetime::{Insistence, Interruption};
 use console_program_runtime::Effect;
@@ -275,7 +276,7 @@ fn begin(
   for started in running
     .started
     .iter_mut()
-    .filter(|started| started.command == began.command)
+    .reject(|started| started.command != began.command)
   {
     started.identity = Some(began.identity);
 
@@ -303,7 +304,7 @@ fn interrupt(
   for started in running
     .started
     .iter_mut()
-    .filter(|started| &started.command == command || &started.row == command)
+    .reject(|started| &started.command != command && &started.row != command)
   {
     let Ok((insistence, interruption)) = started.interruption.again();
 
@@ -413,7 +414,7 @@ impl TaskRows {
     self.tracked.clear();
     self
       .tracked
-      .extend(rows.iter().enumerate().filter_map(|(index, row)| {
+      .extend(rows.iter().enumerate().flat_map(|(index, row)| {
         let Ok(index_2) = console_core_number_conversion::fixed_index(index);
 
         row.while_running.as_ref().map(|_| TrackedRow {
@@ -624,7 +625,7 @@ fn carry(
       }
       TaskEffect::Interrupt(identity, insistence) => {
         let Ok(_its_answer_is_on_the_way_either_way) =
-          console_operating_system_process_supervision_local::LocalSignals::run(
+          console_operating_system::program_lifetime::LocalSignals::run(
             identity.interrupt(insistence),
           );
       }
@@ -735,7 +736,7 @@ fn completed(
 }
 
 fn show_notice(application: Application, notice: &Notification) -> Result<(), Never> {
-  console_notifications::LocalNotifications::run(console_notifications::notify(
+  console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
     application,
     &notice.summary,
     notice.body.as_deref(),
@@ -755,7 +756,7 @@ impl Reporter for TaskOutput {
     match (self.speaks, line_2.is_empty()) {
       (Speaks::AtTheEnd, true | false) | (Speaks::OutLoud, true) => {}
       (Speaks::OutLoud, false) => {
-        let Ok(()) = console_notifications::saying::Effect::run(
+        let Ok(()) = console_notifications_client::saying::Effect::run(
           LiveNotification::update(&line_2),
           &mut self.live,
         );
@@ -820,7 +821,7 @@ mod tests {
   use std::process::Stdio;
 
   use console_core_external_programs::Program;
-  use console_operating_system_process_supervision_local::forked;
+  use console_operating_system::program_lifetime::forked;
 
   use crate::page::Aside;
 
@@ -857,7 +858,7 @@ mod tests {
       .stdout(Stdio::null())
       .stderr(Stdio::null());
 
-    let fork = console_operating_system_linux::Effect::run(forked(), &mut sleeping)?;
+    let fork = console_operating_system::Effect::run(forked(), &mut sleeping)?;
     let Ok(identity) = fork.identity();
 
     Ok(identity)

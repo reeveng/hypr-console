@@ -66,28 +66,28 @@ impl<'a> Feat<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feature_name_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.feature_name_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved1_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -97,7 +97,7 @@ impl<'a> Feat<'a> {
         let start = previous.end;
         let Ok(value_2) = transforms::to_u64(feature_name_count);
 
-        let end = start.saturating_add(value_2.saturating_mul(FeatureName::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_2.within_limits_multiply(FeatureName::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -282,7 +282,7 @@ impl<'a> SettingNameArray<'a> {
         let Ok(value_11) = transforms::to_u64(n_settings);
 
         let end =
-            start.saturating_add(value_11.saturating_mul(SettingName::RAW_BYTE_LEN));
+            start.within_limits_add(value_11.within_limits_multiply(SettingName::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

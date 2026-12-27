@@ -1,6 +1,7 @@
 //! Residual syntax (6.4.21 - 6.4.26) with the prediction and reconstruction processes it
 //! triggers (8.5, 8.6).
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{Blk, BlockPrediction, ContextChoice, TileDecoder, count_choice};
 use crate::boolcoder::BoolDecoder;
 use crate::error::Error;
@@ -1020,7 +1021,7 @@ fn read_coefficient(
 
   match token {
     10 => {
-      for bit in 0..u32::from(depth.saturating_sub(8)) {
+      for bit in 0..u32::from(depth.within_limits_subtract(8)) {
         let Ok(value) = bd.read_bool(255);
         let shift = 5u32.wrapping_add(u32::from(depth)).wrapping_sub(bit);
         magnitude = magnitude.wrapping_add(i64::from(value).wrapping_shl(shift));

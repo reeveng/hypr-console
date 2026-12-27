@@ -1,5 +1,7 @@
 //! A standalone Wayland window over the recorder's existing local history.
 
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{SignedChange, WithinLimitsSubtract};
 mod calendar;
 mod model;
 
@@ -13,8 +15,8 @@ use console_core_geometry::{Point, Size};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
-use console_operating_system_linux::{Effect, run_shared};
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::{Effect, run_shared};
+use console_operating_system::wall_clock::SystemWallClock;
 use console_panel_user_interface::activity::{
   self, Action, BrowserHistory, Frame, KeyAction, Kind, Lane, LaneView, Page, Period, Press,
   Refresh, Scope, Source, Theme, View, duration,
@@ -269,7 +271,7 @@ impl Dashboard {
       }
       Action::Chart { day, .. } => self.select_day(day)?,
       Action::Step(by) => {
-        let day = self.day.saturating_add_signed(by).min(CURRENT_DAY);
+        let day = self.day.within_limits_add_signed(by).min(CURRENT_DAY);
 
         match Equality::from(day == self.day) {
           Equality::Unequal => {
@@ -282,7 +284,7 @@ impl Dashboard {
         let range = time_range(period)?;
         let Ok(seconds) = period.seconds();
         let Ok(time_spent) = duration(seconds);
-        self.details = Some((period, format!("{range}  ·  {time_spent}")));
+        self.details = Some((period, format!("{range}, {time_spent}")));
       }
       Action::Close => return Ok(WindowChange::Close),
     }
@@ -344,7 +346,7 @@ fn recorder_state(
   at: u64,
 ) -> std::result::Result<RecorderState, Never> {
   let stale = recorder.is_some_and(|value| {
-    at.saturating_sub(value.updated) > value.interval.wrapping_mul(2).wrapping_add(10)
+    at.within_limits_subtract(value.updated) > value.interval.wrapping_mul(2).wrapping_add(10)
   });
   Ok(RecorderState::from(stale))
 }
@@ -654,7 +656,7 @@ impl WindowSession {
   }
 
   fn refresh(&mut self, paths: &Paths, at: Instant) -> core::result::Result<(), Never> {
-    let since_refresh = at.saturating_duration_since(self.last_refresh);
+    let since_refresh = at.time_since_or_zero(self.last_refresh);
 
     match since_refresh.cmp(&Duration::from_secs(1)) {
       Ordering::Less => return Ok(()),

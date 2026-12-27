@@ -36,6 +36,7 @@
 //! machine would mark every migration done on a machine holding everything
 //! they sweep.
 
+use console_core_iteration::reject::*;
 use crate::Undone;
 use crate::sweeping::{Migration, Moment};
 use console_core_atomic_writes::LocalFiles;
@@ -65,7 +66,7 @@ pub fn pending(every: &[Migration], applied: &Applied) -> Result<Outstanding, Ne
     Applied::Before(done) => Outstanding::Run(
       every
         .iter()
-        .filter(|one| !done.contains(&one.moment))
+        .reject(|one| done.contains(&one.moment))
         .copied()
         .collect(),
     ),
@@ -100,7 +101,7 @@ pub fn already(at: &Path) -> Result<Applied, Undone> {
   Ok(Applied::Before(
     entries
       .flatten()
-      .filter_map(|entry| {
+      .flat_map(|entry| {
         let name = entry.file_name();
         let text = name.to_str()?;
         let Ok(moment) = moment(text);

@@ -6,6 +6,7 @@
 //! a slice and hands back what is left, so a part of a program is always the
 //! bytes walked over before the rest began, and [`Walk`] is that question.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +87,7 @@ impl<'a> Walk<'a> {
   pub(crate) fn walked(self) -> Result<&'a [u8], Never> {
     let before = self
       .from
-      .split_at_checked(self.from.len().saturating_sub(self.rest.len()));
+      .split_at_checked(self.from.len().within_limits_subtract(self.rest.len()));
 
     Ok(match before {
       Some((walked, _rest)) => walked,

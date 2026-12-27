@@ -32,10 +32,7 @@ pub(super) struct Publication<'a> {
 }
 
 pub(super) enum State<'a> {
-  Reserving(&'a Path, Candidates<'a>),
-  Extracting(Staging<'a>),
-  Inspecting(Staging<'a>),
-  Publishing(Publication<'a>),
+  Working(Work<'a>),
   Cleaning(ExitCode),
   Finished(ExitCode),
 }
@@ -48,6 +45,12 @@ pub(super) enum Failure {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Effect {
+  File(FileTask),
+  Notify(Failure),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FileTask {
   Reserve,
   Extract(PathBuf),
   Inspect(PathBuf),
@@ -55,18 +58,16 @@ pub(super) enum Effect {
     source: PathBuf,
     destination: PathBuf,
   },
-  Notify(Failure),
   Clean(PathBuf),
 }
 
 impl EffectDependencies for Effect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Reserve
-      | Self::Extract(_)
-      | Self::Inspect(_)
-      | Self::Publish { .. }
-      | Self::Clean(_) => &[Service::FileSystem],
+      Self::File(FileTask::Extract(_)) => &[Service::FileSystem, Service::Process],
+      Self::File(
+        FileTask::Reserve | FileTask::Inspect(_) | FileTask::Publish { .. } | FileTask::Clean(_),
+      ) => &[Service::FileSystem],
       Self::Notify(_) => &[Service::Notifications],
     })
   }
@@ -80,7 +81,7 @@ pub(super) enum Renamed {
 
 pub(super) enum Report {
   Reserved(io::Result<PathBuf>),
-  Extracted(Result<(), String>),
+  Extracted(Result<(), Failure>),
   Inspected(Vec<(OsString, Is)>),
   Renamed(Renamed),
   Cleaned,
@@ -98,9 +99,9 @@ impl<'a> Machine for Extraction<'a> {
     effects: &mut Queue<Effect>,
   ) -> Result<State<'a>, Never> {
     let Ok(remaining) = unzipping::candidates(input.stem);
-    let Ok(()) = effects.offer(Effect::Reserve);
+    let Ok(()) = effects.offer(Effect::File(FileTask::Reserve));
 
-    Ok(State::Reserving(input.folder, remaining))
+    Ok(State::Working(Work::Reserving(input.folder, remaining)))
   }
 
   fn handle(
@@ -108,46 +109,119 @@ impl<'a> Machine for Extraction<'a> {
     report: Report,
     effects: &mut Queue<Effect>,
   ) -> Result<State<'a>, Never> {
-    match (state, report) {
-      (State::Reserving(folder, remaining), Report::Reserved(Ok(staging))) => {
-        let Ok(()) = effects.offer(Effect::Extract(staging.clone()));
-
-        Ok(State::Extracting(Staging {
-          folder,
-          remaining,
-          staging,
-        }))
-      }
-      (State::Reserving(folder, _), Report::Reserved(Err(fault))) => {
-        let Ok(()) = effects.offer(Effect::Notify(Failure::Detail(format!(
-          "{}: {fault}",
-          folder.display()
-        ))));
-
-        Ok(State::Finished(ExitCode::FAILURE))
-      }
-      (State::Extracting(staging), Report::Extracted(Ok(()))) => {
-        let Ok(()) = effects.offer(Effect::Inspect(staging.staging.join(CONTENTS)));
-
-        Ok(State::Inspecting(staging))
-      }
-      (State::Extracting(staging), Report::Extracted(Err(fault))) => {
-        failed(staging.staging, Failure::Detail(fault), effects)
-      }
-      (State::Inspecting(staging), Report::Inspected(entries)) => {
-        publication(staging, &entries, effects)
-      }
-      (State::Publishing(job), Report::Renamed(Renamed::Occupied)) => publish(job, effects),
-      (State::Publishing(job), Report::Renamed(Renamed::Published)) => {
-        clean(job.staging.staging, ExitCode::SUCCESS, effects)
-      }
-      (State::Publishing(job), Report::Renamed(Renamed::Failed(fault))) => {
-        failed(job.staging.staging, Failure::Detail(fault), effects)
-      }
-      (State::Cleaning(code), Report::Cleaned) => Ok(State::Finished(code)),
-      (unchanged, _) => Ok(unchanged),
+    match state {
+      State::Working(work) => advance(work, report, effects),
+      State::Cleaning(code) => cleaned_state(code, &report),
+      State::Finished(code) => Ok(State::Finished(code)),
     }
   }
+}
+
+pub(super) enum Work<'a> {
+  Reserving(&'a Path, Candidates<'a>),
+  Extracting(Staging<'a>),
+  Inspecting(Staging<'a>),
+  Publishing(Publication<'a>),
+}
+
+fn advance<'a>(
+  work: Work<'a>,
+  report: Report,
+  effects: &mut Queue<Effect>,
+) -> Result<State<'a>, Never> {
+  match work {
+    Work::Reserving(folder, remaining) => reserving(folder, remaining, report, effects),
+    Work::Extracting(staging) => extracting(staging, report, effects),
+    Work::Inspecting(staging) => inspecting(staging, report, effects),
+    Work::Publishing(job) => publishing_state(job, report, effects),
+  }
+}
+
+fn reserving<'a>(
+  folder: &'a Path,
+  remaining: Candidates<'a>,
+  report: Report,
+  effects: &mut Queue<Effect>,
+) -> Result<State<'a>, Never> {
+  match report {
+    Report::Reserved(Ok(staging)) => {
+      let Ok(()) = effects.offer(Effect::File(FileTask::Extract(staging.clone())));
+
+      Ok(State::Working(Work::Extracting(Staging {
+        folder,
+        remaining,
+        staging,
+      })))
+    }
+    Report::Reserved(Err(fault)) => {
+      let Ok(()) = effects.offer(Effect::Notify(Failure::Detail(format!(
+        "{}: {fault}",
+        folder.display()
+      ))));
+
+      Ok(State::Finished(ExitCode::FAILURE))
+    }
+    Report::Extracted(_) | Report::Inspected(_) | Report::Renamed(_) | Report::Cleaned => {
+      Ok(State::Working(Work::Reserving(folder, remaining)))
+    }
+  }
+}
+
+fn extracting<'a>(
+  staging: Staging<'a>,
+  report: Report,
+  effects: &mut Queue<Effect>,
+) -> Result<State<'a>, Never> {
+  match report {
+    Report::Extracted(Ok(())) => {
+      let Ok(()) = effects.offer(Effect::File(FileTask::Inspect(staging.staging.join(CONTENTS))));
+
+      Ok(State::Working(Work::Inspecting(staging)))
+    }
+    Report::Extracted(Err(fault)) => failed(staging.staging, fault, effects),
+    Report::Reserved(_) | Report::Inspected(_) | Report::Renamed(_) | Report::Cleaned => {
+      Ok(State::Working(Work::Extracting(staging)))
+    }
+  }
+}
+
+fn inspecting<'a>(
+  staging: Staging<'a>,
+  report: Report,
+  effects: &mut Queue<Effect>,
+) -> Result<State<'a>, Never> {
+  match report {
+    Report::Inspected(entries) => publication(staging, &entries, effects),
+    Report::Reserved(_) | Report::Extracted(_) | Report::Renamed(_) | Report::Cleaned => {
+      Ok(State::Working(Work::Inspecting(staging)))
+    }
+  }
+}
+
+fn publishing_state<'a>(
+  job: Publication<'a>,
+  report: Report,
+  effects: &mut Queue<Effect>,
+) -> Result<State<'a>, Never> {
+  match report {
+    Report::Renamed(Renamed::Occupied) => publish(job, effects),
+    Report::Renamed(Renamed::Published) => clean(job.staging.staging, ExitCode::SUCCESS, effects),
+    Report::Renamed(Renamed::Failed(fault)) => {
+      failed(job.staging.staging, Failure::Detail(fault), effects)
+    }
+    Report::Reserved(_) | Report::Extracted(_) | Report::Inspected(_) | Report::Cleaned => {
+      Ok(State::Working(Work::Publishing(job)))
+    }
+  }
+}
+
+fn cleaned_state<'a>(code: ExitCode, report: &Report) -> Result<State<'a>, Never> {
+  Ok(match report {
+    Report::Cleaned => State::Finished(code),
+    Report::Reserved(_) | Report::Extracted(_) | Report::Inspected(_) | Report::Renamed(_) => {
+      State::Cleaning(code)
+    }
+  })
 }
 
 fn publication<'a>(
@@ -182,12 +256,12 @@ fn publish<'a>(
 
   match next {
     Some(destination) => {
-      let Ok(()) = effects.offer(Effect::Publish {
+      let Ok(()) = effects.offer(Effect::File(FileTask::Publish {
         source: job.source.clone(),
         destination,
-      });
+      }));
 
-      Ok(State::Publishing(job))
+      Ok(State::Working(Work::Publishing(job)))
     }
     None => failed(job.staging.staging, Failure::Full, effects),
   }
@@ -208,7 +282,7 @@ fn clean<'a>(
   code: ExitCode,
   effects: &mut Queue<Effect>,
 ) -> Result<State<'a>, Never> {
-  let Ok(()) = effects.offer(Effect::Clean(staging));
+  let Ok(()) = effects.offer(Effect::File(FileTask::Clean(staging)));
 
   Ok(State::Cleaning(code))
 }
@@ -216,6 +290,41 @@ fn clean<'a>(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_occupied_destination_retries_before_cleaning() {
+    let folder = Path::new("/downloads");
+    let staging = folder.join(".unzip-1");
+    let target = Destination {
+      folder,
+      stem: "example",
+    };
+    let Ok(start) = Extraction::initial_transition(&target, None);
+    let Ok(extract) = Extraction::transition(start.state, Report::Reserved(Ok(staging.clone())));
+    let Ok(inspect) = Extraction::transition(extract.state, Report::Extracted(Ok(())));
+    let Ok(first) = Extraction::transition(inspect.state, Report::Inspected(Vec::new()));
+    assert_eq!(
+      first.effects,
+      [Effect::File(FileTask::Publish {
+        source: staging.join(CONTENTS),
+        destination: folder.join("example"),
+      })]
+    );
+    let Ok(late) = Extraction::transition(first.state, Report::Cleaned);
+    assert!(late.effects.is_empty());
+    let Ok(retry) = Extraction::transition(late.state, Report::Renamed(Renamed::Occupied));
+    assert_eq!(
+      retry.effects,
+      [Effect::File(FileTask::Publish {
+        source: staging.join(CONTENTS),
+        destination: folder.join("example 2"),
+      })]
+    );
+    let Ok(cleaning) = Extraction::transition(retry.state, Report::Renamed(Renamed::Published));
+    assert_eq!(cleaning.effects, [Effect::File(FileTask::Clean(staging))]);
+    let Ok(done) = Extraction::transition(cleaning.state, Report::Cleaned);
+    assert!(matches!(done.state, State::Finished(code) if code == ExitCode::SUCCESS));
+  }
 
   #[test]
   fn a_failed_extraction_cleans_up_without_publishing() {
@@ -226,20 +335,23 @@ mod tests {
       },
       None,
     );
-    assert_eq!(started.effects, [Effect::Reserve]);
+    assert_eq!(started.effects, [Effect::File(FileTask::Reserve)]);
     let staging = PathBuf::from("/downloads/.unzip-1");
     let Ok(extracting) =
       Extraction::transition(started.state, Report::Reserved(Ok(staging.clone())));
-    assert_eq!(extracting.effects, [Effect::Extract(staging.clone())]);
+    assert_eq!(
+      extracting.effects,
+      [Effect::File(FileTask::Extract(staging.clone()))]
+    );
     let Ok(cleaning) = Extraction::transition(
       extracting.state,
-      Report::Extracted(Err("bad archive".to_string())),
+      Report::Extracted(Err(Failure::Detail("bad archive".to_string()))),
     );
     assert_eq!(
       cleaning.effects,
       [
         Effect::Notify(Failure::Detail("bad archive".to_string())),
-        Effect::Clean(staging)
+        Effect::File(FileTask::Clean(staging))
       ]
     );
     let Ok(done) = Extraction::transition(cleaning.state, Report::Cleaned);

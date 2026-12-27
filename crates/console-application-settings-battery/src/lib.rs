@@ -1,4 +1,4 @@
-mod adaptive_sleep;
+pub mod adaptive_sleep;
 mod contract;
 mod linux;
 mod page;

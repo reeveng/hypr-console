@@ -10,6 +10,7 @@
 //! A mono frame holds one allocation for a subband. Upstream read two and so
 //! refused every mono stream; here a channel that is not there is not read.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_byte_streams::BitReaderLtr;
 use console_core_number_conversion::index;
@@ -34,7 +35,7 @@ fn allocation(bs: &mut BitReaderLtr<'_>) -> Result<u32> {
 
   match code {
     0 => Ok(0),
-    1..=14 => Ok(code.saturating_add(1)),
+    1..=14 => Ok(code.within_limits_add(1)),
     15.. => decode_error("mp1: invalid bit allocation"),
   }
 }
@@ -94,10 +95,10 @@ fn sample(bs: &mut BitReaderLtr<'_>, bits: u32) -> Result<f32> {
   let raw: u32 = bs.field(bits)?;
   let Ok(centered) = layer12::centered([raw, bits]);
   let whole = 1u16.wrapping_shl(bits);
-  let half = 1u16.wrapping_shl(bits.saturating_sub(1));
-  let factor = (f32::from(whole) / f32::from(whole.saturating_sub(1))) * f32::from(half).recip();
+  let half = 1u16.wrapping_shl(bits.within_limits_subtract(1));
+  let factor = (f32::from(whole) / f32::from(whole.within_limits_subtract(1))) * f32::from(half).recip();
 
-  Ok(factor * f32::from(centered.saturating_add(1)))
+  Ok(factor * f32::from(centered.within_limits_add(1)))
 }
 
 fn read_slot(

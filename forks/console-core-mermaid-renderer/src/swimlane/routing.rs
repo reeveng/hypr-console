@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::config::{
     ANCHOR_OFFSET, BEND_PENALTY, CROSSING_PENALTY, DIRECTION_SIGNIFICANCE, EPSILON,
     HORIZONTAL_PIPE_MARGIN, MAX_PORT_SPACING, MIN_PORT_SPACING, OPPOSITE_MOVE_THRESHOLD,
@@ -311,8 +313,8 @@ fn crossing_cost(from: &LayoutPoint, to: &LayoutPoint, routed: &[Vec<LayoutPoint
     routed
         .iter()
         .flat_map(|points| points.windows(2))
-        .filter(|segment| {
-            orthogonal_segments_strictly_cross(from, to, &segment[0], &segment[1], GEOMETRY_EPSILON)
+        .reject(|segment| {
+            !orthogonal_segments_strictly_cross(from, to, &segment[0], &segment[1], GEOMETRY_EPSILON)
         })
         .count() as f64
         * CROSSING_PENALTY
@@ -429,22 +431,22 @@ fn state_key(x_index: usize, y_index: usize, axis: Axis) -> (usize, usize, Axis)
 
 #[must_use]
 fn a_star_grid_upper_bound(obstacle_count: usize) -> usize {
-    let axis_coordinates = obstacle_count.saturating_mul(2).saturating_add(4);
-    axis_coordinates.saturating_mul(axis_coordinates)
+    let axis_coordinates = obstacle_count.within_limits_multiply(2).within_limits_add(4);
+    axis_coordinates.within_limits_multiply(axis_coordinates)
 }
 
 #[must_use]
 fn a_star_grid_setup_work_units(obstacle_count: usize) -> usize {
-    let axis_coordinates = obstacle_count.saturating_mul(2).saturating_add(4);
+    let axis_coordinates = obstacle_count.within_limits_multiply(2).within_limits_add(4);
     axis_coordinates
-        .saturating_mul(2)
-        .saturating_add(sorting_work_units(axis_coordinates).saturating_mul(2))
+        .within_limits_multiply(2)
+        .within_limits_add(sorting_work_units(axis_coordinates).within_limits_multiply(2))
 }
 
 #[must_use]
 fn a_star_preflight_work_units(obstacle_count: usize) -> usize {
     a_star_grid_upper_bound(obstacle_count)
-        .saturating_add(a_star_grid_setup_work_units(obstacle_count))
+        .within_limits_add(a_star_grid_setup_work_units(obstacle_count))
 }
 
 fn a_star_path(
@@ -457,13 +459,13 @@ fn a_star_path(
 ) -> Result<Option<Vec<LayoutPoint>>> {
     let obstacle_count = obstacles
         .iter()
-        .filter(|(id, _)| !excluded.contains(&id.as_str()))
+        .reject(|(id, _)| excluded.contains(&id.as_str()))
         .count();
     work_budget.preflight(a_star_preflight_work_units(obstacle_count))?;
     let routed_segment_count = routed
         .iter()
-        .map(|points| points.len().saturating_sub(1))
-        .fold(0usize, usize::saturating_add);
+        .map(|points| points.len().within_limits_subtract(1))
+        .fold(0usize, usize::within_limits_add);
 
 
     work_budget.charge(a_star_grid_setup_work_units(obstacle_count))?;
@@ -589,7 +591,7 @@ fn a_star_path(
                 x: x_values[next_x],
                 y: y_values[next_y],
             };
-            work_budget.charge(obstacle_count.saturating_mul(2))?;
+            work_budget.charge(obstacle_count.within_limits_multiply(2))?;
 
             if obstacles.iter().any(|(id, rect)| {
                 !excluded.contains(&id.as_str()) && rect.contains_point(&next_point, 0.0)
@@ -715,12 +717,12 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
         layout
             .nodes
             .len()
-            .saturating_add(layout.original_edges.len()),
+            .within_limits_add(layout.original_edges.len()),
     )?;
     let geometries: HashMap<String, NodeGeometry> = layout
         .nodes
         .values()
-        .filter(|node| node.kind != WorkingNodeKind::Dummy)
+        .reject(|node| node.kind == WorkingNodeKind::Dummy)
         .map(|node| {
             let (width, height) = node.drawn_size();
             (
@@ -739,7 +741,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
     let obstacles: Vec<(String, Rect)> = layout
         .nodes
         .values()
-        .filter(|node| node.kind == WorkingNodeKind::Content)
+        .reject(|node| node.kind != WorkingNodeKind::Content)
         .map(|node| {
             (
                 node.id.clone(),
@@ -833,8 +835,8 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
             let info = side_info[edge_index].as_ref().expect("side info");
             let (preferred, alternative) = secondary_sides(info);
             let secondary = match alternative
-                .filter(|side| {
-                    (match side_load
+                .reject(|side| {
+                    !((match side_load
                         .get(&(info.source_id.clone(), *side))
                         .copied() {
                         ::core::option::Option::Some(option_value) => option_value,
@@ -845,7 +847,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
                             .copied() {
                             ::core::option::Option::Some(option_value) => option_value,
                             ::core::option::Option::None => 0,
-                        }
+                        })
                 }) {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => preferred,
@@ -865,7 +867,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
                 continue 'over_edge_index_2;
             }
 
-            side_load.insert(primary_key, primary_load.saturating_sub(1));
+            side_load.insert(primary_key, primary_load.within_limits_subtract(1));
             side_load.insert(secondary_key, ::core::primitive::usize::wrapping_add(secondary_load, 1));
             side_info[edge_index]
                 .as_mut()
@@ -932,7 +934,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0,
         };
-        side_load.insert(primary_key, primary_load.saturating_sub(1));
+        side_load.insert(primary_key, primary_load.within_limits_subtract(1));
         side_load.insert(secondary_key, 1);
         info.source_side = secondary;
     }
@@ -956,7 +958,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
 
         let Some(outgoing) = outgoing_sides
             .get(&info.target_id)
-            .filter(|sides| sides.contains(&info.target_side))
+            .reject(|sides| !sides.contains(&info.target_side))
         else {
             continue;
         };
@@ -987,7 +989,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0,
         };
-        side_load.insert(primary_key, primary.saturating_sub(1));
+        side_load.insert(primary_key, primary.within_limits_subtract(1));
         side_load.insert(secondary_key, 1);
         info.target_side = secondary;
         let facing = if info.dy_sign >= 0.0 {
@@ -1013,7 +1015,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
             };
-            side_load.insert(key, load.saturating_sub(1));
+            side_load.insert(key, load.within_limits_subtract(1));
             side_load.insert((info.source_id.clone(), facing), 1);
             info.source_side = facing;
         }
@@ -1075,9 +1077,9 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
         } else {
             spacing
                 .clamp(MIN_PORT_SPACING, MAX_PORT_SPACING)
-                .min(effective_length / group.len().saturating_sub(1) as f64)
+                .min(effective_length / group.len().within_limits_subtract(1) as f64)
         };
-        let start = -spacing_2 * group.len().saturating_sub(1) as f64 / 2.0;
+        let start = -spacing_2 * group.len().within_limits_subtract(1) as f64 / 2.0;
 
         for (position, (edge_index, _)) in group.iter().enumerate() {
             offsets.insert(
@@ -1158,7 +1160,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
         let mut source_anchor = anchor_for_port(&source_port, source, source_side);
         let mut target_anchor = anchor_for_port(&target_port, target, target_side);
         let excluded = [edge.from.as_str(), edge.to.as_str()];
-        work_budget.charge(obstacles.len().saturating_mul(6))?;
+        work_budget.charge(obstacles.len().within_limits_multiply(6))?;
         let source_handle = buried_anchor_handle(
             &source_port,
             &source_anchor,
@@ -1264,7 +1266,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
         .original_edges
         .iter()
         .fold(layout.original_edges.len(), |work, edge| {
-            work.saturating_add(edge.points.len())
+            work.within_limits_add(edge.points.len())
         });
     work_budget.charge(staging_work)?;
     let mut staged_edges = layout.original_edges.clone();

@@ -12,6 +12,7 @@
 //! leaves the output intact on a size error. [`checksum_sum`] uses one
 //! temporary workspace word per block to compute the wrapping sum.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_checksums::fnv1a;
 use console_core_number_conversion::index;
 
@@ -104,7 +105,7 @@ pub fn checksum_sum(blocks: &[Block], workspace: &mut [u32]) -> Result<u32, Batc
 }
 
 fn joined(level: &[u32], parent: u32) -> Result<u32, BatchError> {
-  let Ok(first) = index(parent.saturating_mul(2));
+  let Ok(first) = index(parent.within_limits_multiply(2));
   let children = level.get(first..).ok_or(BatchError::OutputLength)?;
 
   match children {
@@ -118,24 +119,34 @@ fn reduce(workspace: &mut [u32], plan: ReductionPlan) -> Result<u32, BatchError>
   for step in plan {
     match step {
       ReductionStep::Join { inputs } => {
-        let Ok(length) = index(inputs);
-        let active = workspace
-          .get_mut(..length)
-          .ok_or(BatchError::OutputLength)?;
-
-        for parent in 0..inputs.div_ceil(2) {
-          let sum = joined(active, parent)?;
-          let Ok(position) = index(parent);
-          let destination = active.get_mut(position).ok_or(BatchError::OutputLength)?;
-          *destination = sum;
-        }
+        reduce_pairs(workspace, inputs)?;
       }
       ReductionStep::Publish => break,
     }
   }
 
+  first_sum(workspace)
+}
+
+fn first_sum(workspace: &mut [u32]) -> Result<u32, BatchError> {
   Ok(match workspace.first() {
     Some(sum) => *sum,
     None => 0,
   })
+}
+
+fn reduce_pairs(workspace: &mut [u32], inputs: u32) -> Result<(), BatchError> {
+  let Ok(length) = index(inputs);
+  let active = workspace
+    .get_mut(..length)
+    .ok_or(BatchError::OutputLength)?;
+
+  for parent in 0..inputs.div_ceil(2) {
+    let sum = joined(active, parent)?;
+    let Ok(position) = index(parent);
+    let destination = active.get_mut(position).ok_or(BatchError::OutputLength)?;
+    *destination = sum;
+  }
+
+  Ok(())
 }

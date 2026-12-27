@@ -4,11 +4,12 @@
 //! accepts values, never declarations or stylesheets. Host configuration and output-consumer CSS
 //! policies have separate owners; this is deliberately not a stylesheet sanitizer.
 
+use console_core_iteration::reject::*;
 use crate::{OperationControl, OperationControlResult};
 use cssparser::{BasicParseErrorKind, ParseError, Parser, Token};
 use serde_json::Value;
 
-pub(super) fn filter(value: &mut Value, control: &OperationControl) -> OperationControlResult<()> {
+pub(super) fn reject_invalid_values(value: &mut Value, control: &OperationControl) -> OperationControlResult<()> {
     let mut stack = vec![(value, false)];
 
     while let Some((current, presentation)) = stack.pop() {
@@ -18,9 +19,9 @@ pub(super) fn filter(value: &mut Value, control: &OperationControl) -> Operation
             Value::Object(map) => {
                 let rejected = map
                     .iter()
-                    .filter(|(key, child)| {
-                        (presentation || is_presentation_field(key))
-                            && child.as_str().is_some_and(|value_2| !is_css_value(value_2))
+                    .reject(|(key, child)| {
+                        !(presentation || is_presentation_field(key))
+                            || !child.as_str().is_some_and(|value_2| !is_css_value(value_2))
                     })
                     .map(|(key, _)| key.clone())
                     .collect::<Vec<_>>();
@@ -235,7 +236,7 @@ mod tests {
             "sequence": { "actorFontFamily": ["red;stroke:blue", "Inter"] },
             "themeVariables": { "nested": [["url(x)", "#123456"]] }
         });
-        filter(&mut config, &OperationControl::new()).unwrap();
+        reject_invalid_values(&mut config, &OperationControl::new()).unwrap();
         assert_eq!(
             config["sequence"]["actorFontFamily"],
             serde_json::json!([null, "Inter"])

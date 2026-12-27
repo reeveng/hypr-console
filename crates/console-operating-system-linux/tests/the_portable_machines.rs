@@ -1,4 +1,6 @@
-use console_core_time::Duration;
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_time::{Duration, DurationArithmetic};
 use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -19,8 +21,14 @@ use console_operating_system_linux::program_runtime::compute::machine::{
 
 const WAIT: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_secs(1);
-const TWO: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
-const FOUR: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
+const TWO: NonZeroU32 = {
+  let Ok(value) = WithinLimits(NonZeroU32::MIN).add(1);
+  value
+};
+const FOUR: NonZeroU32 = {
+  let Ok(value) = WithinLimits(NonZeroU32::MIN).add(3);
+  value
+};
 
 #[derive(Debug)]
 enum ApplicationError {
@@ -107,7 +115,7 @@ fn staggered_decodes(
         let announce = report.clone();
         let (delay, pixel) = match proposal {
           1 => (TICK, 0xf800),
-          _ => (TICK.saturating_mul(2), 0x001f),
+          _ => (TICK.within_limits_multiply(2), 0x001f),
         };
         Decision::Perform(Effect::sleep(delay).and_then(move |()| {
           let notice = announce.clone();
@@ -141,7 +149,7 @@ fn staggered_decodes(
     },
   );
   let budget = Limits {
-    rounds: NonZeroU32::MIN.saturating_add(2),
+    rounds: NonZeroU32::MIN.within_limits_add(2),
     concurrent_effects: TWO,
   };
   let clock = TestClock::default();
@@ -393,7 +401,7 @@ fn run_table(
   layer: console_core_effect::AsyncLayer<Compute, ComputeError>,
   shader: Option<PathBuf>,
 ) -> io::Result<()> {
-  let two = NonZeroU32::MIN.saturating_add(1);
+  let two = NonZeroU32::MIN.within_limits_add(1);
   let table = TransitionTable::new(two, two, vec![7, 9, 20, 30]).map_err(io::Error::other)?;
   let Ok(machine) = Machine::from_table(
     "portable table test",

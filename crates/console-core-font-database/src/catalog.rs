@@ -3,6 +3,7 @@
 //! a caller actually needs a face. Any changed file invalidates its directory
 //! entry, and atomic publication lets other processes keep reading it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, Reader, Writer};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -189,7 +190,7 @@ fn read(
   files: &mut impl Reader,
 ) -> Result<Option<Vec<IndexedFile>>, Never> {
   let bytes =
-    match console_core_atomic_writes::read_prefix(record, MAX_INDEX_BYTES.saturating_add(1))
+    match console_core_atomic_writes::read_prefix(record, MAX_INDEX_BYTES.within_limits_add(1))
       .run(files)
     {
       Ok(bytes) => bytes,

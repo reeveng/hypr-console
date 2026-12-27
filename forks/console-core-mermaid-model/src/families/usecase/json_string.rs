@@ -1,5 +1,6 @@
 //! JSON string decoding through serde_json's lossless WTF-8 byte visitor.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use serde::Deserializer as _;
 use serde::de::{self, Visitor};
 use std::fmt::{self, Write as _};
@@ -66,7 +67,7 @@ pub fn code_units(literal: &str) -> Result<Vec<u16>, serde_json::Error> {
 
 pub fn canonical(literal: &str) -> Result<String, serde_json::Error> {
     let units = code_units(literal)?;
-    let mut output = String::with_capacity(units.len().saturating_mul(6).saturating_add(2));
+    let mut output = String::with_capacity(units.len().within_limits_multiply(6).within_limits_add(2));
     output.push('"');
 
     for unit in units {

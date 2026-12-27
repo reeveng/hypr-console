@@ -6,15 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-iteration.workspace = true
 console-bus.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-resource-usage.workspace = true
-console-operating-system-battery-local.workspace = true
 console-operating-system-battery.workspace = true
 console-core-time.workspace = true
 console-battery-alert-settings.workspace = true
-console-application-music.workspace = true
+console-music-client.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-security = { path = "../console-application-settings-security" }
 console-battery.workspace = true
@@ -28,8 +28,8 @@ console-core-number-conversion.workspace = true
 console-core-state-machine.workspace = true
 console-core-words.workspace = true
 console-lock-screen.workspace = true
-console-notifications.workspace = true
-console-events.workspace = true
+console-notifications-client.workspace = true
+console-events-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 

@@ -72,7 +72,12 @@ impl LocalPreview {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -118,7 +123,7 @@ impl PreviewServices for LocalPreview {
       .stdout(Stdio::null());
     let worker = Effect::run(let_go(), &mut command)?;
     let Ok(()) =
-      console_operating_system_linux::program_runtime::commands::reap_in_background(worker);
+      console_operating_system::program_runtime::commands::reap_in_background(worker);
 
     Ok(())
   }

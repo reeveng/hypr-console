@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
@@ -39,7 +41,7 @@ impl StateRecord {
             id: &self.id,
             state_type: &self.state_type,
             descriptions: &self.descriptions,
-            doc: self.doc.filter(|_| include_document).map(|id| id.0),
+            doc: self.doc.reject(|_| !include_document).map(|id| id.0),
             note: &self.note,
             classes: &self.classes,
             styles: &self.styles,
@@ -130,7 +132,7 @@ impl StateDocument {
                 if let StateStatement::State(state) = statement
                     && let Some(child) = state.doc
                 {
-                    pending.push((child, depth.saturating_add(1)));
+                    pending.push((child, depth.within_limits_add(1)));
                 }
             }
         }
@@ -398,12 +400,12 @@ impl StateDocument {
                     ));
                     result.items = result
                         .items
-                        .saturating_add(own.items.saturating_sub(usize::from(depth == 0)));
-                    result.text_bytes = result.text_bytes.saturating_add(own.text_bytes);
+                        .within_limits_add(own.items.within_limits_subtract(usize::from(depth == 0)));
+                    result.text_bytes = result.text_bytes.within_limits_add(own.text_bytes);
                     result.depth = result.depth.max(
                         1usize
-                            .saturating_add(own.nesting_depth)
-                            .saturating_add(depth),
+                            .within_limits_add(own.nesting_depth)
+                            .within_limits_add(depth),
                     );
 
                     if let StateStatement::State(state) = statement
@@ -411,9 +413,9 @@ impl StateDocument {
                     {
                         let child_2: DocumentComplexity =
                             completed[child.0].expect("child document completed first");
-                        result.items = result.items.saturating_add(child_2.items);
-                        result.text_bytes = result.text_bytes.saturating_add(child_2.text_bytes);
-                        result.depth = result.depth.max(2usize.saturating_add(child_2.depth));
+                        result.items = result.items.within_limits_add(child_2.items);
+                        result.text_bytes = result.text_bytes.within_limits_add(child_2.text_bytes);
+                        result.depth = result.depth.max(2usize.within_limits_add(child_2.depth));
                     }
                 }
 

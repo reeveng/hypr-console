@@ -1,5 +1,6 @@
 //! Point updates, ordered extension, lookup and iteration across sparse densities.
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod bench_helper;
 
 use bench_helper::parameters;
@@ -68,7 +69,7 @@ fn lookup_benchmark(
 
   criterion.bench_with_input(label, &(), |bench, _unit| {
     bench.iter_custom(|iterations| {
-      let mut needle = limit.get() / NonZeroU32::MIN.saturating_add(1);
+      let mut needle = limit.get() / NonZeroU32::MIN.within_limits_add(1);
       let Ok(start) = console_waiting::clock::SystemMonotonicClock::observe();
 
       for _iteration in 0..iterations {

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -218,7 +220,7 @@ fn timeline_redux_section_weight_drives_final_wrap_height_and_bbox() {
                         .expect("task text");
                     let rows: Vec<_> = task_text
                         .children()
-                        .filter(|node| node.has_tag_name("tspan"))
+                        .reject(|node| !node.has_tag_name("tspan"))
                         .map(|node| node.text().unwrap_or_default())
                         .collect();
                     assert_eq!(rows, expected);

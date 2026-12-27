@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::byte_reader::{Advance, Reader};
 use core::str::FromStr;
 
@@ -57,7 +58,7 @@ impl DateTime {
         ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
       }?;
 
-      Some(num).filter(|number| (min..=max).contains(number))
+      Some(num).reject(|number| !(min..=max).contains(number))
     };
 
     let year = match read_num(&mut reader, 4, 0, 9999) {

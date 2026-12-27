@@ -12,14 +12,20 @@
 <div id="map"></div>
 <p id="said">How the running desktop is connected. Written by `just map`; edit nothing here. Tap a node for what it touches, tap the background for all of it.</p>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js"></script>
-<script>
-const ELEMENTS = {
+<script id="elements" type="application/json">{
   "nodes": [
     {
       "data": {
         "id": "a unix socket",
         "label": "a unix socket",
         "type": "socket"
+      }
+    },
+    {
+      "data": {
+        "id": "binary:alacritty",
+        "label": "alacritty",
+        "type": "program"
       }
     },
     {
@@ -33,6 +39,13 @@ const ELEMENTS = {
       "data": {
         "id": "binary:syncthing",
         "label": "syncthing",
+        "type": "program"
+      }
+    },
+    {
+      "data": {
+        "id": "binary:systemd-inhibit",
+        "label": "systemd-inhibit",
         "type": "program"
       }
     },
@@ -66,13 +79,6 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "crate:console-application-calendar",
-        "label": "console-application-calendar",
-        "type": "crate"
-      }
-    },
-    {
-      "data": {
         "id": "crate:console-application-camera",
         "label": "console-application-camera",
         "type": "crate"
@@ -81,7 +87,7 @@ const ELEMENTS = {
     {
       "data": {
         "id": "crate:console-application-clipboard",
-        "label": "console-application-clipboard\nkeeps a clock: deadline",
+        "label": "console-application-clipboard",
         "type": "crate"
       }
     },
@@ -199,6 +205,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "crate:console-application-setup",
+        "label": "console-application-setup",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
         "id": "crate:console-application-software-store",
         "label": "console-application-software-store\nkeeps a clock: deadline",
         "type": "crate"
@@ -227,13 +240,6 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "crate:console-audio-streams",
-        "label": "console-audio-streams",
-        "type": "crate"
-      }
-    },
-    {
-      "data": {
         "id": "crate:console-awake",
         "label": "console-awake",
         "type": "crate"
@@ -241,8 +247,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "crate:console-bluetooth-pairing-agent",
-        "label": "console-bluetooth-pairing-agent",
+        "id": "crate:console-bluetooth-client",
+        "label": "console-bluetooth-client",
         "type": "crate"
       }
     },
@@ -271,6 +277,13 @@ const ELEMENTS = {
       "data": {
         "id": "crate:console-bus",
         "label": "console-bus\nkeeps a clock: deadline",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-clipboard-service",
+        "label": "console-clipboard-service\nkeeps a clock: deadline",
         "type": "crate"
       }
     },
@@ -318,22 +331,15 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "crate:console-events",
-        "label": "console-events\nkeeps a clock: deadline",
-        "type": "crate"
-      }
-    },
-    {
-      "data": {
-        "id": "crate:console-gio",
-        "label": "console-gio",
+        "id": "crate:console-events-service",
+        "label": "console-events-service",
         "type": "crate"
       }
     },
     {
       "data": {
         "id": "crate:console-home-screen",
-        "label": "console-home-screen",
+        "label": "console-home-screen\nkeeps a clock: deadline",
         "type": "crate"
       }
     },
@@ -360,8 +366,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "crate:console-input-keyboard",
-        "label": "console-input-keyboard",
+        "id": "crate:console-input-keyboard-service",
+        "label": "console-input-keyboard-service",
         "type": "crate"
       }
     },
@@ -376,6 +382,13 @@ const ELEMENTS = {
       "data": {
         "id": "crate:console-input-mapping",
         "label": "console-input-mapping",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-launcher",
+        "label": "console-launcher\nkeeps a clock: recv_timeout",
         "type": "crate"
       }
     },
@@ -409,22 +422,36 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "crate:console-music-service",
-        "label": "console-music-service",
+        "id": "crate:console-music-playback",
+        "label": "console-music-playback",
         "type": "crate"
       }
     },
     {
       "data": {
-        "id": "crate:console-night-light",
-        "label": "console-night-light",
+        "id": "crate:console-night-light-service",
+        "label": "console-night-light-service",
         "type": "crate"
       }
     },
     {
       "data": {
-        "id": "crate:console-notifications",
-        "label": "console-notifications\nkeeps a clock: deadline",
+        "id": "crate:console-notification-commands",
+        "label": "console-notification-commands",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-notifications-client",
+        "label": "console-notifications-client",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-notifications-service",
+        "label": "console-notifications-service\nkeeps a clock: deadline",
         "type": "crate"
       }
     },
@@ -437,8 +464,92 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "crate:console-operating-system-audio",
+        "label": "console-operating-system-audio",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-dependency-check",
+        "label": "console-operating-system-dependency-check",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-error-upload",
+        "label": "console-operating-system-error-upload",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
         "id": "crate:console-operating-system-linux",
-        "label": "console-operating-system-linux\nkeeps a clock: deadline, recv_timeout",
+        "label": "console-operating-system-linux",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-background-job",
+        "label": "console-operating-system-linux-background-job",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-calendar",
+        "label": "console-operating-system-linux-calendar",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-camera",
+        "label": "console-operating-system-linux-camera",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-gio",
+        "label": "console-operating-system-linux-gio",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-hypertext-transfer",
+        "label": "console-operating-system-linux-hypertext-transfer",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-interprocess-communication",
+        "label": "console-operating-system-linux-interprocess-communication\nkeeps a clock: deadline",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-notifications",
+        "label": "console-operating-system-linux-notifications",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-processes",
+        "label": "console-operating-system-linux-processes",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-real-time-communication",
+        "label": "console-operating-system-linux-real-time-communication",
         "type": "crate"
       }
     },
@@ -446,6 +557,20 @@ const ELEMENTS = {
       "data": {
         "id": "crate:console-operating-system-linux-resource-usage",
         "label": "console-operating-system-linux-resource-usage",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-screen-capture",
+        "label": "console-operating-system-linux-screen-capture",
+        "type": "crate"
+      }
+    },
+    {
+      "data": {
+        "id": "crate:console-operating-system-linux-systemd",
+        "label": "console-operating-system-linux-systemd",
         "type": "crate"
       }
     },
@@ -507,8 +632,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "crate:console-paper",
-        "label": "console-paper\nkeeps a clock: deadline",
+        "id": "crate:console-paper-service",
+        "label": "console-paper-service\nkeeps a clock: deadline",
         "type": "crate"
       }
     },
@@ -626,13 +751,6 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "event-group:*",
-        "label": "any event group its caller names",
-        "type": "event-group"
-      }
-    },
-    {
-      "data": {
         "id": "event-group:Battery",
         "label": "Battery",
         "type": "event-group"
@@ -696,6 +814,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:BackgroundJobOutcome",
+        "label": "BackgroundJobOutcome",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:Bar",
         "label": "Bar",
         "type": "internal"
@@ -712,6 +837,13 @@ const ELEMENTS = {
       "data": {
         "id": "internal:Bluetooth",
         "label": "Bluetooth",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:BookAppearance",
+        "label": "BookAppearance",
         "type": "internal"
       }
     },
@@ -745,6 +877,27 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:BrowserChromium",
+        "label": "BrowserChromium",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:BrowserWindow",
+        "label": "BrowserWindow",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:ButtonGuide",
+        "label": "ButtonGuide",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:Calculator",
         "label": "Calculator",
         "type": "internal"
@@ -773,8 +926,22 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:ClipboardService",
+        "label": "ClipboardService",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:Compositor",
         "label": "Compositor",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:CompositorService",
+        "label": "CompositorService",
         "type": "internal"
       }
     },
@@ -801,8 +968,29 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:Dependencies",
+        "label": "Dependencies",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:Dictate",
         "label": "Dictate",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Display",
+        "label": "Display",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:DoNotDisturb",
+        "label": "DoNotDisturb",
         "type": "internal"
       }
     },
@@ -871,6 +1059,27 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:General",
+        "label": "General",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Habits",
+        "label": "Habits",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Home",
+        "label": "Home",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:Hotkey",
         "label": "Hotkey",
         "type": "internal"
@@ -885,8 +1094,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "internal:KeyboardShow",
-        "label": "KeyboardShow",
+        "id": "internal:Keyboard",
+        "label": "Keyboard",
         "type": "internal"
       }
     },
@@ -894,6 +1103,13 @@ const ELEMENTS = {
       "data": {
         "id": "internal:KeyboardToggle",
         "label": "KeyboardToggle",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Language",
+        "label": "Language",
         "type": "internal"
       }
     },
@@ -913,6 +1129,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:LockScreen",
+        "label": "LockScreen",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:LoginGreeter",
         "label": "LoginGreeter",
         "type": "internal"
@@ -922,6 +1145,13 @@ const ELEMENTS = {
       "data": {
         "id": "internal:LoginWindow",
         "label": "LoginWindow",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Machine",
+        "label": "Machine",
         "type": "internal"
       }
     },
@@ -948,8 +1178,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "internal:MusicOnward",
-        "label": "MusicOnward",
+        "id": "internal:MusicLibrary",
+        "label": "MusicLibrary",
         "type": "internal"
       }
     },
@@ -1039,6 +1269,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:Power",
+        "label": "Power",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:PutAway",
         "label": "PutAway",
         "type": "internal"
@@ -1046,8 +1283,36 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:ReportCrash",
+        "label": "ReportCrash",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:ResourceUsage",
+        "label": "ResourceUsage",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:ResponseTimes",
+        "label": "ResponseTimes",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:Resume",
         "label": "Resume",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Say",
+        "label": "Say",
         "type": "internal"
       }
     },
@@ -1067,6 +1332,20 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:SearchEngine",
+        "label": "SearchEngine",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Security",
+        "label": "Security",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:SessionDesktop",
         "label": "SessionDesktop",
         "type": "internal"
@@ -1076,6 +1355,13 @@ const ELEMENTS = {
       "data": {
         "id": "internal:SessionGame",
         "label": "SessionGame",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:SessionStart",
+        "label": "SessionStart",
         "type": "internal"
       }
     },
@@ -1095,8 +1381,29 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:Setup",
+        "label": "Setup",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:SoftwareStore",
+        "label": "SoftwareStore",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:SoundEffect",
         "label": "SoundEffect",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:StatusBar",
+        "label": "StatusBar",
         "type": "internal"
       }
     },
@@ -1116,6 +1423,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:Theme",
+        "label": "Theme",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "internal:Update",
         "label": "Update",
         "type": "internal"
@@ -1125,6 +1439,27 @@ const ELEMENTS = {
       "data": {
         "id": "internal:UpdatePattern",
         "label": "UpdatePattern",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Updating",
+        "label": "Updating",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:UploadErrors",
+        "label": "UploadErrors",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Viewer",
+        "label": "Viewer",
         "type": "internal"
       }
     },
@@ -1151,6 +1486,20 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "internal:Web",
+        "label": "Web",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
+        "id": "internal:Wifi",
+        "label": "Wifi",
+        "type": "internal"
+      }
+    },
+    {
+      "data": {
         "id": "program:Alacritty",
         "label": "alacritty",
         "type": "program"
@@ -1165,6 +1514,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "program:Bubblewrap",
+        "label": "bubblewrap",
+        "type": "program"
+      }
+    },
+    {
+      "data": {
         "id": "program:Busctl",
         "label": "busctl",
         "type": "program"
@@ -1172,8 +1528,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "program:Cal",
-        "label": "cal",
+        "id": "program:Calendar",
+        "label": "calendar",
         "type": "program"
       }
     },
@@ -1487,8 +1843,22 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "program:Paccache",
+        "label": "paccache",
+        "type": "program"
+      }
+    },
+    {
+      "data": {
         "id": "program:Pacman",
         "label": "pacman",
+        "type": "program"
+      }
+    },
+    {
+      "data": {
+        "id": "program:PacmanConf",
+        "label": "pacmanconf",
         "type": "program"
       }
     },
@@ -1517,6 +1887,13 @@ const ELEMENTS = {
       "data": {
         "id": "program:Pkexec",
         "label": "pkexec",
+        "type": "program"
+      }
+    },
+    {
+      "data": {
+        "id": "program:PkgConfig",
+        "label": "pkgconfig",
         "type": "program"
       }
     },
@@ -1697,6 +2074,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "program:SystemdAnalyze",
+        "label": "systemdanalyze",
+        "type": "program"
+      }
+    },
+    {
+      "data": {
         "id": "program:SystemdInhibit",
         "label": "systemdinhibit",
         "type": "program"
@@ -1762,6 +2146,13 @@ const ELEMENTS = {
       "data": {
         "id": "program:Udevadm",
         "label": "udevadm",
+        "type": "program"
+      }
+    },
+    {
+      "data": {
+        "id": "program:UpdateDesktopDatabase",
+        "label": "updatedesktopdatabase",
         "type": "program"
       }
     },
@@ -1846,6 +2237,13 @@ const ELEMENTS = {
       "data": {
         "id": "unit:console-events.service",
         "label": "console-events.service",
+        "type": "unit"
+      }
+    },
+    {
+      "data": {
+        "id": "unit:console-first-run.service",
+        "label": "console-first-run.service",
         "type": "unit"
       }
     },
@@ -1942,6 +2340,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "unit:console-power-key.service",
+        "label": "console-power-key.service",
+        "type": "unit"
+      }
+    },
+    {
+      "data": {
         "id": "unit:console-resource-usage.service",
         "label": "console-resource-usage.service",
         "type": "unit"
@@ -1963,6 +2368,13 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "unit:console-rust.target",
+        "label": "console-rust.target",
+        "type": "unit"
+      }
+    },
+    {
+      "data": {
         "id": "unit:console-session.service",
         "label": "console-session.service",
         "type": "unit"
@@ -1972,6 +2384,13 @@ const ELEMENTS = {
       "data": {
         "id": "unit:console-stream-privacy.service",
         "label": "console-stream-privacy.service",
+        "type": "unit"
+      }
+    },
+    {
+      "data": {
+        "id": "unit:console-upload-errors-network.service",
+        "label": "console-upload-errors-network.service",
         "type": "unit"
       }
     },
@@ -2044,15 +2463,6 @@ const ELEMENTS = {
       "data": {
         "id": "e0",
         "source": "crate:console-application-books",
-        "target": "event-group:Path",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e1",
-        "source": "crate:console-application-books",
         "target": "internal:Books",
         "label": "starts",
         "type": "dependency"
@@ -2060,7 +2470,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e2",
+        "id": "e1",
         "source": "crate:console-application-books",
         "target": "internal:BooksCatalog",
         "label": "starts",
@@ -2069,7 +2479,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e3",
+        "id": "e2",
         "source": "crate:console-application-books",
         "target": "internal:Downloads",
         "label": "starts",
@@ -2078,16 +2488,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e4",
-        "source": "crate:console-application-books",
-        "target": "internal:KeyboardShow",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e5",
+        "id": "e3",
         "source": "crate:console-application-books",
         "target": "internal:KeyboardToggle",
         "label": "starts",
@@ -2096,7 +2497,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e6",
+        "id": "e4",
         "source": "crate:console-application-books",
         "target": "program:Tesseract",
         "label": "runs",
@@ -2105,7 +2506,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e7",
+        "id": "e5",
         "source": "crate:console-application-browser",
         "target": "internal:Clipboard",
         "label": "starts",
@@ -2114,25 +2515,25 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "e6",
+        "source": "crate:console-application-browser",
+        "target": "internal:Files",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e7",
+        "source": "crate:console-application-browser",
+        "target": "program:Chromium",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
         "id": "e8",
-        "source": "crate:console-application-calendar",
-        "target": "program:Cal",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e9",
-        "source": "crate:console-application-calendar",
-        "target": "program:Date",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e10",
         "source": "crate:console-application-camera",
         "target": "internal:Camera",
         "label": "starts",
@@ -2141,70 +2542,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e11",
-        "source": "crate:console-application-camera",
-        "target": "internal:Clipboard",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e12",
-        "source": "crate:console-application-camera",
-        "target": "internal:Screenshot",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e13",
-        "source": "crate:console-application-camera",
-        "target": "program:Date",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e14",
-        "source": "crate:console-application-camera",
-        "target": "program:Ffmpeg",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e15",
-        "source": "crate:console-application-camera",
-        "target": "program:Grim",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e16",
-        "source": "crate:console-application-camera",
-        "target": "program:SystemdRun",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e17",
+        "id": "e9",
         "source": "crate:console-application-clipboard",
-        "target": "a unix socket",
-        "label": "binds",
+        "target": "internal:ClipboardService",
+        "label": "starts",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e18",
+        "id": "e10",
         "source": "crate:console-application-downloads",
         "target": "internal:DownloadsFind",
         "label": "starts",
@@ -2213,16 +2560,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e19",
-        "source": "crate:console-application-downloads",
-        "target": "internal:DownloadsGet",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e20",
+        "id": "e11",
         "source": "crate:console-application-downloads",
         "target": "internal:MusicIndex",
         "label": "starts",
@@ -2231,7 +2569,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e21",
+        "id": "e12",
         "source": "crate:console-application-downloads",
         "target": "program:Curl",
         "label": "runs",
@@ -2240,7 +2578,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e22",
+        "id": "e13",
+        "source": "crate:console-application-downloads",
+        "target": "program:Ffmpeg",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e14",
         "source": "crate:console-application-downloads",
         "target": "program:Ffprobe",
         "label": "runs",
@@ -2249,7 +2596,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e23",
+        "id": "e15",
         "source": "crate:console-application-downloads",
         "target": "program:YtDlp",
         "label": "runs",
@@ -2258,16 +2605,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e24",
+        "id": "e16",
         "source": "crate:console-application-files",
-        "target": "internal:DownloadsFormat",
+        "target": "internal:Clipboard",
         "label": "starts",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e25",
+        "id": "e17",
         "source": "crate:console-application-files",
         "target": "internal:FilesThumbnails",
         "label": "starts",
@@ -2276,25 +2623,25 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e26",
+        "id": "e18",
         "source": "crate:console-application-files",
-        "target": "internal:FilesUnzip",
+        "target": "internal:Security",
         "label": "starts",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e27",
+        "id": "e19",
         "source": "crate:console-application-files",
-        "target": "internal:WallpaperRender",
-        "label": "starts",
+        "target": "program:Alacritty",
+        "label": "runs",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e28",
+        "id": "e20",
         "source": "crate:console-application-files",
         "target": "program:Cp",
         "label": "runs",
@@ -2303,7 +2650,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e29",
+        "id": "e21",
         "source": "crate:console-application-files",
         "target": "program:LocalSend",
         "label": "runs",
@@ -2312,7 +2659,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e30",
+        "id": "e22",
         "source": "crate:console-application-files",
         "target": "program:Mkdir",
         "label": "runs",
@@ -2321,7 +2668,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e31",
+        "id": "e23",
         "source": "crate:console-application-files",
         "target": "program:Mv",
         "label": "runs",
@@ -2330,7 +2677,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e32",
+        "id": "e24",
         "source": "crate:console-application-files",
         "target": "program:SevenZip",
         "label": "runs",
@@ -2339,7 +2686,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e33",
+        "id": "e25",
+        "source": "crate:console-application-files",
+        "target": "program:Sh",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e26",
         "source": "crate:console-application-files",
         "target": "program:SystemdRun",
         "label": "runs",
@@ -2348,43 +2704,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e34",
-        "source": "crate:console-application-habits",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e35",
-        "source": "crate:console-application-habits",
-        "target": "a unix socket",
-        "label": "connects",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e36",
-        "source": "crate:console-application-habits",
-        "target": "program:Date",
+        "id": "e27",
+        "source": "crate:console-application-files",
+        "target": "program:Tesseract",
         "label": "runs",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e37",
-        "source": "crate:console-application-habits",
-        "target": "program:Mktemp",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e38",
+        "id": "e28",
         "source": "crate:console-application-habits",
         "target": "program:Sqlite3",
         "label": "runs",
@@ -2393,7 +2722,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e39",
+        "id": "e29",
         "source": "crate:console-application-habits",
         "target": "program:Systemctl",
         "label": "runs",
@@ -2402,7 +2731,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e40",
+        "id": "e30",
         "source": "crate:console-application-habits",
         "target": "program:Timeout",
         "label": "runs",
@@ -2411,7 +2740,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e41",
+        "id": "e31",
         "source": "crate:console-application-media-viewer",
         "target": "internal:Files",
         "label": "starts",
@@ -2420,7 +2749,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e42",
+        "id": "e32",
         "source": "crate:console-application-music",
         "target": "event-group:Compositor",
         "label": "subscribes",
@@ -2429,7 +2758,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e43",
+        "id": "e33",
         "source": "crate:console-application-music",
         "target": "event-group:Path",
         "label": "subscribes",
@@ -2438,7 +2767,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e44",
+        "id": "e34",
         "source": "crate:console-application-music",
         "target": "event-group:Player",
         "label": "subscribes",
@@ -2447,16 +2776,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e45",
+        "id": "e35",
         "source": "crate:console-application-music",
-        "target": "internal:DownloadsFormat",
+        "target": "internal:Downloads",
         "label": "starts",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e46",
+        "id": "e36",
         "source": "crate:console-application-music",
         "target": "internal:Files",
         "label": "starts",
@@ -2465,7 +2794,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e47",
+        "id": "e37",
         "source": "crate:console-application-music",
         "target": "internal:MusicIndex",
         "label": "starts",
@@ -2474,16 +2803,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e48",
-        "source": "crate:console-application-music",
-        "target": "internal:MusicOnward",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e49",
+        "id": "e38",
         "source": "crate:console-application-music",
         "target": "internal:MusicPlayer",
         "label": "starts",
@@ -2492,7 +2812,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e50",
+        "id": "e39",
         "source": "crate:console-application-music",
         "target": "program:Curl",
         "label": "runs",
@@ -2501,16 +2821,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e51",
-        "source": "crate:console-application-music",
-        "target": "program:SystemdRun",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e52",
+        "id": "e40",
         "source": "crate:console-application-music",
         "target": "program:YtDlp",
         "label": "runs",
@@ -2519,16 +2830,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e53",
-        "source": "crate:console-application-notes",
-        "target": "internal:KeyboardShow",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e54",
+        "id": "e41",
         "source": "crate:console-application-notes",
         "target": "internal:Notes",
         "label": "starts",
@@ -2537,7 +2839,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e55",
+        "id": "e42",
         "source": "crate:console-application-settings",
         "target": "compositor",
         "label": "asks",
@@ -2546,16 +2848,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e56",
-        "source": "crate:console-application-settings",
-        "target": "event-group:Wifi",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e57",
+        "id": "e43",
         "source": "crate:console-application-settings",
         "target": "internal:Confirm",
         "label": "starts",
@@ -2564,7 +2857,25 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e58",
+        "id": "e44",
+        "source": "crate:console-application-settings",
+        "target": "internal:SettingsLoginPattern",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e45",
+        "source": "crate:console-application-settings",
+        "target": "internal:SettingsPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e46",
         "source": "crate:console-application-settings",
         "target": "internal:Update",
         "label": "starts",
@@ -2573,7 +2884,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e59",
+        "id": "e47",
+        "source": "crate:console-application-settings",
+        "target": "program:FprintdEnroll",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e48",
         "source": "crate:console-application-settings",
         "target": "program:Hostnamectl",
         "label": "runs",
@@ -2582,7 +2902,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e60",
+        "id": "e49",
         "source": "crate:console-application-settings",
         "target": "program:Iw",
         "label": "runs",
@@ -2591,7 +2911,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e61",
+        "id": "e50",
         "source": "crate:console-application-settings",
         "target": "program:LocaleGen",
         "label": "runs",
@@ -2600,7 +2920,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e62",
+        "id": "e51",
         "source": "crate:console-application-settings",
         "target": "program:Nmcli",
         "label": "runs",
@@ -2609,7 +2929,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e63",
+        "id": "e52",
+        "source": "crate:console-application-settings",
+        "target": "program:Passwd",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e53",
         "source": "crate:console-application-settings",
         "target": "program:Powerprofilesctl",
         "label": "runs",
@@ -2618,7 +2947,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e64",
+        "id": "e54",
         "source": "crate:console-application-settings",
         "target": "program:Sudo",
         "label": "runs",
@@ -2627,7 +2956,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e65",
+        "id": "e55",
         "source": "crate:console-application-settings",
         "target": "program:Systemctl",
         "label": "runs",
@@ -2636,7 +2965,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e66",
+        "id": "e56",
         "source": "crate:console-application-settings",
         "target": "program:Timedatectl",
         "label": "runs",
@@ -2645,7 +2974,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e67",
+        "id": "e57",
         "source": "crate:console-application-settings",
         "target": "program:Udevadm",
         "label": "runs",
@@ -2654,7 +2983,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e68",
+        "id": "e58",
+        "source": "crate:console-application-settings-battery",
+        "target": "event-group:Battery",
+        "label": "subscribes",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e59",
         "source": "crate:console-application-settings-battery",
         "target": "internal:Battery",
         "label": "starts",
@@ -2663,7 +3001,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e69",
+        "id": "e60",
         "source": "crate:console-application-settings-battery",
         "target": "internal:Resume",
         "label": "starts",
@@ -2672,7 +3010,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e70",
+        "id": "e61",
         "source": "crate:console-application-settings-battery",
         "target": "internal:SettingsPanel",
         "label": "starts",
@@ -2681,7 +3019,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e71",
+        "id": "e62",
         "source": "crate:console-application-settings-battery",
         "target": "program:Powerprofilesctl",
         "label": "runs",
@@ -2690,7 +3028,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e72",
+        "id": "e63",
         "source": "crate:console-application-settings-battery",
         "target": "program:Systemctl",
         "label": "runs",
@@ -2699,7 +3037,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e73",
+        "id": "e64",
         "source": "crate:console-application-settings-display",
         "target": "compositor",
         "label": "asks",
@@ -2708,7 +3046,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e74",
+        "id": "e65",
         "source": "crate:console-application-settings-display",
         "target": "event-group:Compositor",
         "label": "subscribes",
@@ -2717,7 +3055,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e75",
+        "id": "e66",
         "source": "crate:console-application-settings-display",
         "target": "internal:Brightness",
         "label": "starts",
@@ -2726,7 +3064,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e76",
+        "id": "e67",
         "source": "crate:console-application-settings-display",
         "target": "internal:NightShift",
         "label": "starts",
@@ -2735,7 +3073,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e77",
+        "id": "e68",
         "source": "crate:console-application-settings-display",
         "target": "internal:Scale",
         "label": "starts",
@@ -2744,7 +3082,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e78",
+        "id": "e69",
         "source": "crate:console-application-settings-general",
         "target": "compositor",
         "label": "asks",
@@ -2753,7 +3091,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e79",
+        "id": "e70",
         "source": "crate:console-application-settings-general",
         "target": "internal:MappingPanel",
         "label": "starts",
@@ -2762,7 +3100,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e80",
+        "id": "e71",
         "source": "crate:console-application-settings-general",
         "target": "internal:SessionGame",
         "label": "starts",
@@ -2771,7 +3109,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e81",
+        "id": "e72",
+        "source": "crate:console-application-settings-general",
+        "target": "internal:SessionStart",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e73",
         "source": "crate:console-application-settings-general",
         "target": "internal:SettingsPanel",
         "label": "starts",
@@ -2780,7 +3127,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e82",
+        "id": "e74",
         "source": "crate:console-application-settings-general",
         "target": "program:Hostnamectl",
         "label": "runs",
@@ -2789,7 +3136,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e83",
+        "id": "e75",
         "source": "crate:console-application-settings-general",
         "target": "program:Sudo",
         "label": "runs",
@@ -2798,7 +3145,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e84",
+        "id": "e76",
         "source": "crate:console-application-settings-general",
         "target": "program:Timedatectl",
         "label": "runs",
@@ -2807,7 +3154,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e85",
+        "id": "e77",
         "source": "crate:console-application-settings-language",
         "target": "program:Locale",
         "label": "runs",
@@ -2816,7 +3163,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e86",
+        "id": "e78",
         "source": "crate:console-application-settings-language",
         "target": "program:Localectl",
         "label": "runs",
@@ -2825,7 +3172,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e87",
+        "id": "e79",
         "source": "crate:console-application-settings-language",
         "target": "program:Sudo",
         "label": "runs",
@@ -2834,7 +3181,34 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e88",
+        "id": "e80",
+        "source": "crate:console-application-settings-network",
+        "target": "event-group:Bluetooth",
+        "label": "subscribes",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e81",
+        "source": "crate:console-application-settings-network",
+        "target": "event-group:Network",
+        "label": "subscribes",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e82",
+        "source": "crate:console-application-settings-network",
+        "target": "event-group:Wifi",
+        "label": "subscribes",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e83",
         "source": "crate:console-application-settings-network",
         "target": "program:Nmcli",
         "label": "runs",
@@ -2843,7 +3217,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e89",
+        "id": "e84",
         "source": "crate:console-application-settings-security",
         "target": "internal:SettingsLoginPattern",
         "label": "starts",
@@ -2852,7 +3226,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e90",
+        "id": "e85",
         "source": "crate:console-application-settings-security",
         "target": "program:Alacritty",
         "label": "runs",
@@ -2861,7 +3235,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e91",
+        "id": "e86",
         "source": "crate:console-application-settings-security",
         "target": "program:FprintdEnroll",
         "label": "runs",
@@ -2870,7 +3244,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e92",
+        "id": "e87",
         "source": "crate:console-application-settings-security",
         "target": "program:Passwd",
         "label": "runs",
@@ -2879,7 +3253,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e93",
+        "id": "e88",
         "source": "crate:console-application-settings-security",
         "target": "program:Systemctl",
         "label": "runs",
@@ -2888,7 +3262,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e94",
+        "id": "e89",
         "source": "crate:console-application-settings-sound",
         "target": "event-group:Sound",
         "label": "subscribes",
@@ -2897,7 +3271,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e95",
+        "id": "e90",
         "source": "crate:console-application-settings-sound",
         "target": "program:Pactl",
         "label": "runs",
@@ -2906,7 +3280,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e96",
+        "id": "e91",
         "source": "crate:console-application-settings-sound",
         "target": "program:PwMetadata",
         "label": "runs",
@@ -2915,7 +3289,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e97",
+        "id": "e92",
         "source": "crate:console-application-settings-sound",
         "target": "program:Wpctl",
         "label": "runs",
@@ -2924,7 +3298,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e98",
+        "id": "e93",
+        "source": "crate:console-application-settings-theme",
+        "target": "internal:Web",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e94",
         "source": "crate:console-application-settings-theme",
         "target": "program:Systemctl",
         "label": "runs",
@@ -2933,7 +3316,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e99",
+        "id": "e95",
         "source": "crate:console-application-settings-wallpaper",
         "target": "internal:Wallpaper",
         "label": "starts",
@@ -2942,16 +3325,79 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e100",
-        "source": "crate:console-application-settings-wallpaper",
-        "target": "internal:WallpaperRender",
+        "id": "e96",
+        "source": "crate:console-application-setup",
+        "target": "internal:SettingsLoginPattern",
         "label": "starts",
         "type": "dependency"
       }
     },
     {
       "data": {
+        "id": "e97",
+        "source": "crate:console-application-setup",
+        "target": "internal:Setup",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e98",
+        "source": "crate:console-application-setup",
+        "target": "program:Getent",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e99",
+        "source": "crate:console-application-setup",
+        "target": "program:Sudo",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e100",
+        "source": "crate:console-application-setup",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
         "id": "e101",
+        "source": "crate:console-application-setup",
+        "target": "program:SystemdAnalyze",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e102",
+        "source": "crate:console-application-setup",
+        "target": "program:SystemdSysusers",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e103",
+        "source": "crate:console-application-setup",
+        "target": "program:UpdateDesktopDatabase",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e104",
         "source": "crate:console-application-software-store",
         "target": "program:Alacritty",
         "label": "runs",
@@ -2960,7 +3406,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e102",
+        "id": "e105",
         "source": "crate:console-application-task-manager",
         "target": "event-group:Compositor",
         "label": "subscribes",
@@ -2969,7 +3415,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e103",
+        "id": "e106",
         "source": "crate:console-applications",
         "target": "program:Alacritty",
         "label": "runs",
@@ -2978,7 +3424,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e104",
+        "id": "e107",
         "source": "crate:console-architecture",
         "target": "program:Cargo",
         "label": "runs",
@@ -2987,25 +3433,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e105",
-        "source": "crate:console-audio-streams",
-        "target": "program:PwCat",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e106",
-        "source": "crate:console-audio-streams",
-        "target": "program:PwRecord",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e107",
+        "id": "e108",
         "source": "crate:console-awake",
         "target": "internal:Console",
         "label": "starts",
@@ -3014,7 +3442,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e108",
+        "id": "e109",
         "source": "crate:console-awake",
         "target": "program:Cat",
         "label": "runs",
@@ -3023,18 +3451,9 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e109",
-        "source": "crate:console-awake",
-        "target": "program:Sh",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
         "id": "e110",
         "source": "crate:console-awake",
-        "target": "program:Ssh",
+        "target": "program:Sh",
         "label": "runs",
         "type": "dependency"
       }
@@ -3043,7 +3462,7 @@ const ELEMENTS = {
       "data": {
         "id": "e111",
         "source": "crate:console-awake",
-        "target": "program:SystemdInhibit",
+        "target": "program:Ssh",
         "label": "runs",
         "type": "dependency"
       }
@@ -3051,7 +3470,16 @@ const ELEMENTS = {
     {
       "data": {
         "id": "e112",
-        "source": "crate:console-bluetooth-pairing-agent",
+        "source": "crate:console-awake",
+        "target": "program:SystemdInhibit",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e113",
+        "source": "crate:console-bluetooth-client",
         "target": "internal:Bluetooth",
         "label": "starts",
         "type": "dependency"
@@ -3059,7 +3487,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e113",
+        "id": "e114",
         "source": "crate:console-bookmarks",
         "target": "internal:Open",
         "label": "starts",
@@ -3068,7 +3496,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e114",
+        "id": "e115",
         "source": "crate:console-boot-entries",
         "target": "program:Bootctl",
         "label": "runs",
@@ -3077,7 +3505,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e115",
+        "id": "e116",
         "source": "crate:console-browser-renderer-chromium",
         "target": "program:Chromium",
         "label": "runs",
@@ -3086,7 +3514,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e116",
+        "id": "e117",
         "source": "crate:console-browser-renderer-chromium",
         "target": "program:Sh",
         "label": "runs",
@@ -3095,7 +3523,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e117",
+        "id": "e118",
         "source": "crate:console-bus",
         "target": "program:Busctl",
         "label": "runs",
@@ -3104,7 +3532,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e118",
+        "id": "e119",
         "source": "crate:console-bus",
         "target": "program:Stdbuf",
         "label": "runs",
@@ -3113,7 +3541,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e119",
+        "id": "e120",
         "source": "crate:console-compositor",
         "target": "compositor",
         "label": "asks",
@@ -3122,7 +3550,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e120",
+        "id": "e121",
         "source": "crate:console-compositor",
         "target": "program:Hyprctl",
         "label": "runs",
@@ -3131,7 +3559,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e121",
+        "id": "e122",
         "source": "crate:console-compositor",
         "target": "program:Hyprland",
         "label": "runs",
@@ -3140,7 +3568,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e122",
+        "id": "e123",
         "source": "crate:console-compositor",
         "target": "program:StartHyprland",
         "label": "runs",
@@ -3149,7 +3577,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e123",
+        "id": "e124",
         "source": "crate:console-control-center",
         "target": "internal:Clipboard",
         "label": "starts",
@@ -3158,7 +3586,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e124",
+        "id": "e125",
         "source": "crate:console-control-center",
         "target": "internal:PutAway",
         "label": "starts",
@@ -3167,19 +3595,10 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e125",
+        "id": "e126",
         "source": "crate:console-control-center",
         "target": "internal:TaskManager",
         "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e126",
-        "source": "crate:console-control-center",
-        "target": "program:Grim",
-        "label": "runs",
         "type": "dependency"
       }
     },
@@ -3313,24 +3732,6 @@ const ELEMENTS = {
       "data": {
         "id": "e141",
         "source": "crate:console-device",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e142",
-        "source": "crate:console-device",
-        "target": "internal:Confirm",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e143",
-        "source": "crate:console-device",
         "target": "internal:Console",
         "label": "starts",
         "type": "dependency"
@@ -3338,7 +3739,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e144",
+        "id": "e142",
         "source": "crate:console-device",
         "target": "internal:Update",
         "label": "starts",
@@ -3347,7 +3748,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e145",
+        "id": "e143",
         "source": "crate:console-device",
         "target": "internal:UpdatePattern",
         "label": "starts",
@@ -3356,7 +3757,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e146",
+        "id": "e144",
         "source": "crate:console-device",
         "target": "program:Cargo",
         "label": "runs",
@@ -3365,7 +3766,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e147",
+        "id": "e145",
         "source": "crate:console-device",
         "target": "program:Curl",
         "label": "runs",
@@ -3374,7 +3775,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e148",
+        "id": "e146",
         "source": "crate:console-device",
         "target": "program:Date",
         "label": "runs",
@@ -3383,7 +3784,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e149",
+        "id": "e147",
         "source": "crate:console-device",
         "target": "program:Env",
         "label": "runs",
@@ -3392,7 +3793,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e150",
+        "id": "e148",
         "source": "crate:console-device",
         "target": "program:Getent",
         "label": "runs",
@@ -3401,7 +3802,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e151",
+        "id": "e149",
         "source": "crate:console-device",
         "target": "program:Git",
         "label": "runs",
@@ -3410,7 +3811,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e152",
+        "id": "e150",
         "source": "crate:console-device",
         "target": "program:Just",
         "label": "runs",
@@ -3419,7 +3820,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e153",
+        "id": "e151",
         "source": "crate:console-device",
         "target": "program:Ls",
         "label": "runs",
@@ -3428,7 +3829,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e154",
+        "id": "e152",
         "source": "crate:console-device",
         "target": "program:Mktemp",
         "label": "runs",
@@ -3437,16 +3838,25 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e155",
+        "id": "e153",
         "source": "crate:console-device",
-        "target": "program:Pkexec",
+        "target": "program:PacmanConf",
         "label": "runs",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e156",
+        "id": "e154",
+        "source": "crate:console-device",
+        "target": "program:Passwd",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e155",
         "source": "crate:console-device",
         "target": "program:Runuser",
         "label": "runs",
@@ -3455,9 +3865,18 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e157",
+        "id": "e156",
         "source": "crate:console-device",
         "target": "program:Sha256sum",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e157",
+        "source": "crate:console-device",
+        "target": "program:Snapper",
         "label": "runs",
         "type": "dependency"
       }
@@ -3493,7 +3912,7 @@ const ELEMENTS = {
       "data": {
         "id": "e161",
         "source": "crate:console-device",
-        "target": "program:Tar",
+        "target": "program:SystemdInhibit",
         "label": "runs",
         "type": "dependency"
       }
@@ -3502,7 +3921,7 @@ const ELEMENTS = {
       "data": {
         "id": "e162",
         "source": "crate:console-device",
-        "target": "program:True",
+        "target": "program:SystemdRun",
         "label": "runs",
         "type": "dependency"
       }
@@ -3510,6 +3929,24 @@ const ELEMENTS = {
     {
       "data": {
         "id": "e163",
+        "source": "crate:console-device",
+        "target": "program:Tar",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e164",
+        "source": "crate:console-device",
+        "target": "program:True",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e165",
         "source": "crate:console-device-name",
         "target": "program:Id",
         "label": "runs",
@@ -3518,7 +3955,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e164",
+        "id": "e166",
         "source": "crate:console-device-name",
         "target": "program:Ls",
         "label": "runs",
@@ -3527,17 +3964,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e165",
-        "source": "crate:console-events",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e166",
-        "source": "crate:console-events",
+        "id": "e167",
+        "source": "crate:console-events-service",
         "target": "compositor",
         "label": "names the socket",
         "type": "dependency"
@@ -3545,8 +3973,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e167",
-        "source": "crate:console-events",
+        "id": "e168",
+        "source": "crate:console-events-service",
         "target": "compositor events",
         "label": "names the socket",
         "type": "dependency"
@@ -3554,8 +3982,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e168",
-        "source": "crate:console-events",
+        "id": "e169",
+        "source": "crate:console-events-service",
         "target": "event-group:Battery",
         "label": "sources",
         "type": "dependency"
@@ -3563,17 +3991,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e169",
-        "source": "crate:console-events",
-        "target": "event-group:Battery",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
         "id": "e170",
-        "source": "crate:console-events",
+        "source": "crate:console-events-service",
         "target": "event-group:Bluetooth",
         "label": "sources",
         "type": "dependency"
@@ -3582,17 +4001,17 @@ const ELEMENTS = {
     {
       "data": {
         "id": "e171",
-        "source": "crate:console-events",
-        "target": "event-group:Bluetooth",
-        "label": "subscribes",
+        "source": "crate:console-events-service",
+        "target": "event-group:Compositor",
+        "label": "sources",
         "type": "dependency"
       }
     },
     {
       "data": {
         "id": "e172",
-        "source": "crate:console-events",
-        "target": "event-group:Compositor",
+        "source": "crate:console-events-service",
+        "target": "event-group:Network",
         "label": "sources",
         "type": "dependency"
       }
@@ -3600,17 +4019,17 @@ const ELEMENTS = {
     {
       "data": {
         "id": "e173",
-        "source": "crate:console-events",
-        "target": "event-group:Compositor",
-        "label": "subscribes",
+        "source": "crate:console-events-service",
+        "target": "event-group:Notifications",
+        "label": "sources",
         "type": "dependency"
       }
     },
     {
       "data": {
         "id": "e174",
-        "source": "crate:console-events",
-        "target": "event-group:Network",
+        "source": "crate:console-events-service",
+        "target": "event-group:Path",
         "label": "sources",
         "type": "dependency"
       }
@@ -3618,17 +4037,17 @@ const ELEMENTS = {
     {
       "data": {
         "id": "e175",
-        "source": "crate:console-events",
-        "target": "event-group:Network",
-        "label": "subscribes",
+        "source": "crate:console-events-service",
+        "target": "event-group:Player",
+        "label": "sources",
         "type": "dependency"
       }
     },
     {
       "data": {
         "id": "e176",
-        "source": "crate:console-events",
-        "target": "event-group:Notifications",
+        "source": "crate:console-events-service",
+        "target": "event-group:Sound",
         "label": "sources",
         "type": "dependency"
       }
@@ -3636,88 +4055,16 @@ const ELEMENTS = {
     {
       "data": {
         "id": "e177",
-        "source": "crate:console-events",
-        "target": "event-group:Notifications",
-        "label": "subscribes",
+        "source": "crate:console-events-service",
+        "target": "event-group:Wifi",
+        "label": "sources",
         "type": "dependency"
       }
     },
     {
       "data": {
         "id": "e178",
-        "source": "crate:console-events",
-        "target": "event-group:Path",
-        "label": "sources",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e179",
-        "source": "crate:console-events",
-        "target": "event-group:Path",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e180",
-        "source": "crate:console-events",
-        "target": "event-group:Player",
-        "label": "sources",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e181",
-        "source": "crate:console-events",
-        "target": "event-group:Player",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e182",
-        "source": "crate:console-events",
-        "target": "event-group:Sound",
-        "label": "sources",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e183",
-        "source": "crate:console-events",
-        "target": "event-group:Sound",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e184",
-        "source": "crate:console-events",
-        "target": "event-group:Wifi",
-        "label": "sources",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e185",
-        "source": "crate:console-events",
-        "target": "event-group:Wifi",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e186",
-        "source": "crate:console-events",
+        "source": "crate:console-events-service",
         "target": "program:Nmcli",
         "label": "runs",
         "type": "dependency"
@@ -3725,8 +4072,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e187",
-        "source": "crate:console-events",
+        "id": "e179",
+        "source": "crate:console-events-service",
         "target": "program:Pactl",
         "label": "runs",
         "type": "dependency"
@@ -3734,8 +4081,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e188",
-        "source": "crate:console-events",
+        "id": "e180",
+        "source": "crate:console-events-service",
         "target": "program:Udevadm",
         "label": "runs",
         "type": "dependency"
@@ -3743,34 +4090,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e189",
-        "source": "crate:console-gio",
-        "target": "program:Gio",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e190",
-        "source": "crate:console-home-screen",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e191",
-        "source": "crate:console-home-screen",
-        "target": "event-group:Compositor",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e192",
+        "id": "e181",
         "source": "crate:console-input-controller",
         "target": "compositor",
         "label": "asks",
@@ -3779,16 +4099,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e193",
-        "source": "crate:console-input-controller",
-        "target": "event-group:Compositor",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e194",
+        "id": "e182",
         "source": "crate:console-input-controller",
         "target": "internal:Bar",
         "label": "starts",
@@ -3797,7 +4108,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e195",
+        "id": "e183",
         "source": "crate:console-input-controller",
         "target": "internal:Brightness",
         "label": "starts",
@@ -3806,7 +4117,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e196",
+        "id": "e184",
         "source": "crate:console-input-controller",
         "target": "internal:Browser",
         "label": "starts",
@@ -3815,7 +4126,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e197",
+        "id": "e185",
         "source": "crate:console-input-controller",
         "target": "internal:Clipboard",
         "label": "starts",
@@ -3824,7 +4135,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e198",
+        "id": "e186",
         "source": "crate:console-input-controller",
         "target": "internal:Compositor",
         "label": "starts",
@@ -3833,7 +4144,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e199",
+        "id": "e187",
         "source": "crate:console-input-controller",
         "target": "internal:ControlCenter",
         "label": "starts",
@@ -3842,7 +4153,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e200",
+        "id": "e188",
         "source": "crate:console-input-controller",
         "target": "internal:Dictate",
         "label": "starts",
@@ -3851,7 +4162,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e201",
+        "id": "e189",
         "source": "crate:console-input-controller",
         "target": "internal:Downloads",
         "label": "starts",
@@ -3860,7 +4171,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e202",
+        "id": "e190",
         "source": "crate:console-input-controller",
         "target": "internal:Files",
         "label": "starts",
@@ -3869,7 +4180,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e203",
+        "id": "e191",
         "source": "crate:console-input-controller",
         "target": "internal:Hotkey",
         "label": "starts",
@@ -3878,7 +4189,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e204",
+        "id": "e192",
         "source": "crate:console-input-controller",
         "target": "internal:KeyboardToggle",
         "label": "starts",
@@ -3887,7 +4198,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e205",
+        "id": "e193",
         "source": "crate:console-input-controller",
         "target": "internal:LanguageSwitch",
         "label": "starts",
@@ -3896,7 +4207,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e206",
+        "id": "e194",
         "source": "crate:console-input-controller",
         "target": "internal:Launcher",
         "label": "starts",
@@ -3905,7 +4216,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e207",
+        "id": "e195",
         "source": "crate:console-input-controller",
         "target": "internal:MappingPanel",
         "label": "starts",
@@ -3914,7 +4225,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e208",
+        "id": "e196",
         "source": "crate:console-input-controller",
         "target": "internal:Music",
         "label": "starts",
@@ -3923,7 +4234,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e209",
+        "id": "e197",
         "source": "crate:console-input-controller",
         "target": "internal:MusicPanel",
         "label": "starts",
@@ -3932,7 +4243,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e210",
+        "id": "e198",
         "source": "crate:console-input-controller",
         "target": "internal:NotificationsPanel",
         "label": "starts",
@@ -3941,7 +4252,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e211",
+        "id": "e199",
         "source": "crate:console-input-controller",
         "target": "internal:Notify",
         "label": "starts",
@@ -3950,7 +4261,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e212",
+        "id": "e200",
         "source": "crate:console-input-controller",
         "target": "internal:Overview",
         "label": "starts",
@@ -3959,7 +4270,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e213",
+        "id": "e201",
         "source": "crate:console-input-controller",
         "target": "internal:PutAway",
         "label": "starts",
@@ -3968,7 +4279,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e214",
+        "id": "e202",
+        "source": "crate:console-input-controller",
+        "target": "internal:Resume",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e203",
         "source": "crate:console-input-controller",
         "target": "internal:Screenshot",
         "label": "starts",
@@ -3977,7 +4297,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e215",
+        "id": "e204",
         "source": "crate:console-input-controller",
         "target": "internal:SessionDesktop",
         "label": "starts",
@@ -3986,7 +4306,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e216",
+        "id": "e205",
         "source": "crate:console-input-controller",
         "target": "internal:SessionGame",
         "label": "starts",
@@ -3995,7 +4315,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e217",
+        "id": "e206",
         "source": "crate:console-input-controller",
         "target": "internal:SettingsPanel",
         "label": "starts",
@@ -4004,7 +4324,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e218",
+        "id": "e207",
         "source": "crate:console-input-controller",
         "target": "internal:TaskManager",
         "label": "starts",
@@ -4013,7 +4333,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e219",
+        "id": "e208",
         "source": "crate:console-input-controller",
         "target": "internal:Volume",
         "label": "starts",
@@ -4022,25 +4342,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e220",
-        "source": "crate:console-input-controller",
-        "target": "program:Alacritty",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e221",
-        "source": "crate:console-input-dictation",
-        "target": "internal:Dictate",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e222",
+        "id": "e209",
         "source": "crate:console-input-dictation",
         "target": "program:Cmake",
         "label": "runs",
@@ -4049,7 +4351,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e223",
+        "id": "e210",
         "source": "crate:console-input-dictation",
         "target": "program:Cp",
         "label": "runs",
@@ -4058,7 +4360,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e224",
+        "id": "e211",
         "source": "crate:console-input-dictation",
         "target": "program:Curl",
         "label": "runs",
@@ -4067,7 +4369,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e225",
+        "id": "e212",
         "source": "crate:console-input-dictation",
         "target": "program:Date",
         "label": "runs",
@@ -4076,7 +4378,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e226",
+        "id": "e213",
         "source": "crate:console-input-dictation",
         "target": "program:Git",
         "label": "runs",
@@ -4085,7 +4387,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e227",
+        "id": "e214",
         "source": "crate:console-input-dictation",
         "target": "program:Mkdir",
         "label": "runs",
@@ -4094,7 +4396,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e228",
+        "id": "e215",
         "source": "crate:console-input-dictation",
         "target": "program:Mv",
         "label": "runs",
@@ -4103,7 +4405,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e229",
+        "id": "e216",
         "source": "crate:console-input-dictation",
         "target": "program:Rm",
         "label": "runs",
@@ -4112,7 +4414,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e230",
+        "id": "e217",
         "source": "crate:console-input-dictation",
         "target": "program:WhisperCli",
         "label": "runs",
@@ -4121,7 +4423,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e231",
+        "id": "e218",
         "source": "crate:console-input-dictation",
         "target": "program:Wtype",
         "label": "runs",
@@ -4130,7 +4432,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e232",
+        "id": "e219",
         "source": "crate:console-input-gamepad",
         "target": "program:Modprobe",
         "label": "runs",
@@ -4139,7 +4441,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e233",
+        "id": "e220",
         "source": "crate:console-input-gamepad",
         "target": "program:Sudo",
         "label": "runs",
@@ -4148,7 +4450,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e234",
+        "id": "e221",
         "source": "crate:console-input-gamepad",
         "target": "program:Udevadm",
         "label": "runs",
@@ -4157,16 +4459,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e235",
-        "source": "crate:console-input-keyboard",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e236",
+        "id": "e222",
         "source": "crate:console-input-language",
         "target": "compositor",
         "label": "asks",
@@ -4175,7 +4468,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e237",
+        "id": "e223",
         "source": "crate:console-input-mapping",
         "target": "compositor",
         "label": "asks",
@@ -4184,7 +4477,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e238",
+        "id": "e224",
         "source": "crate:console-input-mapping",
         "target": "internal:InputBindingPrompt",
         "label": "starts",
@@ -4193,16 +4486,34 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e239",
-        "source": "crate:console-lock-screen",
-        "target": "event-group:Battery",
+        "id": "e225",
+        "source": "crate:console-launcher",
+        "target": "event-group:Path",
         "label": "subscribes",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e240",
+        "id": "e226",
+        "source": "crate:console-launcher",
+        "target": "internal:Files",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e227",
+        "source": "crate:console-launcher",
+        "target": "internal:SettingsPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e228",
         "source": "crate:console-lock-screen",
         "target": "internal:Brightness",
         "label": "starts",
@@ -4211,7 +4522,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e241",
+        "id": "e229",
         "source": "crate:console-lock-screen",
         "target": "program:Cat",
         "label": "runs",
@@ -4220,7 +4531,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e242",
+        "id": "e230",
         "source": "crate:console-lock-screen",
         "target": "program:Systemctl",
         "label": "runs",
@@ -4229,7 +4540,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e243",
+        "id": "e231",
         "source": "crate:console-lock-screen",
         "target": "program:SystemdInhibit",
         "label": "runs",
@@ -4238,7 +4549,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e244",
+        "id": "e232",
         "source": "crate:console-login-window",
         "target": "internal:LoginGreeter",
         "label": "starts",
@@ -4247,7 +4558,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e245",
+        "id": "e233",
         "source": "crate:console-login-window",
         "target": "internal:LoginWindow",
         "label": "starts",
@@ -4256,7 +4567,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e246",
+        "id": "e234",
         "source": "crate:console-login-window",
         "target": "program:Passwd",
         "label": "runs",
@@ -4265,7 +4576,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e247",
+        "id": "e235",
         "source": "crate:console-login-window",
         "target": "program:Systemctl",
         "label": "runs",
@@ -4274,7 +4585,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e248",
+        "id": "e236",
         "source": "crate:console-login-window",
         "target": "program:SystemdRun",
         "label": "runs",
@@ -4283,10 +4594,118 @@ const ELEMENTS = {
     },
     {
       "data": {
+        "id": "e237",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:BackgroundJobOutcome",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e238",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Bar",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e239",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Battery",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e240",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Bluetooth",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e241",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:BookAppearance",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e242",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Books",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e243",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Brightness",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e244",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Browser",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e245",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:BrowserChromium",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e246",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:BrowserWindow",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e247",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:ButtonGuide",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e248",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Calculator",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
         "id": "e249",
         "source": "crate:console-manifest-engine",
-        "target": "a unix socket",
-        "label": "binds",
+        "target": "internal:Camera",
+        "label": "starts",
         "type": "dependency"
       }
     },
@@ -4294,7 +4713,7 @@ const ELEMENTS = {
       "data": {
         "id": "e250",
         "source": "crate:console-manifest-engine",
-        "target": "internal:Confirm",
+        "target": "internal:Clipboard",
         "label": "starts",
         "type": "dependency"
       }
@@ -4303,7 +4722,7 @@ const ELEMENTS = {
       "data": {
         "id": "e251",
         "source": "crate:console-manifest-engine",
-        "target": "internal:WallpaperRender",
+        "target": "internal:Compositor",
         "label": "starts",
         "type": "dependency"
       }
@@ -4312,6 +4731,501 @@ const ELEMENTS = {
       "data": {
         "id": "e252",
         "source": "crate:console-manifest-engine",
+        "target": "internal:CompositorService",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e253",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Confirm",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e254",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:ControlCenter",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e255",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Dependencies",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e256",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Dictate",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e257",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Display",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e258",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:DoNotDisturb",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e259",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Downloads",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e260",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Events",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e261",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Files",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e262",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:General",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e263",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Habits",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e264",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Home",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e265",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Hotkey",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e266",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:InputBindingPrompt",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e267",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Keyboard",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e268",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Language",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e269",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Machine",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e270",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Music",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e271",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:MusicLibrary",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e272",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:NightShift",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e273",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Notes",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e274",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Notify",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e275",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Open",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e276",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Overview",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e277",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Panels",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e278",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Paper",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e279",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Point",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e280",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Power",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e281",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:PutAway",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e282",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:ReportCrash",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e283",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:ResourceUsage",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e284",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:ResponseTimes",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e285",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Resume",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e286",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Say",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e287",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Scale",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e288",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Screenshot",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e289",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:SearchEngine",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e290",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Security",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e291",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:SoftwareStore",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e292",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:SoundEffect",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e293",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:StatusBar",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e294",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Tap",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e295",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:TaskManager",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e296",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Theme",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e297",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Update",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e298",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:UpdatePattern",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e299",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Updating",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e300",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:UploadErrors",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e301",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Viewer",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e302",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Volume",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e303",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Wallpaper",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e304",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:WallpaperRender",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e305",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Web",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e306",
+        "source": "crate:console-manifest-engine",
+        "target": "internal:Wifi",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e307",
+        "source": "crate:console-manifest-engine",
         "target": "program:Cargo",
         "label": "runs",
         "type": "dependency"
@@ -4319,7 +5233,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e253",
+        "id": "e308",
         "source": "crate:console-manifest-engine",
         "target": "program:Date",
         "label": "runs",
@@ -4328,7 +5242,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e254",
+        "id": "e309",
         "source": "crate:console-manifest-engine",
         "target": "program:Df",
         "label": "runs",
@@ -4337,7 +5251,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e255",
+        "id": "e310",
         "source": "crate:console-manifest-engine",
         "target": "program:Du",
         "label": "runs",
@@ -4346,7 +5260,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e256",
+        "id": "e311",
         "source": "crate:console-manifest-engine",
         "target": "program:Env",
         "label": "runs",
@@ -4355,7 +5269,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e257",
+        "id": "e312",
         "source": "crate:console-manifest-engine",
         "target": "program:Git",
         "label": "runs",
@@ -4364,7 +5278,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e258",
+        "id": "e313",
         "source": "crate:console-manifest-engine",
         "target": "program:Id",
         "label": "runs",
@@ -4373,7 +5287,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e259",
+        "id": "e314",
         "source": "crate:console-manifest-engine",
         "target": "program:Mv",
         "label": "runs",
@@ -4382,7 +5296,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e260",
+        "id": "e315",
         "source": "crate:console-manifest-engine",
         "target": "program:Pkill",
         "label": "runs",
@@ -4391,7 +5305,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e261",
+        "id": "e316",
         "source": "crate:console-manifest-engine",
         "target": "program:Runuser",
         "label": "runs",
@@ -4400,7 +5314,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e262",
+        "id": "e317",
         "source": "crate:console-manifest-engine",
         "target": "program:Snapper",
         "label": "runs",
@@ -4409,7 +5323,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e263",
+        "id": "e318",
         "source": "crate:console-manifest-engine",
         "target": "program:Systemctl",
         "label": "runs",
@@ -4418,7 +5332,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e264",
+        "id": "e319",
         "source": "crate:console-manifest-engine",
         "target": "program:SystemdSysusers",
         "label": "runs",
@@ -4427,7 +5341,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e265",
+        "id": "e320",
         "source": "crate:console-manifest-engine",
         "target": "program:SystemdTmpfiles",
         "label": "runs",
@@ -4436,7 +5350,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e266",
+        "id": "e321",
         "source": "crate:console-manifest-engine",
         "target": "program:Udevadm",
         "label": "runs",
@@ -4445,7 +5359,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e267",
+        "id": "e322",
         "source": "crate:console-manifest-publish",
         "target": "program:Cargo",
         "label": "runs",
@@ -4454,7 +5368,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e268",
+        "id": "e323",
         "source": "crate:console-manifest-publish",
         "target": "program:Git",
         "label": "runs",
@@ -4463,7 +5377,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e269",
+        "id": "e324",
         "source": "crate:console-manifest-publish",
         "target": "program:Hostname",
         "label": "runs",
@@ -4472,503 +5386,8 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e270",
-        "source": "crate:console-manifest-publish",
-        "target": "program:Id",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e271",
-        "source": "crate:console-manifest-publish",
-        "target": "program:Timeout",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e272",
-        "source": "crate:console-music-service",
-        "target": "program:Ffmpeg",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e273",
-        "source": "crate:console-music-service",
-        "target": "program:Ffprobe",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e274",
-        "source": "crate:console-night-light",
-        "target": "program:Systemctl",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e275",
-        "source": "crate:console-notifications",
-        "target": "program:Curl",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e276",
-        "source": "crate:console-notifications",
-        "target": "program:Logger",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e277",
-        "source": "crate:console-notifications",
-        "target": "program:Systemctl",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e278",
-        "source": "crate:console-onscreen",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e279",
-        "source": "crate:console-onscreen",
-        "target": "a unix socket",
-        "label": "connects",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e280",
-        "source": "crate:console-onscreen",
-        "target": "compositor events",
-        "label": "names the socket",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e281",
-        "source": "crate:console-operating-system-linux",
-        "target": "event-group:*",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e282",
-        "source": "crate:console-operating-system-linux",
-        "target": "program:NotifySend",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e283",
-        "source": "crate:console-operating-system-linux",
-        "target": "program:Systemctl",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e284",
-        "source": "crate:console-operating-system-linux",
-        "target": "program:SystemdRun",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e285",
-        "source": "crate:console-operating-system-linux-resource-usage",
-        "target": "program:Systemctl",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e286",
-        "source": "crate:console-overview",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e287",
-        "source": "crate:console-package-manager-flatpak",
-        "target": "program:Flatpak",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e288",
-        "source": "crate:console-package-manager-mise",
-        "target": "program:Mise",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e289",
-        "source": "crate:console-package-manager-nix",
-        "target": "program:Nix",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e290",
-        "source": "crate:console-package-manager-pacman",
-        "target": "program:Pacman",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e291",
-        "source": "crate:console-package-manager-pacman",
-        "target": "program:Pkexec",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e292",
-        "source": "crate:console-package-manager-pacman",
-        "target": "program:Yay",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e293",
-        "source": "crate:console-panel-service",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e294",
-        "source": "crate:console-panel-service",
-        "target": "event-group:Notifications",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e295",
-        "source": "crate:console-panel-service",
-        "target": "internal:Calculator",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e296",
-        "source": "crate:console-panel-service",
-        "target": "internal:CalendarPanel",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e297",
-        "source": "crate:console-panel-service",
-        "target": "internal:Clipboard",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e298",
-        "source": "crate:console-panel-service",
-        "target": "internal:ForecastPanel",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e299",
-        "source": "crate:console-panel-service",
-        "target": "internal:Launcher",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e300",
-        "source": "crate:console-panel-service",
-        "target": "internal:MappingPanel",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e301",
-        "source": "crate:console-panel-service",
-        "target": "internal:MusicPanel",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e302",
-        "source": "crate:console-panel-service",
-        "target": "internal:NotificationsPanel",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e303",
-        "source": "crate:console-panel-service",
-        "target": "internal:SettingsPanel",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e304",
-        "source": "crate:console-panel-service",
-        "target": "internal:TaskManager",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e305",
-        "source": "crate:console-panel-service",
-        "target": "internal:Update",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e306",
-        "source": "crate:console-panel-user-interface",
-        "target": "compositor",
-        "label": "asks",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e307",
-        "source": "crate:console-panel-user-interface",
-        "target": "event-group:Path",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e308",
-        "source": "crate:console-panel-user-interface",
-        "target": "internal:PanelPictures",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e309",
-        "source": "crate:console-panel-user-interface",
-        "target": "internal:SettingsPanel",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e310",
-        "source": "crate:console-panel-user-interface-field",
-        "target": "internal:Clipboard",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e311",
-        "source": "crate:console-paper",
-        "target": "a unix socket",
-        "label": "binds",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e312",
-        "source": "crate:console-paper",
-        "target": "a unix socket",
-        "label": "connects",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e313",
-        "source": "crate:console-pictures",
-        "target": "program:Ffmpeg",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e314",
-        "source": "crate:console-pictures",
-        "target": "program:Ffprobe",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e315",
-        "source": "crate:console-recovery",
-        "target": "program:Cat",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e316",
-        "source": "crate:console-recovery",
-        "target": "program:Systemctl",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e317",
-        "source": "crate:console-rename",
-        "target": "program:Git",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e318",
-        "source": "crate:console-repository",
-        "target": "program:Git",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e319",
-        "source": "crate:console-resume",
-        "target": "event-group:Compositor",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e320",
-        "source": "crate:console-resume",
-        "target": "program:Systemctl",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e321",
-        "source": "crate:console-session",
-        "target": "internal:Console",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e322",
-        "source": "crate:console-session",
-        "target": "internal:Scale",
-        "label": "starts",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e323",
-        "source": "crate:console-session",
-        "target": "program:Runuser",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e324",
-        "source": "crate:console-session",
-        "target": "program:Systemctl",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
         "id": "e325",
-        "source": "crate:console-session-cachyos",
+        "source": "crate:console-manifest-publish",
         "target": "program:Id",
         "label": "runs",
         "type": "dependency"
@@ -4977,6 +5396,897 @@ const ELEMENTS = {
     {
       "data": {
         "id": "e326",
+        "source": "crate:console-manifest-publish",
+        "target": "program:Timeout",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e327",
+        "source": "crate:console-music-playback",
+        "target": "program:Ffmpeg",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e328",
+        "source": "crate:console-music-playback",
+        "target": "program:Ffprobe",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e329",
+        "source": "crate:console-night-light-service",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e330",
+        "source": "crate:console-notification-commands",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e331",
+        "source": "crate:console-notifications-client",
+        "target": "program:Logger",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e332",
+        "source": "crate:console-onscreen",
+        "target": "compositor events",
+        "label": "names the socket",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e333",
+        "source": "crate:console-operating-system-audio",
+        "target": "program:PwCat",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e334",
+        "source": "crate:console-operating-system-audio",
+        "target": "program:PwRecord",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e335",
+        "source": "crate:console-operating-system-dependency-check",
+        "target": "program:PkgConfig",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e336",
+        "source": "crate:console-operating-system-error-upload",
+        "target": "program:Curl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e337",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:BackgroundJobOutcome",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e338",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:BrowserChromium",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e339",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:Dictate",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e340",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:DownloadsFormat",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e341",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:DownloadsGet",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e342",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:Files",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e343",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:FilesUnzip",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e344",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:MusicIndex",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e345",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:SoftwareStore",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e346",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "internal:WallpaperRender",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e347",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "program:Nmcli",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e348",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e349",
+        "source": "crate:console-operating-system-linux-background-job",
+        "target": "program:SystemdRun",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e350",
+        "source": "crate:console-operating-system-linux-calendar",
+        "target": "program:Calendar",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e351",
+        "source": "crate:console-operating-system-linux-calendar",
+        "target": "program:Date",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e352",
+        "source": "crate:console-operating-system-linux-camera",
+        "target": "program:Ffmpeg",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e353",
+        "source": "crate:console-operating-system-linux-gio",
+        "target": "program:Gio",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e354",
+        "source": "crate:console-operating-system-linux-hypertext-transfer",
+        "target": "program:Curl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e355",
+        "source": "crate:console-operating-system-linux-interprocess-communication",
+        "target": "a unix socket",
+        "label": "binds",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e356",
+        "source": "crate:console-operating-system-linux-interprocess-communication",
+        "target": "a unix socket",
+        "label": "connects",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e357",
+        "source": "crate:console-operating-system-linux-notifications",
+        "target": "program:NotifySend",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e358",
+        "source": "crate:console-operating-system-linux-processes",
+        "target": "program:Bubblewrap",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e359",
+        "source": "crate:console-operating-system-linux-real-time-communication",
+        "target": "program:Ffmpeg",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e360",
+        "source": "crate:console-operating-system-linux-real-time-communication",
+        "target": "program:PwCat",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e361",
+        "source": "crate:console-operating-system-linux-resource-usage",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e362",
+        "source": "crate:console-operating-system-linux-screen-capture",
+        "target": "internal:Clipboard",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e363",
+        "source": "crate:console-operating-system-linux-screen-capture",
+        "target": "internal:Screenshot",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e364",
+        "source": "crate:console-operating-system-linux-screen-capture",
+        "target": "program:Grim",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e365",
+        "source": "crate:console-operating-system-linux-screen-capture",
+        "target": "program:SystemdRun",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e366",
+        "source": "crate:console-operating-system-linux-systemd",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e367",
+        "source": "crate:console-operating-system-linux-systemd",
+        "target": "program:SystemdRun",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e368",
+        "source": "crate:console-package-manager-flatpak",
+        "target": "program:Flatpak",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e369",
+        "source": "crate:console-package-manager-mise",
+        "target": "program:Du",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e370",
+        "source": "crate:console-package-manager-mise",
+        "target": "program:Mise",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e371",
+        "source": "crate:console-package-manager-nix",
+        "target": "program:Nix",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e372",
+        "source": "crate:console-package-manager-pacman",
+        "target": "program:Paccache",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e373",
+        "source": "crate:console-package-manager-pacman",
+        "target": "program:Pacman",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e374",
+        "source": "crate:console-package-manager-pacman",
+        "target": "program:Pkexec",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e375",
+        "source": "crate:console-package-manager-pacman",
+        "target": "program:Yay",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e376",
+        "source": "crate:console-panel-service",
+        "target": "event-group:Notifications",
+        "label": "subscribes",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e377",
+        "source": "crate:console-panel-service",
+        "target": "internal:Calculator",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e378",
+        "source": "crate:console-panel-service",
+        "target": "internal:CalendarPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e379",
+        "source": "crate:console-panel-service",
+        "target": "internal:Clipboard",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e380",
+        "source": "crate:console-panel-service",
+        "target": "internal:ForecastPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e381",
+        "source": "crate:console-panel-service",
+        "target": "internal:Launcher",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e382",
+        "source": "crate:console-panel-service",
+        "target": "internal:MappingPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e383",
+        "source": "crate:console-panel-service",
+        "target": "internal:MusicPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e384",
+        "source": "crate:console-panel-service",
+        "target": "internal:NotificationsPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e385",
+        "source": "crate:console-panel-service",
+        "target": "internal:SettingsPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e386",
+        "source": "crate:console-panel-service",
+        "target": "internal:TaskManager",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e387",
+        "source": "crate:console-panel-service",
+        "target": "internal:Update",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e388",
+        "source": "crate:console-panel-user-interface",
+        "target": "compositor",
+        "label": "asks",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e389",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Books",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e390",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Calculator",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e391",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:CalendarPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e392",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Clipboard",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e393",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Downloads",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e394",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Files",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e395",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:ForecastPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e396",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Launcher",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e397",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:MappingPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e398",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Music",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e399",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:MusicPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e400",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Notes",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e401",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:NotificationsPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e402",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:PanelPictures",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e403",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:SettingsPanel",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e404",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:TaskManager",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e405",
+        "source": "crate:console-panel-user-interface",
+        "target": "internal:Update",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e406",
+        "source": "crate:console-panel-user-interface-field",
+        "target": "internal:Clipboard",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e407",
+        "source": "crate:console-pictures",
+        "target": "program:Ffmpeg",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e408",
+        "source": "crate:console-pictures",
+        "target": "program:Ffprobe",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e409",
+        "source": "crate:console-recovery",
+        "target": "program:Cat",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e410",
+        "source": "crate:console-recovery",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e411",
+        "source": "crate:console-rename",
+        "target": "program:Git",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e412",
+        "source": "crate:console-repository",
+        "target": "program:Git",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e413",
+        "source": "crate:console-resume",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e414",
+        "source": "crate:console-session",
+        "target": "internal:Compositor",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e415",
+        "source": "crate:console-session",
+        "target": "internal:CompositorService",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e416",
+        "source": "crate:console-session",
+        "target": "internal:Console",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e417",
+        "source": "crate:console-session",
+        "target": "internal:LockScreen",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e418",
+        "source": "crate:console-session",
+        "target": "internal:Scale",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e419",
+        "source": "crate:console-session",
+        "target": "internal:SessionStart",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e420",
+        "source": "crate:console-session",
+        "target": "internal:Web",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e421",
+        "source": "crate:console-session",
+        "target": "program:Runuser",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e422",
+        "source": "crate:console-session",
+        "target": "program:Systemctl",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e423",
+        "source": "crate:console-session-cachyos",
+        "target": "internal:Resume",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e424",
+        "source": "crate:console-session-cachyos",
+        "target": "program:Id",
+        "label": "runs",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e425",
         "source": "crate:console-session-cachyos",
         "target": "program:Pgrep",
         "label": "runs",
@@ -4985,7 +6295,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e327",
+        "id": "e426",
         "source": "crate:console-session-cachyos",
         "target": "program:Pkexec",
         "label": "runs",
@@ -4994,7 +6304,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e328",
+        "id": "e427",
         "source": "crate:console-session-cachyos",
         "target": "program:Steam",
         "label": "runs",
@@ -5003,7 +6313,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e329",
+        "id": "e428",
         "source": "crate:console-session-cachyos",
         "target": "program:SteamSetSession",
         "label": "runs",
@@ -5012,7 +6322,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e330",
+        "id": "e429",
         "source": "crate:console-session-cachyos",
         "target": "program:StockSessionSelect",
         "label": "runs",
@@ -5021,7 +6331,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e331",
+        "id": "e430",
         "source": "crate:console-session-cachyos",
         "target": "program:Systemctl",
         "label": "runs",
@@ -5030,7 +6340,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e332",
+        "id": "e431",
         "source": "crate:console-sound-effects",
         "target": "internal:SoundEffect",
         "label": "starts",
@@ -5039,7 +6349,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e333",
+        "id": "e432",
         "source": "crate:console-status-bar",
         "target": "compositor",
         "label": "asks",
@@ -5048,7 +6358,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e334",
+        "id": "e433",
         "source": "crate:console-status-bar",
         "target": "event-group:Battery",
         "label": "subscribes",
@@ -5057,7 +6367,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e335",
+        "id": "e434",
         "source": "crate:console-status-bar",
         "target": "event-group:Bluetooth",
         "label": "subscribes",
@@ -5066,7 +6376,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e336",
+        "id": "e435",
         "source": "crate:console-status-bar",
         "target": "event-group:Compositor",
         "label": "subscribes",
@@ -5075,7 +6385,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e337",
+        "id": "e436",
         "source": "crate:console-status-bar",
         "target": "event-group:Network",
         "label": "subscribes",
@@ -5084,7 +6394,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e338",
+        "id": "e437",
         "source": "crate:console-status-bar",
         "target": "event-group:Notifications",
         "label": "subscribes",
@@ -5093,16 +6403,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e339",
-        "source": "crate:console-status-bar",
-        "target": "event-group:Player",
-        "label": "subscribes",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e340",
+        "id": "e438",
         "source": "crate:console-status-bar",
         "target": "event-group:Sound",
         "label": "subscribes",
@@ -5111,7 +6412,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e341",
+        "id": "e439",
+        "source": "crate:console-status-bar",
+        "target": "internal:Bar",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e440",
         "source": "crate:console-status-bar",
         "target": "internal:CalendarPanel",
         "label": "starts",
@@ -5120,7 +6430,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e342",
+        "id": "e441",
         "source": "crate:console-status-bar",
         "target": "internal:Clipboard",
         "label": "starts",
@@ -5129,7 +6439,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e343",
+        "id": "e442",
         "source": "crate:console-status-bar",
         "target": "internal:KeyboardToggle",
         "label": "starts",
@@ -5138,7 +6448,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e344",
+        "id": "e443",
         "source": "crate:console-status-bar",
         "target": "internal:Launcher",
         "label": "starts",
@@ -5147,7 +6457,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e345",
+        "id": "e444",
         "source": "crate:console-status-bar",
         "target": "internal:MusicPanel",
         "label": "starts",
@@ -5156,7 +6466,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e346",
+        "id": "e445",
         "source": "crate:console-status-bar",
         "target": "internal:NotificationsPanel",
         "label": "starts",
@@ -5165,7 +6475,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e347",
+        "id": "e446",
         "source": "crate:console-status-bar",
         "target": "internal:Resume",
         "label": "starts",
@@ -5174,7 +6484,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e348",
+        "id": "e447",
         "source": "crate:console-status-bar",
         "target": "internal:SettingsPanel",
         "label": "starts",
@@ -5183,7 +6493,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e349",
+        "id": "e448",
         "source": "crate:console-status-bar",
         "target": "internal:Volume",
         "label": "starts",
@@ -5192,16 +6502,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e350",
-        "source": "crate:console-status-bar",
-        "target": "program:Date",
-        "label": "runs",
-        "type": "dependency"
-      }
-    },
-    {
-      "data": {
-        "id": "e351",
+        "id": "e449",
         "source": "crate:console-status-bar",
         "target": "program:Nmcli",
         "label": "runs",
@@ -5210,7 +6511,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e352",
+        "id": "e450",
         "source": "crate:console-status-bar",
         "target": "program:Systemctl",
         "label": "runs",
@@ -5219,7 +6520,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e353",
+        "id": "e451",
         "source": "crate:console-status-bar",
         "target": "program:Wpctl",
         "label": "runs",
@@ -5228,7 +6529,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e354",
+        "id": "e452",
         "source": "crate:console-stream-privacy",
         "target": "program:SystemdRun",
         "label": "runs",
@@ -5237,7 +6538,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e355",
+        "id": "e453",
         "source": "crate:console-syncthing",
         "target": "program:Syncthing",
         "label": "runs",
@@ -5246,7 +6547,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e356",
+        "id": "e454",
         "source": "crate:console-test-checks",
         "target": "internal:Console",
         "label": "starts",
@@ -5255,7 +6556,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e357",
+        "id": "e455",
         "source": "crate:console-test-checks",
         "target": "internal:Paper",
         "label": "starts",
@@ -5264,7 +6565,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e358",
+        "id": "e456",
         "source": "crate:console-test-checks",
         "target": "program:Alacritty",
         "label": "runs",
@@ -5273,7 +6574,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e359",
+        "id": "e457",
         "source": "crate:console-test-checks",
         "target": "program:Gdbus",
         "label": "runs",
@@ -5282,7 +6583,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e360",
+        "id": "e458",
         "source": "crate:console-test-checks",
         "target": "program:NotifySend",
         "label": "runs",
@@ -5291,7 +6592,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e361",
+        "id": "e459",
         "source": "crate:console-test-checks",
         "target": "program:Ps",
         "label": "runs",
@@ -5300,7 +6601,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e362",
+        "id": "e460",
         "source": "crate:console-test-checks",
         "target": "program:SevenZip",
         "label": "runs",
@@ -5309,7 +6610,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e363",
+        "id": "e461",
         "source": "crate:console-test-checks",
         "target": "program:Ss",
         "label": "runs",
@@ -5318,7 +6619,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e364",
+        "id": "e462",
         "source": "crate:console-test-checks",
         "target": "program:Systemctl",
         "label": "runs",
@@ -5327,7 +6628,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e365",
+        "id": "e463",
         "source": "crate:console-test-desktop",
         "target": "compositor",
         "label": "asks",
@@ -5336,7 +6637,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e366",
+        "id": "e464",
         "source": "crate:console-test-desktop",
         "target": "compositor",
         "label": "names the socket",
@@ -5345,7 +6646,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e367",
+        "id": "e465",
         "source": "crate:console-test-desktop",
         "target": "internal:Bar",
         "label": "starts",
@@ -5354,7 +6655,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e368",
+        "id": "e466",
         "source": "crate:console-test-desktop",
         "target": "internal:Events",
         "label": "starts",
@@ -5363,7 +6664,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e369",
+        "id": "e467",
         "source": "crate:console-test-desktop",
         "target": "internal:Panels",
         "label": "starts",
@@ -5372,7 +6673,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e370",
+        "id": "e468",
         "source": "crate:console-test-desktop",
         "target": "internal:Paper",
         "label": "starts",
@@ -5381,7 +6682,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e371",
+        "id": "e469",
         "source": "crate:console-test-desktop",
         "target": "internal:PutAway",
         "label": "starts",
@@ -5390,7 +6691,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e372",
+        "id": "e470",
         "source": "crate:console-test-desktop",
         "target": "program:Sh",
         "label": "runs",
@@ -5399,7 +6700,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e373",
+        "id": "e471",
         "source": "crate:console-test-stages",
         "target": "internal:Console",
         "label": "starts",
@@ -5408,7 +6709,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e374",
+        "id": "e472",
         "source": "crate:console-test-stages",
         "target": "internal:Paper",
         "label": "starts",
@@ -5417,7 +6718,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e375",
+        "id": "e473",
         "source": "crate:console-test-stages",
         "target": "internal:Point",
         "label": "starts",
@@ -5426,7 +6727,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e376",
+        "id": "e474",
         "source": "crate:console-test-stages",
         "target": "internal:Tap",
         "label": "starts",
@@ -5435,7 +6736,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e377",
+        "id": "e475",
         "source": "crate:console-test-stages",
         "target": "program:DbusDaemon",
         "label": "runs",
@@ -5444,7 +6745,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e378",
+        "id": "e476",
         "source": "crate:console-test-stages",
         "target": "program:Scp",
         "label": "runs",
@@ -5453,7 +6754,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e379",
+        "id": "e477",
         "source": "crate:console-test-stages",
         "target": "program:Ssh",
         "label": "runs",
@@ -5462,7 +6763,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e380",
+        "id": "e478",
         "source": "crate:console-test-stages",
         "target": "program:Wtype",
         "label": "runs",
@@ -5471,7 +6772,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e381",
+        "id": "e479",
         "source": "crate:console-wallpaper",
         "target": "event-group:Compositor",
         "label": "subscribes",
@@ -5480,7 +6781,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e382",
+        "id": "e480",
         "source": "crate:console-wallpaper",
         "target": "event-group:Path",
         "label": "subscribes",
@@ -5489,7 +6790,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e383",
+        "id": "e481",
+        "source": "crate:console-wallpaper",
+        "target": "internal:Wallpaper",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e482",
         "source": "crate:console-wallpaper",
         "target": "program:Curl",
         "label": "runs",
@@ -5498,7 +6808,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e384",
+        "id": "e483",
         "source": "crate:console-wallpaper",
         "target": "program:Ffmpeg",
         "label": "runs",
@@ -5507,7 +6817,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e385",
+        "id": "e484",
         "source": "crate:console-wallpaper",
         "target": "program:Systemctl",
         "label": "runs",
@@ -5516,7 +6826,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e386",
+        "id": "e485",
         "source": "crate:console-weather-client",
         "target": "program:Curl",
         "label": "runs",
@@ -5525,7 +6835,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e387",
+        "id": "e486",
         "source": "unit:console-bar.service",
         "target": "crate:console-status-bar",
         "label": "console-bar",
@@ -5534,7 +6844,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e388",
+        "id": "e487",
         "source": "unit:console-bar.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5543,16 +6853,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e389",
+        "id": "e488",
         "source": "unit:console-clipboard.service",
-        "target": "crate:console-application-clipboard",
-        "label": "console-application-clipboard",
+        "target": "crate:console-clipboard-service",
+        "label": "console-clipboard-service",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e390",
+        "id": "e489",
         "source": "unit:console-clipboard.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5561,7 +6871,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e391",
+        "id": "e490",
         "source": "unit:console-control-center.service",
         "target": "crate:console-control-center",
         "label": "console-control-center",
@@ -5570,7 +6880,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e392",
+        "id": "e491",
         "source": "unit:console-control-center.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5579,16 +6889,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e393",
+        "id": "e492",
         "source": "unit:console-events.service",
-        "target": "crate:console-events",
+        "target": "crate:console-events-service",
         "label": "console-events",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e394",
+        "id": "e493",
         "source": "unit:console-events.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5597,7 +6907,52 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e395",
+        "id": "e494",
+        "source": "unit:console-first-run.service",
+        "target": "binary:alacritty",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e495",
+        "source": "unit:console-first-run.service",
+        "target": "unit:console-bar.service",
+        "label": "after",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e496",
+        "source": "unit:console-first-run.service",
+        "target": "unit:console-home.service",
+        "label": "after",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e497",
+        "source": "unit:console-first-run.service",
+        "target": "unit:console-rust.target",
+        "label": "part of",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e498",
+        "source": "unit:console-first-run.service",
+        "target": "unit:console.target",
+        "label": "part of",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e499",
         "source": "unit:console-health.service",
         "target": "crate:console-manifest-engine",
         "label": "console",
@@ -5606,7 +6961,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e396",
+        "id": "e500",
         "source": "unit:console-health.service",
         "target": "unit:console-bar.service",
         "label": "after",
@@ -5615,7 +6970,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e397",
+        "id": "e501",
         "source": "unit:console-health.service",
         "target": "unit:console-input-controller.service",
         "label": "after",
@@ -5624,7 +6979,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e398",
+        "id": "e502",
         "source": "unit:console-health.service",
         "target": "unit:console-wallpaper.service",
         "label": "after",
@@ -5633,7 +6988,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e399",
+        "id": "e503",
         "source": "unit:console-health.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5642,7 +6997,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e400",
+        "id": "e504",
         "source": "unit:console-health.timer",
         "target": "unit:console-health.service",
         "label": "starts",
@@ -5651,7 +7006,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e401",
+        "id": "e505",
         "source": "unit:console-health.timer",
         "target": "unit:console.target",
         "label": "part of",
@@ -5660,7 +7015,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e402",
+        "id": "e506",
         "source": "unit:console-home.service",
         "target": "crate:console-home-screen",
         "label": "console-home",
@@ -5669,7 +7024,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e403",
+        "id": "e507",
         "source": "unit:console-home.service",
         "target": "unit:console-bar.service",
         "label": "after",
@@ -5678,7 +7033,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e404",
+        "id": "e508",
         "source": "unit:console-home.service",
         "target": "unit:console-paper.service",
         "label": "after",
@@ -5687,7 +7042,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e405",
+        "id": "e509",
         "source": "unit:console-home.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5696,7 +7051,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e406",
+        "id": "e510",
         "source": "unit:console-idle.service",
         "target": "crate:console-lock-screen",
         "label": "lock-screen",
@@ -5705,7 +7060,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e407",
+        "id": "e511",
         "source": "unit:console-idle.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5714,7 +7069,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e408",
+        "id": "e512",
         "source": "unit:console-input-controller.service",
         "target": "crate:console-input-controller",
         "label": "controller-desktop",
@@ -5723,7 +7078,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e409",
+        "id": "e513",
         "source": "unit:console-input-controller.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5732,16 +7087,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e410",
+        "id": "e514",
         "source": "unit:console-input-keyboard.service",
-        "target": "crate:console-input-keyboard",
+        "target": "crate:console-input-keyboard-service",
         "label": "console-keyboard",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e411",
+        "id": "e515",
         "source": "unit:console-input-keyboard.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5750,7 +7105,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e412",
+        "id": "e516",
         "source": "unit:console-light.service",
         "target": "crate:console-application-settings",
         "label": "console-brightness",
@@ -5759,7 +7114,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e413",
+        "id": "e517",
         "source": "unit:console-light.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5768,7 +7123,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e414",
+        "id": "e518",
         "source": "unit:console-lock.service",
         "target": "crate:console-lock-screen",
         "label": "lock-screen",
@@ -5777,16 +7132,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e415",
+        "id": "e519",
         "source": "unit:console-notify.service",
-        "target": "crate:console-notifications",
+        "target": "crate:console-notifications-service",
         "label": "console-notify",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e416",
+        "id": "e520",
         "source": "unit:console-notify.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5795,7 +7150,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e417",
+        "id": "e521",
         "source": "unit:console-overview.service",
         "target": "crate:console-overview",
         "label": "console-overview",
@@ -5804,7 +7159,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e418",
+        "id": "e522",
         "source": "unit:console-overview.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5813,7 +7168,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e419",
+        "id": "e523",
         "source": "unit:console-panels.service",
         "target": "crate:console-panel-service",
         "label": "console-panels",
@@ -5822,7 +7177,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e420",
+        "id": "e524",
         "source": "unit:console-panels.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5831,16 +7186,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e421",
+        "id": "e525",
         "source": "unit:console-paper.service",
-        "target": "crate:console-paper",
+        "target": "crate:console-paper-service",
         "label": "console-paper",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e422",
+        "id": "e526",
         "source": "unit:console-paper.service",
         "target": "unit:console-wallpaper.service",
         "label": "wants",
@@ -5849,7 +7204,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e423",
+        "id": "e527",
         "source": "unit:console-paper.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5858,7 +7213,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e424",
+        "id": "e528",
         "source": "unit:console-polkit.service",
         "target": "binary:polkit-kde-authentication-agent-1",
         "label": "starts",
@@ -5867,7 +7222,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e425",
+        "id": "e529",
         "source": "unit:console-polkit.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5876,7 +7231,34 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e426",
+        "id": "e530",
+        "source": "unit:console-power-key.service",
+        "target": "binary:systemd-inhibit",
+        "label": "starts",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e531",
+        "source": "unit:console-power-key.service",
+        "target": "unit:console-rust.target",
+        "label": "part of",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e532",
+        "source": "unit:console-power-key.service",
+        "target": "unit:console.target",
+        "label": "part of",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e533",
         "source": "unit:console-resource-usage.service",
         "target": "crate:console-operating-system-linux",
         "label": "console-resource-usage",
@@ -5885,7 +7267,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e427",
+        "id": "e534",
         "source": "unit:console-resource-usage.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5894,7 +7276,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e428",
+        "id": "e535",
         "source": "unit:console-resource-usage.timer",
         "target": "unit:console-resource-usage.service",
         "label": "starts",
@@ -5903,7 +7285,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e429",
+        "id": "e536",
         "source": "unit:console-resource-usage.timer",
         "target": "unit:console.target",
         "label": "part of",
@@ -5912,7 +7294,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e430",
+        "id": "e537",
         "source": "unit:console-return.service",
         "target": "crate:console-input-controller",
         "label": "controller-game",
@@ -5921,7 +7303,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e431",
+        "id": "e538",
         "source": "unit:console-return.service",
         "target": "unit:gamescope-session.service",
         "label": "part of",
@@ -5930,7 +7312,34 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e432",
+        "id": "e539",
+        "source": "unit:console-rust.target",
+        "target": "unit:console-bar.service",
+        "label": "wants",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e540",
+        "source": "unit:console-rust.target",
+        "target": "unit:console-events.service",
+        "label": "wants",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e541",
+        "source": "unit:console-rust.target",
+        "target": "unit:console-input-controller.service",
+        "label": "wants",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e542",
         "source": "unit:console-session.service",
         "target": "crate:console-resume",
         "label": "console-resume",
@@ -5939,7 +7348,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e433",
+        "id": "e543",
         "source": "unit:console-session.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5948,7 +7357,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e434",
+        "id": "e544",
         "source": "unit:console-stream-privacy.service",
         "target": "crate:console-stream-privacy",
         "label": "stream-privacy",
@@ -5957,7 +7366,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e435",
+        "id": "e545",
         "source": "unit:console-stream-privacy.service",
         "target": "unit:console-idle.service",
         "label": "after",
@@ -5966,7 +7375,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e436",
+        "id": "e546",
         "source": "unit:console-stream-privacy.service",
         "target": "unit:console-notify.service",
         "label": "after",
@@ -5975,7 +7384,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e437",
+        "id": "e547",
         "source": "unit:console-stream-privacy.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -5984,16 +7393,34 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e438",
-        "source": "unit:console-upload-errors.service",
-        "target": "crate:console-notifications",
+        "id": "e548",
+        "source": "unit:console-upload-errors-network.service",
+        "target": "crate:console-notification-commands",
         "label": "console-upload-errors",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e439",
+        "id": "e549",
+        "source": "unit:console-upload-errors-network.service",
+        "target": "unit:console.target",
+        "label": "part of",
+        "type": "ordering"
+      }
+    },
+    {
+      "data": {
+        "id": "e550",
+        "source": "unit:console-upload-errors.service",
+        "target": "crate:console-notification-commands",
+        "label": "console-upload-errors",
+        "type": "dependency"
+      }
+    },
+    {
+      "data": {
+        "id": "e551",
         "source": "unit:console-upload-errors.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -6002,7 +7429,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e440",
+        "id": "e552",
         "source": "unit:console-upload-errors.timer",
         "target": "unit:console-upload-errors.service",
         "label": "starts",
@@ -6011,7 +7438,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e441",
+        "id": "e553",
         "source": "unit:console-upload-errors.timer",
         "target": "unit:console.target",
         "label": "part of",
@@ -6020,7 +7447,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e442",
+        "id": "e554",
         "source": "unit:console-wallpaper-live.service",
         "target": "crate:console-wallpaper",
         "label": "console-wallpaper",
@@ -6029,7 +7456,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e443",
+        "id": "e555",
         "source": "unit:console-wallpaper-live.service",
         "target": "unit:console-wallpaper.service",
         "label": "after",
@@ -6038,7 +7465,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e444",
+        "id": "e556",
         "source": "unit:console-wallpaper-live.service",
         "target": "unit:console-wallpaper.service",
         "label": "bound to",
@@ -6047,7 +7474,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e445",
+        "id": "e557",
         "source": "unit:console-wallpaper-live.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -6056,7 +7483,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e446",
+        "id": "e558",
         "source": "unit:console-wallpaper.service",
         "target": "crate:console-wallpaper",
         "label": "console-wallpaper",
@@ -6065,7 +7492,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e447",
+        "id": "e559",
         "source": "unit:console-wallpaper.service",
         "target": "unit:console-paper.service",
         "label": "after",
@@ -6074,7 +7501,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e448",
+        "id": "e560",
         "source": "unit:console-wallpaper.service",
         "target": "unit:console-paper.service",
         "label": "part of",
@@ -6083,7 +7510,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e449",
+        "id": "e561",
         "source": "unit:console-wallpaper.service",
         "target": "unit:console-paper.service",
         "label": "requires",
@@ -6092,7 +7519,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e450",
+        "id": "e562",
         "source": "unit:console-wallpaper.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -6101,16 +7528,16 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e451",
+        "id": "e563",
         "source": "unit:console-warm.service",
-        "target": "crate:console-night-light",
+        "target": "crate:console-night-light-service",
         "label": "console-warm",
         "type": "dependency"
       }
     },
     {
       "data": {
-        "id": "e452",
+        "id": "e564",
         "source": "unit:console-warm.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -6119,7 +7546,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e453",
+        "id": "e565",
         "source": "unit:console-wifi.service",
         "target": "crate:console-application-settings",
         "label": "console-wifi",
@@ -6128,7 +7555,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e454",
+        "id": "e566",
         "source": "unit:console-wifi.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -6137,7 +7564,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e455",
+        "id": "e567",
         "source": "unit:syncthing.service",
         "target": "binary:syncthing",
         "label": "starts",
@@ -6146,7 +7573,7 @@ const ELEMENTS = {
     },
     {
       "data": {
-        "id": "e456",
+        "id": "e568",
         "source": "unit:syncthing.service",
         "target": "unit:console.target",
         "label": "part of",
@@ -6154,37 +7581,8 @@ const ELEMENTS = {
       }
     }
   ]
-};
-const ink = (name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
-const painted = (kind, shape, color) => ({ selector: `node[type = "${kind}"]`, style: { shape, 'background-color': ink(color) } });
-const map = cytoscape({
-  container: document.getElementById('map'),
-  elements: ELEMENTS,
-  layout: { name: 'cose', animate: false, nodeRepulsion: () => 40000, idealEdgeLength: () => 80 },
-  style: [
-    { selector: 'node', style: { label: 'data(label)', color: ink('text'), 'font-size': 9, 'text-wrap': 'wrap', 'text-valign': 'bottom', 'text-margin-y': 3, width: 14, height: 14 } },
-    painted('crate', 'ellipse', 'pink'),
-    painted('unit', 'round-rectangle', 'sky'),
-    painted('internal', 'round-rectangle', 'lilac'),
-    painted('binary', 'rectangle', 'butter'),
-    painted('program', 'hexagon', 'mint'),
-    painted('event-group', 'tag', 'peach'),
-    painted('compositor', 'barrel', 'mauve'),
-    painted('socket', 'diamond', 'mauve'),
-    { selector: 'edge', style: { width: 1, 'line-color': ink('edge'), 'target-arrow-color': ink('edge'), 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'arrow-scale': 0.6 } },
-    { selector: 'edge[type = "ordering"]', style: { 'line-style': 'dashed' } },
-    { selector: '.faded', style: { opacity: 0.12 } },
-    { selector: 'edge.lit', style: { label: 'data(label)', color: ink('soft'), 'font-size': 8, 'text-rotation': 'autorotate' } },
-  ],
-});
-map.on('tap', 'node', (tapped) => {
-  const near = tapped.target.closedNeighborhood();
-  map.elements().addClass('faded').removeClass('lit');
-  near.removeClass('faded');
-  near.edges().addClass('lit');
-});
-map.on('tap', (tapped) => {
-  if (tapped.target === map) map.elements().removeClass('faded').removeClass('lit');
-});
+}</script>
+<script>
+"use strict";(()=>{var o=t=>getComputedStyle(document.documentElement).getPropertyValue(`--${t}`).trim(),e=(t,a,l)=>({selector:`node[type = "${t}"]`,style:{shape:a,"background-color":o(l)}}),n=cytoscape({container:document.getElementById("map"),elements:JSON.parse(document.getElementById("elements").textContent),layout:{name:"cose",animate:!1,nodeRepulsion:()=>4e4,idealEdgeLength:()=>80},style:[{selector:"node",style:{label:"data(label)",color:o("text"),"font-size":9,"text-wrap":"wrap","text-valign":"bottom","text-margin-y":3,width:14,height:14}},e("crate","ellipse","pink"),e("unit","round-rectangle","sky"),e("internal","round-rectangle","lilac"),e("binary","rectangle","butter"),e("program","hexagon","mint"),e("event-group","tag","peach"),e("compositor","barrel","mauve"),e("socket","diamond","mauve"),{selector:"edge",style:{width:1,"line-color":o("edge"),"target-arrow-color":o("edge"),"target-arrow-shape":"triangle","curve-style":"bezier","arrow-scale":.6}},{selector:'edge[type = "ordering"]',style:{"line-style":"dashed"}},{selector:".faded",style:{opacity:.12}},{selector:"edge.lit",style:{label:"data(label)",color:o("soft"),"font-size":8,"text-rotation":"autorotate"}}]});n.on("tap","node",t=>{let a=t.target.closedNeighborhood();n.elements().addClass("faded").removeClass("lit"),a.removeClass("faded"),a.edges().addClass("lit")});n.on("tap",t=>{t.target===n&&n.elements().removeClass("faded").removeClass("lit")});})();
 </script>
 </html>

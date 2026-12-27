@@ -8,6 +8,7 @@
 //! is not a slice this machine could hold, so `fitted`'s saturation is never
 //! the answer anybody reads.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 
 use console_core_never::Never;
@@ -30,10 +31,10 @@ pub(crate) fn padded<const BLOCK: usize, const LENGTH: usize>(
     None => 0,
   };
 
-  let room = block.saturating_sub(length);
+  let room = block.within_limits_subtract(length);
   let zeros = match room
-    .saturating_add(block)
-    .saturating_sub(tail)
+    .within_limits_add(block)
+    .within_limits_subtract(tail)
     .checked_rem(block)
   {
     Some(zeros) => zeros,
@@ -46,7 +47,7 @@ pub(crate) fn padded<const BLOCK: usize, const LENGTH: usize>(
 
   let Ok(message) = fitted::<_, u128>(data.len());
   let bits = message.wrapping_mul(8).to_be_bytes();
-  let Ok(skipped) = index(WIDEST.saturating_sub(length));
+  let Ok(skipped) = index(WIDEST.within_limits_subtract(length));
 
   held.extend(bits.iter().skip(skipped));
 

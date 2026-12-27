@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_text_layout::{Attrs, AttrsList, Family, FamilyOwned};
 
 fn attrs(metadata: u32) -> Result<Attrs<'static>, console_core_never::Never> {
@@ -97,7 +98,7 @@ fn spans_preserve_defaults_and_handle_the_last_index() -> Result<(), Box<dyn std
     Ok(value) => value,
   });
   let Ok(()) = list.add_span(
-    u32::MAX.saturating_sub(3)..u32::MAX,
+    u32::MAX.within_limits_subtract(3)..u32::MAX,
     &match attrs(9) {
       Ok(value) => value,
     },
@@ -108,14 +109,14 @@ fn spans_preserve_defaults_and_handle_the_last_index() -> Result<(), Box<dyn std
       Ok(value) => value,
     },
   );
-  let Ok(before) = list.get_span(u32::MAX.saturating_sub(4));
-  let Ok(inside) = list.get_span(u32::MAX.saturating_sub(1));
+  let Ok(before) = list.get_span(u32::MAX.within_limits_subtract(4));
+  let Ok(inside) = list.get_span(u32::MAX.within_limits_subtract(1));
   let Ok(after) = list.get_span(u32::MAX);
   assert_eq!(
     (before.metadata, inside.metadata, after.metadata),
     (7, 9, 7)
   );
-  let Ok(right) = list.split_off(u32::MAX.saturating_sub(2));
+  let Ok(right) = list.split_off(u32::MAX.within_limits_subtract(2));
 
   let Ok(()) = assert_spans(&right, &[9, 9, 7]);
 

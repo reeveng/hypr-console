@@ -24,6 +24,7 @@
 //! it. B backs out one layer at a time: out of the writing, then out of the
 //! popups open on the page, and only then out of the book.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_application_books_reading::reading::Turn;
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -496,8 +497,8 @@ fn picked(state: Annotations, way: Turn, page: &Visible) -> Result<Annotations, 
   ) {
     (None, Turn::Forward) => blocks.first(),
     (None, Turn::Back) => blocks.last(),
-    (Some(at), Turn::Forward) => blocks.get(at.saturating_add(1)).or(blocks.get(at)),
-    (Some(at), Turn::Back) => blocks.get(at.saturating_sub(1)),
+    (Some(at), Turn::Forward) => blocks.get(at.within_limits_add(1)).or(blocks.get(at)),
+    (Some(at), Turn::Back) => blocks.get(at.within_limits_subtract(1)),
   };
 
   Ok(Annotations {
@@ -928,7 +929,7 @@ fn here(note: &Note, page: &Visible) -> Result<Here, Never> {
     (true, Some(lines_3), Mark::Handwriting { .. }) => lines_3.iter().any(|line| {
       line.block == note.spot.block
         && line.start <= note.spot.start
-        && note.spot.start < line.end.max(line.start.saturating_add(1))
+        && note.spot.start < line.end.max(line.start.within_limits_add(1))
     }),
   };
 
@@ -1062,6 +1063,7 @@ fn redone(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_core_state_machine::{run, run_from};
 
@@ -1122,7 +1124,7 @@ mod tests {
     let Ok(note) = noted(
       spot,
       Mark::Text {
-        end: spot.start.saturating_add(5),
+        end: spot.start.within_limits_add(5),
         text: String::new(),
         popup: Popup::Open,
       },
@@ -1510,7 +1512,7 @@ mod tests {
     assert_eq!(
       RAIL
         .iter()
-        .filter_map(|rail| match rail {
+        .flat_map(|rail| match rail {
           Rail::Tool(tool) => Some(*tool),
           Rail::Scope | Rail::Undo | Rail::Redo => None,
         })

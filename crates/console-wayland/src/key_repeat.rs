@@ -2,6 +2,9 @@
 //! A wait that falls behind the cadence emits at most one repeat.
 //! Count the initial deletion once. Only delivered repeats advance the count.
 
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::time::Instant;
 
 use console_core_never::Never;
@@ -78,7 +81,7 @@ impl Pace {
       Self::Steady => return Ok(interval),
       Self::Deleting { presses } => presses,
     };
-    *presses = presses.saturating_add(1);
+    *presses = presses.within_limits_add(1);
 
     Ok(match *presses {
       0..=9 => interval,
@@ -177,7 +180,7 @@ impl<S: Copy + PartialEq, T: Copy + PartialEq> SingleEffectMachine for Pressed<S
         None
       }
       Request::Release(source) => {
-        state = state.filter(|held| held.source != source);
+        state = state.reject(|held| held.source == source);
         None
       }
       Request::Stop => {
@@ -185,15 +188,15 @@ impl<S: Copy + PartialEq, T: Copy + PartialEq> SingleEffectMachine for Pressed<S
         None
       }
       Request::Wait(now) => {
-        state.map(|held| Effect::Wait(held.due.saturating_duration_since(now)))
+        state.map(|held| Effect::Wait(held.due.time_since_or_zero(now)))
       }
-      Request::Tick(now) => match state.filter(|held| now >= held.due) {
+      Request::Tick(now) => match state.reject(|held| now < held.due) {
         Some(mut held) => {
           let Ok(interval) = held.pace.next_interval(held.cadence.interval);
           let next = held
             .due
             .checked_add(interval)
-            .filter(|due| *due > now)
+            .reject(|due| *due <= now)
             .or_else(|| now.checked_add(interval));
           state = next.map(|due| Self { due, ..held });
           Some(Effect::Repeat(held.key))

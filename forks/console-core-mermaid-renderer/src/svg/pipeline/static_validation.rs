@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::resources::{RenderResourcePolicy, ResourceLimitId};
 use crate::{Error, Result};
 use cssparser::{
@@ -105,7 +107,7 @@ fn validate(
 
     for (iteration, node) in document
         .descendants()
-        .filter(crate::xml_dom::Node::is_element)
+        .reject(|item| !crate::xml_dom::Node::is_element(item))
         .enumerate()
     {
         checkpoint_loop(iteration, &mut checkpoint)?;
@@ -141,7 +143,7 @@ fn validate(
 
     for (node_iteration, node) in document
         .descendants()
-        .filter(crate::xml_dom::Node::is_element)
+        .reject(|item| !crate::xml_dom::Node::is_element(item))
         .enumerate()
     {
         checkpoint_loop(node_iteration, &mut checkpoint)?;
@@ -193,7 +195,7 @@ fn validate(
 
         for attribute in node.attributes() {
             checkpoint_loop(attribute_iteration, &mut checkpoint)?;
-            attribute_iteration = attribute_iteration.saturating_add(1);
+            attribute_iteration = attribute_iteration.within_limits_add(1);
             let name = attribute.name();
             let value = attribute.value();
 
@@ -335,7 +337,7 @@ fn validate_browser_reference_expansion(
 
     for (iteration, node) in document
         .descendants()
-        .filter(crate::xml_dom::Node::is_element)
+        .reject(|item| !crate::xml_dom::Node::is_element(item))
         .enumerate()
     {
         checkpoint_loop(iteration, &mut checkpoint)?;
@@ -778,7 +780,7 @@ impl<'a> StaticCssControl<'a> {
         }
 
         let iteration = self.iterations.get();
-        self.iterations.set(iteration.saturating_add(1));
+        self.iterations.set(iteration.within_limits_add(1));
 
         if iteration & 63 != 0 {
             return true;
@@ -1548,6 +1550,7 @@ fn static_validation_error(message: impl Into<String>) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsAdd;
     use super::*;
     use merman_model::{CancelReason, OperationControl, OperationPhase};
 
@@ -1612,7 +1615,7 @@ mod tests {
         let error = validate_root_layout_value_with_checkpoint(
             || validate_root_dimension("width", "not-a-length", 100.0),
             &mut || {
-                checkpoints = checkpoints.saturating_add(1);
+                checkpoints = checkpoints.within_limits_add(1);
                 if checkpoints == 2 {
                     Err(Error::Cancelled(merman_model::OperationCancelled {
                         phase: OperationPhase::Postprocess,

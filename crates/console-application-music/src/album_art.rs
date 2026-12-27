@@ -1,10 +1,12 @@
 //! Album covers are cached locally. Online lookup is an explicit user action.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
 use console_core_time::Duration;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -21,7 +23,7 @@ use console_core_state_machine::portable::run_shared;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
-use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
+use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
 use serde::{Deserialize, Serialize};
 
 use crate::albums::{Album, Key, release_id};
@@ -226,7 +228,7 @@ fn staged_thumbnail(staged: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> 
   let size = console_pictures::LocalPictureSources::run(console_pictures::measure(&path))
     .map_err(io::Error::other)?;
 
-  match size.filter(|size_2| size_2.width.max(size_2.height) <= 8192) {
+  match size.reject(|size_2| size_2.width.max(size_2.height) > 8192) {
     Some(console_core_geometry::Size { .. }) => {}
     None => return Ok(None),
   }
@@ -282,10 +284,10 @@ fn local_covers(
   let mut folders = BTreeMap::new();
 
   for album in albums {
-    for parent in album.tracks.iter().filter_map(|song| song.path.parent()) {
+    for parent in album.tracks.iter().flat_map(|song| song.path.parent()) {
       let owner = folders.entry(parent).or_insert(Some(&album.key));
 
-      match (*owner).filter(|key| *key == &album.key) {
+      match (*owner).reject(|key| *key != &album.key) {
         Some(Key::Release(_) | Key::Named { .. }) => {}
         None => *owner = None,
       }
@@ -336,7 +338,7 @@ fn local_image(
   files: &mut (impl FileSystem + Reader),
 ) -> Result<Option<Vec<u8>>, Never> {
   for song in &album.tracks {
-    let Ok(found) = console_music_service::art::picture(&song.path).run(files);
+    let Ok(found) = console_music_playback::art::picture(&song.path).run(files);
 
     match found {
       Some(picture) => return Ok(Some(picture)),
@@ -347,8 +349,8 @@ fn local_image(
   let album_folders = album
     .tracks
     .iter()
-    .filter_map(|song| song.path.parent())
-    .filter(|parent| folders.get(parent).copied() == Some(Some(&album.key)));
+    .flat_map(|song| song.path.parent())
+    .reject(|parent| folders.get(parent).copied() != Some(Some(&album.key)));
 
   for parent in album_folders {
     let Ok(found) = sidecar(parent, files);
@@ -373,7 +375,7 @@ fn sidecar(parent: &Path, files: &mut impl Reader) -> Result<Option<Vec<u8>>, Ne
     )]
     let candidate = parent.join(name);
     let bytes =
-      match console_core_atomic_writes::read_prefix(&candidate, MAX_ART.saturating_add(1))
+      match console_core_atomic_writes::read_prefix(&candidate, MAX_ART.within_limits_add(1))
         .run(files)
       {
         Ok(bytes) => bytes,
@@ -463,7 +465,7 @@ struct NamedRelease<'a> {
 }
 
 fn match_group(search: Search, wanted: NamedRelease<'_>) -> Result<Option<String>, Never> {
-  let mut matches = search.groups.into_iter().filter_map(|group| {
+  let mut matches = search.groups.into_iter().flat_map(|group| {
     let author: String = group
       .credit
       .into_iter()
@@ -520,7 +522,7 @@ fn request_slot(
   let previous = last_request(&lock, &stamp, files)?;
 
   let elapsed = previous.and_then(|last| {
-    let Ok(then) = console_operating_system_wall_clock_local::from_system_time(last);
+    let Ok(then) = console_operating_system::wall_clock::from_system_time(last);
     let Ok(age) = observed.elapsed_since(then);
 
     age
@@ -598,7 +600,7 @@ fn download(
 ) -> io::Result<Option<Vec<u8>>> {
   let budget = CaptureBudget {
     time: Duration::from_secs(22),
-    stdout_bytes: u64::from(MAX_ART).saturating_add(u64::from(RESPONSE_CODE_BYTES)),
+    stdout_bytes: u64::from(MAX_ART).within_limits_add(u64::from(RESPONSE_CODE_BYTES)),
     stderr_bytes: MAX_PROCESS_ERRORS,
   };
   let Ok(mut command) = Program::Curl.command();
@@ -629,7 +631,7 @@ fn download(
   let Ok(response_code_size) = console_core_number_conversion::index(RESPONSE_CODE_BYTES);
   let (body, code) = reply
     .stdout
-    .split_at_checked(reply.stdout.len().saturating_sub(response_code_size))
+    .split_at_checked(reply.stdout.len().within_limits_subtract(response_code_size))
     .ok_or_else(|| io::Error::other("album artwork request returned an invalid response"))?;
   let Ok(body_bytes) = console_core_number_conversion::fixed_index(body.len());
 
@@ -803,7 +805,7 @@ fn archive_cover(bytes: &[u8]) -> io::Result<Option<String>> {
     .or_else(|| name.strip_prefix("https://"));
   let url = match site.and_then(|site_2| site_2.split_once('/')) {
     Some(("coverartarchive.org" | "archive.org", _)) => site,
-    Some((host, _)) => site.filter(|_| host.ends_with(".archive.org")),
+    Some((host, _)) => site.reject(|_| !host.ends_with(".archive.org")),
     None => None,
   };
 
@@ -935,8 +937,8 @@ fn fallback_cover(
   let video = output
     .stdout
     .split(|byte| *byte == b'\n')
-    .filter(|line| !line.is_empty())
-    .filter_map(|line| match serde_json::from_slice::<Video>(line) {
+    .reject(|line| line.is_empty())
+    .flat_map(|line| match serde_json::from_slice::<Video>(line) {
       Ok(video) => Some(video),
       Err(fault) => {
         console_core_logging::debug!("could not decode an artwork search reply: {fault}");

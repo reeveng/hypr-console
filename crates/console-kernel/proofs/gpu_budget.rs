@@ -2,6 +2,8 @@
 //! per job include queued, running, and completed batches whose buffers are
 //! still retained. The driver reports release after the buffer protocol.
 
+use console_core_iteration::reject::*;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
   Interactive,
@@ -76,7 +78,7 @@ impl WorkItem {
       .slots
       .iter_mut()
       .flatten()
-      .filter(|r| r.state == State::Queued)
+      .reject(|r| r.state != State::Queued)
       .min_by_key(|r| r.id)?;
     first.state = State::Running;
     Some(first.id)

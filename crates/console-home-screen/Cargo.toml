@@ -18,6 +18,7 @@ name = "home-square"
 path = "src/bin/home-square.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-state-machine.workspace = true
 console-core-pointer.workspace = true
 console-core-time.workspace = true
@@ -33,10 +34,10 @@ console-core-walking.workspace = true
 console-compositor.workspace = true
 console-screen.workspace = true
 console-onscreen.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-applications.workspace = true
 console-core-places.workspace = true
-console-events.workspace = true
+console-events-client.workspace = true
 console-program-contract.workspace = true
 console-core-number-conversion.workspace = true
 console-panel-user-interface.workspace = true
@@ -45,7 +46,7 @@ console-core-shapes.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true
 console-program-lifetime.workspace = true
-rustix.workspace = true
+console-operating-system-descriptors.workspace = true
 
 [dev-dependencies]
 console-repository.workspace = true

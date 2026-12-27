@@ -34,6 +34,7 @@
 //! every rule can be asked of a machine that is not in the room -- including
 //! the machine this desktop has never run on, which is the one that matters.
 
+use console_core_iteration::reject::*;
 use console_bus::cli;
 use console_bus::messages::{Message, Value, Whom};
 use console_core_never::Never;
@@ -187,7 +188,7 @@ pub fn quoted_string(said: &str) -> Result<Option<&str>, Never> {
 pub fn one_said(said: &str) -> Result<Option<String>, Never> {
   let Ok(quoted) = quoted_string(said);
 
-  Ok(quoted.filter(|value| !value.is_empty()).map(str::to_owned))
+  Ok(quoted.reject(|value| value.is_empty()).map(str::to_owned))
 }
 
 pub const DEVICES: &str = "/proc/bus/input/devices";
@@ -264,8 +265,8 @@ impl Front {
     Ok(
       has
         .iter()
-        .filter(|said| said.starts_with(crate::vocabulary::BUTTON))
-        .filter(|said| !taken.contains(said.as_str()))
+        .reject(|said| !said.starts_with(crate::vocabulary::BUTTON))
+        .reject(|said| taken.contains(said.as_str()))
         .cloned()
         .collect(),
     )
@@ -277,7 +278,7 @@ pub fn capabilities(said: &str) -> Result<Option<BTreeSet<String>>, Never> {
     .split('"')
     .skip(1)
     .step_by(2)
-    .filter(|said_2| !said_2.trim().is_empty())
+    .reject(|said_2| said_2.trim().is_empty())
     .map(str::to_string)
     .collect();
 

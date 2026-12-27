@@ -16,6 +16,8 @@ License: ISC.
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 extern crate alloc;
 
 #[cfg(any(feature = "std", test))]
@@ -202,7 +204,7 @@ fn print_children(parent: Node, depth: u64, f: &mut fmt::Formatter) -> Result<()
     .collect();
   let Ok(nodes) = parent.doc.nodes.len();
 
-  for _event in 0..nodes.saturating_mul(3) {
+  for _event in 0..nodes.within_limits_multiply(3) {
     let frame = match pending.pop() {
       Some(frame) => frame,
       None => break,
@@ -242,7 +244,7 @@ fn print_node<'a, 'input>(
   writeln_indented(depth, f, format_args!("    tag_name: {tag_name:?}"))?;
   let Ok(attributes) = node.attributes();
   let Ok(namespaces) = node.namespaces();
-  let field_depth = depth.saturating_add(1);
+  let field_depth = depth.within_limits_add(1);
   print_into_iter("attributes", attributes, field_depth, f)?;
   print_into_iter("namespaces", namespaces, field_depth, f)?;
   pending.push(PrintFrame::ElementEnd(depth));
@@ -254,7 +256,7 @@ fn print_node<'a, 'input>(
       writeln_indented(depth, f, format_args!("    children: ["))?;
       pending.push(PrintFrame::ChildrenEnd(depth));
       let Ok(children) = node.children();
-      let child_depth = depth.saturating_add(2);
+      let child_depth = depth.within_limits_add(2);
       pending.extend(
         children
           .rev()
@@ -373,7 +375,7 @@ impl NodeId {
   }
 
   pub fn get(self) -> core::result::Result<u32, console_core_never::Never> {
-    Ok(self.0.get().saturating_sub(1))
+    Ok(self.0.get().within_limits_subtract(1))
   }
 
   pub fn position(self) -> core::result::Result<u64, console_core_never::Never> {
@@ -708,7 +710,7 @@ impl<'input> Namespaces<'input> {
       .find_map(|idx| {
         let Ok(namespace) = self.get(*idx);
 
-        namespace.filter(|value| value.name == prefix)
+        namespace.reject(|value| value.name != prefix)
       });
 
     Ok(match matching {
@@ -1228,7 +1230,7 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
       node
     });
 
-    Ok(next.filter(|node| node.d.prev_sibling == Some(self.id)))
+    Ok(next.reject(|node| node.d.prev_sibling != Some(self.id)))
   }
 
   pub fn next_sibling_element(

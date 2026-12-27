@@ -1,5 +1,6 @@
 //! Read a Windows file from a fixed offset, advancing the offset after a short read.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::fs::File;
 use std::io::{self, Read};
 
@@ -25,7 +26,7 @@ impl Read for Positioned<'_> {
     let wide =
       u64::try_from(count).map_err(|_too_wide| io::Error::from(io::ErrorKind::InvalidInput))?;
 
-    self.offset = self.offset.saturating_add(wide);
+    self.offset = self.offset.within_limits_add(wide);
 
     Ok(count)
   }

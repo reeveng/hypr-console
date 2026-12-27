@@ -192,7 +192,7 @@ pub fn respond(
       };
       Some(reply)
     }
-    FromGreeter::Fingerprint | FromGreeter::Terminal => None,
+    FromGreeter::Ready | FromGreeter::Fingerprint | FromGreeter::Terminal => None,
   })
 }
 
@@ -305,21 +305,19 @@ mod tests {
   }
 
   #[test]
-  fn asking_for_a_terminal_over_a_locked_session_is_not_answered()
-  -> Result<(), Box<dyn std::error::Error>> {
+  fn only_login_attempts_get_a_pattern_response() -> Result<(), Box<dyn std::error::Error>> {
     let aec = stored_pattern::hashed("aec")?;
-    let Ok(answer) = respond(
-      &FromGreeter::Terminal,
-      Some(&aec),
-      &mut PatternAttempts::default(),
-      {
-        let Ok(now) =
-          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-        now
-      },
-    );
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let mut attempts = PatternAttempts::default();
 
-    assert_eq!(answer, None);
+    for message in [
+      FromGreeter::Ready,
+      FromGreeter::Fingerprint,
+      FromGreeter::Terminal,
+    ] {
+      assert_eq!(respond(&message, Some(&aec), &mut attempts, now), Ok(None));
+    }
 
     Ok(())
   }

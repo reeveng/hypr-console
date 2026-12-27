@@ -14,6 +14,7 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#Resolving_Weak_Types>
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 
 use console_core_never::Never;
@@ -237,7 +238,7 @@ impl Weak {
       Some(character) => {
         let Ok(width) = fitted::<_, u32>(character.len_utf8());
         let after = Place {
-          position: place.position.saturating_add(width),
+          position: place.position.within_limits_add(width),
           run: place.run,
         };
         let Ok(next_class) = next_retained(sequence, after, processing);
@@ -285,7 +286,7 @@ impl Weak {
         }
       }
       None => {
-        let Ok(previous) = at(processing, place.position.saturating_sub(1));
+        let Ok(previous) = at(processing, place.position.within_limits_subtract(1));
 
         match previous {
           Some(class) => put(processing, place.position, class),
@@ -303,7 +304,7 @@ fn next_retained(
 ) -> Result<BidiClass, Never> {
   let Ok(onwards) = forwards_from(&sequence.runs, after);
   let found = onwards
-    .filter_map(|position| match at(processing, position) {
+    .flat_map(|position| match at(processing, position) {
       Ok(found) => found,
     })
     .find(|&class| retention(class) == Ok(Retention::Retained));

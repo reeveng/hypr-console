@@ -1,6 +1,8 @@
 //! A move or erase is a single transaction over the related records. Keep
 //! the original fields of each record until every replacement is ready.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
   Document, Drawing, Error, Fields, RawValue, Record, object, optional, required, to_raw_value,
 };
@@ -62,7 +64,7 @@ impl Links {
   fn touches(&self, names: &BTreeSet<&str>) -> Result<Option<()>, Never> {
     let found = [&self.container, &self.frame, &self.start, &self.end]
       .into_iter()
-      .filter_map(|id| id.as_deref())
+      .flat_map(|id| id.as_deref())
       .chain(self.bound.iter().map(String::as_str))
       .any(|id| names.contains(id));
     Ok(found.then_some(()))
@@ -322,7 +324,7 @@ fn detach(fields: &mut Fields, links: &Links, names: &BTreeSet<&str>) -> Result<
     ("startBinding", &links.start),
     ("endBinding", &links.end),
   ] {
-    for _name in id.iter().filter(|name| names.contains(name.as_str())) {
+    for _name in id.iter().reject(|name| !names.contains(name.as_str())) {
       set(fields, key, &())?;
     }
   }
@@ -332,7 +334,7 @@ fn detach(fields: &mut Fields, links: &Links, names: &BTreeSet<&str>) -> Result<
     .into_iter()
     .flatten()
     .zip(&links.bound)
-    .filter_map(|(reference, id)| (!names.contains(id.as_str())).then_some(reference))
+    .flat_map(|(reference, id)| (!names.contains(id.as_str())).then_some(reference))
     .collect();
 
   match links.bound.len().cmp(&remaining.len()) {
@@ -347,8 +349,8 @@ fn detach(fields: &mut Fields, links: &Links, names: &BTreeSet<&str>) -> Result<
 
 pub(super) fn translate(fields: &mut Fields, [a, b]: [Point<i32>; 2]) -> Result<(), Error> {
   for (key, delta) in [
-    ("x", b.x.saturating_sub(a.x)),
-    ("y", b.y.saturating_sub(a.y)),
+    ("x", b.x.within_limits_subtract(a.x)),
+    ("y", b.y.within_limits_subtract(a.y)),
   ] {
     let coordinate = required::<f64>(fields, key)?;
     set(fields, key, &(coordinate + f64::from(delta)))?;
@@ -429,8 +431,8 @@ fn stretch(
   let [px, py] = *endpoint;
   let (dx, dy) = match operation {
     Operation::Move([a, b]) => (
-      f64::from(b.x.saturating_sub(a.x)),
-      f64::from(b.y.saturating_sub(a.y)),
+      f64::from(b.x.within_limits_subtract(a.x)),
+      f64::from(b.y.within_limits_subtract(a.y)),
     ),
     Operation::Resize(scale) => {
       let at = Point {

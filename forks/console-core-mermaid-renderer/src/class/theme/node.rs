@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagram_theme::{
@@ -73,7 +75,7 @@ impl ClassNodePaintBinding {
     ) -> Option<(usize, &'a str)> {
         paint
             .as_ref()
-            .filter(|_| !source_owned)
+            .reject(|_| source_owned)
             .map(|paint_2| (paint_2.rule_index, paint_2.css.as_str()))
     }
 }
@@ -199,7 +201,7 @@ impl ClassNodeThemePlan {
     #[must_use]
     pub(super) fn paint(&self, ordinal: usize) -> &ClassNodePaintBinding {
         self.ordinal_paints
-            .get(ordinal.saturating_sub(1))
+            .get(ordinal.within_limits_subtract(1))
             .unwrap_or(&self.static_paints)
     }
 

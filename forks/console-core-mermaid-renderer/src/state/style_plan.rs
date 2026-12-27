@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use indexmap::IndexMap;
 use merman_model::families::state::{
     StateDiagramRenderEdge, StateDiagramRenderModel, StateDiagramRenderNode, StateStyleClass,
@@ -1350,7 +1351,7 @@ impl StateStylePlan {
     pub(crate) fn expected_native_filter_application_count(&self) -> usize {
         self.nodes
             .values()
-            .filter_map(StateNodeStylePlan::effect)
+            .flat_map(StateNodeStylePlan::effect)
             .count()
     }
 
@@ -1573,7 +1574,7 @@ impl StateThemeEvidenceBuilder<'_> {
 
         let properties = style
             .winner_rule_properties()
-            .filter_map(|(property, origin)| {
+            .flat_map(|(property, origin)| {
                 let outcome = match property {
                     ResolvedStyleProperty::Typography(ThemeTypographyProperty::FontSize) => {
                         if self
@@ -1805,7 +1806,7 @@ impl StateThemeEvidenceBuilder<'_> {
         self.suppressed_effect_bindings.extend(
             theme
                 .effect_bindings()
-                .filter(|binding| binding.target() == target)
+                .reject(|binding| binding.target() != target)
                 .map(StateEffectBindingKey::from_binding),
         );
     }
@@ -2533,7 +2534,7 @@ fn prepare_class_declarations(
     raw_declarations
         .iter()
         .enumerate()
-        .filter_map(|(declaration_ordinal, raw)| {
+        .flat_map(|(declaration_ordinal, raw)| {
             let provenance = SourceStyleProvenance::generated_class_css(
                 class.id.clone(),
                 channel,
@@ -2794,7 +2795,7 @@ fn prepare_node(
         .css_classes
         .split_whitespace()
         .enumerate()
-        .filter_map(|(assignment_ordinal, class_id)| {
+        .flat_map(|(assignment_ordinal, class_id)| {
             let (source_ordinal, _, class) = classes.get_full(class_id)?;
             let assignment_ordinal = (!(class_id == "node" && structural_node_class.is_some()))
                 .then_some(assignment_ordinal);
@@ -2883,7 +2884,7 @@ fn prepare_node(
         .label_style
         .split(';')
         .map(str::trim)
-        .filter(|raw| !raw.is_empty())
+        .reject(|raw| raw.is_empty())
         .enumerate()
     {
         let parsed = PreparedSourceStyleDeclaration::parse(raw);
@@ -3309,7 +3310,7 @@ fn classic_stroke_paint_width(
     stroke_width_override: Option<f64>,
 ) -> f64 {
     let stroke_width = stroke_width_override
-        .filter(|value| value.is_finite() && *value >= 0.0)
+        .reject(|value| !value.is_finite() || !(*value >= 0.0))
         .unwrap_or_else(|| compatibility.classic_stroke_width_value());
     let stroke = stroke_override.unwrap_or(compatibility.state_border.as_str());
 
@@ -3775,11 +3776,11 @@ fn hidden_state_prefixes(model: &StateDiagramRenderModel) -> Vec<String> {
     model
         .states
         .iter()
-        .filter_map(|(id, state)| {
+        .flat_map(|(id, state)| {
             state
                 .note
                 .as_ref()
-                .filter(|note| !note.text.trim().is_empty() && note.position.is_none())
+                .reject(|note| note.text.trim().is_empty() || note.position.is_some())
                 .map(|_| id.clone())
         })
         .collect()
@@ -4279,7 +4280,7 @@ fn compact_filtered_style_attr(
 ) -> String {
     declarations
         .values()
-        .filter(|declaration| include(declaration.property.trim()))
+        .reject(|declaration| !include(declaration.property.trim()))
         .map(|declaration| {
             format!(
                 "{}:{} !important",

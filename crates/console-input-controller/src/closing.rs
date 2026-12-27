@@ -15,6 +15,7 @@
 //! from before it closed, because by the time the compositor says it closed
 //! it may no longer answer for it.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 
 use console_compositor::Window;
@@ -35,45 +36,37 @@ pub fn goes_to(
   open: &[Window],
   closed: &str,
 ) -> Result<Option<i64>, Never> {
-  let front_3 = match (was_on, front) {
-    (Some(previous), Some(visible @ 1..)) => match previous.cmp(&visible) {
-      core::cmp::Ordering::Equal => visible,
-      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Ok(None),
-    },
-    (None, _) | (_, None | Some(..=0)) => return Ok(None),
+  let Ok(front_3) = same_front(was_on, front);
+  let front_3_3 = match front_3 {
+    Some(front_3_2) => front_3_2,
+    None => return Ok(None),
   };
 
   let others: Vec<i64> = open
     .iter()
-    .filter(|window| window.address != closed && window.workspace > 0)
+    .reject(|window| window.address == closed || window.workspace <= 0)
     .map(|window| window.workspace)
     .collect();
 
-  let before = others.iter().copied().filter(|id| *id < front_3).max();
-  let after = others.iter().copied().filter(|id| *id > front_3).min();
+  let before = others.iter().copied().reject(|id| *id >= front_3_3).max();
+  let after = others.iter().copied().reject(|id| *id <= front_3_3).min();
 
-  Ok(match Membership::from(others.contains(&front_3)) {
-    Membership::Included => None,
-    Membership::Excluded => before.or(after),
+  Ok(before.or(after).reject(|_| others.contains(&front_3_3)))
+}
+
+fn same_front(was_on: Option<i64>, front: Option<i64>) -> Result<Option<i64>, Never> {
+  Ok(match (was_on, front) {
+    (Some(previous), Some(visible @ 1..)) => match previous.cmp(&visible) {
+      core::cmp::Ordering::Equal => Some(visible),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => None,
+    },
+    (None, _) | (_, None | Some(..=0)) => None,
   })
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   use console_compositor::{Filling, Floating, Pinned};
@@ -120,7 +113,7 @@ mod tests {
     let Ok(five) = five();
     let open: Vec<Window> = five
       .into_iter()
-      .filter(|window| window.address != "0x4")
+      .reject(|window| window.address == "0x4")
       .collect();
 
     assert_eq!(goes_to(Some(4), Some(4), &open, "0x4"), Ok(Some(3)));

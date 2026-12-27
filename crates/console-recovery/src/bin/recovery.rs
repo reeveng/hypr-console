@@ -20,11 +20,11 @@ use console_concurrency::{Effect, HostWorkers, Worker, Workers};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_input_event_devices::presses::ButtonPress;
-use console_operating_system_linux::input::LocalInput;
-use console_operating_system_linux::input::device::INPUT;
-use console_operating_system_linux::input::devices::{Devices, Ready};
-use console_operating_system_linux::latch::{self, Latch, LocalWakeups};
-use console_operating_system_linux::program_runtime::{
+use console_operating_system::input::LocalInput;
+use console_operating_system::input::device::INPUT;
+use console_operating_system::input::devices::{Devices, Ready};
+use console_operating_system::latch::{self, Latch, LocalWakeups};
+use console_operating_system::program_runtime::{
   Clock, Delivery, Interpreter, Subscribed, Tell, run,
 };
 use console_program_contract::{Event, Exit};
@@ -115,7 +115,7 @@ fn forward_presses(
   tell: &Tell<ButtonPress>,
 ) -> Result<(), Never> {
   let _ended = console_core_iteration::iterate(devices, |mut devices_2| {
-    let woke = match console_operating_system_linux::Effect::run(
+    let woke = match console_operating_system::Effect::run(
       Devices::wait(Some(stop.as_fd()), None),
       &mut devices_2,
     ) {
@@ -185,15 +185,14 @@ fn main() -> ExitCode {
     }
   };
 
-  let mut console = Console {
+  let console = Console {
     devices: Some(devices),
     listener: None,
     said: Readiness::NotYet,
   };
-  let Ok(ended) = console_operating_system_linux::Effect::run(
-    run::<Recovery, Console>("recovery", &()),
-    &mut console,
-  );
+  let Ok(ended) = run::<Recovery, Console>("recovery", &())
+    .provide_service(console)
+    .run(&mut ());
 
   ended
 }

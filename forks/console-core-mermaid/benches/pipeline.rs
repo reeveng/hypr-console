@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use merman::model::ManagedJson;
 use merman::svg::{LayoutOptions, RenderResourcePolicy, SvgDebugOptions, SvgRenderOptions};
@@ -80,7 +81,7 @@ fn svg_output_identity(svg: &str) -> OutputIdentity {
     );
     let element_count = document
         .descendants()
-        .filter(|node| node.is_element())
+        .reject(|node| !node.is_element())
         .count();
     output_identity("svg", svg.as_bytes(), Some(element_count))
 }

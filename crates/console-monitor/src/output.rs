@@ -1,5 +1,8 @@
 //! Logical display geometry and projection onto a physical pixel grid.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
@@ -96,8 +99,8 @@ impl Bounds {
     Ok(Self {
       left,
       top,
-      right: left.saturating_add(i64::from(size.width)),
-      bottom: top.saturating_add(i64::from(size.height)),
+      right: left.within_limits_add(i64::from(size.width)),
+      bottom: top.within_limits_add(i64::from(size.height)),
     })
   }
 
@@ -226,7 +229,7 @@ fn next_automatic_position(
   for &blocker in blockers {
     let current = Bounds {
       left,
-      right: left.saturating_add(width),
+      right: left.within_limits_add(width),
       top: 0,
       bottom: height,
     };
@@ -239,20 +242,20 @@ fn next_automatic_position(
   }
 
   let Ok(x) = fitted(left);
-  Ok((x, left.saturating_add(width)))
+  Ok((x, left.within_limits_add(width)))
 }
 
 pub fn nearest_point(
   position: Point<i32>,
   outputs: impl IntoIterator<Item = Rectangle<i32>>,
 ) -> Result<Option<Point<i32>>, Never> {
-  let candidates = outputs.into_iter().filter_map(|area| {
+  let candidates = outputs.into_iter().flat_map(|area| {
     let Ok(end) = area.end();
 
     match (area.origin.x.cmp(&end.x), area.origin.y.cmp(&end.y)) {
       (Ordering::Less, Ordering::Less) => Some(Point {
-        x: position.x.clamp(area.origin.x, end.x.saturating_sub(1)),
-        y: position.y.clamp(area.origin.y, end.y.saturating_sub(1)),
+        x: position.x.clamp(area.origin.x, end.x.within_limits_subtract(1)),
+        y: position.y.clamp(area.origin.y, end.y.within_limits_subtract(1)),
       }),
       (Ordering::Equal | Ordering::Greater, _)
       | (Ordering::Less, Ordering::Equal | Ordering::Greater) => None,
@@ -263,7 +266,7 @@ pub fn nearest_point(
     let x = u64::from(point.x.abs_diff(position.x));
     let y = u64::from(point.y.abs_diff(position.y));
 
-    x.saturating_mul(x).saturating_add(y.saturating_mul(y))
+    x.within_limits_multiply(x).within_limits_add(y.within_limits_multiply(y))
   }))
 }
 
@@ -295,10 +298,10 @@ impl DisplayScale {
 
   fn logical(self, pixels: u32) -> Result<u32, Never> {
     let percent = u64::from(self.0);
-    let requested = u64::from(pixels).saturating_mul(100);
+    let requested = u64::from(pixels).within_limits_multiply(100);
     let rounded = requested
-      .saturating_add(percent.saturating_div(2))
-      .saturating_div(percent);
+      .within_limits_add(percent.within_limits_divide(2))
+      .within_limits_divide(percent);
     let Ok(units) = fitted::<u64, u32>(rounded);
 
     Ok(match pixels {
@@ -376,7 +379,7 @@ impl AxisProjection {
   pub fn edge(&self, coordinate: i32) -> Result<i64, Never> {
     Ok(
       i64::from(coordinate)
-        .saturating_mul(i64::from(self.pixels))
+        .within_limits_multiply(i64::from(self.pixels))
         .div_euclid(i64::from(self.logical.max(1))),
     )
   }

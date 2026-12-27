@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::error::Error;
 
 use console_core_geometry::Size;
@@ -104,7 +105,7 @@ fn a_file_that_is_not_a_gif_says_so() {
 fn a_file_cut_short_is_refused_rather_than_drawn_in_part() -> Result<(), Box<dyn Error>> {
   let (_, gif, _) = fixture!("global");
 
-  for cut in [4, 12, 40, 200, gif.len().saturating_sub(20)] {
+  for cut in [4, 12, 40, 200, gif.len().within_limits_subtract(20)] {
     let short = gif
       .get(..cut)
       .ok_or("the fixture ends before the truncation point")?;

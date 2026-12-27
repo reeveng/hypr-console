@@ -2,6 +2,7 @@
 //! Window IDs and the output rectangle are supplied by the compositor.
 //! Moving a visible workspace to another output exchanges the two views.
 
+use console_core_iteration::reject::*;
 use crate::workspace::Beside;
 use crate::{BranchChange, LayoutError, Tile, Workspace};
 use alloc::{
@@ -452,7 +453,7 @@ impl Workspaces {
 
     match self.selection {
       OutputSelection::Parked(parked) => {
-        let restore = previous.filter(|view| view.active != self.current.active);
+        let restore = previous.reject(|view| view.active == self.current.active);
 
         match restore {
           Some(view) => {
@@ -463,7 +464,7 @@ impl Workspaces {
               .current
               .special
               .take()
-              .filter(|workspace| self.groups.contains_key(workspace));
+              .reject(|workspace| !self.groups.contains_key(workspace));
           }
           None => {}
         }
@@ -474,17 +475,17 @@ impl Workspaces {
       OutputSelection::Connected(_) => {}
     }
 
-    let restore = previous.filter(|view| {
+    let restore = previous.reject(|view| {
       let Ok(owner) = self.workspace_output(&view.active);
-      owner.is_none()
+      owner.is_some()
     });
 
     match restore {
       Some(mut view) => {
         let Ok(_group) = open_group(&mut self.groups, view.active.clone());
-        view.special = view.special.filter(|workspace| {
+        view.special = view.special.reject(|workspace| {
           let Ok(owner) = self.workspace_output(workspace);
-          owner.is_none() && self.groups.contains_key(workspace)
+          owner.is_some() || !self.groups.contains_key(workspace)
         });
         let _stored = self.other_outputs.insert(id, view);
         return Ok(());
@@ -494,7 +495,7 @@ impl Workspaces {
 
     let available = (1..=u32::MAX).find_map(|number| {
       let Ok(workspace) = WorkspaceId::numbered(number);
-      workspace.filter(|candidate| !self.groups.contains_key(candidate))
+      workspace.reject(|candidate| self.groups.contains_key(candidate))
     });
     let workspace = available.ok_or(AttachError::NoWorkspace)?;
 
@@ -759,7 +760,7 @@ impl Workspaces {
       .ok_or(Rejected::UnknownWindow)?;
     let next = match mode {
       WindowMode::Fullscreen => Some(window),
-      WindowMode::Tiled => group.fullscreen.filter(|id| *id != window),
+      WindowMode::Tiled => group.fullscreen.reject(|id| *id == window),
     };
 
     match group.fullscreen.cmp(&next) {
@@ -908,12 +909,12 @@ impl Workspaces {
     match WorkspaceOccupancy::from(self.membership.values().any(|id| id == workspace)) {
       WorkspaceOccupancy::Empty => {
         let _empty = self.groups.remove(workspace);
-        self.current.special = self.current.special.take().filter(|id| id != workspace);
+        self.current.special = self.current.special.take().reject(|id| id == workspace);
 
         for view in self
           .other_outputs
           .values_mut()
-          .filter(|view| view.special.as_ref() == Some(workspace))
+          .reject(|view| view.special.as_ref() != Some(workspace))
         {
           view.special = None;
         }
@@ -1303,7 +1304,7 @@ pub fn neighbor(
       0.0,
     ))
   };
-  let candidate = tiles.filter_map(rank).min_by(|left, right| {
+  let candidate = tiles.flat_map(rank).min_by(|left, right| {
     left
       .1
       .cmp(&right.1)

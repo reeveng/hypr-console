@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-state")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -55,8 +56,8 @@ fn state_html_entity_break_spelling_remains_one_visible_line() {
         .expect("State node label");
     let visible: String = label
         .descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect();
     assert_eq!(visible, "A<br/>B");
     assert!(!label.descendants().any(|node| node.has_tag_name("br")));

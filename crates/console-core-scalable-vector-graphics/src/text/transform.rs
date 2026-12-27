@@ -52,51 +52,76 @@ impl Iterator for PathCubics<'_> {
   type Item = kurbo::CubicBez;
 
   fn next(&mut self) -> Option<Self::Item> {
-    use console_core_paths::PathSegment;
+    for segment in self.segments.by_ref() {
+      let Ok(curve) = cubic_segment(&mut self.previous, &mut self.subpath_start, &segment);
 
-    for segment in &mut self.segments {
-      let Ok(start) = kurbo_point(self.previous);
-      let curve = match segment {
-        PathSegment::MoveTo(point) => {
-          self.subpath_start = point;
-          self.previous = point;
-          continue;
-        }
-        PathSegment::LineTo(point) => {
-          let Ok(end) = kurbo_point(point);
-          let Ok(line) = cubic_line(kurbo::Line::new(start, end));
-
-          line
-        }
-        PathSegment::QuadTo(control, point) => {
-          let Ok(control_2) = kurbo_point(control);
-          let Ok(end) = kurbo_point(point);
-
-          kurbo::QuadBez::new(start, control_2, end).raise()
-        }
-        PathSegment::CubicTo(first, second, point) => {
-          let Ok(first_control) = kurbo_point(first);
-          let Ok(second_control) = kurbo_point(second);
-          let Ok(end) = kurbo_point(point);
-
-          kurbo::CubicBez::new(start, first_control, second_control, end)
-        }
-        PathSegment::Close => {
-          let Ok(end) = kurbo_point(self.subpath_start);
-          let Ok(line) = cubic_line(kurbo::Line::new(start, end));
-
-          line
-        }
-      };
-      let Ok(x) = console_core_number_conversion::nearest_f32_from_f64(curve.p3.x);
-      let Ok(y) = console_core_number_conversion::nearest_f32_from_f64(curve.p3.y);
-      self.previous = console_core_paths::Point { x, y };
-
-      return Some(curve);
+      match curve {
+        Some(cubic) => return Some(cubic),
+        None => {}
+      }
     }
 
     None
   }
+}
+
+fn cubic_segment(
+  previous: &mut console_core_paths::Point,
+  subpath_start: &mut console_core_paths::Point,
+  segment: &console_core_paths::PathSegment,
+) -> core::result::Result<Option<kurbo::CubicBez>, console_core_never::Never> {
+  use console_core_paths::PathSegment;
+
+  let Ok(start) = kurbo_point(*previous);
+
+  match segment {
+    PathSegment::MoveTo(point) => {
+      *subpath_start = *point;
+      *previous = *point;
+      Ok(None)
+    }
+    PathSegment::LineTo(point) => {
+      let Ok(end) = kurbo_point(*point);
+      let Ok(line) = cubic_line(kurbo::Line::new(start, end));
+      let Ok(()) = remember_curve_end(previous, line);
+
+      Ok(Some(line))
+    }
+    PathSegment::QuadTo(control, point) => {
+      let Ok(control_2) = kurbo_point(*control);
+      let Ok(end) = kurbo_point(*point);
+      let curve = kurbo::QuadBez::new(start, control_2, end).raise();
+      let Ok(()) = remember_curve_end(previous, curve);
+
+      Ok(Some(curve))
+    }
+    PathSegment::CubicTo(first, second, point) => {
+      let Ok(first_control) = kurbo_point(*first);
+      let Ok(second_control) = kurbo_point(*second);
+      let Ok(end) = kurbo_point(*point);
+      let curve = kurbo::CubicBez::new(start, first_control, second_control, end);
+      let Ok(()) = remember_curve_end(previous, curve);
+
+      Ok(Some(curve))
+    }
+    PathSegment::Close => {
+      let Ok(end) = kurbo_point(*subpath_start);
+      let Ok(line) = cubic_line(kurbo::Line::new(start, end));
+      let Ok(()) = remember_curve_end(previous, line);
+
+      Ok(Some(line))
+    }
+  }
+}
+
+fn remember_curve_end(
+  previous: &mut console_core_paths::Point,
+  curve: kurbo::CubicBez,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(x) = console_core_number_conversion::nearest_f32_from_f64(curve.p3.x);
+  let Ok(y) = console_core_number_conversion::nearest_f32_from_f64(curve.p3.y);
+  *previous = console_core_paths::Point { x, y };
+  Ok(())
 }
 
 fn kurbo_point(

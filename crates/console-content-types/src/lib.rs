@@ -33,6 +33,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
@@ -72,6 +74,9 @@ impl MimeType {
   pub const XHTML: Self = Self(Cow::Borrowed("application/xhtml+xml"));
   pub const PLAIN_TEXT: Self = Self(Cow::Borrowed("text/plain"));
   pub const TEXT_WILDCARD: Self = Self(Cow::Borrowed("text/*"));
+  pub const MAILTO_HANDLER: Self = Self(Cow::Borrowed("x-scheme-handler/mailto"));
+  pub const MAIL_MESSAGE: Self = Self(Cow::Borrowed("message/rfc822"));
+  pub const CALENDAR: Self = Self(Cow::Borrowed("text/calendar"));
   pub const HTTPS_HANDLER: Self = Self(Cow::Borrowed("x-scheme-handler/https"));
   pub const HTTP_HANDLER: Self = Self(Cow::Borrowed("x-scheme-handler/http"));
   pub const VIDEO_MP4: Self = Self(Cow::Borrowed("video/mp4"));
@@ -93,10 +98,10 @@ impl MimeType {
   pub const DIRECTORY: Self = Self(Cow::Borrowed("inode/directory"));
 
   pub fn parse(written: &str) -> Result<Option<Self>, Never> {
-    let parts = written.split_once('/').filter(|(family, subtype)| {
-      !family.is_empty()
-        && !subtype.is_empty()
-        && family.bytes().chain(subtype.bytes()).all(|byte| {
+    let parts = written.split_once('/').reject(|(family, subtype)| {
+      family.is_empty()
+        || subtype.is_empty()
+        || !family.bytes().chain(subtype.bytes()).all(|byte| {
           matches!(
             byte,
             b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9' |
@@ -220,12 +225,12 @@ impl Table {
     let named = self
       .named
       .get(name)
-      .filter(|found| found.letters == Letters::AsWritten)
+      .reject(|found| found.letters != Letters::AsWritten)
       .or_else(|| {
         self
           .named
           .get(&folded)
-          .filter(|found| found.letters == Letters::Folded)
+          .reject(|found| found.letters != Letters::Folded)
       });
 
     match named {
@@ -366,7 +371,7 @@ impl Table {
       let wild = glob_3.contains(['*', '?', '[']);
       let ending = glob_3
         .strip_prefix(AN_ENDING)
-        .filter(|rest| !rest.contains(['*', '?', '[']));
+        .reject(|rest| rest.contains(['*', '?', '[']));
 
       match (wild, ending) {
         (false, _) => {

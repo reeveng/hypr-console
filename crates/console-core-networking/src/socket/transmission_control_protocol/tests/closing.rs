@@ -470,7 +470,7 @@ fn test_time_wait_retransmit() {
     s.timer,
     Timer::Close {
       expires_at: {
-        let Ok(deadline) = instant.saturating_add(CLOSE_DELAY);
+        let Ok(deadline) = instant.within_limits_add(CLOSE_DELAY);
         deadline
       }
     }

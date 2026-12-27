@@ -1,5 +1,7 @@
 //! Flowchart route ownership around the shared ELK terminal-channel pass.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use super::ClippedEdgeRoute;
 use crate::elk_terminal_jogs::TerminalRoute;
 use crate::model::{LayoutLabel, LayoutPoint};
@@ -59,7 +61,7 @@ pub(in crate::svg::parity::flowchart) fn separate_edge_labels<'a>(
     endpoints: impl Iterator<Item = (&'a str, &'a str, bool)>,
     work: &OperationWorkMeter,
 ) -> crate::Result<()> {
-    work.charge(routes.len().saturating_mul(2))?;
+    work.charge(routes.len().within_limits_multiply(2))?;
 
     for route in routes.iter_mut() {
         match route.label.as_mut() {
@@ -75,7 +77,7 @@ pub(in crate::svg::parity::flowchart) fn separate_edge_labels<'a>(
         endpoints
             .zip(routes.iter_mut())
             .map(|((from, to, has_label), route)| {
-                (from, to, route.label.as_mut().filter(|_| has_label))
+                (from, to, route.label.as_mut().reject(|_| !has_label))
             }),
         |units| work.charge(units).map_err(Into::into),
     );

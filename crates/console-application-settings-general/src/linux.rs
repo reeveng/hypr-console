@@ -108,7 +108,7 @@ impl General for Linux {
   fn save_workspace(assignment: &Assignment) -> Result<(), Never> {
     let mut services = (
       console_compositor::quick_workspace::LocalWorkspace::default(),
-      console_notifications::LocalNotifications::default(),
+      console_notifications_client::LocalNotifications::default(),
     );
     console_compositor::Effect::run(crate::quick_workspace::save(assignment), &mut services)
   }

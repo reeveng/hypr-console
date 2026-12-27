@@ -1,4 +1,6 @@
 //! Propagate setup failures to the Rust test harness as one edit per test.
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use clippy_utils::{is_test_function, sym, visitors::for_each_expr_without_closures};
 use rustc_hir::{
   AttrArgs, Attribute, Block, Body, Expr, ExprKind, FnDecl, FnRetTy, HirId, Node, StmtKind,
@@ -160,9 +162,9 @@ pub(super) fn supported_source(cx: &LateContext<'_>, block: &Block<'_>, source: 
   let formatting: HashSet<_> = block
     .stmts
     .iter()
-    .filter(|statement| matches!(statement.kind, StmtKind::Let(_)))
+    .reject(|statement| !matches!(statement.kind, StmtKind::Let(_)))
     .flat_map(|statement| cx.tcx.hir_attrs(statement.hir_id))
-    .filter_map(|attribute| {
+    .flat_map(|attribute| {
       let Attribute::Unparsed(attribute) = attribute else {
         return None;
       };
@@ -205,12 +207,12 @@ pub(super) fn signature_edits(
   let statement_indent = block
     .stmts
     .iter()
-    .filter(|statement| !statement.span.from_expansion())
-    .filter_map(|statement| clippy_utils::source::indent_of(cx, statement.span))
-    .filter(|&indent| indent > spaces)
+    .reject(|statement| statement.span.from_expansion())
+    .flat_map(|statement| clippy_utils::source::indent_of(cx, statement.span))
+    .reject(|&indent| !(indent > spaces))
     .min()
     .unwrap_or(spaces + 4)
-    .saturating_sub(spaces);
+    .within_limits_subtract(spaces);
   edits.push((
     block.span.shrink_to_lo(),
     format!("-> ::core::result::Result<(), {name}> "),
@@ -318,7 +320,7 @@ pub(super) fn propagate<'tcx>(
   edits.extend(
     calls
       .into_iter()
-      .filter(|(_, ty, _)| *ty == error)
+      .reject(|(_, ty, _)| *ty != error)
       .flat_map(|(_, _, changes)| changes),
   );
   Some((first, edits))

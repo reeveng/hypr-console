@@ -9,6 +9,7 @@
 //! at all while still holding its strip on the screen, which looks exactly
 //! like one that is fine to everything that is not a finger.
 
+use console_core_arithmetic::WithinLimitsDivide;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_test_stages::checking::{Body, Check, CheckResult, failed, happened};
@@ -58,28 +59,23 @@ fn pulled(stage: &mut Device) -> CheckResult {
   let Ok(before) = height(stage);
 
   match before {
-    Some(EDGE) => {}
-    Some(other) => {
-      return failed(format!(
-        "the control center was {other} tall before anything pulled it, not the {EDGE} of its edge"
-      ));
-    }
-    None => return failed("the control center has no edge on the screen to pull".to_string()),
+    Some(EDGE) => pull_down(stage),
+    Some(other) => failed(format!(
+      "the control center was {other} tall before anything pulled it, not the {EDGE} of its edge"
+    )),
+    None => failed("the control center has no edge on the screen to pull".to_string()),
   }
+}
 
+fn pull_down(stage: &mut Device) -> CheckResult {
   let middle = 512;
-
-  stage.swipe((middle, EDGE.saturating_div(2)), (middle, 300))?;
-
+  let () = stage.swipe((middle, EDGE.within_limits_divide(2)), (middle, 300))?;
   let Ok(came) = stage.until::<Never>(opened, PATIENCE);
   let Ok(now) = height(stage);
-
-  happened(came, || {
+  let () = happened(came, || {
     format!("a finger drawn down from the top edge left the control center {now:?} tall")
   })?;
-
-  stage.touch((middle, 600))?;
-
+  let () = stage.touch((middle, 600))?;
   let Ok(went) = stage.until::<Never>(put_away, PATIENCE);
   let Ok(now_2) = height(stage);
 

@@ -91,51 +91,34 @@ enum Flow {
 }
 
 fn main() -> ExitCode {
-  let words: Vec<String> = std::env::args().skip(1).collect();
+  let Ok(code) =
+    console_application_settings::command::run(std::env::args(), &COMMAND, request, carry);
 
-  let asked = match read_with::<Pattern, String>(&COMMAND, &words) {
-    Ok(line) => {
-      let Ok(asked) = line.subcommand();
-
-      asked
-    }
-    Err(refusal) => {
-      let Ok(code) = refusal.print();
-
-      return ExitCode::from(code);
-    }
-  };
-
-  let Ok(ran) = ran(asked);
-
-  match ran {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(why) => {
-      eprintln!("{WHO}: {why}");
-
-      ExitCode::FAILURE
-    }
-  }
+  code
 }
 
-fn ran(asked: Option<Pattern>) -> Result<Result<(), LoginPatternError>, Never> {
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
-  let home_3 = match home {
-    Some(home_2) => home_2,
-    None => return Ok(Err(LoginPatternError::Homeless)),
-  };
+fn request(words: &[String]) -> Result<Option<Pattern>, console_core_arguments::ValidationError> {
+  let line = read_with::<Pattern, String>(&COMMAND, words)?;
+  let Ok(asked) = line.subcommand();
 
-  Ok(match asked {
-    None => run(&home_3),
+  Ok(asked)
+}
+
+fn carry(asked: Option<Pattern>) -> Result<(), LoginPatternError> {
+  let Ok(location) = LocalPlaces::run(console_core_places::home());
+  let home = location.ok_or(LoginPatternError::Homeless)?;
+
+  match asked {
+    None => run(&home),
     Some(Pattern::Off) => {
-      console_core_atomic_writes::LocalFiles::run(stored_pattern::remove(&home_3))
+      console_core_atomic_writes::LocalFiles::run(stored_pattern::remove(&home))
         .map_err(LoginPatternError::Store)
         .map(|()| {
           let Ok(explicit_value) = reload_idle();
           explicit_value
         })
     }
-  })
+  }
 }
 
 fn run(home: &Path) -> Result<(), LoginPatternError> {
@@ -162,19 +145,10 @@ fn run(home: &Path) -> Result<(), LoginPatternError> {
   let Ok(Transition { state, effects: _ }) = LoginPattern::initial_transition(&(), None);
   let turned = console_core_iteration::iterate(
     (surface, state, Rendered::default()),
-    |(mut surface_2, mut drawing, mut rendered)| {
-      Ok(
-        match turn(
-          &mut surface_2,
-          &mut drawing,
-          &mut rendered,
-          (&wearing, home),
-        ) {
-          Ok(Flow::Continue) => Step::Again((surface_2, drawing, rendered)),
-          Ok(Flow::Finished) => Step::Halt(Ok(())),
-          Err(fault) => Step::Halt(Err(fault)),
-        },
-      )
+    |(surface_2, drawing, rendered)| {
+      let Ok(step) = step_pattern(surface_2, drawing, rendered, &wearing, home);
+
+      Ok(step)
     },
   );
 
@@ -182,6 +156,25 @@ fn run(home: &Path) -> Result<(), LoginPatternError> {
     Ok(turned_2) => turned_2,
     Err(_endless) => Ok(()),
   }
+}
+
+fn step_pattern(
+  mut surface: Surface,
+  mut drawing: Drawing,
+  mut rendered: Rendered,
+  wearing: &Wearing,
+  home: &Path,
+) -> Result<
+  Step<(Surface, Drawing, Rendered), Result<(), LoginPatternError>>,
+  Never,
+> {
+  Ok(
+    match turn(&mut surface, &mut drawing, &mut rendered, (wearing, home)) {
+      Ok(Flow::Continue) => Step::Again((surface, drawing, rendered)),
+      Ok(Flow::Finished) => Step::Halt(Ok(())),
+      Err(fault) => Step::Halt(Err(fault)),
+    },
+  )
 }
 
 fn turn(
@@ -198,19 +191,25 @@ fn turn(
   let Ok(closed) = surface.closed();
 
   match closed {
-    Closed::Yes => return Ok(Flow::Finished),
-    Closed::No => {}
+    Closed::Yes => Ok(Flow::Finished),
+    Closed::No => collect_events(surface, drawing, home),
   }
+}
 
+fn collect_events(
+  surface: &mut Surface,
+  drawing: &mut Drawing,
+  home: &Path,
+) -> Result<Flow, LoginPatternError> {
   let Ok(keys) = surface.keyboard_events();
   let Ok(pointer) = surface.pointer_events();
   let Ok(logical) = surface.logical();
-  let pressed = keys.into_iter().filter_map(|KeyboardEvent::Down { key }| {
+  let pressed = keys.into_iter().flat_map(|KeyboardEvent::Down { key }| {
     let Ok(press) = press(key);
 
     press.map(LoginPatternEvent::Pressed)
   });
-  let touched = pointer.into_iter().filter_map(|event| {
+  let touched = pointer.into_iter().flat_map(|event| {
     let Ok(touch) = touch(event, logical);
 
     touch.map(LoginPatternEvent::Touched)
@@ -218,13 +217,24 @@ fn turn(
   let mut flow = Flow::Continue;
 
   for event in pressed.chain(touched) {
-    flow = match flow {
-      Flow::Finished => Flow::Finished,
-      Flow::Continue => apply_event(drawing, event, home)?,
-    };
+    let Ok(next) = next_flow(flow, drawing, event, home);
+    let advanced = next?;
+    flow = advanced;
   }
 
   Ok(flow)
+}
+
+fn next_flow(
+  flow: Flow,
+  drawing: &mut Drawing,
+  event: LoginPatternEvent,
+  home: &Path,
+) -> Result<Result<Flow, LoginPatternError>, Never> {
+  Ok(match flow {
+    Flow::Finished => Ok(Flow::Finished),
+    Flow::Continue => apply_event(drawing, event, home),
+  })
 }
 
 fn apply_event(
@@ -241,13 +251,8 @@ fn apply_event(
     match effect {
       Effect::Custom(LoginPatternEffect::Save(secret)) => {
         let Ok(letters) = secret.as_str();
-        let hashed = stored_pattern::hashed(letters);
-        let hash = hashed.map_err(LoginPatternError::Store)?;
-        let stored =
-          console_core_atomic_writes::LocalFiles::run(stored_pattern::store(home, &hash));
 
-        stored.map_err(LoginPatternError::Store)?;
-        let Ok(()) = reload_idle();
+        save_pattern(letters, home)?;
       }
       Effect::Stop(Exit::Success | Exit::Failure(_)) => return Ok(Flow::Finished),
       Effect::Run(_)
@@ -265,6 +270,17 @@ fn apply_event(
   }
 
   Ok(Flow::Continue)
+}
+
+fn save_pattern(letters: &str, home: &Path) -> Result<(), LoginPatternError> {
+  let hashed = stored_pattern::hashed(letters);
+  let hash = hashed.map_err(LoginPatternError::Store)?;
+  let stored = console_core_atomic_writes::LocalFiles::run(stored_pattern::store(home, &hash));
+
+  stored.map_err(LoginPatternError::Store)?;
+  let Ok(()) = reload_idle();
+
+  Ok(())
 }
 
 fn reload_idle() -> core::result::Result<(), console_core_never::Never> {
@@ -303,17 +319,31 @@ fn draw(
 
   let Ok(wanted) = rendered.wanted(shapes);
 
-  match wanted {
-    Some(shapes_2) => {
-      let Ok(()) = surface.resize(logical_3);
-      let Ok(painting) = painter(logical_3, shapes_2, "settings-login-pattern");
+  paint(surface, logical_3, wanted)
+}
 
-      match surface.perform(Surface::redraw(painting)) {
-        Ok(()) => {}
-        Err(fault) => eprintln!("settings-login-pattern: drawing the pattern failed: {fault}"),
-      }
-    }
-    None => {}
+fn paint(
+  surface: &mut Surface,
+  logical: Size<u32>,
+  wanted: Option<&[console_panel_user_interface::ui::shapes::Shape]>,
+) -> Result<(), Never> {
+  match wanted {
+    Some(shapes) => redraw(surface, logical, shapes),
+    None => Ok(()),
+  }
+}
+
+fn redraw(
+  surface: &mut Surface,
+  logical: Size<u32>,
+  shapes: &[console_panel_user_interface::ui::shapes::Shape],
+) -> Result<(), Never> {
+  let Ok(()) = surface.resize(logical);
+  let Ok(painting) = painter(logical, shapes, "settings-login-pattern");
+
+  match surface.perform(Surface::redraw(painting)) {
+    Ok(()) => {}
+    Err(fault) => eprintln!("settings-login-pattern: drawing the pattern failed: {fault}"),
   }
 
   Ok(())

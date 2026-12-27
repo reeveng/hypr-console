@@ -7,7 +7,7 @@ use console_operating_system_calendar::run_shared;
 use crate::month::{Day, Grid, Month, Source};
 
 #[derive(Clone, Copy)]
-pub(crate) struct LocalCalendar(pub console_operating_system_calendar_local::LocalCalendar);
+pub(crate) struct LocalCalendar(pub console_operating_system::calendar::LocalCalendar);
 
 impl Source for LocalCalendar {
   type Error = io::Error;

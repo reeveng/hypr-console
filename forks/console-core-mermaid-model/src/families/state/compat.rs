@@ -1,5 +1,6 @@
 //! Pure Mermaid-compatible JSON projection of completed flat State documents.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{
     CSS_EDGE_NOTE_EDGE, StateDiagramRenderEdge, StateDiagramRenderModel, StateDiagramRenderNode,
     StateDocument, StateDocumentId, StateStatement, StateStatementState,
@@ -39,7 +40,7 @@ fn project_document(
             ::core::option::Option::None => {},
         }
 
-        steps = steps.saturating_add(1);
+        steps = steps.within_limits_add(1);
         let frame = stack
             .last_mut()
             .expect("root projection frame exists until completion");

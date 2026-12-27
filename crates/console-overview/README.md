@@ -11,7 +11,7 @@ From the repository root, build both clients and run the opt-in test.
 
 ```sh
 cargo build --release --locked -p console-overview -p console-control-center
-cargo test --release --locked -p console-compositor-service-wayland --test the_compositor benchmark_overlay_swipes -- --ignored --nocapture
+cargo test --release --locked -p console-compositor-wayland-service --test the_compositor benchmark_overlay_swipes -- --ignored --nocapture
 ```
 
 The test launches the release clients and Console's compositor on a private
@@ -184,5 +184,5 @@ exercises a mismatched keyboard request and checks that repainting does
 not send a workspace change.
 
 ```sh
-cargo test --locked -p console-compositor-service-wayland --test the_compositor standby_overlay
+cargo test --locked -p console-compositor-wayland-service --test the_compositor standby_overlay
 ```

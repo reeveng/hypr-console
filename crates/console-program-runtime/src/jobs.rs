@@ -1,5 +1,6 @@
 //! An invocation identifies a fork during one execution, including when its job key is reused.
 
+use console_core_iteration::reject::*;
 use alloc::collections::{BTreeMap, btree_map::Entry};
 
 use console_core_never::Never;
@@ -19,7 +20,7 @@ pub enum ReplyStatus {
 
 impl ReplyStatus {
   pub(crate) fn for_job(expected: Task, replied: Option<Task>) -> Result<Self, Never> {
-    Ok(match replied.filter(|job| *job == expected) {
+    Ok(match replied.reject(|job| *job != expected) {
       Some(_matching_job) => Self::Accepted,
       None => Self::Stale,
     })
@@ -42,7 +43,7 @@ impl Invocation {
     invocation: Invocation,
     replied: Option<Task>,
   ) -> Result<ReplyStatus, Never> {
-    let replied_for_invocation = replied.filter(|_| self == invocation);
+    let replied_for_invocation = replied.reject(|_| self != invocation);
     ReplyStatus::for_job(self.job, replied_for_invocation)
   }
 }

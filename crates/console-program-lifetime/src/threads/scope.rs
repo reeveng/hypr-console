@@ -1,5 +1,6 @@
 //! Cooperative worker scopes and the exits of work and resource cleanup.
 
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::fmt;
 use std::io;
@@ -73,13 +74,6 @@ impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
 
   #[doc = "Await a worker that is already finishing. The wait uses the default shutdown budget."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Exit includes the joined worker's outcome"
-    )
-  )]
   pub fn join(mut self) -> Exit<Value, Failure> {
     let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
 
@@ -87,10 +81,6 @@ impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(explicit002_infallible_result, reason = "the worker has a typed Exit")
-  )]
   fn join_exit(&mut self) -> Exit<Value, Failure> {
     let Ok(ended) = self.join_worker();
 
@@ -101,13 +91,6 @@ impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Exit includes the interrupted worker's outcome"
-    )
-  )]
   pub fn interrupt(mut self) -> Exit<Value, Failure> {
     let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
     let Ok(()) = self.request_interrupt();
@@ -186,7 +169,7 @@ impl Shutdown {
       thread::Builder::new().name(String::from("effect-shutdown")),
       move || {
         let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
-        let remaining = budget.saturating_sub(elapsed);
+        let remaining = budget.within_limits_subtract(elapsed);
 
         match waiting.recv_timeout(remaining) {
           Ok(()) | Err(RecvTimeoutError::Disconnected) => drop(waiting),
@@ -312,6 +295,7 @@ fn report<Value, Failure: fmt::Display>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::cell::Cell;
   use std::panic::resume_unwind;
 
@@ -400,7 +384,7 @@ mod tests {
       |_: &mut ()| Ok(()),
       |(), exit: &Exit<(), ScopeError>| {
         assert!(matches!(exit, Exit::Failure(Cause::Fail(ScopeError::Work))));
-        releases.set(releases.get().saturating_add(1));
+        releases.set(releases.get().within_limits_add(1));
 
         Err(ScopeError::Release)
       },
@@ -424,7 +408,7 @@ mod tests {
       |_: &mut ()| Ok(()),
       |(), exit: &Exit<(), ScopeError>| {
         assert!(matches!(exit, Exit::Failure(Cause::Die(_))));
-        releases.set(releases.get().saturating_add(1));
+        releases.set(releases.get().within_limits_add(1));
 
         Ok(())
       },
@@ -442,7 +426,7 @@ mod tests {
       |_: &mut ()| Ok(()),
       |(), exit: &Exit<(), ScopeError>| -> Result<(), ScopeError> {
         assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
-        releases.set(releases.get().saturating_add(1));
+        releases.set(releases.get().within_limits_add(1));
 
         resume_unwind(Box::new("cleanup failed"))
       },
@@ -463,7 +447,7 @@ mod tests {
     let Ok(resource) = acquire_release(
       |_: &mut ()| Err(ScopeError::Acquire),
       |(), _exit: &Exit<(), ScopeError>| {
-        releases.set(releases.get().saturating_add(1));
+        releases.set(releases.get().within_limits_add(1));
 
         Ok(())
       },

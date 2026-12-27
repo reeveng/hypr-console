@@ -1,4 +1,4 @@
-use super::{Left, Receiving, Why, wifi};
+use super::{Left, Receiving, wifi};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -70,28 +70,14 @@ impl SingleEffectMachine for Roaming {
     let (next_phase, effect) = match (phase, request) {
       (Phase::Waiting, Request::Scanned) => (Phase::Inspecting, Some(Work::Inspect)),
       (Phase::Inspecting, Request::Observed(scan)) => {
-        let Ok(better) = wifi::better(&scan.networks, &scan.saved, scan.link, &left);
+        let Ok(step) = observed(&left, scan);
 
-        match better {
-          Some(chosen) => {
-            let remember = match chosen.why {
-              Why::Slow => Some((chosen.from.name.clone(), chosen.from.signal)),
-              Why::Weak | Why::Near => None,
-            };
-            (Phase::Joining(remember), Some(Work::Join(chosen)))
-          }
-          None => (Phase::Waiting, None),
-        }
+        step
       }
       (Phase::Joining(remember), Request::Joined) => {
-        match remember {
-          Some((name, signal)) => {
-            left.insert(name, signal);
-          }
-          None => {}
-        }
+        let Ok(step) = joined(&mut left, remember);
 
-        (Phase::Waiting, None)
+        step
       }
       (_, Request::Failed) => (Phase::Waiting, None),
       (current, _) => (current, None),
@@ -105,6 +91,27 @@ impl SingleEffectMachine for Roaming {
       effect,
     })
   }
+}
+
+fn observed(left: &Left, scan: Scan) -> Result<(Phase, Option<Work>), Never> {
+  let Ok(better) = wifi::better(&scan.networks, &scan.saved, scan.link, left);
+
+  Ok(match better {
+    Some(chosen) => {
+      let Ok(remember) = chosen.departure();
+
+      (Phase::Joining(remember), Some(Work::Join(chosen)))
+    }
+    None => (Phase::Waiting, None),
+  })
+}
+
+fn joined(
+  left: &mut Left,
+  remember: Option<(String, i32)>,
+) -> Result<(Phase, Option<Work>), Never> {
+  left.extend(remember);
+  Ok((Phase::Waiting, None))
 }
 
 #[cfg(test)]

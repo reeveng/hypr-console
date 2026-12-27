@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "svg")]
 use std::borrow::Cow;
 #[cfg(feature = "svg")]
@@ -74,13 +76,13 @@ impl merman::svg::HostTextMeasurer for FixedHostTextMeasurer {
         let raw_width = request.text.chars().count().max(1) as f64 * 8.0;
         let max_width = request
             .max_width
-            .filter(|width| width.is_finite() && *width > 0.0);
+            .reject(|width| !width.is_finite() || !(*width > 0.0));
         let line_count = max_width
             .map(|width| (raw_width / width).ceil() as usize)
             .unwrap_or(1)
             .max(request.text.lines().count())
             .max(1)
-            .min(request.text.len().saturating_add(1));
+            .min(request.text.len().within_limits_add(1));
         let metrics = merman::svg::TextMetrics {
             width: max_width.map_or(raw_width, |width| raw_width.min(width)),
             height: line_count as f64 * 20.0,
@@ -899,9 +901,9 @@ fn pie_ordinal_palette_drives_terminal_slice_fills_and_verified_evidence() {
     let document = roxmltree::Document::parse(output.svg()).expect("valid Pie SVG");
     let slice_fills = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("path")
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|part| part == "pieCircle")
@@ -912,9 +914,9 @@ fn pie_ordinal_palette_drives_terminal_slice_fills_and_verified_evidence() {
     assert_eq!(slice_fills, ["#ef4444", "#2563eb"]);
     let legend_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect")
-                && node.parent().is_some_and(|parent| {
+        .reject(|node| {
+            !node.has_tag_name("rect")
+                || !node.parent().is_some_and(|parent| {
                     parent.has_tag_name("g") && parent.attribute("class") == Some("legend")
                 })
         })
@@ -961,9 +963,9 @@ fn pie_site_palette_slot_outranks_the_typed_default() {
     let document = roxmltree::Document::parse(output.svg()).expect("valid Pie SVG");
     let slice_fills = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("path")
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|part| part == "pieCircle")

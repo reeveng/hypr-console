@@ -1,5 +1,6 @@
 //! SVG emitted bounds scanner used for Mermaid parity.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::svg_path_bounds_from_d;
 use crate::model::Bounds;
 
@@ -102,7 +103,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
         while from < attrs.len() {
             let rel = attrs[from..].find(key)?;
             let pos = from.wrapping_add(rel);
-            let ok_prefix = pos == 0 || bytes[pos.saturating_sub(1)].is_ascii_whitespace();
+            let ok_prefix = pos == 0 || bytes[pos.within_limits_subtract(1)].is_ascii_whitespace();
 
             if ok_prefix {
                 let after_key = pos.wrapping_add(key.len());
@@ -164,7 +165,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
             };
 
             let inner = rest[..end].replace(',', " ");
-            let mut parts = inner.split_whitespace().filter_map(parse_f64);
+            let mut parts = inner.split_whitespace().flat_map(parse_f64);
 
             match name {
                 "translate" => {
@@ -310,7 +311,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
     #[must_use]
     fn parse_view_box(view_box: &str) -> Option<(f64, f64, f64, f64)> {
         let buf = view_box.replace(',', " ");
-        let mut parts = buf.split_whitespace().filter_map(parse_f64);
+        let mut parts = buf.split_whitespace().flat_map(parse_f64);
         let x = parts.next()?;
         let y = parts.next()?;
         let w = parts.next()?;
@@ -508,7 +509,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
         let mut have = false;
 
         let buf = points.replace(',', " ");
-        let mut nums = buf.split_whitespace().filter_map(parse_f64);
+        let mut nums = buf.split_whitespace().flat_map(parse_f64);
 
         while let Some(x) = nums.next() {
             let y = {
@@ -661,7 +662,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
             match tag {
                 "defs" | "marker" | "symbol" | "clipPath" | "mask" | "pattern"
                 | "linearGradient" | "radialGradient" => {
-                    defs_depth = defs_depth.saturating_sub(1);
+                    defs_depth = defs_depth.within_limits_subtract(1);
                 }
                 "g" | "a" => {
                     match tf_stack.pop() {
@@ -695,7 +696,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
 
         let attrs_start = ::core::primitive::usize::wrapping_add(tag_start, tag_end_rel);
         let attrs_end = if self_closing {
-            gt.saturating_sub(1)
+            gt.within_limits_subtract(1)
         } else {
             gt
         };
@@ -763,7 +764,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
                 cur_ops.push(vp_tf);
 
                 if self_closing {
-                    nested_svg_depth = nested_svg_depth.saturating_sub(1);
+                    nested_svg_depth = nested_svg_depth.within_limits_subtract(1);
 
                     match tf_stack.pop() {
                         Some(len) => {
@@ -998,7 +999,7 @@ mod svg_bbox_tests {
         let raw = &rest[..end];
         let nums: Vec<f64> = raw
             .split_whitespace()
-            .filter_map(|v| v.parse::<f64>().ok())
+            .flat_map(|v| v.parse::<f64>().ok())
             .collect();
         if nums.len() != 4 {
             return None;

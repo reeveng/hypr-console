@@ -1,5 +1,6 @@
 //! A single writer publishes the newest pending browser session checkpoint.
 
+use console_core_iteration::Reject;
 use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
@@ -11,7 +12,10 @@ use console_core_places::session::{Sessions, publish};
 use crate::renderer::Renderer;
 use crate::session;
 
-use super::{Browser, CHROMIUM_WORKER, RESUME, RendererPrograms, SERVO_WORKER, WEBKIT_WORKER};
+use super::{
+  Browser, Browsing, CHROMIUM_WORKER, PRIVATE, RESUME, RendererPrograms, SERVO_WORKER,
+  WEBKIT_WORKER,
+};
 
 type Tab = (u32, Renderer, String);
 
@@ -22,13 +26,24 @@ struct Checkpoint {
   tabs: Vec<Tab>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Restore {
+  Window(String),
+  Private,
+  Blank,
+}
+
 impl Checkpoint {
-  fn from_window(window: &Browser) -> Result<Self, Never> {
-    let Ok(tabs) = tabs(window);
+  fn from_tabs(
+    default_engine: Renderer,
+    active: &super::Tab,
+    background: &[super::Tab],
+  ) -> Result<Self, Never> {
+    let Ok(tabs) = tabs(active, background);
 
     Ok(Self {
-      default_engine: window.default_engine,
-      active: window.active.id,
+      default_engine,
+      active: active.id,
       tabs: tabs
         .map(|(id, renderer, address)| (id, renderer, address.to_owned()))
         .collect(),
@@ -36,7 +51,7 @@ impl Checkpoint {
   }
 
   fn matches(&self, window: &Browser) -> Result<Change, Never> {
-    let Ok(current) = tabs(window);
+    let Ok(current) = tabs(&window.active, &window.background);
     let prior = self
       .tabs
       .iter()
@@ -49,23 +64,40 @@ impl Checkpoint {
     ))
   }
 
-  fn encode(&self) -> Result<Option<String>, Never> {
-    session::encode(
+  fn encode(&self) -> Result<Restore, Never> {
+    let first = match self.tabs.first() {
+      Some((id, _, _)) => *id,
+      None => return Ok(Restore::Private),
+    };
+    let active = self
+      .tabs
+      .iter()
+      .find(|(id, _, _)| *id == self.active)
+      .map_or(first, |(id, _, _)| *id);
+    let Ok(encoded) = session::encode(
       self.default_engine,
-      self.active,
+      active,
       self
         .tabs
         .iter()
         .map(|(id, renderer, address)| (*id, *renderer, address.as_str()))
         .collect(),
-    )
+    );
+    Ok(match encoded {
+      Some(window) => Restore::Window(window),
+      None => Restore::Blank,
+    })
   }
 }
 
-fn tabs(window: &Browser) -> Result<impl Iterator<Item = (u32, Renderer, &str)>, Never> {
+fn tabs<'a>(
+  active: &'a super::Tab,
+  background: &'a [super::Tab],
+) -> Result<impl Iterator<Item = (u32, Renderer, &'a str)>, Never> {
   Ok(
-    std::iter::once(&window.active)
-      .chain(&window.background)
+    std::iter::once(active)
+      .chain(background)
+      .reject(|tab| tab.mode != Browsing::Standard)
       .map(|tab| {
         let current = match tab.opener.as_deref() {
           Some(opener) => opener,
@@ -141,7 +173,7 @@ impl SessionWriter {
         (WEBKIT_WORKER, &programs.webkit),
       ]
       .into_iter()
-      .filter_map(|(flag, path)| {
+      .flat_map(|(flag, path)| {
         let file = path.as_deref()?;
 
         file
@@ -203,7 +235,8 @@ impl SessionWriter {
       match change {
         Change::Same => Ok(()),
         Change::Different => {
-          let Ok(newest) = Checkpoint::from_window(window);
+          let Ok(newest) =
+            Checkpoint::from_tabs(window.default_engine, &window.active, &window.background);
           writer.offer(newest)
         }
       }
@@ -239,8 +272,20 @@ impl SessionWriter {
 }
 
 struct Saved {
-  encoded: Option<String>,
+  encoded: Option<Restore>,
   overrides: Vec<String>,
+}
+
+impl Restore {
+  fn arguments<'a>(&'a self, overrides: &'a [String]) -> Result<Vec<&'a str>, Never> {
+    let mut arguments = match self {
+      Self::Window(window) => vec![RESUME.spelling, window.as_str()],
+      Self::Private => vec![PRIVATE.spelling],
+      Self::Blank => Vec::new(),
+    };
+    arguments.extend(overrides.iter().map(String::as_str));
+    Ok(arguments)
+  }
 }
 
 impl Saved {
@@ -249,22 +294,14 @@ impl Saved {
     checkpoint: &Checkpoint,
     sessions: &mut impl Sessions,
   ) -> Result<(), Unwritten> {
-    let Ok(text) = checkpoint.encode();
-    let encoded = match text {
-      Some(serialized) => serialized,
-      None => return Ok(()),
-    };
+    let Ok(encoded) = checkpoint.encode();
 
-    match self.encoded.as_deref() {
-      Some(prior) => match Change::from(prior != encoded) {
-        Change::Same => return Ok(()),
-        Change::Different => {}
-      },
-      None => {}
+    match Change::from(self.encoded.as_ref() != Some(&encoded)) {
+      Change::Same => return Ok(()),
+      Change::Different => {}
     }
 
-    let mut arguments = vec![RESUME.spelling, encoded.as_str()];
-    arguments.extend(self.overrides.iter().map(String::as_str));
+    let Ok(arguments) = encoded.arguments(&self.overrides);
     self.encoded = None;
     publish(env!("CARGO_PKG_NAME"), &arguments).run(sessions)?;
     self.encoded = Some(encoded);
@@ -321,6 +358,65 @@ mod tests {
     }
   }
 
+  fn check_regular_window(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let encoded = match arguments {
+      [_, encoded] => encoded,
+      _ => return Err(Box::from("expected a regular window")),
+    };
+    assert!(!encoded.contains("private.example"));
+    let Ok(parsed) = session::Window::parse(encoded);
+    let window = parsed.ok_or("could not restore the regular tab")?;
+    assert_eq!(window.active, 0);
+    let tab = window.tabs.first().ok_or("missing regular tab")?;
+    assert_eq!(tab.address, "https://example.org/read");
+    Ok(())
+  }
+
+  #[test]
+  fn private_tabs_never_enter_a_checkpoint_and_replace_a_closed_window()
+  -> Result<(), Box<dyn Error>> {
+    let engine = Renderer::Chromium;
+    let Ok(regular) = super::super::Tab::new(
+      1,
+      Browsing::Standard,
+      engine,
+      "https://example.org/read".to_owned(),
+    );
+    let Ok(mut private) = super::super::Tab::new(
+      2,
+      Browsing::Private,
+      engine,
+      "https://private.example/article".to_owned(),
+    );
+    private.opener = Some("https://private.example/opener".to_owned());
+    private.title = "Private article title".to_owned();
+    assert_eq!(private.desktop_title(), Ok("Private — Console Browser"));
+    let Ok(label) = private.label();
+    assert_eq!(label.title, "Private popup — Private article title");
+
+    let Ok(mixed) = Checkpoint::from_tabs(engine, &private, &[regular]);
+    assert_eq!(mixed.tabs.len(), 1);
+    let (written, records) = sync_channel(2);
+    let mut store = TestSessions {
+      next: NextWrite::Publish,
+      written,
+    };
+    let mut writer = Saved {
+      encoded: None,
+      overrides: Vec::new(),
+    };
+    writer.publish(&mixed, &mut store)?;
+    let first = records.try_recv()?;
+    check_regular_window(&first)?;
+
+    let Ok(only_private) = Checkpoint::from_tabs(engine, &private, &[]);
+    assert!(only_private.tabs.is_empty());
+    writer.publish(&only_private, &mut store)?;
+    let remaining = records.try_recv()?;
+    assert_eq!(remaining, ["--private"]);
+    Ok(())
+  }
+
   #[test]
   fn a_failed_write_can_be_retried_and_the_pending_checkpoint_drains_on_close()
   -> Result<(), Box<dyn Error>> {
@@ -346,6 +442,18 @@ mod tests {
       ],
     };
     let bound = Duration::from_secs(2);
+    retry_after_failure(&mut writer, checkpoint, bound)?;
+    let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
+
+    let arguments = records.recv_timeout(bound)?;
+    verify_saved(&arguments)
+  }
+
+  fn retry_after_failure(
+    writer: &mut SessionWriter,
+    checkpoint: Checkpoint,
+    bound: Duration,
+  ) -> Result<(), Box<dyn Error>> {
     let stopped = |WorkerStopped| io::Error::other("session writer stopped");
 
     writer.offer(checkpoint.clone()).map_err(stopped)?;
@@ -357,10 +465,11 @@ mod tests {
     let outcome = receiver.recv_timeout(bound)?;
     assert_eq!(outcome, Outcome::Failed);
     writer.offer(checkpoint).map_err(stopped)?;
-    let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
+    Ok(())
+  }
 
-    let arguments = records.recv_timeout(bound)?;
-    let (flag, encoded, worker, path) = match arguments.as_slice() {
+  fn verify_saved(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let (flag, encoded, worker, path) = match arguments {
       [flag, encoded, worker, path] => (flag, encoded, worker, path),
       _unexpected => return Err(Box::from("unexpected resume arguments")),
     };

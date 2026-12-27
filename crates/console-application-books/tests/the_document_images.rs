@@ -1,5 +1,7 @@
 //! Both document image filters reach the shared MQ engine through a rendered PDF.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_application_books::library::FileName;
 use console_application_books::portable_document::{Scale, opened};
 use console_core_atomic_writes::LocalFiles;
@@ -55,7 +57,7 @@ fn jbig2_and_jpeg2000_document_images_keep_their_pixels() -> Result<(), Box<dyn 
   let jbig2: Vec<u8> =
     include_bytes!("../../console-core-black-and-white-images/tests/fixtures/template-0.pixels")
       .iter()
-      .filter(|byte| **byte != b'\n')
+      .reject(|byte| **byte == b'\n')
       .map(|byte| match byte {
         b'1' => 0,
         _white => 255,
@@ -99,7 +101,7 @@ fn jbig2_and_jpeg2000_document_images_keep_their_pixels() -> Result<(), Box<dyn 
     let pixels = drawn.ok_or("the document image was not drawn")?;
 
     assert_eq!((pixels.width, pixels.height), (16, 16));
-    assert_eq!(pixels.bytes.len(), expected.len().saturating_mul(4));
+    assert_eq!(pixels.bytes.len(), expected.len().within_limits_multiply(4));
 
     for (pixel, gray) in pixels.bytes.as_chunks::<4>().0.iter().zip(expected) {
       assert_eq!(*pixel, [gray, gray, gray, 255], "{filter}");

@@ -1,6 +1,7 @@
 //! Name detection for fonts that require hinting to be run for correct
 //! contours (FreeType calls these "tricky" fonts).
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::HintReliance;
 use crate::{FontRef, MetadataProvider, Tag, string::NameId};
 use console_core_never::Never;
@@ -31,51 +32,72 @@ pub(super) fn require_interpreter(
 
 #[must_use]
 fn is_hint_reliant_by_name(font: &FontRef) -> Result<HintReliance, Never> {
-  Ok(HintReliance::from({
-    match ({
-      let Ok(explicit_value) = font
-        .localized_strings(NameId::FAMILY_NAME)
-        .english_or_first();
-      explicit_value
-    })
-    .map(|name| {
-      let mut buf = [0u8;
-        match console_core_number_conversion::const_u8_index(MAX_HINT_RELIANT_NAME_LEN) {
-          Ok(size) => size,
-        }];
-      let mut len = 0u64;
-      let Ok(mut chars) = name.chars();
+  let Ok(family) = font
+    .localized_strings(NameId::FAMILY_NAME)
+    .english_or_first();
 
-      for (slot, ch) in buf.iter_mut().zip(chars.by_ref()) {
-        *slot = match u8::try_from(ch) {
-          Ok(byte) => byte,
-          Err(_outside_byte_range) => return false,
-        };
-        len = len.saturating_add(1);
-      }
+  match family {
+    Some(name) => family_name_is_reliant(name),
+    None => Ok(HintReliance::Independent),
+  }
+}
 
-      match crate::explicit_answers::Presence::from(chars.next().is_some()) {
-        crate::explicit_answers::Presence::Present => return false,
-        crate::explicit_answers::Presence::Absent => {}
-      }
+fn family_name_is_reliant(
+  name: crate::string::LocalizedString<'_>,
+) -> Result<HintReliance, Never> {
+  let mut buf = [0u8;
+    match console_core_number_conversion::const_u8_index(MAX_HINT_RELIANT_NAME_LEN) {
+      Ok(size) => size,
+    }];
+  let Ok(mut chars) = name.chars();
+  let Ok(len) = fill_family_bytes(&mut buf, &mut chars);
 
-      let Ok(indices_to) = console_core_number_conversion::indices_to(..len);
-      let bytes = match buf.get(indices_to) {
-        Some(prefix) => prefix,
-        None => return false,
-      };
-      let family = match core::str::from_utf8(bytes) {
-        Ok(family) => family,
-        Err(_invalid_name) => return false,
-      };
-      let Ok(reliance) = matches_hint_reliant_name_list(family);
+  match (len, chars.next()) {
+    (Some(used), None) => reliant_from_bytes(&buf, used),
+    (None, _) | (Some(_), Some(_)) => Ok(HintReliance::Independent),
+  }
+}
 
-      matches!(reliance, HintReliance::Reliant)
-    }) {
-      Some(present) => present,
-      None => false,
-    }
-  }))
+fn reliant_from_bytes(buf: &[u8], len: u64) -> Result<HintReliance, Never> {
+  let Ok(family) = family_bytes_as_str(buf, len);
+
+  match family {
+    Some(name) => matches_hint_reliant_name_list(name),
+    None => Ok(HintReliance::Independent),
+  }
+}
+
+fn fill_family_bytes(
+  buf: &mut [u8],
+  chars: &mut crate::string::Chars<'_>,
+) -> Result<Option<u64>, Never> {
+  let mut len = 0u64;
+
+  for (slot, ch) in buf.iter_mut().zip(chars.by_ref()) {
+    *slot = match u8::try_from(ch) {
+      Ok(byte) => byte,
+      Err(_outside_byte_range) => return Ok(None),
+    };
+    len = len.within_limits_add(1);
+  }
+
+  Ok(Some(len))
+}
+
+fn family_bytes_as_str<'a>(
+  buf: &'a [u8],
+  len: u64,
+) -> Result<Option<&'a str>, Never> {
+  let Ok(indices_to) = console_core_number_conversion::indices_to(..len);
+  let bytes = match buf.get(indices_to) {
+    Some(prefix) => prefix,
+    None => return Ok(None),
+  };
+
+  Ok(match core::str::from_utf8(bytes) {
+    Ok(family) => Some(family),
+    Err(_invalid_name) => None,
+  })
 }
 
 #[doc = " Is this name on the list of fonts that require hinting?"]
@@ -99,17 +121,28 @@ fn matches_hint_reliant_name_list(name: &str) -> Result<HintReliance, Never> {
 #[must_use]
 fn skip_pdf_random_tag(name: &str) -> Result<&str, Never> {
   let bytes = name.as_bytes();
+  let Ok(prefix) = pdf_prefix_state(bytes);
 
-  match crate::explicit_answers::Alternatives::from(
-    (match <[_]>::first_chunk::<8>(bytes) {
-      Some(&[_, _, _, _, _, _, checked_element_6, _]) => checked_element_6 != b'+',
-      None => true,
-    }) || !bytes.iter().take(6).all(|b| b.is_ascii_uppercase()),
-  ) {
+  match prefix {
     crate::explicit_answers::Alternatives::Any => return Ok(name),
     crate::explicit_answers::Alternatives::None => {}
   }
 
+  pdf_name_tail(name, bytes)
+}
+
+fn pdf_prefix_state(
+  bytes: &[u8],
+) -> Result<crate::explicit_answers::Alternatives, Never> {
+  Ok(crate::explicit_answers::Alternatives::from(
+    (match <[_]>::first_chunk::<8>(bytes) {
+      Some(&[_, _, _, _, _, _, checked_element_6, _]) => checked_element_6 != b'+',
+      None => true,
+    }) || !bytes.iter().take(6).all(|b| b.is_ascii_uppercase()),
+  ))
+}
+
+fn pdf_name_tail<'a>(name: &'a str, bytes: &'a [u8]) -> Result<&'a str, Never> {
   Ok(
     match core::str::from_utf8(match bytes.get(7..) {
       Some(element) => element,
@@ -169,21 +202,29 @@ struct TableId {
   len: u32,
 }
 
+fn table_bytes<'a>(
+  font: &FontRef<'a>,
+  tag: Tag,
+) -> Result<Option<console_core_font_reading::FontData<'a>>, Never> {
+  Ok(match match font.table_data(tag) {
+    Ok(value_) => Some(value_),
+    Err(_unreadable_font_data) => None,
+  } {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  })
+}
+
 impl TableId {
   #[must_use]
   fn from_font_and_tag(font: &FontRef, tag: Tag) -> Result<Option<Self>, Never> {
-    let data = match match match font.table_data(tag) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    } {
+    let Ok(data) = table_bytes(font, tag);
+    let data_2 = match data {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
-    let Ok(bytes) = data.as_bytes();
-    let Ok(length) = data.len();
+    let Ok(bytes) = data_2.as_bytes();
+    let Ok(length) = data_2.len();
     let Ok(len) = console_core_number_conversion::fitted::<_, u32>(length);
 
     Ok(Some(Self {
@@ -200,42 +241,31 @@ struct FontId {
   prep: TableId,
 }
 
+fn table_id_or_default(font: &FontRef, tag: &[u8; 4]) -> Result<TableId, Never> {
+  let Ok(tag_2) = Tag::new(tag);
+  let Ok(explicit_value) = TableId::from_font_and_tag(font, tag_2);
+
+  Ok(match explicit_value {
+    Some(found_value) => found_value,
+    None => Default::default(),
+  })
+}
+
 impl FontId {
   #[must_use]
   fn from_font(font: &FontRef) -> Result<Self, Never> {
     Ok(Self {
       cvt: {
-        let Ok(explicit_value) = TableId::from_font_and_tag(font, {
-          let Ok(value) = Tag::new(b"cvt ");
-          value
-        });
-
-        match explicit_value {
-          Some(found_value) => found_value,
-          None => Default::default(),
-        }
+        let Ok(value) = table_id_or_default(font, b"cvt ");
+        value
       },
       fpgm: {
-        let Ok(explicit_value) = TableId::from_font_and_tag(font, {
-          let Ok(value) = Tag::new(b"fpgm");
-          value
-        });
-
-        match explicit_value {
-          Some(found_value) => found_value,
-          None => Default::default(),
-        }
+        let Ok(value) = table_id_or_default(font, b"fpgm");
+        value
       },
       prep: {
-        let Ok(explicit_value) = TableId::from_font_and_tag(font, {
-          let Ok(value) = Tag::new(b"prep");
-          value
-        });
-
-        match explicit_value {
-          Some(found_value) => found_value,
-          None => Default::default(),
-        }
+        let Ok(value) = table_id_or_default(font, b"prep");
+        value
       },
     })
   }

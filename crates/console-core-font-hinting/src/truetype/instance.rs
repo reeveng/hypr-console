@@ -1,5 +1,6 @@
 //! Instance state for TrueType hinting.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
   FontProgram, HintOutline, PointFlags, Target,
   cow_slice::CowSlice,
@@ -307,7 +308,7 @@ impl HintInstance {
     let Ok(previous_count) =
       console_core_number_conversion::fitted::<_, u64>(self.instructions.len());
     let missing_instructions =
-      u64::from(font_program.max_instruction_defs).saturating_sub(previous_count);
+      u64::from(font_program.max_instruction_defs).within_limits_subtract(previous_count);
     self
       .instructions
       .extend((0..missing_instructions).map(|_| Definition::default()));

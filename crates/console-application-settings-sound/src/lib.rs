@@ -1,8 +1,10 @@
+pub mod command;
 mod contract;
 mod linux;
 mod microphone;
 mod page;
 mod playback;
+mod preview;
 pub mod rocker;
 pub mod rows;
 pub mod sound;

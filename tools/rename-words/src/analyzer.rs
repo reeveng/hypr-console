@@ -8,6 +8,7 @@
 //! is written back to disk and told to it again, so what it answers next is
 //! about the tree as it now is.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ fn binary() -> String {
         .ok()
         .and_then(|found| String::from_utf8(found.stdout).ok())
         .map(|found| found.trim().to_string())
-        .filter(|found| !found.is_empty())
+        .reject(|found| found.is_empty())
         .unwrap_or_else(|| "rust-analyzer".to_string())
 }
 
@@ -254,7 +255,7 @@ fn declares(code: &str, name: &str) -> bool {
         [(_, kind), (_, word)] => *word == name && matches!(*kind, "struct" | "enum" | "type" | "trait" | "union" | "mod" | "fn"),
         _ => false,
     });
-    let imported = code.split(';').filter_map(|statement| statement.trim_start().strip_prefix("use ").or_else(|| statement.split("pub use ").nth(1))).any(|path| {
+    let imported = code.split(';').flat_map(|statement| statement.trim_start().strip_prefix("use ").or_else(|| statement.split("pub use ").nth(1))).any(|path| {
         crate::lexing::identifiers(path).any(|(_, word)| word == name)
     });
 

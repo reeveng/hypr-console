@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-kanban")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -29,11 +30,11 @@ fn render(field: &str, value: &str) -> (serde_json::Value, String) {
 fn metadata<'a>(document: &'a roxmltree::Document<'a>) -> roxmltree::Node<'a, 'a> {
     document
         .descendants()
-        .filter(|node| node.has_tag_name("foreignObject"))
+        .reject(|node| !node.has_tag_name("foreignObject"))
         .find(|node| {
             node.descendants()
-                .filter(|child| child.is_text())
-                .filter_map(|child| child.text())
+                .reject(|child| !child.is_text())
+                .flat_map(|child| child.text())
                 .collect::<String>()
                 .contains("WWWW")
         })
@@ -56,15 +57,15 @@ fn kanban_metadata_prepared_breaks_match_the_pinned_html_terminal() {
             assert_eq!(
                 label
                     .descendants()
-                    .filter(|node| node.has_tag_name("br"))
+                    .reject(|node| !node.has_tag_name("br"))
                     .count(),
                 1,
                 "{field}: {svg}"
             );
             let visible: String = label
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect();
             assert_eq!(visible, "WWWWWWWW");
             let (_, one_row_svg) = render(field, "WWWW");
@@ -88,8 +89,8 @@ fn kanban_metadata_prepared_entities_stay_literal_after_html_consumption() {
         assert!(!label.descendants().any(|node| node.has_tag_name("br")));
         let visible: String = label
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect();
         assert_eq!(visible, "WWWW<br/>WWWW &");
         let (_, control_svg) = render(field, "WWWW");

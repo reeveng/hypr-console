@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -63,12 +64,12 @@ state Later {
     }
     let regions: Vec<_> = document
         .descendants()
-        .filter(|node| {
-            node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.attribute("class").is_some_and(|class| {
                 class
                     .split_whitespace()
                     .any(|name| name == "statediagram-cluster")
-            }) && node.descendants().any(|child| {
+            }) || !node.descendants().any(|child| {
                 child.has_tag_name("rect") && child.attribute("class") == Some("divider")
             })
         })
@@ -77,14 +78,14 @@ state Later {
     assert_eq!(
         regions
             .iter()
-            .filter(|node| node.attribute("data-color-id") == Some("color-0"))
+            .reject(|node| node.attribute("data-color-id") != Some("color-0"))
             .count(),
         2
     );
     assert_eq!(
         regions
             .iter()
-            .filter(|node| node.attribute("data-color-id").is_none())
+            .reject(|node| node.attribute("data-color-id").is_some())
             .count(),
         2
     );

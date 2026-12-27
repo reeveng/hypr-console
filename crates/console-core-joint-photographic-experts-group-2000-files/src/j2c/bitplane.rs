@@ -9,6 +9,7 @@
 //! Some of the references are taken from the
 //! "JPEG2000 Standard for Image Compression" book instead of the specification.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec;
 use alloc::vec::Vec;
 use console_core_geometry::Size;
@@ -545,7 +546,7 @@ impl BitPlaneDecodeContext {
       ValidationMode::Strict => total_bitplanes
         .checked_sub(code_block.missing_bit_planes)
         .ok_or(DecodingError::InvalidBitplaneCount)?,
-      ValidationMode::Lenient => total_bitplanes.saturating_sub(code_block.missing_bit_planes),
+      ValidationMode::Lenient => total_bitplanes.within_limits_subtract(code_block.missing_bit_planes),
     };
 
     self.max_coding_passes = match self.bitplanes {
@@ -578,7 +579,7 @@ impl BitPlaneDecodeContext {
         .chunks_exact(native_width.max(1))
         .skip(first_row)
         .take(rows)
-        .filter_map(move |row| row.get(columns.clone())),
+        .flat_map(move |row| row.get(columns.clone())),
     )
   }
 

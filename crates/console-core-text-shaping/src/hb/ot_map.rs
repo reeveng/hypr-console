@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::explicit_answers::{Flag, Presence, Requirements};
 use alloc::vec::Vec;
 use console_core_never::Never;
@@ -705,7 +706,7 @@ impl<'a> hb_ot_map_builder_t<'a> {
       let mut pauses = stages.iter().peekable();
 
       for stage in 0..stage_count {
-        match required.filter(|_| required_stage == stage) {
+        match required.reject(|_| required_stage != stage) {
           Some(feature_index) => {
             let Ok(_lookups) = self.add_lookups(
               &mut additions,

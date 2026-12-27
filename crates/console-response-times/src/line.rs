@@ -214,7 +214,7 @@ pub fn read(said: &str) -> Result<Option<Entry>, Never> {
   let marks = logged
     .marks
     .into_iter()
-    .filter_map(|(name, value)| {
+    .flat_map(|(name, value)| {
       let took = value.as_f64()?;
 
       match Duration::try_from_secs_f64(took / 1000.0) {
@@ -230,7 +230,7 @@ pub fn read(said: &str) -> Result<Option<Entry>, Never> {
   let notes = recorded_notes
     .into_iter()
     .flatten()
-    .filter_map(|(name, value)| {
+    .flat_map(|(name, value)| {
       let note = match value {
         serde_json::Value::Number(many) => {
           let count = many.as_u64()?;

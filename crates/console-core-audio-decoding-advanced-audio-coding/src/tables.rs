@@ -6,6 +6,7 @@
 //! value nobody handed anybody, and the cost is a few tens of kilobytes made
 //! when a track is opened.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_audio_decoding_interfaces::errors::Result;
 
 use crate::codebooks::Codebooks;
@@ -27,10 +28,10 @@ impl Tables {
       .map(|value| f32::powf(f32::from(value), 4.0 / 3.0))
       .collect();
     let normal_scales = (0u8..=255)
-      .map(|step| 2.0f32.powf(0.25 * f32::from(i16::from(step).saturating_sub(156))))
+      .map(|step| 2.0f32.powf(0.25 * f32::from(i16::from(step).within_limits_subtract(156))))
       .collect();
     let intensity_scales = (0u8..=255)
-      .map(|step| 0.5f32.powf(0.25 * f32::from(i16::from(step).saturating_sub(155))))
+      .map(|step| 0.5f32.powf(0.25 * f32::from(i16::from(step).within_limits_subtract(155))))
       .collect();
     let codebooks = Codebooks::new()?;
 

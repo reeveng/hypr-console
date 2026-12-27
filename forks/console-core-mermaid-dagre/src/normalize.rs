@@ -4,6 +4,7 @@
 //! `"edge"` / `"edge-label"` nodes so ranking/ordering/positioning can treat long edges as a
 //! chain of rank-adjacent edges.
 
+use console_core_iteration::reject::*;
 use crate::graphlib::{EdgeKey, Graph};
 use crate::{EdgeLabel, GraphLabel, NodeLabel, Point};
 use console_core_perfect_hash::collections::{FixedMap, FixedSet};
@@ -73,7 +74,7 @@ fn add_dummy_node(
 pub fn run(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
     let to_normalize: Vec<_> = g
         .edges()
-        .filter(|e| {
+        .reject(|e| {
             let v_rank = match g.node(&e.v).and_then(|n| n.rank) {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
@@ -82,7 +83,7 @@ pub fn run(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
             };
-            w_rank != ::core::primitive::i32::wrapping_add(v_rank, 1)
+            w_rank == ::core::primitive::i32::wrapping_add(v_rank, 1)
         })
         .cloned()
         .collect();

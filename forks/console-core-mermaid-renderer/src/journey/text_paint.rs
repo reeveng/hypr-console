@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -63,7 +64,7 @@ impl JourneyTextPaintPlan {
             title_fill: None,
             title: diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
                 .map(Into::into),
             source_title_color: super::config::JourneyConfigView::new(config.as_value())
                 .render_settings()
@@ -307,7 +308,7 @@ impl JourneyTextPaintPlan {
         for (key, residual) in &self.pending {
             if let Some(reason) = residual {
                 evidence.mark_residual(key.clone(), *reason);
-            } else if let Some(fill) = self.fill.as_ref().filter(|_| self.terminal.get().is_some())
+            } else if let Some(fill) = self.fill.as_ref().reject(|_| self.terminal.get().is_none())
             {
                 evidence.mark_applied_with_capabilities(key.clone(), [fill.capability()]);
             } else {

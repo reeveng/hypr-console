@@ -542,7 +542,7 @@ fn windows_platform_query_honors_weight_and_generic_family_matching() {
         .layouted()
         .iter()
         .flat_map(|span| &span.positioned_glyphs)
-        .filter_map(|glyph| monospace_tree.console_core_font_database().face(glyph.font))
+        .flat_map(|glyph| monospace_tree.console_core_font_database().face(glyph.font))
         .collect();
     assert!(!faces.is_empty());
     assert!(faces.iter().all(|face| face.pitch == Pitch::Fixed));

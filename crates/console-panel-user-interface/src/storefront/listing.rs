@@ -1,5 +1,6 @@
 //! Layout for a searchable catalogue and its scrolling entries.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -110,8 +111,8 @@ impl<A: Copy + PartialEq> Components<A> {
     };
     let Ok(caret) = self.search(search_area, &view.search);
     let list_y = search_y
-      .saturating_add(strip::HEIGHT)
-      .saturating_add(strip::GAP);
+      .within_limits_add(strip::HEIGHT)
+      .within_limits_add(strip::GAP);
     let top = match &view.notice {
       Some(notice) => {
         let area = Area {
@@ -119,7 +120,7 @@ impl<A: Copy + PartialEq> Components<A> {
           size: Size { width, height: 56 },
         };
         let Ok(()) = self.notice(area, notice, NoticePlacement::Header);
-        list_y.saturating_add(62)
+        list_y.within_limits_add(62)
       }
       None => list_y,
     };
@@ -128,7 +129,7 @@ impl<A: Copy + PartialEq> Components<A> {
       origin: Point { x: 0, y: top },
       size: Size {
         width: root.size.width,
-        height: root.size.height.saturating_sub(top),
+        height: root.size.height.within_limits_subtract(top),
       },
     };
     let Ok(()) = self.canvas.clip(viewport);
@@ -172,12 +173,12 @@ impl<A: Copy + PartialEq> Components<A> {
     let Ok(right) = area.right();
     let button = Area {
       origin: Point {
-        x: right.saturating_sub(button_width),
-        y: area.origin.y.saturating_add(6),
+        x: right.within_limits_subtract(button_width),
+        y: area.origin.y.within_limits_add(6),
       },
       size: Size {
-        width: button_width.saturating_sub(6),
-        height: area.size.height.saturating_sub(12),
+        width: button_width.within_limits_subtract(6),
+        height: area.size.height.within_limits_subtract(12),
       },
     };
 
@@ -188,7 +189,7 @@ impl<A: Copy + PartialEq> Components<A> {
       Some(clear_action) => {
         let edit = Area {
           size: Size {
-            width: area.size.width.saturating_sub(button_width),
+            width: area.size.width.within_limits_subtract(button_width),
             height: area.size.height,
           },
           ..area
@@ -317,7 +318,7 @@ impl<A: Copy + PartialEq> Components<A> {
         let mut line = area;
         line.size.height = 28;
         let Ok(()) = self.text(line, text, 14, Face::Body, self.colors.soft, Lines(1));
-        area.origin.y = area.origin.y.saturating_add(line.size.height);
+        area.origin.y = area.origin.y.within_limits_add(line.size.height);
       }
     }
 
@@ -491,7 +492,7 @@ impl<A: Copy + PartialEq> Components<A> {
         None => {}
       }
 
-      area.origin.y = area.origin.y.saturating_add(fitting::ROW);
+      area.origin.y = area.origin.y.within_limits_add(fitting::ROW);
     }
 
     Ok((area.origin.y, entries))
@@ -507,16 +508,16 @@ impl<A: Copy + PartialEq> Components<A> {
     let Ok(row) = tone.colors(&colors);
     let Ok(()) = self.canvas.panel(area, row.fill, ROW_RADIUS, None);
     let (x, y) = (area.origin.x, area.origin.y);
-    let left = x.saturating_add(16);
-    let width = area.size.width.saturating_sub(64);
+    let left = x.within_limits_add(16);
+    let width = area.size.width.within_limits_subtract(64);
     let label_area = Area {
       origin: Point {
         x: left,
-        y: y.saturating_add(2),
+        y: y.within_limits_add(2),
       },
       size: Size {
         width,
-        height: area.size.height.saturating_sub(4),
+        height: area.size.height.within_limits_subtract(4),
       },
     };
     let Ok(()) = list::label(
@@ -531,7 +532,7 @@ impl<A: Copy + PartialEq> Components<A> {
     let Ok(edge) = area.right();
     let mark = Area {
       origin: Point {
-        x: edge.saturating_sub(37),
+        x: edge.within_limits_subtract(37),
         y,
       },
       size: Size {
@@ -546,9 +547,9 @@ impl<A: Copy + PartialEq> Components<A> {
   fn scrollbar(&mut self, root: Area, viewport: Area, scroll: Scroll) -> Result<(), Never> {
     let overflow = scroll
       .bottom
-      .saturating_add(scroll.offset)
-      .saturating_add(14)
-      .saturating_sub(root.size.height)
+      .within_limits_add(scroll.offset)
+      .within_limits_add(14)
+      .within_limits_subtract(root.size.height)
       .max(0);
     self.canvas.frame.max_scroll = overflow;
     let Ok(()) = self.canvas.lift_clip(root);

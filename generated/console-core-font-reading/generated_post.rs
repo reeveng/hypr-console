@@ -136,63 +136,63 @@ impl<'a> Post<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Version16Dot16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Version16Dot16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn italic_angle_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Fixed::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Fixed::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn underline_position_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.italic_angle_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(FWord::RAW_BYTE_LEN);
+        let end = start.within_limits_add(FWord::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn underline_thickness_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.underline_position_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(FWord::RAW_BYTE_LEN);
+        let end = start.within_limits_add(FWord::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn is_fixed_pitch_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.underline_thickness_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn min_mem_type42_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.is_fixed_pitch_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn max_mem_type42_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.min_mem_type42_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn min_mem_type1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.max_mem_type42_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn max_mem_type1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.min_mem_type1_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -204,7 +204,7 @@ impl<'a> Post<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -226,7 +226,7 @@ impl<'a> Post<'a> {
             Compatibility::Compatible => {
                 let Ok(value_4) = transforms::to_u64(num_glyphs);
 
-            start.saturating_add(value_4.saturating_mul(u16::RAW_BYTE_LEN))
+            start.within_limits_add(value_4.within_limits_multiply(u16::RAW_BYTE_LEN))
             }
             Compatibility::Incompatible => start,
         };
@@ -243,7 +243,7 @@ impl<'a> Post<'a> {
             Compatibility::Compatible => {
                 let Ok(value_8) = self.data.len();
 
-            start.saturating_add(value_8.saturating_sub(start))
+            start.within_limits_add(value_8.within_limits_subtract(start))
             }
             Compatibility::Incompatible => start,
         };

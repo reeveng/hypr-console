@@ -154,42 +154,42 @@ impl<'a> KindsOfOffsets<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn nonnullable_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn nullable_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.nonnullable_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn array_offset_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.nullable_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.array_offset_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn record_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.array_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -201,7 +201,7 @@ impl<'a> KindsOfOffsets<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset16::RAW_BYTE_LEN)
+                start.within_limits_add(Offset16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -216,7 +216,7 @@ impl<'a> KindsOfOffsets<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset16::RAW_BYTE_LEN)
+                start.within_limits_add(Offset16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -231,7 +231,7 @@ impl<'a> KindsOfOffsets<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -439,14 +439,14 @@ impl<'a> KindsOfArraysOfOffsets<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -456,7 +456,7 @@ impl<'a> KindsOfArraysOfOffsets<'a> {
         let start = previous.end;
         let Ok(value_9) = transforms::to_u64(count);
 
-        let end = start.saturating_add(value_9.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_9.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -466,7 +466,7 @@ impl<'a> KindsOfArraysOfOffsets<'a> {
         let start = previous.end;
         let Ok(value_10) = transforms::to_u64(count);
 
-        let end = start.saturating_add(value_10.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_10.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -481,7 +481,7 @@ impl<'a> KindsOfArraysOfOffsets<'a> {
             Compatibility::Compatible => {
                 let Ok(value_12) = transforms::to_u64(count);
 
-            start.saturating_add(value_12.saturating_mul(Offset16::RAW_BYTE_LEN))
+            start.within_limits_add(value_12.within_limits_multiply(Offset16::RAW_BYTE_LEN))
             }
             Compatibility::Incompatible => start,
         };
@@ -499,7 +499,7 @@ impl<'a> KindsOfArraysOfOffsets<'a> {
             Compatibility::Compatible => {
                 let Ok(value_14) = transforms::to_u64(count);
 
-            start.saturating_add(value_14.saturating_mul(Offset16::RAW_BYTE_LEN))
+            start.within_limits_add(value_14.within_limits_multiply(Offset16::RAW_BYTE_LEN))
             }
             Compatibility::Incompatible => start,
         };
@@ -644,14 +644,14 @@ impl<'a> KindsOfArrays<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -661,7 +661,7 @@ impl<'a> KindsOfArrays<'a> {
         let start = previous.end;
         let Ok(value_17) = transforms::to_u64(count);
 
-        let end = start.saturating_add(value_17.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_17.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -671,7 +671,7 @@ impl<'a> KindsOfArrays<'a> {
         let start = previous.end;
         let Ok(value_18) = transforms::to_u64(count);
 
-        let end = start.saturating_add(value_18.saturating_mul(Shmecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_18.within_limits_multiply(Shmecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -686,7 +686,7 @@ impl<'a> KindsOfArrays<'a> {
             Compatibility::Compatible => {
                 let Ok(value_20) = transforms::to_u64(count);
 
-            start.saturating_add(value_20.saturating_mul(u16::RAW_BYTE_LEN))
+            start.within_limits_add(value_20.within_limits_multiply(u16::RAW_BYTE_LEN))
             }
             Compatibility::Incompatible => start,
         };
@@ -704,7 +704,7 @@ impl<'a> KindsOfArrays<'a> {
             Compatibility::Compatible => {
                 let Ok(value_22) = transforms::to_u64(count);
 
-            start.saturating_add(value_22.saturating_mul(Shmecord::RAW_BYTE_LEN))
+            start.within_limits_add(value_22.within_limits_multiply(Shmecord::RAW_BYTE_LEN))
             }
             Compatibility::Incompatible => start,
         };
@@ -850,7 +850,7 @@ impl<'a> VarLenHaver<'a> {
 
     pub fn count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -858,14 +858,14 @@ impl<'a> VarLenHaver<'a> {
         let Ok(count) = self.count();
         let Ok(previous) = self.count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add({ let Ok(explicit_value) = transforms::total_len_for_count::<VarSizeDummy, _>(self.data, start, count); explicit_value });
+        let end = start.within_limits_add({ let Ok(explicit_value) = transforms::total_len_for_count::<VarSizeDummy, _>(self.data, start, count); explicit_value });
         Ok(start..end)
     }
 
     pub fn other_field_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.var_len_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -952,14 +952,14 @@ impl<'a> Dummy<'a> {
 
     pub fn value_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }

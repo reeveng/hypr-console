@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -99,7 +101,7 @@ fn tree_view_highlight_paint_and_font_size_share_their_visible_and_measured_cons
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("treeView-highlight-bg"))
+            .reject(|node| node.attribute("class") != Some("treeView-highlight-bg"))
             .count(),
         1
     );
@@ -431,7 +433,7 @@ fn tree_view_highlight_static_receipts_require_real_occurrence_winners() {
                 assert_eq!(
                     document
                         .descendants()
-                        .filter(|node| node.attribute("class") == Some("treeView-highlight-bg"))
+                        .reject(|node| node.attribute("class") != Some("treeView-highlight-bg"))
                         .count(),
                     count
                 );
@@ -484,8 +486,8 @@ fn tree_view_stylesheet(svg: &str) -> String {
     let document = roxmltree::Document::parse(svg).expect("valid Tree View SVG XML");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect()
 }
 
@@ -1263,7 +1265,7 @@ fn tree_view_static_edge_width_reaches_layout_bounds_endpoints_svg_and_evidence(
     assert!(root_view_box.starts_with("-3 0 "), "{root_view_box}");
     let terminal_lines = document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("treeView-node-line"))
+        .reject(|node| node.attribute("class") != Some("treeView-node-line"))
         .collect::<Vec<_>>();
     assert_eq!(terminal_lines.len(), layout.lines.len());
     assert!(
@@ -1287,7 +1289,7 @@ fn tree_view_edge_width_preserves_the_authored_round_trip_token() {
     assert!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("treeView-node-line"))
+            .reject(|node| node.attribute("class") != Some("treeView-node-line"))
             .all(|line| line.attribute("stroke-width") == Some("5.9999995"))
     );
 }
@@ -1319,7 +1321,7 @@ fn tree_view_static_width_falls_back_when_an_ordinal_rule_wins_any_line() {
     assert!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("treeView-node-line"))
+            .reject(|node| node.attribute("class") != Some("treeView-node-line"))
             .all(|line| line.attribute("stroke-width") == Some("1"))
     );
 }
@@ -1383,7 +1385,7 @@ fn tree_view_edge_width_clear_restores_the_mermaid_baseline() {
     assert!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("treeView-node-line"))
+            .reject(|node| node.attribute("class") != Some("treeView-node-line"))
             .all(|line| line.attribute("stroke-width") == Some("1"))
     );
 }
@@ -1407,7 +1409,7 @@ Root/
     assert!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("treeView-node-line"))
+            .reject(|node| node.attribute("class") != Some("treeView-node-line"))
             .all(|line| line.attribute("stroke-width") == Some("7"))
     );
 }
@@ -1725,7 +1727,7 @@ fn tree_view_edge_width_rejects_qualified_ordinal_and_mixed_rules() {
     assert!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("treeView-node-line"))
+            .reject(|node| node.attribute("class") != Some("treeView-node-line"))
             .all(|line| line.attribute("stroke-width") == Some("6"))
     );
 }
@@ -1986,7 +1988,7 @@ fn tree_view_registry_icons_preserve_viewbox_and_empty_body_semantics() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("data-icon") == Some("tree-view-registry"))
+            .reject(|node| node.attribute("data-icon") != Some("tree-view-registry"))
             .count(),
         2
     );
@@ -2006,7 +2008,7 @@ fn tree_view_registry_icons_preserve_viewbox_and_empty_body_semantics() {
     assert_eq!(
         empty_svg
             .children()
-            .filter(|node| node.is_element())
+            .reject(|node| !node.is_element())
             .count(),
         0
     );
@@ -2094,8 +2096,8 @@ root/ :::highlight
     let highlighted_nodes = tree_view
         .nodes
         .iter()
-        .filter(|node| {
-            node.css_class
+        .reject(|node| {
+            !node.css_class
                 .as_deref()
                 .is_some_and(|class| class.split_whitespace().any(|part| part == "highlight"))
         })
@@ -2115,7 +2117,7 @@ root/ :::highlight
     let document = roxmltree::Document::parse(&svg).expect("valid TreeView SVG");
     let highlight_rects = document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("treeView-highlight-bg"))
+        .reject(|node| node.attribute("class") != Some("treeView-highlight-bg"))
         .collect::<Vec<_>>();
     let mut width_before_highlight = content_width;
     for (node, rect) in highlighted_nodes.into_iter().zip(highlight_rects) {
@@ -2145,7 +2147,7 @@ fn assert_tree_view_highlights_fit_viewbox(svg: &str) {
 
     for rect in document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("treeView-highlight-bg"))
+        .reject(|node| node.attribute("class") != Some("treeView-highlight-bg"))
     {
         let x = rect
             .attribute("x")

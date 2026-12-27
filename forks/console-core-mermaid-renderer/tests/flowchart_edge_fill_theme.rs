@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::presentation::PresentationConfig;
 use merman_render::LayoutOptions;
@@ -78,7 +79,7 @@ fn assert_edge_stroke(svg: &str, stroke: &str, edge_count: usize) {
     let document = roxmltree::Document::parse(svg).unwrap();
     let edges: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .collect();
     assert_eq!(edges.len(), edge_count);
     for edge in edges {
@@ -528,10 +529,10 @@ fn duplicate_raw_edge_ids_keep_independent_ordinal_occurrences() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let paths: Vec<_> = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path")
-                        && node.attribute("data-edge") == Some("true")
-                        && node.attribute("data-id") == Some("L_A_B_0")
+                .reject(|node| {
+                    !node.has_tag_name("path")
+                        || node.attribute("data-edge") != Some("true")
+                        || node.attribute("data-id") != Some("L_A_B_0")
                 })
                 .collect();
             assert_eq!(paths.len(), 2);

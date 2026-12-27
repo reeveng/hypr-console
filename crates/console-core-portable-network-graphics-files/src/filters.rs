@@ -18,6 +18,8 @@
 //! that is not interlaced is one pass that starts at the corner and steps one
 //! pixel at a time.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -124,13 +126,13 @@ pub(crate) fn passes(header: &Header) -> Result<Vec<Pass>, Never> {
       .into_iter()
       .map(|(from, step)| {
         let size = Size {
-          width: whole.width.saturating_sub(from.x).div_ceil(step.width),
-          height: whole.height.saturating_sub(from.y).div_ceil(step.height),
+          width: whole.width.within_limits_subtract(from.x).div_ceil(step.width),
+          height: whole.height.within_limits_subtract(from.y).div_ceil(step.height),
         };
 
         Pass { from, step, size }
       })
-      .filter(|pass| pass.size.width > 0 && pass.size.height > 0)
+      .reject(|pass| pass.size.width == 0 || pass.size.height == 0)
       .collect(),
   )
 }
@@ -147,8 +149,8 @@ pub(crate) fn channels(color: Color) -> Result<u32, Never> {
 pub(crate) fn row_length(header: &Header, wide: u32) -> Result<u64, Never> {
   let Ok(channels) = channels(header.color);
   let bits = u64::from(wide)
-    .saturating_mul(u64::from(channels))
-    .saturating_mul(u64::from(header.depth));
+    .within_limits_multiply(u64::from(channels))
+    .within_limits_multiply(u64::from(header.depth));
 
   Ok(bits.div_ceil(8))
 }
@@ -156,7 +158,7 @@ pub(crate) fn row_length(header: &Header, wide: u32) -> Result<u64, Never> {
 pub(crate) fn pixel_length(header: &Header) -> Result<u32, Never> {
   let Ok(channels) = channels(header.color);
 
-  Ok(channels.saturating_mul(header.depth).div_ceil(8))
+  Ok(channels.within_limits_multiply(header.depth).div_ceil(8))
 }
 
 pub(crate) fn filtered_length(header: &Header) -> Result<u64, PngError> {
@@ -165,7 +167,7 @@ pub(crate) fn filtered_length(header: &Header) -> Result<u64, PngError> {
   Ok(passes.iter().fold(0u64, |total, pass| {
     let Ok(row) = row_length(header, pass.size.width);
 
-    total.saturating_add(u64::from(pass.size.height).saturating_mul(row.saturating_add(1)))
+    total.within_limits_add(u64::from(pass.size.height).within_limits_multiply(row.within_limits_add(1)))
   }))
 }
 
@@ -175,7 +177,7 @@ pub(crate) fn unfiltered(rows: &mut [u8], header: &Header, wide: u32) -> Result<
   let Ok(width) = index(length);
   let nothing_above = vec![0u8; width.min(rows.len())];
 
-  rows.chunks_exact_mut(width.saturating_add(1)).try_fold(
+  rows.chunks_exact_mut(width.within_limits_add(1)).try_fold(
     nothing_above.as_slice(),
     |above, row| {
       let (filter, bytes) = match row.split_first_mut() {
@@ -209,7 +211,7 @@ pub(crate) fn filtered(raw: &[u8], header: &Header) -> Result<Vec<u8>, Never> {
   let Ok(stride) = index(length);
   let rows = raw.chunks_exact(stride.max(1));
   let nothing_above = vec![0u8; stride.min(raw.len())];
-  let mut filtered = Vec::with_capacity(raw.len().saturating_add(rows.len().min(raw.len())));
+  let mut filtered = Vec::with_capacity(raw.len().within_limits_add(rows.len().min(raw.len())));
   let mut above = nothing_above.as_slice();
 
   for row in rows {
@@ -242,7 +244,7 @@ fn least(row: &[u8], above: (&[u8], u32)) -> Result<(u8, Vec<u8>), Never> {
 
 fn cost(bytes: &[u8]) -> Result<u64, Never> {
   Ok(bytes.iter().fold(0u64, |cost, byte| {
-    cost.saturating_add(u64::from(i8::from_le_bytes([*byte]).unsigned_abs()))
+    cost.within_limits_add(u64::from(i8::from_le_bytes([*byte]).unsigned_abs()))
   }))
 }
 
@@ -320,7 +322,7 @@ fn predicted(filter: Filter, around: (u8, u8, u8)) -> Result<u8, Never> {
     Filter::Up => up,
     Filter::Average => {
       let [average, ..] = u16::from(left)
-        .saturating_add(u16::from(up))
+        .within_limits_add(u16::from(up))
         .wrapping_shr(1)
         .to_le_bytes();
 

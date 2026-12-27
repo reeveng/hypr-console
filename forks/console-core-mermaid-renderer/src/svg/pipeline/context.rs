@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::builtin::util::{
     SvgTagScanner, checkpoint_loop, next_svg_quoted_attr_with_checkpoints, start_tag_name,
 };
@@ -61,7 +62,7 @@ impl SvgPostprocessMetadata {
             };
 
             checkpoint_loop(tag_iteration, checkpoint)?;
-            tag_iteration = tag_iteration.saturating_add(1);
+            tag_iteration = tag_iteration.within_limits_add(1);
 
             let root_name = {
                 let optional_root_name = start_tag_name(tag.raw());
@@ -88,7 +89,7 @@ impl SvgPostprocessMetadata {
             { let checked_value = next_svg_quoted_attr_with_checkpoints(root_tag, cursor, checkpoint)?; checked_value }
         {
             checkpoint_loop(attribute_iteration, checkpoint)?;
-            attribute_iteration = attribute_iteration.saturating_add(1);
+            attribute_iteration = attribute_iteration.within_limits_add(1);
             let name = &root_tag[attribute.name_start..attribute.name_end];
 
             if name.eq_ignore_ascii_case("aria-roledescription") && diagram_type.is_none() {

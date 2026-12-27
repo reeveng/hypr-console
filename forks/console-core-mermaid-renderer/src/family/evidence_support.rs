@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -194,7 +196,7 @@ impl<'a> TerminalVariantDomain<'a> {
             }
             Self::PerOccurrence { variants } => {
                 for (index, variant) in variants.iter().copied().enumerate() {
-                    visit(index.saturating_add(1), variant)?;
+                    visit(index.within_limits_add(1), variant)?;
                 }
             }
             Self::GroupedAlternating {
@@ -206,7 +208,7 @@ impl<'a> TerminalVariantDomain<'a> {
 
                 for group_length in group_lengths.iter().copied() {
                     for local_index in 0..group_length {
-                        ordinal = ordinal.saturating_add(1);
+                        ordinal = ordinal.within_limits_add(1);
                         visit(ordinal, if ::core::primitive::usize::wrapping_rem(local_index, 2) == 0 { odd } else { even })?;
                     }
                 }
@@ -343,7 +345,7 @@ impl<'a> UnsupportedTerminalDomain<'a> {
     #[must_use]
     fn stroke_is_overridden(self, ordinal: usize) -> bool {
         match self.source_owned_stroke
-            .and_then(|owned| owned.get(ordinal.saturating_sub(1)))
+            .and_then(|owned| owned.get(ordinal.within_limits_subtract(1)))
             .copied() {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => false,
@@ -355,7 +357,7 @@ impl<'a> UnsupportedTerminalDomain<'a> {
         self.fill_fully_overridden
             || match self
                 .source_owned_fill
-                .and_then(|owned| owned.get(ordinal.saturating_sub(1)))
+                .and_then(|owned| owned.get(ordinal.within_limits_subtract(1)))
                 .copied() {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => false,
@@ -493,7 +495,7 @@ pub(crate) fn reconcile_unsupported_terminal_domains(
     for (domain, observations_2) in domains.iter().copied().zip(observations) {
         let mut outcomes = observations_2
             .iter()
-            .filter(|(_, observation)| observation.is_owned())
+            .reject(|(_, observation)| !observation.is_owned())
             .map(|(key, _)| (key.clone(), None))
             .collect::<BTreeMap<_, Option<FamilyThemeResidualReason>>>();
 
@@ -506,7 +508,7 @@ pub(crate) fn reconcile_unsupported_terminal_domains(
 
         let palette_keys = observations_2
             .keys()
-            .filter(|key| matches!(key, FamilyThemeMechanismKey::OrdinalPalette { .. }))
+            .reject(|key| !matches!(key, FamilyThemeMechanismKey::OrdinalPalette { .. }))
             .collect::<Vec<_>>();
         domain.variants.for_each(|ordinal, variant| {
             work_meter.charge(1)?;

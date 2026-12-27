@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 
@@ -128,12 +129,12 @@ impl EdgeClipper {
     let Ok(zero) = Point::zero();
     let mut y_parts = [zero; 5];
     let Ok(y_splits) = path_geometry::chop_quad_at_y_extrema(&points, &mut y_parts);
-    let Ok(y_pieces) = index(y_splits.saturating_add(1));
+    let Ok(y_pieces) = index(y_splits.within_limits_add(1));
 
     for y_curve in y_parts.array_windows::<3>().step_by(2).take(y_pieces) {
       let mut x_parts = [zero; 5];
       let Ok(x_splits) = path_geometry::chop_quad_at_x_extrema(y_curve, &mut x_parts);
-      let Ok(x_pieces) = index(x_splits.saturating_add(1));
+      let Ok(x_pieces) = index(x_splits.within_limits_add(1));
 
       for curve in x_parts.array_windows::<3>().step_by(2).take(x_pieces) {
         let Ok(()) = self.clip_mono_quad(*curve, limits);
@@ -276,12 +277,12 @@ impl EdgeClipper {
     let Ok(zero) = Point::zero();
     let mut y_parts = [zero; 10];
     let Ok(y_splits) = path_geometry::chop_cubic_at_y_extrema(points, &mut y_parts);
-    let Ok(y_pieces) = index(y_splits.saturating_add(1));
+    let Ok(y_pieces) = index(y_splits.within_limits_add(1));
 
     for y_curve in y_parts.array_windows::<4>().step_by(3).take(y_pieces) {
       let mut x_parts = [zero; 10];
       let Ok(x_splits) = path_geometry::chop_cubic_at_x_extrema(y_curve, &mut x_parts);
-      let Ok(x_pieces) = index(x_splits.saturating_add(1));
+      let Ok(x_pieces) = index(x_splits.within_limits_add(1));
 
       for curve in x_parts.array_windows::<4>().step_by(3).take(x_pieces) {
         let Ok(()) = self.clip_mono_cubic(*curve, limits);

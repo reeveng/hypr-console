@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::Result;
 
@@ -170,7 +172,7 @@ fn treemap_styles2_string(
     let mut m = OrderedMap::default();
 
     for entry in css_compiled_styles {
-        work_meter.charge(1usize.saturating_add(entry.len().div_ceil(64)))?;
+        work_meter.charge(1usize.within_limits_add(entry.len().div_ceil(64)))?;
         let mut checkpoint = || work_meter.checkpoint(OperationPhase::Layout);
         crate::mermaid_style::visit_style_declaration_boundaries_with_checkpoints(
             entry,
@@ -220,8 +222,8 @@ fn treemap_styles2_string(
 
         work_meter.charge(
             1usize
-                .saturating_add(k.len().div_ceil(64))
-                .saturating_add(v.len().div_ceil(64)),
+                .within_limits_add(k.len().div_ceil(64))
+                .within_limits_add(v.len().div_ceil(64)),
         )?;
         let decl = format!("{k}:{v}");
         let decl_imp = format!("{decl} !important");
@@ -409,7 +411,7 @@ impl TreemapTypographyThemePlan {
                 );
             let label_fill = self
                 .label_text_fill_css()
-                .filter(|_| !label_palette_owned)
+                .reject(|_| label_palette_owned)
                 .map_or_else(|| baseline.clone(), str::to_owned);
             let value_fill = match section.depth {
                 0 => {
@@ -417,7 +419,7 @@ impl TreemapTypographyThemePlan {
                 },
                 _ => {
                     self.value_text_fill_css()
-                        .filter(|_| !label_palette_owned)
+                        .reject(|_| label_palette_owned)
                         .map_or(baseline, str::to_owned)
                 },
             };
@@ -515,11 +517,11 @@ impl TreemapTypographyThemePlan {
                 );
             let label_fill = self
                 .label_text_fill_css()
-                .filter(|_| !label_palette_owned)
+                .reject(|_| label_palette_owned)
                 .map_or_else(|| baseline.clone(), str::to_owned);
             let value_fill = self
                 .value_text_fill_css()
-                .filter(|_| !label_palette_owned)
+                .reject(|_| label_palette_owned)
                 .map_or(baseline, str::to_owned);
             let mut visual = TreemapNodeVisual {
                 stroke: fill.clone(),

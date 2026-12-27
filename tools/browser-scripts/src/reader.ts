@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { pipe } from "effect/Function"
 
-import { when } from "./decision"
+import { rejectSome, when } from "./decision"
 
 const TEXT_LIMIT = 16_000
 const BLOCKS = "h1, h2, h3, h4, p, li, blockquote, pre"
@@ -34,7 +34,7 @@ const extract = (root: HTMLElement, body: HTMLElement | null): string => {
     const text = pipe(
       Option.liftPredicate(readable)(block.value),
       Option.map((element) => element.innerText.trim().replace(/\s+/g, " ")),
-      Option.filter((section) => section.length > 0),
+      rejectSome((section) => section.length === 0),
     )
 
     for (const section of Option.toArray(text)) {

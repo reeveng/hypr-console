@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use super::SequenceEmitCheckpoints;
 use super::geometry::node_left_top;
@@ -55,7 +56,7 @@ pub(super) fn render_sequence_actor_popup_menus(
             .get("class")
             .and_then(|v| v.as_str())
             .map(|s| s.trim())
-            .filter(|s| !s.is_empty());
+            .reject(|s| s.is_empty());
         let popup_display = if options.force_menus {
             "block !important"
         } else {

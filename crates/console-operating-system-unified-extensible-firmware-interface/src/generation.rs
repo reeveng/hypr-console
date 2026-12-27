@@ -1,5 +1,6 @@
 //! Native session for an immutable program set supplied by the image build.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_application_calculator_configuration::{self, Format, Request};
 use console_core_number_conversion::{fixed_index, index, wrapped};
 use console_core_state_machine::{
@@ -125,58 +126,79 @@ impl SingleEffectMachine for Launcher {
 
 impl State {
   fn press(&mut self, code: u16, report: BootReport) -> Result<Option<Effect>, Never> {
-    Ok(match (&mut self.view, code) {
+    match (&mut self.view, code) {
       (View::Launcher, ESCAPE) => {
         self.view = View::Exited;
-        None
+        Ok(None)
       }
-      (View::Launcher, C) => match self.calculator {
-        Availability::Installed => {
-          self.view = View::Calculator(Expression::EMPTY);
-          Some(Effect::OpenCalculator(self.format))
-        }
-        Availability::Absent => None,
-      },
-      (View::Launcher | View::Exited, _) => None,
+      (View::Launcher, C) => self.launch_calculator(),
+      (View::Launcher | View::Exited, _) => Ok(None),
       (View::Calculator(_), ESCAPE) => {
         self.view = View::Launcher;
-        Some(Effect::ShowLauncher)
+        Ok(Some(Effect::ShowLauncher))
       }
-      (View::Calculator(expression), RETURN) => {
-        let submitted = core::mem::replace(expression, Expression::EMPTY);
-        let effect = match submitted.text().and_then(request) {
-          Ok(argument) => Effect::Evaluate {
-            expression: submitted,
-            argument,
-            format: self.format,
-          },
-          Err(InvalidExpression::Operator | InvalidExpression::Operand) => {
-            Effect::InvalidExpression
-          }
-        };
-        Some(effect)
-      }
-      (View::Calculator(_), F) => Some(Effect::SaveFormat(match self.format {
-        Format::Decimal => Format::Scientific,
-        Format::Scientific => Format::Decimal,
-      })),
-      (View::Calculator(expression), BACKSPACE) => {
-        let Ok(()) = expression.erase();
-        Some(Effect::ShowExpression(*expression))
-      }
-      (View::Calculator(expression), _) => {
-        let Ok(input) = expression_key(code, report);
+      (View::Calculator(expression), _) => expression.press(code, report, self.format),
+    }
+  }
 
-        match input {
-          Some(byte) => match expression.append(byte) {
-            Ok(Insertion::Stored) => Some(Effect::ShowExpression(*expression)),
-            Ok(Insertion::Full) => Some(Effect::ExpressionFull),
-          },
-          None => None,
-        }
+  fn launch_calculator(&mut self) -> Result<Option<Effect>, Never> {
+    match self.calculator {
+      Availability::Installed => {
+        self.view = View::Calculator(Expression::EMPTY);
+        Ok(Some(Effect::OpenCalculator(self.format)))
       }
+      Availability::Absent => Ok(None),
+    }
+  }
+}
+
+impl Expression {
+  fn press(
+    &mut self,
+    code: u16,
+    report: BootReport,
+    format: Format,
+  ) -> Result<Option<Effect>, Never> {
+    match code {
+      RETURN => self.evaluate(format),
+      F => toggle_format(format),
+      BACKSPACE => {
+        let Ok(()) = self.erase();
+        Ok(Some(Effect::ShowExpression(*self)))
+      }
+      _ => self.type_key(code, report),
+    }
+  }
+
+  fn evaluate(&mut self, format: Format) -> Result<Option<Effect>, Never> {
+    let submitted = core::mem::replace(self, Expression::EMPTY);
+    Ok(Some(match submitted.text().and_then(request) {
+      Ok(argument) => Effect::Evaluate {
+        expression: submitted,
+        argument,
+        format,
+      },
+      Err(InvalidExpression::Operator | InvalidExpression::Operand) => Effect::InvalidExpression,
+    }))
+  }
+
+  fn type_key(&mut self, code: u16, report: BootReport) -> Result<Option<Effect>, Never> {
+    let Ok(input) = expression_key(code, report);
+    Ok(match input {
+      Some(byte) => match self.append(byte) {
+        Ok(Insertion::Stored) => Some(Effect::ShowExpression(*self)),
+        Ok(Insertion::Full) => Some(Effect::ExpressionFull),
+      },
+      None => None,
     })
   }
+}
+
+fn toggle_format(format: Format) -> Result<Option<Effect>, Never> {
+  Ok(Some(Effect::SaveFormat(match format {
+    Format::Decimal => Format::Scientific,
+    Format::Scientific => Format::Decimal,
+  })))
 }
 
 struct Session<'a> {
@@ -188,8 +210,7 @@ struct Session<'a> {
 }
 
 pub(super) fn run(
-  root: Option<Root>,
-  machine: Machine,
+  (root, machine): (Option<Root>, Machine),
   memory: &mut Reserved,
   stack: Address,
   calculator: &'static [u8],
@@ -230,11 +251,11 @@ impl Session<'_> {
       KeyEdge::Press => {}
     }
 
-    let Ok(next) = Launcher::handle(self.state, Event::Pressed(code, report));
-    self.state = match Launcher::run_effects(next, EFFECTS_PER_KEY, self, |session, effect| {
-      let Ok(reply) = session.perform(effect);
-      reply
-    }) {
+    let pressed = Event::Pressed(code, report);
+    let program = Launcher::respond(self.state, pressed, EFFECTS_PER_KEY, |effect| {
+      move |session: &mut Self| session.perform(effect)
+    });
+    self.state = match console_core_state_machine::portable::Effect::run(program, self) {
       Ok(state) => state,
       Err(_pending) => {
         let Ok(()) = line(format_args!("Calculator exceeded its effect budget."));
@@ -242,6 +263,10 @@ impl Session<'_> {
       }
     };
 
+    self.apply_key()
+  }
+
+  fn apply_key(&mut self) -> Result<Action, Never> {
     Ok(match self.state.view {
       View::Launcher | View::Calculator(_) => Action::Continue,
       View::Exited => Action::Exit,
@@ -253,6 +278,18 @@ impl Session<'_> {
       Effect::ShowLauncher => launcher(self.program),
       Effect::OpenCalculator(fallback) => return self.open_calculator(fallback),
       Effect::SaveFormat(next) => return self.save_format(next),
+      Effect::ShowExpression(_)
+      | Effect::ExpressionFull
+      | Effect::InvalidExpression
+      | Effect::Evaluate { .. } => self.show_result(effect),
+    };
+
+    Ok(Event::Performed)
+  }
+
+  fn show_result(&mut self, effect: Effect) -> Result<(), Never> {
+    match effect {
+      Effect::ShowLauncher | Effect::OpenCalculator(_) | Effect::SaveFormat(_) => Ok(()),
       Effect::ShowExpression(expression) => line(format_args!("{expression}")),
       Effect::ExpressionFull => line(format_args!("Expression is full. Press Backspace.")),
       Effect::InvalidExpression => line(format_args!(
@@ -263,9 +300,7 @@ impl Session<'_> {
         argument,
         format,
       } => self.evaluate(expression, argument, format),
-    };
-
-    Ok(Event::Performed)
+    }
   }
 
   fn open_calculator(&mut self, fallback: Format) -> Result<Event, Never> {
@@ -366,7 +401,7 @@ impl Expression {
     match self.bytes.get_mut(end) {
       Some(slot) => {
         *slot = byte;
-        self.length = self.length.saturating_add(1);
+        self.length = self.length.within_limits_add(1);
         Ok(Insertion::Stored)
       }
       None => Ok(Insertion::Full),
@@ -374,7 +409,7 @@ impl Expression {
   }
 
   fn erase(&mut self) -> Result<(), Never> {
-    self.length = self.length.saturating_sub(1);
+    self.length = self.length.within_limits_subtract(1);
     Ok(())
   }
 
@@ -404,6 +439,10 @@ fn request(expression: &str) -> Result<[u8; 8], InvalidExpression> {
     .map(fixed_index)
     .ok_or(InvalidExpression::Operator)?;
   let Ok(operator_offset) = found;
+  parse_operation(expression, operator_offset)
+}
+
+fn parse_operation(expression: &str, operator_offset: u64) -> Result<[u8; 8], InvalidExpression> {
   let Ok(operator_index) = index(operator_offset);
   let (left, remainder) = expression
     .split_at_checked(operator_index)

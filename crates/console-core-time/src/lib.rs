@@ -7,7 +7,7 @@ mod duration;
 
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
-pub use duration::{Duration, SaturatingDuration};
+pub use duration::{Duration, DurationArithmetic, ElapsedTime, WithinLimitsDuration};
 
 pub trait MonotonicClock {
   type Instant;

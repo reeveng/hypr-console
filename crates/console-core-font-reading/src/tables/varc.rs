@@ -127,9 +127,9 @@ impl SparseVariationRegion<'_> {
         _ => {}
       }
 
-      match RangeMembership::from((start..=end).contains(&coord)) {
-        RangeMembership::Within => {}
-        RangeMembership::Outside => return 0.0,
+      match console_core_arithmetic::checked_in(coord, start..=end) {
+        Ok(_) => {}
+        Err(_) => return 0.0,
       }
 
       let Ok(coordinate) = coord.to_bits();
@@ -833,22 +833,9 @@ impl<'a> MultiItemVariationData<'a> {
   }
 }
 
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_font_types::GlyphId16;
 
   use crate::FontData;
@@ -1257,7 +1244,7 @@ mod tests {
 
     let axis_indices_offset = varc_offset.checked_add(16).ok_or(ReadError::OutOfBounds)?;
     let length = u32::try_from(varc_len).map_err(|_| ReadError::OutOfBounds)?;
-    let beyond_table = length.saturating_add(8);
+    let beyond_table = length.within_limits_add(8);
     patch_bytes(&mut bytes, axis_indices_offset, beyond_table.to_be_bytes())?;
 
     let font = FontRef::new(&bytes)?;
@@ -1274,7 +1261,7 @@ mod tests {
 
     let glyphs_offset = varc_offset.checked_add(20).ok_or(ReadError::OutOfBounds)?;
     let length = u32::try_from(varc_len).map_err(|_| ReadError::OutOfBounds)?;
-    let beyond_table = length.saturating_add(8);
+    let beyond_table = length.within_limits_add(8);
     patch_bytes(&mut bytes, glyphs_offset, beyond_table.to_be_bytes())?;
 
     let font = FontRef::new(&bytes)?;

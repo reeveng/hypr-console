@@ -1,6 +1,7 @@
 //! A child name stays separate from the directory it names something in.
 //! Native paths stay intact until a panel command needs text.
 
+use console_core_iteration::reject::*;
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Component, Path};
@@ -23,7 +24,7 @@ pub struct ChildName<'a>(&'a OsStr);
 impl<'a> ChildName<'a> {
   pub fn new(name: &'a (impl AsRef<OsStr> + ?Sized)) -> Result<Self, InvalidName> {
     let native = name.as_ref();
-    let entire = Path::new(native).file_name().filter(|part| *part == native);
+    let entire = Path::new(native).file_name().reject(|part| *part != native);
 
     match (entire, native.as_encoded_bytes().contains(&0)) {
       (Some(part), false) => Ok(Self(part)),

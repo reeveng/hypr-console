@@ -4,6 +4,7 @@
 //! 11.16.1. Parsing is intentionally implemented as a small structured parser rather than a
 //! regular expression so every accepted component and separator has an explicit owner.
 
+use console_core_iteration::reject::*;
 use ryu_js::Buffer;
 use std::error::Error as StdError;
 use std::fmt;
@@ -339,14 +340,14 @@ pub fn adjust(input: &str, adjustment: ColorAdjustment) -> Result<String, ColorE
         ::core::option::Option::Some(()) => {
             let original = color.rgba;
 
-            match adjustment.red.filter(|value| is_truthy_number(*value)) {
+            match adjustment.red.reject(|value| !is_truthy_number(*value)) {
                 Some(amount) => {
                     color.set_channel(ColorChannel::Red, original.red + amount)?;
                 },
                 ::core::option::Option::None => {},
             }
 
-            match adjustment.green.filter(|value| is_truthy_number(*value)) {
+            match adjustment.green.reject(|value| !is_truthy_number(*value)) {
                 Some(amount) => {
                     color.set_channel(ColorChannel::Green, original.green + amount)?;
                 },
@@ -354,7 +355,7 @@ pub fn adjust(input: &str, adjustment: ColorAdjustment) -> Result<String, ColorE
             }
 
             {
-                match adjustment.blue.filter(|value| is_truthy_number(*value)) {
+                match adjustment.blue.reject(|value| !is_truthy_number(*value)) {
                     Some(amount) => {
                         color.set_channel(ColorChannel::Blue, original.blue + amount)?;
                     },
@@ -366,7 +367,7 @@ pub fn adjust(input: &str, adjustment: ColorAdjustment) -> Result<String, ColorE
             ::core::option::Option::Some(()) => {
                 let original = color.hsla;
 
-                match adjustment.hue.filter(|value| is_truthy_number(*value)) {
+                match adjustment.hue.reject(|value| !is_truthy_number(*value)) {
                     Some(amount) => {
                         color.set_channel(ColorChannel::Hue, original.hue_degrees + amount)?;
                     },
@@ -375,7 +376,7 @@ pub fn adjust(input: &str, adjustment: ColorAdjustment) -> Result<String, ColorE
 
                 match adjustment
                     .saturation
-                    .filter(|value| is_truthy_number(*value)) {
+                    .reject(|value| !is_truthy_number(*value)) {
                     Some(amount) => {
                         color.set_channel(
                             ColorChannel::Saturation,
@@ -388,7 +389,7 @@ pub fn adjust(input: &str, adjustment: ColorAdjustment) -> Result<String, ColorE
                 {
                     match adjustment
                         .lightness
-                        .filter(|value| is_truthy_number(*value)) {
+                        .reject(|value| !is_truthy_number(*value)) {
                         Some(amount) => {
                             color.set_channel(ColorChannel::Lightness, original.lightness_percent + amount)?;
                         },
@@ -400,7 +401,7 @@ pub fn adjust(input: &str, adjustment: ColorAdjustment) -> Result<String, ColorE
         },
     }
 
-    match adjustment.alpha.filter(|value| is_truthy_number(*value)) {
+    match adjustment.alpha.reject(|value| !is_truthy_number(*value)) {
         Some(amount) => {
             let original_alpha = color.rgba.alpha;
             color.set_channel(ColorChannel::Alpha, original_alpha + amount)?;
@@ -690,7 +691,7 @@ fn function_body<'a>(input: &'a str, short: &str, long: &str) -> Option<&'a str>
 
     input
         .get(::core::primitive::usize::wrapping_add(open, 1)..input.len().checked_sub(1)?)
-        .filter(|_| input.ends_with(')'))
+        .reject(|_| !input.ends_with(')'))
 }
 
 struct ComponentCursor<'a> {

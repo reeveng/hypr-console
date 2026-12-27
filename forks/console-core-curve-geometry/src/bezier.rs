@@ -3,6 +3,8 @@
 //! Where rendering depends on numerical parity, these operations retain the
 //! caller's floating-point operation order.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::{vec, vec::Vec};
 use core::ops::{Add, Div, Mul, Sub};
 
@@ -263,7 +265,7 @@ fn svg_extrema([a, b, c, _]: [f64; 4]) -> [Option<f64>; 2] {
       [None, None]
     }
   };
-  roots.map(|root| root.filter(|&t| t > 0.0 && t < 1.0))
+  roots.map(|root| root.reject(|&t| !(t > 0.0) || !(t < 1.0)))
 }
 
 #[inline]
@@ -517,7 +519,7 @@ pub fn vertical_controls(start: Point, end: Point) -> [Point; 2] {
 
 #[must_use]
 pub fn natural_controls(knots: &[f64]) -> (Vec<f64>, Vec<f64>) {
-  let count = knots.len().saturating_sub(1);
+  let count = knots.len().within_limits_subtract(1);
 
   match count {
       0 => {

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use crate::diagram_theme::{ResolvedStyleProperty, ThemeTarget};
 use crate::family::{TerminalPaint, TerminalPaintPlan};
@@ -91,8 +92,8 @@ pub(crate) fn render_cynefin_diagram_svg_model(
     options: &SvgExecution<'_>,
 ) -> Result<root_svg::RootedSvg> {
     let diagram_id = options.diagram_id_or("cynefin");
-    let acc_title = model.acc_title.as_deref().filter(|value| !value.is_empty());
-    let acc_descr = model.acc_descr.as_deref().filter(|value| !value.is_empty());
+    let acc_title = model.acc_title.as_deref().reject(|value| value.is_empty());
+    let acc_descr = model.acc_descr.as_deref().reject(|value| value.is_empty());
     let aria_labelledby = acc_title.map(|_| format!("chart-title-{diagram_id}"));
     let aria_describedby = acc_descr.map(|_| format!("chart-desc-{diagram_id}"));
     let root_bounds =
@@ -102,8 +103,8 @@ pub(crate) fn render_cynefin_diagram_svg_model(
     let title = model
         .title
         .as_deref()
-        .filter(|value| !value.is_empty())
-        .or_else(|| diagram_title.filter(|value| !value.is_empty()));
+        .reject(|value| value.is_empty())
+        .or_else(|| diagram_title.reject(|value| value.is_empty()));
     let seed = crate::cynefin::resolve_seed(layout.seed, diagram_id.semantic_str());
     let mut surface_receipt = typography_theme.begin_terminal_receipt();
     let mut paint_plan = TerminalPaintPlan::new(
@@ -767,7 +768,7 @@ fn push_transitions(
         if let Some(label) = transition
             .label
             .as_deref()
-            .filter(|value| !value.is_empty())
+            .reject(|value| value.is_empty())
         {
             let _ = write!(
                 out,

@@ -1,5 +1,7 @@
 //! Flowchart style compilation helpers.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use cssparser::{BasicParseErrorKind, Delimiter, Parser, Token};
 use quick_xml::XmlVersion;
@@ -265,7 +267,7 @@ impl FlowchartPreparedClassStyles {
     ) -> std::result::Result<Self, crate::resources::OperationWorkError> {
         let mut selected_definitions = selected
             .iter()
-            .filter_map(|class_id| class_defs.get_full(*class_id))
+            .flat_map(|class_id| class_defs.get_full(*class_id))
             .collect::<Vec<_>>();
         selected_definitions.sort_unstable_by_key(|(ordinal, _, _)| *ordinal);
         let mut classes = IndexMap::new();
@@ -282,7 +284,7 @@ impl FlowchartPreparedClassStyles {
                     charge_style_work(work_meter, 1)?;
                     #[cfg(test)]
                     {
-                        parsed_declaration_count = parsed_declaration_count.saturating_add(1);
+                        parsed_declaration_count = parsed_declaration_count.within_limits_add(1);
                     }
                     let declaration =
                         crate::diagram_theme::PreparedSourceStyleDeclaration::parse(raw)
@@ -326,8 +328,8 @@ fn charge_style_scan(
     work_meter: Option<&crate::resources::OperationWorkMeter>,
     bytes: usize,
 ) -> std::result::Result<(), crate::resources::OperationWorkError> {
-    let chunks = bytes.saturating_add(63).wrapping_div(64);
-    charge_style_work(work_meter, chunks.saturating_add(1))
+    let chunks = bytes.within_limits_add(63).wrapping_div(64);
+    charge_style_work(work_meter, chunks.within_limits_add(1))
 }
 
 fn charge_style_work(
@@ -435,7 +437,7 @@ impl FlowchartCompiledStyles {
     ) -> Vec<crate::diagram_theme::SourceStyleResidual> {
         self.invalid_sources
             .iter()
-            .filter(|source| source.channel == channel)
+            .reject(|source| source.channel != channel)
             .map(|source| source.bind(owner_id))
             .collect()
     }
@@ -656,7 +658,7 @@ impl FlowchartCompiledStyles {
             .chain(
                 self.inline_shape_sources
                     .iter()
-                    .filter(|source| source.provenance.is_inline()),
+                    .reject(|source| !source.provenance.is_inline()),
             )
             .rev()
             .find(|source| {
@@ -958,8 +960,8 @@ impl FlowchartCompiledStyles {
         residuals.extend(
             self.shape_sources
                 .iter()
-                .filter(|source| !source.prepared.property().starts_with("--"))
-                .filter_map(|source| {
+                .reject(|source| source.prepared.property().starts_with("--"))
+                .flat_map(|source| {
                     let declaration = source.bind(
                         owner_id,
                         crate::diagram_theme::SourceStyleChannel::Shape,
@@ -1007,23 +1009,23 @@ impl FlowchartCompiledStyles {
             residuals.extend(
                 self.shape_sources
                     .iter()
-                    .filter(|source| !source.provenance.is_inline())
-                    .filter(|source| !source.prepared.property().starts_with("--"))
-                    .filter_map(|source| collect_residual(source, false)),
+                    .reject(|source| source.provenance.is_inline())
+                    .reject(|source| source.prepared.property().starts_with("--"))
+                    .flat_map(|source| collect_residual(source, false)),
             );
             residuals.extend(
                 self.inline_shape_sources
                     .iter()
-                    .filter(|source| !source.prepared.property().starts_with("--"))
-                    .filter_map(|source| collect_residual(source, true)),
+                    .reject(|source| source.prepared.property().starts_with("--"))
+                    .flat_map(|source| collect_residual(source, true)),
             );
         } else {
             residuals.extend(
                 self.edge_class_shape_sources
                     .iter()
                     .chain(&self.inline_shape_sources)
-                    .filter(|source| !source.prepared.property().starts_with("--"))
-                    .filter_map(|source| collect_residual(source, true)),
+                    .reject(|source| source.prepared.property().starts_with("--"))
+                    .flat_map(|source| collect_residual(source, true)),
             );
         }
 
@@ -1066,7 +1068,7 @@ impl FlowchartCompiledStyles {
     ) -> Vec<crate::diagram_theme::SourceStyleResidual> {
         let mut residuals = self
             .invalid_source_residuals(owner_id, crate::diagram_theme::SourceStyleChannel::Label);
-        residuals.extend(self.label_sources.iter().filter_map(|source| {
+        residuals.extend(self.label_sources.iter().flat_map(|source| {
             let declaration = source.bind(
                 owner_id,
                 crate::diagram_theme::SourceStyleChannel::Label,
@@ -1250,7 +1252,7 @@ fn parse_flowchart_single_animation<'i>(
             continue;
         }
 
-        component_count = component_count.saturating_add(1);
+        component_count = component_count.within_limits_add(1);
 
         match token {
             Token::Ident(name) if crate::diagram_theme::is_css_wide_keyword(name.as_ref()) => {
@@ -1364,7 +1366,7 @@ pub(super) fn sanitized_xhtml_source_residuals(
                     break;
                 }
 
-                depth = depth.saturating_add(1);
+                depth = depth.within_limits_add(1);
             }
             Ok(Event::Empty(element)) => {
                 if inspect_sanitized_xhtml_element(
@@ -1692,7 +1694,7 @@ fn inspect_xhtml_font_weight(
     loop {
         let element = match reader.read_event() {
             Ok(Event::Start(element)) => {
-                depth = depth.saturating_add(1);
+                depth = depth.within_limits_add(1);
                 element
             }
             Ok(Event::Empty(element)) => element,
@@ -1824,7 +1826,7 @@ fn inspect_sanitized_xhtml_element(
                 Err(residual) => residuals.push(residual),
             }
 
-            *declaration_ordinal = declaration_ordinal.saturating_add(1);
+            *declaration_ordinal = declaration_ordinal.within_limits_add(1);
             continue;
         }
 
@@ -1857,7 +1859,7 @@ fn inspect_sanitized_xhtml_element(
                         *declaration_ordinal,
                     );
 
-                    *declaration_ordinal = declaration_ordinal.saturating_add(1);
+                    *declaration_ordinal = declaration_ordinal.within_limits_add(1);
                     match crate::diagram_theme::SourceStyleDeclaration::parse(raw, provenance) {
                         Ok(declaration) => {
                             if let Some(reason) = label_source_residual_reason(&declaration, false)
@@ -1884,7 +1886,7 @@ fn inspect_sanitized_xhtml_element(
             crate::diagram_theme::SourceStyleChannel::Label,
             *declaration_ordinal,
         );
-        *declaration_ordinal = declaration_ordinal.saturating_add(1);
+        *declaration_ordinal = declaration_ordinal.within_limits_add(1);
         let raw = synthetic_class_declaration(value_2);
 
         match crate::diagram_theme::SourceStyleDeclaration::parse(&raw, provenance) {
@@ -2218,9 +2220,9 @@ fn generated_source_winner<'a>(
 ) -> Option<&'a PendingSourceDeclaration> {
     sources
         .iter()
-        .filter(|source| {
-            source.prepared.property() == property
-                && source.provenance.class_id().is_some_and(wrapper_has_class)
+        .reject(|source| {
+            source.prepared.property() != property
+                || !source.provenance.class_id().is_some_and(wrapper_has_class)
         })
         .fold(None, |winner, candidate| match winner {
             Some(winner_2) if winner_2.prepared.important() && !candidate.prepared.important() => {
@@ -2592,7 +2594,7 @@ pub(in crate::svg::parity::flowchart) fn flowchart_compile_prepared_styles(
 
         'over_declaration_2: for declaration in declarations {
             let ordinal = declaration_ordinal;
-            declaration_ordinal = declaration_ordinal.saturating_add(1);
+            declaration_ordinal = declaration_ordinal.within_limits_add(1);
             let provenance = PendingSourceProvenance::AssignedClass {
                 class_id: Arc::clone(class_id),
                 assignment_ordinal,
@@ -2637,7 +2639,7 @@ pub(in crate::svg::parity::flowchart) fn flowchart_compile_prepared_styles(
         'over_raw_2: for raw in crate::flowchart::flowchart_split_mermaid_style_decls(raw_group) {
             charge_style_work(work_meter, 1)?;
             let ordinal = declaration_ordinal;
-            declaration_ordinal = declaration_ordinal.saturating_add(1);
+            declaration_ordinal = declaration_ordinal.within_limits_add(1);
             let provenance = PendingSourceProvenance::Inline {
                 declaration_ordinal: ordinal,
             };
@@ -2693,7 +2695,7 @@ pub(in crate::svg::parity::flowchart) fn flowchart_compile_prepared_styles(
 
     let mut css_classes = classes
         .iter()
-        .filter_map(|class_id| {
+        .flat_map(|class_id| {
             class_styles
                 .get_index_of(class_id)
                 .map(|index| (index, class_id))
@@ -2715,7 +2717,7 @@ pub(in crate::svg::parity::flowchart) fn flowchart_compile_prepared_styles(
 
         'over_declaration_2_: for declaration in declarations {
             let declaration_ordinal_2 = css_declaration_ordinal;
-            css_declaration_ordinal = css_declaration_ordinal.saturating_add(1);
+            css_declaration_ordinal = css_declaration_ordinal.within_limits_add(1);
 
             let prepared = match declaration {
                 PreparedClassDeclaration::Valid(matched_prepared) => matched_prepared,
@@ -2851,7 +2853,7 @@ pub(in crate::svg::parity::flowchart) fn flowchart_compile_prepared_styles(
 
     let label_foreground_status = label_sources
         .iter()
-        .filter(|source| source.prepared.property() == "color")
+        .reject(|source| source.prepared.property() != "color")
         .map(|source| {
             crate::flowchart::FlowchartSourceFacetStatus::from_parts(
                 true,
@@ -2861,7 +2863,7 @@ pub(in crate::svg::parity::flowchart) fn flowchart_compile_prepared_styles(
         .chain(
             invalid_sources
                 .iter()
-                .filter(|source| source.label_foreground)
+                .reject(|source| !source.label_foreground)
                 .map(|_| crate::flowchart::FlowchartSourceFacetStatus::Unverified),
         )
         .fold(
@@ -2887,8 +2889,8 @@ pub(in crate::svg::parity::flowchart) fn flowchart_compile_prepared_styles(
     inline_shape_sources.extend(
         inline_declarations
             .iter()
-            .filter(|declaration| {
-                !crate::flowchart::flowchart_is_source_spelled_label_style_key(
+            .reject(|declaration| {
+                crate::flowchart::flowchart_is_source_spelled_label_style_key(
                     declaration.prepared.property_css(),
                 )
             })

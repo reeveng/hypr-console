@@ -1,6 +1,8 @@
 //! A selector matches one element by following its ancestors and siblings.
 //! Implementations yield ancestors nearest first and compare elements by node identity.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -126,7 +128,7 @@ impl<'a> Selector<'a> {
         .fold(Specificity::default(), |so_far, component| {
           let named = match component.selector.kind {
             Kind::Type(_name) => Specificity {
-              types: so_far.types.saturating_add(1),
+              types: so_far.types.within_limits_add(1),
               ..so_far
             },
             Kind::Universal => so_far,
@@ -138,11 +140,11 @@ impl<'a> Selector<'a> {
             .iter()
             .fold(named, |counted, sub| match sub {
               SubSelector::Attribute("id", _operator) => Specificity {
-                ids: counted.ids.saturating_add(1),
+                ids: counted.ids.within_limits_add(1),
                 ..counted
               },
               SubSelector::Attribute(_, _) | SubSelector::PseudoClass(_) => Specificity {
-                others: counted.others.saturating_add(1),
+                others: counted.others.within_limits_add(1),
                 ..counted
               },
             })
@@ -154,10 +156,10 @@ impl<'a> Selector<'a> {
     let mut candidates = BTreeSet::from([element.clone()]);
 
     for component in self.components.iter().rev() {
-      let mut accepted = candidates.iter().filter(|candidate| {
+      let mut accepted = candidates.iter().reject(|candidate| {
         let Ok(matched) = accepts(&component.selector, *candidate);
 
-        matched == Matching::Yes
+        matched != Matching::Yes
       });
 
       let Ok(next) = match component.combinator {
@@ -165,12 +167,12 @@ impl<'a> Selector<'a> {
         Combinator::Descendant => ancestors_of(accepted),
         Combinator::Child => Ok(
           accepted
-            .filter_map(|candidate| candidate.ancestor_elements().next())
+            .flat_map(|candidate| candidate.ancestor_elements().next())
             .collect(),
         ),
         Combinator::AdjacentSibling => Ok(
           accepted
-            .filter_map(|candidate| candidate.prev_sibling_element())
+            .flat_map(|candidate| candidate.prev_sibling_element())
             .collect(),
         ),
       };

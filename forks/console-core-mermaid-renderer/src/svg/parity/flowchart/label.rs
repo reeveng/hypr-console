@@ -1,5 +1,7 @@
 //! Flowchart label rendering helpers (HTML/SVG text).
 
+use console_core_iteration::reject::*;
+
 #[cfg(test)]
 use crate::graph_label::{
     is_single_img_label, normalize_flowchart_img_tags, starts_with_ascii_case_insensitive,
@@ -103,7 +105,7 @@ pub(crate) fn write_flowchart_svg_label_plan_with_style(
             false,
             plan.font_weight(),
         );
-    } else if let Some(extra_style_2) = extra_style.filter(|style_3| !style_3.is_empty()) {
+    } else if let Some(extra_style_2) = extra_style.reject(|style_3| style_3.is_empty()) {
         crate::svg::parity::label::write_svg_text_source_word_lines_with_style(
             out,
             &lines,
@@ -119,7 +121,7 @@ pub(crate) fn write_flowchart_svg_label_plan_with_style(
 #[must_use]
 fn append_svg_label_style(mut style: String, extra_style: Option<&str>) -> String {
     let extra_style_2 = {
-        let optional_extra_style = extra_style.filter(|style_2| !style_2.is_empty());
+        let optional_extra_style = extra_style.reject(|style_2| style_2.is_empty());
 
         match optional_extra_style {
             Some(matched_extra_style) => matched_extra_style,

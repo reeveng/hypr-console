@@ -1,5 +1,7 @@
 #![cfg(feature = "layout-cytoscape")]
 
+use console_core_iteration::reject::*;
+
 type FamilyFixture = (
     merman_model::presentation::PresentationDiagram,
     merman_render::LayoutOptions,
@@ -194,8 +196,8 @@ fn mindmap_html_entity_depth_and_attributes_share_terminal_geometry() {
             .unwrap();
         let text: String = terminal
             .descendants()
-            .filter(roxmltree::Node::is_text)
-            .filter_map(|node| node.text())
+            .reject(|item| !roxmltree::Node::is_text(item))
+            .flat_map(|node| node.text())
             .collect();
         assert_eq!(text, visible, "{label}");
         assert!(
@@ -339,7 +341,7 @@ fn mindmap_html_recovery_and_policy_removal_share_layout_and_emitted_geometry() 
                 node.attribute("class") == Some("nodeLabel markdown-node-label")
                     && node
                         .descendants()
-                        .filter_map(|child| child.text().filter(|_| child.is_text()))
+                        .flat_map(|child| child.text().reject(|_| !child.is_text()))
                         .collect::<String>()
                         == "AlphaBeta"
             }));
@@ -1058,8 +1060,8 @@ fn mindmap_stylesheet(svg: &str) -> String {
     let document = roxmltree::Document::parse(svg).expect("valid Mindmap SVG");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect::<String>()
 }
 
@@ -3087,7 +3089,7 @@ fn mindmap_sanitized_html_images_are_well_formed_xhtml() {
         let doc = roxmltree::Document::parse(&svg).expect("sanitized labels must form valid XML");
         let images: Vec<_> = doc
             .descendants()
-            .filter(|n| n.has_tag_name("img"))
+            .reject(|n| !n.has_tag_name("img"))
             .collect();
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].attribute("src"), Some("x"));
@@ -3098,7 +3100,7 @@ fn mindmap_sanitized_html_images_are_well_formed_xhtml() {
         assert!(doc.descendants().all(|n| n.attribute("onerror").is_none()));
         assert!(
             doc.descendants()
-                .filter_map(|n| n.attribute("href"))
+                .flat_map(|n| n.attribute("href"))
                 .all(|href| !href.starts_with("javascript:"))
         );
         assert!(
@@ -3182,9 +3184,9 @@ fn mindmap_native_finalization_preserves_the_typed_font_stack_and_hex_css() {
     assert!(css.contains("fill:#333;"));
     let labels = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text")
-                && node.attribute("class") == Some("merman-foreignobject-fallback-text")
+        .reject(|node| {
+            !node.has_tag_name("text")
+                || node.attribute("class") != Some("merman-foreignobject-fallback-text")
         })
         .collect::<Vec<_>>();
     assert_eq!(labels.len(), 2);
@@ -3193,8 +3195,8 @@ fn mindmap_native_finalization_preserves_the_typed_font_stack_and_hex_css() {
         .map(|label| {
             label
                 .descendants()
-                .filter(roxmltree::Node::is_text)
-                .filter_map(|node| node.text())
+                .reject(|item| !roxmltree::Node::is_text(item))
+                .flat_map(|node| node.text())
                 .collect::<String>()
         })
         .collect::<Vec<_>>();
@@ -3212,7 +3214,7 @@ fn mindmap_native_finalization_preserves_the_typed_font_stack_and_hex_css() {
         let style = label.attribute("style").expect("actual native label style");
         let family_value = style
             .split(';')
-            .filter_map(|declaration| declaration.split_once(':'))
+            .flat_map(|declaration| declaration.split_once(':'))
             .find(|(property, _)| property.trim().eq_ignore_ascii_case("font-family"))
             .map(|(_, value)| value.trim())
             .unwrap_or_else(|| panic!("native label omitted font-family: {style}"));

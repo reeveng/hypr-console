@@ -41,6 +41,7 @@
 //! on for minutes is a page that never draws, and stopping is better than
 //! either.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -108,7 +109,7 @@ pub fn under<Source>(
 
     for thing in entries
       .into_iter()
-      .filter(|thing| !thing.name.starts_with('.'))
+      .reject(|thing| thing.name.starts_with('.'))
     {
       match thing.entry {
         Entry::Directory => waiting.push_back(thing.path),
@@ -141,6 +142,7 @@ pub fn sorted(mut found: Vec<Found>) -> Result<Vec<Found>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::collections::BTreeMap;
   use std::ffi::OsStr;
 
@@ -187,7 +189,7 @@ mod tests {
   fn one_folder(names: &[(&str, &str)]) -> Result<BTreeMap<PathBuf, Vec<Read>>, Never> {
     let things = names
       .iter()
-      .filter_map(|(name, mime)| {
+      .flat_map(|(name, mime)| {
         let Ok(read) = at((name, mime));
 
         read
@@ -341,12 +343,12 @@ mod tests {
 
   #[test]
   fn a_walk_down_a_tree_with_no_bottom_stops_rather_than_never_drawing() {
-    let deep = FAR.saturating_add(50);
+    let deep = FAR.within_limits_add(50);
     let mut tree: BTreeMap<PathBuf, Vec<Read>> = BTreeMap::new();
 
     for step in 0..deep {
       let Ok(depth) = index(step);
-      let Ok(deeper) = index(step.saturating_add(1));
+      let Ok(deeper) = index(step.within_limits_add(1));
       let Ok(here) = fixture_path(&"down".repeat(depth));
       let Ok(below) = fixture_path(&"down".repeat(deeper));
       let Ok(picture) = at((&format!("{step:05}.jpg"), "image/jpeg"));

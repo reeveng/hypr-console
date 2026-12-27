@@ -226,7 +226,7 @@ pub(crate) fn compute_edges(
           .edges
           .iter()
           .enumerate()
-          .filter_map(|(ix, edge)| {
+          .flat_map(|(ix, edge)| {
             let Ok(pos_i32_5) = console_core_number_conversion::wrapped::<_, i32>(segment.pos);
             let Ok(fpos_i32_2) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
             (i32::wrapping_sub(pos_i32_5, fpos_i32_2).abs() < edge_distance_threshold)

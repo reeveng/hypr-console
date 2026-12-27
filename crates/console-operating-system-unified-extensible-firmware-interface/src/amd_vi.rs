@@ -7,6 +7,7 @@
 //! required before it can bus master or the window can be reused. Revocation
 //! clears the translations before invalidation, as in AMD IOMMU §2.4.1.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::alloc::alloc_zeroed;
 use core::alloc::Layout;
 use core::arch::x86_64::_rdtsc;
@@ -69,15 +70,28 @@ pub(super) enum Error {
 
 impl fmt::Display for Error {
   fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-    out.write_str(match self {
-      Self::Allocation => "could not reserve AMD-Vi tables",
-      Self::FirmwareActive => "AMD-Vi still has active firmware tables",
-      Self::InvalidationUnsupported => "AMD-Vi lacks full cache invalidation",
-      Self::Timeout => "AMD-Vi invalidation did not complete",
-      Self::CompletionExhausted => "AMD-Vi completion numbers are exhausted",
-      Self::Disabled => "AMD-Vi did not enable translation",
-      Self::Window => "the USB DMA pages do not fit in the AMD-Vi window",
-    })
+    match self {
+      Self::Allocation => out.write_str("could not reserve AMD-Vi tables"),
+      Self::FirmwareActive => out.write_str("AMD-Vi still has active firmware tables"),
+      Self::InvalidationUnsupported => out.write_str("AMD-Vi lacks full cache invalidation"),
+      Self::Timeout => out.write_str("AMD-Vi invalidation did not complete"),
+      Self::CompletionExhausted | Self::Disabled | Self::Window => {
+        self.write_translation_error(out)
+      }
+    }
+  }
+}
+
+impl Error {
+  fn write_translation_error(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::CompletionExhausted => out.write_str("AMD-Vi completion numbers are exhausted"),
+      Self::Disabled => out.write_str("AMD-Vi did not enable translation"),
+      Self::Window => out.write_str("the USB DMA pages do not fit in the AMD-Vi window"),
+      Self::Allocation | Self::FirmwareActive | Self::InvalidationUnsupported | Self::Timeout => {
+        Err(fmt::Error)
+      }
+    }
   }
 }
 
@@ -109,8 +123,8 @@ pub(super) struct Remapper {
 impl Remapper {
   pub(super) fn start(unit: Unit<'_>) -> Result<Self, Error> {
     let registers = unit.registers;
-    let Ok(control) = Word(registers.saturating_add(CONTROL.0)).read();
-    let Ok(features) = Word(registers.saturating_add(FEATURES.0)).read();
+    let Ok(control) = Word(registers.within_limits_add(CONTROL.0)).read();
+    let Ok(features) = Word(registers.within_limits_add(FEATURES.0)).read();
 
     match (control & RUNNING, features & INVALIDATE_ALL_SUPPORTED) {
       (0, 0) => return Err(Error::InvalidationUnsupported),
@@ -118,42 +132,16 @@ impl Remapper {
       (_, _) => return Err(Error::FirmwareActive),
     }
 
-    let devices = reserve(DEVICE_TABLE_BYTES)?;
-    let commands = reserve(PAGE_BYTES)?;
-    let events = reserve(PAGE_BYTES)?;
-    let completion = reserve(PAGE_BYTES)?;
-    let root = reserve(PAGE_BYTES)?;
-    let mut remapper = Self {
-      registers,
-      devices,
-      commands,
-      completion,
-      root,
-      tail: 0,
-      completions: CompletionSequence::default(),
-      grant: GrantState::Vacant,
-    };
-    let Ok(()) = remapper.deny_all();
-    let Ok(()) = remapper.enable(events, Control(control));
-    let Ok(enabled) = Word(registers.saturating_add(CONTROL.0)).read();
-
-    match enabled & 1 {
-      0 => return Err(Error::Disabled),
-      _ => {}
-    }
-
-    let () = remapper.finish(&[Command::InvalidateAll])?;
-
-    Ok(remapper)
+    reserve_tables((registers, control))
   }
 
   fn deny_all(&self) -> Result<(), Never> {
     for id in 0..=u16::MAX {
       let entry = self
         .devices
-        .saturating_add(u64::from(id).saturating_mul(32));
+        .within_limits_add(u64::from(id).within_limits_multiply(32));
       let Ok(()) = Word(entry).write(TRANSLATION);
-      let Ok(()) = Word(entry.saturating_add(16)).write(ABORT_INTERRUPTS);
+      let Ok(()) = Word(entry.within_limits_add(16)).write(ABORT_INTERRUPTS);
     }
 
     Ok(())
@@ -189,12 +177,12 @@ impl Remapper {
     let Ok(entries) = window.entries();
 
     for entry in entries {
-      let slot = self.root.saturating_add(entry.table_offset);
+      let slot = self.root.within_limits_add(entry.table_offset);
       let Ok(()) = Word(slot).write(entry.word);
     }
 
     let Ok(entry) = self.entry(requester);
-    let Ok(()) = Word(entry.saturating_add(8)).write(DOMAIN);
+    let Ok(()) = Word(entry.within_limits_add(8)).write(DOMAIN);
     let Ok(()) = Word(entry).write(self.root | TRANSLATION | MODE_ONE | DMA_READ_WRITE);
     self.grant = GrantState::Mapped(Grant { requester, window });
     let () = self.finish(&[Command::Device(requester), Command::Domain])?;
@@ -213,7 +201,7 @@ impl Remapper {
     let Ok(entries) = window.entries();
 
     for translation in entries {
-      let Ok(()) = Word(self.root.saturating_add(translation.table_offset)).write(0);
+      let Ok(()) = Word(self.root.within_limits_add(translation.table_offset)).write(0);
     }
 
     let () = self.finish(&[Command::Device(requester), Command::Domain])?;
@@ -226,12 +214,12 @@ impl Remapper {
     Ok(
       self
         .devices
-        .saturating_add(u64::from(requester.0).saturating_mul(32)),
+        .within_limits_add(u64::from(requester.0).within_limits_multiply(32)),
     )
   }
 
   fn write(&self, register: Register, value: u64) -> Result<(), Never> {
-    Word(self.registers.saturating_add(register.0)).write(value)
+    Word(self.registers.within_limits_add(register.0)).write(value)
   }
 
   fn finish(&mut self, commands: &[Command<'_>]) -> Result<(), Error> {
@@ -247,15 +235,19 @@ impl Remapper {
 
     for command in commands.iter().chain(core::iter::once(&done)) {
       let Ok((first, second)) = command.words();
-      let slot = self.commands.saturating_add(self.tail);
+      let slot = self.commands.within_limits_add(self.tail);
       let Ok(()) = Word(slot).write(first);
-      let Ok(()) = Word(slot.saturating_add(8)).write(second);
+      let Ok(()) = Word(slot.within_limits_add(8)).write(second);
       self.tail = self
         .tail
-        .saturating_add(COMMAND_SLOT)
+        .within_limits_add(COMMAND_SLOT)
         .rem_euclid(PAGE_BYTES);
     }
 
+    self.wait_for_completion(completion)
+  }
+
+  fn wait_for_completion(&mut self, completion: Completion) -> Result<(), Error> {
     compiler_fence(Ordering::SeqCst);
     let Ok(()) = self.write(COMMAND_TAIL, self.tail);
     let Ok(start) = timestamp();
@@ -274,6 +266,43 @@ impl Remapper {
 
     Err(Error::Timeout)
   }
+}
+
+fn reserve_tables((registers, control): (u64, u64)) -> Result<Remapper, Error> {
+  let devices = reserve(DEVICE_TABLE_BYTES)?;
+  let commands = reserve(PAGE_BYTES)?;
+  let events = reserve(PAGE_BYTES)?;
+  enable_remapping((registers, control), (devices, commands, events))
+}
+
+fn enable_remapping(
+  (registers, control): (u64, u64),
+  (devices, commands, events): (u64, u64, u64),
+) -> Result<Remapper, Error> {
+  let completion = reserve(PAGE_BYTES)?;
+  let root = reserve(PAGE_BYTES)?;
+  let mut remapper = Remapper {
+    registers,
+    devices,
+    commands,
+    completion,
+    root,
+    tail: 0,
+    completions: CompletionSequence::default(),
+    grant: GrantState::Vacant,
+  };
+  let Ok(()) = remapper.deny_all();
+  let Ok(()) = remapper.enable(events, Control(control));
+  let Ok(enabled) = Word(registers.within_limits_add(CONTROL.0)).read();
+
+  match enabled & 1 {
+    0 => return Err(Error::Disabled),
+    _ => {}
+  }
+
+  let () = remapper.finish(&[Command::InvalidateAll])?;
+
+  Ok(remapper)
 }
 
 enum Command<'a> {

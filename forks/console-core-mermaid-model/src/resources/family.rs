@@ -1,5 +1,7 @@
 //! Pure statistics over selected canonical family data.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::ModelComplexity;
 #[cfg(all(feature = "diagram-class", feature = "presentation-data"))]
 use crate::families::class::ClassDiagram;
@@ -45,7 +47,7 @@ impl FlowchartComplexity {
     #[must_use]
     pub(super) fn without_depth(model: &FlowchartModel) -> Self {
         Self {
-            nodes: model.nodes.len().saturating_add(model.subgraphs.len()),
+            nodes: model.nodes.len().within_limits_add(model.subgraphs.len()),
             edges: model.edges.len(),
             subgraphs: model.subgraphs.len(),
             label_bytes: flowchart_text_bytes(model),
@@ -56,7 +58,7 @@ impl FlowchartComplexity {
     #[must_use]
     pub fn as_model_complexity(self) -> ModelComplexity {
         ModelComplexity::new(
-            self.nodes.saturating_add(self.edges),
+            self.nodes.within_limits_add(self.edges),
             self.label_bytes,
             self.subgraph_depth,
         )
@@ -88,19 +90,19 @@ impl ClassComplexity {
             .map(|(_, node)| {
                 node.id
                     .len()
-                    .saturating_add(node.label.len())
-                    .saturating_add(node.text.len())
-                    .saturating_add(node.type_param.len())
-                    .saturating_add(node.css_classes.len())
-                    .saturating_add(match node.tooltip.as_deref().map(str::len) {
+                    .within_limits_add(node.label.len())
+                    .within_limits_add(node.text.len())
+                    .within_limits_add(node.type_param.len())
+                    .within_limits_add(node.css_classes.len())
+                    .within_limits_add(match node.tooltip.as_deref().map(str::len) {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
                     })
-                    .saturating_add(match node.link.as_deref().map(str::len) {
+                    .within_limits_add(match node.link.as_deref().map(str::len) {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
                     })
-                    .saturating_add(
+                    .within_limits_add(
                         node.members
                             .iter()
                             .chain(node.methods.iter())
@@ -108,14 +110,14 @@ impl ClassComplexity {
                                 member
                                     .display_text
                                     .len()
-                                    .saturating_add(member.id.len())
-                                    .saturating_add(member.parameters.len())
-                                    .saturating_add(member.return_type.len())
+                                    .within_limits_add(member.id.len())
+                                    .within_limits_add(member.parameters.len())
+                                    .within_limits_add(member.return_type.len())
                             })
                             .sum::<usize>(),
                     )
-                    .saturating_add(node.annotations.iter().map(String::len).sum::<usize>())
-                    .saturating_add(node.styles.iter().map(String::len).sum::<usize>())
+                    .within_limits_add(node.annotations.iter().map(String::len).sum::<usize>())
+                    .within_limits_add(node.styles.iter().map(String::len).sum::<usize>())
             })
             .sum::<usize>();
         let relation_label_bytes = model
@@ -123,11 +125,11 @@ impl ClassComplexity {
             .map(|rel| {
                 rel.id
                     .len()
-                    .saturating_add(rel.id1.len())
-                    .saturating_add(rel.id2.len())
-                    .saturating_add(rel.title.len())
-                    .saturating_add(rel.relation_title_1.as_deref().map_or(0, str::len))
-                    .saturating_add(rel.relation_title_2.as_deref().map_or(0, str::len))
+                    .within_limits_add(rel.id1.len())
+                    .within_limits_add(rel.id2.len())
+                    .within_limits_add(rel.title.len())
+                    .within_limits_add(rel.relation_title_1.as_deref().map_or(0, str::len))
+                    .within_limits_add(rel.relation_title_2.as_deref().map_or(0, str::len))
             })
             .sum::<usize>();
         let note_label_bytes = model
@@ -135,8 +137,8 @@ impl ClassComplexity {
             .map(|note| {
                 note.id
                     .len()
-                    .saturating_add(note.text.len())
-                    .saturating_add(match note.class_id.as_deref().map(str::len) {
+                    .within_limits_add(note.text.len())
+                    .within_limits_add(match note.class_id.as_deref().map(str::len) {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
                     })
@@ -148,8 +150,8 @@ impl ClassComplexity {
                 iface
                     .id
                     .len()
-                    .saturating_add(iface.label.len())
-                    .saturating_add(iface.class_id.len())
+                    .within_limits_add(iface.label.len())
+                    .within_limits_add(iface.class_id.len())
             })
             .sum::<usize>();
         let namespace_label_bytes = model
@@ -158,8 +160,8 @@ impl ClassComplexity {
                 namespace
                     .id
                     .len()
-                    .saturating_add(namespace.label.len())
-                    .saturating_add(match namespace.parent.as_deref().map(str::len) {
+                    .within_limits_add(namespace.label.len())
+                    .within_limits_add(match namespace.parent.as_deref().map(str::len) {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
                     })
@@ -168,10 +170,10 @@ impl ClassComplexity {
 
         Self {
             label_bytes: class_label_bytes
-                .saturating_add(relation_label_bytes)
-                .saturating_add(note_label_bytes)
-                .saturating_add(interface_label_bytes)
-                .saturating_add(namespace_label_bytes),
+                .within_limits_add(relation_label_bytes)
+                .within_limits_add(note_label_bytes)
+                .within_limits_add(interface_label_bytes)
+                .within_limits_add(namespace_label_bytes),
             ..Self::topology_from_view(model)
         }
     }
@@ -195,13 +197,13 @@ impl ClassComplexity {
             nodes: model
                 .classes()
                 .len()
-                .saturating_add(model.notes().len())
-                .saturating_add(model.interfaces().len())
-                .saturating_add(model.namespaces().len()),
+                .within_limits_add(model.notes().len())
+                .within_limits_add(model.interfaces().len())
+                .within_limits_add(model.namespaces().len()),
             edges: model
                 .relations()
                 .len()
-                .saturating_add(model.notes().filter(|note| note.class_id.is_some()).count()),
+                .within_limits_add(model.notes().reject(|note| note.class_id.is_none()).count()),
             namespaces: model.namespaces().len(),
             label_bytes: 0,
             namespace_depth: 0,
@@ -211,7 +213,7 @@ impl ClassComplexity {
     #[must_use]
     pub fn as_model_complexity(self) -> ModelComplexity {
         ModelComplexity::new(
-            self.nodes.saturating_add(self.edges),
+            self.nodes.within_limits_add(self.edges),
             self.label_bytes,
             self.namespace_depth,
         )
@@ -236,7 +238,7 @@ impl ZenumlComplexity {
         let common_label_bytes = [model.title.as_deref(), model.starter.as_deref()]
             .into_iter()
             .flatten()
-            .fold(0usize, |total, value| total.saturating_add(value.len()));
+            .fold(0usize, |total, value| total.within_limits_add(value.len()));
         let participant_label_bytes =
             model
                 .participants
@@ -255,13 +257,13 @@ impl ZenumlComplexity {
                     .into_iter()
                     .flatten()
                     .fold(total, |subtotal, value| {
-                        subtotal.saturating_add(value.len())
+                        subtotal.within_limits_add(value.len())
                     })
                 });
         let group_label_bytes = model.groups.iter().fold(0usize, |total, group| {
             group.participant_names.iter().fold(
-                total.saturating_add(group.id.as_deref().map_or(0, str::len)),
-                |subtotal, name| subtotal.saturating_add(name.len()),
+                total.within_limits_add(group.id.as_deref().map_or(0, str::len)),
+                |subtotal, name| subtotal.within_limits_add(name.len()),
             )
         });
         let mut complexity = Self {
@@ -270,8 +272,8 @@ impl ZenumlComplexity {
             statements: 0,
             fragments: 0,
             label_bytes: common_label_bytes
-                .saturating_add(participant_label_bytes)
-                .saturating_add(group_label_bytes),
+                .within_limits_add(participant_label_bytes)
+                .within_limits_add(group_label_bytes),
             nesting_depth: 0,
         };
         let mut pending = vec![(model.statements.as_slice(), 0usize)];
@@ -280,10 +282,10 @@ impl ZenumlComplexity {
             complexity.nesting_depth = complexity.nesting_depth.max(nesting_depth);
 
             for statement in statements {
-                complexity.statements = complexity.statements.saturating_add(1);
+                complexity.statements = complexity.statements.within_limits_add(1);
                 complexity.label_bytes = complexity
                     .label_bytes
-                    .saturating_add(statement.comment.as_deref().map_or(0, str::len));
+                    .within_limits_add(statement.comment.as_deref().map_or(0, str::len));
 
                 match &statement.kind {
                     ZenumlStatementKind::Message {
@@ -297,12 +299,12 @@ impl ZenumlComplexity {
                     } => {
                         complexity.label_bytes = complexity
                             .label_bytes
-                            .saturating_add(explicit_from.as_deref().map_or(0, str::len))
-                            .saturating_add(resolved_from.as_deref().map_or(0, str::len))
-                            .saturating_add(resolved_to.as_deref().map_or(0, str::len))
-                            .saturating_add(label.len())
-                            .saturating_add(assignment.as_deref().map_or(0, str::len));
-                        pending.push((body, nesting_depth.saturating_add(1)));
+                            .within_limits_add(explicit_from.as_deref().map_or(0, str::len))
+                            .within_limits_add(resolved_from.as_deref().map_or(0, str::len))
+                            .within_limits_add(resolved_to.as_deref().map_or(0, str::len))
+                            .within_limits_add(label.len())
+                            .within_limits_add(assignment.as_deref().map_or(0, str::len));
+                        pending.push((body, nesting_depth.within_limits_add(1)));
                     }
                     ZenumlStatementKind::Creation {
                         resolved_from,
@@ -316,13 +318,13 @@ impl ZenumlComplexity {
                     } => {
                         complexity.label_bytes = complexity
                             .label_bytes
-                            .saturating_add(resolved_from.as_deref().map_or(0, str::len))
-                            .saturating_add(resolved_to.len())
-                            .saturating_add(constructor.len())
-                            .saturating_add(parameters.len())
-                            .saturating_add(assignment.as_deref().map_or(0, str::len))
-                            .saturating_add(label.len());
-                        pending.push((body, nesting_depth.saturating_add(1)));
+                            .within_limits_add(resolved_from.as_deref().map_or(0, str::len))
+                            .within_limits_add(resolved_to.len())
+                            .within_limits_add(constructor.len())
+                            .within_limits_add(parameters.len())
+                            .within_limits_add(assignment.as_deref().map_or(0, str::len))
+                            .within_limits_add(label.len());
+                        pending.push((body, nesting_depth.within_limits_add(1)));
                     }
                     ZenumlStatementKind::Return {
                         explicit_from,
@@ -333,25 +335,25 @@ impl ZenumlComplexity {
                     } => {
                         complexity.label_bytes = complexity
                             .label_bytes
-                            .saturating_add(explicit_from.as_deref().map_or(0, str::len))
-                            .saturating_add(resolved_from.as_deref().map_or(0, str::len))
-                            .saturating_add(explicit_to.as_deref().map_or(0, str::len))
-                            .saturating_add(resolved_to.as_deref().map_or(0, str::len))
-                            .saturating_add(label.len());
+                            .within_limits_add(explicit_from.as_deref().map_or(0, str::len))
+                            .within_limits_add(resolved_from.as_deref().map_or(0, str::len))
+                            .within_limits_add(explicit_to.as_deref().map_or(0, str::len))
+                            .within_limits_add(resolved_to.as_deref().map_or(0, str::len))
+                            .within_limits_add(label.len());
                     }
                     ZenumlStatementKind::Fragment {
                         label, sections, ..
                     } => {
-                        complexity.fragments = complexity.fragments.saturating_add(1);
+                        complexity.fragments = complexity.fragments.within_limits_add(1);
                         complexity.label_bytes = complexity
                             .label_bytes
-                            .saturating_add(label.as_deref().map_or(0, str::len));
+                            .within_limits_add(label.as_deref().map_or(0, str::len));
 
                         for section in sections {
                             complexity.label_bytes = complexity
                                 .label_bytes
-                                .saturating_add(section.label.as_deref().map_or(0, str::len));
-                            pending.push((&section.statements, nesting_depth.saturating_add(1)));
+                                .within_limits_add(section.label.as_deref().map_or(0, str::len));
+                            pending.push((&section.statements, nesting_depth.within_limits_add(1)));
                         }
                     }
                     ZenumlStatementKind::Reference {
@@ -359,12 +361,12 @@ impl ZenumlComplexity {
                         label,
                     } => {
                         complexity.label_bytes = participants.iter().fold(
-                            complexity.label_bytes.saturating_add(label.len()),
-                            |total, participant| total.saturating_add(participant.len()),
+                            complexity.label_bytes.within_limits_add(label.len()),
+                            |total, participant| total.within_limits_add(participant.len()),
                         );
                     }
                     ZenumlStatementKind::Divider { label } => {
-                        complexity.label_bytes = complexity.label_bytes.saturating_add(label.len());
+                        complexity.label_bytes = complexity.label_bytes.within_limits_add(label.len());
                     }
                 }
             }
@@ -377,8 +379,8 @@ impl ZenumlComplexity {
     pub fn as_model_complexity(self) -> ModelComplexity {
         ModelComplexity::new(
             self.participants
-                .saturating_add(self.groups)
-                .saturating_add(self.statements),
+                .within_limits_add(self.groups)
+                .within_limits_add(self.statements),
             self.label_bytes,
             self.nesting_depth,
         )
@@ -401,26 +403,26 @@ fn flowchart_text_bytes(model: &FlowchartModel) -> usize {
     .into_iter()
     .flatten()
     .fold(0usize, |subtotal, value| {
-        subtotal.saturating_add(value.len())
+        subtotal.within_limits_add(value.len())
     });
 
     for (id, styles) in &model.class_defs {
         total = styles
             .iter()
-            .fold(total.saturating_add(id.len()), |subtotal, value| {
-                subtotal.saturating_add(value.len())
+            .fold(total.within_limits_add(id.len()), |subtotal, value| {
+                subtotal.within_limits_add(value.len())
             });
     }
 
     total = model.vertex_calls.iter().fold(total, |subtotal, value| {
-        subtotal.saturating_add(value.len())
+        subtotal.within_limits_add(value.len())
     });
 
     match &model.edge_defaults {
         Some(defaults) => {
-            total = total.saturating_add(defaults.interpolate.as_deref().map_or(0, str::len));
+            total = total.within_limits_add(defaults.interpolate.as_deref().map_or(0, str::len));
             total = defaults.style.iter().fold(total, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             });
         },
         ::core::option::Option::None => {},
@@ -444,7 +446,7 @@ fn flowchart_text_bytes(model: &FlowchartModel) -> usize {
         .into_iter()
         .flatten()
         {
-            total = total.saturating_add(value.len());
+            total = total.within_limits_add(value.len());
         }
 
         total = node
@@ -452,7 +454,7 @@ fn flowchart_text_bytes(model: &FlowchartModel) -> usize {
             .iter()
             .chain(&node.styles)
             .fold(total, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             });
     }
 
@@ -472,7 +474,7 @@ fn flowchart_text_bytes(model: &FlowchartModel) -> usize {
         .into_iter()
         .flatten()
         {
-            total = total.saturating_add(value.len());
+            total = total.within_limits_add(value.len());
         }
 
         total = edge
@@ -480,7 +482,7 @@ fn flowchart_text_bytes(model: &FlowchartModel) -> usize {
             .iter()
             .chain(&edge.style)
             .fold(total, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             });
     }
 
@@ -494,7 +496,7 @@ fn flowchart_text_bytes(model: &FlowchartModel) -> usize {
         .into_iter()
         .flatten()
         {
-            total = total.saturating_add(value.len());
+            total = total.within_limits_add(value.len());
         }
 
         total = subgraph
@@ -503,7 +505,7 @@ fn flowchart_text_bytes(model: &FlowchartModel) -> usize {
             .chain(&subgraph.styles)
             .chain(&subgraph.nodes)
             .fold(total, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             });
     }
 
@@ -512,16 +514,16 @@ fn flowchart_text_bytes(model: &FlowchartModel) -> usize {
         .iter()
         .fold(total, |subtotal, member| {
             subtotal
-                .saturating_add(member.node.len())
-                .saturating_add(member.kept_by.len())
-                .saturating_add(member.dropped_from.len())
+                .within_limits_add(member.node.len())
+                .within_limits_add(member.kept_by.len())
+                .within_limits_add(member.dropped_from.len())
         });
     total = model.tooltips.iter().fold(total, |subtotal, (id, value)| {
         subtotal
-            .saturating_add(id.len())
-            .saturating_add(value.len())
+            .within_limits_add(id.len())
+            .within_limits_add(value.len())
     });
-    total.saturating_add(model.subgraph_vertex_styles.retained_bytes())
+    total.within_limits_add(model.subgraph_vertex_styles.retained_bytes())
 }
 
 #[cfg(all(
@@ -622,7 +624,7 @@ pub(super) fn flowchart_subgraph_depth_with_control(
                 }
             };
 
-            incoming[child] = incoming[child].saturating_add(1);
+            incoming[child] = incoming[child].within_limits_add(1);
         }
     }
 
@@ -666,8 +668,8 @@ pub(super) fn flowchart_subgraph_depth_with_control(
                 }
             };
 
-            depths[child] = depths[child].max(depths[parent].saturating_add(1));
-            incoming[child] = incoming[child].saturating_sub(1);
+            depths[child] = depths[child].max(depths[parent].within_limits_add(1));
+            incoming[child] = incoming[child].within_limits_subtract(1);
 
             match {
                 ::core::primitive::bool::then_some(incoming[child] == 0, ())
@@ -793,7 +795,7 @@ pub(super) fn class_namespace_depth_with_control(
         }
 
         let mut depth = match cursor
-            .filter(|index| completed[*index])
+            .reject(|index| !completed[*index])
             .map(|index| depths[index]) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
@@ -807,7 +809,7 @@ pub(super) fn class_namespace_depth_with_control(
                 ::core::option::Option::None => {},
             }
 
-            depth = depth.saturating_add(1);
+            depth = depth.within_limits_add(1);
             depths[index] = depth;
             completed[index] = true;
         }
@@ -840,7 +842,7 @@ impl MindmapComplexity {
         Self {
             nodes: model.nodes.len(),
             edges: model.nodes.iter().fold(0usize, |count, node| {
-                count.saturating_add(node.children.len())
+                count.within_limits_add(node.children.len())
             }),
             label_bytes: model.nodes.iter().fold(0usize, |count, node| {
                 [
@@ -851,12 +853,12 @@ impl MindmapComplexity {
                 ]
                 .into_iter()
                 .flatten()
-                .fold(count, |count_2, text| count_2.saturating_add(text.len()))
+                .fold(count, |count_2, text| count_2.within_limits_add(text.len()))
             }),
             nesting_depth: match model
                 .nodes
                 .iter()
-                .filter_map(|node| match usize::try_from(node.level) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None })
+                .flat_map(|node| match usize::try_from(node.level) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None })
                 .max() {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 0,
@@ -879,12 +881,12 @@ impl MindmapComplexity {
                 node.node_id.as_str(),
             ];
             let total_2 = strings.into_iter().fold(total, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             });
             let total_3 = node.css_styles.iter().fold(total_2, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             });
-            total_3.saturating_add(node.icon.as_deref().map_or(0, str::len))
+            total_3.within_limits_add(node.icon.as_deref().map_or(0, str::len))
         });
         let edge_label_bytes = model.edges.iter().fold(0usize, |total, edge| {
             [
@@ -899,18 +901,18 @@ impl MindmapComplexity {
             ]
             .into_iter()
             .fold(total, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             })
         });
 
         Self {
             nodes: model.nodes.len(),
             edges: model.edges.len(),
-            label_bytes: node_label_bytes.saturating_add(edge_label_bytes),
+            label_bytes: node_label_bytes.within_limits_add(edge_label_bytes),
             nesting_depth: match model
                 .nodes
                 .iter()
-                .filter_map(|node| match usize::try_from(node.level) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None })
+                .flat_map(|node| match usize::try_from(node.level) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None })
                 .max() {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 0,
@@ -921,7 +923,7 @@ impl MindmapComplexity {
     #[must_use]
     pub fn as_model_complexity(self) -> ModelComplexity {
         ModelComplexity::new(
-            self.nodes.saturating_add(self.edges),
+            self.nodes.within_limits_add(self.edges),
             self.label_bytes,
             self.nesting_depth,
         )

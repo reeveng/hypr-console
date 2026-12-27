@@ -20,6 +20,7 @@
 //! the end are zeros, and a block that took one of them is the stream cut
 //! short, whatever it made of them.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 
@@ -80,7 +81,7 @@ impl Output {
     }
 
     self.bytes.push(byte);
-    self.written = self.written.saturating_add(1);
+    self.written = self.written.within_limits_add(1);
 
     Ok(())
   }
@@ -110,7 +111,7 @@ impl Output {
     };
 
     let Ok(start) = index(from);
-    let Ok(end) = index(from.saturating_add(long));
+    let Ok(end) = index(from.within_limits_add(long));
 
     match ::core::cmp::PartialOrd::partial_cmp(&(back), &(long)) {
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
@@ -164,7 +165,7 @@ fn read_extra(
 
   let Ok(more) = bits.held(u32::from(extra));
 
-  Ok(u32::from(base).saturating_add(more))
+  Ok(u32::from(base).within_limits_add(more))
 }
 
 struct Tables {
@@ -236,7 +237,7 @@ fn decoded_symbol(
         bits,
         &LENGTH_BASE,
         &LENGTH_EXTRA,
-        symbol.saturating_sub(FIRST_LENGTH),
+        symbol.within_limits_subtract(FIRST_LENGTH),
       )?;
       let near = decode_symbol(bits, &codes.distances)?;
       let back = read_extra(bits, &DISTANCE_BASE, &DISTANCE_EXTRA, near)?;
@@ -277,8 +278,8 @@ fn stored_block(bits: &mut Bits<'_>, output: &mut Output) -> Result<(), DeflateE
 
   output.copy(taken_3)?;
 
-  let whole = u32::from(long).saturating_add(4);
-  let Ok(()) = bits.moved_to(here.saturating_add(whole));
+  let whole = u32::from(long).within_limits_add(4);
+  let Ok(()) = bits.moved_to(here.within_limits_add(whole));
 
   Ok(())
 }
@@ -331,19 +332,19 @@ fn repeated(
       Some(last) => {
         let Ok(more) = bits.held(2);
 
-        (*last, more.saturating_add(3))
+        (*last, more.within_limits_add(3))
       }
       None => return Err(DeflateError::Corrupt),
     },
     (17, _) => {
       let Ok(more) = bits.held(3);
 
-      (0, more.saturating_add(3))
+      (0, more.within_limits_add(3))
     }
     (18, _) => {
       let Ok(more) = bits.held(7);
 
-      (0, more.saturating_add(11))
+      (0, more.within_limits_add(11))
     }
     (_, _) => return Err(DeflateError::Corrupt),
   };
@@ -355,7 +356,7 @@ fn read_code_lengths(bits: &mut Bits<'_>, all: u32) -> Result<Vec<u8>, DeflateEr
   let told = taken(bits, 4)?;
   let mut short = [0u8; 19];
 
-  let Ok(told_2) = index(told.saturating_add(4));
+  let Ok(told_2) = index(told.within_limits_add(4));
 
   for order in LENGTHS_IN_ORDER.iter().take(told_2) {
     let length = taken(bits, 3)?;
@@ -381,7 +382,7 @@ fn read_code_lengths(bits: &mut Bits<'_>, all: u32) -> Result<Vec<u8>, DeflateEr
       Ok((value, times)) => {
         let Ok(()) = push_repeated(&mut lengths, value, times);
 
-        Step::Again((bits_2, lengths, had.saturating_add(times)))
+        Step::Again((bits_2, lengths, had.within_limits_add(times)))
       }
       Err(fault) => Step::Halt(Err(fault)),
     })
@@ -401,11 +402,11 @@ fn read_code_lengths(bits: &mut Bits<'_>, all: u32) -> Result<Vec<u8>, DeflateEr
 
 fn dynamic_tables(bits: &mut Bits<'_>) -> Result<Tables, DeflateError> {
   let literal = taken(bits, 5)?;
-  let literal_2 = literal.saturating_add(u32::from(FIRST_LENGTH));
+  let literal_2 = literal.within_limits_add(u32::from(FIRST_LENGTH));
   let distance = taken(bits, 5)?;
-  let distance_2 = distance.saturating_add(1);
+  let distance_2 = distance.within_limits_add(1);
 
-  let lengths = read_code_lengths(bits, literal_2.saturating_add(distance_2))?;
+  let lengths = read_code_lengths(bits, literal_2.within_limits_add(distance_2))?;
   let Ok(split) = index(literal_2);
 
   let (literals, distances) = match lengths.split_at_checked(split) {

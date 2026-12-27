@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod theme;
 
 pub(crate) use theme::{
@@ -748,11 +750,11 @@ fn layout_wardley_diagram_with_font_family(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         });
     let title = title_text.map(|title| {
         text_layout(
@@ -791,7 +793,7 @@ fn layout_wardley_diagram_with_font_family(
         let mut sorted_components: Vec<(&str, WardleyPointLayout, f64)> = pipeline
             .component_ids
             .iter()
-            .filter_map(|id| {
+            .flat_map(|id| {
                 let position = ::core::option::Option::<&_>::copied(positions.get(id.as_str()))?;
                 let node = ::core::option::Option::<&_>::copied(nodes_by_id.get(id.as_str()))?;
                 Some((id.as_str(), position, node.x))
@@ -953,7 +955,7 @@ fn layout_wardley_diagram_with_font_family(
         let label = link
             .label
             .as_deref()
-            .filter(|label| !label.is_empty())
+            .reject(|label| label.is_empty())
             .map(|label| {
                 let x = (source.x + target.x) / 2.0 + dy / distance * 8.0;
                 let y = (source.y + target.y) / 2.0 - dx / distance * 8.0;
@@ -992,7 +994,7 @@ fn layout_wardley_diagram_with_font_family(
     let trends = model
         .trends
         .iter()
-        .filter_map(|trend| {
+        .flat_map(|trend| {
             let origin = positions.get(trend.node_id.as_str()).copied()?;
             let target = project_point(trend.target_x, trend.target_y);
             let dx = target.x - origin.x;
@@ -1019,7 +1021,7 @@ fn layout_wardley_diagram_with_font_family(
     let nodes = model
         .nodes
         .iter()
-        .filter_map(|node| {
+        .flat_map(|node| {
             let position = positions.get(node.id.as_str()).copied()?;
             let is_anchor = node.class_name.as_deref() == Some("anchor");
             let shape = if node.is_pipeline_parent {
@@ -1183,8 +1185,8 @@ fn layout_wardley_diagram_with_font_family(
                 .annotations
                 .iter()
 
-                .filter(|annotation| {
-                    annotation
+                .reject(|annotation| {
+                    !annotation
                         .text
                         .as_deref()
                         .is_some_and(|text| !text.is_empty())

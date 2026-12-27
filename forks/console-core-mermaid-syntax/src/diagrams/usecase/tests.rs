@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 
 fn meta() -> SourcePresentationMetadata {
@@ -166,7 +167,7 @@ fn editor_facts_have_exact_declarations_references_and_failure_spans() {
         .editor_facts
         .symbols
         .iter()
-        .filter(|symbol| symbol.name == "User")
+        .reject(|symbol| symbol.name != "User")
         .collect();
     assert_eq!(user.len(), 2);
     assert_eq!(
@@ -180,7 +181,7 @@ fn editor_facts_have_exact_declarations_references_and_failure_spans() {
         .editor_facts
         .symbols
         .iter()
-        .filter(|symbol| symbol.name == "Login")
+        .reject(|symbol| symbol.name != "Login")
         .collect();
     assert_eq!(login[0].role, crate::EditorSemanticRole::Entity);
     assert_eq!(login[1].role, crate::EditorSemanticRole::Reference);

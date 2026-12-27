@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::super::working::{WorkingLayout, WorkingNodeKind};
 use super::geometry::{
     EPSILON, RectBounds, dedupe_consecutive_points, rect_contains_rect, rect_of_node_bounds,
@@ -392,7 +394,7 @@ impl AnchorSearch<'_> {
         pool: &[SegmentCandidate],
         work_budget: &mut LayoutWorkBudget,
     ) -> Result<Option<Choice>> {
-        work_budget.charge(pool.len().saturating_add(unordered_pair_count(pool.len())))?;
+        work_budget.charge(pool.len().within_limits_add(unordered_pair_count(pool.len())))?;
         let ranked = rank_segments(
             pool,
             self.label_long_axis,
@@ -459,7 +461,7 @@ impl AnchorSearch<'_> {
         allow_foreign_edge_overlap: bool,
         work_budget: &mut LayoutWorkBudget,
     ) -> Result<Option<Choice>> {
-        work_budget.charge(pool.len().saturating_add(unordered_pair_count(pool.len())))?;
+        work_budget.charge(pool.len().within_limits_add(unordered_pair_count(pool.len())))?;
         let ranked = rank_segments(
             pool,
             self.label_long_axis,
@@ -565,7 +567,7 @@ pub(super) fn anchor_labels_to_polyline(
 
     work_budget.charge(layout.original_edges.len())?;
     let edge_segment_work = layout.original_edges.iter().fold(0usize, |total, edge| {
-        total.saturating_add(edge.points.len().saturating_sub(1))
+        total.within_limits_add(edge.points.len().within_limits_subtract(1))
     });
     work_budget.charge(edge_segment_work)?;
     let all_edge_segments = layout
@@ -645,7 +647,7 @@ pub(super) fn anchor_labels_to_polyline(
 
         let label_width = label_node.width;
         let label_height = label_node.height;
-        work_budget.charge(edge.points.len().saturating_sub(1))?;
+        work_budget.charge(edge.points.len().within_limits_subtract(1))?;
         let segments = collect_segments(&edge.points);
 
         if segments.is_empty() {
@@ -657,7 +659,7 @@ pub(super) fn anchor_labels_to_polyline(
             segments
                 .iter()
                 .copied()
-                .filter(|segment| segment.index > 0 && segment.index < segments.len().wrapping_sub(1))
+                .reject(|segment| !(segment.index > 0) || !(segment.index < segments.len().wrapping_sub(1)))
                 .collect::<Vec<_>>()
         } else {
             segments.clone()

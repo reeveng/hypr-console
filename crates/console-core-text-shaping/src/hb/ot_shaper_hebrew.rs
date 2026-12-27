@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_font_reading::array::FontSlice;
 
 use super::ot_shape_normalize::*;
@@ -90,7 +91,7 @@ fn reorder_marks_hebrew(
       crate::explicit_answers::Requirements::Met => {
         let Ok(()) = buffer.merge_clusters(i.wrapping_sub(1)..i.wrapping_add(1));
         let Ok(pair) =
-          console_core_number_conversion::indices(i.saturating_sub(1)..i.saturating_add(1));
+          console_core_number_conversion::indices(i.within_limits_subtract(1)..i.within_limits_add(1));
 
         match buffer.info.get_mut(pair) {
           Some(neighbors) => neighbors.reverse(),

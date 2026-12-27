@@ -30,7 +30,7 @@ use std::thread::Builder;
 use console_core_internal_programs::{LocalInternalPrograms, current_command};
 use console_core_never::Never;
 use console_core_temporary_directories::Unmade;
-use console_operating_system_linux::unix_stream::{self, LocalSocket};
+use console_operating_system::unix_stream::{self, LocalSocket};
 use console_panel_user_interface::handoff::{self, DrawnBy};
 use console_program_lifetime::threads::{LocalThreads, spawn};
 
@@ -197,7 +197,7 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
   }
 
   let _sent =
-    rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM);
+    console_operating_system::program_lifetime::LocalSignals::interrupt_current(console_program_lifetime::Insistence::Ask);
 
   Ok(Verdict::Survived)
 }

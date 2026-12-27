@@ -8,6 +8,7 @@
 //! arithmetic, and arithmetic has one right answer; reading the machine's clock
 //! would make it a race instead.
 
+use console_core_iteration::reject::*;
 use console_core_geometry::Point;
 use console_input_controller::actions::Table;
 use console_input_controller::effect::{CompositorAction, Effect, Output};
@@ -153,14 +154,20 @@ impl Here {
     let Ok(now_in) = self.turning.held.now_in(mode);
 
     for what in now_in {
-      match what {
-        Effect::Run(arguments) => self.commands.push(arguments),
-        Effect::Dispatch(action) => self.dispatches.push(action),
-        Effect::Frame(frame) => self.written.extend(frame),
-        Effect::Tell(said) => self.told.push(said),
-        Effect::Using(on) => self.using = Some(on),
-        Effect::Reconnected(_) => {}
-      }
+      let Ok(()) = self.keep_effect(what);
+    }
+
+    Ok(())
+  }
+
+  fn keep_effect(&mut self, what: Effect) -> Result<(), Never> {
+    match what {
+      Effect::Run(arguments) => self.commands.push(arguments),
+      Effect::Dispatch(action) => self.dispatches.push(action),
+      Effect::Frame(frame) => self.written.extend(frame),
+      Effect::Tell(said) => self.told.push(said),
+      Effect::Using(on) => self.using = Some(on),
+      Effect::Reconnected(_) => {}
     }
 
     Ok(())
@@ -178,46 +185,66 @@ impl Here {
 
   pub fn settle(&mut self, turns: u32) -> Result<(), Never> {
     for _ in 0..turns {
-      let Ok(devices) = self.go.devices_mut();
-      let mut plug = Plug { devices };
-
-      let Ok(turned) = self.turning.turn(&mut plug, self.now);
-
-      for what in turned {
-        match what {
-          Effect::Run(arguments) => self.commands.push(arguments),
-          Effect::Dispatch(action) => self.dispatches.push(action),
-          Effect::Frame(frame) => self.written.extend(frame),
-          Effect::Tell(said) => {
-            self.told.push(said);
-            self.awake = match said {
-              console_onscreen::PadInput::Back => WakeState::No,
-              console_onscreen::PadInput::Up
-              | console_onscreen::PadInput::Down
-              | console_onscreen::PadInput::Left
-              | console_onscreen::PadInput::Right
-              | console_onscreen::PadInput::Pressed
-              | console_onscreen::PadInput::More
-              | console_onscreen::PadInput::Again
-              | console_onscreen::PadInput::Payload
-              | console_onscreen::PadInput::Off => WakeState::Yes,
-            };
-            let Ok(()) = self.reckons();
-          }
-          Effect::Using(on) => self.using = Some(on),
-          Effect::Reconnected(_) => {}
-        }
-      }
-
-      let Ok(wake) = self.turning.wake();
-
-      self.now.since_boot.0 += match wake {
-        Wake::Within(seconds) => seconds.min(POLL),
-        Wake::OnInput => POLL,
-      };
+      let Ok(()) = self.one_turn();
     }
 
     Ok(())
+  }
+
+  fn one_turn(&mut self) -> Result<(), Never> {
+    let Ok(devices) = self.go.devices_mut();
+    let mut plug = Plug { devices };
+    let Ok(turned) = self.turning.turn(&mut plug, self.now);
+
+    for what in turned {
+      let Ok(()) = self.apply_turn(what);
+    }
+
+    let Ok(wake) = self.turning.wake();
+    let Ok(step) = Self::waited(wake);
+    self.now.since_boot.0 += step;
+
+    Ok(())
+  }
+
+  fn apply_turn(&mut self, what: Effect) -> Result<(), Never> {
+    match what {
+      Effect::Run(arguments) => self.commands.push(arguments),
+      Effect::Dispatch(action) => self.dispatches.push(action),
+      Effect::Frame(frame) => self.written.extend(frame),
+      Effect::Tell(said) => {
+        let Ok(()) = self.hear(said);
+      }
+      Effect::Using(on) => self.using = Some(on),
+      Effect::Reconnected(_) => {}
+    }
+
+    Ok(())
+  }
+
+  fn hear(&mut self, said: console_onscreen::PadInput) -> Result<(), Never> {
+    self.told.push(said);
+    self.awake = match said {
+      console_onscreen::PadInput::Back => WakeState::No,
+      console_onscreen::PadInput::Up
+      | console_onscreen::PadInput::Down
+      | console_onscreen::PadInput::Left
+      | console_onscreen::PadInput::Right
+      | console_onscreen::PadInput::Pressed
+      | console_onscreen::PadInput::More
+      | console_onscreen::PadInput::Again
+      | console_onscreen::PadInput::Payload
+      | console_onscreen::PadInput::Off => WakeState::Yes,
+    };
+
+    self.reckons()
+  }
+
+  fn waited(wake: Wake) -> Result<f64, Never> {
+    Ok(match wake {
+      Wake::Within(seconds) => seconds.min(POLL),
+      Wake::OnInput => POLL,
+    })
   }
 
   pub fn commands(&self) -> Result<&[Vec<String>], Never> {
@@ -244,7 +271,7 @@ impl Here {
       self
         .commands
         .iter()
-        .filter_map(|arguments| arguments.first())
+        .flat_map(|arguments| arguments.first())
         .map(|program| match program.rsplit('/').next() {
           Some(named) => named.to_string(),
           None => program.clone(),
@@ -262,7 +289,7 @@ impl Here {
       self
         .written
         .iter()
-        .filter(|out| out.kind == kind && out.code == code)
+        .reject(|out| out.kind != kind || out.code != code)
         .map(|out| out.value)
         .sum(),
     )

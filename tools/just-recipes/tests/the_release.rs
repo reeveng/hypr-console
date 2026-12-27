@@ -1,108 +1,161 @@
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_program_lifetime::{Effect, capture_output};
 use std::error::Error;
-use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use console_core_external_programs::Program;
 
 const PUBLISHER: &str = env!("CARGO_BIN_EXE_console-just-recipes");
 
-#[test]
-fn publishes_committed_snapshots_and_tags_public_commits() -> Result<(), Box<dyn Error>> {
-  let fixture = Fixture::new()?;
+fn prepare(fixture: &Fixture) -> Result<(String, String), Box<dyn Error>> {
   let source = &fixture.source;
-  let public = &fixture.checkout;
-  let remote = &fixture.remote;
-
-  fs::write(source.join("snapshot"), "first committed snapshot\n")?;
+  write(source.join("snapshot"), "first committed snapshot\n")?;
   let earlier = commit(source)?;
-  fs::write(source.join("snapshot"), "latest committed snapshot\n")?;
+  write(source.join("snapshot"), "latest committed snapshot\n")?;
   let latest = commit(source)?;
-  fs::write(source.join("snapshot"), "uncommitted content\n")?;
-  fs::write(source.join("untracked"), "untracked content\n")?;
-  fs::write(public.join("dirty"), "local public checkout content\n")?;
+  dirty_worktrees(fixture)?;
+  Ok((earlier, latest))
+}
 
-  fixture.success(&["publish", "0.1.1", &earlier])?;
-  let first = git(remote, &["rev-parse", "main"])?;
-  assert_eq!(
-    git(remote, &["rev-parse", "console-v0.1.1^{commit}"])?,
-    first
-  );
-  assert_eq!(
-    git(remote, &["show", "main:snapshot"])?,
-    "first committed snapshot"
-  );
-  assert!(git(remote, &["log", "-1", "--format=%B", "main"])?.contains(&earlier));
+fn dirty_worktrees(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
+  write(fixture.source.join("snapshot"), "uncommitted content\n")?;
+  write(fixture.source.join("untracked"), "untracked content\n")?;
+  write(
+    fixture.checkout.join("dirty"),
+    "local public checkout content\n",
+  )
+}
 
-  fixture.success(&["publish", "console-v0.1.2"])?;
-  let second = git(remote, &["rev-parse", "main"])?;
-  assert_eq!(
-    git(remote, &["rev-parse", "console-v0.1.2^{commit}"])?,
-    second
-  );
-  assert_eq!(
-    git(remote, &["show", "main:snapshot"])?,
-    "latest committed snapshot"
-  );
-  assert!(git(remote, &["log", "-1", "--format=%B", "main"])?.contains(&latest));
-  assert_eq!(
-    git(remote, &["log", "-1", "--format=%ae", "main"])?,
-    "console-public@example.invalid"
-  );
-  assert!(!git(remote, &["ls-tree", "--name-only", "main"])?.contains("untracked"));
-  assert_eq!(
-    fs::read_to_string(source.join("snapshot"))?,
-    "uncommitted content\n"
-  );
-  assert_eq!(
-    fs::read_to_string(public.join("dirty"))?,
-    "local public checkout content\n"
-  );
+#[cfg(test)]
+mod snapshots {
+  use super::*;
 
-  fixture.success(&["release-tag", "0.1.3", &first, "--no-latest"])?;
-  assert_eq!(
-    git(remote, &["rev-parse", "console-v0.1.3^{commit}"])?,
-    first
-  );
-  let annotation = git(remote, &["cat-file", "tag", "console-v0.1.3"])?;
-  assert!(annotation.contains("Console-Latest: false"));
-  fixture.success(&["release-tag", "0.1.4"])?;
-  assert_eq!(
-    git(remote, &["rev-parse", "console-v0.1.4^{commit}"])?,
-    second
-  );
+  fn check_snapshot(
+    remote: &Path,
+    (reference, revision, expected): (&str, &str, &str),
+  ) -> Result<String, Box<dyn Error>> {
+    let head = git(remote, &["rev-parse", "main"])?;
+    let tag = git(remote, &["rev-parse", reference])?;
+    let content = git(remote, &["show", "main:snapshot"])?;
+    let message = git(remote, &["log", "-1", "--format=%B", "main"])?;
+    assert_eq!(tag, head);
+    assert_eq!(content, expected);
+    assert!(message.contains(revision));
+    Ok(head)
+  }
 
-  let duplicate = fixture.release(&["publish", "0.1.1"])?;
-  assert!(!duplicate.status.success());
-  assert_eq!(git(remote, &["rev-parse", "main"])?, second);
-  assert_eq!(
-    git(remote, &["rev-parse", "console-v0.1.1^{commit}"])?,
-    first
-  );
-  Ok(())
+  fn check_worktrees(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
+    let author = git(&fixture.remote, &["log", "-1", "--format=%ae", "main"])?;
+    let tree = git(&fixture.remote, &["ls-tree", "--name-only", "main"])?;
+    let private = LocalFiles::run(filesystem::read_text(fixture.source.join("snapshot")))?;
+    let public = LocalFiles::run(filesystem::read_text(fixture.checkout.join("dirty")))?;
+    assert_eq!(author, "console-public@example.invalid");
+    assert!(!tree.contains("untracked"));
+    assert_eq!(private, "uncommitted content\n");
+    assert_eq!(public, "local public checkout content\n");
+    Ok(())
+  }
+
+  fn tag_commits(fixture: &Fixture, (first, second): (&str, &str)) -> Result<(), Box<dyn Error>> {
+    fixture.success(&["release-tag", "0.1.3", first, "--no-latest"])?;
+    let remote = &fixture.remote;
+    let earlier = git(remote, &["rev-parse", "console-v0.1.3^{commit}"])?;
+    assert_eq!(earlier, first);
+    let annotation = git(remote, &["cat-file", "tag", "console-v0.1.3"])?;
+    assert!(annotation.contains("Console-Latest: false"));
+    fixture.success(&["release-tag", "0.1.4"])?;
+    let latest = git(remote, &["rev-parse", "console-v0.1.4^{commit}"])?;
+    assert_eq!(latest, second);
+    Ok(())
+  }
+
+  fn check_duplicate(
+    fixture: &Fixture,
+    (first, second): (&str, &str),
+  ) -> Result<(), Box<dyn Error>> {
+    let duplicate = fixture.release(&["publish", "0.1.1"])?;
+    assert!(!duplicate.status.success());
+    let main = git(&fixture.remote, &["rev-parse", "main"])?;
+    let original = git(&fixture.remote, &["rev-parse", "console-v0.1.1^{commit}"])?;
+    assert_eq!(main, second);
+    assert_eq!(original, first);
+    Ok(())
+  }
+
+  fn release_both(fixture: &Fixture) -> Result<(String, String), Box<dyn Error>> {
+    let (earlier, latest) = prepare(fixture)?;
+    fixture.success(&["publish", "0.1.1", &earlier])?;
+    let first = check_snapshot(
+      &fixture.remote,
+      (
+        "console-v0.1.1^{commit}",
+        &earlier,
+        "first committed snapshot",
+      ),
+    )?;
+    fixture.success(&["publish", "console-v0.1.2"])?;
+    let second = check_snapshot(
+      &fixture.remote,
+      (
+        "console-v0.1.2^{commit}",
+        &latest,
+        "latest committed snapshot",
+      ),
+    )?;
+
+    Ok((first, second))
+  }
+
+  #[test]
+  fn publishes_committed_snapshots_and_tags_public_commits() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+
+    let (first, second) = release_both(&fixture)?;
+    check_worktrees(&fixture)?;
+    tag_commits(&fixture, (&first, &second))?;
+    check_duplicate(&fixture, (&first, &second))
+  }
 }
 
 #[test]
 fn a_failed_privacy_check_leaves_public_refs_untouched() -> Result<(), Box<dyn Error>> {
   let fixture = Fixture::new()?;
   let main = git(&fixture.remote, &["rev-parse", "main"])?;
-  fs::write(
-    fixture.source.join("private"),
-    "console-private@example.invalid\n",
-  )?;
-  let _private = commit(&fixture.source)?;
 
-  let release = fixture.release(&["publish", "0.1.1"])?;
-  let diagnostics = String::from_utf8(release.stderr)?;
-  assert!(!release.status.success());
-  assert!(diagnostics.contains("private contains the configured Git email"));
-  assert_eq!(git(&fixture.remote, &["rev-parse", "main"])?, main);
-  assert_eq!(git(&fixture.remote, &["tag", "--list"])?, "");
+  fn add_private_data(source: &Path) -> Result<(), Box<dyn Error>> {
+    write(source.join("private"), "console-private@example.invalid\n")?;
+    let _private = commit(source)?;
+    Ok(())
+  }
+
+  fn verify_rejection(fixture: &Fixture, main: &str) -> Result<(), Box<dyn Error>> {
+    let release = fixture.release(&["publish", "0.1.1"])?;
+    let diagnostics = String::from_utf8(release.stderr)?;
+    assert!(!release.status.success());
+    assert!(diagnostics.contains("private contains the configured Git email"));
+    let unchanged = git(&fixture.remote, &["rev-parse", "main"])?;
+    let tags = git(&fixture.remote, &["tag", "--list"])?;
+    assert_eq!(unchanged, main);
+    assert_eq!(tags, "");
+    Ok(())
+  }
+
+  add_private_data(&fixture.source)?;
+  verify_rejection(&fixture, &main)
+}
+
+fn write(path: PathBuf, contents: &str) -> Result<(), Box<dyn Error>> {
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &path,
+    contents.as_bytes(),
+  ))?;
   Ok(())
 }
 
 struct Fixture {
-  directory: PathBuf,
+  directory: filesystem::TemporaryPath,
   source: PathBuf,
   checkout: PathBuf,
   remote: PathBuf,
@@ -113,92 +166,113 @@ impl Fixture {
     let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::private("publish-release-test"),
     )?;
+    let Ok(scratch) = filesystem::TemporaryPath::directory(directory, |path, fault| {
+      eprintln!("{}: {fault}", path.display())
+    });
     let fixture = Self {
-      source: directory.join("private"),
-      checkout: directory.join("public checkout"),
-      remote: directory.join("remote"),
-      directory,
+      source: scratch.join("private"),
+      checkout: scratch.join("public checkout"),
+      remote: scratch.join("remote"),
+      directory: scratch,
     };
-    fs::create_dir_all(fixture.source.join(".github/workflows"))?;
-    fs::create_dir(&fixture.checkout)?;
-    fs::create_dir(&fixture.remote)?;
-    git(
-      &fixture.source,
-      &["init", "--quiet", "--initial-branch=main"],
-    )?;
-    git(&fixture.source, &["config", "user.name", "Private Fixture"])?;
-    git(
-      &fixture.source,
-      &["config", "user.email", "console-private@example.invalid"],
-    )?;
-    fs::write(fixture.source.join("desktop.conf"), "[desktop]\n")?;
-    fs::write(
-      fixture.source.join(".github/workflows/console-release.yml"),
-      "name: Fixture\n",
-    )?;
-    git(
-      &fixture.remote,
-      &["init", "--quiet", "--bare", "--initial-branch=main"],
-    )?;
-    git(
-      &fixture.checkout,
-      &["init", "--quiet", "--initial-branch=main"],
-    )?;
-    git(
-      &fixture.checkout,
-      &["config", "user.name", "Public Fixture"],
-    )?;
-    git(
-      &fixture.checkout,
-      &["config", "user.email", "console-public@example.invalid"],
-    )?;
-    git(&fixture.checkout, &["remote", "add", "origin", "../remote"])?;
-    fs::write(fixture.checkout.join("existing"), "public base\n")?;
-    let _base = commit(&fixture.checkout)?;
-    git(&fixture.checkout, &["push", "--quiet", "origin", "main"])?;
-
+    fixture.prepare_source()?;
+    fixture.prepare_remote()?;
+    fixture.prepare_checkout()?;
     Ok(fixture)
   }
 
+  fn prepare_source(&self) -> Result<(), Box<dyn Error>> {
+    LocalFiles::run(filesystem::create_folders(
+      self.source.join(".github/workflows"),
+    ))?;
+    self.source_identity()?;
+    write(self.source.join("desktop.conf"), "[desktop]\n")?;
+    write(
+      self.source.join(".github/workflows/console-release.yml"),
+      "name: Fixture\n",
+    )
+  }
+
+  fn source_identity(&self) -> Result<(), Box<dyn Error>> {
+    git(&self.source, &["init", "--quiet", "--initial-branch=main"])?;
+    git(&self.source, &["config", "user.name", "Private Fixture"])?;
+    git(
+      &self.source,
+      &["config", "user.email", "console-private@example.invalid"],
+    )?;
+    Ok(())
+  }
+
+  fn prepare_remote(&self) -> Result<(), Box<dyn Error>> {
+    LocalFiles::run(filesystem::create_directory(&self.remote))?;
+    git(
+      &self.remote,
+      &["init", "--quiet", "--bare", "--initial-branch=main"],
+    )?;
+    Ok(())
+  }
+
+  fn prepare_checkout(&self) -> Result<(), Box<dyn Error>> {
+    LocalFiles::run(filesystem::create_directory(&self.checkout))?;
+    self.public_identity()?;
+    write(self.checkout.join("existing"), "public base\n")?;
+    let _base = commit(&self.checkout)?;
+    git(&self.checkout, &["push", "--quiet", "origin", "main"])?;
+    Ok(())
+  }
+
+  fn public_identity(&self) -> Result<(), Box<dyn Error>> {
+    git(
+      &self.checkout,
+      &["init", "--quiet", "--initial-branch=main"],
+    )?;
+    git(&self.checkout, &["config", "user.name", "Public Fixture"])?;
+    git(
+      &self.checkout,
+      &["config", "user.email", "console-public@example.invalid"],
+    )?;
+    git(&self.checkout, &["remote", "add", "origin", "../remote"])?;
+    Ok(())
+  }
+
   fn release(&self, arguments: &[&str]) -> std::io::Result<Output> {
-    Command::new(PUBLISHER)
+    let Ok(mut publisher) = console_core_external_programs::command_for(PUBLISHER);
+    publisher
       .current_dir(&self.source)
-      .env("TMPDIR", &self.directory)
+      .env("TMPDIR", &*self.directory)
       .env("GIT_CONFIG_GLOBAL", "/dev/null")
       .env("CARGO_NET_OFFLINE", "true")
       .args(arguments)
       .arg("--repository")
-      .arg(&self.checkout)
-      .output()
+      .arg(&self.checkout);
+    capture_output().run(&mut publisher)
   }
 
   fn success(&self, arguments: &[&str]) -> Result<(), Box<dyn Error>> {
     let output = self.release(arguments)?;
-    assert!(output.status.success(), "{output:?}");
+    output
+      .status
+      .success()
+      .then_some(())
+      .ok_or_else(|| io::Error::other(format!("{output:?}")))?;
     Ok(())
-  }
-}
-
-impl Drop for Fixture {
-  fn drop(&mut self) {
-    if let Err(fault) = fs::remove_dir_all(&self.directory) {
-      eprintln!("{fault}");
-    }
   }
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> Result<String, Box<dyn Error>> {
   let Ok(mut command) = Program::Git.command();
-  let output = command
+  command
     .current_dir(directory)
     .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .args(arguments)
-    .output()?;
-  assert!(
-    output.status.success(),
-    "git {arguments:?} returned {output:?}"
-  );
-  Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
+    .args(arguments);
+  let output = capture_output().run(&mut command)?;
+  output
+    .status
+    .success()
+    .then_some(())
+    .ok_or_else(|| io::Error::other(format!("git {arguments:?} returned {output:?}")))?;
+  let text = String::from_utf8(output.stdout)?;
+  Ok(text.trim_end().to_owned())
 }
 
 fn commit(directory: &Path) -> Result<String, Box<dyn Error>> {

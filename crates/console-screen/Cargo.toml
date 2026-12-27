@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-compositor.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-geometry.workspace = true

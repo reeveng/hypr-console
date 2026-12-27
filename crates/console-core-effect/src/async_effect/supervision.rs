@@ -7,7 +7,7 @@ use console_core_never::Never;
 use console_core_synchronization::nonpoison::Mutex;
 
 use crate::supervisor::state::{Next, Supervision};
-use crate::{Cause, Classified, Exit, StopReason, Supervisor, WorkerEvent};
+use crate::{Classified, Exit, StopReason, Supervisor, WorkerEvent};
 
 use super::{ContextOf, Effect};
 
@@ -64,25 +64,15 @@ impl Supervisor {
         let (exit, reason) = loop {
           match Effect::sleep(delay).run(context.clone()).await {
             Exit::Success(()) => {}
-            Exit::Failure(cause @ Cause::Interrupt) => {
-              break (Exit::Failure(cause), StopReason::Interrupted);
-            }
-            Exit::Failure(cause @ (Cause::Fail(_) | Cause::Die(_) | Cause::Sequential(_, _))) => {
-              break (Exit::Failure(cause), StopReason::Fatal);
+            Exit::Failure(cause) => {
+              let Ok(reason) = StopReason::during_wait(&cause);
+              break (Exit::Failure(cause), reason);
             }
           }
 
           let Ok(()) = state.lock().begin();
           let ended = attempt.run(context.clone()).await;
-          let Ok(next) = state.lock().ended(
-            &ended,
-            || {
-              let Ok(now) = context.clock.elapsed();
-
-              now
-            },
-            report.as_ref(),
-          );
+          let Ok(next) = state.lock().ended(&ended, || context.clock.elapsed(), report.as_ref());
 
           match next {
             Next::Retry(gap) => {

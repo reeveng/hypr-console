@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::*;
 use indexmap::IndexMap;
 
@@ -53,7 +55,7 @@ impl LabelPlacement {
             let Some(id) = edge
                 .label_node_id
                 .as_ref()
-                .filter(|id| layout.nodes.contains_key(*id))
+                .reject(|id| !layout.nodes.contains_key(*id))
             else {
                 continue;
             };
@@ -151,7 +153,7 @@ impl LabelPlacement {
                 .iter()
                 .map(|label| layout.nodes[&label.id].width)
                 .sum::<f64>()
-                + node_gap * labels.len().saturating_sub(1) as f64;
+                + node_gap * labels.len().within_limits_subtract(1) as f64;
             let width = widths.entry(lane.clone()).or_default();
             *width = width.max(span);
         }
@@ -183,7 +185,7 @@ impl LabelPlacement {
             }
 
             let span = nodes.iter().map(|id| layout.nodes[id].width).sum::<f64>()
-                + node_gap * nodes.len().saturating_sub(1) as f64;
+                + node_gap * nodes.len().within_limits_subtract(1) as f64;
             let width = widths.entry(lane.clone()).or_default();
             *width = width.max(span + 2.0 * before.max(after));
         }

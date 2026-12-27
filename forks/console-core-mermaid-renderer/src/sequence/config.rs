@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use crate::diagram_theme::ThemeTypographyProperty;
@@ -238,7 +239,7 @@ impl<'a> SequenceConfigView<'a> {
         let root_font_family_value = self
             .effective_config
             .get("fontFamily")
-            .filter(|value| crate::config::json_value_is_truthy(value));
+            .reject(|value| !crate::config::json_value_is_truthy(value));
         let root_font_family = root_font_family_value
             .and_then(Value::as_str)
             .map(str::to_owned);
@@ -284,7 +285,7 @@ impl<'a> SequenceConfigView<'a> {
         let root_font_size_value = self
             .effective_config
             .get("fontSize")
-            .filter(|value| crate::config::json_value_is_truthy(value));
+            .reject(|value| !crate::config::json_value_is_truthy(value));
         let root_font_size = root_font_size_value.and_then(crate::config::json_f64_css_px);
         let role_font_size = self
             .sequence_config
@@ -329,7 +330,7 @@ impl<'a> SequenceConfigView<'a> {
         let root_font_weight_value = self
             .effective_config
             .get("fontWeight")
-            .filter(|value| crate::config::json_value_is_truthy(value));
+            .reject(|value| !crate::config::json_value_is_truthy(value));
         let role_font_weight_value = self.sequence_config.get(weight_key);
         let root_font_weight = root_font_weight_value.and_then(Self::parse_font_weight);
         let role_font_weight = role_font_weight_value.and_then(Self::parse_font_weight);

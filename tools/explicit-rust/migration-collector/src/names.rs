@@ -49,7 +49,7 @@ const COMBINATORS: [&str; 22] = [
     "as_deref",
     "unwrap",
     "expect",
-    "filter",
+    "reject",
 ];
 
 const REFUSED: [&str; 24] = [
@@ -110,8 +110,8 @@ fn stripped(word: &str) -> String {
     }
 }
 
-const ARITHMETIC: [&str; 12] = [
-    "wrapping_", "checked_", "saturating_", "overflowing_", "min", "max", "abs", "pow", "clamp", "signum", "sqrt", "powi",
+const ARITHMETIC: [&str; 13] = [
+    "wrapping_", "checked_", "saturating_", "within_limits_", "overflowing_", "min", "max", "abs", "pow", "clamp", "signum", "sqrt", "powi",
 ];
 
 fn usable(word: &str) -> bool {

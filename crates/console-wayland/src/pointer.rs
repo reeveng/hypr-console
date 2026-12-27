@@ -1,5 +1,6 @@
 //! Connection and wire operations for a Wayland virtual pointer.
 
+use crate::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch, delegate_noop};
 use std::fmt;
 
 use console_core_geometry::{Point, Size};
@@ -8,7 +9,7 @@ use console_core_number_conversion::fitted;
 use wayland_client::backend::WaylandError;
 use wayland_client::protocol::wl_pointer::{Axis, AxisSource, ButtonState};
 use wayland_client::protocol::{wl_output, wl_registry, wl_seat};
-use wayland_client::{ConnectError, Connection, Dispatch, DispatchError, Proxy, QueueHandle};
+use wayland_client::{ConnectError, Connection, DispatchError, QueueHandle};
 use wayland_protocols::xdg::xdg_output::zv1::client::{
   zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1, zxdg_output_v1::ZxdgOutputV1,
 };
@@ -155,29 +156,25 @@ pub struct ScrollMotion {
   pub logical_pixels_per_step: u32,
 }
 
-impl Dispatch<wl_registry::WlRegistry, ()> for Found {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Found: [wl_registry::WlRegistry: ()] => QueueEvents);
+
+impl HandleEvent<wl_registry::WlRegistry, ()> for Found {
   fn event(
     found: &mut Self,
     registry: &wl_registry::WlRegistry,
     event: wl_registry::Event,
     _: &(),
-    _: &Connection,
     handle: &QueueHandle<Self>,
-  ) {
-    let (name, interface, version) = match event {
-      wl_registry::Event::Global {
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::registry(event);
+    let (name, interface, version) = match heard {
+      crate::heard::Registry::Global {
         name,
         interface,
         version,
       } => (name, interface, version),
-      _the_registry_said_something_else => return,
+      crate::heard::Registry::GlobalRemove { name: _removed } => return Ok(()),
+      crate::heard::Registry::Other => return Ok(()),
     };
 
     match interface.as_str() {
@@ -195,28 +192,25 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Found {
       }
       _ => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<ZxdgOutputV1, ()> for Found {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Found: [ZxdgOutputV1: ()] => QueueEvents);
+
+impl HandleEvent<ZxdgOutputV1, ()> for Found {
   fn event(
     found: &mut Self,
     _: &ZxdgOutputV1,
     event: zxdg_output_v1::Event,
     _: &(),
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
-    let (width, height) = match event {
-      zxdg_output_v1::Event::LogicalSize { width, height } => (width, height),
-      _the_output_said_something_else => return,
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::output_size(event);
+    let (width, height) = match heard {
+      crate::heard::OutputSize::Logical { width, height } => (width, height),
+      crate::heard::OutputSize::Other => return Ok(()),
     };
 
     let Ok(wide) = fitted(width);
@@ -226,29 +220,13 @@ impl Dispatch<ZxdgOutputV1, ()> for Found {
       width: wide,
       height: tall,
     });
+
+    Ok(())
   }
 }
 
-trait IgnoredEvents: Proxy {}
-
-impl IgnoredEvents for ZwlrVirtualPointerManagerV1 {}
-
-impl IgnoredEvents for ZwlrVirtualPointerV1 {}
-
-impl IgnoredEvents for ZxdgOutputManagerV1 {}
-
-impl IgnoredEvents for wl_seat::WlSeat {}
-
-impl IgnoredEvents for wl_output::WlOutput {}
-
-impl<Object: IgnoredEvents> Dispatch<Object, ()> for Found {
-  fn event(
-    _: &mut Self,
-    _: &Object,
-    _: Object::Event,
-    _: &(),
-    _: &Connection,
-    _: &QueueHandle<Self>,
-  ) {
-  }
-}
+delegate_noop!(Found: ignore ZwlrVirtualPointerManagerV1);
+delegate_noop!(Found: ignore ZwlrVirtualPointerV1);
+delegate_noop!(Found: ignore ZxdgOutputManagerV1);
+delegate_noop!(Found: ignore wl_seat::WlSeat);
+delegate_noop!(Found: ignore wl_output::WlOutput);

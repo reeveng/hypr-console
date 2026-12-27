@@ -35,12 +35,12 @@ use std::{io, path::PathBuf};
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
+use console_operating_system::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
 pub use console_program_runtime::Effect;
 use console_program_runtime::commands::{self, Launch, Platform, Streams};
 
-pub use console_operating_system_linux::program_runtime::commands::reap_in_background;
+pub use console_operating_system::program_runtime::commands::reap_in_background;
 
 fn window_id(program: &str, arguments: &[String]) -> Result<Option<&'static str>, Never> {
   match arguments {
@@ -151,19 +151,7 @@ pub fn run_output<CommandPlatform: Platform>(
   }
 }
 
-#[must_use = "this effect does nothing until it is run"]
-pub fn run_command_output<CommandPlatform: Platform>(
-  command: &Command,
-) -> impl Effect<String, Never, CommandPlatform> {
-  move |platform: &mut CommandPlatform| {
-    Ok(
-      match commands::run(command, Streams::COLLECT).run(platform) {
-        Ok(answer) => answer.output.trim().to_string(),
-        Err(_would_not_start) => String::new(),
-      },
-    )
-  }
-}
+pub use console_program_runtime::commands::run_command_output;
 
 pub fn words_of(command: &Command) -> Result<Vec<String>, Never> {
   let program = match command.program {
@@ -221,7 +209,7 @@ impl LocalThreads {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -249,7 +237,7 @@ pub fn on_exit<ThreadService: Threads>(
   move |threads: &mut ThreadService| {
     threads.launch(move |platform| {
       let Ok(invocation) =
-        console_operating_system_linux::program_runtime::commands::invocation(&arguments);
+        console_operating_system::program_runtime::commands::invocation(&arguments);
       let invocation_3 = match invocation {
         Some(invocation_2) => invocation_2,
         None => return,
@@ -286,7 +274,7 @@ where
 {
   move |platform: &mut CommandPlatform| {
     let Ok(resolved) =
-      console_operating_system_linux::program_runtime::commands::invocation(arguments);
+      console_operating_system::program_runtime::commands::invocation(arguments);
     let invocation = match resolved {
       Some(command) => command,
       None => return Ok(()),

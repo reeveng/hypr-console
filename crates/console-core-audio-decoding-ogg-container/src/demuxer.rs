@@ -5,6 +5,7 @@
 //! a chained link. The reader reads the new link's tracks and then asks to be reset, because the
 //! caller's decoders belong to the old ones.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::codecs::CodecParameters;
 use console_core_audio_decoding_interfaces::errors::{
   Error, Result, SeekErrorKind, reset_error, seek_error, unsupported_error,
@@ -83,7 +84,7 @@ fn next_packet_step(demuxer: &mut OggReader) -> Stepped<&mut OggReader, Packet> 
 }
 
 fn search_step(mut search: Search<'_>) -> Stepped<Search<'_>, ByteRange> {
-  let span = search.range.end.saturating_sub(search.range.start);
+  let span = search.range.end.within_limits_subtract(search.range.start);
 
   match span.cmp(&BISECTION_FLOOR) {
     Ordering::Less | Ordering::Equal => return Ok(Step::Halt(Ok(search.range))),
@@ -146,7 +147,7 @@ fn landing_step(landing: Landing<'_>) -> Stepped<Landing<'_>, u64> {
       let Ok(id) = packet.track_id();
       let Ok(ts) = packet.ts();
       let Ok(dur) = packet.dur();
-      let end = ts.saturating_add(dur);
+      let end = ts.within_limits_add(dur);
 
       match (id.cmp(&landing.serial), end.cmp(&landing.required_ts)) {
         (Ordering::Equal, Ordering::Equal | Ordering::Greater) => Ok(Step::Halt(Ok(ts))),
@@ -239,7 +240,7 @@ fn within_stream(params: &CodecParameters, ts: u64) -> Result<()> {
   }
 
   match params.n_frames {
-    Some(dur) => match ts.cmp(&dur.saturating_add(params.start_ts)) {
+    Some(dur) => match ts.cmp(&dur.within_limits_add(params.start_ts)) {
       Ordering::Greater => seek_error(SeekErrorKind::OutOfRange),
       Ordering::Less | Ordering::Equal => Ok(()),
     },

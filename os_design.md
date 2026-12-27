@@ -4,6 +4,12 @@ A design note, not a proposal to build anything yet. It records what a
 conversation converged on, so the settled parts stop being re-argued and the
 unsettled parts can be measured.
 
+Start with the [Console service contracts](os_contracts.md) for what a
+program can ask of any backend, including how paired computers share
+[files](os_contracts.md#one-library-across-computers) and
+[work](os_contracts.md#work-that-outlives-the-requesting-computer).
+This note asks what the machine underneath must guarantee.
+
 ## The question
 
 Zircon and seL4 established that a capability-and-object foundation is
@@ -737,19 +743,83 @@ handoff, 1.72 for the queued channel, and 1.38 for direct delivery. The
 channel comparison uses the same executable and scheduler in both cases.
 Host load affects absolute times.
 
-Operation 9001 saves one eight-byte document. The storage service has a grant
-to a memory object containing both the document and its publication receipt.
-The supervisor retains the object across service exits. The first instance
+The [storage process](crates/console-operating-system-unified-extensible-firmware-interface/native-storage/service.rs)
+is a freestanding Rust program. The build checks its linked image with the
+same loader used for the native renderer. A short assembly entry passes
+the channel, generation, publication grant and register preservation probe
+to Rust. Operation 9001 saves one eight-byte document. The first instance
 faults before publication. The next publishes and faults before replying.
-The client retries under the same operation identifier with fresh transport
-request numbers. The final instance reads the existing receipt and returns
-revision 1. The serial transcript names the operation and transport request
-throughout, and the client verifies that it can consume the successful reply
-only once. This store covers service-process restart within one boot. Its
-record resides in volatile memory. The disk-backed recovery and throughput
-experiments remain separate.
+The client retries with fresh transport request numbers. The third instance
+returns revision 1 from the retained receipt.
+
+The test client also supervises the storage process. It receives a separate
+Destroy handle for the current process in R13 and a data endpoint in RBX.
+A restart passes the process handle in RDI. The scheduler checks the grant,
+kills that instance, settles its channel, clears the stack and starts a
+new process with fresh grants. Success means the replacement is runnable
+and the client has both new handles. An old grant or a data endpoint cannot
+authorize a restart. Requested replacements leave the fault budget alone.
+
+The guest replaces a parked server, replaces the next with request 6 live,
+then replaces it again before taking the peer-exit receipt. The client
+claims that receipt once and recovers revision 1 with request 7. Request 8
+exercises client exit. All eight credits return and the document publishes
+once. The supervisor retains the record in volatile memory within one boot.
+
+### A native session with an installed Rust service
+
+Run `just kernel-session` on a host with QEMU and OVMF. Each run uses its
+own marked scratch disk. The first boot writes the storage service image,
+flushes it, then publishes the installed marker. The loader reads that image
+from disk and compares the executable bytes with the approved firmware copy.
+The [supervisor](crates/console-operating-system-unified-extensible-firmware-interface/src/userspace/scheduled/session.rs)
+admits the service and built-in ring-3 editor as separate programs through
+`console-kernel-programs`. Each has a single executable in its closure.
+The supervisor seals the service executable and grants read and execute
+access to a fresh process for every launch. The data endpoint, publication
+grant and authority to replace that process remain separate.
+
+Run `just kernel-session interactive` to answer the
+[file and folder prompts](docs/architecture/application-permissions.md#native-kernel-and-user-space)
+on the trusted serial console over two boots. A valid document request
+requires the editor's live program context and a grant for the requested
+action on `Documents/report.txt`. The supervisor asks before reserving a
+channel credit. The [storage channel](crates/console-kernel/src/interprocess_communication/storage.rs)
+binds approval to the request number, operation and payload. The service
+can claim it once after receipt. Settlement clears any unused approval.
+The editor exits on denial, and its grants end with it.
+
+The [publication effect](crates/console-kernel/src/document_store.rs)
+opens one exclusive slot before each attempt. A fresh slot accepts one
+operation. Repeating the operation and bytes recovers the receipt. Another
+operation or body conflicts. [The provider](crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_block/recovery/record.rs)
+writes the body and receipt, flushes them, writes a selector with their
+checksum and flushes again. An unpublished body stays invisible. A lost
+flush reply requires another barrier before acknowledging recovered data.
+The same code runs against a two-block VirtIO grant and a
+[device that loses replies](crates/console-operating-system-unified-extensible-firmware-interface/tests/the_durable_record.rs).
+
+The automated test starts eight guests on that disk. The first denies a
+write. The second allows a save and checks that a retry asks again after
+a one-time grant. The third denies a read. The fourth grants folder read
+access, verifies the saved bytes and denies the subsequent write. The host
+checks the document body and selector sectors after each denial. The fifth
+opens the document and retries the save with separate write permission.
+Both successful save sessions exercise the two faults and three requested
+replacements, then check every credit and the parent budget. Three further
+boots damage the executable, body and selector individually. Each must reject
+the disk before dispatch. The checksum detects accidental damage.
+The guest trusts its firmware, the marked fixture and VirtIO flush semantics.
+
+This is a fixed three-task demonstration with one supervisor client, one
+generation and one immutable revision. The kernel still drives admission,
+publication and disk I/O. A general session needs independent clients,
+per-service crash budgets and a user-space supervisor. Device services need
+their own reset and DMA retirement protocols before another process can take
+over the hardware. See [upstream designs and proposed tests](docs/architecture/native-references.md).
 
 ```sh
+just kernel-session
 just kernel-task-scheduling
 cargo run -p console-kernel --example kernel-entry-audit -- target/kernel/task-scheduling/esp/EFI/BOOT/BOOTX64.EFI --scheduled
 cargo kani -p console-kernel --lib --harness interprocess_communication
@@ -774,6 +844,44 @@ processor behavior as emulated by QEMU, and the firmware identity mapping.
 **E4 — Everything about devices and networking.** Only after E1 through E3.
 These are the questions the conversation reached for first and they cannot be
 answered before the model underneath them is priced.
+
+### Replacing a network service
+
+Run `just kernel-network` for an isolated QEMU Ethernet test. The guest uses
+the [network service](crates/console-network-service/src/lib.rs) with a
+[polled VirtIO adapter](crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_network/device.rs).
+The fixture has one transitional PCI device, a fixed MAC and a private
+QEMU user network with external forwarding disabled. A UDP socket sends a
+DHCP discovery packet. An offer is evidence of a round trip. The test
+neither requests a lease nor installs a route.
+
+1. Two client processes have independent channels to a service process.
+   Both ask for the offered address using request 1. Reject a reply with
+   the other client's ticket.
+2. Withhold completion polling after the first transmit. The local timer
+   keeps advancing. The host detects the outstanding transmit after 32
+   ticks. The device may already have written its completion.
+3. The service scope resets the device, disables bus mastering and checks
+   both queue page registers. Only a cleanly retired stall is retryable.
+   The supervisor allows one restart. Kill the old service process, refund
+   both calls and revoke one route before granting any replacement handle.
+4. Bind the surviving route to a new process. Claim each peer-exit receipt
+   once. Retry as request 2 and reject the late reply. Use disjoint DMA
+   pages and a fresh DHCP transaction ID. Accept a matching offer through
+   the socket, check the old queue and frame sentinels, settle the live
+   request and verify the original object count and budget.
+
+The [replacement contract](os_contracts.md#replacing-a-service-with-clients-waiting)
+uses real kernel process records and capability checks. This boot drives
+those clients and the driver synchronously in kernel code. The processes
+do not execute separate ring-3 programs here. The test clock counts APIC
+ticks as logical milliseconds. The two DMA arenas stay reserved for the
+boot. Physical hardware still needs device-specific isolation, invalidation
+and a calibrated clock. The [host tests](crates/console-operating-system-unified-extensible-firmware-interface/tests/the_network_restart.rs)
+also exercise stale offers, malformed completions and index wraparound.
+The [supervisor](crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_network/supervision.rs)
+runs with both a hardware adapter and a test transport that can fail reset
+or stall the replacement. Both failures must end the run.
 
 ### Motor OS experiments
 
@@ -809,7 +917,8 @@ and connections waiting to be accepted. Its I/O owner halts the VM if it exits.
   server was preempted seven times with a 320-byte batch outstanding. KVM is
   selectable on hosts with `/dev/kvm`.
 - `just kernel-storage-recovery` writes operation 9001 and its receipt as a
-  checksummed sector on a dedicated scratch disk, then issues a VirtIO flush.
+  checksummed record on a dedicated scratch disk, flushing the body before
+  publishing and flushing its selector.
   A fresh QEMU guest retries the operation and recovers revision 1. A third
   boot after deliberate fixture corruption must reject the record. The
   experiment covers guest restart after a successful flush. Host power loss
@@ -826,8 +935,9 @@ and connections waiting to be accepted. Its I/O owner halts the VM if it exits.
   producers latch readiness independently, and the service waits for either
   source or the next protocol deadline. Its host supplies the clock, the
   network device and bounded application work. Ethernet tests exercise stream
-  connections with both Internet Protocol versions. Native driver and socket
-  capability adapters are still needed.
+  connections with both Internet Protocol versions. The
+  [network boot](#replacing-a-network-service) adds UDP on a transitional
+  VirtIO device. General socket capabilities and physical drivers are open.
   [Network service](crates/console-network-service/src/lib.rs)
   [Engine provenance](crates/console-core-networking/UPSTREAM.md)
 
@@ -934,7 +1044,7 @@ round trip materially reduces the gain. [Current compute router](#compute-effect
 For IP routing, keep exact prefix lookup and consider the model only for
 choosing among valid next hops. Make that choice per flow or flowlet to limit
 packet reordering. Compare it with direct congestion feedback such as CONGA.
-[Linux routing lookup](https://docs.kernel.org/networking/fib_trie.html) ·
+[Linux routing lookup](https://docs.kernel.org/networking/fib_trie.html),
 [CONGA](https://people.csail.mit.edu/alizadeh/papers/conga-sigcomm14.pdf)
 
 **Persistent memory objects.** Explore a single-level store built on memory
@@ -978,8 +1088,8 @@ use this shape to hash immutable blocks. Each branch needs only its input bytes.
 The service keeps the device capability, and CPU time on every core counts
 against the same budget. The runtime can choose the batch size while the OS
 decides how much CPU time the service gets.
-[Bend 1](https://github.com/HigherOrderCO/Bend1) ·
-[HVM2 evaluation rules](https://github.com/HigherOrderCO/HVM2/blob/main/paper/HVM2.pdf) ·
+[Bend 1](https://github.com/HigherOrderCO/Bend1),
+[HVM2 evaluation rules](https://github.com/HigherOrderCO/HVM2/blob/main/paper/HVM2.pdf),
 [Bend 2 parallelism](https://github.com/bendlang/bend/blob/main/guide/GUIDE.md#parallelism)
 
 **Ownership of a pending send (I4–I6, E2).** Bend 2 makes I/O handles affine.
@@ -991,7 +1101,7 @@ payload to the sender and releases the peer-window reservation. Affine means
 *at most once*, so the caller can also drop the handle. E2 should cover both
 a dropped handle and sender exit while a receive is pending, and check who
 owns the message and when the reservation is released.
-[Bend 2 quantities](https://github.com/bendlang/bend/blob/main/guide/GUIDE.md#quantities) ·
+[Bend 2 quantities](https://github.com/bendlang/bend/blob/main/guide/GUIDE.md#quantities),
 [Bend 2 I/O handles](https://github.com/bendlang/bend/blob/main/guide/GUIDE.md#io-and-concurrency)
 
 **Laws for channel fusion (I4–I6, I9).** Bend 2 lets an author state a law

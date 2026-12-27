@@ -20,7 +20,7 @@ impl<'a> Ltag<'a> {
     tag_ranges
       .iter()
       .enumerate()
-      .filter_map(move |(index, range)| {
+      .flat_map(move |(index, range)| {
         let start = {
           let Ok(offset) = range.offset();
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(offset);

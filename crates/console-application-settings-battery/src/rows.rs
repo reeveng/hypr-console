@@ -4,6 +4,7 @@ use console_application_settings_controls::rows::{Offered, answer, choices, one_
 use console_application_settings_controls::words::Word;
 use console_application_settings_security::rows::lock_switch_with;
 use console_battery::charge_limit::Limit;
+use console_core_iteration::reject::*;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_lock_screen::LockScreen;
@@ -135,19 +136,21 @@ fn charge_limit_row<P: crate::PowerSettings>(
       let percent = match parsed {
         Some(percent) => percent,
         None => {
-          let Ok(()) =
-            console_notifications::LocalNotifications::run(console_notifications::notify(
-              console_notifications::Application("Settings"),
+          let Ok(()) = console_notifications_client::LocalNotifications::run(
+            console_notifications_client::notify(
+              console_notifications_client::Application("Settings"),
               "Enter a charge limit from 1 to 100 percent",
               None,
-            ));
+            ),
+          );
           return;
         }
       };
 
       let Ok(command) = P::charge_limit(&battery, percent);
       let Ok(task) = Task::of(command);
-      let Ok(attributed) = task.from_application(console_notifications::Application("Settings"));
+      let Ok(attributed) =
+        task.from_application(console_notifications_client::Application("Settings"));
       let Ok(task_2) = attributed.then(|answer| {
         let details = answer.error_output.trim();
         Ok(
@@ -207,34 +210,44 @@ struct DelayTarget {
   profile: idle::Profile,
 }
 
+struct DelayLabels {
+  preset: &'static str,
+  custom: &'static str,
+  prompt: &'static str,
+}
+
+impl DelayTarget {
+  fn labels(self) -> Result<DelayLabels, Never> {
+    Ok(match self.action {
+      idle::Action::Dim => DelayLabels {
+        preset: "Dim Displays After Inactivity",
+        custom: "Custom Dim Delay…",
+        prompt: "Dim delay (e.g. 90s, 15m, 2h)",
+      },
+      idle::Action::Blank => DelayLabels {
+        preset: "Turn Displays Off After Inactivity",
+        custom: "Custom Display Off Delay…",
+        prompt: "Display off delay (e.g. 90s, 15m, 2h)",
+      },
+      idle::Action::Lock => DelayLabels {
+        preset: "Lock After Inactivity",
+        custom: "Custom Lock Delay…",
+        prompt: "Lock delay (e.g. 90s, 15m, 2h)",
+      },
+      idle::Action::Suspend => DelayLabels {
+        preset: "Suspend After Inactivity",
+        custom: "Custom Suspend Delay…",
+        prompt: "Suspend delay (e.g. 90s, 15m, 2h)",
+      },
+    })
+  }
+}
+
 fn idle_delay_rows<P: crate::PowerSettings>(
-  label: &str,
   target: DelayTarget,
   delay: Delay,
 ) -> Result<Vec<Row>, Never> {
-  let preset = Delay::PRESETS
-    .iter()
-    .zip(0_u32..)
-    .find_map(|((option, _), position)| (*option == delay).then_some(position));
-  let Ok(number_of_presets) =
-    console_core_number_conversion::fitted::<_, u32>(Delay::PRESETS.len());
-  let chosen = match preset {
-    Some(position) => position,
-    None => number_of_presets,
-  };
-  let mut labels: Vec<_> = Delay::PRESETS
-    .iter()
-    .map(|(_, label_2)| (*label_2).to_owned())
-    .collect();
-  let Ok(timeout) = delay.seconds();
-  let custom = timeout.filter(|_| preset.is_none());
-
-  match custom {
-    Some(seconds) => {
-      labels.push(format!("{seconds} s"));
-    }
-    ::core::option::Option::None => {}
-  }
+  let Ok((labels, chosen)) = delay_options(delay);
 
   let Ok(control) = choices(labels, chosen, move |showing, which| {
     let Ok(index) = console_core_number_conversion::index(which);
@@ -248,18 +261,13 @@ fn idle_delay_rows<P: crate::PowerSettings>(
       };
     }
   });
-  let Ok(picker) = Row::picking(label, control);
+  let Ok(names) = target.labels();
+  let Ok(picker) = Row::picking(names.preset, control);
   let Ok(edit) = Handler::and_stay(move |showing| {
     let Ok(explicit_value) = ask_idle_delay::<P>(showing, target, delay);
     explicit_value
   });
-  let custom_label = match target.action {
-    idle::Action::Dim => "Custom Dim Delay…",
-    idle::Action::Blank => "Custom Display Off Delay…",
-    idle::Action::Lock => "Custom Lock Delay…",
-    idle::Action::Suspend => "Custom Suspend Delay…",
-  };
-  let Ok(custom_2) = Row::new(custom_label, Aside(""), edit);
+  let Ok(custom_2) = Row::new(names.custom, Aside(""), edit);
   Ok(vec![picker, custom_2])
 }
 
@@ -277,21 +285,17 @@ fn ask_idle_delay<P: crate::PowerSettings>(
         explicit_value
       }
       Err(idle::InvalidDelay) => {
-        let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::notify(
-            console_notifications::Application("Settings"),
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::notify(
+            console_notifications_client::Application("Settings"),
             &format!("Enter a delay from 1 to {} seconds", Delay::MAX_SECONDS),
             None,
-          ));
+          ),
+        );
       }
     });
-    let prompt = match target.action {
-      idle::Action::Dim => "Dim delay (e.g. 90s, 15m, 2h)",
-      idle::Action::Blank => "Display off delay (e.g. 90s, 15m, 2h)",
-      idle::Action::Lock => "Lock delay (e.g. 90s, 15m, 2h)",
-      idle::Action::Suspend => "Suspend delay (e.g. 90s, 15m, 2h)",
-    };
-    showing.ask_aloud(prompt, Initial(&initial), respond);
+    let Ok(labels) = target.labels();
+    showing.ask_aloud(labels.prompt, Initial(&initial), respond);
   };
 
   Ok(())
@@ -356,16 +360,38 @@ fn inactivity_profile_rows<P: crate::PowerSettings>(
   let mut rows = Vec::new();
 
   for action in idle::Action::ALL {
-    let label = match action {
-      idle::Action::Dim => "Dim Displays After Inactivity",
-      idle::Action::Blank => "Turn Displays Off After Inactivity",
-      idle::Action::Lock => "Lock After Inactivity",
-      idle::Action::Suspend => "Suspend After Inactivity",
-    };
     let Ok(delay) = P::delay(action, profile);
-    let Ok(controls) = idle_delay_rows::<P>(label, DelayTarget { action, profile }, delay);
+    let Ok(controls) = idle_delay_rows::<P>(DelayTarget { action, profile }, delay);
     rows.extend(controls);
   }
 
   Ok(rows)
+}
+
+fn delay_options(delay: Delay) -> Result<(Vec<String>, u32), Never> {
+  let preset = Delay::PRESETS
+    .iter()
+    .zip(0_u32..)
+    .find_map(|((option, _), position)| (*option == delay).then_some(position));
+  let Ok(number_of_presets) =
+    console_core_number_conversion::fitted::<_, u32>(Delay::PRESETS.len());
+  let chosen = match preset {
+    Some(position) => position,
+    None => number_of_presets,
+  };
+  let mut labels: Vec<_> = Delay::PRESETS
+    .iter()
+    .map(|(_, label_2)| (*label_2).to_owned())
+    .collect();
+  let Ok(timeout) = delay.seconds();
+  let custom = timeout.reject(|_| preset.is_some());
+
+  match custom {
+    Some(seconds) => {
+      labels.push(format!("{seconds} s"));
+    }
+    ::core::option::Option::None => {}
+  }
+
+  Ok((labels, chosen))
 }

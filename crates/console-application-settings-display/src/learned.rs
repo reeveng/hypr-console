@@ -33,6 +33,10 @@
 //! it can get into that a person cannot correct in the way they were already
 //! going to, and correcting it is how it stops being wrong.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
@@ -63,7 +67,7 @@ pub struct Levels {
 pub fn band(lit: Lit) -> Result<Band, Never> {
   let Lit(raw) = lit;
 
-  let Ok(under) = fitted(EDGES.iter().filter(|edge| **edge <= raw).count());
+  let Ok(under) = fitted(EDGES.iter().reject(|edge| **edge > raw).count());
 
   Ok(Band(under))
 }
@@ -80,11 +84,11 @@ fn interpolate(under: (u32, i64), over: (u32, i64), which: u32) -> Result<i64, N
   let Ok(high_2) = ladder(high);
   let Ok(which_2) = ladder(which);
 
-  let across = high_2.saturating_sub(low_2).max(1);
-  let along = which_2.saturating_sub(low_2);
-  let climb = at_high.saturating_sub(at_low);
+  let across = high_2.within_limits_subtract(low_2).max(1);
+  let along = which_2.within_limits_subtract(low_2);
+  let climb = at_high.within_limits_subtract(at_low);
 
-  Ok(at_low.saturating_add(climb.saturating_mul(along).saturating_div(across)))
+  Ok(at_low.within_limits_add(climb.within_limits_multiply(along).within_limits_divide(across)))
 }
 
 impl Levels {
@@ -103,7 +107,7 @@ impl Levels {
         .iter()
         .enumerate()
         .take(which_2)
-        .filter_map(|(at, held)| held.map(|level| (at, level)))
+        .flat_map(|(at, held)| held.map(|level| (at, level)))
         .next_back()
         .map(|(at, level)| {
           let Ok(at_2) = fitted(at);
@@ -121,8 +125,8 @@ impl Levels {
         .bands
         .iter()
         .enumerate()
-        .skip(which_2.saturating_add(1))
-        .filter_map(|(at, held)| held.map(|level| (at, level)))
+        .skip(which_2.within_limits_add(1))
+        .flat_map(|(at, held)| held.map(|level| (at, level)))
         .next()
         .map(|(at, level)| {
           let Ok(at_2) = fitted(at);
@@ -146,7 +150,7 @@ impl Levels {
     let level_2 = level.clamp(DARKEST, BRIGHTEST);
 
     *slot = Some(match *slot {
-      Some(was) => was.saturating_add(level_2).saturating_div(HALVES),
+      Some(was) => was.within_limits_add(level_2).within_limits_divide(HALVES),
       None => level_2,
     });
 
@@ -163,14 +167,16 @@ impl Levels {
     };
 
     match here {
-      Some(here_2) => return Ok(Some(here_2)),
-      None => {}
+      Some(here_2) => Ok(Some(here_2)),
+      None => self.between(which),
     }
+  }
 
+  fn between(&self, which: u32) -> Result<Option<i64>, Never> {
     let Ok(under) = self.under(which);
     let Ok(over) = self.over(which);
 
-    let climbed = match (under, over) {
+    Ok(match (under, over) {
       (Some(under_2), Some(over_2)) => {
         let Ok(climbed) = interpolate(under_2, over_2, which);
 
@@ -179,39 +185,13 @@ impl Levels {
       (Some((_below, at_low)), None) => Some(at_low),
       (None, Some((_above, at_high))) => Some(at_high),
       (None, None) => None,
-    };
-
-    Ok(climbed)
+    })
   }
 
   pub fn read(held: &str) -> Result<Self, Never> {
     let Ok(nothing) = Levels::empty();
 
-    Ok(held.lines().fold(nothing, |levels, line| {
-      let mut said = line.split_whitespace();
-
-      let which = match said.next().map(str::parse::<u32>) {
-        Some(Ok(which)) => which,
-        None => return levels,
-        Some(Err(_not_a_number)) => return levels,
-      };
-
-      let level = match said.next().map(str::parse::<i64>) {
-        Some(Ok(level)) => level,
-        None => return levels,
-        Some(Err(_not_a_number)) => return levels,
-      };
-
-      let mut bands = levels.bands.clone();
-      let Ok(which_2) = index(which);
-
-      match bands.get_mut(which_2) {
-        Some(slot) => *slot = Some(level.clamp(DARKEST, BRIGHTEST)),
-        None => return levels,
-      }
-
-      Levels { bands }
-    }))
+    held.lines().try_fold(nothing, read_line)
   }
 
   pub fn serialize(&self) -> Result<String, Never> {
@@ -220,9 +200,59 @@ impl Levels {
         .bands
         .iter()
         .enumerate()
-        .filter_map(|(at, held)| held.map(|level| format!("{at} {level}\n")))
+        .flat_map(|(at, held)| held.map(|level| format!("{at} {level}\n")))
         .collect(),
     )
+  }
+}
+
+fn whole_number(word: Option<&str>) -> Result<Option<u32>, Never> {
+  Ok(match word.map(str::parse::<u32>) {
+    Some(Ok(value)) => Some(value),
+    None => None,
+    Some(Err(_not_a_number)) => None,
+  })
+}
+
+fn signed_number(word: Option<&str>) -> Result<Option<i64>, Never> {
+  Ok(match word.map(str::parse::<i64>) {
+    Some(Ok(value)) => Some(value),
+    None => None,
+    Some(Err(_not_a_number)) => None,
+  })
+}
+
+fn read_pair(line: &str) -> Result<Option<(u32, i64)>, Never> {
+  let mut said = line.split_whitespace();
+
+  let which = match whole_number(said.next()) {
+    Ok(Some(which)) => which,
+    Ok(None) => return Ok(None),
+  };
+
+  let Ok(number) = signed_number(said.next());
+
+  Ok(number.map(|level| (which, level)))
+}
+
+fn stored_level(levels: Levels, which: u32, level: i64) -> Result<Levels, Never> {
+  let mut bands = levels.bands.clone();
+  let Ok(which_2) = index(which);
+
+  Ok(match bands.get_mut(which_2) {
+    Some(slot) => {
+      *slot = Some(level.clamp(DARKEST, BRIGHTEST));
+
+      Levels { bands }
+    }
+    None => levels,
+  })
+}
+
+fn read_line(levels: Levels, line: &str) -> Result<Levels, Never> {
+  match read_pair(line) {
+    Ok(Some((which, level))) => stored_level(levels, which, level),
+    Ok(None) => Ok(levels),
   }
 }
 

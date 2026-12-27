@@ -10,6 +10,7 @@
 //! read a byte at a time cannot promise, so it is refused there rather than stopping the
 //! program as upstream did.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::{cmp::Ordering, io};
 
 use console_core_computer_concepts::{Bit, BitOrder};
@@ -112,7 +113,7 @@ fn decoded<E: CodebookEntry>(
   window: Window,
 ) -> io::Result<(E::ValueType, u32)> {
   let Ok(first) = peeked(order, window.bits, codebook.init_block_len);
-  let entry = entry_at(codebook, first.saturating_add(1))?;
+  let entry = entry_at(codebook, first.within_limits_add(1))?;
 
   let stepped = iterate(
     (window.bits, codebook.init_block_len, entry, 0_u32),
@@ -120,7 +121,7 @@ fn decoded<E: CodebookEntry>(
       Ok(match entry_2.kind() {
         EntryKind::Value => Step::Halt(Ok((entry_2, consumed))),
         EntryKind::Jump => {
-          let spent = consumed.saturating_add(width);
+          let spent = consumed.within_limits_add(width);
           let Ok(rest) = skipped(order, bits, width);
 
           match BufferedBits::from(spent <= window.available) {
@@ -131,7 +132,7 @@ fn decoded<E: CodebookEntry>(
 
               match entry_at(
                 codebook,
-                u64::from(entry_2.jump_offset()).saturating_add(at),
+                u64::from(entry_2.jump_offset()).within_limits_add(at),
               ) {
                 Ok(next) => Step::Again((rest, beneath, next, spent)),
                 Err(fault) => Step::Halt(Err(fault)),
@@ -144,7 +145,7 @@ fn decoded<E: CodebookEntry>(
   );
 
   let (found, consumed) = finished(stepped)?;
-  let spent = consumed.saturating_add(found.value_len());
+  let spent = consumed.within_limits_add(found.value_len());
 
   match BufferedBits::from(spent <= window.available) {
     BufferedBits::NeedsRefill => end_of_bitstream(),
@@ -177,7 +178,7 @@ fn gather<B: FetchBits + ?Sized>(
       match BufferedBits::from(wanted <= reader_2.num_bits_left()) {
         BufferedBits::Sufficient => Step::Halt(Ok((wanted, gathered))),
         BufferedBits::NeedsRefill => {
-          let rest = wanted.saturating_sub(reader_2.num_bits_left());
+          let rest = wanted.within_limits_subtract(reader_2.num_bits_left());
 
           match reader_2.fetch_bits() {
             Ok(()) => {
@@ -207,14 +208,14 @@ fn unary_ltr<B: FetchBits + ?Sized>(reader: &mut B, run: impl Fn(u64) -> u32) ->
 
     Ok(match BufferedBits::from(length < left) {
       BufferedBits::NeedsRefill => match reader_2.fetch_bits() {
-        Ok(()) => Step::Again((reader_2, counted.saturating_add(left))),
+        Ok(()) => Step::Again((reader_2, counted.within_limits_add(left))),
         Err(fault) => Step::Halt(Err(fault)),
       },
       BufferedBits::Sufficient => {
         reader_2.consume_bits(length);
         reader_2.consume_bits(1);
 
-        Step::Halt(Ok(counted.saturating_add(length)))
+        Step::Halt(Ok(counted.within_limits_add(length)))
       }
     })
   });
@@ -235,20 +236,20 @@ fn capped_ltr<B: FetchBits + ?Sized>(
       Ordering::Equal | Ordering::Greater => {
         reader_2.consume_bits(remaining);
 
-        Step::Halt(Ok(counted.saturating_add(remaining)))
+        Step::Halt(Ok(counted.within_limits_add(remaining)))
       }
       Ordering::Less => match BufferedBits::from(length < left) {
         BufferedBits::Sufficient => {
           reader_2.consume_bits(length);
           reader_2.consume_bits(1);
 
-          Step::Halt(Ok(counted.saturating_add(length)))
+          Step::Halt(Ok(counted.within_limits_add(length)))
         }
         BufferedBits::NeedsRefill => match reader_2.fetch_bits() {
           Ok(()) => Step::Again((
             reader_2,
-            remaining.saturating_sub(length),
-            counted.saturating_add(length),
+            remaining.within_limits_subtract(length),
+            counted.within_limits_add(length),
           )),
           Err(fault) => Step::Halt(Err(fault)),
         },
@@ -277,7 +278,7 @@ pub trait ReadBitsLtr: FetchBits {
   fn ignore_bits(&mut self, num_bits: u32) -> io::Result<()> {
     let (rest, _gathered) = gather(self, BitOrder::MostSignificantFirst, num_bits, 0)?;
 
-    self.consume_bits(rest.saturating_sub(1));
+    self.consume_bits(rest.within_limits_subtract(1));
     self.consume_bits(rest.min(1));
 
     Ok(())
@@ -337,7 +338,7 @@ pub trait ReadBitsLtr: FetchBits {
           .wrapping_shr(u64::BITS.wrapping_sub(bit_width));
         let (rest, gathered) = gather(self, BitOrder::MostSignificantFirst, bit_width, first)?;
 
-        self.consume_bits(rest.saturating_sub(1));
+        self.consume_bits(rest.within_limits_subtract(1));
         self.consume_bits(1);
 
         Ok(gathered)
@@ -384,7 +385,7 @@ pub trait ReadBitsRtl: FetchBits {
   fn ignore_bits(&mut self, num_bits: u32) -> io::Result<()> {
     let (rest, _gathered) = gather(self, BitOrder::LeastSignificantFirst, num_bits, 0)?;
 
-    self.consume_bits(rest.saturating_sub(1));
+    self.consume_bits(rest.within_limits_subtract(1));
     self.consume_bits(rest.min(1));
 
     Ok(())
@@ -422,7 +423,7 @@ pub trait ReadBitsRtl: FetchBits {
         let first = self.get_bits();
         let (rest, gathered) = gather(self, BitOrder::LeastSignificantFirst, bit_width, first)?;
 
-        self.consume_bits(rest.saturating_sub(1));
+        self.consume_bits(rest.within_limits_subtract(1));
         self.consume_bits(1);
 
         Ok(
@@ -501,7 +502,7 @@ impl<B: ReadBytes> FetchBits for BitStreamLtr<'_, B> {
 
   #[inline(always)]
   fn consume_bits(&mut self, num: u32) {
-    self.n_bits_left = self.n_bits_left.saturating_sub(num);
+    self.n_bits_left = self.n_bits_left.within_limits_subtract(num);
 
     self.bits = match self.bits.checked_shl(num) {
       Some(bits) => bits,
@@ -531,12 +532,12 @@ impl<'a> BitReaderLtr<'a> {
 impl FetchBits for BitReaderLtr<'_> {
   #[inline]
   fn fetch_bits_partial(&mut self) -> io::Result<()> {
-    let room = u64::from(u64::BITS.saturating_sub(self.n_bits_left).wrapping_shr(3));
+    let room = u64::from(u64::BITS.within_limits_subtract(self.n_bits_left).wrapping_shr(3));
     let Ok(taken) = taken_word(self.buf, room);
 
     self.buf = taken.rest;
     self.bits |= u64::from_be_bytes(taken.word).wrapping_shr(self.n_bits_left);
-    self.n_bits_left = self.n_bits_left.saturating_add(taken.bits);
+    self.n_bits_left = self.n_bits_left.within_limits_add(taken.bits);
 
     Ok(())
   }
@@ -568,7 +569,7 @@ impl FetchBits for BitReaderLtr<'_> {
 
   #[inline(always)]
   fn consume_bits(&mut self, num: u32) {
-    self.n_bits_left = self.n_bits_left.saturating_sub(num);
+    self.n_bits_left = self.n_bits_left.within_limits_subtract(num);
 
     self.bits = match self.bits.checked_shl(num) {
       Some(bits) => bits,
@@ -584,8 +585,8 @@ impl FiniteBitStream for BitReaderLtr<'_> {
     let Ok(bytes) = fitted::<_, u64>(self.buf.len());
 
     bytes
-      .saturating_mul(8)
-      .saturating_add(u64::from(self.n_bits_left))
+      .within_limits_multiply(8)
+      .within_limits_add(u64::from(self.n_bits_left))
   }
 }
 
@@ -608,12 +609,12 @@ impl<'a> BitReaderRtl<'a> {
 impl FetchBits for BitReaderRtl<'_> {
   #[inline]
   fn fetch_bits_partial(&mut self) -> io::Result<()> {
-    let room = u64::from(u64::BITS.saturating_sub(self.n_bits_left).wrapping_shr(3));
+    let room = u64::from(u64::BITS.within_limits_subtract(self.n_bits_left).wrapping_shr(3));
     let Ok(taken) = taken_word(self.buf, room);
 
     self.buf = taken.rest;
     self.bits |= u64::from_le_bytes(taken.word).wrapping_shl(self.n_bits_left);
-    self.n_bits_left = self.n_bits_left.saturating_add(taken.bits);
+    self.n_bits_left = self.n_bits_left.within_limits_add(taken.bits);
 
     Ok(())
   }
@@ -645,7 +646,7 @@ impl FetchBits for BitReaderRtl<'_> {
 
   #[inline(always)]
   fn consume_bits(&mut self, num: u32) {
-    self.n_bits_left = self.n_bits_left.saturating_sub(num);
+    self.n_bits_left = self.n_bits_left.within_limits_subtract(num);
 
     self.bits = match self.bits.checked_shr(num) {
       Some(bits) => bits,
@@ -661,7 +662,7 @@ impl FiniteBitStream for BitReaderRtl<'_> {
     let Ok(bytes) = fitted::<_, u64>(self.buf.len());
 
     bytes
-      .saturating_mul(8)
-      .saturating_add(u64::from(self.n_bits_left))
+      .within_limits_multiply(8)
+      .within_limits_add(u64::from(self.n_bits_left))
   }
 }

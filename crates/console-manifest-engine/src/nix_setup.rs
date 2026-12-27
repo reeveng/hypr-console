@@ -100,6 +100,10 @@ fn check_path(at: &Path, kind: StatePath, files: &mut impl FileSystem) -> Result
   };
   let Ok(protected) = protection(&metadata, kind);
 
+  check_ownership(at, protected)
+}
+
+fn check_ownership(at: &Path, protected: Protection) -> Result<(), Unapplied> {
   match protected {
     Protection::Root => Ok(()),
     Protection::Other => Err(Unapplied::NixStoreOwnership(at.to_path_buf())),

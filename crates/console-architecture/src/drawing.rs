@@ -26,6 +26,7 @@
 //! stylesheets import and asks it for the names, so `theme/palette.toml` is
 //! still the one place a colour is decided.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -278,7 +279,7 @@ fn packages_of_binaries(facts: &[Fact]) -> Result<BTreeMap<String, String>, Neve
   Ok(
     facts
       .iter()
-      .filter(|fact| fact.kind == Kind::Builds && fact.target != facts::LIBRARY)
+      .reject(|fact| fact.kind != Kind::Builds || fact.target == facts::LIBRARY)
       .map(|fact| (fact.target.clone(), fact.package.clone()))
       .collect(),
   )
@@ -287,10 +288,9 @@ fn packages_of_binaries(facts: &[Fact]) -> Result<BTreeMap<String, String>, Neve
 fn unit(drawing: &mut Drawing, unit: &Unit, architecture: &Architecture) -> Result<(), Never> {
   let Ok(id) = unit_id(&unit.name);
   let Ok(binaries) = packages_of_binaries(&architecture.facts);
-  let of = match Membership::from(architecture.enabled.contains(&unit.name)) {
-    Membership::Included => Of::EnabledUnit,
-    Membership::Excluded => Of::Unit,
-  };
+  let of = architecture.enabled.iter()
+    .find(|name| **name == unit.name)
+    .map_or(Of::Unit, |_| Of::EnabledUnit);
   let Ok(()) = drawing.node(Node {
     id: id.clone(),
     look: Look {
@@ -299,55 +299,109 @@ fn unit(drawing: &mut Drawing, unit: &Unit, architecture: &Architecture) -> Resu
     },
   });
   let Ok(started) = unit.exec_start();
+  let Ok(()) = draw_started(drawing, &id, started, &binaries);
+  let Ok(ordered) = unit.orderings();
+  let Ok(()) = draw_orderings(drawing, &id, ordered);
+  let Ok(triggers) = unit.triggers();
 
+  draw_triggers(drawing, &id, triggers)
+}
+
+fn draw_started(
+  drawing: &mut Drawing,
+  id: &str,
+  started: Option<Started>,
+  binaries: &BTreeMap<String, String>,
+) -> Result<(), Never> {
   match started {
-    Some(Started::InternalProgram(binary)) => match binaries.get(&binary) {
-      Some(package) => {
-        let Ok(to) = crate_id(package);
-        let Ok(()) = drawing.edge(Ends { from: &id, to: &to }, &binary);
-      }
-      None => {
-        let to = format!("binary:{binary}");
-        let Ok(()) = drawing.node(Node {
-          id: to.clone(),
-          look: Look {
-            label: binary.clone(),
-            of: Of::Binary,
-          },
-        });
-        let Ok(()) = drawing.edge(Ends { from: &id, to: &to }, "starts");
-      }
-    },
-    Some(Started::ExternalProgram(program)) => {
-      let to = format!("binary:{program}");
+    Some(Started::InternalProgram(binary)) => {
+      draw_internal(drawing, NodeId(id), &binary, binaries)
+    }
+    Some(Started::ExternalProgram(program)) => draw_external(drawing, NodeId(id), &program),
+    None => Ok(()),
+  }
+}
+
+struct NodeId<'a>(&'a str);
+
+struct OrderingLabel<'a>(&'a str);
+
+fn draw_internal(
+  drawing: &mut Drawing,
+  NodeId(id): NodeId<'_>,
+  binary: &str,
+  binaries: &BTreeMap<String, String>,
+) -> Result<(), Never> {
+  match binaries.get(binary) {
+    Some(package) => {
+      let Ok(to) = crate_id(package);
+      let Ok(()) = drawing.edge(Ends { from: id, to: &to }, binary);
+    }
+    None => {
+      let to = format!("binary:{binary}");
       let Ok(()) = drawing.node(Node {
         id: to.clone(),
         look: Look {
-          label: program.clone(),
-          of: Of::Program,
+          label: String::from(binary),
+          of: Of::Binary,
         },
       });
-      let Ok(()) = drawing.edge(Ends { from: &id, to: &to }, "starts");
+      let Ok(()) = drawing.edge(Ends { from: id, to: &to }, "starts");
     }
-    None => {}
   }
 
-  let Ok(ordered) = unit.orderings();
+  Ok(())
+}
 
+fn draw_external(
+  drawing: &mut Drawing,
+  NodeId(id): NodeId<'_>,
+  program: &str,
+) -> Result<(), Never> {
+  let to = format!("binary:{program}");
+  let Ok(()) = drawing.node(Node {
+    id: to.clone(),
+    look: Look {
+      label: String::from(program),
+      of: Of::Program,
+    },
+  });
+  let Ok(()) = drawing.edge(Ends { from: id, to: &to }, "starts");
+
+  Ok(())
+}
+
+fn draw_orderings(
+  drawing: &mut Drawing,
+  id: &str,
+  ordered: Vec<(String, &'static str)>,
+) -> Result<(), Never> {
   for (other, said) in ordered {
-    let Ok(to) = unit_id(&other);
-    let Ok(()) = drawing.named_only(Node {
-      id: to.clone(),
-      look: Look {
-        label: other.clone(),
-        of: Of::Unit,
-      },
-    });
-    let Ok(()) = drawing.add_ordering(Ends { from: &id, to: &to }, said);
+    let Ok(()) = draw_ordering(drawing, NodeId(id), &other, OrderingLabel(&said));
   }
 
-  let Ok(triggers) = unit.triggers();
+  Ok(())
+}
 
+fn draw_ordering(
+  drawing: &mut Drawing,
+  NodeId(id): NodeId<'_>,
+  other: &str,
+  OrderingLabel(said): OrderingLabel<'_>,
+) -> Result<(), Never> {
+  let Ok(to) = unit_id(other);
+  let Ok(()) = drawing.named_only(Node {
+    id: to.clone(),
+    look: Look {
+      label: String::from(other),
+      of: Of::Unit,
+    },
+  });
+
+  drawing.add_ordering(Ends { from: id, to: &to }, said)
+}
+
+fn draw_triggers(drawing: &mut Drawing, id: &str, triggers: Option<String>) -> Result<(), Never> {
   match triggers {
     Some(service) => {
       let Ok(to) = unit_id(&service);
@@ -358,7 +412,7 @@ fn unit(drawing: &mut Drawing, unit: &Unit, architecture: &Architecture) -> Resu
           of: Of::Unit,
         },
       });
-      let Ok(()) = drawing.edge(Ends { from: &id, to: &to }, "starts");
+      let Ok(()) = drawing.edge(Ends { from: id, to: &to }, "starts");
     }
     None => {}
   }
@@ -399,80 +453,115 @@ fn fact(drawing: &mut Drawing, fact: &Fact) -> Result<(), Never> {
   let Ok(from) = crate_id(&fact.package);
   let what = fact.what.as_str();
 
-  let (to, label) = match fact.kind {
-    Kind::Runs => {
-      let to = format!("program:{what}");
-      let Ok(()) = drawing.node(Node {
-        id: to.clone(),
-        look: Look {
-          label: what.to_lowercase(),
-          of: Of::Program,
-        },
-      });
-
-      (to, "runs")
-    }
-    Kind::Starts => {
-      let to = format!("internal:{what}");
-      let Ok(()) = drawing.node(Node {
-        id: to.clone(),
-        look: Look {
-          label: String::from(what),
-          of: Of::Internal,
-        },
-      });
-
-      (to, "starts")
-    }
-    Kind::Sources => {
-      let Ok(to) = event_group(drawing, what);
-
-      (to, "sources")
-    }
-    Kind::Asks => {
-      let Ok(to) = elsewhere(drawing, COMPOSITOR, Of::Compositor);
-
-      (to, "asks")
-    }
-    Kind::Socket => match Equality::from(what == "Events") {
-      Equality::Equal => {
-        let Ok(to) = elsewhere(drawing, COMPOSITOR_EVENTS, Of::Compositor);
-
-        (to, "names the socket")
-      }
-      Equality::Unequal => {
-        let Ok(to) = elsewhere(drawing, COMPOSITOR, Of::Compositor);
-
-        (to, "names the socket")
-      }
-    },
-    Kind::Connects => {
-      let Ok(to) = elsewhere(drawing, UNIX_SOCKET, Of::Socket);
-
-      (to, "connects")
-    }
-    Kind::Binds => {
-      let Ok(to) = elsewhere(drawing, UNIX_SOCKET, Of::Socket);
-
-      (to, "binds")
-    }
-    Kind::Builds
+  match fact.kind {
+    Kind::Runs => run_fact(drawing, NodeId(&from), what),
+    Kind::Starts => start_fact(drawing, NodeId(&from), what),
+    Kind::Sources => source_fact(drawing, NodeId(&from), what),
+    Kind::Asks => ask_fact(drawing, &from),
+    Kind::Socket
+    | Kind::Connects
+    | Kind::Binds
+    | Kind::Builds
     | Kind::Links
     | Kind::DirectLink
     | Kind::Names
     | Kind::Handles
     | Kind::Subscribes
     | Kind::Timer
-    | Kind::HostAccess => return Ok(()),
-  };
+    | Kind::HostAccess => rest_fact(drawing, fact, NodeId(&from), what),
+  }
+}
 
-  drawing.edge(
-    Ends {
-      from: &from,
-      to: &to,
+fn run_fact(drawing: &mut Drawing, NodeId(from): NodeId<'_>, what: &str) -> Result<(), Never> {
+  let to = format!("program:{what}");
+  let Ok(()) = drawing.node(Node {
+    id: to.clone(),
+    look: Look {
+      label: what.to_lowercase(),
+      of: Of::Program,
     },
-    label,
-  )
+  });
+
+  drawing.edge(Ends { from, to: &to }, "runs")
+}
+
+fn start_fact(drawing: &mut Drawing, NodeId(from): NodeId<'_>, what: &str) -> Result<(), Never> {
+  let to = format!("internal:{what}");
+  let Ok(()) = drawing.node(Node {
+    id: to.clone(),
+    look: Look {
+      label: String::from(what),
+      of: Of::Internal,
+    },
+  });
+
+  drawing.edge(Ends { from, to: &to }, "starts")
+}
+
+fn source_fact(drawing: &mut Drawing, NodeId(from): NodeId<'_>, what: &str) -> Result<(), Never> {
+  let Ok(to) = event_group(drawing, what);
+
+  drawing.edge(Ends { from, to: &to }, "sources")
+}
+
+fn ask_fact(drawing: &mut Drawing, from: &str) -> Result<(), Never> {
+  let Ok(to) = elsewhere(drawing, COMPOSITOR, Of::Compositor);
+
+  drawing.edge(Ends { from, to: &to }, "asks")
+}
+
+fn rest_fact(
+  drawing: &mut Drawing,
+  fact: &Fact,
+  NodeId(from): NodeId<'_>,
+  what: &str,
+) -> Result<(), Never> {
+  match fact.kind {
+    Kind::Socket => socket_fact(drawing, NodeId(from), what),
+    Kind::Connects => connect_fact(drawing, from),
+    Kind::Binds => bind_fact(drawing, from),
+    Kind::Runs
+    | Kind::Starts
+    | Kind::Sources
+    | Kind::Asks
+    | Kind::Builds
+    | Kind::Links
+    | Kind::DirectLink
+    | Kind::Names
+    | Kind::Handles
+    | Kind::Subscribes
+    | Kind::Timer
+    | Kind::HostAccess => Ok(()),
+  }
+}
+
+fn socket_fact(drawing: &mut Drawing, NodeId(from): NodeId<'_>, what: &str) -> Result<(), Never> {
+  match Equality::from(what == "Events") {
+    Equality::Equal => named_socket(drawing, NodeId(from), COMPOSITOR_EVENTS),
+    Equality::Unequal => named_socket(drawing, NodeId(from), COMPOSITOR),
+  }
+}
+
+fn named_socket(
+  drawing: &mut Drawing,
+  NodeId(from): NodeId<'_>,
+  named: &str,
+) -> Result<(), Never> {
+  let Ok(to) = elsewhere(drawing, named, Of::Compositor);
+
+  drawing.edge(Ends { from, to: &to }, "names the socket")
+}
+
+fn connect_fact(drawing: &mut Drawing, from: &str) -> Result<(), Never> {
+  let Ok(to) = elsewhere(drawing, UNIX_SOCKET, Of::Socket);
+
+  drawing.edge(Ends { from, to: &to }, "connects")
+}
+
+fn bind_fact(drawing: &mut Drawing, from: &str) -> Result<(), Never> {
+  let Ok(to) = elsewhere(drawing, UNIX_SOCKET, Of::Socket);
+
+  drawing.edge(Ends { from, to: &to }, "binds")
 }
 
 fn packages(drawing: &mut Drawing, architecture: &Architecture) -> Result<(), Never> {
@@ -484,18 +573,7 @@ fn packages(drawing: &mut Drawing, architecture: &Architecture) -> Result<(), Ne
   }
 
   for (target, event_groups) in &subscribed {
-    let Ok(from) = crate_id(&target.package);
-
-    for named in event_groups {
-      let Ok(to) = event_group(drawing, named);
-      let Ok(()) = drawing.edge(
-        Ends {
-          from: &from,
-          to: &to,
-        },
-        "subscribes",
-      );
-    }
+    let Ok(()) = draw_subscriptions(drawing, target, event_groups);
   }
 
   let drawn: BTreeSet<String> = drawing
@@ -507,35 +585,77 @@ fn packages(drawing: &mut Drawing, architecture: &Architecture) -> Result<(), Ne
   let built: BTreeSet<&str> = architecture
     .facts
     .iter()
-    .filter(|fact| fact.kind == Kind::Builds)
+    .reject(|fact| fact.kind != Kind::Builds)
     .map(|fact| fact.package.as_str())
     .collect();
 
   for package in built {
-    let Ok(id) = crate_id(package);
-    let clock = match timers.get(package) {
-      Some(how) => format!(
-        "\nkeeps a clock: {}",
-        how.iter().cloned().collect::<Vec<_>>().join(", ")
-      ),
-      None => String::new(),
-    };
-
-    match Membership::from(drawn.contains(&id)) {
-      Membership::Included => {
-        let Ok(()) = drawing.node(Node {
-          id,
-          look: Look {
-            label: format!("{package}{clock}"),
-            of: Of::Crate,
-          },
-        });
-      }
-      Membership::Excluded => {}
-    }
+    let Ok(()) = draw_package(drawing, &timers, &drawn, package);
   }
 
   Ok(())
+}
+
+fn draw_subscriptions(
+  drawing: &mut Drawing,
+  target: &facts::Target,
+  event_groups: &BTreeSet<String>,
+) -> Result<(), Never> {
+  let Ok(from) = crate_id(&target.package);
+
+  for named in event_groups {
+    let Ok(()) = draw_subscription(drawing, NodeId(&from), named);
+  }
+
+  Ok(())
+}
+
+fn draw_subscription(
+  drawing: &mut Drawing,
+  NodeId(from): NodeId<'_>,
+  named: &str,
+) -> Result<(), Never> {
+  let Ok(to) = event_group(drawing, named);
+
+  drawing.edge(Ends { from, to: &to }, "subscribes")
+}
+
+fn draw_package(
+  drawing: &mut Drawing,
+  timers: &BTreeMap<String, BTreeSet<String>>,
+  drawn: &BTreeSet<String>,
+  package: &str,
+) -> Result<(), Never> {
+  let Ok(id) = crate_id(package);
+  let Ok(clock) = clock_label(timers, package);
+
+  match drawn.get(&id) {
+    Some(_drawn) => {
+      let Ok(()) = drawing.node(Node {
+        id,
+        look: Look {
+          label: format!("{package}{clock}"),
+          of: Of::Crate,
+        },
+      });
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn clock_label(
+  timers: &BTreeMap<String, BTreeSet<String>>,
+  package: &str,
+) -> Result<String, Never> {
+  Ok(match timers.get(package) {
+    Some(how) => format!(
+      "\nkeeps a clock: {}",
+      how.iter().cloned().collect::<Vec<_>>().join(", ")
+    ),
+    None => String::new(),
+  })
 }
 
 fn drawing(architecture: &Architecture) -> Result<Drawing, Never> {
@@ -562,11 +682,17 @@ pub fn elements(architecture: &Architecture) -> Result<String, serde_json::Error
   drawing.to_elements()
 }
 
+#[path = "../../../generated/console-browser-scripts/architecture.rs"]
+mod interactive;
+
 pub fn page(architecture: &Architecture) -> Result<String, serde_json::Error> {
   let elements = elements(architecture)?;
   let held = elements.replace("</", "<\\/");
 
-  Ok(format!("{PAGE_HEAD}{held};\n{PAGE_TAIL}"))
+  Ok(format!(
+    "{PAGE_HEAD}{held}</script>\n<script>\n{}</script>\n</html>\n",
+    interactive::SCRIPT
+  ))
 }
 
 const PAGE_HEAD: &str = "\
@@ -584,55 +710,4 @@ const PAGE_HEAD: &str = "\
 <div id=\"map\"></div>
 <p id=\"said\">How the running desktop is connected. Written by `just map`; edit nothing here. Tap a node for what it touches, tap the background for all of it.</p>
 <script src=\"https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js\"></script>
-<script>
-const ELEMENTS = ";
-
-const PAGE_TAIL: &str = "\
-const ink = (name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
-const painted = (kind, shape, color) => ({ selector: `node[type = \"${kind}\"]`, style: { shape, 'background-color': ink(color) } });
-const map = cytoscape({
-  container: document.getElementById('map'),
-  elements: ELEMENTS,
-  layout: { name: 'cose', animate: false, nodeRepulsion: () => 40000, idealEdgeLength: () => 80 },
-  style: [
-    { selector: 'node', style: { label: 'data(label)', color: ink('text'), 'font-size': 9, 'text-wrap': 'wrap', 'text-valign': 'bottom', 'text-margin-y': 3, width: 14, height: 14 } },
-    painted('crate', 'ellipse', 'pink'),
-    painted('unit', 'round-rectangle', 'sky'),
-    painted('internal', 'round-rectangle', 'lilac'),
-    painted('binary', 'rectangle', 'butter'),
-    painted('program', 'hexagon', 'mint'),
-    painted('event-group', 'tag', 'peach'),
-    painted('compositor', 'barrel', 'mauve'),
-    painted('socket', 'diamond', 'mauve'),
-    { selector: 'edge', style: { width: 1, 'line-color': ink('edge'), 'target-arrow-color': ink('edge'), 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'arrow-scale': 0.6 } },
-    { selector: 'edge[type = \"ordering\"]', style: { 'line-style': 'dashed' } },
-    { selector: '.faded', style: { opacity: 0.12 } },
-    { selector: 'edge.lit', style: { label: 'data(label)', color: ink('soft'), 'font-size': 8, 'text-rotation': 'autorotate' } },
-  ],
-});
-map.on('tap', 'node', (tapped) => {
-  const near = tapped.target.closedNeighborhood();
-  map.elements().addClass('faded').removeClass('lit');
-  near.removeClass('faded');
-  near.edges().addClass('lit');
-});
-map.on('tap', (tapped) => {
-  if (tapped.target === map) map.elements().removeClass('faded').removeClass('lit');
-});
-</script>
-</html>
-";
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}
+<script id=\"elements\" type=\"application/json\">";

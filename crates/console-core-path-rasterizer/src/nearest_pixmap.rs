@@ -1,6 +1,8 @@
 //! Nearest-neighbor source-over spans for axis-aligned pixmaps, including glyphs.
 //! Transformed rectangles use the same fixed-point edge grid as the binary path scanner.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32, toward_zero_u32};
 use console_core_paths::{HasSkewAnswer, IsIdentityAnswer};
@@ -118,10 +120,10 @@ impl Nearest<'_> {
   fn span(&mut self, at: PixelPosition, width: u32) -> Result<(), Never> {
     let [wide, tall] = self.source_size;
     let first = u64::from(at.y)
-      .saturating_mul(u64::from(self.device_columns))
-      .saturating_add(u64::from(at.x));
+      .within_limits_multiply(u64::from(self.device_columns))
+      .within_limits_add(u64::from(at.x));
     let Ok(destination_start) = index(first);
-    let Ok(destination_end) = index(first.saturating_add(u64::from(width)));
+    let Ok(destination_end) = index(first.within_limits_add(u64::from(width)));
     let span = match self.output.get_mut(destination_start..destination_end) {
       Some(span) => span,
       None => return Ok(()),
@@ -133,9 +135,9 @@ impl Nearest<'_> {
         transform: [self.inverse.sy, self.inverse.ty],
       },
     );
-    let start = u64::from(row).saturating_mul(u64::from(wide));
+    let start = u64::from(row).within_limits_multiply(u64::from(wide));
     let Ok(source_start) = index(start);
-    let Ok(source_end) = index(start.saturating_add(u64::from(wide)));
+    let Ok(source_end) = index(start.within_limits_add(u64::from(wide)));
     let source = match self.input.get(source_start..source_end) {
       Some(source) => source,
       None => return Ok(()),
@@ -181,7 +183,10 @@ fn translated_span(
   axis: SampleAxis,
 ) -> Result<Drawing, Never> {
   const UNIT: u32 = 1.0_f32.to_bits();
-  const HALF_PIXEL_COLUMNS: u32 = 1_u32.wrapping_shl(f32::MANTISSA_DIGITS.saturating_sub(1));
+  const HALF_PIXEL_COLUMNS: u32 = 1_u32.wrapping_shl({
+    let Ok(value) = WithinLimits(f32::MANTISSA_DIGITS).subtract(1);
+    value
+  });
   let [scale, offset] = axis.transform;
 
   match (
@@ -194,13 +199,13 @@ fn translated_span(
   }
 
   let Ok(shift) = toward_zero_i32(f64::from(offset));
-  let first = i64::from(x).saturating_add(i64::from(shift));
+  let first = i64::from(x).within_limits_add(i64::from(shift));
   let column = match u64::try_from(first) {
     Ok(column) => column,
     Err(_before_source) => return Ok(Drawing::Unsupported),
   };
   let Ok(start) = index(column);
-  let pixels = match source.get(start..start.saturating_add(target.len())) {
+  let pixels = match source.get(start..start.within_limits_add(target.len())) {
     Some(pixels) => pixels,
     None => return Ok(Drawing::Unsupported),
   };
@@ -218,7 +223,7 @@ fn sample(coordinate: u32, axis: SampleAxis) -> Result<u32, Never> {
   let sample = (f32::from(pixel) + 0.5) * scale + offset;
   let Ok(inside) = toward_zero_u32(f64::from(sample));
 
-  Ok(inside.min(axis.size.saturating_sub(1)))
+  Ok(inside.min(axis.size.within_limits_subtract(1)))
 }
 
 pub fn over_premultiplied(destination: &mut [u8; 4], source: [u8; 4]) -> Result<(), Never> {
@@ -226,14 +231,14 @@ pub fn over_premultiplied(destination: &mut [u8; 4], source: [u8; 4]) -> Result<
     [0, 0, 0, 0] => {}
     [_, _, _, 255] => *destination = source,
     [_, _, _, alpha] => {
-      let uncovered = 255_u16.saturating_sub(u16::from(alpha));
+      let uncovered = 255_u16.within_limits_subtract(u16::from(alpha));
 
       for (dst, src) in destination.iter_mut().zip(source) {
         let blended = u16::from(*dst)
           .wrapping_mul(uncovered)
           .wrapping_add(127)
           .wrapping_div(255);
-        let Ok(channel) = fitted::<u16, u8>(u16::from(src).saturating_add(blended));
+        let Ok(channel) = fitted::<u16, u8>(u16::from(src).within_limits_add(blended));
         *dst = channel;
       }
     }

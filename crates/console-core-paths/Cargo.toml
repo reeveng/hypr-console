@@ -43,6 +43,8 @@ name = "console_core_paths"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 

@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 const POSTPROCESS_CHECKPOINT_BATCH: usize = 64;
 
 pub(crate) fn checkpoint_loop<E>(
@@ -208,8 +209,8 @@ fn find_declaration_end_with_checkpoints<E>(
         match character {
             '\'' | '"' if quote == Some(character) => quote = None,
             '\'' | '"' if quote.is_none() => quote = Some(character),
-            '[' if quote.is_none() => subset_depth = subset_depth.saturating_add(1),
-            ']' if quote.is_none() => subset_depth = subset_depth.saturating_sub(1),
+            '[' if quote.is_none() => subset_depth = subset_depth.within_limits_add(1),
+            ']' if quote.is_none() => subset_depth = subset_depth.within_limits_subtract(1),
             '>' if quote.is_none() && subset_depth == 0 => return Ok(Some((::core::num::Wrapping(start) + ::core::num::Wrapping(offset)).0)),
             _ => {}
         }
@@ -411,7 +412,7 @@ pub(crate) fn next_svg_quoted_attr_with_checkpoints<E>(
 
     while cursor < tag.len() {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
 
         let ch = {
             let optional_ch = tag.get(cursor..).and_then(|tail| tail.chars().next());
@@ -610,7 +611,7 @@ fn skip_svg_attr_whitespace_with_checkpoints<E>(
 
     while let Some(ch) = tag.get(cursor..).and_then(|tail| tail.chars().next()) {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
 
         if !ch.is_whitespace() {
             break;
@@ -644,7 +645,7 @@ fn consume_svg_attr_name_with_checkpoints<E>(
 
     while let Some(byte) = tag.as_bytes().get(cursor) {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
 
         if !is_svg_attr_name_continue_byte(*byte) {
             break;

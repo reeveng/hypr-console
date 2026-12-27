@@ -13,6 +13,8 @@
 //! MPEG-4 edit list and a Matroska timestamp scale are each applied in the
 //! place that understands them.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_geometry::Size;
@@ -209,12 +211,12 @@ fn shown(stored: Size<u32>, turn: Turn) -> Result<Size<u32>, Never> {
 fn rate_of(samples: &[Sample], a_tick: SecondsPerTick) -> Result<FramesPerSecond, Never> {
   let first = samples.iter().map(|sample| sample.pts).min();
   let last = samples.iter().map(|sample| sample.pts).max();
-  let Ok(between) = fitted::<_, u64>(samples.len().saturating_sub(1));
+  let Ok(between) = fitted::<_, u64>(samples.len().within_limits_subtract(1));
   let Ok(between_2) = between.float();
 
   Ok(FramesPerSecond(match (first, last) {
     (Some(first_2), Some(last_2)) => {
-      let Ok(ticks) = last_2.saturating_sub(first_2).float();
+      let Ok(ticks) = last_2.within_limits_subtract(first_2).float();
       let seconds = ticks * a_tick.0;
 
       match (seconds.partial_cmp(&0.0), between) {
@@ -279,7 +281,7 @@ fn mpeg4_video(file: &base_media::Mp4File) -> Result<Option<Video>, Never> {
     .samples
     .iter()
     .map(|sample| Sample {
-      pts: sample.pts.saturating_add(track.edit_offset),
+      pts: sample.pts.within_limits_add(track.edit_offset),
       key: Key::from(sample.is_sync),
     })
     .collect();
@@ -410,10 +412,10 @@ fn matroska_video(file: &matroska::MkvFile) -> Result<Option<Video>, Never> {
   let (stored, quarters) = match &track.video {
     Some(video) => {
       let (top, bottom, left, right) = video.crop;
-      let width = video.pixel_width.saturating_sub(left.saturating_add(right));
+      let width = video.pixel_width.within_limits_subtract(left.within_limits_add(right));
       let height = video
         .pixel_height
-        .saturating_sub(top.saturating_add(bottom));
+        .within_limits_subtract(top.within_limits_add(bottom));
       let Ok(quarters) = video.display_rotation();
 
       (Size { width, height }, quarters)
@@ -452,7 +454,7 @@ fn from_matroska(file: matroska::MkvFile) -> Result<Read, ContainerFault> {
     .tracks
     .iter()
     .zip(0u32..)
-    .filter_map(|(track, number)| {
+    .flat_map(|(track, number)| {
       let written = match (track.kind, &track.codec) {
         (matroska::TrackKind::Subtitle, matroska::Codec::SubRip) => Written::SubRip,
         (matroska::TrackKind::Subtitle, matroska::Codec::WebVtt) => Written::WebVtt,
@@ -504,7 +506,7 @@ impl Video {
       .samples
       .iter()
       .zip(0u32..)
-      .filter(|(sample, _)| sample.key == Key::Yes && sample.pts <= wanted)
+      .reject(|(sample, _)| sample.key != Key::Yes || sample.pts > wanted)
       .map(|(_, at)| at)
       .last();
 

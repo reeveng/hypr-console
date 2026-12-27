@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{Flag, PatternMatch};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
@@ -317,14 +318,14 @@ impl<'a> AatApplyContext<'a> {
 pub trait TypedCollectGlyphs<T: LookupValue> {
   #[doc = " Add all indices into `set`."]
   fn collect_glyphs(&self, set: &mut U32Set, num_glyphs: u32) -> Result<(), Never> {
-    self.collect_glyphs_filtered::<_>(set, num_glyphs, |_| true);
+    self.collect_glyphs_except::<_>(set, num_glyphs, |_| false);
 
     Ok(())
   }
 
   #[doc = " For each valid index, read the value of type `T`."]
-  #[doc = " If `filter(&value)` returns true, insert the index into `set`."]
-  fn collect_glyphs_filtered<F>(&self, _set: &mut U32Set, _num_glyphs: u32, _filter: F)
+  #[doc = " Insert the index into `set` unless `reject(value)` is true."]
+  fn collect_glyphs_except<F>(&self, _set: &mut U32Set, _num_glyphs: u32, _reject: F)
   where
     F: Fn(T) -> bool;
 }
@@ -339,13 +340,13 @@ where
     Ok(())
   }
 
-  fn collect_glyphs_filtered<F>(&self, set: &mut U32Set, num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<F>(&self, set: &mut U32Set, num_glyphs: u32, reject: F)
   where
     F: Fn(T) -> bool,
   {
     self
       .lookup
-      .collect_glyphs_filtered::<T, F>(set, num_glyphs, filter);
+      .collect_glyphs_except::<T, F>(set, num_glyphs, reject);
   }
 }
 
@@ -355,14 +356,14 @@ pub trait CollectGlyphs {
   where
     T: LookupValue,
   {
-    self.collect_glyphs_filtered::<T, _>(set, num_glyphs, |_| true);
+    self.collect_glyphs_except::<T, _>(set, num_glyphs, |_| false);
 
     Ok(())
   }
 
   #[doc = " For each valid index, read the value of type `T`."]
-  #[doc = " If `filter(&value)` returns true, insert the index into `set`."]
-  fn collect_glyphs_filtered<T, F>(&self, _set: &mut U32Set, _num_glyphs: u32, _filter: F)
+  #[doc = " Insert the index into `set` unless `reject(value)` is true."]
+  fn collect_glyphs_except<T, F>(&self, _set: &mut U32Set, _num_glyphs: u32, _reject: F)
   where
     T: LookupValue,
     F: Fn(T) -> bool;
@@ -403,29 +404,29 @@ impl CollectGlyphs for Lookup<'_> {
     Ok(())
   }
 
-  fn collect_glyphs_filtered<T, F>(&self, set: &mut U32Set, num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<T, F>(&self, set: &mut U32Set, num_glyphs: u32, reject: F)
   where
     T: LookupValue,
     F: Fn(T) -> bool,
   {
     match self {
       Lookup::Format0(lookup) => {
-        lookup.collect_glyphs_filtered::<T, F>(set, num_glyphs, filter);
+        lookup.collect_glyphs_except::<T, F>(set, num_glyphs, reject);
       }
       Lookup::Format2(lookup) => {
-        lookup.collect_glyphs_filtered::<T, F>(set, num_glyphs, filter);
+        lookup.collect_glyphs_except::<T, F>(set, num_glyphs, reject);
       }
       Lookup::Format4(lookup) => {
-        lookup.collect_glyphs_filtered::<T, F>(set, num_glyphs, filter);
+        lookup.collect_glyphs_except::<T, F>(set, num_glyphs, reject);
       }
       Lookup::Format6(lookup) => {
-        lookup.collect_glyphs_filtered::<T, F>(set, num_glyphs, filter);
+        lookup.collect_glyphs_except::<T, F>(set, num_glyphs, reject);
       }
       Lookup::Format8(lookup) => {
-        lookup.collect_glyphs_filtered::<T, F>(set, num_glyphs, filter);
+        lookup.collect_glyphs_except::<T, F>(set, num_glyphs, reject);
       }
       Lookup::Format10(lookup) => {
-        lookup.collect_glyphs_filtered::<T, F>(set, num_glyphs, filter);
+        lookup.collect_glyphs_except::<T, F>(set, num_glyphs, reject);
       }
     }
   }
@@ -436,12 +437,12 @@ impl CollectGlyphs for Lookup0<'_> {
   where
     T: LookupValue,
   {
-    let Ok(()) = set.insert_range(0..=num_glyphs.saturating_sub(1));
+    let Ok(()) = set.insert_range(0..=num_glyphs.within_limits_subtract(1));
 
     Ok(())
   }
 
-  fn collect_glyphs_filtered<T, F>(&self, set: &mut U32Set, num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<T, F>(&self, set: &mut U32Set, num_glyphs: u32, reject: F)
   where
     T: LookupValue,
     F: Fn(T) -> bool,
@@ -462,7 +463,7 @@ impl CollectGlyphs for Lookup0<'_> {
       })
       .enumerate()
     {
-      match PatternMatch::from(filter({
+      match PatternMatch::from(!reject({
         let Ok(value_2) = value.get();
         value_2
       })) {
@@ -479,7 +480,7 @@ impl CollectGlyphs for Lookup0<'_> {
 }
 
 impl CollectGlyphs for Lookup2<'_> {
-  fn collect_glyphs_filtered<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, reject: F)
   where
     T: LookupValue,
     F: Fn(T) -> bool,
@@ -492,7 +493,7 @@ impl CollectGlyphs for Lookup2<'_> {
     for segment in segments {
       let value = segment.value;
 
-      match PatternMatch::from(filter({
+      match PatternMatch::from(!reject({
         let Ok(value_2) = value.get();
         value_2
       })) {
@@ -573,7 +574,7 @@ impl CollectGlyphs for Lookup4<'_> {
     Ok(())
   }
 
-  fn collect_glyphs_filtered<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, reject: F)
   where
     T: LookupValue,
     F: Fn(T) -> bool,
@@ -606,7 +607,7 @@ impl CollectGlyphs for Lookup4<'_> {
       'inner_for_2: for (i, value) in segment_values_2.iter().enumerate() {
         let Ok(value_4) = value.get();
 
-        match PatternMatch::from(filter(value_4)) {
+        match PatternMatch::from(!reject(value_4)) {
           PatternMatch::Mismatched => continue 'inner_for_2,
           PatternMatch::Matched => {}
         }
@@ -629,7 +630,7 @@ impl CollectGlyphs for Lookup4<'_> {
 }
 
 impl CollectGlyphs for Lookup6<'_> {
-  fn collect_glyphs_filtered<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, reject: F)
   where
     T: LookupValue,
     F: Fn(T) -> bool,
@@ -644,7 +645,7 @@ impl CollectGlyphs for Lookup6<'_> {
     for entry in entries_2 {
       let value = entry.value;
 
-      match PatternMatch::from(filter({
+      match PatternMatch::from(!reject({
         let Ok(value_2) = value.get();
         value_2
       })) {
@@ -709,7 +710,7 @@ impl CollectGlyphs for Lookup8<'_> {
           },
           {
             let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u32>((n_values).saturating_sub(1));
+              console_core_number_conversion::wrapped::<_, u32>((n_values).within_limits_subtract(1));
             migrated_value
           },
         ),
@@ -718,7 +719,7 @@ impl CollectGlyphs for Lookup8<'_> {
     Ok(())
   }
 
-  fn collect_glyphs_filtered<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, reject: F)
   where
     T: LookupValue,
     F: Fn(T) -> bool,
@@ -739,7 +740,7 @@ impl CollectGlyphs for Lookup8<'_> {
     }
 
     for (i, value) in values.iter().enumerate() {
-      match PatternMatch::from(filter(T::from_u16({
+      match PatternMatch::from(!reject(T::from_u16({
         let value_2 = value.get();
 
         {
@@ -797,7 +798,7 @@ impl CollectGlyphs for Lookup10<'_> {
           },
           {
             let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u32>(n_values.saturating_sub(1));
+              console_core_number_conversion::wrapped::<_, u32>(n_values.within_limits_subtract(1));
             migrated_value
           },
         ),
@@ -806,7 +807,7 @@ impl CollectGlyphs for Lookup10<'_> {
     Ok(())
   }
 
-  fn collect_glyphs_filtered<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<T, F>(&self, set: &mut U32Set, _num_glyphs: u32, reject: F)
   where
     T: LookupValue,
     F: Fn(T) -> bool,
@@ -845,7 +846,7 @@ impl CollectGlyphs for Lookup10<'_> {
       });
 
       match value {
-        Ok(value_2) => match PatternMatch::from(filter(value_2)) {
+        Ok(value_2) => match PatternMatch::from(!reject(value_2)) {
           PatternMatch::Matched => {
             let Ok(_) = set.insert(idx);
           }

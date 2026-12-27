@@ -31,6 +31,8 @@
 //! and asking whether that file exists would be asking the machine a question
 //! the manifest cannot answer.
 
+use console_core_iteration::reject::*;
+
 mod reading;
 
 use std::collections::BTreeSet;
@@ -182,10 +184,10 @@ fn every_entry_the_mime_list_points_at_is_one_this_tree_installs() -> Result<(),
 
   let missing: Vec<String> = list
     .lines()
-    .filter_map(|line| line.split_once('='))
+    .flat_map(|line| line.split_once('='))
     .flat_map(|(_kind, said)| said.split(';').map(str::trim).map(str::to_string))
-    .filter(|said| said.starts_with("console-") && said.ends_with(".desktop"))
-    .filter(|said| !held.contains(said.trim_end_matches(".desktop")))
+    .reject(|said| !said.starts_with("console-") || !said.ends_with(".desktop"))
+    .reject(|said| held.contains(said.trim_end_matches(".desktop")))
     .collect();
 
   assert!(
@@ -203,7 +205,7 @@ fn the_manifest_installs_every_entry_that_is_in_the_tree() -> Result<(), Failure
   let entries = entries()?;
   let unnamed: Vec<String> = entries
     .into_iter()
-    .filter(|name| !installed.contains(&format!("/usr/share/applications/{name}.desktop")))
+    .reject(|name| installed.contains(&format!("/usr/share/applications/{name}.desktop")))
     .collect();
 
   assert!(

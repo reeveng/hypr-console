@@ -33,7 +33,7 @@
 //! argues for itself -- what was left behind, why it cannot stay, what happens
 //! to a machine that misses it -- and no tool can write that. So the stub
 //! carries [`UNSAID`] where the argument goes, and
-//! `console-manifest-migrations` refuses a migration still saying it. The tool
+//! `tests/the_migrations.rs` refuses a migration still saying it. The tool
 //! does the part that is mechanical and refuses to pretend it did the part that
 //! is not.
 

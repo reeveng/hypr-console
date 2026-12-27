@@ -163,7 +163,7 @@ pub struct LocalSessionCommands;
 
 impl LocalSessionCommands {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -204,6 +204,11 @@ pub fn run_each<'request, Dependency: SessionCommands>(
     reason = "the list is programs: each step is a different arguments and the whole of what this does is run them in order, stopping at the first that says no"
   )
 )]
+enum Ran {
+  Continue,
+  Stop,
+}
+
 fn execute(
   what: &str,
   steps: &[Vec<String>],
@@ -212,34 +217,68 @@ fn execute(
   let Ok(mut waiting) = commands.start_timing(what);
 
   for arguments in steps {
-    let (program, rest) = match arguments.split_first() {
-      Some((program, rest)) => (program, rest),
-      None => continue,
-    };
+    let Ok(kept) = run_step(arguments, commands, &mut waiting);
 
-    let Ok(mut starting) = console_core_external_programs::command_for(program);
-    starting.args(rest);
-    let Ok(()) = console_response_times::not_a_press(&mut starting);
-
-    match commands.wait(&mut starting) {
-      Ok(how) => match how.code() {
-        Some(0) => {
-          let Ok(plainly) = plainly(program);
-          let Ok(()) = commands.mark(&mut waiting, &plainly);
-        }
-        Some(_) | None => {
-          console_core_logging::warn!("{program} said {how}");
-          return Ok(());
-        }
-      },
-      Err(why) => {
-        console_core_logging::warn!("no {program} to run: {why}");
-        return Ok(());
-      }
+    match kept {
+      Ran::Continue => {}
+      Ran::Stop => return Ok(()),
     }
   }
 
   commands.finish(waiting)
+}
+
+fn run_step(
+  arguments: &[String],
+  commands: &mut impl SessionCommands,
+  waiting: &mut Waiting,
+) -> Result<Ran, Never> {
+  match arguments.split_first() {
+    Some((program, rest)) => ran(program, rest, commands, waiting),
+    None => Ok(Ran::Continue),
+  }
+}
+
+fn ran(
+  program: &str,
+  rest: &[String],
+  commands: &mut impl SessionCommands,
+  waiting: &mut Waiting,
+) -> Result<Ran, Never> {
+  let Ok(mut starting) = console_core_external_programs::command_for(program);
+
+  starting.args(rest);
+  let Ok(()) = console_response_times::not_a_press(&mut starting);
+
+  match commands.wait(&mut starting) {
+    Ok(how) => marked(program, how, commands, waiting),
+    Err(why) => {
+      console_core_logging::warn!("no {program} to run: {why}");
+
+      Ok(Ran::Stop)
+    }
+  }
+}
+
+fn marked(
+  program: &str,
+  how: ExitStatus,
+  commands: &mut impl SessionCommands,
+  waiting: &mut Waiting,
+) -> Result<Ran, Never> {
+  match how.code() {
+    Some(0) => {
+      let Ok(plainly) = plainly(program);
+      let Ok(()) = commands.mark(waiting, &plainly);
+
+      Ok(Ran::Continue)
+    }
+    Some(_) | None => {
+      console_core_logging::warn!("{program} said {how}");
+
+      Ok(Ran::Stop)
+    }
+  }
 }
 
 pub fn plainly(program: &str) -> Result<String, Never> {

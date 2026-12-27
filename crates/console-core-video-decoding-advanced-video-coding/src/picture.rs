@@ -1,5 +1,6 @@
 //! Picture buffers and per-macroblock state.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
@@ -22,8 +23,8 @@ impl Planes {
     let height = size.height;
     let cwidth = width.wrapping_div(2);
     let cheight = height.wrapping_div(2);
-    let Ok(luma) = index(u64::from(width).saturating_mul(u64::from(height)));
-    let Ok(chroma) = index(u64::from(cwidth).saturating_mul(u64::from(cheight)));
+    let Ok(luma) = index(u64::from(width).within_limits_multiply(u64::from(height)));
+    let Ok(chroma) = index(u64::from(cwidth).within_limits_multiply(u64::from(cheight)));
     Ok(Planes {
       y: vec![0; luma.min(268_435_456)],
       cb: vec![128; chroma.min(67_108_864)],
@@ -389,7 +390,7 @@ impl Frame {
         height: mb_h,
       },
     );
-    let Ok(count) = index(mb_w.saturating_mul(mb_h));
+    let Ok(count) = index(mb_w.within_limits_multiply(mb_h));
     let blank = vec![MbState::default(); count.min(1_048_576)];
 
     for r in 0..mb_h {

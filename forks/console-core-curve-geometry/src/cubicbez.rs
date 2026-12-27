@@ -3,6 +3,7 @@
 //! Copyright 2018 the Kurbo Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_iteration::reject::*;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::{Mul, Range};
@@ -358,7 +359,7 @@ impl CubicBez {
         solve_quadratic(a.cross(b), a.cross(c), b.cross(c))
             .iter()
             .copied()
-            .filter(|t| *t >= 0.0 && *t <= 1.0)
+            .reject(|t| !(*t >= 0.0) || !(*t <= 1.0))
             .collect()
     }
 
@@ -375,7 +376,7 @@ impl CubicBez {
         solve_quartic(c0, c1, c2, c3, c4)
             .iter()
             .copied()
-            .filter(|t| *t >= 0.0 && *t <= 1.0)
+            .reject(|t| !(*t >= 0.0) || !(*t <= 1.0))
             .collect()
     }
 

@@ -11,6 +11,7 @@
 //! desktop in front of you is reading them: `press a` clicks whatever the
 //! pointer is on.
 
+use console_core_iteration::reject::*;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -339,7 +340,7 @@ fn devices() -> Result<(), Never> {
       ("EV_REL", held.relative.len()),
     ]
     .iter()
-    .filter(|(_, many)| *many > 0)
+    .reject(|(_, many)| *many <= 0)
     .map(|(kind, many)| format!("{kind}×{many}"))
     .collect();
     println!("{role:<9} {:<34} {}", descriptor.name, kinds.join(", "));

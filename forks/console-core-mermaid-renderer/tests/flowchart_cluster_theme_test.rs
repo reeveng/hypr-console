@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::presentation::PresentationConfig;
 use merman_render::LayoutOptions;
@@ -537,9 +538,9 @@ fn cluster_stroke_width_reaches_rect_and_rough_outline_with_source_precedence() 
                     .expect("visible cluster");
                 let outlines = cluster
                     .descendants()
-                    .filter(|node| {
-                        (node.has_tag_name("rect") || node.has_tag_name("path"))
-                            && node
+                    .reject(|node| {
+                        !(node.has_tag_name("rect") || node.has_tag_name("path"))
+                            || !node
                                 .attribute("style")
                                 .is_some_and(|style| style.contains("stroke-width:"))
                     })

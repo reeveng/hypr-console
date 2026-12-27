@@ -28,34 +28,43 @@
 
 extern crate alloc;
 
-use alloc::format;
-use alloc::string::{String, ToString};
-use alloc::vec::Vec;
-use core::str::FromStr;
+use alloc::string::String;
 
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
-use console_core_number_conversion::index;
 
 #[cfg(kani)]
 #[path = "../proofs/frames.rs"]
 mod proofs;
 
+pub mod page_tools;
+
+mod protocol;
+pub use page_tools::TextRequest;
+pub use protocol::{decoded_event, decoded_request, encoded_event, encoded_request};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
   Open(String),
   Resize(Size<u32>),
+  Reload,
+  Input(PageInput),
+  Command(PageCommand),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PageInput {
   Click(Point<f64>),
   Scroll(Point<f64>),
   Text(String),
   Paste(String),
-  CopySelection,
   Key(String),
-  Back,
-  Forward,
-  Reload,
-  Stop,
-  Read(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageCommand {
+  Tab(TabCommand),
+  Extract(TextRequest),
   Find {
     text: String,
     direction: FindDirection,
@@ -65,8 +74,27 @@ pub enum Request {
     chooser: u64,
     location: String,
   },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabCommand {
+  Back,
+  Forward,
+  Stop,
   ClosePopup,
   Visible(bool),
+}
+
+impl From<TabCommand> for Request {
+  fn from(command: TabCommand) -> Self {
+    Self::Command(PageCommand::Tab(command))
+  }
+}
+
+impl From<TextRequest> for Request {
+  fn from(text: TextRequest) -> Self {
+    Self::Command(PageCommand::Extract(text))
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,13 +107,22 @@ pub enum FindDirection {
 pub enum Event {
   Address(String),
   Title(String),
+  Frame(Size<u32>),
+  Load(LoadEvent),
+  Update(PageUpdate),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadEvent {
   Started,
   Finished,
-  Frame(Size<u32>),
-  Reader(u64, String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageUpdate {
+  Text(TextRequest, String),
   Download(DownloadState, String),
   FileChooser(u64),
-  Selection(String),
   Popup(bool),
   FindResult(bool),
 }
@@ -97,23 +134,8 @@ pub enum DownloadState {
   Failed,
 }
 
-pub const READER_SCRIPT: &str = include_str!("reader.js");
 const MAX_READER_BYTES: u16 = 48 * 1024;
-
-fn bounded_text(text: &str) -> Result<String, Never> {
-  let Ok(limit) = index(MAX_READER_BYTES);
-  let bounded = match text.get(..text.floor_char_boundary(limit)) {
-    Some(prefix) => prefix,
-    None => "",
-  };
-
-  Ok(
-    bounded
-      .chars()
-      .filter(|character| matches!(character, '\n' | '\r' | '\t') || !character.is_control())
-      .collect(),
-  )
-}
+const MAX_TITLE_BYTES: u16 = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameLayout {
@@ -171,270 +193,12 @@ impl Page {
   }
 }
 
-pub fn encoded_request(request: &Request) -> Result<String, Never> {
-  Ok(match request {
-    Request::Open(address) => {
-      let Ok(cleaned) = address_line(address);
-
-      format!("open {cleaned}")
-    }
-    Request::Resize(size) => format!("resize {} {}", size.width, size.height),
-    Request::Click(at) => format!("press {} {}", at.x, at.y),
-    Request::Scroll(by) => format!("scroll {} {}", by.x, by.y),
-    Request::Text(text) => {
-      let Ok(printable) = address_line(text);
-      format!("text {printable}")
-    }
-    Request::Paste(text) => {
-      let Ok(bounded) = bounded_text(text);
-
-      format!("paste {bounded}")
-    }
-    Request::CopySelection => "copy-selection".to_string(),
-    Request::Key(key) => {
-      let Ok(name) = address_line(key);
-      format!("key {name}")
-    }
-    Request::Back => "back".to_string(),
-    Request::Forward => "forward".to_string(),
-    Request::Reload => "reload".to_string(),
-    Request::Stop => "stop".to_string(),
-    Request::Read(id) => format!("read {id}"),
-    Request::Find { text, direction } => {
-      let Ok(text_2) = address_line(text);
-      let verb = match direction {
-        FindDirection::Next => "find",
-        FindDirection::Previous => "find-back",
-      };
-
-      format!("{verb} {text}", text = text_2)
-    }
-    Request::Zoom(percent) => format!("zoom {percent}"),
-    Request::Upload { chooser, location } => {
-      let Ok(location_2) = address_line(location);
-      format!("upload {chooser} {location}", location = location_2)
-    }
-    Request::ClosePopup => "close-popup".to_string(),
-    Request::Visible(visible) => format!("visible {visible}"),
-  })
-}
-
-pub fn decoded_request(line: &str) -> Result<Option<Request>, Never> {
-  let (verb, rest) = match line.split_once(' ') {
-    Some((verb, rest)) => (verb, rest),
-    None => (line, ""),
-  };
-
-  Ok(match (verb, rest) {
-    ("open", "") => None,
-    ("open", address) => Some(Request::Open(address.to_string())),
-    ("resize", size) => {
-      let Ok(read) = size_of(size);
-
-      read.map(Request::Resize)
-    }
-    ("press", at) => {
-      let Ok(read) = point_of(at);
-
-      read.map(Request::Click)
-    }
-    ("scroll", by) => {
-      let Ok(read) = point_of(by);
-
-      read.map(Request::Scroll)
-    }
-    ("text" | "key", "") => None,
-    ("text", text) => Some(Request::Text(text.to_string())),
-    ("paste", text) => {
-      let Ok(bounded) = bounded_text(text);
-
-      Some(Request::Paste(bounded))
-    }
-    ("copy-selection", "") => Some(Request::CopySelection),
-    ("key", key) => Some(Request::Key(key.to_string())),
-    ("back", "") => Some(Request::Back),
-    ("forward", "") => Some(Request::Forward),
-    ("reload", "") => Some(Request::Reload),
-    ("stop", "") => Some(Request::Stop),
-    ("read", id) => match id.parse() {
-      Ok(sequence) => Some(Request::Read(sequence)),
-      Err(_invalid_id) => None,
-    },
-    ("find" | "find-back", "") => None,
-    ("find", text) => Some(Request::Find {
-      text: text.to_string(),
-      direction: FindDirection::Next,
-    }),
-    ("find-back", text) => Some(Request::Find {
-      text: text.to_string(),
-      direction: FindDirection::Previous,
-    }),
-    ("zoom", percent) => match percent.parse() {
-      ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
-      ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-    }
-    .map(Request::Zoom),
-    ("upload", payload) => payload.split_once(' ').and_then(|(chooser, location)| {
-      Some(Request::Upload {
-        chooser: {
-          match chooser.parse() {
-            ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
-            ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-          }?
-        },
-        location: location.to_string(),
-      })
-    }),
-    ("close-popup", "") => Some(Request::ClosePopup),
-    ("visible", visible) => match visible.parse() {
-      ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
-      ::core::result::Result::Err(_invalid_boolean) => ::core::option::Option::None,
-    }
-    .map(Request::Visible),
-    _ => None,
-  })
-}
-
-pub fn encoded_event(event: &Event) -> Result<String, Never> {
-  Ok(match event {
-    Event::Address(address) => {
-      let Ok(cleaned) = address_line(address);
-
-      format!("address {cleaned}")
-    }
-    Event::Title(title) => {
-      let collapsed = title.split_whitespace().collect::<Vec<&str>>().join(" ");
-
-      format!("title {collapsed}")
-    }
-    Event::Started => "started".to_string(),
-    Event::Finished => "finished".to_string(),
-    Event::FileChooser(id) => format!("file-chooser {id}"),
-    Event::Selection(text) => {
-      let Ok(bounded) = bounded_text(text);
-
-      format!("selection {bounded}")
-    }
-    Event::Popup(open) => format!("popup {open}"),
-    Event::FindResult(found) => format!("find-result {found}"),
-    Event::Frame(size) => format!("frame {} {}", size.width, size.height),
-    Event::Download(state, name) => {
-      let verb = match state {
-        DownloadState::Started => "downloading",
-        DownloadState::Saved => "downloaded",
-        DownloadState::Failed => "download-failed",
-      };
-      let Ok(name_2) = address_line(name);
-
-      format!("{verb} {name}", name = name_2)
-    }
-    Event::Reader(id, text) => {
-      let Ok(limit) = index(MAX_READER_BYTES);
-      let bounded = match text.get(..text.floor_char_boundary(limit)) {
-        Some(prefix) => prefix,
-        None => text,
-      };
-      let plain: String = bounded
-        .chars()
-        .filter(|character| *character == '\n' || !character.is_control())
-        .collect();
-      format!("reader {id} {plain}")
-    }
-  })
-}
-
-pub fn decoded_event(line: &str) -> Result<Option<Event>, Never> {
-  let (verb, rest) = match line.split_once(' ') {
-    Some((verb, rest)) => (verb, rest),
-    None => (line, ""),
-  };
-
-  Ok(match (verb, rest) {
-    ("address", "") => None,
-    ("address", address) => Some(Event::Address(address.to_string())),
-    ("title", title) => Some(Event::Title(title.to_string())),
-    ("started", "") => Some(Event::Started),
-    ("finished", "") => Some(Event::Finished),
-    ("file-chooser", id) => match id.parse() {
-      ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
-      ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-    }
-    .map(Event::FileChooser),
-    ("selection", text) => {
-      let Ok(bounded) = bounded_text(text);
-
-      Some(Event::Selection(bounded))
-    }
-    ("popup", open) => match open.parse() {
-      ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
-      ::core::result::Result::Err(_invalid_boolean) => ::core::option::Option::None,
-    }
-    .map(Event::Popup),
-    ("find-result", found) => match found.parse() {
-      ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
-      ::core::result::Result::Err(_invalid_boolean) => ::core::option::Option::None,
-    }
-    .map(Event::FindResult),
-    ("downloading", name) => Some(Event::Download(DownloadState::Started, name.to_string())),
-    ("downloaded", name) => Some(Event::Download(DownloadState::Saved, name.to_string())),
-    ("download-failed", name) => Some(Event::Download(DownloadState::Failed, name.to_string())),
-    ("frame", size) => {
-      let Ok(read) = size_of(size);
-
-      read.map(Event::Frame)
-    }
-    ("reader", payload) => {
-      let Ok(limit) = index(MAX_READER_BYTES);
-
-      match payload
-        .split_once(' ')
-        .filter(|(_, text)| text.len() <= limit)
-      {
-        Some((id, text)) => match id.parse() {
-          Ok(sequence) => Some(Event::Reader(sequence, text.to_string())),
-          Err(_invalid_id) => None,
-        },
-        None => None,
-      }
-    }
-    _ => None,
-  })
-}
-
-fn address_line(address: &str) -> Result<String, Never> {
-  Ok(
-    address
-      .chars()
-      .filter(|letter| !matches!(letter, '\t' | '\n' | '\r'))
-      .collect(),
-  )
-}
-
-fn pair_of<T: FromStr>(text: &str) -> Result<Option<(T, T)>, Never> {
-  Ok(match text.split_once(' ') {
-    Some((first, second)) => match (first.parse::<T>(), second.parse::<T>()) {
-      (Ok(first_2), Ok(second_2)) => Some((first_2, second_2)),
-      (Err(_not_a_number), _) | (_, Err(_not_a_number)) => None,
-    },
-    None => None,
-  })
-}
-
-fn size_of(text: &str) -> Result<Option<Size<u32>>, Never> {
-  let Ok(pair) = pair_of::<u32>(text);
-
-  Ok(pair.map(|(width, height)| Size { width, height }))
-}
-
-fn point_of(text: &str) -> Result<Option<Point<f64>>, Never> {
-  let Ok(pair) = pair_of::<f64>(text);
-
-  Ok(pair.map(|(x, y)| Point { x, y }))
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::string::ToString;
+  use console_core_arithmetic::WithinLimitsSubtract;
+  use console_core_number_conversion::index;
 
   #[test]
   fn a_frame_must_hold_exactly_its_packed_rgba_pixels() -> Result<(), FrameLayoutError> {
@@ -493,32 +257,32 @@ mod tests {
         width: 1280,
         height: 800,
       }),
-      Request::Click(Point { x: 12.5, y: 300.0 }),
-      Request::Scroll(Point { x: 0.0, y: -120.25 }),
-      Request::Text("é ".to_string()),
-      Request::Paste("one\ntwo".to_string()),
-      Request::CopySelection,
-      Request::Key("Backspace".to_string()),
-      Request::Back,
-      Request::Forward,
+      Request::Input(PageInput::Click(Point { x: 12.5, y: 300.0 })),
+      Request::Input(PageInput::Scroll(Point { x: 0.0, y: -120.25 })),
+      Request::Input(PageInput::Text("é ".to_string())),
+      Request::Input(PageInput::Paste("one\ntwo".to_string())),
+      Request::from(TextRequest::Selection(11)),
+      Request::Input(PageInput::Key("Backspace".to_string())),
+      Request::from(TabCommand::Back),
+      Request::from(TabCommand::Forward),
       Request::Reload,
-      Request::Stop,
-      Request::Read(3),
-      Request::Find {
+      Request::from(TabCommand::Stop),
+      Request::from(TextRequest::Article(3)),
+      Request::Command(PageCommand::Find {
         text: "some words".to_string(),
         direction: FindDirection::Next,
-      },
-      Request::Find {
+      }),
+      Request::Command(PageCommand::Find {
         text: "other words".to_string(),
         direction: FindDirection::Previous,
-      },
-      Request::Zoom(90),
-      Request::Upload {
+      }),
+      Request::Command(PageCommand::Zoom(90)),
+      Request::Command(PageCommand::Upload {
         chooser: 4,
         location: "file:///home/user/a%20file".to_string(),
-      },
-      Request::ClosePopup,
-      Request::Visible(false),
+      }),
+      Request::from(TabCommand::ClosePopup),
+      Request::from(TabCommand::Visible(false)),
     ] {
       assert_eq!(request_round(&request), Ok(Some(request)));
     }
@@ -530,17 +294,33 @@ mod tests {
       Event::Address("https://example.org/".to_string()),
       Event::Title("A page, with a title".to_string()),
       Event::Title(String::new()),
-      Event::Started,
-      Event::Finished,
-      Event::FileChooser(4),
-      Event::Selection("one\ntwo".to_string()),
-      Event::Popup(true),
-      Event::FindResult(false),
-      Event::Reader(3, "Heading\n\nCafé, résumé".to_string()),
-      Event::Reader(4, String::new()),
-      Event::Download(DownloadState::Started, "my report.txt".to_string()),
-      Event::Download(DownloadState::Saved, "my report.txt".to_string()),
-      Event::Download(DownloadState::Failed, "my report.txt".to_string()),
+      Event::Load(LoadEvent::Started),
+      Event::Load(LoadEvent::Finished),
+      Event::Update(PageUpdate::FileChooser(4)),
+      Event::Update(PageUpdate::Text(
+        TextRequest::Selection(11),
+        "one\ntwo".to_string(),
+      )),
+      Event::Update(PageUpdate::Text(TextRequest::Selection(12), String::new())),
+      Event::Update(PageUpdate::Popup(true)),
+      Event::Update(PageUpdate::FindResult(false)),
+      Event::Update(PageUpdate::Text(
+        TextRequest::Article(3),
+        "Heading\n\nCafé, résumé".to_string(),
+      )),
+      Event::Update(PageUpdate::Text(TextRequest::Article(4), String::new())),
+      Event::Update(PageUpdate::Download(
+        DownloadState::Started,
+        "my report.txt".to_string(),
+      )),
+      Event::Update(PageUpdate::Download(
+        DownloadState::Saved,
+        "my report.txt".to_string(),
+      )),
+      Event::Update(PageUpdate::Download(
+        DownloadState::Failed,
+        "my report.txt".to_string(),
+      )),
       Event::Frame(Size {
         width: 1920,
         height: 1200,
@@ -552,12 +332,18 @@ mod tests {
 
   #[test]
   fn reader_text_is_bounded_at_a_unicode_boundary() {
-    let Ok(length) = index(MAX_READER_BYTES.saturating_sub(1));
+    let Ok(length) = index(MAX_READER_BYTES.within_limits_subtract(1));
     let mut text = "a".repeat(length);
     text.push('€');
     assert_eq!(
-      event_round(&Event::Reader(3, text)),
-      Ok(Some(Event::Reader(3, "a".repeat(length))))
+      event_round(&Event::Update(PageUpdate::Text(
+        TextRequest::Article(3),
+        text
+      ))),
+      Ok(Some(Event::Update(PageUpdate::Text(
+        TextRequest::Article(3),
+        "a".repeat(length)
+      ))))
     );
   }
 
@@ -579,6 +365,20 @@ mod tests {
       event_round(&title),
       Ok(Some(Event::Title("Two lines here".to_string())))
     );
+  }
+
+  #[test]
+  fn untrusted_titles_fit_in_a_packet_and_selections_need_an_id() {
+    let Ok(length) = index(MAX_TITLE_BYTES.within_limits_subtract(1));
+    let mut title = "a".repeat(length);
+    title.push_str("€\0");
+    title.push_str(&"b".repeat(90_000));
+    assert_eq!(
+      event_round(&Event::Title(title)),
+      Ok(Some(Event::Title("a".repeat(length))))
+    );
+    assert_eq!(decoded_event("selection stale text"), Ok(None));
+    assert_eq!(decoded_request("copy-selection"), Ok(None));
   }
 
   #[test]

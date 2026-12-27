@@ -18,6 +18,7 @@
 //! `console_application_files::looking::under` is handed its reading, so a reel can be
 //! asked about without a folder to ask of.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_content_types::MimeType;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -52,7 +53,7 @@ impl Reel {
   pub fn of(listing: &[(String, MimeType)], opened: &str) -> Result<Option<Reel>, Never> {
     let shots: Vec<Shot> = listing
       .iter()
-      .filter_map(|(name, mime)| {
+      .flat_map(|(name, mime)| {
         let Ok(kind) = kinds::of(mime);
 
         kind.map(|kind_2| {
@@ -95,7 +96,7 @@ impl Reel {
   }
 
   pub fn which(&self) -> Result<u32, Never> {
-    Ok(self.at.saturating_add(1))
+    Ok(self.at.within_limits_add(1))
   }
 
   pub fn step(&mut self, by: i32) -> Result<(), Never> {
@@ -148,7 +149,7 @@ mod tests {
     Ok(
       named
         .iter()
-        .filter_map(|(name, written)| {
+        .flat_map(|(name, written)| {
           let Ok(detected) = MimeType::parse(written);
 
           detected.map(|mime| (String::from(*name), mime))

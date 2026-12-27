@@ -1,5 +1,7 @@
 //! Linux framebuffer output and foreground virtual-terminal access.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_bounded_reads::{Effect, text};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -19,7 +21,11 @@ use std::path::Path;
 
 const ACTIVE_TTY: &str = "/sys/class/tty/tty0/active";
 const FRAMEBUFFER_MAJOR: u32 = 29;
-const MAX_FRAMEBUFFER_BYTES: u64 = 64_u64.saturating_mul(1024).saturating_mul(1024);
+const MAX_FRAMEBUFFER_BYTES: u64 = {
+  let Ok(partial) = WithinLimits(64_u64).multiply(1024);
+  let Ok(value) = WithinLimits(partial).multiply(1024);
+  value
+};
 
 #[derive(Clone, Copy)]
 pub struct OutputMode {
@@ -56,7 +62,7 @@ impl Framebuffer {
     let number = rustix::fs::minor(stat.st_rdev);
     let metadata = format!("/sys/class/graphics/fb{number}");
     let mode = Self::mode_from(Path::new(&metadata))?;
-    let bytes = u64::from(mode.pitch).saturating_mul(u64::from(mode.size.height));
+    let bytes = u64::from(mode.pitch).within_limits_multiply(u64::from(mode.size.height));
     let mut previous = framebuffer_buffer(bytes)?;
     file.read_exact_at(&mut previous, 0)?;
     let pixels = framebuffer_buffer(bytes)?;
@@ -98,8 +104,8 @@ impl Framebuffer {
     }
 
     let (width, height) = dimensions;
-    let bytes = u64::from(pitch).saturating_mul(u64::from(height));
-    let fits = pitch >= width.saturating_mul(4) && bytes <= MAX_FRAMEBUFFER_BYTES;
+    let bytes = u64::from(pitch).within_limits_multiply(u64::from(height));
+    let fits = pitch >= width.within_limits_multiply(4) && bytes <= MAX_FRAMEBUFFER_BYTES;
 
     match (width, height, fits) {
       (1..=4096, 1..=4096, true) => {}
@@ -114,7 +120,7 @@ impl Framebuffer {
     let refresh_millihertz = match mode.trim().rsplit_once('-') {
       Some((_, hz)) => {
         let refresh_hz = number(hz)?;
-        refresh_hz.saturating_mul(1000)
+        refresh_hz.within_limits_multiply(1000)
       }
       None => 0,
     };

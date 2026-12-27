@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::OnceLock;
@@ -273,7 +275,7 @@ impl TreeViewThemePlan {
                 .map(|origin| origin.rule_index())
         });
         let direct_static_winner_rule = static_winner_rule
-            .filter(|rule_index| has_direct_static_stroke_width_route(theme_2, *rule_index));
+            .reject(|rule_index| !has_direct_static_stroke_width_route(theme_2, *rule_index));
 
         let has_ordinal_edge_rules = theme_2
             .family_rules()
@@ -392,8 +394,8 @@ impl TreeViewThemePlan {
                     highlight_paint_winners.extend(
                         style
                             .winner_rule_properties()
-                            .filter(|(property, _)| {
-                                matches!(
+                            .reject(|(property, _)| {
+                                !matches!(
                                     property,
                                     ResolvedStyleProperty::Fill | ResolvedStyleProperty::Stroke
                                 )
@@ -550,7 +552,7 @@ impl TreeViewThemePlan {
             None => label_domain,
         };
         let absent = TerminalVariantDomain::uniform(0, ThemeVariant::Default);
-        work_meter.charge(expected_highlight_count.saturating_mul(2))?;
+        work_meter.charge(expected_highlight_count.within_limits_multiply(2))?;
         let highlight_fill_ownership = vec![highlight_config_owns_fill; expected_highlight_count];
         let highlight_stroke_ownership =
             vec![highlight_config_owns_stroke; expected_highlight_count];
@@ -759,7 +761,7 @@ impl TreeViewThemePlan {
     pub(crate) fn terminal_stroke_width_token(&self, emitted_stroke_width_px: f64) -> Option<&str> {
         self.line_thickness_override
             .as_ref()
-            .filter(|width| width.value_px.to_bits() == emitted_stroke_width_px.to_bits())
+            .reject(|width| width.value_px.to_bits() != emitted_stroke_width_px.to_bits())
             .map(|width| width.token.as_ref())
     }
 
@@ -1021,15 +1023,15 @@ fn tree_view_terminal_counts(root: &TreeViewNode) -> (usize, usize, usize) {
     let mut stack = vec![root];
 
     while let Some(node) = stack.pop() {
-        node_count = node_count.saturating_add(1);
-        line_count = line_count.saturating_add(1);
+        node_count = node_count.within_limits_add(1);
+        line_count = line_count.within_limits_add(1);
 
         if super::is_tree_view_highlight_class(node.css_class.as_deref()) {
-            highlight_count = highlight_count.saturating_add(1);
+            highlight_count = highlight_count.within_limits_add(1);
         }
 
         if !node.children.is_empty() {
-            line_count = line_count.saturating_add(1);
+            line_count = line_count.within_limits_add(1);
         }
 
         stack.extend(node.children.iter());
@@ -1145,7 +1147,7 @@ impl TreeViewThemeReceipt {
     }
 
     pub(crate) fn record_highlight(&mut self, fill: &str, stroke: &str) {
-        self.highlights_seen = self.highlights_seen.saturating_add(1);
+        self.highlights_seen = self.highlights_seen.within_limits_add(1);
         self.terminal_matches &= self
             .expected_highlight_fill
             .as_deref()
@@ -1194,7 +1196,7 @@ impl TreeViewThemeReceipt {
     }
 
     pub(crate) fn record_label(&mut self, emitted_color: &str) {
-        self.labels_seen = self.labels_seen.saturating_add(1);
+        self.labels_seen = self.labels_seen.within_limits_add(1);
 
         match &self.expected_label_color {
             Some(expected) => {
@@ -1209,11 +1211,11 @@ impl TreeViewThemeReceipt {
         emitted_color: &str,
         current_color_use: crate::svg::IconCurrentColorUse,
     ) {
-        self.icons_seen = self.icons_seen.saturating_add(1);
+        self.icons_seen = self.icons_seen.within_limits_add(1);
 
         match current_color_use {
             crate::svg::IconCurrentColorUse::Consumed => {
-                self.paintable_icons_seen = self.paintable_icons_seen.saturating_add(1);
+                self.paintable_icons_seen = self.paintable_icons_seen.within_limits_add(1);
 
                 match &self.expected_icon_color {
                     Some(expected) => {
@@ -1224,13 +1226,13 @@ impl TreeViewThemeReceipt {
             }
             crate::svg::IconCurrentColorUse::NotConsumed => {}
             crate::svg::IconCurrentColorUse::Unverified => {
-                self.unverified_icons_seen = self.unverified_icons_seen.saturating_add(1);
+                self.unverified_icons_seen = self.unverified_icons_seen.within_limits_add(1);
             }
         }
     }
 
     pub(crate) fn record_line(&mut self, emitted_color: &str, emitted_stroke_width: Option<&str>) {
-        self.lines_seen = self.lines_seen.saturating_add(1);
+        self.lines_seen = self.lines_seen.within_limits_add(1);
 
         match &self.expected_line_color {
             Some(expected) => {

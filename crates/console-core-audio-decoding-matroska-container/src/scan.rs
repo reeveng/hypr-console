@@ -7,6 +7,7 @@
 //! start of the segment to be read again as packets. A stream that cannot be
 //! seeked keeps what it found on the way and carries on from the cluster.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom};
@@ -92,7 +93,7 @@ impl Scan {
       identifiers::SEEK_HEAD => {
         let seeks = read_seek_head(data)?;
 
-        self.visits.extend(seeks.into_iter().filter_map(|seek| {
+        self.visits.extend(seeks.into_iter().flat_map(|seek| {
           let Ok(visit) = visit_of(&seek, segment_pos);
 
           visit
@@ -115,7 +116,7 @@ impl Scan {
           .clusters
           .extend(points.into_iter().map(|point| ClusterIndex {
             timestamp: point.time,
-            position: segment_pos.saturating_add(point.cluster_position),
+            position: segment_pos.within_limits_add(point.cluster_position),
           }));
       }
       identifiers::TAGS => {
@@ -136,7 +137,7 @@ fn visit_of(seek: &SeekEntry, segment_pos: u64) -> Result<Option<Visit>, Never> 
       id @ (identifiers::TRACKS | identifiers::INFO | identifiers::TAGS | identifiers::CUES),
     ) => Some(Visit {
       id,
-      position: segment_pos.saturating_add(seek.position),
+      position: segment_pos.within_limits_add(seek.position),
     }),
     Ok(_not_asked_for) => None,
     Err(_wider_than_an_element_id) => None,

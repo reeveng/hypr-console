@@ -10,6 +10,7 @@
 //! taken as one more than the number written, which is how the format says
 //! "at least one".
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error, unsupported_error};
@@ -164,7 +165,7 @@ pub(crate) fn read_ident_header<B: ReadBytes>(reader: &mut B) -> Result<IdentHea
 
 fn read_codebooks(bs: &mut BitReaderRtl<'_>) -> Result<Vec<VorbisCodebook>, Error> {
   let count_raw = bs.read_bits_leq32(8)?;
-  let count = count_raw.saturating_add(1);
+  let count = count_raw.within_limits_add(1);
   let mut codebooks = Vec::new();
 
   for _ in 0..count {
@@ -178,7 +179,7 @@ fn read_codebooks(bs: &mut BitReaderRtl<'_>) -> Result<Vec<VorbisCodebook>, Erro
 
 fn read_time_domain_transforms(bs: &mut BitReaderRtl<'_>) -> Result<(), Error> {
   let count_raw = bs.read_bits_leq32(6)?;
-  let count = count_raw.saturating_add(1);
+  let count = count_raw.within_limits_add(1);
 
   for _ in 0..count {
     let placeholder = bs.read_bits_leq32(16)?;
@@ -198,7 +199,7 @@ fn read_floors(
   codebooks: u16,
 ) -> Result<Vec<Floor>, Error> {
   let count_raw = bs.read_bits_leq32(6)?;
-  let count = count_raw.saturating_add(1);
+  let count = count_raw.within_limits_add(1);
   let mut floors = Vec::new();
 
   for _ in 0..count {
@@ -212,7 +213,7 @@ fn read_floors(
 
 fn read_residues(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Vec<Residue>, Error> {
   let count_raw = bs.read_bits_leq32(6)?;
-  let count = count_raw.saturating_add(1);
+  let count = count_raw.within_limits_add(1);
   let mut residues = Vec::new();
 
   for _ in 0..count {
@@ -226,7 +227,7 @@ fn read_residues(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Vec<Residu
 
 fn read_mappings(bs: &mut BitReaderRtl<'_>, limits: Limits) -> Result<Vec<Mapping>, Error> {
   let count_raw = bs.read_bits_leq32(6)?;
-  let count = count_raw.saturating_add(1);
+  let count = count_raw.within_limits_add(1);
   let mut mappings = Vec::new();
 
   for _ in 0..count {
@@ -255,8 +256,8 @@ fn read_couplings(bs: &mut BitReaderRtl<'_>, channels: u8) -> Result<Vec<Couplin
   }
 
   let steps_raw = bs.read_bits_leq32(8)?;
-  let steps = steps_raw.saturating_add(1);
-  let most = channels.saturating_sub(1);
+  let steps = steps_raw.within_limits_add(1);
+  let most = channels.within_limits_subtract(1);
   let Ok(width) = ilog(u32::from(most));
 
   for _ in 0..steps {
@@ -306,7 +307,7 @@ fn read_mapping(bs: &mut BitReaderRtl<'_>, limits: Limits) -> Result<Mapping, Er
     Bit::One => bs.bits_u8(4)?,
     Bit::Zero => 0,
   };
-  let num_submaps = listed.saturating_add(1);
+  let num_submaps = listed.within_limits_add(1);
   let couplings = read_couplings(bs, limits.channels)?;
   let reserved = bs.read_bits_leq32(2)?;
 
@@ -350,7 +351,7 @@ fn read_mapping(bs: &mut BitReaderRtl<'_>, limits: Limits) -> Result<Mapping, Er
 
 fn read_modes(bs: &mut BitReaderRtl<'_>, mappings: u8) -> Result<Vec<Mode>, Error> {
   let count_raw = bs.read_bits_leq32(6)?;
-  let count = count_raw.saturating_add(1);
+  let count = count_raw.within_limits_add(1);
   let mut modes = Vec::new();
 
   for _ in 0..count {

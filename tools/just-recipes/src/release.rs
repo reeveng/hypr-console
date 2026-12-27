@@ -50,11 +50,11 @@ struct Release {
 }
 
 pub(super) fn publish_main(words: &[String]) -> Result<ExitCode, Never> {
-  console_core_arguments::run_main(&PUBLISH, words, |words| parse(&PUBLISH, words), publish)
+  console_core_arguments::run_main(&PUBLISH, words, |args| parse(&PUBLISH, args), publish)
 }
 
 pub(super) fn tag_main(words: &[String]) -> Result<ExitCode, Never> {
-  console_core_arguments::run_main(&TAG, words, |words| parse(&TAG, words), tag)
+  console_core_arguments::run_main(&TAG, words, |args| parse(&TAG, args), tag)
 }
 
 fn parse(
@@ -63,31 +63,18 @@ fn parse(
 ) -> Result<Release, ValidationError> {
   let line = console_core_arguments::read(command, words)?;
   let Ok(operands) = line.operands();
-  let (version, revision) = match operands {
-    [version] => (version, None),
-    [version, revision] => (version, Some(revision.clone())),
-    [] => {
-      let Ok(refusal) = line.refusal(Reason::MissingOperands(vec!["VERSION"]));
-
-      return Err(refusal);
-    }
-    [_, _, extra, ..] => {
-      let Ok(refusal) = line.refusal(Reason::ExtraArgument(extra.clone()));
-
-      return Err(refusal);
-    }
-  };
-  let tag = match release_name(version) {
-    Some(tag) => tag,
-    None => {
-      let Ok(refusal) = line.refusal(Reason::InvalidValue {
-        of: "VERSION (X.Y.Z or console-vX.Y.Z)",
-        value: version.clone(),
-      });
-
-      return Err(refusal);
-    }
-  };
+  let (version, revision) = operands_for_release(operands).map_err(|reason| {
+    let Ok(refusal) = line.refusal(reason);
+    refusal
+  })?;
+  let Ok(parsed) = valid_name(version);
+  let tag = parsed.ok_or_else(|| {
+    let Ok(refusal) = line.refusal(Reason::InvalidValue {
+      of: "VERSION (X.Y.Z or console-vX.Y.Z)",
+      value: version.to_owned(),
+    });
+    refusal
+  })?;
   let Ok(repository) = line.value(REPOSITORY);
   let Ok(no_latest) = line.presence(NO_LATEST);
   let Ok(private_identifiers) = line.value(PRIVATE_IDENTIFIERS);
@@ -101,25 +88,39 @@ fn parse(
   })
 }
 
-fn release_name(version: &str) -> Option<String> {
-  let number = version.strip_prefix("console-v").unwrap_or(version);
-  let mut parts = number.split('.');
-  let major = parts.next()?;
-  let minor = parts.next()?;
-  let patch = parts.next()?;
-  match (
-    parts.next(),
-    [major, minor, patch].into_iter().all(version_component),
-  ) {
-    (None, true) => Some(format!("console-v{number}")),
-    _invalid => None,
+fn operands_for_release(operands: &[String]) -> Result<(&str, Option<String>), Reason> {
+  match operands {
+    [version] => Ok((version, None)),
+    [version, revision] => Ok((version, Some(revision.clone()))),
+    [] => Err(Reason::MissingOperands(vec!["VERSION"])),
+    [_, _, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
 }
 
-fn version_component(component: &str) -> bool {
-  !component.is_empty()
-    && (component == "0" || !component.starts_with('0'))
-    && component.bytes().all(|byte| byte.is_ascii_digit())
+fn valid_name(version: &str) -> Result<Option<String>, Never> {
+  let number = match version.strip_prefix("console-v") {
+    Some(suffix) => suffix,
+    None => version,
+  };
+  let mut parts = number.split('.');
+  let Ok(valid) = valid_components(&mut parts);
+  Ok(valid.map(|()| format!("console-v{number}")))
+}
+
+fn valid_components(parts: &mut std::str::Split<'_, char>) -> Result<Option<()>, Never> {
+  match (parts.next(), parts.next(), parts.next(), parts.next()) {
+    (Some(major), Some(minor), Some(patch), None) => Ok(
+      [major, minor, patch]
+        .into_iter()
+        .all(|component| {
+          !component.is_empty()
+            && (component == "0" || !component.starts_with('0'))
+            && component.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .then_some(()),
+    ),
+    _ => Ok(None),
+  }
 }
 
 #[derive(Debug)]
@@ -128,8 +129,18 @@ enum ReleaseFault {
   Io(io::Error),
   Git(ExitStatus, String),
   GitText(std::string::FromUtf8Error),
+  Refused(Refusal),
+}
+
+#[derive(Debug)]
+enum Refusal {
   Scratch(console_core_temporary_directories::Unmade),
   PublicCheckout(PathBuf, io::Error),
+  Snapshot(SnapshotFault),
+}
+
+#[derive(Debug)]
+enum SnapshotFault {
   SourceIsPublicCheckout,
   MissingWorkflow(String),
   UnsupportedSourceEntry(String),
@@ -144,6 +155,14 @@ impl fmt::Display for ReleaseFault {
       Self::Io(fault) => write!(to, "{fault}"),
       Self::Git(status, details) => write!(to, "Git exited with {status}\n{details}"),
       Self::GitText(fault) => write!(to, "Git returned invalid text: {fault}"),
+      Self::Refused(fault) => fault.fmt(to),
+    }
+  }
+}
+
+impl fmt::Display for Refusal {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::Scratch(fault) => write!(to, "{fault}"),
       Self::PublicCheckout(path, fault) => {
         write!(
@@ -152,6 +171,14 @@ impl fmt::Display for ReleaseFault {
           path.display()
         )
       }
+      Self::Snapshot(fault) => fault.fmt(to),
+    }
+  }
+}
+
+impl fmt::Display for SnapshotFault {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::SourceIsPublicCheckout => {
         to.write_str("use a separate checkout for the public repository")
       }
@@ -169,72 +196,110 @@ impl fmt::Display for ReleaseFault {
   }
 }
 
+impl From<SnapshotFault> for ReleaseFault {
+  fn from(fault: SnapshotFault) -> Self {
+    Self::Refused(Refusal::Snapshot(fault))
+  }
+}
+
 impl From<io::Error> for ReleaseFault {
   fn from(fault: io::Error) -> Self {
     Self::Io(fault)
   }
 }
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-  fn create() -> Result<Self, ReleaseFault> {
-    let base = Path::new("/var/tmp");
-    let user = std::env::var_os("USER")
-      .and_then(|user| Path::new(&user).file_name().map(|name| base.join(name)));
-    let root = match std::env::var_os("TMPDIR").filter(|path| !path.is_empty()) {
-      Some(path) => PathBuf::from(path),
-      None => user
-        .filter(|path| path.is_dir())
-        .unwrap_or_else(|| base.to_path_buf()),
-    };
-    let root = LocalFiles::run(filesystem::canonicalize(root))?;
-    console_core_temporary_directories::LocalTemporaryDirectories::run(console_core_temporary_directories::private_under(&root, "hypr-console-release"))
-      .map(Self)
-      .map_err(ReleaseFault::Scratch)
-  }
-}
-
-impl Drop for Scratch {
-  fn drop(&mut self) {
-    if let Err(fault) = LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
-      eprintln!(
-        "could not remove release scratch directory {}: {fault}",
-        self.0.display()
-      );
-    }
-  }
+fn scratch() -> Result<filesystem::TemporaryPath, ReleaseFault> {
+  use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+  let requested = crate::recipes::temporary_dir()?;
+  let root = LocalFiles::run(filesystem::canonicalize(requested))?;
+  let private = LocalTemporaryDirectories::run(private_under(&root, "hypr-console-release"))
+    .map_err(|error| ReleaseFault::Refused(Refusal::Scratch(error)))?;
+  let Ok(directory) = filesystem::TemporaryPath::directory(private, |path, fault| {
+    eprintln!(
+      "could not remove release scratch directory {}: {fault}",
+      path.display()
+    )
+  });
+  Ok(directory)
 }
 
 fn publish(release: Release) -> Result<ExitCode, ReleaseFault> {
-  let source = console_repository::LocalFiles::run(console_repository::root()).map_err(ReleaseFault::Source)?;
-  let revision = release.revision.as_deref().unwrap_or("HEAD");
-  let commit = resolve(&source, revision)?;
-  let scratch = Scratch::create()?;
-  let snapshot = scratch.0.join("source");
+  let source = console_repository::LocalFiles::run(console_repository::root())
+    .map_err(ReleaseFault::Source)?;
+  let commit = source_commit(&source, &release)?;
+  let scratch = scratch()?;
+  export_snapshot(&source, &release, &commit, &scratch)
+}
+
+fn source_commit(source: &Path, release: &Release) -> Result<String, ReleaseFault> {
+  let revision = match release.revision.as_deref() {
+    Some(name) => name,
+    None => "HEAD",
+  };
+  resolve(source, revision)
+}
+
+fn export_snapshot(
+  source: &Path,
+  release: &Release,
+  commit: &str,
+  scratch: &Path,
+) -> Result<ExitCode, ReleaseFault> {
+  let snapshot = scratch.join("source");
   checkout_source(&source, &snapshot, &commit)?;
 
-  let export = scratch.0.join("export");
+  let export = scratch.join("export");
   let checked = export_source(&snapshot, &export, release.private_identifiers.as_deref())?;
-  if checked != ExitCode::SUCCESS {
-    return Ok(checked);
-  }
 
+  match checked {
+    ExitCode::SUCCESS => publish_checked(&source, &scratch, &release, &commit, &export),
+    _ => Ok(checked),
+  }
+}
+
+fn publish_checked(
+  source: &Path,
+  scratch: &Path,
+  release: &Release,
+  commit: &str,
+  export: &Path,
+) -> Result<ExitCode, ReleaseFault> {
   let checkout = public_checkout(&source, release.repository.as_deref())?;
-  let public = scratch.0.join("public");
+  let public = scratch.join("public");
   clone_public(&checkout, &public)?;
   require_new_tag(&public, &release.tag)?;
   let old_main = resolve(&public, "HEAD")?;
-  for entry in LocalFiles::run(filesystem::read_directory(&export))? {
-    let entry = entry?;
-    LocalFiles::run(filesystem::rename(entry.path(), public.join(entry.file_name())))?;
+  install_export(export, &public)?;
+  push_export(&public, release, (commit, &old_main))
+}
+
+fn install_export(export: &Path, public: &Path) -> Result<(), ReleaseFault> {
+  let entries = LocalFiles::run(filesystem::read_directory(export))?;
+
+  for result in entries {
+    let entry = result?;
+    let filename = entry.file_name();
+    let name = crate::recipes::Relative::new(Path::new(&filename))?;
+    LocalFiles::run(filesystem::rename(entry.path(), public.join(name)))?;
   }
-  checked_git(git(&public).args(["add", "--force", "--all"]))?;
+
+  Ok(())
+}
+
+fn push_export(
+  public: &Path,
+  release: &Release,
+  (commit, old_main): (&str, &str),
+) -> Result<ExitCode, ReleaseFault> {
+  let Ok(mut stage) = git(&public);
+  checked_git(stage.args(["add", "--force", "--all"]))?;
   let message = format!("Publish {}\n\nConsole-Source-Commit: {commit}", release.tag);
-  checked_git(git(&public).args(["commit", "--allow-empty", "-m", &message]))?;
+  let Ok(mut save) = git(&public);
+  checked_git(save.args(["commit", "--allow-empty", "-m", &message]))?;
   let exported = resolve(&public, "HEAD")?;
   let reference = create_tag(&public, &release, &exported)?;
-  checked_git(git(&public).args([
+  let Ok(mut push) = git(&public);
+  checked_git(push.args([
     "push",
     "--atomic",
     "--no-follow-tags",
@@ -252,29 +317,42 @@ fn publish(release: Release) -> Result<ExitCode, ReleaseFault> {
 }
 
 fn checkout_source(source: &Path, snapshot: &Path, commit: &str) -> Result<(), ReleaseFault> {
-  let listing = git_text(git(source).args(["ls-tree", "-r", commit]))?;
-  if let Some(entry) = listing
+  let Ok(mut repository_command) = git(source);
+  let listing = git_text(repository_command.args(["ls-tree", "-r", commit]))?;
+
+  match listing
     .lines()
     .find(|line| line.starts_with("120000 ") || line.starts_with("160000 "))
   {
-    return Err(ReleaseFault::UnsupportedSourceEntry(entry.to_owned()));
+    Some(entry) => Err(ReleaseFault::from(SnapshotFault::UnsupportedSourceEntry(
+      entry.to_owned(),
+    ))),
+    None => checkout_commit(source, snapshot, commit),
   }
+}
 
+fn checkout_commit(source: &Path, snapshot: &Path, commit: &str) -> Result<(), ReleaseFault> {
+  let Ok(mut clone) = git(source);
   checked_git(
-    git(source)
+    clone
       .args(["clone", "--quiet", "--shared", "--no-checkout", "--"])
       .arg(source)
       .arg(snapshot),
   )?;
-  checked_git(git(snapshot).args(["checkout", "--quiet", "--detach", commit]))?;
-  if snapshot.join("target").try_exists()? {
-    return Err(ReleaseFault::TrackedBuildDirectory);
-  }
-  if !snapshot.join(WORKFLOW).is_file() {
-    return Err(ReleaseFault::MissingWorkflow(commit.to_owned()));
+  let Ok(mut checkout) = git(snapshot);
+  checked_git(checkout.args(["checkout", "--quiet", "--detach", commit]))?;
+  validate_snapshot(snapshot, commit)?;
+  copy_identity(source, snapshot)
+}
+
+fn validate_snapshot(snapshot: &Path, commit: &str) -> Result<(), ReleaseFault> {
+  match LocalFiles::run(filesystem::link_metadata(snapshot.join("target"))) {
+    Ok(_entry) => return Err(ReleaseFault::from(SnapshotFault::TrackedBuildDirectory)),
+    Err(fault) => crate::recipes::ignore_missing(fault)?,
   }
 
-  copy_identity(source, snapshot)
+  crate::recipes::require_file(&snapshot.join(WORKFLOW))
+    .map_err(|_| ReleaseFault::from(SnapshotFault::MissingWorkflow(commit.to_owned())))
 }
 
 fn export_source(
@@ -282,7 +360,11 @@ fn export_source(
   export: &Path,
   identifiers: Option<&Path>,
 ) -> Result<ExitCode, ReleaseFault> {
-  let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+  let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+    .ancestors()
+    .nth(2)
+    .ok_or_else(|| io::Error::other("missing workspace root"))?;
+  let manifest = root.join("Cargo.toml");
   let Ok(mut cargo) = Program::Cargo.command();
   cargo
     .current_dir(source)
@@ -290,40 +372,75 @@ fn export_source(
     .arg(manifest)
     .args(["--bin", "console-manifest-publish", "--", "--export-only"])
     .arg(export);
-  if let Some(identifiers) = identifiers {
-    let identifiers = identifiers.canonicalize()?;
-    cargo.arg("--private-identifiers").arg(identifiers);
-  }
-  let status = wait_for_exit().run(&mut cargo)?;
-  let code = status.code().and_then(|code| u8::try_from(code).ok());
 
-  Ok(code.map(ExitCode::from).unwrap_or(ExitCode::FAILURE))
+  match identifiers {
+    Some(path) => {
+      let resolved = LocalFiles::run(filesystem::canonicalize(path))?;
+      cargo.arg("--private-identifiers").arg(resolved);
+    }
+    None => {}
+  }
+
+  run_export(cargo)
+}
+
+fn run_export(mut cargo: Command) -> Result<ExitCode, ReleaseFault> {
+  let status = wait_for_exit().run(&mut cargo)?;
+
+  match status.code() {
+    Some(code) => {
+      let Ok(exit) = crate::recipes::status_code(code);
+      Ok(exit)
+    }
+    None => Ok(ExitCode::FAILURE),
+  }
 }
 
 fn tag(release: Release) -> Result<ExitCode, ReleaseFault> {
-  let source = console_repository::LocalFiles::run(console_repository::root()).map_err(ReleaseFault::Source)?;
+  let source = console_repository::LocalFiles::run(console_repository::root())
+    .map_err(ReleaseFault::Source)?;
   let checkout = public_checkout(&source, release.repository.as_deref())?;
-  let scratch = Scratch::create()?;
-  let public = scratch.0.join("public");
+  let scratch = scratch()?;
+  let public = scratch.join("public");
   clone_public(&checkout, &public)?;
   require_new_tag(&public, &release.tag)?;
 
-  let commit = match release.revision.as_deref() {
-    None => resolve(&public, MAIN)?,
-    Some(revision) => public_commit(&public, &checkout, revision)?,
-  };
-  let mut workflow = git(&public);
-  workflow.args(["cat-file", "-e", &format!("{commit}:{WORKFLOW}")]);
-  let workflow = capture_output().run(&mut workflow)?;
-  if !workflow.status.success() {
-    eprintln!(
-      "Commit {commit} has no {WORKFLOW}. Pushing its tag will not build a GitHub release."
-    );
-  }
-  let reference = create_tag(&public, &release, &commit)?;
-  checked_git(git(&public).args(["push", "--no-follow-tags", "origin", &reference]))?;
-  println!("Pushed {} on {}.", release.tag, commit);
+  tag_checked(&public, &checkout, &release)
+}
 
+fn tag_checked(
+  public: &Path,
+  checkout: &Path,
+  release: &Release,
+) -> Result<ExitCode, ReleaseFault> {
+  let commit = match release.revision.as_deref() {
+    None => resolve(public, MAIN)?,
+    Some(revision) => public_commit(public, checkout, revision)?,
+  };
+  check_workflow(public, &commit)?;
+  push_tag(public, release, &commit)
+}
+
+fn check_workflow(public: &Path, commit: &str) -> Result<(), ReleaseFault> {
+  let Ok(mut workflow) = git(public);
+  workflow.args(["cat-file", "-e", &format!("{commit}:{WORKFLOW}")]);
+  let reply = capture_output().run(&mut workflow)?;
+
+  match reply.status.code() {
+    Some(0) => {}
+    Some(_) | None => eprintln!(
+      "Commit {commit} has no {WORKFLOW}. Pushing its tag will not build a GitHub release."
+    ),
+  }
+
+  Ok(())
+}
+
+fn push_tag(public: &Path, release: &Release, commit: &str) -> Result<ExitCode, ReleaseFault> {
+  let reference = create_tag(public, release, commit)?;
+  let Ok(mut repository_command) = git(public);
+  checked_git(repository_command.args(["push", "--no-follow-tags", "origin", &reference]))?;
+  println!("Pushed {} on {}.", release.tag, commit);
   Ok(ExitCode::SUCCESS)
 }
 
@@ -332,8 +449,9 @@ fn public_commit(public: &Path, checkout: &Path, revision: &str) -> Result<Strin
     Ok(commit) => Ok(commit),
     Err(ReleaseFault::Git(..)) => {
       let commit = resolve(checkout, revision)?;
+      let Ok(mut repository_command) = git(public);
       checked_git(
-        git(public)
+        repository_command
           .args(["fetch", "--quiet", "--no-tags", "--"])
           .arg(checkout)
           .arg(&commit),
@@ -347,25 +465,47 @@ fn public_commit(public: &Path, checkout: &Path, revision: &str) -> Result<Strin
 
 fn public_checkout(source: &Path, requested: Option<&Path>) -> Result<PathBuf, ReleaseFault> {
   let default = source.with_file_name("hypr-console");
-  let path = requested.unwrap_or(&default);
-  let path = path
-    .canonicalize()
-    .map_err(|fault| ReleaseFault::PublicCheckout(path.to_path_buf(), fault))?;
-  let root = git_text(git(&path).args(["rev-parse", "--show-toplevel"]))?;
-  let root = PathBuf::from(root);
-  let common_dir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-  if git_text(git(&root).args(common_dir))? == git_text(git(source).args(common_dir))? {
-    return Err(ReleaseFault::SourceIsPublicCheckout);
-  }
+  let path = match requested {
+    Some(chosen) => chosen,
+    None => &default,
+  };
+  let canonical = LocalFiles::run(filesystem::canonicalize(path))
+    .map_err(|fault| ReleaseFault::Refused(Refusal::PublicCheckout(path.to_path_buf(), fault)))?;
+  let Ok(mut repository_command) = git(&canonical);
+  let top = git_text(repository_command.args(["rev-parse", "--show-toplevel"]))?;
+  separate_checkout(source, PathBuf::from(top))
+}
 
-  Ok(root)
+fn separate_checkout(source: &Path, root: PathBuf) -> Result<PathBuf, ReleaseFault> {
+  let common_dir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+  let Ok(mut public_dir) = git(&root);
+  let public = git_text(public_dir.args(common_dir))?;
+  let Ok(mut private_dir) = git(source);
+  let private = git_text(private_dir.args(common_dir))?;
+  (public != private)
+    .then_some(root)
+    .ok_or(ReleaseFault::from(SnapshotFault::SourceIsPublicCheckout))
 }
 
 fn clone_public(checkout: &Path, snapshot: &Path) -> Result<(), ReleaseFault> {
-  let fetch = git_text(git(checkout).args(["remote", "get-url", "origin"]))?;
-  let push = git_text(git(checkout).args(["remote", "get-url", "--push", "origin"]))?;
+  let Ok(mut fetch_url) = git(checkout);
+  let fetch = git_text(fetch_url.args(["remote", "get-url", "origin"]))?;
+  let Ok(mut push_url) = git(checkout);
+  let push = git_text(push_url.args(["remote", "get-url", "--push", "origin"]))?;
+  let origin = remote_path(checkout, &fetch)?;
+  let destination = remote_path(checkout, &push)?;
+  set_remotes(checkout, snapshot, origin, destination)
+}
+
+fn set_remotes(
+  checkout: &Path,
+  snapshot: &Path,
+  origin: PathBuf,
+  destination: PathBuf,
+) -> Result<(), ReleaseFault> {
+  let Ok(mut clone) = git(checkout);
   checked_git(
-    git(checkout)
+    clone
       .args([
         "clone",
         "--quiet",
@@ -374,53 +514,97 @@ fn clone_public(checkout: &Path, snapshot: &Path) -> Result<(), ReleaseFault> {
         "main",
         "--",
       ])
-      .arg(remote_path(checkout, &fetch))
+      .arg(origin)
       .arg(snapshot),
   )?;
+  let Ok(mut remote) = git(snapshot);
   checked_git(
-    git(snapshot)
+    remote
       .args(["remote", "set-url", "--push", "origin"])
-      .arg(remote_path(checkout, &push)),
+      .arg(destination),
   )?;
   copy_identity(checkout, snapshot)
 }
 
 fn copy_identity(source: &Path, destination: &Path) -> Result<(), ReleaseFault> {
   for key in ["user.name", "user.email"] {
-    let mut command = git(source);
-    command.args(["config", "--get", key]);
-    let reply = capture_output().run(&mut command)?;
-    match reply.status.code() {
-      Some(0) => {
-        let value = text(reply)?;
-        checked_git(git(destination).args(["config", key, &value]))?;
-      }
-      Some(1) => {}
-      _failed => return Err(git_failure(&reply)),
+    copy_key(source, destination, key)?;
+  }
+
+  Ok(())
+}
+
+fn copy_key(source: &Path, destination: &Path, key: &str) -> Result<(), ReleaseFault> {
+  let Ok(mut command) = git(source);
+  command.args(["config", "--get", key]);
+  let reply = capture_output().run(&mut command)?;
+
+  match reply.status.code() {
+    Some(0) => {
+      set_identity(destination, key, reply)?;
+    }
+    Some(1) => {}
+    Some(_) | None => {
+      let Ok(failure) = git_failure(&reply);
+      return Err(failure);
     }
   }
 
   Ok(())
 }
 
-fn remote_path(checkout: &Path, url: &str) -> PathBuf {
+fn set_identity(destination: &Path, key: &str, reply: Output) -> Result<(), ReleaseFault> {
+  let value = text(reply)?;
+  let Ok(mut command) = git(destination);
+  checked_git(command.args(["config", key, &value]))?;
+  Ok(())
+}
+
+fn remote_path(checkout: &Path, url: &str) -> io::Result<PathBuf> {
   let path = Path::new(url);
+
+  match path.components().next() {
+    Some(std::path::Component::RootDir) => Ok(path.to_path_buf()),
+    Some(_) | None => local_or_remote(checkout, path),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit086_no_climbing_join",
+  expect(
+    explicit086_no_climbing_join,
+    reason = "A configured Git remote can be a sibling repository such as ../remote. Resolve the checkout owner's relative path before cloning into scratch."
+  )
+)]
+fn local_or_remote(checkout: &Path, path: &Path) -> io::Result<PathBuf> {
   let relative = checkout.join(path);
-  match (path.is_relative() && relative.exists()).then_some(()) {
-    Some(()) => relative,
-    None => path.to_path_buf(),
+
+  match LocalFiles::run(filesystem::metadata(&relative)) {
+    Ok(_) => Ok(relative),
+    Err(fault) => matches!(
+      fault.kind(),
+      io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+    .then(|| path.to_path_buf())
+    .ok_or(fault),
   }
 }
 
 fn require_new_tag(public: &Path, tag: &str) -> Result<(), ReleaseFault> {
   let reference = format!("refs/tags/{tag}");
-  let mut command = git(public);
+  let Ok(mut command) = git(public);
   command.args(["show-ref", "--exists", &reference]);
   let reply = capture_output().run(&mut command)?;
+
   match reply.status.code() {
     Some(2) => Ok(()),
-    Some(0) => Err(ReleaseFault::ExistingTag(tag.to_owned())),
-    _failed => Err(git_failure(&reply)),
+    Some(0) => Err(ReleaseFault::from(SnapshotFault::ExistingTag(
+      tag.to_owned(),
+    ))),
+    Some(_) | None => {
+      let Ok(failure) = git_failure(&reply);
+      Err(failure)
+    }
   }
 }
 
@@ -430,13 +614,15 @@ fn create_tag(public: &Path, release: &Release, commit: &str) -> Result<String, 
     Presence::Absent => format!("Release {tag}"),
     Presence::Present => format!("Release {tag}\n\nConsole-Latest: false"),
   };
-  checked_git(git(public).args(["tag", "--annotate", "-m", &message, tag, commit]))?;
+  let Ok(mut repository_command) = git(public);
+  checked_git(repository_command.args(["tag", "--annotate", "-m", &message, tag, commit]))?;
 
   Ok(format!("refs/tags/{tag}"))
 }
 
 fn resolve(repository: &Path, revision: &str) -> Result<String, ReleaseFault> {
-  git_text(git(repository).args([
+  let Ok(mut repository_command) = git(repository);
+  git_text(repository_command.args([
     "rev-parse",
     "--verify",
     "--end-of-options",
@@ -444,9 +630,10 @@ fn resolve(repository: &Path, revision: &str) -> Result<String, ReleaseFault> {
   ]))
 }
 
-fn git(repository: &Path) -> Command {
+fn git(repository: &Path) -> Result<Command, Never> {
   let Ok(mut git) = Program::Git.command();
   git.current_dir(repository);
+
   for variable in [
     "GIT_DIR",
     "GIT_COMMON_DIR",
@@ -458,7 +645,7 @@ fn git(repository: &Path) -> Command {
     git.env_remove(variable);
   }
 
-  git
+  Ok(git)
 }
 
 fn git_text(command: &mut Command) -> Result<String, ReleaseFault> {
@@ -469,20 +656,29 @@ fn git_text(command: &mut Command) -> Result<String, ReleaseFault> {
 fn text(output: Output) -> Result<String, ReleaseFault> {
   let text = String::from_utf8(output.stdout).map_err(ReleaseFault::GitText)?;
 
-  Ok(text.strip_suffix('\n').unwrap_or(&text).to_owned())
+  Ok(match text.strip_suffix('\n') {
+    Some(line) => line.to_owned(),
+    None => text,
+  })
 }
 
 fn checked_git(command: &mut Command) -> Result<Output, ReleaseFault> {
   let output = capture_output().run(command)?;
-  match output.status.success().then_some(()) {
-    Some(()) => Ok(output),
-    None => Err(git_failure(&output)),
+
+  match output.status.code() {
+    Some(0) => Ok(output),
+    Some(_) | None => {
+      let Ok(failure) = git_failure(&output);
+      Err(failure)
+    }
   }
 }
 
-fn git_failure(output: &Output) -> ReleaseFault {
-  let details = String::from_utf8(output.stderr.clone())
-    .unwrap_or_else(|binary| format!("{:?}", binary.as_bytes()));
+fn git_failure(output: &Output) -> Result<ReleaseFault, Never> {
+  let details = match String::from_utf8(output.stderr.clone()) {
+    Ok(details) => details,
+    Err(binary) => format!("{:?}", binary.as_bytes()),
+  };
 
-  ReleaseFault::Git(output.status, details)
+  Ok(ReleaseFault::Git(output.status, details))
 }

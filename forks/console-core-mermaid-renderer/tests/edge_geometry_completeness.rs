@@ -4,6 +4,7 @@
     feature = "diagram-agentflow"
 ))]
 
+use console_core_iteration::reject::*;
 use base64::Engine as _;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
@@ -66,7 +67,7 @@ fn geometry_contains_every_painted_edge_occurrence_for_each_flowchart_adapter() 
         let document = roxmltree::Document::parse(svg.svg()).unwrap();
         let paths = document
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-points").is_some())
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-points").is_none())
             .collect::<Vec<_>>();
         assert!(!paths.is_empty(), "{case}: actual SVG must paint edges");
         assert_eq!(

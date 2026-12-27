@@ -567,6 +567,7 @@ fn splitmix64(state: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     fn date(year: i32, month: u32, day: u32) -> CivilDate {
@@ -720,7 +721,7 @@ mod tests {
     fn compiled_system_adapter_ids_follow_the_canonical_order() {
         let expected = RuntimeCapability::ALL
             .into_iter()
-            .filter(|capability| match capability {
+            .reject(|capability| !match capability {
                 RuntimeCapability::SystemClock => cfg!(feature = "system-clock"),
                 RuntimeCapability::SystemTimeZone => cfg!(feature = "system-timezone"),
                 RuntimeCapability::SystemRandom => cfg!(feature = "system-random"),

@@ -11,3 +11,7 @@ publish = false
 [lib]
 name = "console_core_video_decoding_base_media_container_writer"
 path = "src/mux.rs"
+
+[dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }

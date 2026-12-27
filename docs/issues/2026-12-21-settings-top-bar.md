@@ -1,6 +1,6 @@
 # Settings intermittently inaccessible from the top bar
 
-Console 0.1.40 frame mapping failure reproduced · Device verification pending
+Reproduced the frame mapping failure in Console 0.1.40. Device verification is pending.
 
 On the Legion Go with Console 0.1.39 (`6907eb24`) and Hyprland, the user
 reported no response when tapping the Wi-Fi, battery or sound controls.

@@ -29,6 +29,14 @@
 //! the d-pad, jumped by a tap, scrubbed by a drag, and the three meet in one
 //! function that cannot answer one hand and forget another.
 //!
+//! **The value that function lands on is the action.** A drag, a step and a
+//! tap each leave the arguments, the step to be at, and what is asked for is
+//! the difference from the arguments last asked for, so a rocker, a repeat and
+//! the slider ask for one value. The gesture remembers the step it opened on,
+//! so cancelling it asks for that step back, and once the finger is up the
+//! arguments stay and a further press edits them. At the end of the range the
+//! press is refused, with the one sentence every hand is shown.
+//!
 //! **Up and down are never a control's.** A control lives on a row in a list,
 //! and the list is what up and down walk. So every control hands them back,
 //! with Tab and Shift-Tab, and keeps left and right -- which on this desktop
@@ -49,6 +57,7 @@
 //! wears, a knob in the colour of everything that is read -- so it reads the
 //! same on a row the highlight is standing on and on one it is not.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use console_core_color::Oklch;
 use console_core_color::palette::Wearing;
 use console_core_computer_concepts::Equality;
@@ -59,9 +68,12 @@ use console_core_shapes::{Edge, Panel, Round};
 
 pub use console_core_highlight::{Answer, Heading, Press};
 
+pub mod adjustment;
 pub mod picker;
 pub mod slider;
 pub mod switch;
+
+pub use adjustment::{AS_FAR_AS_IT_GOES, Adjustment, Arguments, Asked, Range, Way};
 
 pub use picker::{Choice, Form, Lettering, Picker};
 pub use slider::Slider;
@@ -109,7 +121,7 @@ pub(crate) fn edges(frame: Rectangle<i32>) -> Result<Edges, Never> {
 
   Ok(Edges {
     left: frame.origin.x,
-    right: frame.origin.x.saturating_add(frame.size.width.max(0)),
+    right: frame.origin.x.within_limits_add(frame.size.width.max(0)),
     top: frame.origin.y,
     wide,
     tall,
@@ -139,7 +151,7 @@ pub(crate) fn pill(frame: Rectangle<i32>, fill: Oklch) -> Result<Panel, Never> {
 }
 
 pub(crate) fn rounded(tall: u32) -> Result<Round, Never> {
-  Ok(Round(tall.saturating_div(2)))
+  Ok(Round(tall.within_limits_divide(2)))
 }
 
 pub(crate) fn whole(many: u32) -> Result<i32, Never> {

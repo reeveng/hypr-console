@@ -8,6 +8,7 @@
 //! short name it answers, and the one script it names that no character has, Katakana_Or_Hiragana,
 //! is the one with no variant.
 
+use console_core_iteration::reject::*;
 use std::collections::HashSet;
 use std::num::ParseIntError;
 
@@ -255,7 +256,7 @@ fn every_script_has_the_short_name_its_alias_gives_it() -> Result<(), Error> {
   let unnamed: Vec<Script> = Script::VARIANTS
     .iter()
     .copied()
-    .filter(|script| !seen.contains(script))
+    .reject(|script| seen.contains(script))
     .collect();
 
   match (wrong.as_slice(), unnamed.as_slice(), unclaimed.as_slice()) {

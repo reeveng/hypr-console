@@ -9,6 +9,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 extern crate alloc;
 #[cfg(test)]
 use alloc::vec;
@@ -78,7 +80,7 @@ impl Packing {
       ::core::primitive::u64::wrapping_mul(u64::from(size.width), u64::from(size.height));
     let required = area
       .checked_mul(u64::from(BYTES_PER_PIXEL))
-      .filter(|required| *required == available);
+      .reject(|required| *required != available);
 
     Ok(match (area, required) {
       (0, _) | (_, None) => Self::Mismatched,
@@ -131,7 +133,7 @@ pub struct StridedPixels {
 
 impl StridedPixels {
   pub fn packed(size: Size<u32>, bytes: Vec<u8>) -> Result<Self, Never> {
-    let stride = size.width.saturating_mul(BYTES_PER_PIXEL);
+    let stride = size.width.within_limits_multiply(BYTES_PER_PIXEL);
 
     Ok(Self {
       width: size.width,

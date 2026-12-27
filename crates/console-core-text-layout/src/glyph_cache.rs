@@ -1,3 +1,5 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CacheKeyFlags(u32);
 
@@ -94,38 +96,58 @@ impl SubpixelBin {
     let crate::SubpixelPosition(position) = Into::<crate::SubpixelPosition>::into(pos);
     let Ok(trunc) = console_core_number_conversion::toward_zero_i32(f64::from(position));
     let Ok(integer) = console_core_number_conversion::narrow_f32(f64::from(trunc));
-    let fraction = position - integer;
+    let fraction = crate::SubpixelPosition(position - integer);
 
     const SIGN_BIT: u32 = 0x8000_0000;
 
-    Ok(match position.to_bits() & SIGN_BIT {
-      SIGN_BIT => match (
-        fraction > -0.125,
-        fraction > -0.375,
-        fraction > -0.625,
-        fraction > -0.875,
-      ) {
-        (true, _, _, _) => (trunc, Self::Zero),
-        (false, true, _, _) => (trunc.saturating_sub(1), Self::Three),
-        (false, false, true, _) => (trunc.saturating_sub(1), Self::Two),
-        (false, false, false, true) => (trunc.saturating_sub(1), Self::One),
-        (false, false, false, false) => (trunc.saturating_sub(1), Self::Zero),
-      },
-      _ => match (
-        fraction < 0.125,
-        fraction < 0.375,
-        fraction < 0.625,
-        fraction < 0.875,
-      ) {
-        (true, _, _, _) => (trunc, Self::Zero),
-        (false, true, _, _) => (trunc, Self::One),
-        (false, false, true, _) => (trunc, Self::Two),
-        (false, false, false, true) => (trunc, Self::Three),
-        (false, false, false, false) => (trunc.saturating_add(1), Self::Zero),
-      },
-    })
+    match position.to_bits() & SIGN_BIT {
+      SIGN_BIT => negative_bin(trunc, fraction),
+      _ => positive_bin(trunc, fraction),
+    }
   }
+}
 
+fn negative_bin(
+  trunc: i32,
+  crate::SubpixelPosition(fraction): crate::SubpixelPosition,
+) -> Result<(i32, SubpixelBin), console_core_never::Never> {
+  Ok(
+    match (
+      fraction > -0.125,
+      fraction > -0.375,
+      fraction > -0.625,
+      fraction > -0.875,
+    ) {
+      (true, _, _, _) => (trunc, SubpixelBin::Zero),
+      (false, true, _, _) => (trunc.within_limits_subtract(1), SubpixelBin::Three),
+      (false, false, true, _) => (trunc.within_limits_subtract(1), SubpixelBin::Two),
+      (false, false, false, true) => (trunc.within_limits_subtract(1), SubpixelBin::One),
+      (false, false, false, false) => (trunc.within_limits_subtract(1), SubpixelBin::Zero),
+    },
+  )
+}
+
+fn positive_bin(
+  trunc: i32,
+  crate::SubpixelPosition(fraction): crate::SubpixelPosition,
+) -> Result<(i32, SubpixelBin), console_core_never::Never> {
+  Ok(
+    match (
+      fraction < 0.125,
+      fraction < 0.375,
+      fraction < 0.625,
+      fraction < 0.875,
+    ) {
+      (true, _, _, _) => (trunc, SubpixelBin::Zero),
+      (false, true, _, _) => (trunc, SubpixelBin::One),
+      (false, false, true, _) => (trunc, SubpixelBin::Two),
+      (false, false, false, true) => (trunc, SubpixelBin::Three),
+      (false, false, false, false) => (trunc.within_limits_add(1), SubpixelBin::Zero),
+    },
+  )
+}
+
+impl SubpixelBin {
   pub const fn as_float(&self) -> Result<f32, console_core_never::Never> {
     {
       Ok(match self {

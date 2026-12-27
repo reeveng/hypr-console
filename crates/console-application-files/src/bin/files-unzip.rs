@@ -31,14 +31,14 @@ use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Transition};
 use console_core_temporary_directories::{LocalTemporaryDirectories, create_private};
-use console_notifications::saying::Content;
+use console_notifications_client::saying::Content;
 
 #[path = "files-unzip/extraction.rs"]
 mod extraction;
 #[path = "files-unzip/seven_zip.rs"]
 mod seven_zip;
 
-use extraction::{Destination, Effect, Extraction, Failure, Renamed, Report, State};
+use extraction::{Destination, Effect, Extraction, Failure, FileTask, Renamed, Report, State};
 
 const KIND: &str = "files-unzip";
 
@@ -64,57 +64,152 @@ fn archive(words: &[String]) -> Result<PathBuf, ValidationError> {
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
+  let Ok(started) = begin(&words);
 
-  use console_operating_system_linux::program_runtime::background_job::queue::WORKER;
-  let (archive, fixed) = match (words.first().map(String::as_str), words.as_slice()) {
-    (Some(WORKER), [_, source, destination]) => {
-      let path = PathBuf::from(source);
-      let into = PathBuf::from(destination);
+  match started {
+    Start::Ready(request) => {
+      let Ok(code) = run(request);
 
-      match (path.parent(), into.parent(), into.file_name()) {
-        (Some(parent), Some(other), Some(_)) => match parent.cmp(other) {
-          std::cmp::Ordering::Equal => (path, Some(into)),
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return ExitCode::FAILURE,
-        },
-        _ => return ExitCode::FAILURE,
-      }
+      code
     }
-    _ => match archive(&words) {
-      Ok(archive) => (archive, None),
-      Err(refusal) => {
-        let Ok(code) = refusal.print();
+    Start::Stop(code) => code,
+  }
+}
 
-        return ExitCode::from(code);
-      }
+enum Start {
+  Ready(Request),
+  Stop(ExitCode),
+}
+
+struct Request {
+  archive: PathBuf,
+  fixed: Option<PathBuf>,
+  name: String,
+  folder: PathBuf,
+}
+
+fn begin(words: &[String]) -> Result<Start, Never> {
+  let Ok(found) = worker(words);
+
+  Ok(match found {
+    Worker::Job(archive, destination) => {
+      let Ok(started) = held(archive, Some(destination));
+
+      started
+    }
+    Worker::Direct => {
+      let Ok(started) = parsed(words);
+
+      started
+    }
+    Worker::Refused => Start::Stop(ExitCode::FAILURE),
+  })
+}
+
+enum Worker {
+  Job(PathBuf, PathBuf),
+  Direct,
+  Refused,
+}
+
+fn worker(words: &[String]) -> Result<Worker, Never> {
+  use console_operating_system::program_runtime::background_job::queue::WORKER;
+
+  Ok(match (words.first().map(String::as_str), words) {
+    (Some(WORKER), [_, source, destination]) => {
+      let Ok(job) = job_paths(JobPaths { source, destination });
+
+      job
+    }
+    (_, _) => Worker::Direct,
+  })
+}
+
+struct JobPaths<'a> {
+  source: &'a String,
+  destination: &'a String,
+}
+
+fn job_paths(paths: JobPaths<'_>) -> Result<Worker, Never> {
+  let source = Path::new(paths.source);
+  let destination = Path::new(paths.destination);
+
+  Ok(match (source.parent(), destination.parent(), destination.file_name()) {
+    (Some(parent), Some(other), Some(_)) => match parent.cmp(other) {
+      std::cmp::Ordering::Equal => Worker::Job(source.to_owned(), destination.to_owned()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Worker::Refused,
     },
-  };
+    (_, _, _) => Worker::Refused,
+  })
+}
 
-  let holding = match archive.parent().map(Path::to_path_buf) {
-    Some(holding) => holding,
+fn parsed(words: &[String]) -> Result<Start, Never> {
+  Ok(match archive(words) {
+    Ok(archive) => {
+      let Ok(started) = held(archive, None);
+
+      started
+    }
+    Err(refusal) => {
+      let Ok(code) = refusal.print();
+
+      Start::Stop(ExitCode::from(code))
+    }
+  })
+}
+
+fn held(archive: PathBuf, fixed: Option<PathBuf>) -> Result<Start, Never> {
+  Ok(match archive.parent().map(Path::to_path_buf) {
+    Some(folder) => {
+      let Ok(started) = named(Held { archive, fixed, folder });
+
+      started
+    }
     None => {
       eprintln!("files-unzip: {}: nothing holds this", archive.display());
-      return ExitCode::FAILURE;
-    }
-  };
 
-  let named = match archive.file_name().and_then(std::ffi::OsStr::to_str) {
-    Some(named) => named,
-    None => {
-      eprintln!("files-unzip: {}: this names no archive", archive.display());
-      return ExitCode::FAILURE;
+      Start::Stop(ExitCode::FAILURE)
     }
-  };
-  let Ok(unpacked) = unpacked(
+  })
+}
+
+struct Held {
+  archive: PathBuf,
+  fixed: Option<PathBuf>,
+  folder: PathBuf,
+}
+
+fn named(held: Held) -> Result<Start, Never> {
+  Ok(match held.archive.file_name().and_then(std::ffi::OsStr::to_str) {
+    Some(name) => Start::Ready(Request {
+      name: name.to_string(),
+      archive: held.archive,
+      fixed: held.fixed,
+      folder: held.folder,
+    }),
+    None => {
+      eprintln!(
+        "files-unzip: {}: this names no archive",
+        held.archive.display()
+      );
+
+      Start::Stop(ExitCode::FAILURE)
+    }
+  })
+}
+
+fn run(request: Request) -> Result<ExitCode, Never> {
+  let Ok(code) = unpacked(
     Source {
-      fixed: fixed.as_deref(),
-      archive: &archive,
-      name: named,
-      folder: &holding,
+      fixed: request.fixed.as_deref(),
+      archive: &request.archive,
+      name: &request.name,
+      folder: &request.folder,
     },
-    |archive_2, staging| LocalPrograms::run(seven_zip::unpack(archive_2, staging)),
+    |archive, staging| LocalPrograms::run(seven_zip::unpack(archive, staging)),
   );
 
-  unpacked
+  Ok(code)
 }
 
 struct Source<'a> {
@@ -136,38 +231,56 @@ fn unpacked<E: std::fmt::Display>(
     },
     None,
   );
-  let ended = console_core_iteration::iterate(first, |turn| {
-    let Transition { state, effects } = turn;
-    let mut received = None;
+  let ended = console_core_iteration::iterate(first, |turn| step(&source, turn, &extract));
 
-    for effect in effects {
-      let Ok(report) = perform(&source, effect, &extract);
+  finished(ended)
+}
 
-      match report {
-        Some(outcome) => received = Some(outcome),
-        None => {}
-      }
+fn step<'a, E: std::fmt::Display>(
+  source: &Source<'_>,
+  turn: Transition<State<'a>, Effect>,
+  extract: &impl Fn(&Path, &Path) -> Result<(), E>,
+) -> Result<Step<Transition<State<'a>, Effect>, ExitCode>, Never> {
+  let Transition { state, effects } = turn;
+  let mut received = None;
+
+  for effect in effects {
+    let Ok(report) = perform(source, effect, extract);
+
+    match report {
+      Some(outcome) => received = Some(outcome),
+      None => {}
     }
+  }
 
-    Ok(match (state, received) {
-      (State::Finished(code), _) => Step::Halt(code),
-      (waiting, Some(report)) => {
-        let Ok(next) = Extraction::transition(waiting, report);
+  advanced(state, received)
+}
 
-        Step::Again(next)
-      }
-      (_, None) => {
-        eprintln!("files-unzip: extraction did not finish");
+fn advanced(
+  state: State<'_>,
+  received: Option<Report>,
+) -> Result<Step<Transition<State<'_>, Effect>, ExitCode>, Never> {
+  Ok(match (state, received) {
+    (State::Finished(code), _) => Step::Halt(code),
+    (waiting, Some(report)) => {
+      let Ok(next) = Extraction::transition(waiting, report);
 
-        Step::Halt(ExitCode::FAILURE)
-      }
-    })
-  });
+      Step::Again(next)
+    }
+    (_, None) => {
+      eprintln!("files-unzip: extraction did not finish");
 
+      Step::Halt(ExitCode::FAILURE)
+    }
+  })
+}
+
+fn finished(ended: Result<ExitCode, impl std::fmt::Display>) -> Result<ExitCode, Never> {
   Ok(match ended {
     Ok(code) => code,
     Err(fault) => {
       eprintln!("files-unzip: {fault}");
+
       ExitCode::FAILURE
     }
   })
@@ -176,73 +289,106 @@ fn unpacked<E: std::fmt::Display>(
 fn perform<E: std::fmt::Display>(
   archive: &Source<'_>,
   effect: Effect,
-  extract: impl Fn(&Path, &Path) -> Result<(), E>,
+  extract: &impl Fn(&Path, &Path) -> Result<(), E>,
 ) -> Result<Option<Report>, Never> {
-  Ok(match effect {
-    Effect::Reserve => Some(Report::Reserved(staging_in(archive.folder))),
-    Effect::Extract(staging) => {
-      let contents = staging.join(extraction::CONTENTS);
-      let extracted = LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(
-        &contents,
-      ))
-      .map_err(|fault| fault.to_string())
-      .and_then(|()| extract(archive.archive, &contents).map_err(|fault| fault.to_string()));
+  match effect {
+    Effect::File(task) => file_report(archive, task, extract).map(Some),
+    Effect::Notify(failure) => {
+      let Ok(()) = told(archive, failure);
 
-      Some(Report::Extracted(extracted))
+      Ok(None)
     }
-    Effect::Inspect(staging) => {
+  }
+}
+
+fn file_report<E: std::fmt::Display>(
+  archive: &Source<'_>,
+  task: FileTask,
+  extract: &impl Fn(&Path, &Path) -> Result<(), E>,
+) -> Result<Report, Never> {
+  Ok(match task {
+    FileTask::Reserve => Report::Reserved(staging_in(archive.folder)),
+    FileTask::Extract(staging) => Report::Extracted(run_extract(archive, &staging, extract)),
+    FileTask::Inspect(staging) => {
       let Ok(entries) = inside(&staging);
 
-      Some(Report::Inspected(entries))
+      Report::Inspected(entries)
     }
-    Effect::Publish {
+    FileTask::Publish {
       source,
       destination,
     } => {
-      let target = match archive.fixed {
-        Some(fixed) => fixed,
-        None => &destination,
-      };
-      let outcome = match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(
-        &source, target,
-      )) {
-        Ok(()) => Renamed::Published,
-        Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
-          core::cmp::Ordering::Equal => match archive.fixed {
-            None => Renamed::Occupied,
-            Some(path) => Renamed::Failed(format!("{} already exists", path.display())),
-          },
-          core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
-            Renamed::Failed(format!("{}: {fault}", destination.display()))
-          }
-        },
-      };
+      let Ok(renamed) = publish_name(archive, &source, &destination);
 
-      Some(Report::Renamed(outcome))
+      Report::Renamed(renamed)
     }
-    Effect::Notify(failure) => {
-      let Ok(()) = match failure {
-        Failure::Detail(why) => notify_failure(archive.name, Why(&why)),
-        Failure::Full => {
-          console_notifications::LocalNotifications::run(console_notifications::saying::report(
-            console_notifications::Application("Files"),
-            KIND,
-            Content {
-              summary: archive.name,
-              body: FULL,
-            },
-          ))
-        }
-      };
-
-      None
-    }
-    Effect::Clean(staging) => {
+    FileTask::Clean(staging) => {
       let Ok(()) = clean(&staging);
 
-      Some(Report::Cleaned)
+      Report::Cleaned
     }
   })
+}
+
+fn run_extract<E: std::fmt::Display>(
+  archive: &Source<'_>,
+  staging: &Path,
+  extract: &impl Fn(&Path, &Path) -> Result<(), E>,
+) -> Result<(), Failure> {
+  let contents = staging.join(extraction::CONTENTS);
+
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(&contents))
+    .map_err(|fault| Failure::Detail(fault.to_string()))?;
+
+  extract(archive.archive, &contents).map_err(|fault| Failure::Detail(fault.to_string()))
+}
+
+fn publish_name(
+  archive: &Source<'_>,
+  source: &Path,
+  destination: &Path,
+) -> Result<Renamed, Never> {
+  let target = match archive.fixed {
+    Some(fixed) => fixed,
+    None => destination,
+  };
+
+  match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(source, target)) {
+    Ok(()) => Ok(Renamed::Published),
+    Err(fault) => rename_fault(archive, destination, fault),
+  }
+}
+
+fn rename_fault(
+  archive: &Source<'_>,
+  destination: &Path,
+  fault: io::Error,
+) -> Result<Renamed, Never> {
+  Ok(match fault.kind().cmp(&ErrorKind::AlreadyExists) {
+    core::cmp::Ordering::Equal => match archive.fixed {
+      None => Renamed::Occupied,
+      Some(path) => Renamed::Failed(format!("{} already exists", path.display())),
+    },
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+      Renamed::Failed(format!("{}: {fault}", destination.display()))
+    }
+  })
+}
+
+fn told(archive: &Source<'_>, failure: Failure) -> Result<(), Never> {
+  match failure {
+    Failure::Detail(why) => notify_failure(archive.name, Why(&why)),
+    Failure::Full => {
+      console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+        console_notifications_client::Application("Files"),
+        KIND,
+        Content {
+          summary: archive.name,
+          body: FULL,
+        },
+      ))
+    }
+  }
 }
 
 fn clean(staging: &Path) -> Result<(), Never> {
@@ -266,20 +412,33 @@ fn staging_in(holding: &Path) -> io::Result<PathBuf> {
 
   for attempt in 1..=unzipping::TRIES {
     let label = format!("{process}-{attempt}");
-    let Ok(named) = unzipping::while_unpacking(&label);
-    let child = ChildName::new(&named).map_err(io::Error::other)?;
-    let candidate = holding.join(child);
+    let made = candidate(holding, &label)?;
 
-    match LocalTemporaryDirectories::run(create_private(&candidate)) {
-      Ok(()) => return Ok(candidate),
-      Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
-        ::core::cmp::Ordering::Equal => {}
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-      },
+    match made {
+      Some(path) => return Ok(path),
+      None => {}
     }
   }
 
   Err(io::Error::from(ErrorKind::AlreadyExists))
+}
+
+fn candidate(holding: &Path, label: &str) -> io::Result<Option<PathBuf>> {
+  let Ok(named) = unzipping::while_unpacking(label);
+  let child = ChildName::new(&named).map_err(io::Error::other)?;
+  let path = holding.join(child);
+
+  match LocalTemporaryDirectories::run(create_private(&path)) {
+    Ok(()) => Ok(Some(path)),
+    Err(fault) => collision(fault),
+  }
+}
+
+fn collision(fault: io::Error) -> io::Result<Option<PathBuf>> {
+  match fault.kind().cmp(&ErrorKind::AlreadyExists) {
+    ::core::cmp::Ordering::Equal => Ok(None),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
+  }
 }
 
 fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
@@ -312,8 +471,8 @@ fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
 struct Why<'a>(&'a str);
 
 fn notify_failure(named: &str, why: Why<'_>) -> Result<(), Never> {
-  console_notifications::LocalNotifications::run(console_notifications::saying::report(
-    console_notifications::Application("Files"),
+  console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+    console_notifications_client::Application("Files"),
     KIND,
     Content {
       summary: &format!("Couldn't unzip {named}"),
@@ -329,21 +488,42 @@ mod tests {
 
   #[test]
   fn extraction_keeps_existing_names_and_publishes_native_children() -> io::Result<()> {
-    let scratch = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let scratch = scratch_dir()?;
+    two_stagings(&scratch)?;
+    let code = publish_native(&scratch)?;
+    assert_eq!(code, ExitCode::SUCCESS);
+    confirm(&scratch)?;
+    let _removed = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      scratch,
+    ))?;
+
+    Ok(())
+  }
+
+  fn scratch_dir() -> io::Result<PathBuf> {
+    console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::private("files-unzip"),
     )
-    .map_err(io::Error::other)?;
-    let first = staging_in(&scratch)?;
-    let second = staging_in(&scratch)?;
+    .map_err(io::Error::other)
+  }
+
+  fn two_stagings(scratch: &Path) -> io::Result<()> {
+    let first = staging_in(scratch)?;
+    let second = staging_in(scratch)?;
     assert_ne!(first, second);
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    let _first = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       first,
     ))?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    let _second = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       second,
     ))?;
+
+    Ok(())
+  }
+
+  fn publish_native(scratch: &Path) -> io::Result<ExitCode> {
     let existing = scratch.join("Archive");
-    console_core_atomic_writes::LocalFiles::run(
+    let _linked = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::symbolic_link("does not exist", &existing),
     )?;
     let name = OsString::from_vec(b"wrapper-\xff".to_vec());
@@ -352,38 +532,41 @@ mod tests {
         fixed: None,
         archive: Path::new("Archive.zip"),
         name: "Archive.zip",
-        folder: &scratch,
+        folder: scratch,
       },
-      |_, staging| {
-        let child = ChildName::new(&name).map_err(|fault| fault.to_string())?;
-        let wrapper = staging.join(child);
-        console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::create_directory(&wrapper),
-        )
-        .map_err(|fault| fault.to_string())?;
-        LocalFiles::run(console_core_atomic_writes::whole(
-          &wrapper.join("contents"),
-          b"unpacked",
-        ))
-        .map_err(|fault| fault.to_string())
-      },
+      |_, staging| plant(staging, &name),
     );
-    assert_eq!(code, ExitCode::SUCCESS);
+
+    Ok(code)
+  }
+
+  fn plant(staging: &Path, name: &OsString) -> io::Result<()> {
+    let child = ChildName::new(name).map_err(io::Error::other)?;
+    let wrapper = staging.join(child);
+    let _made = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&wrapper),
+    )?;
+
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &wrapper.join("contents"),
+      b"unpacked",
+    ))
+    .map_err(io::Error::other)
+  }
+
+  fn confirm(scratch: &Path) -> io::Result<()> {
     let dir = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(&scratch),
+      console_core_atomic_writes::filesystem::read_directory(scratch),
     )?;
     assert_eq!(dir.count(), 2);
     let existing_link = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_link(existing),
+      console_core_atomic_writes::filesystem::read_link(scratch.join("Archive")),
     )?;
     let bytes = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(scratch.join("Archive 2/contents")),
     )?;
     assert_eq!(existing_link, Path::new("does not exist"));
     assert_eq!(bytes, b"unpacked");
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      scratch,
-    ))?;
 
     Ok(())
   }

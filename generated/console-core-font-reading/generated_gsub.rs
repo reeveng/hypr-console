@@ -108,28 +108,28 @@ impl<'a> Gsub<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn script_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feature_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.script_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lookup_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.feature_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -141,7 +141,7 @@ impl<'a> Gsub<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -494,21 +494,21 @@ impl<'a> SingleSubstFormat1<'a> {
 
     pub fn subst_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.subst_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn delta_glyph_id_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -628,21 +628,21 @@ impl<'a> SingleSubstFormat2<'a> {
 
     pub fn subst_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.subst_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -653,7 +653,7 @@ impl<'a> SingleSubstFormat2<'a> {
         let Ok(value_9) = transforms::to_u64(glyph_count);
 
         let end =
-            start.saturating_add(value_9.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+            start.within_limits_add(value_9.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -766,21 +766,21 @@ impl<'a> MultipleSubstFormat1<'a> {
 
     pub fn subst_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.subst_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn sequence_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -791,7 +791,7 @@ impl<'a> MultipleSubstFormat1<'a> {
         let Ok(value_11) = transforms::to_u64(sequence_count);
 
         let end =
-            start.saturating_add(value_11.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_11.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -889,7 +889,7 @@ impl<'a> Sequence<'a> {
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -900,7 +900,7 @@ impl<'a> Sequence<'a> {
         let Ok(value_14) = transforms::to_u64(glyph_count);
 
         let end =
-            start.saturating_add(value_14.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+            start.within_limits_add(value_14.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1023,21 +1023,21 @@ impl<'a> AlternateSubstFormat1<'a> {
 
     pub fn subst_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.subst_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn alternate_set_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1047,7 +1047,7 @@ impl<'a> AlternateSubstFormat1<'a> {
         let start = previous.end;
         let Ok(value_17) = transforms::to_u64(alternate_set_count);
 
-        let end = start.saturating_add(value_17.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_17.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1145,7 +1145,7 @@ impl<'a> AlternateSet<'a> {
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1156,7 +1156,7 @@ impl<'a> AlternateSet<'a> {
         let Ok(value_20) = transforms::to_u64(glyph_count);
 
         let end =
-            start.saturating_add(value_20.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+            start.within_limits_add(value_20.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1279,21 +1279,21 @@ impl<'a> LigatureSubstFormat1<'a> {
 
     pub fn subst_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.subst_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn ligature_set_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1303,7 +1303,7 @@ impl<'a> LigatureSubstFormat1<'a> {
         let start = previous.end;
         let Ok(value_23) = transforms::to_u64(ligature_set_count);
 
-        let end = start.saturating_add(value_23.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_23.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1407,7 +1407,7 @@ impl<'a> LigatureSet<'a> {
 
     pub fn ligature_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1418,7 +1418,7 @@ impl<'a> LigatureSet<'a> {
         let Ok(value_26) = transforms::to_u64(ligature_count);
 
         let end =
-            start.saturating_add(value_26.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_26.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1518,14 +1518,14 @@ impl<'a> Ligature<'a> {
 
     pub fn ligature_glyph_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(GlyphId16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(GlyphId16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn component_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ligature_glyph_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1535,8 +1535,8 @@ impl<'a> Ligature<'a> {
         let start = previous.end;
         let Ok(value_29) = transforms::subtract(component_count, 1_u64);
 
-        let end = start.saturating_add(value_29
-                .saturating_mul(GlyphId16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_29
+                .within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1665,21 +1665,21 @@ impl<'a, T> ExtensionSubstFormat1<'a, T> {
 
     pub fn subst_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn extension_lookup_type_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.subst_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn extension_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.extension_lookup_type_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1942,21 +1942,21 @@ impl<'a> ReverseChainSingleSubstFormat1<'a> {
 
     pub fn subst_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.subst_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn backtrack_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1966,14 +1966,14 @@ impl<'a> ReverseChainSingleSubstFormat1<'a> {
         let start = previous.end;
         let Ok(value_34) = transforms::to_u64(backtrack_glyph_count);
 
-        let end = start.saturating_add(value_34.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_34.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn lookahead_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.backtrack_coverage_offsets_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1983,14 +1983,14 @@ impl<'a> ReverseChainSingleSubstFormat1<'a> {
         let start = previous.end;
         let Ok(value_35) = transforms::to_u64(lookahead_glyph_count);
 
-        let end = start.saturating_add(value_35.saturating_mul(Offset16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_35.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lookahead_coverage_offsets_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -2001,7 +2001,7 @@ impl<'a> ReverseChainSingleSubstFormat1<'a> {
         let Ok(value_36) = transforms::to_u64(glyph_count);
 
         let end =
-            start.saturating_add(value_36.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+            start.within_limits_add(value_36.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

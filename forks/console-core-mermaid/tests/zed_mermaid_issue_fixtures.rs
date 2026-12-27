@@ -1,5 +1,7 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
+
 #[cfg(feature = "png")]
 use merman::PngRequest;
 use merman::model::MAX_DIAGRAM_NESTING_DEPTH;
@@ -83,7 +85,7 @@ fn fallback_content<'a, 'input>(group: roxmltree::Node<'a, 'input>) -> roxmltree
     let mut definitions = group
         .document()
         .descendants()
-        .filter(|node| node.attribute("id") == Some(id));
+        .reject(|node| node.attribute("id") != Some(id));
     let content = definitions.next().expect("fallback href must resolve");
     assert!(
         definitions.next().is_none(),
@@ -101,7 +103,7 @@ fn fallback_text_style(svg: &str, label: &str) -> String {
     let document = roxmltree::Document::parse(svg).expect("resvg-safe output should be XML");
     document
         .descendants()
-        .filter(|group| group.attribute("data-merman-foreignobject") == Some("fallback"))
+        .reject(|group| group.attribute("data-merman-foreignobject") != Some("fallback"))
         .flat_map(|group| fallback_content(group).descendants())
         .find(|node| {
             node.has_tag_name("text") && node.text().is_some_and(|text| text.trim() == label)
@@ -196,11 +198,11 @@ fn zed_issue_fixtures_render_typed_resvg_safe() {
         let document = roxmltree::Document::parse(&svg).expect("resvg-safe output should be XML");
         let wrapped_labels: Vec<_> = document
             .descendants()
-            .filter(|node| node.attribute("data-merman-foreignobject") == Some("fallback"))
+            .reject(|node| node.attribute("data-merman-foreignobject") != Some("fallback"))
             .map(|group| {
                 let rows: Vec<_> = fallback_content(group)
                     .descendants()
-                    .filter(|node| node.has_tag_name("text"))
+                    .reject(|node| !node.has_tag_name("text"))
                     .map(|node| node.text().unwrap_or(""))
                     .collect();
                 (rows.concat(), rows.join(" "))
@@ -291,16 +293,16 @@ fn zed_resvg_safe_flowchart_fallback_soft_wraps_html_node_labels() {
 
         let rows = fallback_content(group)
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .map(|node| {
                 node.descendants()
-                    .filter(|descendant| descendant.is_text())
-                    .filter_map(|descendant| descendant.text())
+                    .reject(|descendant| !descendant.is_text())
+                    .flat_map(|descendant| descendant.text())
                     .flat_map(str::split_whitespace)
                     .collect::<Vec<_>>()
                     .join(" ")
             })
-            .filter(|row| !row.is_empty())
+            .reject(|row| row.is_empty())
             .collect::<Vec<_>>();
         (rows.len() > 1 && rows.join(" ") == expected).then_some(rows)
     });

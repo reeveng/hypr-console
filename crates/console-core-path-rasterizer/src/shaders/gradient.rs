@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 
@@ -263,7 +264,7 @@ fn gradient_bands(
   let Ok(color) = colorspace.expand_color(first.color);
   let mut left = GradientColor::from(color);
   let mut start = first.position;
-  let mut bands = Vec::with_capacity(stops.len().saturating_add(1));
+  let mut bands = Vec::with_capacity(stops.len().within_limits_add(1));
   bands.push(GradientBand {
     start: NormalizedF32::ZERO,
     coeffs: GradientCoefficients {

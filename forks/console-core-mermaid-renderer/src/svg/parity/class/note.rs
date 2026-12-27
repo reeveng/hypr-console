@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::entities::decode_entities_minimal_cow;
 use crate::model::{Bounds, LayoutNode};
 use crate::text::{MERMAID_CREATE_TEXT_DEFAULT_WIDTH_PX, TextMeasurer, TextStyle};
@@ -282,7 +283,7 @@ pub(super) fn render_class_note_node<O: SvgOutput>(
             Some(&note_label_style_2),
             crate::text::SvgTextEntityMode::DecodedModel,
         )
-        .filter(|style| !style.is_empty());
+        .reject(|style| style.is_empty());
         out.push_str("</g></g></g>");
 
         if ctx.capture_text_facts {

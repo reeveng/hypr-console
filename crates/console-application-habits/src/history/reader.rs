@@ -1,6 +1,8 @@
 //! Read SQLite using the desktop's existing system tool. A private snapshot
 //! lets a browser keep its exclusive SQLite lock while still recording visits.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use std::cmp::Ordering;
@@ -76,10 +78,17 @@ impl LocalHistory {
   pub(super) fn run<Value, Error>(
     effect: impl Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    effect.run(&mut Self {
-      files: LocalFiles,
-      programs: LocalPrograms,
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub(super) fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| {
+      Ok(Self {
+        files: LocalFiles,
+        programs: LocalPrograms,
+      })
+    }
   }
 }
 
@@ -166,8 +175,8 @@ fn query(family: Family, bounds: Bounds) -> Result<String, Never> {
   };
   let scale = |seconds: u64| {
     seconds
-      .saturating_mul(MICROS_PER_SECOND)
-      .saturating_add(epoch)
+      .within_limits_multiply(MICROS_PER_SECOND)
+      .within_limits_add(epoch)
   };
   let today = scale(bounds.today);
   let week = scale(bounds.week);
@@ -214,7 +223,7 @@ fn run(
     Some(0) => output
       .stdout
       .split(|byte| *byte == b'\n')
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .map(decode)
       .collect(),
     Some(_) | None => match std::str::from_utf8(&output.stderr) {

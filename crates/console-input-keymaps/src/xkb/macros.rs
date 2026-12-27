@@ -39,9 +39,11 @@ macro_rules! keyed_bitfield {
 
             impl Display for $name {
                 fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+                    use console_core_iteration::Reject;
+
                     let held = self.0;
                     let names = [$((Self::$ident, stringify!($s)),)*];
-                    let mut set = names.into_iter().filter(|&(mask, _)| held & mask.0 != 0).map(|(_, name)| name);
+                    let mut set = names.into_iter().reject(|&(mask, _)| held & mask.0 == 0).map(|(_, name)| name);
 
                     match held {
                         0 => f.write_str("none"),

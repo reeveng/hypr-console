@@ -1,5 +1,6 @@
 //! A floating window gesture produces geometry requests from pointer motion.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle};
 use console_core_state_machine::Never;
@@ -71,21 +72,21 @@ impl<Button: Copy + Eq> Drag<Button> {
 
 impl<Button> Grab<Button> {
   fn updated(&self, at: Point<i32>) -> Result<Rectangle<i32>, Never> {
-    let dx = at.x.saturating_sub(self.at.x);
-    let dy = at.y.saturating_sub(self.at.y);
+    let dx = at.x.within_limits_subtract(self.at.x);
+    let dy = at.y.within_limits_subtract(self.at.y);
     let mut area = self.area;
 
     match self.gesture {
       Gesture::Move => {
-        area.origin.x = self.area.origin.x.saturating_add(dx);
-        area.origin.y = self.area.origin.y.saturating_add(dy);
+        area.origin.x = self.area.origin.x.within_limits_add(dx);
+        area.origin.y = self.area.origin.y.within_limits_add(dy);
       }
       Gesture::Resize => {
         let Ok(end) = self.bounds.end();
-        let width = end.x.saturating_sub(self.area.origin.x).max(1);
-        let height = end.y.saturating_sub(self.area.origin.y).max(1);
-        area.size.width = self.area.size.width.saturating_add(dx).clamp(1, width);
-        area.size.height = self.area.size.height.saturating_add(dy).clamp(1, height);
+        let width = end.x.within_limits_subtract(self.area.origin.x).max(1);
+        let height = end.y.within_limits_subtract(self.area.origin.y).max(1);
+        area.size.width = self.area.size.width.within_limits_add(dx).clamp(1, width);
+        area.size.height = self.area.size.height.within_limits_add(dy).clamp(1, height);
       }
     }
 

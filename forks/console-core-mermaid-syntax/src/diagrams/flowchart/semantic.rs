@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::sanitize::sanitize_text;
 use crate::utils::format_url;
 use crate::{Error, MermaidConfig, OperationControl, OperationControlResult, Result};
@@ -81,7 +83,7 @@ impl<'a> FlowchartSemanticContext<'a> {
                 };
 
                 active_subgraphs.insert(subgraph.id.clone(), owner_3);
-                next_built_subgraph_index = next_built_subgraph_index.saturating_add(1);
+                next_built_subgraph_index = next_built_subgraph_index.within_limits_add(1);
                 continue;
             };
 
@@ -230,7 +232,7 @@ impl<'a> FlowchartSemanticContext<'a> {
                                                 self.diagram_type.to_string(),
                                                 format!(
                                                     "The index {i} for linkStyle is out of bounds. Valid indices for linkStyle are between 0 and {}. (Help: Ensure that the index is within the range of existing edges.)",
-                                                    next_built_edge_index.saturating_sub(1)
+                                                    next_built_edge_index.within_limits_subtract(1)
                                                 ),
                                             )));
                                         }
@@ -259,7 +261,7 @@ impl<'a> FlowchartSemanticContext<'a> {
                                             self.diagram_type.to_string(),
                                             format!(
                                                 "The index {i} for linkStyle is out of bounds. Valid indices for linkStyle are between 0 and {}. (Help: Ensure that the index is within the range of existing edges.)",
-                                                next_built_edge_index.saturating_sub(1)
+                                                next_built_edge_index.within_limits_subtract(1)
                                             ),
                                         )));
                                     }
@@ -813,7 +815,7 @@ impl<'a> FlowchartSemanticContext<'a> {
                         {
                             match value_2
                                 .as_f64()
-                                .filter(|step| super::FlowEdge::is_valid_step(*step)) {
+                                .reject(|step| !super::FlowEdge::is_valid_step(*step)) {
                                 Some(step) => {
                                     edge.step = Some(step);
                                 },

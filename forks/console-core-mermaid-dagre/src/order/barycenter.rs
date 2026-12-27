@@ -2,6 +2,8 @@
 //!
 //! Ported from Dagre's `barycenter`, `resolveConflicts`, and `sortSubgraph` helpers.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{OrderEdgeWeight, OrderNodeLabel};
 use crate::graphlib::Graph;
 use console_core_perfect_hash::collections::FixedMap as HashMap;
@@ -196,7 +198,7 @@ where
 
         for w_ix in outs {
             conflicts[w_ix].ins.push(v_ix);
-            conflicts[w_ix].indegree = conflicts[w_ix].indegree.saturating_sub(1);
+            conflicts[w_ix].indegree = conflicts[w_ix].indegree.within_limits_subtract(1);
 
             match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(conflicts[w_ix].indegree), &::core::convert::identity(0)); _explicit_ordering } {
                 ::core::cmp::Ordering::Equal => {
@@ -686,7 +688,7 @@ where
                 let barycenters = barycenter(g, &movable);
                 let child_ids = barycenters
                     .iter()
-                    .filter(|entry| !g.children(&entry.v).is_empty())
+                    .reject(|entry| g.children(&entry.v).is_empty())
                     .map(|entry| entry.v.clone())
                     .collect::<Vec<_>>();
 

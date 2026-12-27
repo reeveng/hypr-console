@@ -13,6 +13,8 @@
 //! is what the reader did before it came under the rules. Writing a whole entry
 //! is the muxer's, which waits in `forks/` for a rewrite of its own.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{format, string::String, vec, vec::Vec};
 
@@ -251,7 +253,7 @@ impl AvcConfig {
     let compatibility = cursor.u8()?;
     let level = cursor.u8()?;
     let lengths = cursor.u8()?;
-    let length_size = (lengths & 3).saturating_add(1);
+    let length_size = (lengths & 3).within_limits_add(1);
     let sets = cursor.u8()?;
     let sps = parameter_sets(&mut cursor, u16::from(sets & 0x1F))?;
     let sets_2 = cursor.u8()?;
@@ -274,7 +276,7 @@ impl AvcConfig {
     let Ok(pictures) = fitted::<_, u8>(self.pps.len().min(255));
     let mut record = vec![1, self.profile, self.compatibility, self.level];
 
-    record.push(0xFC | self.length_size.clamp(1, 4).saturating_sub(1));
+    record.push(0xFC | self.length_size.clamp(1, 4).within_limits_subtract(1));
     record.push(0xE0 | sets);
 
     for set in self.sps.iter().take(31) {
@@ -379,13 +381,13 @@ impl HevcConfig {
       min_spatial_segmentation_idc: segmentation & 0x0FFF,
       parallelism_type: parallelism & 3,
       chroma_format_idc: chroma & 3,
-      bit_depth_luma: (luma_depth & 7).saturating_add(8),
-      bit_depth_chroma: (chroma_depth & 7).saturating_add(8),
+      bit_depth_luma: (luma_depth & 7).within_limits_add(8),
+      bit_depth_chroma: (chroma_depth & 7).within_limits_add(8),
       avg_frame_rate,
       constant_frame_rate: layering.wrapping_shr(6),
       num_temporal_layers: layering.wrapping_shr(3) & 7,
       temporal_id_nested: layering & 4 != 0,
-      length_size: (layering & 3).saturating_add(1),
+      length_size: (layering & 3).within_limits_add(1),
       arrays,
     })
   }
@@ -396,7 +398,7 @@ impl HevcConfig {
       | (self.general_profile_idc & 0x1F);
     let Ok(high) = wrapped::<_, u16>(self.general_constraint_indicator_flags.wrapping_shr(32));
     let Ok(low) = wrapped::<_, u32>(self.general_constraint_indicator_flags);
-    let length = self.length_size.clamp(1, 4).saturating_sub(1);
+    let length = self.length_size.clamp(1, 4).within_limits_subtract(1);
     let layering = self.constant_frame_rate.wrapping_shl(6)
       | (self.num_temporal_layers & 7).wrapping_shl(3)
       | u8::from(self.temporal_id_nested).wrapping_shl(2)
@@ -412,8 +414,8 @@ impl HevcConfig {
       .extend_from_slice(&(0xF000 | (self.min_spatial_segmentation_idc & 0x0FFF)).to_be_bytes());
     record.push(0xFC | (self.parallelism_type & 3));
     record.push(0xFC | (self.chroma_format_idc & 3));
-    record.push(0xF8 | (self.bit_depth_luma.saturating_sub(8) & 7));
-    record.push(0xF8 | (self.bit_depth_chroma.saturating_sub(8) & 7));
+    record.push(0xF8 | (self.bit_depth_luma.within_limits_subtract(8) & 7));
+    record.push(0xF8 | (self.bit_depth_chroma.within_limits_subtract(8) & 7));
     record.extend_from_slice(&self.avg_frame_rate.to_be_bytes());
     record.push(layering);
     record.push(arrays);
@@ -437,7 +439,7 @@ impl HevcConfig {
       self
         .arrays
         .iter()
-        .filter(|array| array.nal_type == nal_type)
+        .reject(|array| array.nal_type != nal_type)
         .flat_map(|array| array.nalus.iter().map(Vec::as_slice))
         .collect(),
     )
@@ -652,7 +654,7 @@ fn audio_specific_config(asc: &[u8]) -> Result<Option<(u8, u32, u8)>, BitError> 
       let extended = reader.read_bits(6)?;
       let Ok(extended_2) = fitted::<u32, u8>(extended);
 
-      extended_2.saturating_add(32)
+      extended_2.within_limits_add(32)
     }
     named => named,
   };
@@ -698,7 +700,7 @@ impl PcmConfig {
     Ok(
       u32::from(self.bits)
         .div_ceil(8)
-        .saturating_mul(self.channels.max(1)),
+        .within_limits_multiply(self.channels.max(1)),
     )
   }
 }
@@ -797,8 +799,8 @@ fn stream_info(packed: &[u8]) -> Result<StreamInfo, BitError> {
 
   Ok(StreamInfo {
     sample_rate,
-    channels: channels_2.saturating_add(1),
-    bits_per_sample: bits_2.saturating_add(1),
+    channels: channels_2.within_limits_add(1),
+    bits_per_sample: bits_2.within_limits_add(1),
     total_samples,
   })
 }
@@ -862,9 +864,9 @@ impl TimecodeConfig {
 }
 
 fn dropped_frames_restored(frame: u64, rate: NonZeroU64) -> Result<u64, Never> {
-  let dropped = rate.get().div_euclid(30).saturating_mul(2);
-  let per_minute = rate.get().saturating_mul(60).saturating_sub(dropped);
-  let per_ten = per_minute.saturating_mul(10).saturating_add(dropped);
+  let dropped = rate.get().div_euclid(30).within_limits_multiply(2);
+  let per_minute = rate.get().within_limits_multiply(60).within_limits_subtract(dropped);
+  let per_ten = per_minute.within_limits_multiply(10).within_limits_add(dropped);
 
   let (tens, within) = match (frame.checked_div(per_ten), frame.checked_rem(per_ten)) {
     (Some(tens), Some(within)) => (tens, within),
@@ -873,8 +875,8 @@ fn dropped_frames_restored(frame: u64, rate: NonZeroU64) -> Result<u64, Never> {
 
   let later_minutes = match ::core::cmp::PartialOrd::partial_cmp(&(within), &(dropped)) {
     Some(::core::cmp::Ordering::Greater) => {
-      match within.saturating_sub(dropped).checked_div(per_minute) {
-        Some(minutes) => dropped.saturating_mul(minutes),
+      match within.within_limits_subtract(dropped).checked_div(per_minute) {
+        Some(minutes) => dropped.within_limits_multiply(minutes),
         None => 0,
       }
     }
@@ -883,8 +885,8 @@ fn dropped_frames_restored(frame: u64, rate: NonZeroU64) -> Result<u64, Never> {
 
   Ok(
     frame
-      .saturating_add(dropped.saturating_mul(9).saturating_mul(tens))
-      .saturating_add(later_minutes),
+      .within_limits_add(dropped.within_limits_multiply(9).within_limits_multiply(tens))
+      .within_limits_add(later_minutes),
   )
 }
 
@@ -1134,7 +1136,7 @@ fn timecode_entry(opened: Opened<'_>, mut cursor: Cursor<'_>) -> Result<SampleEn
   let Ok(rest) = cursor.rest();
   let Ok(children) = whole_boxes(rest);
 
-  for child in children.filter(|child| child.kind == *b"name") {
+  for child in children.reject(|child| child.kind != *b"name") {
     match child.payload {
       [high, low, _, _, text @ ..] => {
         let Ok(length) = index(u16::from_be_bytes([*high, *low]));

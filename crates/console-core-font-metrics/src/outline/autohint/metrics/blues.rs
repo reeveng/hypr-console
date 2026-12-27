@@ -1,5 +1,7 @@
 //! Latin blue values.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_font_reading::array::FontSlice;
 
 use super::{
@@ -43,10 +45,9 @@ impl BlueZones {
     self,
     other: Self,
   ) -> core::result::Result<crate::explicit_answers::Membership, console_core_never::Never> {
-    Ok(match other.0 & !self.0 {
-      0 => crate::explicit_answers::Membership::Included,
-      _ => crate::explicit_answers::Membership::Excluded,
-    })
+    use console_core_computer_concepts::BitMask;
+
+    BitMask(self.0).contains(BitMask(other.0))
   }
 
   #[must_use]
@@ -278,11 +279,11 @@ fn compute_default_blues(
 
       'inner_for_3: for (glyph, y_offset) in shaped_cluster
         .iter()
-        .filter(|g| {
+        .reject(|g| {
           let Ok(id_u32) = g.id.to_u32();
-          id_u32 != 0
+          id_u32 == 0
         })
-        .filter_map(|g| {
+        .flat_map(|g| {
           let Ok(glyphs_value) = glyphs.get(g.id);
           let glyph = glyphs_value?;
           Some((glyph, g.y_offset))
@@ -435,11 +436,11 @@ fn compute_cjk_blues(
 
       'over_glyph_3: for glyph in shaped_cluster
         .iter()
-        .filter(|g| {
+        .reject(|g| {
           let Ok(id_u32) = g.id.to_u32();
-          id_u32 != 0
+          id_u32 == 0
         })
-        .filter_map(|g| {
+        .flat_map(|g| {
           let Ok(explicit_value) = glyphs.get(g.id);
           explicit_value
         })
@@ -567,7 +568,7 @@ pub(super) fn cycle_forward<T>(
   let Ok(len) = console_core_number_conversion::fixed_index(items.len());
   let start_2 = start.wrapping_add(1);
 
-  Ok((0..len).filter_map(move |ix| {
+  Ok((0..len).flat_map(move |ix| {
     let real_ix = ix.wrapping_add(start_2).checked_rem(len)?;
     let Ok(position) = console_core_number_conversion::index(real_ix);
 
@@ -584,7 +585,7 @@ pub(super) fn cycle_backward<T>(
 ) -> core::result::Result<impl Iterator<Item = (u64, &T)>, console_core_never::Never> {
   let Ok(len) = console_core_number_conversion::fixed_index(items.len());
 
-  Ok((0..len).rev().filter_map(move |ix| {
+  Ok((0..len).rev().flat_map(move |ix| {
     let real_ix = ix.wrapping_add(start).checked_rem(len)?;
     let Ok(position) = console_core_number_conversion::index(real_ix);
 
@@ -754,7 +755,7 @@ impl BlueSearch<'_> {
     let mut index = self.initial.last;
     let mut candidate = None;
 
-    for _step in 0..=points.len().saturating_mul(2) {
+    for _step in 0..=points.len().within_limits_multiply(2) {
       let mut segment = match candidate.take() {
         Some(found) => found,
         None => BlueSegment::at(points, index)?,
@@ -1030,7 +1031,7 @@ fn adjust_overlapping_blues(mut blues: UnscaledBlues) -> Result<UnscaledBlues, N
       }
 
       let Ok(pair) =
-        console_core_number_conversion::indices(j.saturating_sub(1)..j.saturating_add(1));
+        console_core_number_conversion::indices(j.within_limits_subtract(1)..j.within_limits_add(1));
 
       match sorted_indices.get_mut(pair) {
         Some(neighbors) => neighbors.reverse(),

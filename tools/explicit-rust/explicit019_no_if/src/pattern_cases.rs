@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use clippy_utils::{is_refutable, sym};
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::{
@@ -38,7 +39,7 @@ pub(super) fn complement<'tcx>(
         }) => (path, None, *hir_id),
         _ => return None,
     };
-    let adt = ty.ty_adt_def().filter(|adt| adt.is_enum())?;
+    let adt = ty.ty_adt_def().reject(|adt| !adt.is_enum())?;
     let constructor = cx.qpath_res(path, id).opt_def_id()?;
     let variant = adt
         .variants()
@@ -48,7 +49,7 @@ pub(super) fn complement<'tcx>(
     let mut cases: Vec<_> = adt
         .variants()
         .iter()
-        .filter(|sibling| sibling.def_id != variant.def_id)
+        .reject(|sibling| sibling.def_id == variant.def_id)
         .map(|sibling| variant_case(cx, &prefix, sibling))
         .collect();
     if let Some(fields) = fields

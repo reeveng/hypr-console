@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -76,8 +77,8 @@ impl RequirementTextPaintPlan {
         config: &PresentationConfig,
         work: &OperationWorkMeter,
     ) -> Result<Self, OperationWorkError> {
-        let theme_3 = theme.filter(|theme_2| {
-            theme_2.family_mechanism_routes().iter().any(|route| {
+        let theme_3 = theme.reject(|theme_2| {
+            !theme_2.family_mechanism_routes().iter().any(|route| {
                 matches!(
                     route.mechanism(),
                     FamilyThemeMechanism::RuleFacet {

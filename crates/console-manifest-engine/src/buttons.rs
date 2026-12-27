@@ -8,6 +8,7 @@
 //! machine. What is here is the machine: the bus, the kernel's list of devices,
 //! and the table in someone's home.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
@@ -126,11 +127,11 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
   for (job, bound) in every {
     let played: Vec<&Binding> = bound
       .iter()
-      .filter(|one| one.on == Input::Pad)
-      .filter(|one| {
+      .reject(|one| one.on != Input::Pad)
+      .reject(|one| {
         let Ok(played) = one.played();
 
-        played == Played::ByAPress
+        played != Played::ByAPress
       })
       .collect();
 
@@ -253,7 +254,7 @@ pub fn wrote_router() -> Result<Option<String>, Never> {
 }
 
 pub fn again(worn: Option<String>, still_here: impl Fn(&str) -> bool) -> Result<String, Never> {
-  Ok(match worn.filter(|path| still_here(path)) {
+  Ok(match worn.reject(|path| !still_here(path)) {
     Some(path) => path,
     None => format!("{PROFILES}{FILE}"),
   })

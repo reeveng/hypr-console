@@ -33,6 +33,24 @@ pub struct State {
   phase: Phase,
 }
 
+/// Whether the driver still owes a completion, including a coalesced follow-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+  Idle,
+  InFlight,
+  Stopped,
+}
+
+impl State {
+  pub fn activity(&self) -> Result<Activity, Never> {
+    Ok(match self.phase {
+      Phase::Idle => Activity::Idle,
+      Phase::Reading | Phase::RefreshPending => Activity::InFlight,
+      Phase::Stopped => Activity::Stopped,
+    })
+  }
+}
+
 #[derive(Clone, Debug)]
 pub enum Request<T> {
   Refresh,
@@ -80,32 +98,65 @@ impl<T> Machine for Refresh<T> {
     effects: &mut Queue<Effect<T>>,
   ) -> Result<State, Never> {
     let policy = state.policy;
-    let phase = match (state.phase, request) {
-      (Phase::Stopped, _) | (_, Request::Stop) => Phase::Stopped,
-      (Phase::Idle, Request::Refresh) => {
-        let Ok(()) = effects.offer(Effect::Read(policy.reading));
-        Phase::Reading
-      }
-      (Phase::Reading | Phase::RefreshPending, Request::Refresh) => Phase::RefreshPending,
-      (Phase::RefreshPending, Request::Completed(value)) => {
-        match policy.publish {
-          Publish::Each => {
-            let Ok(()) = effects.offer(Effect::Publish(policy.publishing, value));
-          }
-          Publish::Latest => {}
-        }
-
-        let Ok(()) = effects.offer(Effect::Read(policy.reading));
-        Phase::Reading
-      }
-      (Phase::Reading, Request::Completed(value)) => {
-        let Ok(()) = effects.offer(Effect::Publish(policy.publishing, value));
-        Phase::Idle
-      }
-      (Phase::Idle, Request::Completed(_)) | (_, Request::Rejected) => Phase::Idle,
+    let Ok(phase) = match request {
+      Request::Stop => Ok(Phase::Stopped),
+      Request::Refresh => refresh(state.phase, policy, effects),
+      Request::Completed(value) => completed(state.phase, policy, value, effects),
+      Request::Rejected => rejected(state.phase),
     };
 
     Ok(State { policy, phase })
+  }
+}
+
+fn refresh<T>(
+  phase: Phase,
+  policy: Policy,
+  effects: &mut Queue<Effect<T>>,
+) -> Result<Phase, Never> {
+  match phase {
+    Phase::Stopped => Ok(Phase::Stopped),
+    Phase::Idle => {
+      let Ok(()) = effects.offer(Effect::Read(policy.reading));
+      Ok(Phase::Reading)
+    }
+    Phase::Reading | Phase::RefreshPending => Ok(Phase::RefreshPending),
+  }
+}
+
+fn completed<T>(
+  phase: Phase,
+  policy: Policy,
+  value: T,
+  effects: &mut Queue<Effect<T>>,
+) -> Result<Phase, Never> {
+  match phase {
+    Phase::Stopped => Ok(Phase::Stopped),
+    Phase::Idle => Ok(Phase::Idle),
+    Phase::Reading => {
+      let Ok(()) = effects.offer(Effect::Publish(policy.publishing, value));
+      Ok(Phase::Idle)
+    }
+    Phase::RefreshPending => follow_up(policy, value, effects),
+  }
+}
+
+fn follow_up<T>(policy: Policy, value: T, effects: &mut Queue<Effect<T>>) -> Result<Phase, Never> {
+  match policy.publish {
+    Publish::Each => {
+      let Ok(()) = effects.offer(Effect::Publish(policy.publishing, value));
+    }
+    Publish::Latest => {}
+  }
+
+  let Ok(()) = effects.offer(Effect::Read(policy.reading));
+  Ok(Phase::Reading)
+}
+
+fn rejected(phase: Phase) -> Result<Phase, Never> {
+  match phase {
+    Phase::Stopped => Ok(Phase::Stopped),
+    Phase::Idle | Phase::Reading | Phase::RefreshPending => Ok(Phase::Idle),
   }
 }
 
@@ -131,9 +182,10 @@ mod tests {
     assert!(changed.effects.is_empty() && again.effects.is_empty());
     let Ok(old) = Reader::transition(again.state, Request::Completed(1));
     assert_eq!(old.effects, [Effect::Read(POLICY.reading)]);
+    assert_eq!(old.state.activity(), Ok(Activity::InFlight));
     let Ok(newest) = Reader::transition(old.state, Request::Completed(2));
     assert_eq!(newest.effects, [Effect::Publish(&[], 2)]);
-    assert_eq!(newest.state.phase, Phase::Idle);
+    assert_eq!(newest.state.activity(), Ok(Activity::Idle));
   }
 
   #[test]

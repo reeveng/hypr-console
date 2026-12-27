@@ -12,7 +12,7 @@ use console_palette::Sources;
 use console_readiness::{LocalServiceManager, ServiceManager};
 use console_status_bar::clock::{ClockServices, LocalClock};
 use console_waiting::clock::SystemMonotonicClock;
-use console_wayland::{Connections, LocalWayland};
+use console_operating_system::wayland::{Connections, LocalWayland};
 
 use super::preparation::{Credentials, LocalCredentials};
 

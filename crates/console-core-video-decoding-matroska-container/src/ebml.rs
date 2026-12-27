@@ -7,6 +7,7 @@
 //! back at the widths this reader holds a width and an offset at. Writing an
 //! element went with the writer, to `forks/console-core-video-decoding-matroska-container-writer`.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{string::String, vec::Vec};
 
@@ -114,13 +115,13 @@ pub fn verify_crc(master_data: &[u8]) -> Result<Option<CrcMatch>, Never> {
       ..
     }) => Some((
       u32::from_le_bytes([*a, *b, *c, *d]),
-      offset.saturating_add(u64::from(header_len)),
+      offset.within_limits_add(u64::from(header_len)),
     )),
     Some(_) | None => None,
   };
 
   Ok(stored.and_then(|(stored_2, data_start)| {
-    let Ok(after) = index(data_start.saturating_add(CRC_LEN));
+    let Ok(after) = index(data_start.within_limits_add(CRC_LEN));
     let rest = master_data.get(after..)?;
     let Ok(computed) = crc32(rest);
 

@@ -1,5 +1,6 @@
 //! Device pixels for the latest scene and the damage a released buffer missed.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use std::io;
 use std::num::NonZeroU32;
@@ -68,13 +69,13 @@ impl Area {
             }
             None => left,
           };
-          let right = last_changed.saturating_add(1);
+          let right = last_changed.within_limits_add(1);
           let Ok(top) = fitted::<_, u32>(row);
           let changed = Self {
             left,
             right,
             top,
-            bottom: top.saturating_add(1),
+            bottom: top.within_limits_add(1),
           };
           damage = Some(match damage {
             Some(area) => {
@@ -103,12 +104,12 @@ impl Area {
 
   #[must_use]
   pub fn width(self) -> Result<u32, Never> {
-    Ok(self.right.saturating_sub(self.left))
+    Ok(self.right.within_limits_subtract(self.left))
   }
 
   #[must_use]
   pub fn height(self) -> Result<u32, Never> {
-    Ok(self.bottom.saturating_sub(self.top))
+    Ok(self.bottom.within_limits_subtract(self.top))
   }
 
   #[doc = "Copy this area between two pixel buffers with the same full-frame layout."]
@@ -153,9 +154,9 @@ impl Area {
     let pixel = u64::from(PIXEL);
     let Ok(width) = self.width();
     let Ok(height) = self.height();
-    let stride = u64::from(size.width).saturating_mul(pixel);
-    let left = u64::from(self.left).saturating_mul(pixel);
-    let wide = u64::from(width).saturating_mul(pixel);
+    let stride = u64::from(size.width).within_limits_multiply(pixel);
+    let left = u64::from(self.left).within_limits_multiply(pixel);
+    let wide = u64::from(width).within_limits_multiply(pixel);
 
     Ok(Rows {
       stride,
@@ -178,8 +179,8 @@ impl Geometry {
     let Ok(damage) = on_the_device(part, self.logical, self.device);
     let Ok(left) = fitted::<_, u32>(damage.at.x.max(0));
     let Ok(top) = fitted::<_, u32>(damage.at.y.max(0));
-    let Ok(right) = fitted::<_, u32>(damage.at.x.saturating_add(damage.size.width).max(0));
-    let Ok(bottom) = fitted::<_, u32>(damage.at.y.saturating_add(damage.size.height).max(0));
+    let Ok(right) = fitted::<_, u32>(damage.at.x.within_limits_add(damage.size.width).max(0));
+    let Ok(bottom) = fitted::<_, u32>(damage.at.y.within_limits_add(damage.size.height).max(0));
     let area = Area {
       left,
       top,
@@ -241,8 +242,8 @@ impl Tile {
         y: y_origin,
       },
       size: Size {
-        width: x_axis.points.end.saturating_sub(x_axis.points.start),
-        height: y_axis.points.end.saturating_sub(y_axis.points.start),
+        width: x_axis.points.end.within_limits_subtract(x_axis.points.start),
+        height: y_axis.points.end.within_limits_subtract(y_axis.points.start),
       },
     };
 
@@ -280,7 +281,7 @@ impl AlignedAxis {
     const TEXTURE_FILTER_BORDER: u32 = 2;
     let near = match changed
       .start
-      .saturating_sub(TEXTURE_FILTER_BORDER)
+      .within_limits_subtract(TEXTURE_FILTER_BORDER)
       .checked_div(step.get())
     {
       Some(near) => near,
@@ -288,13 +289,13 @@ impl AlignedAxis {
     };
     let far = changed
       .end
-      .saturating_add(TEXTURE_FILTER_BORDER)
+      .within_limits_add(TEXTURE_FILTER_BORDER)
       .min(lengths.device)
       .div_ceil(step.get());
 
     Ok(Some(Self {
-      points: near.saturating_mul(logical)..far.saturating_mul(logical),
-      device: near.saturating_mul(step.get())..far.saturating_mul(step.get()),
+      points: near.within_limits_multiply(logical)..far.within_limits_multiply(logical),
+      device: near.within_limits_multiply(step.get())..far.within_limits_multiply(step.get()),
     }))
   }
 }
@@ -331,7 +332,7 @@ struct Rows {
 impl Rows {
   fn span<'a>(&self, line: &'a [u8]) -> io::Result<&'a [u8]> {
     let Ok(left) = index(self.left);
-    let Ok(right) = index(self.left.saturating_add(self.wide));
+    let Ok(right) = index(self.left.within_limits_add(self.wide));
 
     match line.get(left..right) {
       Some(span) => Ok(span),
@@ -341,7 +342,7 @@ impl Rows {
 
   fn span_mut<'a>(&self, line: &'a mut [u8]) -> io::Result<&'a mut [u8]> {
     let Ok(left) = index(self.left);
-    let Ok(right) = index(self.left.saturating_add(self.wide));
+    let Ok(right) = index(self.left.within_limits_add(self.wide));
 
     match line.get_mut(left..right) {
       Some(span) => Ok(span),
@@ -369,7 +370,7 @@ impl Patch {
     let Ok(stride) = index(rows.stride);
     let Ok(top) = index(rows.top);
     let Ok(height) = index(rows.height);
-    let Ok(bytes) = index(rows.wide.saturating_mul(u64::from(rows.height)));
+    let Ok(bytes) = index(rows.wide.within_limits_multiply(u64::from(rows.height)));
     let mut patch = Vec::new();
     patch
       .try_reserve_exact(bytes.min(pixels.len()))
@@ -401,10 +402,10 @@ impl Patch {
 
     let Ok(size) = self.tile_size();
     let local = Area {
-      left: area.left.saturating_sub(self.area.left),
-      top: area.top.saturating_sub(self.area.top),
-      right: area.right.saturating_sub(self.area.left),
-      bottom: area.bottom.saturating_sub(self.area.top),
+      left: area.left.within_limits_subtract(self.area.left),
+      top: area.top.within_limits_subtract(self.area.top),
+      right: area.right.within_limits_subtract(self.area.left),
+      bottom: area.bottom.within_limits_subtract(self.area.top),
     };
     let cropped = Self::extract(size, &self.pixels, local)?;
 
@@ -454,8 +455,8 @@ impl Patch {
 
 fn require_size(size: Size<u32>, pixels: &[u8]) -> io::Result<()> {
   let bytes = u64::from(size.width)
-    .saturating_mul(u64::from(size.height))
-    .saturating_mul(u64::from(PIXEL));
+    .within_limits_multiply(u64::from(size.height))
+    .within_limits_multiply(u64::from(PIXEL));
   let Ok(length) = index(bytes);
 
   match (length, pixels.len().cmp(&length)) {
@@ -773,8 +774,8 @@ impl Retained {
     paint: impl FnOnce(&mut [u8], &mut Dependency) -> Result<(), Never>,
   ) -> io::Result<()> {
     let bytes = u64::from(size.width)
-      .saturating_mul(u64::from(size.height))
-      .saturating_mul(u64::from(PIXEL));
+      .within_limits_multiply(u64::from(size.height))
+      .within_limits_multiply(u64::from(PIXEL));
 
     match (bytes, bytes.cmp(&u64::from(i32::MAX.cast_unsigned()))) {
       (0, _) | (_, Ordering::Greater) => return invalid_pixels(),
@@ -786,7 +787,7 @@ impl Retained {
       .pixels
       .try_reserve_exact(
         length
-          .saturating_sub(self.pixels.len())
+          .within_limits_subtract(self.pixels.len())
           .min(const { 2_147_483_647 }),
       )
       .map_err(io::Error::other)?;
@@ -842,9 +843,8 @@ impl Retained {
       buffer: *revision,
       shown,
     };
-    let Ok(next) = History::handle(std::mem::take(&mut self.history), request);
-    self.history = next.state;
-    let commit = match next.effect {
+    let Ok(effect) = History::apply_to(&mut self.history, request);
+    let commit = match effect {
       Some(commit) => commit,
       None => return invalid_pixels(),
     };
@@ -855,15 +855,15 @@ impl Retained {
       Change::Partial(area) => {
         let rows = area.rows(self.size)?;
         let coalesce = PartialUpload::from(
-          rows.height > 1 && rows.wide.saturating_mul(4) >= rows.stride.saturating_mul(3),
+          rows.height > 1 && rows.wide.within_limits_multiply(4) >= rows.stride.within_limits_multiply(3),
         );
 
         match coalesce {
           PartialUpload::ContiguousBand => {
-            let start = u64::from(rows.top).saturating_mul(rows.stride);
-            let length = u64::from(rows.height).saturating_mul(rows.stride);
+            let start = u64::from(rows.top).within_limits_multiply(rows.stride);
+            let length = u64::from(rows.height).within_limits_multiply(rows.stride);
             let Ok(from) = index(start);
-            let Ok(to) = index(start.saturating_add(length));
+            let Ok(to) = index(start.within_limits_add(length));
             let band = match self.pixels.get(from..to) {
               Some(band) => band,
               None => return invalid_pixels(),
@@ -885,8 +885,8 @@ impl Retained {
               let pixels = rows.span(source)?;
               let Ok(row_index) = fixed_index(row);
               let offset = row_index
-                .saturating_mul(rows.stride)
-                .saturating_add(rows.left);
+                .within_limits_multiply(rows.stride)
+                .within_limits_add(rows.left);
               crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(pixels, offset))?;
             }
           }

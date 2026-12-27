@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::common::*;
 use crate::Result;
 use crate::swimlane::config::ROUTE_TOUCH_TOLERANCE;
@@ -196,8 +198,8 @@ fn crossing_count_with_replacements(
     let current_affected: usize = current
         .pairs
         .iter()
-        .filter(|pair| {
-            replacements.contains_key(&pair.first) || replacements.contains_key(&pair.second)
+        .reject(|pair| {
+            !replacements.contains_key(&pair.first) && !replacements.contains_key(&pair.second)
         })
         .map(|pair| pair.count)
         .sum();
@@ -275,13 +277,13 @@ fn pair_search_groups(
         snapshot
             .pairs
             .len()
-            .saturating_mul(3)
-            .saturating_add(snapshot.edges.len()),
+            .within_limits_multiply(3)
+            .within_limits_add(snapshot.edges.len()),
     )?;
     let mut groups = Vec::new();
 
     for component in crossing_components(snapshot) {
-        work_budget.charge(component.len().saturating_mul(3))?;
+        work_budget.charge(component.len().within_limits_multiply(3))?;
         let component_set: IndexSet<_> = component.iter().copied().collect();
         let endpoint_ids: IndexSet<_> = component
             .iter()
@@ -326,7 +328,7 @@ fn path_has_segment_conflict(
     work_budget: &mut LayoutWorkBudget,
 ) -> Result<bool> {
     let candidate_segments = segments_for(path);
-    work_budget.charge(edges.len().saturating_sub(1))?;
+    work_budget.charge(edges.len().within_limits_subtract(1))?;
     Ok((0..edges.len()).any(|other_index| {
         other_index != edge_index
             && (shared_track_conflicts(
@@ -348,7 +350,7 @@ fn path_hits_node(
 ) -> Result<bool> {
     let excluded = endpoint_id_slices(edge);
     let segments = segments_for(path);
-    work_budget.charge(segments.len().saturating_mul(real_node_rects.len()))?;
+    work_budget.charge(segments.len().within_limits_multiply(real_node_rects.len()))?;
     Ok(segments.iter().any(|segment| {
         segment_hits_any_rect(&segment.a, &segment.b, real_node_rects, &excluded, -2.0)
     }))
@@ -881,7 +883,7 @@ fn shared_track_conflicts_for(
     base_segments: &IndexMap<usize, Vec<OrthogonalSegment>>,
     work_budget: &mut LayoutWorkBudget,
 ) -> Result<IndexSet<usize>> {
-    work_budget.charge(edges.len().saturating_sub(1))?;
+    work_budget.charge(edges.len().within_limits_subtract(1))?;
     let mut conflicts = IndexSet::new();
 
     for (other_index, other_edge) in edges.iter().enumerate() {
@@ -943,9 +945,9 @@ fn pair_candidates_for(
         }
 
         let candidate_segments = segments_for(&candidate);
-        work_budget.charge(edges.len().saturating_sub(1))?;
+        work_budget.charge(edges.len().within_limits_subtract(1))?;
         let replacement_affected: usize = (0..edges.len())
-            .filter(|&other_index| other_index != edge_index)
+            .reject(|&other_index| other_index == edge_index)
             .map(|other_index| {
                 crossing_count_between_segments(
                     &candidate_segments,
@@ -1016,16 +1018,16 @@ fn pair_crossing_count(
         .current
         .pairs
         .iter()
-        .filter(|pair| {
-            pair.first == first_edge
-                || pair.second == first_edge
-                || pair.first == second_edge
-                || pair.second == second_edge
+        .reject(|pair| {
+            pair.first != first_edge
+                && pair.second != first_edge
+                && pair.first != second_edge
+                && pair.second != second_edge
         })
         .map(|pair| pair.count)
         .sum();
     work_budget
-        .charge(1usize.saturating_add(context.edges.len().saturating_sub(2).saturating_mul(2)))?;
+        .charge(1usize.within_limits_add(context.edges.len().within_limits_subtract(2).within_limits_multiply(2)))?;
     let mut replacement_affected =
         crossing_count_between_segments(&first_candidate.segments, &second_candidate.segments);
 
@@ -1241,11 +1243,11 @@ fn best_paired_replacement(
         let crossing_edge_set: IndexSet<_> = group
             .iter()
             .copied()
-            .filter(|edge_index| current.edge_set.contains(edge_index))
+            .reject(|edge_index| !current.edge_set.contains(edge_index))
             .collect();
         let options: Vec<_> = group
             .iter()
-            .filter_map(|edge_index| options_by_edge.get(edge_index))
+            .flat_map(|edge_index| options_by_edge.get(edge_index))
             .collect();
 
         for first_index in 0..options.len() {
@@ -1274,7 +1276,7 @@ pub(in crate::swimlane::direction) fn resolve_rendered_orthogonal_crossings(
 ) -> Result<()> {
     work_budget.charge(layout.nodes.len())?;
     let (node_info_by_id, real_node_rects) = collect_real_node_bounds(layout);
-    work_budget.charge(node_info_by_id.len().saturating_mul(4))?;
+    work_budget.charge(node_info_by_id.len().within_limits_multiply(4))?;
 
     let outside = {
         let optional_outside = outside_tracks(&node_info_by_id);

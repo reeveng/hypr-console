@@ -2,6 +2,7 @@
 //!
 //! Ported from Dagre's `greedy-fas.js`. This is used by `acyclic` when `acyclicer=greedy`.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::graphlib::{EdgeKey, Graph};
 use console_core_perfect_hash::collections::{FixedMap as HashMap, FixedSet as HashSet};
 use std::collections::{BTreeMap, VecDeque, hash_map::Entry};
@@ -41,12 +42,12 @@ impl SparseBuckets {
                     BucketKind::Source
                 },
                 _ => {
-                    BucketKind::Score(out_v.saturating_sub(in_v))
+                    BucketKind::Score(out_v.within_limits_subtract(in_v))
                 },
             },
         };
         let generation = self.next_generation;
-        self.next_generation = self.next_generation.saturating_add(1);
+        self.next_generation = self.next_generation.within_limits_add(1);
         let entry = (v.to_string(), generation);
 
         match kind {
@@ -178,15 +179,15 @@ where
                 edge_order.push(key);
             }
             Entry::Occupied(mut o) => {
-                let combined = o.get().saturating_add(w);
+                let combined = o.get().within_limits_add(w);
                 *o.get_mut() = combined;
             }
         }
 
         let o = out_w.entry(e.v.clone()).or_insert(0);
-        *o = (*o).saturating_add(w);
+        *o = (*o).within_limits_add(w);
         let i = in_w.entry(e.w.clone()).or_insert(0);
-        *i = (*i).saturating_add(w);
+        *i = (*i).within_limits_add(w);
     }
 
     let mut buckets = SparseBuckets::default();
@@ -278,7 +279,7 @@ where
 
                         match self.out_w.get_mut(u) {
                             Some(o) => {
-                                *o = (*o).saturating_sub(*wgt);
+                                *o = (*o).within_limits_subtract(*wgt);
                             },
                             ::core::option::Option::None => {},
                         }
@@ -303,7 +304,7 @@ where
 
                         match self.in_w.get_mut(w) {
                             Some(i) => {
-                                *i = (*i).saturating_sub(*wgt);
+                                *i = (*i).within_limits_subtract(*wgt);
                             },
                             ::core::option::Option::None => {},
                         }

@@ -1,18 +1,11 @@
 use std::io;
 
 use console_core_effect::{Cause, Context, Exit, Layer};
-use console_events::ipc::{self, Watch};
+use console_events_client::ipc::{self, Watch};
 
 use super::{Cannot, surfaces};
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the layer returns the bar's exit including cleanup failures from either worker"
-  )
-)]
 pub(super) fn scoped<Requirements>(
   requirements: &mut Requirements,
   open: impl FnOnce(&mut Requirements) -> Result<Option<Watch>, ipc::Error>,

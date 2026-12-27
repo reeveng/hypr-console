@@ -180,14 +180,7 @@ pub enum DefaultHandling {
   Retained,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[doc = "Outcome of `is_empty`."]
-pub enum Emptiness {
-  #[doc = "Empty."]
-  Empty,
-  #[doc = "Non empty."]
-  NonEmpty,
-}
+pub use console_core_iteration::Emptiness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[doc = "Outcome of `is_extension_lookup_type`."]
@@ -360,14 +353,7 @@ pub enum MarkClass {
   Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[doc = "Outcome of `contains`, `included`, `is_one_of`."]
-pub enum Membership {
-  #[doc = "Included."]
-  Included,
-  #[doc = "Excluded."]
-  Excluded,
-}
+pub use console_core_computer_concepts::Membership;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[doc = "Outcome of `is_monotone`."]
@@ -780,15 +766,6 @@ impl From<bool> for DefaultHandling {
   }
 }
 
-impl From<bool> for Emptiness {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Empty,
-      false => Self::NonEmpty,
-    }
-  }
-}
-
 impl From<bool> for ExtensionLookupTypeClass {
   fn from(value: bool) -> Self {
     match value {
@@ -1001,15 +978,6 @@ impl From<bool> for Maximum {
     match value {
       true => Self::Within,
       false => Self::Outside,
-    }
-  }
-}
-
-impl From<bool> for Membership {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

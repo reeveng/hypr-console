@@ -19,6 +19,7 @@
 //! The control center can intercept a swipe only within the outer margin
 //! of the top bar.
 
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -50,6 +51,26 @@ pub enum Error {
   Sending(PathBuf, std::io::Error),
 }
 
+fn held_fault(error: &Error, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+  match error {
+    Error::Writing(fault) => write!(to, "{fault}"),
+    Error::Removing(at, fault) => write!(to, "{}: removing it: {fault}", at.display()),
+    Error::Read(at, fault) => write!(to, "{}: reading it: {fault}", at.display()),
+    Error::Unbound(fault) => write!(to, "no socket to say it on: {fault}"),
+    Error::Sending(at, fault) => write!(to, "{}: {fault}", at.display()),
+    Error::Sessionless => write!(
+      to,
+      "XDG_RUNTIME_DIR: nothing says where this session keeps what it is holding"
+    ),
+    Error::Compositorless => write!(
+      to,
+      "HYPRLAND_INSTANCE_SIGNATURE: there is no compositor to listen to"
+    ),
+    Error::Query(fault) => write!(to, "{fault}"),
+    Error::Making(at, fault) => write!(to, "{}: making it: {fault}", at.display()),
+  }
+}
+
 impl fmt::Display for Error {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
@@ -63,11 +84,11 @@ impl fmt::Display for Error {
       ),
       Error::Query(fault) => write!(to, "{fault}"),
       Error::Making(at, fault) => write!(to, "{}: making it: {fault}", at.display()),
-      Error::Writing(fault) => write!(to, "{fault}"),
-      Error::Removing(at, fault) => write!(to, "{}: removing it: {fault}", at.display()),
-      Error::Read(at, fault) => write!(to, "{}: reading it: {fault}", at.display()),
-      Error::Unbound(fault) => write!(to, "no socket to say it on: {fault}"),
-      Error::Sending(at, fault) => write!(to, "{}: {fault}", at.display()),
+      Error::Writing(_)
+      | Error::Removing(_, _)
+      | Error::Read(_, _)
+      | Error::Unbound(_)
+      | Error::Sending(_, _) => held_fault(self, to),
     }
   }
 }
@@ -124,11 +145,11 @@ fn visible_layers<'a>(
   Ok(
     layers
       .iter()
-      .filter(move |layer| layer.namespace.starts_with(namespace))
-      .filter(|layer| {
+      .reject(move |layer| !layer.namespace.starts_with(namespace))
+      .reject(|layer| {
         let Ok(drawn) = layer.visibility();
 
-        drawn == console_compositor::Visible::Yes
+        drawn != console_compositor::Visible::Yes
       }),
   )
 }
@@ -208,10 +229,10 @@ impl From<bool> for Over {
 pub fn over_the_desktop(layers: &[console_compositor::Layer]) -> Result<Over, Never> {
   let over = layers
     .iter()
-    .filter(|layer| {
+    .reject(|layer| {
       let Ok(drawn) = layer.visibility();
 
-      drawn == console_compositor::Visible::Yes
+      drawn != console_compositor::Visible::Yes
     })
     .any(|layer| {
       !SYSTEM_SURFACES
@@ -421,6 +442,7 @@ pub fn open_on<'a, CompositorConnection: Connection, Files: Reader>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_compositor::socket::SocketError;
   use std::error::Error;
@@ -555,7 +577,7 @@ mod tests {
   impl Reader for TestTab {
     fn bytes_up_to(&mut self, at: &Path, _: u64) -> io::Result<Vec<u8>> {
       assert_eq!(at, Path::new("/test-runtime/console/tab"));
-      self.reads = self.reads.saturating_add(1);
+      self.reads = self.reads.within_limits_add(1);
 
       Ok(b"Display\n".to_vec())
     }

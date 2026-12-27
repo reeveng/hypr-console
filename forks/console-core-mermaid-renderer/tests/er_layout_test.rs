@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::families::er::{ErDiagramModel, ErEntity, ErRelationship, ErSubgraph};
 use merman_model::presentation::{
@@ -329,7 +330,7 @@ fn er_dagre_recursive_relationship_keeps_internal_helper_ranks() {
         layout
             .edges
             .iter()
-            .filter(|edge| edge.id.starts_with("er-rel-0"))
+            .reject(|edge| !edge.id.starts_with("er-rel-0"))
             .count(),
         3,
     );

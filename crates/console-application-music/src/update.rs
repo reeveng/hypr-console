@@ -12,6 +12,7 @@
 //! once per run of the panel and only when something is actually unread, which
 //! is two conditions that used to be one `||` inside a callback.
 //!
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_internal_programs::InternalProgram;
 use std::cmp::Ordering;
 use std::path::PathBuf;
@@ -23,8 +24,8 @@ use console_core_never::Never;
 
 use crate::library::Kind;
 use crate::management::{self, Management, Work};
-use crate::player::{Order, Over};
-use console_music_service::queue::Edit;
+use console_music_client::player::{Order, Over};
+use console_music_client::queue::Edit;
 
 pub const PLAY: u32 = 2;
 
@@ -310,12 +311,12 @@ struct ButtonPress {
 }
 
 fn along(presses: ButtonPress, by: i32) -> Result<u32, Never> {
-  let last = presses.many.saturating_sub(1);
+  let last = presses.many.within_limits_subtract(1);
   let step = by.unsigned_abs();
 
   Ok(match by {
-    ..0 => presses.at.saturating_sub(step),
-    0.. => presses.at.saturating_add(step).min(last),
+    ..0 => presses.at.within_limits_subtract(step),
+    0.. => presses.at.within_limits_add(step).min(last),
   })
 }
 
@@ -328,6 +329,7 @@ fn how_many(unread: u32) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use console_core_state_machine::{Trace, run};
 
   use super::*;
@@ -360,7 +362,7 @@ mod tests {
     assert_eq!(
       effects
         .iter()
-        .filter(|effect| **effect == Effect::Run(index.clone()))
+        .reject(|effect| **effect != Effect::Run(index.clone()))
         .count(),
       1
     );

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::Result;
 use crate::model::{Bounds, PieDiagramLayout, PieLegendItemLayout, PieSliceLayout};
 use crate::text::TextMeasurer;
@@ -18,15 +19,15 @@ fn visible_pie_sections(model: &PieDiagramModel) -> (f64, Vec<&PieSection>) {
     let total: f64 = model
         .sections
         .iter()
-        .filter(|section| section.value.is_finite() && section.value >= 0.0)
+        .reject(|section| !section.value.is_finite() || !(section.value >= 0.0))
         .map(|section| section.value)
         .sum();
     let sections = if total.is_finite() && total > 0.0 {
         model
             .sections
             .iter()
-            .filter(|section| section.value.is_finite() && section.value > 0.0)
-            .filter(|section| (section.value / total) * 100.0 >= 1.0)
+            .reject(|section| !section.value.is_finite() || !(section.value > 0.0))
+            .reject(|section| !((section.value / total) * 100.0 >= 1.0))
             .collect()
     } else {
         Vec::new()

@@ -85,6 +85,8 @@
 //! `a_switch_names_the_thing_and_its_two_states_are_told_apart`, and
 //! `the_word_for_going_ahead_is_short_and_stands_for_nothing`.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsDivide;
 use console_core_time::Duration;
 
 pub use console_core_effect::portable::Effect;
@@ -107,7 +109,7 @@ pub struct LocalLocale;
 
 impl LocalLocale {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -184,7 +186,7 @@ fn locale_from_candidates<'a>(
   candidates: impl IntoIterator<Item = &'a str>,
 ) -> Result<String, Never> {
   for candidate in candidates {
-    'preferred_locales: for preferred in candidate.split(':').filter(|part| !part.is_empty()) {
+    'preferred_locales: for preferred in candidate.split(':').reject(|part| part.is_empty()) {
       let locale = preferred
         .chars()
         .take_while(|character| !matches!(character, '.' | '@'))
@@ -211,8 +213,8 @@ pub fn read(_locale: &str) -> Result<Language, Never> {
 pub fn positional(elapsed: Duration) -> Result<String, Never> {
   let whole = elapsed.as_secs();
   let (hours, minutes, seconds) = (
-    whole.saturating_div(3600),
-    whole.saturating_div(60).wrapping_rem(60),
+    whole.within_limits_divide(3600),
+    whole.within_limits_divide(60).wrapping_rem(60),
     whole.wrapping_rem(60),
   );
 

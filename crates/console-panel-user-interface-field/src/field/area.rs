@@ -1,5 +1,6 @@
 //! Painting and pointer placement for a multiline editor with caller-supplied rows.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use std::ops::Range;
 
 use console_core_color::Oklch;
@@ -42,8 +43,8 @@ pub enum Focus {
 impl View<'_> {
   pub fn caret_at(&self, at: Point<i32>) -> Result<u32, Never> {
     let nearest = self.lines.iter().min_by_key(|line| {
-      let Ok(half) = fitted::<u32, i32>(line.size.height.saturating_div(2));
-      line.at.y.saturating_add(half).abs_diff(at.y)
+      let Ok(half) = fitted::<u32, i32>(line.size.height.within_limits_divide(2));
+      line.at.y.within_limits_add(half).abs_diff(at.y)
     });
     let line = match nearest {
       Some(line) => line,
@@ -55,10 +56,10 @@ impl View<'_> {
       said,
       &line.font,
       line.weight,
-      at.x.saturating_sub(line.at.x).max(0).unsigned_abs(),
+      at.x.within_limits_subtract(line.at.x).max(0).unsigned_abs(),
     );
 
-    Ok(line.row.start.saturating_add(local))
+    Ok(line.row.start.within_limits_add(local))
   }
 
   pub fn paint(
@@ -106,7 +107,7 @@ impl View<'_> {
       match Equality::from(active) {
         Equality::Equal => {
           let Ok(offset) = line.offset(text, caret);
-          let Ok(()) = line.marker(shapes, offset..offset.saturating_add(2), colors.caret);
+          let Ok(()) = line.marker(shapes, offset..offset.within_limits_add(2), colors.caret);
         }
         Equality::Unequal => {}
       }
@@ -155,11 +156,11 @@ impl Line {
     let Ok(offset) = fitted::<u32, i32>(pixels.start);
     shapes.push(Shape::Panel(Panel {
       at: Point {
-        x: self.at.x.saturating_add(offset),
+        x: self.at.x.within_limits_add(offset),
         ..self.at
       },
       size: Size {
-        width: pixels.end.saturating_sub(pixels.start),
+        width: pixels.end.within_limits_subtract(pixels.start),
         height: self.size.height,
       },
       round: Round(0),
@@ -177,10 +178,10 @@ pub fn caret_position(said: &str, font: &Font, weight: Weight, x: u32) -> Result
   for caret in 1..=letters {
     let Ok(prefix) = between(said, 0..caret);
     let Ok(right) = advance(prefix, font, weight);
-    let middle = previous.saturating_add(right.saturating_sub(previous).div_ceil(2));
+    let middle = previous.within_limits_add(right.within_limits_subtract(previous).div_ceil(2));
 
     match ::core::cmp::PartialOrd::partial_cmp(&(x), &(middle)) {
-      Some(::core::cmp::Ordering::Less) => return Ok(caret.saturating_sub(1)),
+      Some(::core::cmp::Ordering::Less) => return Ok(caret.within_limits_subtract(1)),
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         previous = right
       }

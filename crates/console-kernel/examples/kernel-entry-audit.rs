@@ -1,5 +1,6 @@
 //! Check the stack and call boundaries in the linked x86-64 UEFI image.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::io;
 
@@ -14,10 +15,10 @@ fn require(code: &[String], name: &str, expected: &[&str]) -> io::Result<()> {
   let matching = code
     .iter()
     .enumerate()
-    .filter_map(|(offset, _)| code.get(offset..))
-    .filter(|tail| {
-      tail.len() >= expected.len()
-        && tail
+    .flat_map(|(offset, _)| code.get(offset..))
+    .reject(|tail| {
+      !(tail.len() >= expected.len())
+        || !tail
           .iter()
           .zip(expected)
           .all(|(instruction, pattern)| match pattern.split_once('*') {
@@ -29,6 +30,10 @@ fn require(code: &[String], name: &str, expected: &[&str]) -> io::Result<()> {
     });
   let Ok(matches) = fixed_index(matching.count());
 
+  check_instruction_count(name, matches)
+}
+
+fn check_instruction_count(name: &str, matches: u64) -> Result<(), io::Error> {
   match matches {
     1 => {
       println!("Checked {name}");
@@ -48,6 +53,10 @@ fn disassemble_image() -> io::Result<Vec<String>> {
   command.args(["-d", "--no-show-raw-insn"]).arg(image);
   let output = capture_output().run(&mut command)?;
 
+  decode_disassembly(output)
+}
+
+fn decode_disassembly(output: std::process::Output) -> Result<Vec<String>, io::Error> {
   match output.status.code() {
     Some(0) => {}
     Some(_) | None => {
@@ -56,10 +65,14 @@ fn disassemble_image() -> io::Result<Vec<String>> {
     }
   }
 
+  instructions_from_output(output)
+}
+
+fn instructions_from_output(output: std::process::Output) -> Result<Vec<String>, io::Error> {
   let disassembly = String::from_utf8(output.stdout).map_err(io::Error::other)?;
   let instructions: Vec<_> = disassembly
     .lines()
-    .filter_map(|line| {
+    .flat_map(|line| {
       let (address, remainder) = line.split_once(':')?;
 
       match u64::from_str_radix(address.trim(), 16) {
@@ -128,6 +141,10 @@ fn main() -> io::Result<()> {
     ],
   )?;
 
+  audit_scheduled_entries(instructions)
+}
+
+fn audit_scheduled_entries(instructions: Vec<String>) -> Result<(), io::Error> {
   match std::env::args_os().nth(2) {
     Some(mode) => match Equality::from(mode == "--scheduled") {
       Equality::Equal => scheduled_entries(&instructions),

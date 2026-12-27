@@ -22,7 +22,7 @@ let
     CARGO_PROFILE_DEV_DEBUG = "0";
     CARGO_PROFILE_TEST_DEBUG = "0";
     # The all-features tests use portable_simd and Linux uses CommandExt::setsid.
-    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_process_supervision_linux";
+    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_linux_process_supervision";
     doCheck = false;
     auditable = false;
     dontFixup = true;
@@ -142,21 +142,15 @@ let
     ];
   };
 
-  wpewebkit = pkgs.callPackage ./wpewebkit.nix {
-    webkitBubblewrapPatch = pkgs.path + "/pkgs/by-name/we/webkitgtk_6_0/fix-bubblewrap-paths.patch";
-  };
-  webkitWorker = pkgs.callPackage ./browser-webkit-worker.nix {
-    inherit wpewebkit src;
-    withTests = true;
-  };
-  chromiumWorker = pkgs.callPackage ./browser-chromium-worker.nix { inherit src; };
-  servoWorker = pkgs.callPackage ./browser-servo-worker.nix { inherit src; };
-  browserCheck = engine: import ./browser-test.nix {
-    inherit pkgs runVM engine;
-    browser = pkgs.callPackage ./browser.nix ({ inherit chromiumWorker src; }
-      // lib.optionalAttrs (engine == "webkit") { inherit webkitWorker; });
-    servo = if engine == "servo" then servoWorker else null;
-    webkitTests = if engine == "webkit" then "${webkitWorker}/libexec/console-webkit-tests" else null;
+  browserCheck = engine: let
+    browser = import ./browser.nix {
+      inherit pkgs src;
+      engines = [ "chromium" engine ];
+      withTests = engine == "webkit";
+    };
+  in import ./browser-test.nix {
+    inherit pkgs runVM engine browser;
+    webkitTests = if engine == "webkit" then "${browser.webkitWorker}/libexec/console-webkit-tests" else null;
   };
 in
 {

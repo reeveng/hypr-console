@@ -9,3 +9,14 @@ pub enum UpToDate {
   Yes,
   No,
 }
+
+impl UpToDate {
+  pub fn contents(expected: &[u8], installed: &[u8]) -> Result<Self, console_core_never::Never> {
+    use std::cmp::Ordering;
+
+    Ok(match expected.cmp(installed) {
+      Ordering::Equal => Self::Yes,
+      Ordering::Less | Ordering::Greater => Self::No,
+    })
+  }
+}

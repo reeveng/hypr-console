@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::Keycode;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -19,6 +20,20 @@ enum Storage<T> {
   Map(HashMap<Keycode, T>),
 }
 
+fn store_dense_key<T>(
+  filling: &mut [Option<Box<T>>],
+  (keycode, value): (Keycode, T),
+) -> Result<(), Never> {
+  let Ok(at) = index(keycode.0);
+
+  match filling.get_mut(at) {
+    Some(slot) => *slot = Some(Box::new(value)),
+    None => {}
+  }
+
+  Ok(())
+}
+
 impl<T> KeyStorage<T> {
   pub(crate) fn new(mut map: HashMap<Keycode, T>) -> Result<Self, Never> {
     let max = match map.keys().copied().max() {
@@ -36,22 +51,13 @@ impl<T> KeyStorage<T> {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    let Ok(slots) = index(max.saturating_add(1));
-    let mut empty = Vec::new();
-    empty.resize_with(slots.min(0x1000), || None);
+    let Ok(slots) = index(max.within_limits_add(1));
+    let mut data = Vec::new();
+    data.resize_with(slots.min(0x1000), || None);
 
-    let data = map
-      .into_iter()
-      .fold(empty, |mut filling, (keycode, value)| {
-        let Ok(at) = index(keycode.0);
-
-        match filling.get_mut(at) {
-          Some(slot) => *slot = Some(Box::new(value)),
-          None => {}
-        }
-
-        filling
-      });
+    for pair in map {
+      let Ok(()) = store_dense_key(&mut data, pair);
+    }
 
     Ok(Self {
       storage: Storage::Vec(VecStorage { data }),

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::diagram_theme::{
@@ -284,7 +285,7 @@ fn journey_historical_title_color_has_no_visible_terminal_consumer() {
         );
         document
             .descendants()
-            .filter(|node| !node.ancestors().any(|parent| parent.has_tag_name("style")))
+            .reject(|node| node.ancestors().any(|parent| parent.has_tag_name("style")))
             .map(|node| {
                 format!(
                     "{:?}:{:?}:{:?}",
@@ -479,9 +480,9 @@ fn journey_text_fill_preserves_unsectioned_tasks_and_empty_diagram_lines() {
         let document = roxmltree::Document::parse(rendered.svg()).expect("valid Journey SVG");
         let task_count = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("text")
-                    && node.attribute("class").is_some_and(|classes| {
+            .reject(|node| {
+                !node.has_tag_name("text")
+                    || !node.attribute("class").is_some_and(|classes| {
                         classes.split_whitespace().any(|class| class == "task")
                     })
             })
@@ -489,7 +490,7 @@ fn journey_text_fill_preserves_unsectioned_tasks_and_empty_diagram_lines() {
         assert_eq!(task_count, tasks, "{source}");
         let lines = document
             .descendants()
-            .filter(|node| node.has_tag_name("line") && node.attribute("class") != Some("mouth"))
+            .reject(|node| !node.has_tag_name("line") || node.attribute("class") == Some("mouth"))
             .count();
         assert_eq!(lines, tasks + 1, "task lines and persistent activity line");
         let completion = rendered.into_completion();
@@ -720,7 +721,7 @@ fn journey_text_paint_preserves_labels_lines_and_title_local_ownership() {
                 assert_eq!(
                     document
                         .descendants()
-                        .filter(|node| node.has_tag_name("line"))
+                        .reject(|node| !node.has_tag_name("line"))
                         .count(),
                     2,
                     "task and activity lines consume the line rule"
@@ -1107,17 +1108,17 @@ fn journey_task_palette_reaches_section_and_task_terminals_without_legacy_projec
         )
         .expect("render themed Journey SVG");
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Journey SVG XML");
-    let mut sections = document.descendants().filter(|node| {
-        node.has_tag_name("rect")
-            && node.attribute("class").is_some_and(|class| {
+    let mut sections = document.descendants().reject(|node| {
+        !node.has_tag_name("rect")
+            || !node.attribute("class").is_some_and(|class| {
                 class
                     .split_ascii_whitespace()
                     .any(|token| token == "journey-section")
             })
     });
-    let mut tasks = document.descendants().filter(|node| {
-        node.has_tag_name("rect")
-            && node
+    let mut tasks = document.descendants().reject(|node| {
+        !node.has_tag_name("rect")
+            || !node
                 .attribute("class")
                 .is_some_and(|class| class.split_ascii_whitespace().any(|token| token == "task"))
     });
@@ -1193,9 +1194,9 @@ journey
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Journey SVG XML");
     let section_fills = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("rect")
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|token| token == "journey-section")
@@ -1205,9 +1206,9 @@ journey
         .collect::<Vec<_>>();
     let task_fills = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("rect")
+                || !node.attribute("class").is_some_and(|class| {
                     class.split_ascii_whitespace().any(|token| token == "task")
                 })
         })
@@ -1357,18 +1358,18 @@ fn journey_task_theme_receipts_only_require_actual_section_headers() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let tasks = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("rect")
-                        && node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.has_tag_name("rect")
+                        || !node.attribute("class").is_some_and(|classes| {
                             classes.split_whitespace().any(|class| class == "task")
                         })
                 })
                 .collect::<Vec<_>>();
             let sections = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("rect")
-                        && node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.has_tag_name("rect")
+                        || !node.attribute("class").is_some_and(|classes| {
                             classes
                                 .split_whitespace()
                                 .any(|class| class == "journey-section")

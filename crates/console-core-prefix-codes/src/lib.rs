@@ -31,6 +31,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 extern crate alloc;
 
 use alloc::{vec, vec::Vec};
@@ -124,7 +126,7 @@ impl<'a> Bits<'a> {
       at: 0,
       word: 0,
       count: 0,
-      there: u64::from(long).saturating_mul(8),
+      there: u64::from(long).within_limits_multiply(8),
     })
   }
 
@@ -141,7 +143,7 @@ impl<'a> Bits<'a> {
         self.word |= u64::from_le_bytes(*eight).wrapping_shl(self.count);
         self.at = self
           .at
-          .saturating_add(63u32.saturating_sub(self.count).wrapping_shr(3));
+          .within_limits_add(63u32.within_limits_subtract(self.count).wrapping_shr(3));
         self.count |= FULL;
       }
       None => {
@@ -154,7 +156,7 @@ impl<'a> Bits<'a> {
 
   #[inline(never)]
   fn near_the_end(&mut self) -> Result<(), Never> {
-    for _byte in 0..FULL.saturating_sub(self.count).div_ceil(8) {
+    for _byte in 0..FULL.within_limits_subtract(self.count).div_ceil(8) {
       let Ok(at) = index(self.at);
 
       let byte = match self.bytes.get(at) {
@@ -163,8 +165,8 @@ impl<'a> Bits<'a> {
       };
 
       self.word |= u64::from(byte).wrapping_shl(self.count);
-      self.count = self.count.saturating_add(8);
-      self.at = self.at.saturating_add(1);
+      self.count = self.count.within_limits_add(8);
+      self.at = self.at.within_limits_add(1);
     }
 
     Ok(())
@@ -173,7 +175,7 @@ impl<'a> Bits<'a> {
   #[inline(always)]
   pub fn skip(&mut self, count: u32) -> Result<(), Never> {
     self.word = self.word.wrapping_shr(count);
-    self.count = self.count.saturating_sub(count);
+    self.count = self.count.within_limits_subtract(count);
 
     Ok(())
   }
@@ -197,8 +199,8 @@ impl<'a> Bits<'a> {
 
   pub fn within(&self) -> Result<(), PastTheEnd> {
     let taken = u64::from(self.at)
-      .saturating_mul(8)
-      .saturating_sub(u64::from(self.count));
+      .within_limits_multiply(8)
+      .within_limits_subtract(u64::from(self.count));
 
     match taken.cmp(&self.there) {
       Ordering::Less | Ordering::Equal => Ok(()),
@@ -208,7 +210,7 @@ impl<'a> Bits<'a> {
 
   pub fn aligned(&mut self) -> Result<u32, Never> {
     let Ok(()) = self.skip(self.count & 7);
-    let here = self.at.saturating_sub(self.count.wrapping_shr(3));
+    let here = self.at.within_limits_subtract(self.count.wrapping_shr(3));
     let Ok(()) = self.moved_to(here);
 
     Ok(here)
@@ -248,7 +250,7 @@ impl Code {
   pub fn complete(lengths: &[u8]) -> Result<Code, CodeError> {
     let count = counted(lengths)?;
     let used = count.iter().skip(1).fold(0u32, |used, counted| {
-      used.saturating_add(u32::from(*counted))
+      used.within_limits_add(u32::from(*counted))
     });
 
     match used {
@@ -296,16 +298,16 @@ impl Code {
     let mut passed = 0u32;
 
     for (length, counted) in (1u32..).zip(self.count.iter().skip(1)) {
-      let Ok(bit) = fitted::<u64, u32>(word.wrapping_shr(length.saturating_sub(1)) & 1);
+      let Ok(bit) = fitted::<u64, u32>(word.wrapping_shr(length.within_limits_subtract(1)) & 1);
 
       read |= bit;
 
       let counted_2 = u32::from(*counted);
-      let past = first.saturating_add(counted_2);
+      let past = first.within_limits_add(counted_2);
 
       match read.cmp(&past) {
         Ordering::Less => {
-          let Ok(slot) = index(passed.saturating_add(read.saturating_sub(first)));
+          let Ok(slot) = index(passed.within_limits_add(read.within_limits_subtract(first)));
           let Ok(()) = bits.skip(length);
 
           return match self.symbol.get(slot) {
@@ -316,7 +318,7 @@ impl Code {
         Ordering::Equal | Ordering::Greater => {}
       }
 
-      passed = passed.saturating_add(counted_2);
+      passed = passed.within_limits_add(counted_2);
       first = past.wrapping_shl(1);
       read = read.wrapping_shl(1);
     }
@@ -417,10 +419,10 @@ fn in_order(lengths: &[u8], count: &[u16; 16]) -> Result<Vec<u16>, CodeError> {
 
   for (offset, counted) in next.iter_mut().zip(count.iter()).skip(1) {
     *offset = running;
-    running = running.saturating_add(*counted);
+    running = running.within_limits_add(*counted);
   }
 
-  let mut symbol = vec![0u16; lengths.iter().filter(|length| **length > 0).count()];
+  let mut symbol = vec![0u16; lengths.iter().reject(|length| **length == 0).count()];
 
   for (position, length) in (0u32..SYMBOLS).zip(lengths) {
     let Ok(named) = fitted::<u32, u16>(position);
@@ -436,7 +438,7 @@ fn in_order(lengths: &[u8], count: &[u16; 16]) -> Result<Vec<u16>, CodeError> {
           None => return Err(CodeError::Oversubscribed),
         }
 
-        *offset = offset.saturating_add(1);
+        *offset = offset.within_limits_add(1);
       }
       (_, None) => return Err(CodeError::Oversubscribed),
     }
@@ -452,7 +454,7 @@ fn quick(lengths: &[u8], counted: (&[u16; 16], u32)) -> Result<Vec<Quick>, Never
   let shorter = core::iter::once(0u16).chain(count.iter().skip(1).copied());
 
   for (slot, counted_2) in first.iter_mut().skip(1).zip(shorter) {
-    code = code.saturating_add(u32::from(counted_2)).wrapping_shl(1);
+    code = code.within_limits_add(u32::from(counted_2)).wrapping_shl(1);
     *slot = code;
   }
 
@@ -467,7 +469,7 @@ fn quick(lengths: &[u8], counted: (&[u16; 16], u32)) -> Result<Vec<Quick>, Never
       (Ordering::Less | Ordering::Equal, 1.., Some(next)) => {
         let Ok(()) = spread(&mut quick, *next, (*length, symbol));
 
-        *next = next.saturating_add(1);
+        *next = next.within_limits_add(1);
       }
       (_, _, _) => {}
     }
@@ -479,7 +481,7 @@ fn quick(lengths: &[u8], counted: (&[u16; 16], u32)) -> Result<Vec<Quick>, Never
 fn spread(quick: &mut [Quick], code: u32, coded: (u8, u16)) -> Result<(), Never> {
   let (length, symbol) = coded;
   let bits = u32::from(length);
-  let Ok(from) = index(code.reverse_bits().wrapping_shr(32u32.saturating_sub(bits)));
+  let Ok(from) = index(code.reverse_bits().wrapping_shr(32u32.within_limits_subtract(bits)));
   let Ok(step) = index(1u32.wrapping_shl(bits));
 
   for slot in quick.iter_mut().skip(from).step_by(step.max(1)) {

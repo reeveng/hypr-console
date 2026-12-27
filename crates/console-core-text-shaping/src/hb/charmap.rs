@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::hb::tables::{SelectedCmapSubtable, TableRanges};
 use console_core_never::Never;
 
@@ -197,7 +198,7 @@ impl<'a> Charmap<'a> {
 fn unicode_to_macintosh_roman(c: u32) -> Result<u32, Never> {
   let Ok(code) = console_core_macintosh_roman::encode(c);
 
-  Ok(match code.filter(|code_2| *code_2 >= 0x80) {
+  Ok(match code.reject(|code_2| *code_2 < 0x80) {
     Some(code_3) => u32::from(code_3),
     None => 0,
   })

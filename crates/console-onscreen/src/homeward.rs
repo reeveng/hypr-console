@@ -57,18 +57,18 @@
 
 use console_core_atomic_writes::{LocalFiles, Writer, filesystem::FileSystem};
 use console_core_places::{LocalPlaces, Locations};
-use console_operating_system_linux::{
+use console_operating_system::{
   Effect, run_shared,
   unix_datagram::{self, LocalDatagrams},
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_core_words::Words;
 
 use crate::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Words)]
 pub enum PadInput {
   #[words(word = "up")]
   Up,
@@ -195,35 +195,61 @@ enum Note<'a> {
   Closed,
 }
 
+fn ensure_parent(
+  note: &Path,
+  files: &mut (impl FileSystem + Writer),
+) -> Result<(), Error> {
+  match note.parent() {
+    Some(above) => {
+      let created = console_core_atomic_writes::filesystem::create_folders(above)
+        .run(files)
+        .map_err(|fault| Error::Making(above.to_path_buf(), fault))?;
+
+      Ok(created)
+    }
+    None => Ok(()),
+  }
+}
+
+fn missing_is_closed(note: PathBuf, fault: std::io::Error) -> Result<(), Error> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => Ok(()),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      Err(Error::Removing(note, fault))
+    }
+  }
+}
+
+fn close_note(note: PathBuf, files: &mut (impl FileSystem + Writer)) -> Result<(), Error> {
+  match console_core_atomic_writes::filesystem::remove_file(&note).run(files) {
+    Ok(()) => Ok(()),
+    Err(fault) => missing_is_closed(note, fault),
+  }
+}
+
+fn write_said(
+  note: PathBuf,
+  said: Note,
+  files: &mut (impl FileSystem + Writer),
+) -> Result<(), Error> {
+  match said {
+    Note::Message(word) => console_core_atomic_writes::whole(&note, word.as_bytes())
+      .run(files)
+      .map_err(Error::Writing),
+    Note::Closed => close_note(note, files),
+  }
+}
+
 fn write_note(
   marker: Marker,
   said: Note,
   places: &mut impl Locations,
   files: &mut (impl FileSystem + Writer),
 ) -> Result<(), Error> {
-  let note = note(marker, places)?;
+  let path = note(marker, places)?;
+  ensure_parent(&path, files)?;
 
-  match note.parent() {
-    Some(above) => console_core_atomic_writes::filesystem::create_folders(above)
-      .run(files)
-      .map_err(|fault| Error::Making(above.to_path_buf(), fault))?,
-    None => {}
-  }
-
-  match said {
-    Note::Message(word) => console_core_atomic_writes::whole(&note, word.as_bytes())
-      .run(files)
-      .map_err(Error::Writing),
-    Note::Closed => match console_core_atomic_writes::filesystem::remove_file(&note).run(files) {
-      Ok(()) => Ok(()),
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          Err(Error::Removing(note, fault))
-        }
-      },
-    },
-  }
+  write_said(path, said, files)
 }
 
 pub fn set_awake(awake: WakeState) -> Result<(), Error> {
@@ -281,6 +307,7 @@ pub fn publish_hand<Places: Locations, Files: FileSystem + Writer>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -296,7 +323,7 @@ mod tests {
   #[test]
   fn no_two_of_them_are_the_same_word() {
     for (at, said) in EVERY.iter().enumerate() {
-      for other in EVERY.iter().skip(at.saturating_add(1)) {
+      for other in EVERY.iter().skip(at.within_limits_add(1)) {
         let Ok(one) = said.word();
         let Ok(another) = other.word();
 

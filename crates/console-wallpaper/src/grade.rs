@@ -20,6 +20,8 @@
 //! and pulled through the angle it would pass through orange, which is what a
 //! different picture looks like.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_color::{Oklch, fit, oklch_to_rgb, to_oklch};
 use console_core_never::Never;
 use console_core_number_conversion::whole_u8;
@@ -134,40 +136,56 @@ impl Ramp {
     let first_above = self
       .stops
       .first()
-      .filter(|stop| stop.lightness >= lightness)
+      .reject(|stop| !(stop.lightness >= lightness))
       .copied();
     let crossing = self.stops.windows(2).find(|pair| match pair {
       [_, over] => over.lightness >= lightness,
       _ => false,
     });
 
-    let found = match (first_above, crossing) {
-      (Some(first), _) => Some(first),
-      (None, None) => self.stops.last().copied(),
-      (None, Some(pair)) => match pair {
-        [under, over] => {
-          let span = over.lightness - under.lightness;
-          let how_far = match span.partial_cmp(&0.0) {
-            Some(std::cmp::Ordering::Greater) => (lightness - under.lightness) / span,
-            Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Less) | None => 0.0,
-          };
-
-          let toward = under.toward(over, Fraction(how_far))?;
-
-          Some(toward)
-        }
-        _ => None,
-      },
-    };
-
-    match found {
-      Some(found_2) => Ok(found_2),
-      None => Lab::polar(Oklch {
-        lightness,
-        ..Oklch::BLACK
-      }),
-    }
+    sampled(self, Fraction(lightness), first_above, crossing)
   }
+}
+
+fn blended(pair: &[Lab], Fraction(lightness): Fraction) -> Result<Option<Lab>, Never> {
+  match pair {
+    [under, over] => {
+      let span = over.lightness - under.lightness;
+      let how_far = match span.partial_cmp(&0.0) {
+        Some(std::cmp::Ordering::Greater) => (lightness - under.lightness) / span,
+        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Less) | None => 0.0,
+      };
+      let toward = under.toward(over, Fraction(how_far))?;
+
+      Ok(Some(toward))
+    }
+    _ => Ok(None),
+  }
+}
+
+fn chosen(found: Option<Lab>, Fraction(lightness): Fraction) -> Result<Lab, Never> {
+  match found {
+    Some(found_2) => Ok(found_2),
+    None => Lab::polar(Oklch {
+      lightness,
+      ..Oklch::BLACK
+    }),
+  }
+}
+
+fn sampled(
+  ramp: &Ramp,
+  lightness: Fraction,
+  first_above: Option<Lab>,
+  crossing: Option<&[Lab]>,
+) -> Result<Lab, Never> {
+  let found = match (first_above, crossing) {
+    (Some(first), _) => Some(first),
+    (None, None) => ramp.stops.last().copied(),
+    (None, Some(pair)) => blended(pair, lightness)?,
+  };
+
+  chosen(found, lightness)
 }
 
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
@@ -218,7 +236,7 @@ pub fn grade(ramp: &Ramp, how: &Grade, [red, green, blue]: [f64; 3]) -> Result<[
 pub fn cube(ramp: &Ramp, how: &Grade, side: u32) -> Result<String, Never> {
   let mut out = String::from("# The Blossom palette, as a grade.\n");
   out.push_str(&format!("LUT_3D_SIZE {side}\n"));
-  let step = |at: u32| f64::from(at) / f64::from(side.saturating_sub(1));
+  let step = |at: u32| f64::from(at) / f64::from(side.within_limits_subtract(1));
 
   for blue in 0..side {
     for green in 0..side {
@@ -236,7 +254,9 @@ pub fn cube(ramp: &Ramp, how: &Grade, side: u32) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_number_conversion::whole_u8;
 
   const BLOSSOM: [(&str, &str); 6] = [
@@ -392,11 +412,11 @@ mod tests {
     let Ok(colors) = console_core_number_conversion::fitted::<_, u32>(
       written
         .lines()
-        .filter(|line| !line.starts_with('#'))
+        .reject(|line| line.starts_with('#'))
         .count(),
     );
 
-    assert_eq!(colors, 5_u32.pow(3).saturating_add(1));
+    assert_eq!(colors, 5_u32.pow(3).within_limits_add(1));
 
     Ok(())
   }

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::io::Cursor;
 
 use console_core_audio_decoding::core::codecs::{
@@ -36,13 +38,13 @@ fn wave() -> Result<Vec<u8>, Failure> {
   let data_length = u32::try_from(data.len())?;
   let mut file = b"RIFF".to_vec();
 
-  file.extend(data_length.saturating_add(36).to_le_bytes());
+  file.extend(data_length.within_limits_add(36).to_le_bytes());
   file.extend(b"WAVEfmt ");
   file.extend(16u32.to_le_bytes());
   file.extend(1u16.to_le_bytes());
   file.extend(1u16.to_le_bytes());
   file.extend(SAMPLE_RATE.to_le_bytes());
-  file.extend(SAMPLE_RATE.saturating_mul(2).to_le_bytes());
+  file.extend(SAMPLE_RATE.within_limits_multiply(2).to_le_bytes());
   file.extend(2u16.to_le_bytes());
   file.extend(16u16.to_le_bytes());
   file.extend(b"data");
@@ -57,10 +59,10 @@ fn every_codec_the_player_opens_is_registered() -> Result<(), Never> {
   let Ok(registry) = codec_registry();
   let held: Vec<CodecType> = REGISTERED
     .into_iter()
-    .filter(|codec| {
+    .reject(|codec| {
       let Ok(descriptor) = registry.get_codec(*codec);
 
-      descriptor.is_some()
+      descriptor.is_none()
     })
     .collect();
 
@@ -74,10 +76,10 @@ fn the_mpeg_layers_nobody_asked_for_are_not_registered() -> Result<(), Never> {
   let Ok(registry) = codec_registry();
   let held: Vec<CodecType> = NEVER_ASKED_FOR
     .into_iter()
-    .filter(|codec| {
+    .reject(|codec| {
       let Ok(descriptor) = registry.get_codec(*codec);
 
-      descriptor.is_some()
+      descriptor.is_none()
     })
     .collect();
 

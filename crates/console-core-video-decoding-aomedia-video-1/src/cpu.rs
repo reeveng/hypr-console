@@ -66,6 +66,51 @@ mod capabilities {
 
 pub(crate) use capabilities::CpuFlags;
 
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+enum CpuFeature {
+  Present,
+  Absent,
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+impl From<bool> for CpuFeature {
+  fn from(detected: bool) -> Self {
+    match detected {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn avx512icl_features() -> Result<CpuFeature, console_core_never::Never> {
+  let features = [
+    CpuFeature::from(is_x86_feature_detected!("avx512f")),
+    CpuFeature::from(is_x86_feature_detected!("avx512cd")),
+    CpuFeature::from(is_x86_feature_detected!("avx512bw")),
+    CpuFeature::from(is_x86_feature_detected!("avx512dq")),
+    CpuFeature::from(is_x86_feature_detected!("avx512vl")),
+    CpuFeature::from(is_x86_feature_detected!("avx512vnni")),
+    CpuFeature::from(is_x86_feature_detected!("avx512ifma")),
+    CpuFeature::from(is_x86_feature_detected!("avx512vbmi")),
+    CpuFeature::from(is_x86_feature_detected!("avx512vbmi2")),
+    CpuFeature::from(is_x86_feature_detected!("avx512vpopcntdq")),
+    CpuFeature::from(is_x86_feature_detected!("avx512bitalg")),
+    CpuFeature::from(is_x86_feature_detected!("gfni")),
+    CpuFeature::from(is_x86_feature_detected!("vaes")),
+    CpuFeature::from(is_x86_feature_detected!("vpclmulqdq")),
+  ];
+
+  for feature in features {
+    match feature {
+      CpuFeature::Present => {}
+      CpuFeature::Absent => return Ok(CpuFeature::Absent),
+    }
+  }
+
+  Ok(CpuFeature::Present)
+}
+
 impl CpuFlags {
   pub const fn compile_time_detect() -> core::result::Result<Self, console_core_never::Never> {
     Ok({
@@ -130,20 +175,10 @@ impl CpuFlags {
 
         flags.set(
           Self::AVX512ICL,
-          is_x86_feature_detected!("avx512f")
-            && is_x86_feature_detected!("avx512cd")
-            && is_x86_feature_detected!("avx512bw")
-            && is_x86_feature_detected!("avx512dq")
-            && is_x86_feature_detected!("avx512vl")
-            && is_x86_feature_detected!("avx512vnni")
-            && is_x86_feature_detected!("avx512ifma")
-            && is_x86_feature_detected!("avx512vbmi")
-            && is_x86_feature_detected!("avx512vbmi2")
-            && is_x86_feature_detected!("avx512vpopcntdq")
-            && is_x86_feature_detected!("avx512bitalg")
-            && is_x86_feature_detected!("gfni")
-            && is_x86_feature_detected!("vaes")
-            && is_x86_feature_detected!("vpclmulqdq"),
+          match avx512icl_features() {
+            Ok(CpuFeature::Present) => true,
+            Ok(CpuFeature::Absent) => false,
+          },
         );
       }
 
@@ -229,10 +264,20 @@ pub(crate) fn flags_for_mask(mask: u32) -> Result<CpuFlags, console_core_never::
   Ok(CpuFlags::from_bits_truncate(flags & mask))
 }
 
-#[cfg(target_arch = "x86_64")]
-enum SimdAvailability {
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+pub(crate) enum SimdAvailability {
   Available,
   Unavailable,
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+impl CpuFlags {
+  pub(crate) fn availability(self, required: Self) -> Result<SimdAvailability, console_core_never::Never> {
+    Ok(match required.difference(self).bits() {
+      0 => SimdAvailability::Available,
+      _ => SimdAvailability::Unavailable,
+    })
+  }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -240,10 +285,7 @@ enum SimdAvailability {
 fn simd_availability(flag: CpuFlags) -> Result<SimdAvailability, console_core_never::Never> {
   let Ok(flags) = rav1d_get_cpu_flags();
 
-  Ok(match flag.difference(flags).bits() {
-    0 => SimdAvailability::Available,
-    _ => SimdAvailability::Unavailable,
-  })
+  flags.availability(flag)
 }
 
 #[cfg(target_arch = "x86_64")]

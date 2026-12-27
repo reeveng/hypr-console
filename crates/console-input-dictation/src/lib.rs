@@ -13,6 +13,10 @@
 //! Nothing in this file touches a device or starts a program, so what would be
 //! run can be asked for and looked at without a microphone in the room.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 pub mod comparing;
 pub mod languages;
 
@@ -303,9 +307,9 @@ pub fn level(wav: &[u8]) -> Result<Level, Never> {
 
   frames.sort_by(f32::total_cmp);
 
-  let middle = frames.get(frames.len().saturating_div(2)).copied();
+  let middle = frames.get(frames.len().within_limits_divide(2)).copied();
   let loud = frames
-    .get(frames.len().saturating_mul(9).saturating_div(10))
+    .get(frames.len().within_limits_multiply(9).within_limits_divide(10))
     .copied();
 
   Ok(match (middle, loud) {
@@ -348,7 +352,7 @@ fn data(wav: &[u8]) -> Result<Option<&[u8]>, Never> {
         None => body,
       })),
       Equality::Unequal => {
-        let Ok(padded) = index(size.saturating_add(size & 1));
+        let Ok(padded) = index(size.within_limits_add(size & 1));
 
         match body.get(padded..) {
           Some(rest_4) => Step::Again(rest_4),
@@ -401,11 +405,11 @@ pub fn tidy(heard: &str) -> Result<String, Never> {
   let words: Vec<&str> = heard
     .lines()
     .map(str::trim)
-    .filter(|line| !line.is_empty())
-    .filter(|line| {
+    .reject(|line| line.is_empty())
+    .reject(|line| {
       let Ok(noise) = is_a_noise(line);
 
-      noise == Line::Spoken
+      noise != Line::Spoken
     })
     .collect();
 
@@ -480,8 +484,8 @@ fn is_a_word(one: char, said: &[char], at: u32) -> Result<Letter, Never> {
   }
 
   let letter = |one_2: Option<&char>| one_2.is_some_and(|one_3| one_3.is_alphanumeric());
-  let Ok(before) = index(at.saturating_sub(1));
-  let Ok(after) = index(at.saturating_add(1));
+  let Ok(before) = index(at.within_limits_subtract(1));
+  let Ok(after) = index(at.within_limits_add(1));
   let inside_a_word = at > 0 && letter(said.get(before)) && letter(said.get(after));
   let Ok(starts) = starts_a_word(said, at);
   let kept =
@@ -492,10 +496,10 @@ fn is_a_word(one: char, said: &[char], at: u32) -> Result<Letter, Never> {
 
 fn starts_a_word(said: &[char], at: u32) -> Result<Letter, Never> {
   let boundary = |one: Option<&char>| one.is_none_or(|one_2| !one_2.is_alphanumeric());
-  let Ok(before) = index(at.saturating_sub(1));
-  let Ok(after) = index(at.saturating_add(1));
-  let Ok(beyond) = index(at.saturating_add(2));
-  let opens = boundary(said.get(before).filter(|_| at > 0))
+  let Ok(before) = index(at.within_limits_subtract(1));
+  let Ok(after) = index(at.within_limits_add(1));
+  let Ok(beyond) = index(at.within_limits_add(2));
+  let opens = boundary(said.get(before).reject(|_| at <= 0))
     && said.get(after).is_some_and(|one| one.is_alphabetic())
     && boundary(said.get(beyond));
 
@@ -531,17 +535,17 @@ fn count_words(said: &str) -> Result<u32, Never> {
         let Ok(counted) = fitted::<_, u32>(
           word
             .chars()
-            .filter(|one| {
+            .reject(|one| {
               let Ok(script) = unspaced(one);
 
-              script == Script::Unspaced
+              script != Script::Unspaced
             })
             .count(),
         );
 
         counted.max(1)
       })
-      .fold(0, u32::saturating_add),
+      .fold(0, u32::within_limits_add),
   )
 }
 
@@ -552,30 +556,15 @@ enum Script {
 }
 
 fn unspaced(one: &char) -> Result<Script, Never> {
-  Ok(
-    match RangeMembership::from(('\u{0e00}'..='\u{0e7f}').contains(one)) {
-      RangeMembership::Within => Script::Unspaced,
-      RangeMembership::Outside => Script::Spaced,
-    },
-  )
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
+  Ok(match *one {
+    '\u{0e00}'..='\u{0e7f}' => Script::Unspaced,
+    _ => Script::Spaced,
+  })
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
 
   #[test]
@@ -775,7 +764,7 @@ mod tests {
     let mut wav = Vec::new();
 
     wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&length.saturating_add(36).to_le_bytes());
+    wav.extend_from_slice(&length.within_limits_add(36).to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt ");
     wav.extend_from_slice(&16u32.to_le_bytes());
     wav.extend_from_slice(&1u16.to_le_bytes());
@@ -794,7 +783,7 @@ mod tests {
   fn a_room(level: i16) -> Result<Vec<i16>, Never> {
     Ok(
       (0..8000)
-        .flat_map(|_| [level, level.saturating_neg()])
+        .flat_map(|_| [level, level.within_limits_reverse_sign()])
         .collect(),
     )
   }
@@ -858,7 +847,7 @@ mod tests {
   #[test]
   fn the_gain_knob_moves_the_room_and_not_the_answer() {
     for level in [118_i16, 455, 1541, 4260] {
-      let voice = level.saturating_mul(8).min(30_000);
+      let voice = level.within_limits_multiply(8).min(30_000);
       let Ok(room) = a_room(level);
       let Ok(sentence) = a_sentence((level, voice));
 

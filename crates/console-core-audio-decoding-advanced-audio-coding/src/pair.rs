@@ -7,6 +7,7 @@
 //! second channel may also be no spectrum at all but the first channel's,
 //! scaled and possibly inverted.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::audio::{AudioBuffer, Signal};
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_byte_streams::ReadBitsLtr;
@@ -184,22 +185,22 @@ impl ChannelPair {
           .ics0
           .info
           .scale_factor_grouping
-          .at(window.saturating_sub(1)),
+          .at(window.within_limits_subtract(1)),
       }?;
 
       match grouping {
-        Grouping::NewGroup => group = group.saturating_add(1),
+        Grouping::NewGroup => group = group.within_limits_add(1),
         Grouping::SameGroup => {}
       }
 
       for sfb in 0..self.ics0.info.max_sfb {
-        let base = window.saturating_mul(128);
+        let base = window.within_limits_multiply(128);
         let low = bands.at(sfb)?;
-        let high = bands.at(sfb.saturating_add(1))?;
+        let high = bands.at(sfb.within_limits_add(1))?;
 
         self.stereo_band(
           (group, sfb),
-          base.saturating_add(low)..base.saturating_add(high),
+          base.within_limits_add(low)..base.within_limits_add(high),
         )?;
       }
     }
@@ -280,7 +281,7 @@ impl ChannelPair {
     match self.layout {
       Layout::Single => Ok(()),
       Layout::Pair => {
-        let Ok(second) = abuf.chan_mut(self.channel.saturating_add(1));
+        let Ok(second) = abuf.chan_mut(self.channel.within_limits_add(1));
 
         self.ics1.synth_channel(dsp, second)
       }

@@ -29,6 +29,7 @@ assert!(matches!(iter.next(), Ok(Some(TypedInstruction::ClosePath(_)))));
 assert!(matches!(iter.next(), Ok(Some(TypedInstruction::FillPathNonZero(_)))));
 ```
 */
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 
 #[expect(
@@ -343,7 +344,7 @@ impl<'a> UntypedIter<'a> {
         crate::IsWhiteSpaceCharacterAnswer::Yes => {}
       }
 
-      candidates = candidates.saturating_add(1);
+      candidates = candidates.within_limits_add(1);
       let Ok(candidate) = self.reader.tail();
       let rest = match candidate.and_then(|tail_2| tail_2.get(2..)) {
         Some(tail_3) => tail_3,
@@ -365,7 +366,7 @@ impl<'a> UntypedIter<'a> {
       }
 
       let Ok(end) = self.reader.fixed_offset();
-      let Ok(data_end) = index(end.saturating_sub(start));
+      let Ok(data_end) = index(end.within_limits_subtract(start));
       let data = match stream_data.get(..data_end) {
         Some(data) => data,
         None => return Ok(InlineImageRead::Invalid),
@@ -584,23 +585,10 @@ impl<'a> TypedIter<'a> {
     Ok(match explicit_value_2 {
       Some(op_2) => Some(op_2),
 
-      None => {
-        match Membership::from(
-          [
-            ::core::convert::AsRef::<[_]>::as_ref(b"m"),
-            ::core::convert::AsRef::<[_]>::as_ref(b"l"),
-            ::core::convert::AsRef::<[_]>::as_ref(b"c"),
-            ::core::convert::AsRef::<[_]>::as_ref(b"v"),
-            ::core::convert::AsRef::<[_]>::as_ref(b"y"),
-            ::core::convert::AsRef::<[_]>::as_ref(b"h"),
-            ::core::convert::AsRef::<[_]>::as_ref(b"re"),
-          ]
-          .contains(&op.operator.0.deref()),
-        ) {
-          Membership::Included => None,
-          Membership::Excluded => Some(TypedInstruction::Fallback(op.operator)),
-        }
-      }
+      None => match op.operator.0.deref() {
+        b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" => None,
+        _ => Some(TypedInstruction::Fallback(op.operator)),
+      },
     })
   }
 }
@@ -654,7 +642,7 @@ impl<'a> Stack<'a> {
       None => return Ok(StackPush::Full),
     };
     *target = operand;
-    self.len = self.len.saturating_add(1);
+    self.len = self.len.within_limits_add(1);
 
     Ok(StackPush::Pushed)
   }
@@ -947,10 +935,11 @@ mod macros {
       crate::content::macros::op_impl!($operator$(<$($l),+>)?, $spelling, |stack: &'b Stack<'a>| {
         const ARITY: u8 = 0 $(+ { let _ = $index; 1 })+;
         let Ok(count) = stack.len();
-        let start = count.saturating_sub(ARITY);
+        use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+        let start = count.within_limits_subtract(ARITY);
 
         Some(Self($({
-          let Ok(entry) = stack.get(start.saturating_add($index));
+          let Ok(entry) = stack.get(start.within_limits_add($index));
           entry?
         }),+))
       });
@@ -973,20 +962,6 @@ impl ::core::convert::From<bool> for AsciiRepertoire {
     match ascii {
       true => Self::Ascii,
       false => Self::NonAscii,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

@@ -11,6 +11,7 @@
 //! A prefix read stops at its byte count or at end of input and leaves other buffered bytes
 //! unread. Each refill uses the source's own I/O deadlines.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::io::{self, IoSliceMut, Read, Seek};
 
@@ -99,7 +100,7 @@ impl MediaSourceStream {
     let mut remaining = limit;
     let mut retries = PREFIX_RETRIES;
 
-    for _ in 0..limit.saturating_add(PREFIX_RETRIES) {
+    for _ in 0..limit.within_limits_add(PREFIX_RETRIES) {
       match remaining {
         0 => break,
         _ => {}
@@ -130,7 +131,7 @@ impl MediaSourceStream {
 
       let Ok(()) = self.consume(taken);
 
-      remaining = remaining.saturating_sub(taken);
+      remaining = remaining.within_limits_subtract(taken);
     }
 
     Ok(out)
@@ -161,7 +162,7 @@ impl MediaSourceStream {
     let read = match self.ring.split_at_mut_checked(at) {
       Some((wrapped, ahead)) => {
         let Ok(room) = fitted::<_, u64>(ahead.len());
-        let Ok(rest) = index(self.read_block_len.saturating_sub(room));
+        let Ok(rest) = index(self.read_block_len.within_limits_subtract(room));
 
         match ahead.len().cmp(&block) {
           Ordering::Greater | Ordering::Equal => match ahead.get_mut(..block) {
@@ -184,8 +185,8 @@ impl MediaSourceStream {
     let count = read?;
 
     self.write_pos = self.write_pos.wrapping_add(count) & self.ring_mask;
-    self.abs_pos = self.abs_pos.saturating_add(count);
-    self.rel_pos = self.rel_pos.saturating_add(count);
+    self.abs_pos = self.abs_pos.within_limits_add(count);
+    self.rel_pos = self.rel_pos.within_limits_add(count);
     self.read_block_len = self.read_block_len.wrapping_shl(1).min(MAX_BLOCK_LEN);
 
     Ok(())
@@ -283,17 +284,17 @@ impl MediaSourceStream {
   fn skipped_by_seeking(&mut self, count: u64) -> io::Result<u64> {
     let Ok(ring_len) = self.ring_len();
     let Ok(kept) = fitted::<u64, i64>(ring_len);
-    let far = ring_len.saturating_mul(2);
+    let far = ring_len.within_limits_multiply(2);
 
     let stepped = iterate((&mut *self, count), |(stream, left)| {
       Ok(match left.cmp(&far) {
         Ordering::Greater | Ordering::Equal => match stream.seeking() {
           Seeking::Anywhere => {
             let Ok(most) = fitted::<u64, i64>(left);
-            let delta = most.saturating_sub(kept);
+            let delta = most.within_limits_subtract(kept);
 
             match stream.seek(io::SeekFrom::Current(delta)) {
-              Ok(_position) => Step::Again((stream, left.saturating_sub(delta.unsigned_abs()))),
+              Ok(_position) => Step::Again((stream, left.within_limits_subtract(delta.unsigned_abs()))),
               Err(fault) => Step::Halt(Err(fault)),
             }
           }
@@ -315,7 +316,7 @@ impl MediaSourceStream {
             let discard = stream.unread_buffer_len().min(left);
             let Ok(()) = stream.consume(discard);
 
-            Step::Again((stream, left.saturating_sub(discard)))
+            Step::Again((stream, left.within_limits_subtract(discard)))
           }
           Err(fault) => Step::Halt(Err(fault)),
         },
@@ -354,7 +355,7 @@ impl MediaSourceStream {
               0 => Step::Halt(Ok(filled)),
               _ => match rest.split_at_mut_checked(at) {
                 Some((_copied, after)) => {
-                  Step::Again((stream, after, filled.saturating_add(count)))
+                  Step::Again((stream, after, filled.within_limits_add(count)))
                 }
                 None => Step::Halt(Ok(filled)),
               },
@@ -386,7 +387,7 @@ impl io::Seek for MediaSourceStream {
         let Ok(unread) = fitted::<u64, i64>(self.unread_buffer_len());
         let moved = self
           .inner
-          .seek(io::SeekFrom::Current(delta.saturating_sub(unread)))?;
+          .seek(io::SeekFrom::Current(delta.within_limits_subtract(unread)))?;
         let Ok(at) = self.reset(moved);
 
         Ok(at)
@@ -473,17 +474,17 @@ impl ReadBytes for MediaSourceStream {
   }
 
   fn pos(&self) -> u64 {
-    self.abs_pos.saturating_sub(self.unread_buffer_len())
+    self.abs_pos.within_limits_subtract(self.unread_buffer_len())
   }
 }
 
 impl SeekBuffered for MediaSourceStream {
   fn ensure_seekback_buffer(&mut self, len: u64) {
     let Ok(ring_len) = self.ring_len();
-    let retained = len.min(MAX_RING_LEN.saturating_sub(MAX_BLOCK_LEN));
+    let retained = len.min(MAX_RING_LEN.within_limits_subtract(MAX_BLOCK_LEN));
 
     match MAX_BLOCK_LEN
-      .saturating_add(retained)
+      .within_limits_add(retained)
       .checked_next_power_of_two()
     {
       Some(length) => match ring_len.cmp(&length) {
@@ -505,15 +506,15 @@ impl SeekBuffered for MediaSourceStream {
 
     ring_len
       .min(self.rel_pos)
-      .saturating_sub(self.unread_buffer_len())
+      .within_limits_subtract(self.unread_buffer_len())
   }
 
   fn seek_buffered(&mut self, pos: u64) -> u64 {
     let old = self.pos();
-    let Ok(ahead) = fitted::<u64, i64>(pos.saturating_sub(old));
-    let Ok(behind) = fitted::<u64, i64>(old.saturating_sub(pos));
+    let Ok(ahead) = fitted::<u64, i64>(pos.within_limits_subtract(old));
+    let Ok(behind) = fitted::<u64, i64>(old.within_limits_subtract(pos));
 
-    self.seek_buffered_rel(ahead.saturating_sub(behind))
+    self.seek_buffered_rel(ahead.within_limits_subtract(behind))
   }
 
   fn seek_buffered_rel(&mut self, delta: i64) -> u64 {

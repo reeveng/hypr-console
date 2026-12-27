@@ -1,5 +1,7 @@
 //! Usecase role colors and opt-in participant palettes from Mermaid 12 styles.ts.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use super::*;
 use crate::usecase::UsecaseCssBinding;
 
@@ -41,7 +43,7 @@ pub(super) fn prepare_body_shadows<'a>(
         let source_width = plan
             .source_style
             .split(';')
-            .filter_map(crate::mermaid_style::parse_style_declaration)
+            .flat_map(crate::mermaid_style::parse_style_declaration)
             .rfind(|declaration| declaration.property() == "stroke-width");
         let width = if let Some(declaration) = source_width {
 
@@ -58,7 +60,7 @@ pub(super) fn prepare_body_shadows<'a>(
         let node = geometry[plan.id.as_str()];
         options
             .work_meter()
-            .charge(effect.stages().len().saturating_mul(3))?;
+            .charge(effect.stages().len().within_limits_multiply(3))?;
 
         let Some(materialized) = effect.materialize_rect(
             &options.theme_resource_policy(),
@@ -206,7 +208,7 @@ pub(super) fn appearance_attributes(
 ) -> String {
     let mut attributes = format!(r#" data-look="{}""#, binding.look);
 
-    if let Some(index) = color_index.filter(|_| !binding.palette.is_empty()) {
+    if let Some(index) = color_index.reject(|_| binding.palette.is_empty()) {
         let _ = write!(
             attributes,
             r#" data-color-id="color-{}""#,

@@ -30,20 +30,20 @@
 //! on a turn that is otherwise deaf, because the turn after a resume is when
 //! a pad is most likely to be coming back.
 
-use core::cmp::Ordering;
+mod connections;
 
-use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 
 use console_core_never::Never;
 use console_input_event_devices::InputEvent;
 
+use self::connections::{Change, Connections};
 use crate::actions::Table;
 use crate::clock::{Instant, Seconds};
-use crate::effect::{Effect, Reconnected};
+use crate::effect::Effect;
 use crate::finding::{self, DeviceInfo};
-use crate::reading::{Controller, From, Ranges, Wake, Wants};
+use crate::reading::{Arrived, Controller, From, Ranges, Wake, Wants};
 
 const NEVER_LOOKED: Seconds = Seconds(f64::NEG_INFINITY);
 
@@ -58,20 +58,6 @@ pub const SETTLING_SECONDS: f64 = 0.5;
 const DRY: u32 = 64;
 
 pub const HUNT_SECONDS: f64 = 1.0;
-
-enum DiscoveryNeeded {
-  Yes,
-  No,
-}
-
-impl core::convert::From<bool> for DiscoveryNeeded {
-  fn from(needed: bool) -> Self {
-    match needed {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Took {
@@ -109,24 +95,92 @@ impl AfterResume {
     let now = when.since_boot;
 
     match suspended.0.partial_cmp(&AWAY_SECONDS) {
-      Some(Ordering::Greater) => {
-        *self = Self::Settling {
-          until: Seconds(now.0 + SETTLING_SECONDS),
-        };
-        return Ok(Draining::Settling);
-      }
-      Some(Ordering::Less | Ordering::Equal) | None => {}
+      Some(Ordering::Greater) => self.begin_settling(now),
+      Some(Ordering::Less | Ordering::Equal) | None => self.still_settling(now),
+    }
+  }
+
+  fn begin_settling(&mut self, now: Seconds) -> Result<Draining, Never> {
+    *self = Self::Settling {
+      until: Seconds(now.0 + SETTLING_SECONDS),
     };
 
+    Ok(Draining::Settling)
+  }
+
+  fn still_settling(&mut self, now: Seconds) -> Result<Draining, Never> {
     match self {
       Self::Waiting => Ok(Draining::AwaitingInput),
-      Self::Settling { until } => match now.partial_cmp(until) {
-        Some(Ordering::Less) => Ok(Draining::Settling),
-        Some(Ordering::Equal | Ordering::Greater) | None => {
-          *self = Self::Waiting;
-          Ok(Draining::AwaitingInput)
-        }
-      },
+      Self::Settling { until } => {
+        let until_2 = *until;
+
+        settled_or_not(now, until_2, self)
+      }
+    }
+  }
+}
+
+fn settled_or_not(
+  now: Seconds,
+  until: Seconds,
+  after: &mut AfterResume,
+) -> Result<Draining, Never> {
+  match now.partial_cmp(&until) {
+    Some(Ordering::Less) => Ok(Draining::Settling),
+    Some(Ordering::Equal | Ordering::Greater) | None => {
+      *after = AfterResume::Waiting;
+
+      Ok(Draining::AwaitingInput)
+    }
+  }
+}
+
+fn gap_of(last: Option<Instant>, when: Instant) -> Result<(f64, f64), Never> {
+  Ok(match last {
+    Some(was) => (
+      when.since_boot.0 - was.since_boot.0,
+      when.suspended.0 - was.suspended.0,
+    ),
+    None => (0.0, 0.0),
+  })
+}
+
+#[derive(Clone, Copy)]
+struct Drain<'a> {
+  which: From,
+  path: &'a str,
+  now: Seconds,
+  draining: Draining,
+}
+
+enum DrainStep {
+  Again,
+  Done,
+}
+
+enum Opened {
+  Skipped,
+  Took(Option<Effect>),
+}
+
+enum Hunt {
+  Again,
+  Done,
+}
+
+fn keep_going(wants: Wants, opened: Opened, back: &mut Vec<Effect>) -> Result<Hunt, Never> {
+  match opened {
+    Opened::Skipped => Ok(Hunt::Again),
+    Opened::Took(effect) => {
+      match effect {
+        Some(effect_2) => back.push(effect_2),
+        None => {}
+      }
+
+      Ok(match wants {
+        Wants::One => Hunt::Done,
+        Wants::Every => Hunt::Again,
+      })
     }
   }
 }
@@ -135,9 +189,8 @@ impl AfterResume {
 pub struct Turning {
   pub held: Controller,
   told: BTreeMap<From, String>,
-  open: BTreeMap<From, BTreeSet<String>>,
+  devices: Connections,
   hunted: BTreeMap<From, Seconds>,
-  gone: BTreeMap<From, Seconds>,
   last: Option<Instant>,
   after_resume: AfterResume,
 }
@@ -157,13 +210,7 @@ impl Turning {
   ) -> Result<Vec<Effect>, Never> {
     let Ok(across) = self.held.wake();
 
-    let (gap, slept) = match self.last {
-      Some(was) => (
-        when.since_boot.0 - was.since_boot.0,
-        when.suspended.0 - was.suspended.0,
-      ),
-      None => (0.0, 0.0),
-    };
+    let Ok((gap, slept)) = gap_of(self.last, when);
 
     let since = match across {
       Wake::Within(_) => gap,
@@ -174,33 +221,76 @@ impl Turning {
     self.last = Some(when);
     let Ok(draining) = self.after_resume.observe(when, Seconds(slept));
 
-    let Ok(found) = self.find(machine, now);
-
-    let mut effect: Vec<Effect> = found.clone();
-
-    for which in READ {
-      let paths: Vec<String> = match self.open.get(&which) {
-        Some(paths) => paths.iter().cloned().collect(),
-        None => Vec::new(),
-      };
-
-      for path in paths {
-        let Ok(drained) = self.drain_device(machine, which, &path, now, draining);
-
-        effect.extend(drained);
-      }
-    }
+    let Ok(mut found) = self.find(machine, now);
+    let Ok(drained) = self.drain_open(machine, now, draining);
 
     match draining {
-      Draining::Settling => return Ok(found),
-      Draining::AwaitingInput => {}
-    };
+      Draining::Settling => Ok(found),
+      Draining::AwaitingInput => {
+        found.extend(drained);
+        self.after_drain(found, Seconds(since))
+      }
+    }
+  }
 
+  fn drain_open(
+    &mut self,
+    machine: &mut impl Plugged,
+    now: Seconds,
+    draining: Draining,
+  ) -> Result<Vec<Effect>, Never> {
+    let mut effect = Vec::new();
+
+    for which in READ {
+      let Ok(drained) = self.drain_which(machine, which, now, draining);
+
+      effect.extend(drained);
+    }
+
+    Ok(effect)
+  }
+
+  fn drain_which(
+    &mut self,
+    machine: &mut impl Plugged,
+    which: From,
+    now: Seconds,
+    draining: Draining,
+  ) -> Result<Vec<Effect>, Never> {
+    let Ok(active) = self.devices.paths(which);
+    let paths: Vec<String> = match active {
+      Some(paths) => paths.iter().cloned().collect(),
+      None => Vec::new(),
+    };
+    let mut effect = Vec::new();
+
+    for path in paths {
+      let Ok(drained) = self.drain_device(
+        machine,
+        Drain {
+          which,
+          path: &path,
+          now,
+          draining,
+        },
+      );
+
+      effect.extend(drained);
+    }
+
+    Ok(effect)
+  }
+
+  fn after_drain(
+    &mut self,
+    mut effect: Vec<Effect>,
+    since: Seconds,
+  ) -> Result<Vec<Effect>, Never> {
     let Ok(carried) = self
       .held
       .finger
       .apply(crate::touch::TouchRequest::FlushMotion);
-    let Ok(ticked) = self.held.tick(Seconds(since));
+    let Ok(ticked) = self.held.tick(since);
 
     effect.extend(carried);
     effect.extend(ticked);
@@ -211,46 +301,70 @@ impl Turning {
   fn drain_device(
     &mut self,
     machine: &mut impl Plugged,
-    which: From,
-    path: &str,
-    now: Seconds,
-    draining: Draining,
+    drain: Drain<'_>,
   ) -> Result<Vec<Effect>, Never> {
-    let tries = match draining {
+    let tries = match drain.draining {
       Draining::AwaitingInput => 1,
       Draining::Settling => DRY,
     };
     let mut effects = Vec::new();
 
     for _ in 0..tries {
-      let arrived = match machine.drain(path) {
-        Ok(arrived) => arrived,
-        Err(Closed) => {
-          let Ok(went) = self.remove_device(which, path, now);
-          effects.extend(went);
+      let Ok(step) = self.drain_once(machine, drain, &mut effects);
 
-          break;
-        }
-      };
-
-      match arrived.len() {
-        0 => break,
-        1.. => {}
-      }
-
-      for event in arrived {
-        let Ok(did) = self
-          .held
-          .saw(which, event.kind, event.code, event.value, now);
-
-        match draining {
-          Draining::AwaitingInput => effects.extend(did),
-          Draining::Settling => {}
-        }
+      match step {
+        DrainStep::Again => {}
+        DrainStep::Done => break,
       }
     }
 
     Ok(effects)
+  }
+
+  fn drain_once(
+    &mut self,
+    machine: &mut impl Plugged,
+    drain: Drain<'_>,
+    effects: &mut Vec<Effect>,
+  ) -> Result<DrainStep, Never> {
+    let arrived = match machine.drain(drain.path) {
+      Ok(arrived) => arrived,
+      Err(Closed) => {
+        let Ok(went) = self.remove_device(drain.which, drain.path, drain.now);
+        effects.extend(went);
+
+        return Ok(DrainStep::Done);
+      }
+    };
+
+    match arrived.len() {
+      0 => Ok(DrainStep::Done),
+      1.. => self.take_events(arrived, drain, effects),
+    }
+  }
+
+  fn take_events(
+    &mut self,
+    arrived: Vec<InputEvent>,
+    drain: Drain<'_>,
+    effects: &mut Vec<Effect>,
+  ) -> Result<DrainStep, Never> {
+    for event in arrived {
+      let Ok(did) = self.held.saw(Arrived {
+        from: drain.which,
+        kind: event.kind,
+        code: event.code,
+        value: event.value,
+        now: drain.now,
+      });
+
+      match drain.draining {
+        Draining::AwaitingInput => effects.extend(did),
+        Draining::Settling => {}
+      }
+    }
+
+    Ok(DrainStep::Again)
   }
 
   pub fn bound_by(&mut self, table: Table) -> Result<(), Never> {
@@ -262,16 +376,10 @@ impl Turning {
   pub fn wake(&self) -> Result<Wake, Never> {
     let Ok(held) = self.held.wake();
 
-    let lost = READ.into_iter().any(|which| {
-      let Ok(wants) = which.wants();
-
-      wants == Wants::One && !self.open.contains_key(&which)
-    });
-
-    let discovery = match DiscoveryNeeded::from(lost) {
-      DiscoveryNeeded::Yes => Wake::Within(HUNT_SECONDS),
-      DiscoveryNeeded::No => Wake::OnInput,
-    };
+    let Ok(mut missing) = self.devices.missing();
+    let discovery = missing
+      .find(|which| matches!(which.wants(), Ok(Wants::One)))
+      .map_or(Wake::OnInput, |_| Wake::Within(HUNT_SECONDS));
 
     held.sooner(discovery)
   }
@@ -283,22 +391,12 @@ impl Turning {
   }
 
   pub fn missing_devices(&self) -> Result<Vec<From>, Never> {
-    Ok(
-      READ
-        .into_iter()
-        .filter(|which| !self.open.contains_key(which))
-        .collect(),
-    )
+    let Ok(missing) = self.devices.missing();
+    Ok(missing.collect())
   }
 
   pub fn open_devices(&self) -> Result<Vec<(From, String)>, Never> {
-    Ok(
-      self
-        .open
-        .iter()
-        .flat_map(|(which, paths)| paths.iter().map(|at| (*which, at.clone())))
-        .collect(),
-    )
+    self.devices.open()
   }
 
   fn remove_device(
@@ -307,31 +405,15 @@ impl Turning {
     path: &str,
     now: Seconds,
   ) -> Result<Vec<Effect>, Never> {
-    let empty = match self.open.get_mut(&which) {
-      Some(paths) => {
-        let _ = paths.remove(path);
+    let Ok(_no_reconnect) = self.devices.apply(Change::Closed {
+      which,
+      path: path.to_owned(),
+      now,
+    });
 
-        paths.is_empty()
-      }
-      None => false,
-    };
-
-    let Ok(wants) = which.wants();
-
-    match (empty, wants) {
-      (true, Wants::One) => {
-        let _ = self.open.remove(&which);
-        let _ = self.gone.insert(which, now);
-      }
-      (true, Wants::Every) => {
-        let _ = self.open.remove(&which);
-      }
-      (false, Wants::One | Wants::Every) => {}
-    }
-
-    match Equality::from(which == From::Pad) {
-      Equality::Equal => self.held.pad_went(),
-      Equality::Unequal => Ok(Vec::new()),
+    match which {
+      From::Pad => self.held.pad_went(),
+      From::Keys | From::Touch | From::Typing => Ok(Vec::new()),
     }
   }
 
@@ -339,103 +421,162 @@ impl Turning {
     let mut back = Vec::new();
 
     for which in READ {
-      let Ok(wants) = which.wants();
+      let Ok(found) = self.hunt_one(machine, which, now);
 
-      match (wants, self.open.get(&which)) {
-        (Wants::One, Some(_)) => continue,
-        (Wants::One, None) | (Wants::Every, _) => {}
+      back.extend(found);
+    }
+
+    Ok(back)
+  }
+
+  fn hunt_one(
+    &mut self,
+    machine: &mut impl Plugged,
+    which: From,
+    now: Seconds,
+  ) -> Result<Vec<Effect>, Never> {
+    let Ok(wants) = which.wants();
+
+    let Ok(active) = self.devices.paths(which);
+    match (wants, active) {
+      (Wants::One, Some(_)) => Ok(Vec::new()),
+      (Wants::One, None) | (Wants::Every, _) => self.hunt_due(machine, which, now, wants),
+    }
+  }
+
+  fn hunt_due(
+    &mut self,
+    machine: &mut impl Plugged,
+    which: From,
+    now: Seconds,
+    wants: Wants,
+  ) -> Result<Vec<Effect>, Never> {
+    let looked = match self.hunted.get(&which).copied() {
+      Some(looked) => looked,
+      None => NEVER_LOOKED,
+    };
+
+    match ::core::cmp::PartialOrd::partial_cmp(&(now.0 - looked.0), &(HUNT_SECONDS)) {
+      Some(::core::cmp::Ordering::Less) => Ok(Vec::new()),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        self.hunted.insert(which, now);
+
+        self.open_found(machine, which, now, wants)
       }
+    }
+  }
 
-      let looked = match self.hunted.get(&which).copied() {
-        Some(looked) => looked,
-        None => NEVER_LOOKED,
-      };
+  fn open_found(
+    &mut self,
+    machine: &mut impl Plugged,
+    which: From,
+    now: Seconds,
+    wants: Wants,
+  ) -> Result<Vec<Effect>, Never> {
+    let Ok(found) = self.at(machine, which);
+    let mut back = Vec::new();
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(now.0 - looked.0), &(HUNT_SECONDS)) {
-        Some(::core::cmp::Ordering::Less) => continue,
-        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-      }
+    for path in found {
+      let Ok(opened) = self.try_path(machine, which, &path, now);
+      let Ok(stop) = keep_going(wants, opened, &mut back);
 
-      self.hunted.insert(which, now);
-
-      let Ok(found) = self.at(machine, which);
-
-      'over_paths: for path in found {
-        match DiscoveryNeeded::from(
-          self
-            .open
-            .get(&which)
-            .is_none_or(|paths| !paths.contains(&path)),
-        ) {
-          DiscoveryNeeded::Yes => {}
-          DiscoveryNeeded::No => continue 'over_paths,
-        }
-
-        match machine.open(&path) {
-          Took::Denied => continue 'over_paths,
-          Took::Acquired => {}
-        }
-
-        match which {
-          From::Pad => {
-            let Ok(()) = self.held.reading(machine.ranges(&path));
-          }
-          From::Keys | From::Touch | From::Typing => {}
-        }
-
-        let _ = self.open.entry(which).or_default().insert(path);
-
-        match self
-          .gone
-          .remove(&which)
-          .map(|lost| console_core_time::Duration::try_from_secs_f64(now.0 - lost.0))
-        {
-          Some(Ok(gone)) => back.push(Effect::Reconnected(Reconnected {
-            device: which,
-            gone,
-          })),
-          Some(Err(_the_clock_went_backwards)) => {}
-          None => {}
-        }
-
-        match wants {
-          Wants::One => break 'over_paths,
-          Wants::Every => {}
-        }
+      match stop {
+        Hunt::Again => {}
+        Hunt::Done => break,
       }
     }
 
     Ok(back)
   }
 
-  fn at(&self, machine: &mut impl Plugged, which: From) -> Result<Vec<String>, Never> {
-    match self.told.get(&which) {
-      Some(path) => return Ok(vec![path.clone()]),
-      None => {}
+  fn try_path(
+    &mut self,
+    machine: &mut impl Plugged,
+    which: From,
+    path: &str,
+    now: Seconds,
+  ) -> Result<Opened, Never> {
+    let Ok(paths) = self.devices.paths(which);
+    match paths.and_then(|open| open.get(path)) {
+      Some(_already_open) => Ok(Opened::Skipped),
+      None => self.acquire(machine, which, path, now),
+    }
+  }
+
+  fn acquire(
+    &mut self,
+    machine: &mut impl Plugged,
+    which: From,
+    path: &str,
+    now: Seconds,
+  ) -> Result<Opened, Never> {
+    match machine.open(path) {
+      Took::Denied => Ok(Opened::Skipped),
+      Took::Acquired => self.took(machine, which, path, now),
+    }
+  }
+
+  fn took(
+    &mut self,
+    machine: &mut impl Plugged,
+    which: From,
+    path: &str,
+    now: Seconds,
+  ) -> Result<Opened, Never> {
+    match which {
+      From::Pad => {
+        let Ok(()) = self.held.reading(machine.ranges(path));
+      }
+      From::Keys | From::Touch | From::Typing => {}
     }
 
-    let said = machine.every();
+    let Ok(back) = self.devices.apply(Change::Opened {
+      which,
+      path: path.to_owned(),
+      now,
+    });
 
-    let Ok(every) = match which {
-      From::Typing => finding::keyboards(&said),
-      From::Pad | From::Keys | From::Touch => {
-        let Ok(one) = match which {
-          From::Pad => finding::gamepad(&said),
-          From::Keys => finding::keyboard(&said),
-          From::Touch | From::Typing => finding::touchpad(&said),
-        };
-
-        Ok(one.into_iter().collect())
-      }
-    };
-
-    Ok(every.into_iter().map(|says| says.path.clone()).collect())
+    Ok(Opened::Took(back))
   }
+
+  fn at(&self, machine: &mut impl Plugged, which: From) -> Result<Vec<String>, Never> {
+    match self.told.get(&which) {
+      Some(path) => Ok(vec![path.clone()]),
+      None => found_here(machine, which),
+    }
+  }
+}
+
+fn found_here(machine: &mut impl Plugged, which: From) -> Result<Vec<String>, Never> {
+  let said = machine.every();
+  let Ok(every) = devices_of(which, &said);
+
+  Ok(every.into_iter().map(|says| says.path.clone()).collect())
+}
+
+fn devices_of(which: From, said: &[DeviceInfo]) -> Result<Vec<&DeviceInfo>, Never> {
+  match which {
+    From::Typing => finding::keyboards(said),
+    From::Pad | From::Keys | From::Touch => one_device(which, said),
+  }
+}
+
+fn one_device(which: From, said: &[DeviceInfo]) -> Result<Vec<&DeviceInfo>, Never> {
+  let Ok(one) = match which {
+    From::Pad => finding::gamepad(said),
+    From::Keys => finding::keyboard(said),
+    From::Touch | From::Typing => finding::touchpad(said),
+  };
+
+  Ok(one.into_iter().collect())
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::effect::Reconnected;
+  use console_core_iteration::reject::*;
+  use std::collections::BTreeSet;
 
   #[derive(Default)]
   struct Machine {
@@ -448,10 +589,10 @@ mod tests {
     }
 
     fn open(&mut self, path: &str) -> Took {
-      match Membership::from(self.plugged.contains(path)) {
-        Membership::Included => Took::Acquired,
-        Membership::Excluded => Took::Denied,
-      }
+      self
+        .plugged
+        .get(path)
+        .map_or(Took::Denied, |_| Took::Acquired)
     }
 
     fn ranges(&self, _path: &str) -> Ranges {
@@ -459,10 +600,7 @@ mod tests {
     }
 
     fn drain(&mut self, path: &str) -> Result<Vec<InputEvent>, Closed> {
-      match Membership::from(self.plugged.contains(path)) {
-        Membership::Included => Ok(Vec::new()),
-        Membership::Excluded => Err(Closed),
-      }
+      self.plugged.get(path).map(|_| Vec::new()).ok_or(Closed)
     }
   }
 
@@ -514,7 +652,7 @@ mod tests {
   fn a_pad_that_is_missing_is_looked_for_on_a_clock() {
     let Ok(paths) = sample_paths();
     let mut machine = Machine {
-      plugged: paths.values().filter(|at| *at != PAD).cloned().collect(),
+      plugged: paths.values().reject(|at| *at == PAD).cloned().collect(),
     };
     let Ok(mut turning) = Turning::pointed_at(paths);
     let Ok(_) = turned(&mut turning, &mut machine, Seconds(1000.0));
@@ -526,7 +664,7 @@ mod tests {
   fn something_plugged_in_is_looked_for_at_once_rather_than_after_the_hunt() {
     let Ok(paths) = sample_paths();
     let mut machine = Machine {
-      plugged: paths.values().filter(|at| *at != PAD).cloned().collect(),
+      plugged: paths.values().reject(|at| *at == PAD).cloned().collect(),
     };
     let Ok(mut turning) = Turning::pointed_at(paths);
     let Ok(_) = turned(&mut turning, &mut machine, Seconds(1000.0));
@@ -551,7 +689,7 @@ mod tests {
     Ok(
       effects
         .iter()
-        .filter_map(|effect| match effect {
+        .flat_map(|effect| match effect {
           Effect::Reconnected(back) => Some(*back),
           Effect::Run(_)
           | Effect::Dispatch(_)
@@ -597,19 +735,5 @@ mod tests {
     let Ok(after) = turned(&mut turning, &mut machine, Seconds(1006.0));
 
     assert_eq!(reconnections(&after), Ok(Vec::new()), "it came back once");
-  }
-
-  enum Membership {
-    Included,
-    Excluded,
-  }
-
-  impl ::core::convert::From<bool> for Membership {
-    fn from(included: bool) -> Self {
-      match included {
-        true => Self::Included,
-        false => Self::Excluded,
-      }
-    }
   }
 }

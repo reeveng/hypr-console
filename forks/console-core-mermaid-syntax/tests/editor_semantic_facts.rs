@@ -1,5 +1,7 @@
 #![cfg(all(feature = "all-diagrams", feature = "compat-json"))]
 
+use console_core_iteration::reject::*;
+
 #[cfg(feature = "editor-facts")]
 use merman_core::presentation::SourcePresentationConfig;
 #[cfg(feature = "editor-facts")]
@@ -275,8 +277,8 @@ fn formal_fixture_corpus_keeps_supported_editor_facts_available() {
                 let localized_drop_diagnostics = facts
                     .diagnostics
                     .iter()
-                    .filter(|diagnostic| {
-                        diagnostic
+                    .reject(|diagnostic| {
+                        !diagnostic
                             .message
                             .contains("editor fact span(s) that crossed a preprocessing edit")
                     })
@@ -575,8 +577,8 @@ fn flowchart_invalid_header_direction_recovers_complete_value_and_following_node
                 let directions = facts
                     .expected_syntax
                     .iter()
-                    .filter(|expected| {
-                        expected.kind == EditorExpectedSyntaxKind::FlowchartDirectionValue
+                    .reject(|expected| {
+                        expected.kind != EditorExpectedSyntaxKind::FlowchartDirectionValue
                     })
                     .map(|expected| expected.span)
                     .collect::<Vec<_>>();

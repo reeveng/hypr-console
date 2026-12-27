@@ -1,5 +1,7 @@
 //! Whole-calculation CPU and Vulkan timings. Run with `just compute-benchmark`.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
 use std::ffi::OsString;
@@ -12,8 +14,8 @@ use console_core_never::Never;
 use console_kernel::compute::{Block, MAX_BLOCKS};
 use console_operating_system_files::metadata;
 use console_operating_system_kernel_compute::{CHECKSUM_KERNEL, Checksums, Output};
-use console_operating_system_linux::compute_map;
-use console_operating_system_linux::program_runtime::compute::{
+use console_operating_system::compute_map;
+use console_operating_system::program_runtime::compute::{
   self, Backend, Map, MapProgram, Router, RoutingPolicy, Target, Vulkan, WRAPPING_SUM, Workload,
 };
 
@@ -115,7 +117,7 @@ fn fractal(
 }
 
 fn fractal_batch(columns: &[u32], rows: &[u32], limit: u32) -> Result<Vec<u32>, Never> {
-  let mut output = Vec::with_capacity(columns.len().saturating_mul(rows.len()));
+  let mut output = Vec::with_capacity(columns.len().within_limits_multiply(rows.len()));
 
   for &row in rows {
     let y = f32::from_bits(row);
@@ -165,7 +167,7 @@ fn time_cpu(
 
     match run {
       0 => {}
-      _ => total = total.saturating_add(elapsed),
+      _ => total = total.within_limits_add(elapsed),
     }
   }
 
@@ -401,7 +403,7 @@ fn run_arena(programs: Programs<'_>) -> io::Result<()> {
     measure_arena(
       programs.worker,
       "Mandelbrot",
-      side.saturating_mul(side),
+      side.within_limits_multiply(side),
       |target| fractal(target, parameters, &input, Some(programs.image)),
     )?;
   }

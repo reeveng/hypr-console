@@ -4,6 +4,7 @@
 //! detectors and their order/effects, editor semantics, and parser callbacks. Its capability
 //! projection reports the source providers actually compiled into this crate.
 
+use console_core_iteration::reject::*;
 use crate::detect::{BuiltinDetectorFn, DetectorConfigEffect};
 #[cfg(feature = "compat-json")]
 use crate::diagram::BuiltInDiagramSemanticParser;
@@ -691,8 +692,8 @@ impl FamilyCatalogProjection {
         let supported_diagram_metadata_ids = metadata_facts
             .iter()
             .copied()
-            .filter(|metadata_id| {
-                diagram_family_capabilities
+            .reject(|metadata_id| {
+                !diagram_family_capabilities
                     .iter()
                     .any(|fact| fact.metadata_id == Some(*metadata_id) && fact.has_semantic_parser)
             })
@@ -1080,7 +1081,7 @@ pub(crate) fn frontmatter_config_aliases() -> &'static [FrontmatterConfigAliasFa
             let mut facts: Vec<_> = FAMILY_CATALOG
                 .iter()
                 .flat_map(|family| {
-                    family.variants.iter().filter_map(move |variant| {
+                    family.variants.iter().flat_map(move |variant| {
                         variant.frontmatter_alias_order.map(|order| {
                             let namespace = family
                                 .config
@@ -1110,7 +1111,7 @@ pub(crate) fn frontmatter_config_namespaces() -> &'static [&'static str] {
         .get_or_init(|| {
             let mut namespaces: Vec<_> = FAMILY_CATALOG
                 .iter()
-                .filter_map(|family| {
+                .flat_map(|family| {
                     family
                         .config
                         .map(|config| (config.frontmatter_order, config.namespace))
@@ -1526,6 +1527,7 @@ fn bind_variant(identity: &FamilyVariantIdentity) -> FamilyVariantDefinition {
 
 #[cfg(test)]
 mod catalog_tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "presentation")]
     use crate::MermaidConfig;
@@ -2054,11 +2056,11 @@ mod catalog_tests {
 
         let config_orders = FAMILY_CATALOG
             .iter()
-            .filter_map(|family| family.config.map(|config| config.frontmatter_order))
+            .flat_map(|family| family.config.map(|config| config.frontmatter_order))
             .collect::<BTreeSet<_>>();
         let config_count = FAMILY_CATALOG
             .iter()
-            .filter(|family| family.config.is_some())
+            .reject(|family| family.config.is_none())
             .count();
         assert_eq!(config_orders.len(), config_count);
         assert_eq!(ids.len(), diagram_family_capabilities().len());

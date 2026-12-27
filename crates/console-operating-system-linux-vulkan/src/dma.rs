@@ -1,5 +1,6 @@
 //! Read explicitly linear Linux graphics buffers through Vulkan transfer commands.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{
   device::{Buffer, Device},
   fault,
@@ -11,7 +12,7 @@ use console_core_number_conversion::{fixed_index, index};
 use console_core_state_machine::portable::Effect;
 use console_core_time::Duration;
 use console_operating_system_linux_descriptor_polling::{Polling, Readiness, Wake, wait};
-use rustix::event::{PollFd, PollFlags};
+use console_operating_system_linux_descriptor_polling::{WatchSource, Conditions};
 use rustix::fs::{SeekFrom, seek};
 use rustix::ioctl::{Opcode, Updater, ioctl, opcode};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
@@ -36,7 +37,7 @@ pub struct LinearLayout {
 
 impl LinearLayout {
   pub(super) fn validate(self) -> io::Result<CopyPlan> {
-    let row_bytes = u64::from(self.size.width).saturating_mul(4);
+    let row_bytes = u64::from(self.size.width).within_limits_multiply(4);
     let stride = u64::from(self.stride);
     let valid = row_bytes > 0
       && self.size.height > 0
@@ -66,17 +67,17 @@ pub(super) struct CopyPlan {
 
 impl CopyPlan {
   pub(super) fn packed_bytes(self) -> Result<u64, Never> {
-    Ok(self.row_bytes.saturating_mul(self.rows))
+    Ok(self.row_bytes.within_limits_multiply(self.rows))
   }
 
   fn buffer_length(self) -> Result<u64, Never> {
-    let before_last = self.rows.saturating_sub(1).saturating_mul(self.stride);
+    let before_last = self.rows.within_limits_subtract(1).within_limits_multiply(self.stride);
 
     Ok(
       self
         .offset
-        .saturating_add(before_last)
-        .saturating_add(self.row_bytes),
+        .within_limits_add(before_last)
+        .within_limits_add(self.row_bytes),
     )
   }
 
@@ -113,15 +114,15 @@ impl CopyPlan {
     let Ok(batch_rows) = fixed_index(batch.len());
 
     for batch_index in 0..self.rows.div_ceil(batch_rows) {
-      let first = batch_index.saturating_mul(batch_rows);
-      let rows = self.rows.saturating_sub(first).min(batch_rows);
+      let first = batch_index.within_limits_multiply(batch_rows);
+      let rows = self.rows.within_limits_subtract(first).min(batch_rows);
       let Ok(length) = index(rows);
 
       match batch.get_mut(..length) {
         Some(regions) => {
           for (slot, row) in regions.iter_mut().zip(first..self.rows) {
-            let from = self.offset.saturating_add(self.stride.saturating_mul(row));
-            let to = self.row_bytes.saturating_mul(row);
+            let from = self.offset.within_limits_add(self.stride.within_limits_multiply(row));
+            let to = self.row_bytes.within_limits_multiply(row);
             *slot = vk::BufferCopy::default()
               .src_offset(from)
               .dst_offset(to)
@@ -190,7 +191,7 @@ pub(super) fn read_fence<Source: FenceSource>(
 #[must_use = "this effect does nothing until it is run"]
 pub(super) fn wait_for_fence<Poll: Polling>(fence: OwnedFd) -> impl Effect<(), io::Error, Poll> {
   move |polling: &mut Poll| {
-    let mut watched = [PollFd::new(&fence, PollFlags::IN)];
+    let mut watched = [WatchSource::new(&fence, Conditions::READABLE)];
     let result = wait(&mut watched, Some(Duration::from_millis(100))).run(polling)?;
     let [descriptor] = &watched;
 
@@ -200,7 +201,7 @@ pub(super) fn wait_for_fence<Poll: Polling>(fence: OwnedFd) -> impl Effect<(), i
         "graphics buffer producer did not finish",
       )),
       Wake::Interrupted => Err(io::Error::from(io::ErrorKind::Interrupted)),
-      Wake::Ready => match Readiness::from(descriptor.revents()) {
+      Wake::Ready => match Readiness::from(descriptor.observed()) {
         Readiness::Readable => Ok(()),
         Readiness::Idle | Readiness::Failed => {
           Err(io::Error::other("graphics buffer producer fence failed"))
@@ -351,7 +352,7 @@ mod tests {
     struct Interrupted;
 
     impl Polling for Interrupted {
-      fn wait(&mut self, _: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Result<Wake> {
+      fn wait(&mut self, _: &mut [WatchSource<'_>], timeout: Option<Duration>) -> io::Result<Wake> {
         assert_eq!(timeout, Some(Duration::from_millis(100)));
         Ok(Wake::Interrupted)
       }

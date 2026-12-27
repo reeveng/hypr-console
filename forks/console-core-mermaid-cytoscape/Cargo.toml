@@ -13,6 +13,8 @@ keywords = ["graph", "layout", "cose", "fcose"]
 categories = ["visualization"]
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 console-core-geometry = { path = "../../crates/console-core-geometry" }
 indexmap = "2.14.2"
 libm = { version = "=0.2.16", default-features = false }

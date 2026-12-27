@@ -20,25 +20,50 @@ enum Request<'a> {
   Tools(Operation<'a>),
 }
 
-fn request(arguments: &[OsString]) -> Result<Request<'_>, Never> {
-  Ok(match arguments.split_first() {
-    None => Request::Tools(Operation::Status),
-    Some((action, rest)) => match (action.to_str(), rest) {
-      (Some("help" | "--help" | "-h"), []) => Request::Help,
-      (Some("status"), []) => Request::Tools(Operation::Status),
-      (Some("install"), []) => Request::Tools(Operation::Install),
-      (Some("update"), []) => Request::Tools(Operation::PreviewUpdate),
-      (Some("update"), [flag]) => match flag.to_str() {
-        Some("--apply") => Request::Tools(Operation::UpdateLock),
-        Some(_) | None => Request::Unsupported,
-      },
-      (Some("run"), [separator, command @ ..]) => match (separator.to_str(), command) {
-        (Some("--"), [_, ..]) => Request::Tools(Operation::Run(command)),
-        (Some(_) | None, _) => Request::Unsupported,
-      },
+fn plain_request<'a>(action: &OsString, rest: &[OsString]) -> Result<Request<'a>, Never> {
+  Ok(match (action.to_str(), rest) {
+    (Some("help" | "--help" | "-h"), []) => Request::Help,
+    (Some("status"), []) => Request::Tools(Operation::Status),
+    (Some("install"), []) => Request::Tools(Operation::Install),
+    (Some(_) | None, _) => Request::Unsupported,
+  })
+}
+
+fn update_request(rest: &[OsString]) -> Result<Request<'_>, Never> {
+  Ok(match rest {
+    [] => Request::Tools(Operation::PreviewUpdate),
+    [flag] => match flag.to_str() {
+      Some("--apply") => Request::Tools(Operation::UpdateLock),
+      Some(_) | None => Request::Unsupported,
+    },
+    [_, _, ..] => Request::Unsupported,
+  })
+}
+
+fn run_request<'a>(rest: &'a [OsString]) -> Result<Request<'a>, Never> {
+  Ok(match rest {
+    [separator, command @ ..] => match (separator.to_str(), command) {
+      (Some("--"), [_, ..]) => Request::Tools(Operation::Run(command)),
       (Some(_) | None, _) => Request::Unsupported,
     },
+    [] => Request::Unsupported,
   })
+}
+
+fn operation<'a>(action: &OsString, rest: &'a [OsString]) -> Result<Request<'a>, Never> {
+  match action.to_str() {
+    Some("help" | "--help" | "-h" | "status" | "install") => plain_request(action, rest),
+    Some("update") => update_request(rest),
+    Some("run") => run_request(rest),
+    Some(_) | None => Ok(Request::Unsupported),
+  }
+}
+
+fn request(arguments: &[OsString]) -> Result<Request<'_>, Never> {
+  match arguments.split_first() {
+    None => Ok(Request::Tools(Operation::Status)),
+    Some((action, rest)) => operation(action, rest),
+  }
 }
 
 fn run(operation: Operation<'_>) -> Result<ExitCode, Box<dyn std::error::Error>> {

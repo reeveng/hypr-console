@@ -89,7 +89,7 @@ error: `std::time::SystemTime::elapsed` reaches the host wall clock outside its 
 LL |     let _ = SystemTime::UNIX_EPOCH.elapsed();
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: request `console_core_time::wall_time` with a wall clock supplied by the caller. Linux drivers can supply `console_operating_system_linux::calendar::LinuxClock`
+   = help: request `console_operating_system_wall_clock::wall_time` with a wall clock supplied by the caller. Hosted drivers can use `console_operating_system_wall_clock_local::SystemWallClock`
 
 error: `std::thread::sleep` reaches host thread sleeping outside its owning boundary
   --> $DIR/consumer.rs:27:5
@@ -145,7 +145,7 @@ error: `std::os::unix::net::UnixStream::connect` reaches Linux Unix sockets outs
 LL |     let _ = UnixStream::connect(path);
    |             ^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_operating_system_linux::unix_stream` or `unix_datagram`, or the client for the service you are connecting to
+   = help: use `console_operating_system::unix_stream` or `unix_datagram`, or the client for the service you are connecting to
 
 error: `std::os::unix::net::UnixListener::bind` reaches Linux Unix sockets outside its owning boundary
   --> $DIR/consumer.rs:42:13
@@ -153,7 +153,7 @@ error: `std::os::unix::net::UnixListener::bind` reaches Linux Unix sockets outsi
 LL |     let _ = UnixListener::bind(path);
    |             ^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_operating_system_linux::unix_stream` or `unix_datagram`, or the client for the service you are connecting to
+   = help: use `console_operating_system::unix_stream` or `unix_datagram`, or the client for the service you are connecting to
 
 error: `std::os::unix::net::UnixDatagram::unbound` reaches Linux Unix sockets outside its owning boundary
   --> $DIR/consumer.rs:43:13
@@ -161,7 +161,7 @@ error: `std::os::unix::net::UnixDatagram::unbound` reaches Linux Unix sockets ou
 LL |     let _ = UnixDatagram::unbound();
    |             ^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_operating_system_linux::unix_stream` or `unix_datagram`, or the client for the service you are connecting to
+   = help: use `console_operating_system::unix_stream` or `unix_datagram`, or the client for the service you are connecting to
 
 error: aborting due to 20 previous errors
 

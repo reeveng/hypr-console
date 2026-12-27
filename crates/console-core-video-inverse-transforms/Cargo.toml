@@ -12,3 +12,6 @@ console-core-video-interpolation.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+console-core-arithmetic.workspace = true

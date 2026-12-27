@@ -32,6 +32,9 @@
 //! drawn in the face and weight they were measured in, which is the rule the
 //! panel learnt from a tab measured plain and drawn bold.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_computer_concepts::Equality;
 use std::num::NonZeroU32;
 
@@ -86,7 +89,7 @@ enum Points {
 struct Sixteenths(i32);
 
 fn part(side: i32, sixteenths: Sixteenths) -> Result<i32, Never> {
-  Ok(side.saturating_mul(sixteenths.0).saturating_div(16))
+  Ok(side.within_limits_multiply(sixteenths.0).within_limits_divide(16))
 }
 
 impl Picker<'_> {
@@ -97,7 +100,7 @@ impl Picker<'_> {
   }
 
   fn standing(&self, many: NonZeroU32) -> Result<u32, Never> {
-    Ok(self.chosen.min(many.get().saturating_sub(1)))
+    Ok(self.chosen.min(many.get().within_limits_subtract(1)))
   }
 
   fn segment(&self, tall: u32) -> Result<Option<u32>, Never> {
@@ -107,7 +110,7 @@ impl Picker<'_> {
         .iter()
         .map(|choice| choice.wide)
         .max()
-        .map(|widest| widest.saturating_add(tall)),
+        .map(|widest| widest.within_limits_add(tall)),
     )
   }
 
@@ -116,7 +119,7 @@ impl Picker<'_> {
     let Ok(counted) = self.many();
 
     Ok(match (segment_width, counted) {
-      (Some(segment), Some(many)) => segment.saturating_mul(many.get()),
+      (Some(segment), Some(many)) => segment.within_limits_multiply(many.get()),
       (None, _) | (_, None) => 0,
     })
   }
@@ -151,20 +154,20 @@ impl Picker<'_> {
       None => return Ok(Vec::new()),
     };
 
-    let each = edges.wide.saturating_div(many.get());
+    let each = edges.wide.within_limits_divide(many.get());
     let Ok(each_across) = whole(each);
     let Ok(tall) = whole(edges.tall);
-    let last = many.get().saturating_sub(1);
+    let last = many.get().within_limits_subtract(1);
 
     Ok(
       (0..many.get())
         .map(|at| {
           let Ok(steps) = whole(at);
-          let left = edges.left.saturating_add(steps.saturating_mul(each_across));
+          let left = edges.left.within_limits_add(steps.within_limits_multiply(each_across));
 
           let right = match Equality::from(at == last) {
             Equality::Equal => edges.right,
-            Equality::Unequal => left.saturating_add(each_across),
+            Equality::Unequal => left.within_limits_add(each_across),
           };
 
           Rectangle {
@@ -173,7 +176,7 @@ impl Picker<'_> {
               y: edges.top,
             },
             size: Size {
-              width: right.saturating_sub(left),
+              width: right.within_limits_subtract(left),
               height: tall,
             },
           }
@@ -188,11 +191,11 @@ impl Picker<'_> {
 
     Ok(match counted {
       Some(many) => {
-        let Ok(along) = fitted::<i32, u32>(across.saturating_sub(edges.left).max(0));
-        let each = edges.wide.saturating_div(many.get()).max(1);
-        let last = many.get().saturating_sub(1);
+        let Ok(along) = fitted::<i32, u32>(across.within_limits_subtract(edges.left).max(0));
+        let each = edges.wide.within_limits_divide(many.get()).max(1);
+        let last = many.get().within_limits_subtract(1);
 
-        Some(along.saturating_div(each).min(last))
+        Some(along.within_limits_divide(each).min(last))
       }
       None => None,
     })
@@ -209,8 +212,8 @@ impl Picker<'_> {
     let Ok(standing) = self.standing(many);
 
     let went = match points {
-      Points::Back => standing.saturating_sub(1),
-      Points::On => standing.saturating_add(1).min(many.get().saturating_sub(1)),
+      Points::Back => standing.within_limits_subtract(1),
+      Points::On => standing.within_limits_add(1).min(many.get().within_limits_subtract(1)),
     };
 
     toward(standing, went)
@@ -337,7 +340,7 @@ impl Picker<'_> {
     let Ok(edges) = edges(frame);
     let Ok(counted) = self.many();
     let last = match counted {
-      Some(many) => many.get().saturating_sub(1),
+      Some(many) => many.get().within_limits_subtract(1),
       None => 0,
     };
 
@@ -361,7 +364,7 @@ impl Picker<'_> {
     );
     let Ok(on) = chevron(
       Point {
-        x: edges.right.saturating_sub(tall),
+        x: edges.right.within_limits_subtract(tall),
         y: edges.top,
       },
       (tall, Points::On),
@@ -372,14 +375,14 @@ impl Picker<'_> {
 
     let middle = Rectangle {
       origin: Point {
-        x: edges.left.saturating_add(tall),
+        x: edges.left.within_limits_add(tall),
         y: edges.top,
       },
       size: Size {
         width: edges
           .right
-          .saturating_sub(tall)
-          .saturating_sub(edges.left.saturating_add(tall))
+          .within_limits_subtract(tall)
+          .within_limits_subtract(edges.left.within_limits_add(tall))
           .max(0),
         height: tall,
       },
@@ -405,8 +408,8 @@ fn zone(frame: Rectangle<i32>, across: i32) -> Result<Zone, Never> {
 
   Ok(
     match (
-      across < edges.left.saturating_add(tall),
-      across >= edges.right.saturating_sub(tall),
+      across < edges.left.within_limits_add(tall),
+      across >= edges.right.within_limits_subtract(tall),
     ) {
       (true, _) => Zone::Before,
       (false, true) => Zone::After,
@@ -423,18 +426,18 @@ fn inset(segment: Rectangle<i32>, inks: Inks) -> Result<Panel, Never> {
     tall,
     ..
   }) = edges(segment);
-  let margin = tall.saturating_div(10);
+  let margin = tall.within_limits_divide(10);
   let Ok(margin_across) = whole(margin);
-  let height = tall.saturating_sub(margin.saturating_mul(2));
+  let height = tall.within_limits_subtract(margin.within_limits_multiply(2));
   let Ok(round) = rounded(height);
 
   Ok(Panel {
     at: Point {
-      x: left.saturating_add(margin_across),
-      y: top.saturating_add(margin_across),
+      x: left.within_limits_add(margin_across),
+      y: top.within_limits_add(margin_across),
     },
     size: Size {
-      width: wide.saturating_sub(margin.saturating_mul(2)),
+      width: wide.within_limits_subtract(margin.within_limits_multiply(2)),
       height,
     },
     round,
@@ -458,12 +461,12 @@ fn centred(
     at: Point {
       x: edges
         .left
-        .saturating_add(room.saturating_sub(said_wide).max(0).saturating_div(2)),
+        .within_limits_add(room.within_limits_subtract(said_wide).max(0).within_limits_divide(2)),
       y: edges
         .top
-        .saturating_add(tall.saturating_sub(said_tall).max(0).saturating_div(2)),
+        .within_limits_add(tall.within_limits_subtract(said_tall).max(0).within_limits_divide(2)),
     },
-    width: choice.wide.saturating_add(2).min(edges.wide),
+    width: choice.wide.within_limits_add(2).min(edges.wide),
     said: choice.said.to_string(),
     weight: lettering.weight,
     font: lettering.font.clone(),
@@ -486,18 +489,18 @@ fn chevron(
   let Ok(upper) = part(side, Sixteenths(5));
   let Ok(middle) = part(side, Sixteenths(8));
   let Ok(lower) = part(side, Sixteenths(11));
-  let Ok(thick) = fitted::<i32, u32>(side.saturating_div(12).max(2));
+  let Ok(thick) = fitted::<i32, u32>(side.within_limits_divide(12).max(2));
   let tip = Point {
-    x: corner.x.saturating_add(tip_across),
-    y: corner.y.saturating_add(middle),
+    x: corner.x.within_limits_add(tip_across),
+    y: corner.y.within_limits_add(middle),
   };
   let top = Point {
-    x: corner.x.saturating_add(arms_across),
-    y: corner.y.saturating_add(upper),
+    x: corner.x.within_limits_add(arms_across),
+    y: corner.y.within_limits_add(upper),
   };
   let bottom = Point {
-    x: corner.x.saturating_add(arms_across),
-    y: corner.y.saturating_add(lower),
+    x: corner.x.within_limits_add(arms_across),
+    y: corner.y.within_limits_add(lower),
   };
 
   Ok(vec![
@@ -518,6 +521,7 @@ fn chevron(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
 
   use std::error::Error;
@@ -586,7 +590,7 @@ mod tests {
     Ok(
       shapes
         .iter()
-        .filter_map(|shape| match shape {
+        .flat_map(|shape| match shape {
           Shape::Line(line) => Some(*line),
           Shape::Panel(_)
           | Shape::Picture(_)
@@ -631,7 +635,7 @@ mod tests {
     let Ok(short) = frame(
       Point { x: 0, y: 0 },
       Size {
-        width: across.saturating_sub(1),
+        width: across.within_limits_subtract(1),
         height: 20,
       },
     );

@@ -6,6 +6,9 @@
 //! is only read -- how strong a network is -- stays a run of cells, which is
 //! a picture with nothing on it to press.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::num::NonZeroU32;
 
 use console_core_controls::Slider;
@@ -46,7 +49,7 @@ pub fn bar(level: i32, muted: Muted, cells: u32) -> Result<String, Never> {
   let many = f64::from(cells);
   let Ok(filled) = toward_zero_u32((f64::from(level) / 100.0 * many).round().clamp(0.0, many));
   let Ok(full) = index(filled);
-  let Ok(empty) = index(cells.saturating_sub(filled));
+  let Ok(empty) = index(cells.within_limits_subtract(filled));
   let drawn: String = std::iter::repeat_n(FULL, full)
     .chain(std::iter::repeat_n(EMPTY, empty))
     .collect();
@@ -68,8 +71,8 @@ pub fn said(level: i32, muted: Muted) -> Result<String, Never> {
 pub fn slider(level: i32) -> Result<Slider, Never> {
   let nearest = level
     .clamp(0, WHOLE)
-    .saturating_add(STEP.saturating_div(2))
-    .saturating_div(STEP);
+    .within_limits_add(STEP.within_limits_divide(2))
+    .within_limits_divide(STEP);
   let Ok(at) = fitted::<i32, u32>(nearest);
 
   Slider::new(at, STEPS)
@@ -81,13 +84,14 @@ pub struct Step(pub i32);
 pub fn apply_step(level: i32, step: Step) -> Result<i32, Never> {
   Ok(
     level
-      .saturating_add(step.0.saturating_mul(STEP))
+      .within_limits_add(step.0.within_limits_multiply(STEP))
       .clamp(0, 100),
   )
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -132,6 +136,6 @@ mod tests {
   fn a_level_never_steps_past_either_end() {
     assert_eq!(apply_step(98, Step(1)), Ok(100));
     assert_eq!(apply_step(2, Step(-1)), Ok(0));
-    assert_eq!(apply_step(50, Step(1)), Ok(50_i32.saturating_add(STEP)));
+    assert_eq!(apply_step(50, Step(1)), Ok(50_i32.within_limits_add(STEP)));
   }
 }

@@ -7,6 +7,7 @@
   not(feature = "c-ffi")
 ))]
 mod mixed_parity_tests {
+    use console_core_arithmetic::WithinLimitsAdd;
     use super::*;
     use crate::include::common::bitdepth::BitDepth8;
     use crate::include::dav1d::picture::Rav1dPictureDataComponent;
@@ -311,7 +312,7 @@ mod mixed_parity_tests {
                         for offset in [0, stride.wrapping_add(3)] {
                             let cell = CheckCellArguments { eob, pattern, stride, offset };
                             check_cell(tx, kind, cell, &TransformDispatch::Applied)?;
-                            cells = cells.saturating_add(1);
+                            cells = cells.within_limits_add(1);
                         }
                     }
                 }
@@ -332,7 +333,7 @@ mod mixed_parity_tests {
                 for pattern in PERMUTATION_PATTERNS {
                     let cell = CheckCellArguments { eob, pattern, stride: 32, offset: 35 };
                     check_cell(tx, kind, cell, dispatch)?;
-                    cells = cells.saturating_add(1);
+                    cells = cells.within_limits_add(1);
                 }
             }
         }
@@ -358,7 +359,7 @@ mod mixed_parity_tests {
             };
 
             match check_permutation(tx, &dispatch) {
-                Ok(cells) => count.set(count.get().saturating_add(cells)),
+                Ok(cells) => count.set(count.get().within_limits_add(cells)),
                 Err(problem) => error.set(Some(problem)),
             }
         });

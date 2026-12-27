@@ -21,7 +21,7 @@ use console_bus::properties::ObjectPath;
 use console_core_never::Never;
 
 use crate::agent::{self, Went};
-use crate::command::Once;
+use console_bluetooth_client::command::Once;
 use crate::errors::{Error, Reason};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,7 +198,7 @@ mod tests {
     Ok(match calls {
       Ok(Calls::Needed { messages, .. }) => messages
         .iter()
-        .filter_map(|message| message.member.clone())
+        .flat_map(|message| message.member.clone())
         .collect(),
       Ok(Calls::Unneeded) => Vec::new(),
       Err(_nothing_to_send) => Vec::new(),

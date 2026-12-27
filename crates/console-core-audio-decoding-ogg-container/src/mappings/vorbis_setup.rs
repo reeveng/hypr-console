@@ -5,6 +5,7 @@
 //! kept: every field is read for how many bits it takes, and the decoder beside this crate reads
 //! the same header again for what they hold.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
 use console_core_byte_streams::{BitReaderRtl, BufReader, ReadBitsRtl, ReadBytes};
 use console_core_computer_concepts::Bit;
@@ -81,13 +82,13 @@ impl From<Bit> for CodebookLayout {
 }
 
 pub fn ilog(x: u32) -> Certain<u32> {
-  Ok(32u32.saturating_sub(x.leading_zeros()))
+  Ok(32u32.within_limits_subtract(x.leading_zeros()))
 }
 
 fn count_of(bs: &mut BitReaderRtl<'_>, bits: u32) -> Result<u32> {
   let counted = bs.read_bits_leq32(bits)?;
 
-  Ok(counted.saturating_add(1))
+  Ok(counted.within_limits_add(1))
 }
 
 pub fn read_blocks(packet: &[u8], channels: u8) -> Result<Vec<Block>> {
@@ -157,7 +158,7 @@ fn skip_unordered_entries(bs: &mut BitReaderRtl<'_>, entries: u32) -> Result<()>
   match layout {
     CodebookLayout::Sparse => skip_sparse_entries(bs, entries),
     CodebookLayout::Dense => bs
-      .ignore_bits(entries.saturating_mul(5))
+      .ignore_bits(entries.within_limits_multiply(5))
       .map_err(Error::from),
   }
 }
@@ -167,11 +168,11 @@ type Ordered<'a, 'b> = (&'a mut BitReaderRtl<'b>, u32, u32);
 fn ordered_step<'a, 'b>(
   (bs, entries, cur_entry): Ordered<'a, 'b>,
 ) -> Stepped<Ordered<'a, 'b>, ()> {
-  let Ok(num_bits) = ilog(entries.saturating_sub(cur_entry));
+  let Ok(num_bits) = ilog(entries.within_limits_subtract(cur_entry));
 
   Ok(match bs.read_bits_leq32(num_bits) {
     Ok(num) => {
-      let next = cur_entry.saturating_add(num);
+      let next = cur_entry.within_limits_add(num);
 
       match next.cmp(&entries) {
         std::cmp::Ordering::Greater => Step::Halt(decode_error("ogg (vorbis): invalid codebook")),
@@ -215,7 +216,7 @@ fn skip_lookup_table(bs: &mut BitReaderRtl<'_>, entries: u32, dimensions: u16) -
 
       skip_multiplicands(bs, values)
     }
-    2 => skip_multiplicands(bs, entries.saturating_mul(u32::from(dimensions))),
+    2 => skip_multiplicands(bs, entries.within_limits_multiply(u32::from(dimensions))),
     _invalid => decode_error("ogg (vorbis): invalid codeword lookup type"),
   }
 }
@@ -226,7 +227,7 @@ fn skip_multiplicands(bs: &mut BitReaderRtl<'_>, lookup_values: u32) -> Result<(
   let value_bits = count_of(bs, 4)?;
   let _sequence = bs.read_flag()?;
 
-  bs.ignore_bits(lookup_values.saturating_mul(value_bits))
+  bs.ignore_bits(lookup_values.within_limits_multiply(value_bits))
     .map_err(Error::from)
 }
 
@@ -295,7 +296,7 @@ fn skip_floor0_setup(bs: &mut BitReaderRtl<'_>) -> Result<()> {
 
   let floor0_number_of_books = count_of(bs, 4)?;
 
-  bs.ignore_bits(floor0_number_of_books.saturating_mul(8))
+  bs.ignore_bits(floor0_number_of_books.within_limits_multiply(8))
     .map_err(Error::from)
 }
 
@@ -315,7 +316,7 @@ fn skip_floor1_classes(bs: &mut BitReaderRtl<'_>, num_classes: u32) -> Result<Ve
       }
     }
 
-    bs.ignore_bits(1u32.wrapping_shl(subclass_bits).saturating_mul(8))?;
+    bs.ignore_bits(1u32.wrapping_shl(subclass_bits).within_limits_multiply(8))?;
   }
 
   Ok(dimensions)
@@ -332,7 +333,7 @@ fn skip_floor1_setup(bs: &mut BitReaderRtl<'_>) -> Result<()> {
   }
 
   let num_classes = match partition_classes.iter().max() {
-    Some(max_class) => max_class.saturating_add(1),
+    Some(max_class) => max_class.within_limits_add(1),
     None => 0,
   };
 
@@ -345,7 +346,7 @@ fn skip_floor1_setup(bs: &mut BitReaderRtl<'_>) -> Result<()> {
 
     match classes_dimensions.get(position) {
       Some(class_dimensions) => {
-        bs.ignore_bits(class_dimensions.saturating_mul(rangebits))?;
+        bs.ignore_bits(class_dimensions.within_limits_multiply(rangebits))?;
       }
       None => return decode_error("ogg (vorbis): floor partition class out of range"),
     }
@@ -389,10 +390,10 @@ fn skip_residue_setup(bs: &mut BitReaderRtl<'_>) -> Result<()> {
     let high = high_bits(bs)?;
     let is_used = high.wrapping_shl(3) | low_bits;
 
-    num_codebooks = num_codebooks.saturating_add(is_used.count_ones());
+    num_codebooks = num_codebooks.within_limits_add(is_used.count_ones());
   }
 
-  bs.ignore_bits(num_codebooks.saturating_mul(8))
+  bs.ignore_bits(num_codebooks.within_limits_multiply(8))
     .map_err(Error::from)
 }
 
@@ -417,7 +418,7 @@ fn skip_mapping(bs: &mut BitReaderRtl<'_>, audio_channels: u8) -> Result<()> {
 
 fn skip_couplings(bs: &mut BitReaderRtl<'_>, audio_channels: u8) -> Result<()> {
   let coupling_steps = count_of(bs, 8)?;
-  let Ok(coupling_bits) = ilog(u32::from(audio_channels.saturating_sub(1)));
+  let Ok(coupling_bits) = ilog(u32::from(audio_channels.within_limits_subtract(1)));
 
   for _ in 0..coupling_steps {
     let _magnitude_ch = bs.read_bits_leq32(coupling_bits)?;
@@ -454,11 +455,11 @@ fn skip_mapping_type0_setup(bs: &mut BitReaderRtl<'_>, audio_channels: u8) -> Re
   match num_submaps {
     0 | 1 => {}
     _several => {
-      bs.ignore_bits(u32::from(audio_channels).saturating_mul(4))?;
+      bs.ignore_bits(u32::from(audio_channels).within_limits_multiply(4))?;
     }
   }
 
-  bs.ignore_bits(num_submaps.saturating_mul(SUBMAP_BITS))
+  bs.ignore_bits(num_submaps.within_limits_multiply(SUBMAP_BITS))
     .map_err(Error::from)
 }
 

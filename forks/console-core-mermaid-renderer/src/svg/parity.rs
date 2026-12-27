@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::pipeline::{
     ScopedCssPostprocessor, SvgPipeline, SvgPostprocessExecution, SvgPostprocessMetadata,
 };
@@ -1641,7 +1642,7 @@ fn apply_theme_css(
         .get("themeCSS")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
-        .filter(|css| !css.is_empty() && *css != UNBALANCED_CSS_ERROR)
+        .reject(|css| css.is_empty() || *css == UNBALANCED_CSS_ERROR)
     else {
         return Ok((svg, false));
     };

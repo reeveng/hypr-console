@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-flowchart")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::environment::RenderEnvironment;
 use merman_render::family;
@@ -37,7 +38,7 @@ fn step_svg_keeps_parallel_timing_gaps_badge_layer_and_dash_animation() {
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let motions: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("animateMotion"))
+        .reject(|node| !node.has_tag_name("animateMotion"))
         .collect();
     assert_eq!(motions.len(), 3);
     let mut first = 0;
@@ -63,14 +64,14 @@ fn step_svg_keeps_parallel_timing_gaps_badge_layer_and_dash_animation() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("edge-step-highlight"))
+            .reject(|node| node.attribute("class") != Some("edge-step-highlight"))
             .count(),
         3
     );
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("edge-step-badge"))
+            .reject(|node| node.attribute("class") != Some("edge-step-badge"))
             .count(),
         3
     );
@@ -125,7 +126,7 @@ fn step_badges_avoid_prior_badges_and_do_not_leak_into_an_unstepped_render() {
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let positions: Vec<_> = document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("edge-step-badge"))
+        .reject(|node| node.attribute("class") != Some("edge-step-badge"))
         .map(|node| {
             let value = node
                 .attribute("transform")
@@ -173,15 +174,15 @@ fn ordinary_step_routes_follow_their_semantic_edges_in_every_direction() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let motions: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("animateMotion"))
+                .reject(|node| !node.has_tag_name("animateMotion"))
                 .collect();
             assert_eq!(motions.len(), 3);
             let mut observed_edges = std::collections::BTreeSet::new();
             for motion in motions {
                 let owners: Vec<_> = document
                     .descendants()
-                    .filter(|node| node.attribute("data-edge") == Some("true"))
-                    .filter(|node| {
+                    .reject(|node| node.attribute("data-edge") != Some("true"))
+                    .reject(|node| {
                         let mut expected = String::from("step_");
                         for character in
                             node.attribute("id").unwrap().chars().chain("-step".chars())
@@ -193,7 +194,7 @@ fn ordinary_step_routes_follow_their_semantic_edges_in_every_direction() {
                                 write!(&mut expected, "_{:x}_", character as u32).unwrap();
                             }
                         }
-                        motion.attribute("id") == Some(expected.as_str())
+                        motion.attribute("id") != Some(expected.as_str())
                     })
                     .collect();
                 assert_eq!(owners.len(), 1);
@@ -215,8 +216,8 @@ fn ordinary_step_routes_follow_their_semantic_edges_in_every_direction() {
                     .parent()
                     .unwrap()
                     .children()
-                    .filter(|node| node.attribute("class") == Some("edge-step-highlight"))
-                    .filter(|node| node.attribute("data-step") == Some(step))
+                    .reject(|node| node.attribute("class") != Some("edge-step-highlight"))
+                    .reject(|node| node.attribute("data-step") != Some(step))
                     .collect();
                 assert_eq!(highlights.len(), 1);
                 assert_eq!(highlights[0].attribute("d"), owner.attribute("d"));

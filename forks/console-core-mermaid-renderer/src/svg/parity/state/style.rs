@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 
 fn write_state_palette_css<I: Copy + std::fmt::Display>(
@@ -813,7 +814,7 @@ pub(super) fn state_node_label_html_with_style(
     font_size: f64,
 ) -> String {
     let style_attr = span_style
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .map(|s| format!(r#" style="{}""#, escape_xml_display(s)))
         .unwrap_or_default();
     format!(
@@ -1035,7 +1036,7 @@ fn state_native_svg_text_label_lines(
     };
     let svg_style_attr = style_attr
         .map(state_svg_text_style_attr)
-        .filter(|style| !style.is_empty())
+        .reject(|style| style.is_empty())
         .map(|style| format!(r#" style="{}""#, escape_attr(&style)))
         .unwrap_or_default();
     let mut out = format!(r#"<text{text_anchor}{svg_style_attr}>"#);
@@ -1107,7 +1108,7 @@ fn state_svg_text_label_lines<'a>(
     };
     let svg_style_attr = style_attr
         .map(state_svg_text_style_attr)
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .map(|s| format!(r#" style="{}""#, escape_attr(&s)))
         .unwrap_or_default();
 

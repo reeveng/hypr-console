@@ -6,6 +6,8 @@
 //! jobs of later pictures block per row on the reference data they need, so several pictures decode
 //! concurrently (frame-level parallelism).
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::dpb::{Dpb, FrameNumbers, Output, OutputMeta, PictureOutput, ReferenceLimits};
 use crate::error::{Error, Result, ensure, invalid, unsupported};
 use crate::params::{EntropyCoding, Pps, PredictionWeighting, Sps, SyntaxField};
@@ -180,7 +182,7 @@ impl Shared {
       Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().pop(),
       Err(std::sync::TryLockError::WouldBlock) => None,
     };
-    Ok(picture.filter(|picture_2| picture_2.mb_w == frame.mb_w && picture_2.mb_h == rows))
+    Ok(picture.reject(|picture_2| picture_2.mb_w != frame.mb_w || picture_2.mb_h != rows))
   }
 
   fn recycle_picture(&self, picture: PicState) -> core::result::Result<(), Never> {
@@ -411,7 +413,7 @@ fn count_slice(
     header
       .mmcos
       .iter()
-      .filter(|operation| matches!(operation.op, 3 | 6))
+      .reject(|operation| !matches!(operation.op, 3 | 6))
       .count(),
   );
   stats.weighted_slices = stats.weighted_slices.wrapping_add(u64::from(weighted));
@@ -488,7 +490,7 @@ impl Decoder {
       #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
       pool,
       in_flight: VecDeque::new(),
-      max_in_flight: requested.max(1).saturating_add(2),
+      max_in_flight: requested.max(1).within_limits_add(2),
       threads: worker_count,
       draft: DecodeQuality::Full,
     })
@@ -613,7 +615,7 @@ impl Decoder {
   }
 
   fn ready_pictures(&mut self) -> core::result::Result<Vec<Picture>, Never> {
-    let queue_limit = self.max_in_flight.saturating_mul(2);
+    let queue_limit = self.max_in_flight.within_limits_multiply(2);
     let Ok(count) = fixed_index(self.out_queue.len());
     let mut pictures = Vec::new();
 
@@ -972,15 +974,15 @@ impl Decoder {
       .dpb
       .entries
       .iter()
-      .filter(|entry| entry.output != PictureOutput::Gap)
+      .reject(|entry| entry.output == PictureOutput::Gap)
       .max_by_key(|entry| entry.frame.id)
       .map(|entry| {
         let Ok(frame) = retain_frame(&entry.frame);
         frame
       });
-    let last_matching = last.as_deref().filter(|frame| {
+    let last_matching = last.as_deref().reject(|frame| {
       let Ok(height) = frame.mb_h();
-      frame.mb_w == blocks.width && height == blocks.height
+      frame.mb_w != blocks.width || height != blocks.height
     });
     let dimensions = Size {
       width: blocks.width.wrapping_mul(16),
@@ -1129,7 +1131,7 @@ fn throttle_frames(
 ) -> core::result::Result<(), Never> {
   frames.retain(|frame| matches!(last_row_status(frame), Ok(Publication::Pending)));
   let Ok(count) = fixed_index(frames.len());
-  let excess = count.saturating_add(1).saturating_sub(maximum);
+  let excess = count.within_limits_add(1).within_limits_subtract(maximum);
 
   for _ in 0..excess {
     match frames.pop_front() {

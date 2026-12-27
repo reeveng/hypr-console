@@ -26,7 +26,8 @@
 //! there; standing still does not swap at every scan. The margin between two
 //! networks at the same strength is the same argument, one step earlier.
 
-use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
+use console_core_arithmetic::SignedValue;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,72 +67,94 @@ pub fn networks(said: &str) -> Result<Vec<Network>, Never> {
   let mut strongest: BTreeMap<String, Network> = BTreeMap::new();
 
   for line in said.lines() {
-    let mut parts = line.splitn(5, ':');
+    let Ok(found) = heard(line);
 
-    let (active, name, signal, frequency) =
-      match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some(active), Some(name), Some(signal), Some(frequency)) => {
-          (active, name, signal, frequency)
-        }
-        _ => continue,
-      };
-
-    match name.len() {
-      0 => continue,
-      1.. => {}
-    }
-
-    let signal_2 = signal_of(signal)?;
-    let band = band_of(frequency)?;
-    let association = match active {
-      "yes" => Association::Connected,
-      _other => Association::Available,
-    };
-    let security = match parts.next() {
-      Some("") | None => Security::Open,
-      Some(_method) => Security::Secured,
-    };
-
-    let found = Network {
-      name: name.to_string(),
-      association,
-      signal: signal_2,
-      band,
-      security,
-    };
-
-    match strongest.entry(found.name.clone()) {
-      Entry::Occupied(mut already) => {
-        let combined = match (already.get().association, found.association) {
-          (Association::Connected, _) | (Association::Available, Association::Connected) => {
-            Association::Connected
-          }
-          (Association::Available, Association::Available) => Association::Available,
-        };
-
-        match ::core::cmp::PartialOrd::partial_cmp(&(already.get().signal), &(found.signal)) {
-          Some(::core::cmp::Ordering::Less) => {
-            let _previous = already.insert(Network {
-              association: combined,
-              ..found
-            });
-          }
-          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-            already.get_mut().association = combined;
-          }
-        }
-      }
-      Entry::Vacant(nothing) => {
-        let _ = nothing.insert(found);
-      }
-    }
+    let Ok(()) = note(&mut strongest, found);
   }
 
   let mut seen: Vec<Network> = strongest.into_values().collect();
 
-  seen.sort_by_key(|network| network.signal.saturating_neg());
+  seen.sort_by_key(|network| network.signal.within_limits_reverse_sign());
 
   Ok(seen)
+}
+
+fn heard(line: &str) -> Result<Option<Network>, Never> {
+  let mut parts = line.splitn(5, ':');
+  let (active, name, signal, frequency) =
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+      (Some(active), Some(name), Some(signal), Some(frequency)) => {
+        (active, name, signal, frequency)
+      }
+      _ => return Ok(None),
+    };
+
+  match name.len() {
+    0 => return Ok(None),
+    1.. => {}
+  }
+
+  let Ok(strength) = signal_of(signal);
+  let Ok(band) = band_of(frequency);
+  let Ok(association) = association_of(active);
+  let Ok(security) = security_of(parts.next());
+  Ok(Some(Network {
+    name: name.to_string(),
+    association,
+    signal: strength,
+    band,
+    security,
+  }))
+}
+
+fn association_of(active: &str) -> Result<Association, Never> {
+  Ok(match active {
+    "yes" => Association::Connected,
+    _other => Association::Available,
+  })
+}
+
+fn security_of(said: Option<&str>) -> Result<Security, Never> {
+  Ok(match said {
+    Some("") | None => Security::Open,
+    Some(_method) => Security::Secured,
+  })
+}
+
+fn note(strongest: &mut BTreeMap<String, Network>, found: Option<Network>) -> Result<(), Never> {
+  let network = match found {
+    Some(network) => network,
+    None => return Ok(()),
+  };
+
+  match strongest.entry(network.name.clone()) {
+    Entry::Occupied(mut already) => prefer(already.get_mut(), network),
+    Entry::Vacant(nothing) => {
+      let _ = nothing.insert(network);
+      Ok(())
+    }
+  }
+}
+
+fn prefer(kept: &mut Network, found: Network) -> Result<(), Never> {
+  let Ok(combined) = combined_association(kept.association, found.association);
+
+  match kept.signal.cmp(&found.signal) {
+    core::cmp::Ordering::Less => *kept = found,
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
+  }
+
+  kept.association = combined;
+  Ok(())
+}
+
+fn combined_association(kept: Association, found: Association) -> Result<Association, Never> {
+  Ok(match (kept, found) {
+    (Association::Connected, _) | (Association::Available, Association::Connected) => {
+      Association::Connected
+    }
+    (Association::Available, Association::Available) => Association::Available,
+  })
 }
 
 pub const FIELDS: &str = "ACTIVE,SSID,SIGNAL,FREQ,SECURITY";
@@ -160,28 +183,36 @@ pub enum Receiving {
 }
 
 pub fn receiving(link: &str) -> Result<Receiving, Never> {
+  match bitrate_words(link) {
+    Ok(Some(words)) => rate_of(&words),
+    Ok(None) => Ok(Receiving::Unknown),
+  }
+}
+
+fn bitrate_words(link: &str) -> Result<Option<Vec<&str>>, Never> {
   let rate = link
     .lines()
     .find_map(|line| line.trim().strip_prefix("rx bitrate:"));
 
-  let words: Vec<&str> = match rate {
-    Some(rate_2) => rate_2.split_whitespace().collect(),
-    None => return Ok(Receiving::Unknown),
-  };
+  Ok(match rate {
+    Some(rate_2) => Some(rate_2.split_whitespace().collect()),
+    None => None,
+  })
+}
 
+fn rate_of(words: &[&str]) -> Result<Receiving, Never> {
   let index = words.windows(2).find_map(|pair| match pair {
-    [named, index] => match SuffixMatch::from(named.ends_with("MCS")) {
-      SuffixMatch::Found => Some(index.parse::<u32>()),
-      SuffixMatch::NotFound => None,
-    },
+    [named, value] => named.strip_suffix("MCS").map(|_| *value),
     _ => None,
   });
-
-  Ok(match index {
-    Some(Ok(0 | 1)) => Receiving::Slowest,
-    Some(Ok(_)) => Receiving::Faster,
-    None => Receiving::Unknown,
-    Some(Err(_not_a_number)) => Receiving::Unknown,
+  let value = match index {
+    Some(value) => value,
+    None => return Ok(Receiving::Unknown),
+  };
+  Ok(match value.parse::<u32>() {
+    Ok(0 | 1) => Receiving::Slowest,
+    Ok(_) => Receiving::Faster,
+    Err(_not_a_number) => Receiving::Unknown,
   })
 }
 
@@ -210,23 +241,7 @@ pub struct Move {
 
 pub type Left = BTreeMap<String, i32>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Distance {
-  Closer,
-  NoCloser,
-}
-
-fn distance(other: &Network, left: &Left) -> Result<Distance, Never> {
-  Ok(
-    match left
-      .get(&other.name)
-      .map(|then| other.signal >= then.saturating_add(CLOSER))
-    {
-      Some(true) | None => Distance::Closer,
-      Some(false) => Distance::NoCloser,
-    },
-  )
-}
+mod roaming;
 
 pub fn better(
   networks: &[Network],
@@ -234,66 +249,49 @@ pub fn better(
   link: Receiving,
   left: &Left,
 ) -> Result<Option<Move>, Never> {
-  let here = match networks
-    .iter()
-    .find(|network| network.association == Association::Connected)
-  {
+  let here = match networks.iter().find(|network| network.association == Association::Connected) {
     Some(here) => here,
     None => return Ok(None),
   };
+  let Ok(plan) = roaming::Plan::for_link(here, link);
+  let Ok(saved) = SavedNetworks::index(saved);
 
-  let saved_2: BTreeSet<&String> = saved.iter().collect();
+  let best = networks.iter().flat_map(|other| {
+    let Ok(known) = saved.knows(other);
+    let Ok(decision) = plan.candidate(other, known, left.get(&other.name).copied());
+    decision.map(|why| (other, why))
+  }).max_by_key(|(other, _)| other.signal);
 
-  let others = networks
-    .iter()
-    .filter(|network| {
-      network.association == Association::Available && saved_2.contains(&network.name)
-    })
-    .filter(|network| distance(network, left) == Ok(Distance::Closer));
+  Ok(best.map(|(to, why)| Move { from: here.clone(), to: to.clone(), why }))
+}
 
-  let trouble = match (link, here.signal < WEAK) {
-    (Receiving::Slowest, _) => Some(Why::Slow),
-    (Receiving::Faster | Receiving::Unknown, true) => Some(Why::Weak),
-    (Receiving::Faster | Receiving::Unknown, false) => None,
-  };
+pub(crate) struct SavedNetworks<'a>(BTreeSet<&'a str>);
 
-  let chosen = match (trouble, here.band) {
-    (Some(why), _) => others
-      .filter(|other| {
-        let clearly = other.signal >= here.signal.saturating_add(CLEARLY);
-        let further_reaching = here.band == Band::FiveGigahertz
-          && other.band == Band::TwoPointFourGigahertz
-          && other.signal >= here.signal;
-        let anything_faster = why == Why::Slow && other.signal >= WEAK;
+impl<'a> SavedNetworks<'a> {
+  pub(crate) fn index(names: &'a [String]) -> Result<Self, Never> {
+    Ok(Self(names.iter().map(String::as_str).collect()))
+  }
 
-        clearly || further_reaching || anything_faster
-      })
-      .max_by_key(|other| other.signal)
-      .map(|other| Move {
-        from: here.clone(),
-        to: other.clone(),
-        why,
-      }),
-    (None, Band::TwoPointFourGigahertz) => others
-      .filter(|other| other.band == Band::FiveGigahertz && other.signal >= NEAR)
-      .max_by_key(|other| other.signal)
-      .map(|other| Move {
-        from: here.clone(),
-        to: other.clone(),
-        why: Why::Near,
-      }),
-    (None, Band::FiveGigahertz | Band::Unknown) => None,
-  };
+  pub(crate) fn knows(&self, network: &Network) -> Result<Known, Never> {
+    Ok(Known::from(self.0.contains(network.name.as_str())))
+  }
+}
 
-  Ok(chosen)
+impl From<bool> for Known {
+  fn from(saved: bool) -> Self {
+    match saved {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 pub fn saved(said: &str) -> Result<Vec<String>, Never> {
   Ok(
     said
       .lines()
-      .filter(|line| line.ends_with("802-11-wireless"))
-      .filter_map(|line| line.split(':').next())
+      .reject(|line| !line.ends_with("802-11-wireless"))
+      .flat_map(|line| line.split(':').next())
       .map(str::to_string)
       .collect(),
   )
@@ -312,10 +310,10 @@ pub enum Known {
 }
 
 pub fn on(said: &str) -> Result<Radio, Never> {
-  match Equality::from(said.trim() == "enabled") {
-    Equality::Equal => Ok(Radio::On),
-    Equality::Unequal => Ok(Radio::Off),
-  }
+  Ok(match said.trim() {
+    "enabled" => Radio::On,
+    _ => Radio::Off,
+  })
 }
 
 pub fn password(said: &str) -> Result<Option<String>, Never> {
@@ -358,57 +356,43 @@ pub fn joined(name: &str, answer: &Answer) -> Result<Notification, Never> {
       body: None,
     },
     ExitStatus::Failure(_code) => {
-      let said = answer.error_output.trim();
-      let said_2 = match said.strip_prefix("Error: ") {
-        Some(rest) => rest,
-        None => said,
-      };
-      let body = match Membership::from(said_2.contains("Secrets were required")) {
-        Membership::Included => "The password was not accepted.",
-        Membership::Excluded => said_2,
-      };
+      let Ok(returned) = failed_note(name, answer);
 
-      Notification {
-        summary: format!("Couldn't connect to {name}"),
-        body: match body.len() {
-          0 => None,
-          1.. => Some(body.to_string()),
-        },
-      }
-    }
+      returned
+    },
   })
 }
 
-enum SuffixMatch {
-  Found,
-  NotFound,
+fn failed_note(name: &str, answer: &Answer) -> Result<Notification, Never> {
+  let said = answer.error_output.trim();
+  let said_2 = match said.strip_prefix("Error: ") {
+    Some(rest) => rest,
+    None => said,
+  };
+  let body = said_2
+    .find("Secrets were required")
+    .map_or(said_2, |_| "The password was not accepted.");
+
+  Ok(Notification {
+    summary: format!("Couldn't connect to {name}"),
+    body: {
+      let Ok(returned) = noted(body);
+
+      returned
+    },
+  })
 }
 
-impl ::core::convert::From<bool> for SuffixMatch {
-  fn from(suffix_matches: bool) -> Self {
-    match suffix_matches {
-      true => Self::Found,
-      false => Self::NotFound,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
+fn noted(body: &str) -> Result<Option<String>, Never> {
+  Ok(match body.len() {
+    0 => None,
+    1.. => Some(body.to_string()),
+  })
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   type Failure = Box<dyn std::error::Error>;
@@ -439,7 +423,7 @@ no:Locked:30:2437 MHz:WPA1 WPA2";
     assert_eq!(
       found
         .iter()
-        .filter(|network| network.name == "Home")
+        .reject(|network| network.name != "Home")
         .count(),
       1
     );
@@ -678,6 +662,7 @@ no:Locked:30:2437 MHz:WPA1 WPA2";
 
     assert_eq!(link("72.2 MBit/s MCS 7 short GI"), Ok(Receiving::Faster));
     assert_eq!(link("6.5 MBit/s MCS 0"), Ok(Receiving::Slowest));
+    assert_eq!(link("6.5 MBit/s MCS invalid MCS 7"), Ok(Receiving::Unknown));
     assert_eq!(
       link("58.5 MBit/s VHT-MCS 1 80MHz VHT-NSS 1"),
       Ok(Receiving::Slowest)

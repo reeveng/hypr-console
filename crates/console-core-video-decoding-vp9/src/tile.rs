@@ -1157,9 +1157,9 @@ impl<'a> TileDecoder<'a> {
   fn get_segment_id(&self, block: &Blk) -> Result<u8, Never> {
     let prev = self.s.prev_seg_ids;
 
-    match Emptiness::from(prev.is_empty()) {
-      Emptiness::Empty => return Ok(0),
-      Emptiness::Nonempty => {}
+    match prev {
+      [] => return Ok(0),
+      [_, ..] => {}
     }
 
     let Ok(width) = read(&NUM_8X8_WIDE, u64::from(block.size));
@@ -1434,19 +1434,5 @@ impl<'a> TileDecoder<'a> {
       choice,
     );
     Ok(bit)
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

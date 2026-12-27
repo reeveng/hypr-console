@@ -6,6 +6,8 @@
 //! to a function, and read back through the sample tables: what a frame is,
 //! where it begins, when, and what reading it hands back.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_extensible_binary_meta_language::{write_id, write_size, write_unknown_size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -387,7 +389,7 @@ fn the_audio_track_and_the_segment_metadata_read_as_written() -> Result<(), Erro
   let payload = attachment.and_then(|(_, _, _, at)| {
     let Ok(from) = index(at);
 
-    bytes.get(from..from.saturating_add(100))
+    bytes.get(from..from.within_limits_add(100))
   });
 
   assert_eq!(
@@ -509,7 +511,7 @@ fn damage_inside_a_cluster_ends_it_and_the_next_cluster_is_found() -> Result<(),
   let second = bytes
     .windows(4)
     .zip(0u64..)
-    .filter(|(four, _)| *four == cluster)
+    .reject(|(four, _)| *four != cluster)
     .map(|(_, at)| at)
     .nth(1);
 

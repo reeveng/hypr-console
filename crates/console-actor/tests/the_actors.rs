@@ -1,6 +1,8 @@
 //! A machine on its own thread, pressed from several: what arrives, what comes
 //! back to whom, what a fall costs, and what is still there after a restart.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_time::Duration;
 use std::num::NonZeroU16;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
@@ -94,8 +96,8 @@ impl Machine for Walk {
 
   fn handle(state: Depth, request: Request, effects: &mut Queue<Effect>) -> Result<Depth, Never> {
     match request {
-      Request::Down => Ok(Depth(state.0.saturating_add(1))),
-      Request::Up => Ok(Depth(state.0.saturating_sub(1))),
+      Request::Down => Ok(Depth(state.0.within_limits_add(1))),
+      Request::Up => Ok(Depth(state.0.within_limits_subtract(1))),
       Request::Fall => fall(),
       Request::Echo(said) => {
         let Ok(()) = effects.offer(Effect::Echoed(said));
@@ -142,7 +144,7 @@ fn boot_kept_walk(
 fn kept(store: &KeyValueStore, wanted: Depth) -> Result<Option<Depth>, Never> {
   Ok(match LocalFiles::run(store.get(KEY)) {
     Ok(Some(bytes)) => match restore::<Walk>(&bytes) {
-      Ok(found) => Some(found).filter(|saved| *saved == wanted),
+      Ok(found) => Some(found).reject(|saved| *saved != wanted),
       Err(_not_yet_a_snapshot) => None,
     },
     Ok(None) => None,
@@ -218,7 +220,7 @@ fn what_a_request_decided_goes_back_to_whoever_sent_it() -> Result<(), Failure> 
       )]
       senders.spawn(move || {
         for round in 0..64_u64 {
-          let mine = who.saturating_mul(1000).saturating_add(round);
+          let mine = who.within_limits_multiply(1000).within_limits_add(round);
 
           assert_eq!(
             actor.send(Request::Echo(mine)),
@@ -351,7 +353,7 @@ fn hold_worker(started: SyncSender<()>, release: Receiver<()>) -> Result<(), Nev
 fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(), Failure> {
   let busy = HostWorkers::run(boot_buffered::<Gated, _>((), NonZeroU16::MIN))?;
   let other = HostWorkers::run(boot_buffered::<Walk, _>(Depth(0), NonZeroU16::MIN))?;
-  let Ok(mut events) = Completions::new(NonZeroU16::MIN.saturating_add(2));
+  let Ok(mut events) = Completions::new(NonZeroU16::MIN.within_limits_add(2));
   let (started, began) = sync_channel(1);
   let (release, held) = sync_channel(1);
 

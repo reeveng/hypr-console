@@ -121,18 +121,9 @@ impl Driver<'_> {
       RenderRequest::layout_json(self.source, self.control.clone(), SvgRequest::default());
     let result = self.render(request)?;
 
-    #[cfg_attr(
-      dylint_lib = "explicit016_no_wildcard_arm",
-      allow(
-        explicit016_no_wildcard_arm,
-        reason = "Mermaid RenderOutput is non-exhaustive. Only the requested artifact can be used."
-      )
-    )]
-    match result {
-      RenderOutput::LayoutJson(Some(output)) => {
-        layout::editable(output.layout().as_value(), self.source)
-      }
-      _ => Err(Error::Absent),
+    match result.into_layout_json() {
+      Some(output) => layout::editable(output.layout().as_value(), self.source),
+      None => Err(Error::Absent),
     }
   }
 
@@ -147,16 +138,9 @@ impl Driver<'_> {
       options,
     ))?;
 
-    #[cfg_attr(
-      dylint_lib = "explicit016_no_wildcard_arm",
-      allow(
-        explicit016_no_wildcard_arm,
-        reason = "Mermaid RenderOutput is non-exhaustive. Only the requested artifact can be used."
-      )
-    )]
-    match output {
-      RenderOutput::Svg(Some(rendered)) => scene::picture(self.source, &rendered),
-      _ => Err(Error::Absent),
+    match output.into_svg() {
+      Some(rendered) => scene::picture(self.source, &rendered),
+      None => Err(Error::Absent),
     }
   }
 }
@@ -192,6 +176,7 @@ pub fn convert(source: &str) -> Result<Value, Error> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   #[test]
 
@@ -240,7 +225,7 @@ mod tests {
     let count = |kind: &str| {
       items
         .iter()
-        .filter(|e| e.get("type").and_then(Value::as_str) == Some(kind))
+        .reject(|e| e.get("type").and_then(Value::as_str) != Some(kind))
         .count()
     };
     assert_eq!(count("line"), 2);

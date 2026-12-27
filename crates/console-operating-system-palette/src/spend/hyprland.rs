@@ -31,6 +31,7 @@ pub fn spend(palette: &Palette) -> Result<String, Short> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::spend::tests::blossom;
   use std::error::Error;
@@ -51,7 +52,7 @@ mod tests {
     let palette = blossom()?;
     let spent = spend(&palette)?;
 
-    for line in spent.lines().filter(|line| line.contains("rgba")) {
+    for line in spent.lines().reject(|line| !line.contains("rgba")) {
       assert!(line.contains("ff)"), "{line:?} is not opaque");
     }
 

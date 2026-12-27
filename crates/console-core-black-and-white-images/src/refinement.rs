@@ -1,5 +1,6 @@
 //! Generic refinement regions: a bitmap decoded against a reference one.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_facsimile_images::Color;
 use console_core_geometry::Point;
 use console_core_mq_decoding::{Context, Decoder};
@@ -273,8 +274,8 @@ fn decode_row(
 
 fn surroundings(reference: &Reference<'_>, at: Point<i32>) -> Result<Option<u32>, Never> {
   let centre = Point {
-    x: at.x.saturating_sub(reference.shift.x),
-    y: at.y.saturating_sub(reference.shift.y),
+    x: at.x.within_limits_subtract(reference.shift.x),
+    y: at.y.within_limits_subtract(reference.shift.y),
   };
   let Ok(middle) = reference.bitmap.get(centre);
   let mut agreeing = true;
@@ -282,8 +283,8 @@ fn surroundings(reference: &Reference<'_>, at: Point<i32>) -> Result<Option<u32>
   for across in -1i32..=1 {
     for down in -1i32..=1 {
       let place = Point {
-        x: centre.x.saturating_add(across),
-        y: centre.y.saturating_add(down),
+        x: centre.x.within_limits_add(across),
+        y: centre.y.within_limits_add(down),
       };
       let Ok(pixel) = reference.bitmap.get(place);
 

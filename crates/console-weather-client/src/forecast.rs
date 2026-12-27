@@ -23,6 +23,8 @@
 //! said it was describing, so a clock that was wrong when it was kept cannot
 //! make it look new.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -151,7 +153,7 @@ impl LocalTime {
   }
 
   pub fn on_the_hour(self) -> Result<LocalTime, Never> {
-    Ok(LocalTime(self.0.saturating_sub(self.0.rem_euclid(HOUR))))
+    Ok(LocalTime(self.0.within_limits_subtract(self.0.rem_euclid(HOUR))))
   }
 
   pub fn minute(self) -> Result<u8, Never> {
@@ -165,7 +167,7 @@ impl LocalTime {
   pub fn weekday(self) -> Result<Weekday, Never> {
     let Ok(day) = self.day();
 
-    Ok(match day.saturating_add(4).rem_euclid(7) {
+    Ok(match day.within_limits_add(4).rem_euclid(7) {
       0 => Weekday::Sunday,
       1 => Weekday::Monday,
       2 => Weekday::Tuesday,
@@ -193,7 +195,7 @@ impl Weekday {
 
 impl Forecast {
   pub fn freshness(&self, now: Unix) -> Result<Freshness, Never> {
-    let age = Seconds(now.0.saturating_sub(self.asked.0));
+    let age = Seconds(now.0.within_limits_subtract(self.asked.0));
 
     Ok(match age.cmp(&FRESH_FOR) {
       Ordering::Less => Freshness::Fresh,
@@ -444,7 +446,7 @@ pub fn read(answer: &str) -> Result<Option<Forecast>, Never> {
 }
 
 fn now(block: &CurrentReply, offset: i64) -> Result<Option<Now>, Never> {
-  let at = LocalTime(block.time.saturating_add(offset));
+  let at = LocalTime(block.time.within_limits_add(offset));
   let Ok(temperature) = degrees(Some(&block.temperature_2m));
   let Ok(feels_like) = degrees(Some(&block.apparent_temperature));
   let Ok(humidity) = percent(Some(&block.relative_humidity_2m));
@@ -472,7 +474,7 @@ fn hours(block: &HourlyReply, offset: i64) -> Result<Vec<Hour>, Never> {
       .zip(block.temperature_2m.iter())
       .zip(block.precipitation_probability.iter())
       .zip(block.weather_code.iter())
-      .filter_map(|(((&unix, temperature), rain), &weather_code)| {
+      .flat_map(|(((&unix, temperature), rain), &weather_code)| {
         let Ok(at) = time(unix, offset);
         let Ok(warmth) = degrees(temperature.as_ref());
         let Ok(probability) = percent(rain.as_ref());
@@ -501,7 +503,7 @@ fn days(block: &DailyReply, offset: i64) -> Result<Vec<Day>, Never> {
       .zip(block.temperature_2m_min.iter())
       .zip(block.temperature_2m_max.iter())
       .zip(block.precipitation_probability_max.iter())
-      .filter_map(|((((&unix, &weather_code), low), high), rain)| {
+      .flat_map(|((((&unix, &weather_code), low), high), rain)| {
         let Ok(at) = time(unix, offset);
         let Ok(code) = code(weather_code);
         let Ok(lowest) = degrees(low.as_ref());
@@ -524,18 +526,18 @@ fn days(block: &DailyReply, offset: i64) -> Result<Vec<Day>, Never> {
 }
 
 fn from_midnight(hours: Vec<Hour>, now: LocalTime) -> Result<Vec<Hour>, Never> {
-  let midnight = LocalTime(now.0.saturating_sub(now.0.rem_euclid(DAY)));
+  let midnight = LocalTime(now.0.within_limits_subtract(now.0.rem_euclid(DAY)));
 
   Ok(
     hours
       .into_iter()
-      .filter(|hour| hour.at >= midnight)
+      .reject(|hour| hour.at < midnight)
       .collect(),
   )
 }
 
 fn time(said: Option<i64>, offset: i64) -> Result<Option<LocalTime>, Never> {
-  Ok(said.map(|unix| LocalTime(unix.saturating_add(offset))))
+  Ok(said.map(|unix| LocalTime(unix.within_limits_add(offset))))
 }
 
 fn degrees(said: Option<&Number>) -> Result<Option<Degrees>, Never> {
@@ -572,6 +574,7 @@ fn code(said: Option<u64>) -> Result<Option<u32>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_location::{Latitude, Longitude};
   use std::error::Error;
@@ -670,11 +673,11 @@ mod tests {
     let forecast = forecast()?;
 
     assert_eq!(
-      forecast.freshness(Unix(1_790_151_300_i64.saturating_add(1_740))),
+      forecast.freshness(Unix(1_790_151_300_i64.within_limits_add(1_740))),
       Ok(Freshness::Fresh)
     );
     assert_eq!(
-      forecast.freshness(Unix(1_790_151_300_i64.saturating_add(1_800))),
+      forecast.freshness(Unix(1_790_151_300_i64.within_limits_add(1_800))),
       Ok(Freshness::Stale)
     );
 
@@ -731,7 +734,7 @@ mod tests {
   impl Cache for OfflineWeather {
     fn load(&mut self, at: &Path) -> Result<Stored, Never> {
       assert_eq!(at, Path::new("/weather-cache/console/forecast.json"));
-      self.reads = self.reads.saturating_add(1);
+      self.reads = self.reads.within_limits_add(1);
 
       Ok(Stored::Text(ANSWER.to_string()))
     }
@@ -748,7 +751,7 @@ mod tests {
   impl Service for OfflineWeather {
     fn answer(&mut self, address: &str) -> Result<String, FetchError> {
       assert!(address.contains("latitude=50.8500"), "{address}");
-      self.requests = self.requests.saturating_add(1);
+      self.requests = self.requests.within_limits_add(1);
 
       let fault = std::io::Error::from(std::io::ErrorKind::NotConnected);
 
@@ -761,9 +764,9 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let expected = forecast()?;
     let requested = expected.asked;
-    let expired = Unix(requested.0.saturating_add(FRESH_FOR.0));
+    let expired = Unix(requested.0.within_limits_add(FRESH_FOR.0));
     let locate = |lookups: &mut u32| {
-      *lookups = lookups.saturating_add(1);
+      *lookups = lookups.within_limits_add(1);
 
       Ok(Coordinates {
         latitude: Latitude(50.85),

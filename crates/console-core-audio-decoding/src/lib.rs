@@ -2,7 +2,12 @@
 //! independently of the playback registry.
 
 #[cfg(feature = "playback")]
-mod opus;
+mod opus_registry;
+
+#[cfg(feature = "opus")]
+pub mod opus {
+  pub use console_core_audio_decoding_opus::{Decoder, Error};
+}
 #[cfg(feature = "playback")]
 mod registry;
 

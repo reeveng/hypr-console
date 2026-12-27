@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -479,7 +480,7 @@ impl RadarTitleThemeReceipt {
     }
 
     pub(crate) fn record_title_text(&mut self, emitted_class: &str) {
-        self.title_text_count = self.title_text_count.saturating_add(1);
+        self.title_text_count = self.title_text_count.within_limits_add(1);
         self.terminal_matches &= emitted_class == "radarTitle";
     }
 
@@ -605,7 +606,7 @@ impl<'a> RadarTypographyThemeReceipt<'a> {
             && self.next_legend_index == 0
             && axis_index == self.next_axis_index
             && axis_index < self.expected_axis_count;
-        self.next_axis_index = self.next_axis_index.saturating_add(1);
+        self.next_axis_index = self.next_axis_index.within_limits_add(1);
         self.has_visible_axis_label |= !label.trim().is_empty();
     }
 
@@ -619,7 +620,7 @@ impl<'a> RadarTypographyThemeReceipt<'a> {
             && self.next_axis_index == self.expected_axis_count
             && legend_index == self.next_legend_index
             && legend_index < self.expected_legend_count;
-        self.next_legend_index = self.next_legend_index.saturating_add(1);
+        self.next_legend_index = self.next_legend_index.within_limits_add(1);
         self.has_visible_legend_label |= !label.trim().is_empty();
     }
 

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::model::Bounds;
 use crate::text::{TextMeasurer, TextStyle};
 
@@ -108,7 +110,7 @@ pub(crate) fn architecture_create_text_middle_bbox_y_range_px(
     let first_line_height = measurer
         .measure_svg_tspan_text_bbox_height_px(text, style)
         .max(0.0);
-    let extra_lines = line_count.max(1).saturating_sub(1) as f64;
+    let extra_lines = line_count.max(1).within_limits_subtract(1) as f64;
     let height = first_line_height + style.font_size.max(1.0) * extra_lines * 1.1;
     let min_y = measurer.measure_svg_create_text_middle_bbox_y_offset_px(text, style);
     (min_y, min_y + height)
@@ -186,7 +188,7 @@ pub(crate) fn architecture_cytoscape_child_label_bounds(
     style: &TextStyle,
     font_size_px: f64,
 ) -> Option<ArchitectureCytoscapeChildLabelBounds> {
-    let title_2 = title.map(str::trim).filter(|t| !t.is_empty())?;
+    let title_2 = title.map(str::trim).reject(|t| t.is_empty())?;
     let metrics = architecture_cytoscape_canvas_label_metrics(title_2, measurer, style);
     Some(ArchitectureCytoscapeChildLabelBounds {
         metrics,
@@ -294,7 +296,7 @@ pub(crate) fn architecture_estimate_service_bounds(
     let mut cytoscape_group_child_contribution =
         architecture_cytoscape_child_contribution_bounds(&emitted_icon_bounds, None);
 
-    match title.map(str::trim).filter(|t| !t.is_empty()) {
+    match title.map(str::trim).reject(|t| t.is_empty()) {
         Some(title_2) => {
             match measure_svg_title_bounds(title_2) {
                 Some(label) => {

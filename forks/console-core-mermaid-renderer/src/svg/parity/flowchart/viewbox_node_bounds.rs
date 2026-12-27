@@ -593,6 +593,7 @@ pub(in crate::svg::parity::flowchart) fn include_flowchart_node_rendered_bounds<
 
 #[cfg(all(test, feature = "diagram-flowchart"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::environment::RenderEnvironment;
     use crate::model::FlowchartLayout;
@@ -773,7 +774,7 @@ mod tests {
                         .expect("translation only");
                     let values: Vec<f64> = translation
                         .split([',', ' '])
-                        .filter(|value| !value.is_empty())
+                        .reject(|value| value.is_empty())
                         .map(|value| value.parse().unwrap())
                         .collect();
                     label_x += values[0];
@@ -875,7 +876,7 @@ mod tests {
                 .and_then(|value| value.strip_suffix(')'))
                 .unwrap()
                 .split([',', ' '])
-                .filter(|value| !value.is_empty())
+                .reject(|value| value.is_empty())
                 .map(|value| value.parse().unwrap())
                 .collect();
             assert_eq!(values.len(), 2, "{shape}, neo={neo}");
@@ -917,7 +918,7 @@ mod tests {
             .and_then(|value| value.strip_suffix(')'))
             .unwrap()
             .split([',', ' '])
-            .filter(|value| !value.is_empty())
+            .reject(|value| value.is_empty())
             .map(|value| value.parse().unwrap())
             .collect();
         assert!((values[0] - (-w / 2.0 + padding)).abs() < 1e-6);

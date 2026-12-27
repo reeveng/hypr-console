@@ -1,8 +1,9 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 use console_core_paths::{
-  IsFiniteAnswer, IsZeroAnswer, PathSegmentsIter, PathVerb, SaturateCast, f32x2,
+  IsFiniteAnswer, IsZeroAnswer, PathSegmentsIter, PathVerb, WithinLimitsConvert, f32x2,
 };
 
 use crate::CanConvertToFdot16Answer;
@@ -536,7 +537,7 @@ fn cap_tangent(
     let Ok(zero) = tangent.is_zero();
 
     match zero {
-      IsZeroAnswer::Yes => duplicates = duplicates.saturating_add(1),
+      IsZeroAnswer::Yes => duplicates = duplicates.within_limits_add(1),
       IsZeroAnswer::No => {
         let Ok(_normalized) = tangent.normalize();
 
@@ -684,7 +685,7 @@ fn hair_quad(
     .wrapping_shr(1)
     .min(u32::from(MAX_QUAD_SUBDIVIDE_LEVEL));
   let lines = 1u16.wrapping_shl(level);
-  let Ok(length) = index(lines.saturating_add(1));
+  let Ok(length) = index(lines.within_limits_add(1));
   let Ok(coeff) = path_geometry::QuadCoeff::from_points(points);
   let Ok(zero) = Point::zero();
   let mut samples = [zero; (1 << MAX_QUAD_SUBDIVIDE_LEVEL) + 1];
@@ -722,12 +723,12 @@ fn compute_int_quad_dist(
 
   let idx = {
     let Ok(numeric_value) =
-      console_core_number_conversion::wrapped::<_, u32>(i32::saturate_from(dx.ceil()));
+      console_core_number_conversion::wrapped::<_, u32>(i32::within_limits_from(dx.ceil()));
     numeric_value
   };
   let idy = {
     let Ok(numeric_value) =
-      console_core_number_conversion::wrapped::<_, u32>(i32::saturate_from(dy.ceil()));
+      console_core_number_conversion::wrapped::<_, u32>(i32::within_limits_from(dy.ceil()));
     numeric_value
   };
 
@@ -867,7 +868,7 @@ fn hair_cubic2(
     _ => {}
   }
 
-  let Ok(length) = index(lines.saturating_add(1));
+  let Ok(length) = index(lines.within_limits_add(1));
   let Ok(coeff) = path_geometry::CubicCoeff::from_points(points);
   let Ok(zero) = Point::zero();
   let mut samples = [zero; (1 << MAX_CUBIC_SUBDIVIDE_LEVEL) + 1];

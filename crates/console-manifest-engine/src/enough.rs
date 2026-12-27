@@ -21,6 +21,7 @@
 //! someone chose, the way everything else in this crate that decides something
 //! is handed what it decides about.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_battery::{Cable, Charge, Levels, NEVER, Step};
 use console_core_never::Never;
 
@@ -39,7 +40,7 @@ pub fn required_charge(levels: Levels) -> Result<i32, Never> {
 
   Ok(match protect {
     NEVER => FLAT,
-    protect_2 => protect_2.saturating_add(MARGIN),
+    protect_2 => protect_2.within_limits_add(MARGIN),
   })
 }
 
@@ -51,6 +52,10 @@ pub fn enough(charge: Charge, levels: Levels) -> Result<Enough, Never> {
     Cable::Disconnected => {}
   }
 
+  enough_continued(charge, levels)
+}
+
+fn enough_continued(charge: Charge, levels: Levels, ) -> Result<Enough, Never> {
   let percent = match charge.percent {
     Some(percent) => percent,
     None => return Ok(Enough::Yes),

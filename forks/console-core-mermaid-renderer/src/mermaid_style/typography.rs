@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::borrow::Cow;
 
 use merman_model::{OperationControl, OperationControlResult};
@@ -23,7 +24,7 @@ pub(crate) fn root_dependent_font_size<'a>(
             &mut || control.checkpoint(),
             |boundary| {
                 let declaration_ordinal = ordinal;
-                ordinal = ordinal.saturating_add(1);
+                ordinal = ordinal.within_limits_add(1);
 
                 if let Some(size) = super::css_font_size_override(boundary.raw())
                     && winner

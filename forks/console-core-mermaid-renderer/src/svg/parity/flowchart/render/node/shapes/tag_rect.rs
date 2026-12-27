@@ -1,5 +1,6 @@
 //! Flowchart v2 tagged rectangle (Tagged process).
 
+use console_core_iteration::reject::*;
 use crate::svg::parity::flowchart::escape_attr;
 use crate::svg::parity::util;
 
@@ -29,7 +30,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_tag_rect(
                 common.hand_drawn_seed,
             )
         })
-        .filter(|(fill_d, stroke_d)| !fill_d.is_empty() && !stroke_d.is_empty());
+        .reject(|(fill_d, stroke_d)| fill_d.is_empty() || stroke_d.is_empty());
 
         match (rect_paths, tag_paths) {
             (Some((rect_fill_d, rect_stroke_d)), Some((tag_fill_d, tag_stroke_d))) => {

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::{
     AgentflowAuthoredStyles, AgentflowConnector, AgentflowContainment, AgentflowDiagnostic,
     AgentflowDiagramModel, AgentflowEdge, AgentflowEdgeSemantic, AgentflowNode, AgentflowSubGraph,
@@ -347,10 +348,10 @@ impl AgentflowDiagramRenderModel {
                 nodes: graph
                     .nodes
                     .iter()
-                    .filter(|child| {
+                    .reject(|child| {
 
 
-                        containment.parents.get(child.as_str()).copied() == Some(graph.id.as_str())
+                        containment.parents.get(child.as_str()).copied() != Some(graph.id.as_str())
                     })
                     .cloned()
                     .collect(),
@@ -378,7 +379,7 @@ impl AgentflowDiagramRenderModel {
         let collapsed = self
             .sub_graphs
             .iter()
-            .filter(|graph| graph.metadata.get("view").and_then(Value::as_str) == Some("collapsed"))
+            .reject(|graph| graph.metadata.get("view").and_then(Value::as_str) != Some("collapsed"))
             .map(|graph| graph.id.clone())
             .collect();
         let mut context = FlowchartRenderContext::new(
@@ -404,7 +405,7 @@ impl AgentflowDiagramRenderModel {
             .edges
             .iter()
             .zip(model.edges)
-            .filter_map(|(source, mut edge)| {
+            .flat_map(|(source, mut edge)| {
                 let (from, to) = containment.rendered_edge_endpoints(source)?;
 
                 match {

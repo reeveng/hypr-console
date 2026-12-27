@@ -1,5 +1,6 @@
 //! Read shared Matroska fields before each demuxer applies its validation policy.
 
+use console_core_iteration::reject::*;
 use console_core_extensible_binary_meta_language::{Children, float, uint};
 use console_core_never::Never;
 
@@ -26,7 +27,7 @@ pub fn seek_entries(
 ) -> Result<impl Iterator<Item = Result<SeekEntry, MissingSeekField>>, Never> {
   Ok(
     Children::from(data)
-      .filter(|child| child.id == SEEK)
+      .reject(|child| child.id != SEEK)
       .map(|child| seek_entry(child.data)),
   )
 }

@@ -1,0 +1,213 @@
+//! A device can be open or awaiting reconnection. Only a source that expects
+//! one device can identify a returning device after its last path closes.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use console_core_iteration::Reject;
+use console_core_never::Never;
+use console_core_state_machine::{SingleEffectMachine, SingleTransition};
+use console_core_time::Duration;
+
+use super::{Effect, From, READ, Seconds, Wants};
+use crate::effect::Reconnected;
+
+#[derive(Debug)]
+enum Connection {
+  Open(BTreeSet<String>),
+  Disconnected(Seconds),
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Connections(BTreeMap<From, Connection>);
+
+pub(super) enum Change {
+  Opened {
+    which: From,
+    path: String,
+    now: Seconds,
+  },
+  Closed {
+    which: From,
+    path: String,
+    now: Seconds,
+  },
+}
+
+impl SingleEffectMachine for Connections {
+  type Input = ();
+  type State = Self;
+  type Request = Change;
+  type Effect = Effect;
+
+  fn initialize(_: &(), _: Option<Self>) -> Result<SingleTransition<Self, Effect>, Never> {
+    Ok(SingleTransition {
+      state: Self::default(),
+      effect: None,
+    })
+  }
+
+  fn handle(mut state: Self, change: Change) -> Result<SingleTransition<Self, Effect>, Never> {
+    let Ok(effect) = match change {
+      Change::Opened { which, path, now } => state.opened(which, path, now),
+      Change::Closed { which, path, now } => {
+        let Ok(()) = state.closed(which, &path, now);
+        Ok(None)
+      }
+    };
+
+    Ok(SingleTransition { state, effect })
+  }
+}
+
+impl Connections {
+  pub(super) fn apply(&mut self, change: Change) -> Result<Option<Effect>, Never> {
+    Self::apply_to(self, change)
+  }
+
+  fn opened(&mut self, which: From, path: String, now: Seconds) -> Result<Option<Effect>, Never> {
+    let connection = self
+      .0
+      .entry(which)
+      .or_insert_with(|| Connection::Open(BTreeSet::new()));
+    match connection {
+      Connection::Open(paths) => {
+        let _added = paths.insert(path);
+        Ok(None)
+      }
+      Connection::Disconnected(lost) => {
+        let elapsed = now.0 - lost.0;
+        *connection = Connection::Open(BTreeSet::from([path]));
+
+        Ok(Duration::try_from_secs_f64(elapsed).ok().map(|gone| {
+          Effect::Reconnected(Reconnected {
+            device: which,
+            gone,
+          })
+        }))
+      }
+    }
+  }
+
+  fn closed(&mut self, which: From, path: &str, now: Seconds) -> Result<(), Never> {
+    let remaining = match self.0.get_mut(&which) {
+      Some(Connection::Open(paths)) => {
+        let _removed = paths.remove(path);
+        paths.len()
+      }
+      Some(Connection::Disconnected(_)) | None => return Ok(()),
+    };
+
+    let Ok(wants) = which.wants();
+    match (remaining, wants) {
+      (0, Wants::One) => {
+        self.0.insert(which, Connection::Disconnected(now));
+      }
+      (0, Wants::Every) => {
+        self.0.remove(&which);
+      }
+      (1.., _) => {}
+    }
+
+    Ok(())
+  }
+
+  pub(super) fn paths(&self, which: From) -> Result<Option<&BTreeSet<String>>, Never> {
+    Ok(match self.0.get(&which) {
+      Some(Connection::Open(paths)) => Some(paths),
+      Some(Connection::Disconnected(_)) | None => None,
+    })
+  }
+
+  pub(super) fn missing(&self) -> Result<impl Iterator<Item = From> + '_, Never> {
+    Ok(
+      READ
+        .into_iter()
+        .reject(|which| matches!(self.0.get(which), Some(Connection::Open(_)))),
+    )
+  }
+
+  pub(super) fn open(&self) -> Result<Vec<(From, String)>, Never> {
+    let mut open = Vec::new();
+    for (&which, connection) in &self.0 {
+      match connection {
+        Connection::Open(paths) => open.extend(paths.iter().map(|path| (which, path.clone()))),
+        Connection::Disconnected(_) => {}
+      }
+    }
+
+    Ok(open)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn repeated_disconnects_preserve_the_first_loss_and_report_it_once() {
+    let Ok(initial) = Connections::initialize(&(), None);
+    let mut devices = initial.state;
+    let which = From::Pad;
+    let connect = |now| Change::Opened {
+      which,
+      path: "pad".into(),
+      now: Seconds(now),
+    };
+    let disconnect = |now| Change::Closed {
+      which,
+      path: "pad".into(),
+      now: Seconds(now),
+    };
+
+    assert_eq!(devices.apply(connect(1.0)), Ok(None));
+    assert_eq!(devices.apply(disconnect(2.0)), Ok(None));
+    assert_eq!(devices.apply(disconnect(3.0)), Ok(None));
+    assert_eq!(
+      devices.apply(connect(5.0)),
+      Ok(Some(Effect::Reconnected(Reconnected {
+        device: which,
+        gone: Duration::from_secs(3),
+      })))
+    );
+    assert_eq!(devices.apply(connect(6.0)), Ok(None));
+  }
+
+  #[test]
+  fn keyboards_disappear_independently_and_do_not_report_reconnections() {
+    let mut devices = Connections::default();
+    let which = From::Typing;
+    let now = Seconds(1.0);
+
+    for path in ["a", "b"] {
+      assert_eq!(
+        devices.apply(Change::Opened {
+          which,
+          path: path.into(),
+          now
+        }),
+        Ok(None)
+      );
+    }
+
+    let Ok(_) = devices.apply(Change::Closed {
+      which,
+      path: "a".into(),
+      now,
+    });
+    assert_eq!(devices.open(), Ok(vec![(which, "b".into())]));
+    let Ok(_) = devices.apply(Change::Closed {
+      which,
+      path: "b".into(),
+      now,
+    });
+    assert_eq!(devices.paths(which), Ok(None));
+    assert_eq!(
+      devices.apply(Change::Opened {
+        which,
+        path: "c".into(),
+        now
+      }),
+      Ok(None)
+    );
+  }
+}

@@ -281,7 +281,7 @@ fn parse_stroke_dash_pair(stroke_dasharray: &str) -> (f64, f64) {
     let dash = stroke_dasharray.trim().replace(',', " ");
     let mut nums = dash
         .split_whitespace()
-        .filter_map(|t| match t.parse::<f32>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None });
+        .flat_map(|t| match t.parse::<f32>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None });
 
     match (nums.next(), nums.next()) {
         (Some(a), Some(b)) => (<f64 as ::core::convert::From<::core::primitive::f32>>::from(a), <f64 as ::core::convert::From<::core::primitive::f32>>::from(b)),

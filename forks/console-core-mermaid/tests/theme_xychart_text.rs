@@ -2,6 +2,8 @@
 
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use merman::svg::DiagramThemeCompiler;
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer};
 
@@ -186,7 +188,7 @@ fn public_cyberpunk_xy_roles_survive_preset_exchange() {
                 assert!(tick.attribute("filter").is_some());
                 assert!(tick.attribute("opacity").is_none());
                 let mut tick_count = 0;
-                for path in xml.descendants().filter(|n| n.has_tag_name("path")) {
+                for path in xml.descendants().reject(|n| !n.has_tag_name("path")) {
                     if path
                         .ancestors()
                         .any(|n| n.attribute("class") == Some("ticks"))
@@ -352,7 +354,7 @@ fn xy_role_glow_reaches_native_pixels_and_complete_filter_receipts() {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .any(|p| p[1] > p[0].saturating_add(10) && p[2] > p[0].saturating_add(10)),
+                .any(|p| p[1] > p[0].within_limits_add(10) && p[2] > p[0].within_limits_add(10)),
             "text shadow must paint cyan pixels"
         );
     }

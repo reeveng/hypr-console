@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::bitdepth::BitDepth8;
@@ -689,7 +690,7 @@ impl Rav1dContext {
 
   pub(crate) fn stop_token(&self) -> Result<Option<DecoderStopToken>, console_core_never::Never> {
     let snapshot = self.stop.lock().clone();
-    Ok(snapshot.filter(|token| token.retained.may_stop()))
+    Ok(snapshot.reject(|token| !token.retained.may_stop()))
   }
 }
 
@@ -1002,28 +1003,29 @@ impl TxLpfRightEdge {
     Ok((self.inner.index(luma), self.inner.index(chroma)))
   }
 
-  pub(crate) fn store(&self, pixels: RightEdgeRows<RightEdgePixels<'_>>) -> Rav1dResult {
-    let range =
-      |RightEdgePixels { start, values }: &RightEdgePixels<'_>| -> Rav1dResult<Range<u64>> {
-        let Ok(length) = console_core_number_conversion::fixed_index(values.len());
-        let end = start.checked_add(length).ok_or(Rav1dError::EINVAL)?;
-        Ok(*start..end)
-      };
-    let luma = range(&pixels.luma)?;
-    let chroma = range(&pixels.chroma)?;
-    let ranges = self.buffer_ranges(RightEdgeRows { luma, chroma })?;
+  fn pixel_range(pixels: &RightEdgePixels<'_>) -> Rav1dResult<Range<u64>> {
+    let Ok(length) = console_core_number_conversion::fixed_index(pixels.values.len());
+    let end = pixels.start.checked_add(length).ok_or(Rav1dError::EINVAL)?;
+    Ok(pixels.start..end)
+  }
 
-    for (range_2, values) in [
-      (ranges.luma, pixels.luma.values),
-      (ranges.chroma, pixels.chroma.values),
-    ] {
-      let Ok(native_range) = console_core_number_conversion::indices(range_2);
-      let mut destination = self.inner.index_mut(native_range);
+  fn write_edge_pixels(&self, range: Range<u64>, values: &[u8]) -> Result<(), Never> {
+    let Ok(native_range) = console_core_number_conversion::indices(range);
+    let mut destination = self.inner.index_mut(native_range);
 
-      for (output, &value) in destination.iter_mut().zip(values) {
-        *output = value;
-      }
+    for (output, &value) in destination.iter_mut().zip(values) {
+      *output = value;
     }
+
+    Ok(())
+  }
+
+  pub(crate) fn store(&self, pixels: RightEdgeRows<RightEdgePixels<'_>>) -> Rav1dResult {
+    let luma = Self::pixel_range(&pixels.luma)?;
+    let chroma = Self::pixel_range(&pixels.chroma)?;
+    let ranges = self.buffer_ranges(RightEdgeRows { luma, chroma })?;
+    let Ok(()) = self.write_edge_pixels(ranges.luma, pixels.luma.values);
+    let Ok(()) = self.write_edge_pixels(ranges.chroma, pixels.chroma.values);
 
     Ok(())
   }
@@ -1295,21 +1297,179 @@ pub(crate) struct ChromaMotionNeighbors {
   pub diagonal: Option<ChromaNeighborPrediction>,
 }
 
-enum ChromaNeighborRequirement {
-  Read,
+fn chroma_neighbor_prediction(
+  neighbor: Bxy,
+  first_reference: i8,
+  vector: Mv,
+) -> Result<Option<ChromaNeighborPrediction>, Never> {
+  Ok(match u8::try_from(i16::from(first_reference).wrapping_sub(1)) {
+    ::core::result::Result::Ok(reference) => Some(ChromaNeighborPrediction {
+      position: neighbor,
+      vector,
+      reference,
+    }),
+    ::core::result::Result::Err(_outside_integer_range) => None,
+  })
+}
+
+#[derive(Clone, Copy)]
+enum ChromaSideNeed {
+  Required,
   Unused,
 }
 
-impl From<bool> for ChromaNeighborRequirement {
+enum ChromaNeighborsUse {
+  Ready,
+  Missing,
+}
+
+impl From<bool> for ChromaSideNeed {
   fn from(required: bool) -> Self {
     match required {
-      true => Self::Read,
+      true => Self::Required,
       false => Self::Unused,
     }
   }
 }
 
+fn chroma_side_ready(
+  needed: ChromaSideNeed,
+  neighbor: &Option<ChromaNeighborPrediction>,
+) -> Result<ChromaNeighborsUse, Never> {
+  Ok(match needed {
+    ChromaSideNeed::Required => match neighbor {
+      Some(_prediction) => ChromaNeighborsUse::Ready,
+      None => ChromaNeighborsUse::Missing,
+    },
+    ChromaSideNeed::Unused => ChromaNeighborsUse::Ready,
+  })
+}
+
+fn chroma_diagonal_need(
+  needs_left: ChromaSideNeed,
+  needs_above: ChromaSideNeed,
+) -> Result<ChromaSideNeed, Never> {
+  Ok(match (needs_left, needs_above) {
+    (ChromaSideNeed::Required, ChromaSideNeed::Required) => ChromaSideNeed::Required,
+    (ChromaSideNeed::Required, ChromaSideNeed::Unused)
+    | (ChromaSideNeed::Unused, ChromaSideNeed::Required)
+    | (ChromaSideNeed::Unused, ChromaSideNeed::Unused) => ChromaSideNeed::Unused,
+  })
+}
+
+fn chroma_sides_ready(
+  left: ChromaNeighborsUse,
+  above: ChromaNeighborsUse,
+  diagonal: ChromaNeighborsUse,
+) -> Result<ChromaNeighborsUse, Never> {
+  Ok(match (left, above, diagonal) {
+    (ChromaNeighborsUse::Ready, ChromaNeighborsUse::Ready, ChromaNeighborsUse::Ready) => {
+      ChromaNeighborsUse::Ready
+    }
+    (ChromaNeighborsUse::Ready, ChromaNeighborsUse::Ready, ChromaNeighborsUse::Missing)
+    | (ChromaNeighborsUse::Ready, ChromaNeighborsUse::Missing, ChromaNeighborsUse::Ready)
+    | (ChromaNeighborsUse::Ready, ChromaNeighborsUse::Missing, ChromaNeighborsUse::Missing)
+    | (ChromaNeighborsUse::Missing, ChromaNeighborsUse::Ready, ChromaNeighborsUse::Ready)
+    | (ChromaNeighborsUse::Missing, ChromaNeighborsUse::Ready, ChromaNeighborsUse::Missing)
+    | (ChromaNeighborsUse::Missing, ChromaNeighborsUse::Missing, ChromaNeighborsUse::Ready)
+    | (ChromaNeighborsUse::Missing, ChromaNeighborsUse::Missing, ChromaNeighborsUse::Missing) => {
+      ChromaNeighborsUse::Missing
+    }
+  })
+}
+
+fn chroma_neighbors_complete(
+  needs_left: ChromaSideNeed,
+  needs_above: ChromaSideNeed,
+  neighbors: &ChromaMotionNeighbors,
+) -> Result<ChromaNeighborsUse, Never> {
+  match (needs_left, needs_above) {
+    (ChromaSideNeed::Unused, ChromaSideNeed::Unused) => Ok(ChromaNeighborsUse::Missing),
+    (ChromaSideNeed::Required, ChromaSideNeed::Unused)
+    | (ChromaSideNeed::Unused, ChromaSideNeed::Required)
+    | (ChromaSideNeed::Required, ChromaSideNeed::Required) => {
+      let Ok(left) = chroma_side_ready(needs_left, &neighbors.left);
+      let Ok(above) = chroma_side_ready(needs_above, &neighbors.above);
+      let Ok(need) = chroma_diagonal_need(needs_left, needs_above);
+      let Ok(diagonal) = chroma_side_ready(need, &neighbors.diagonal);
+
+      chroma_sides_ready(left, above, diagonal)
+    }
+  }
+}
+
 impl Rav1dFrameData {
+  fn read_chroma_neighbor(
+    &self,
+    task: &Rav1dTaskContext,
+    required: ChromaSideNeed,
+    neighbor: Bxy,
+  ) -> Rav1dResult<Option<ChromaNeighborPrediction>> {
+    match required {
+      ChromaSideNeed::Required => {
+        let position = task.b;
+        let row = 5_i32.wrapping_add(position.y & 31);
+        let ring_row = row.wrapping_add(neighbor.y.wrapping_sub(position.y));
+        let block = read_spatial_block(
+          &self.rf.r,
+          &task.rt.r,
+          Point {
+            x: neighbor.x,
+            y: ring_row,
+          },
+        )?;
+        let [first_reference, _] = block.r#ref.r#ref;
+        let [vector, _] = block.mv.mv;
+        let Ok(answer) = chroma_neighbor_prediction(neighbor, first_reference, vector);
+
+        Ok(answer)
+      }
+      ChromaSideNeed::Unused => Ok(None),
+    }
+  }
+
+  fn read_chroma_neighbor_set(
+    &self,
+    task: &Rav1dTaskContext,
+    needs_left: ChromaSideNeed,
+    needs_above: ChromaSideNeed,
+  ) -> Rav1dResult<ChromaMotionNeighbors> {
+    let position = task.b;
+    let previous_x = position.x.wrapping_sub(1);
+    let previous_y = position.y.wrapping_sub(1);
+    let left = self.read_chroma_neighbor(
+      task,
+      needs_left,
+      Bxy {
+        x: previous_x,
+        y: position.y,
+      },
+    )?;
+    let above = self.read_chroma_neighbor(
+      task,
+      needs_above,
+      Bxy {
+        x: position.x,
+        y: previous_y,
+      },
+    )?;
+    let Ok(need) = chroma_diagonal_need(needs_left, needs_above);
+    let diagonal = self.read_chroma_neighbor(
+      task,
+      need,
+      Bxy {
+        x: previous_x,
+        y: previous_y,
+      },
+    )?;
+
+    Ok(ChromaMotionNeighbors {
+      left,
+      above,
+      diagonal,
+    })
+  }
+
   pub(crate) fn chroma_motion_neighbors(
     &self,
     task: &Rav1dTaskContext,
@@ -1320,71 +1480,14 @@ impl Rav1dFrameData {
       Rav1dPixelLayout::I422 => (size.width == 1, false),
       Rav1dPixelLayout::I400 | Rav1dPixelLayout::I444 => return Ok(None),
     };
-    let position = task.b;
-    let row = 5_i32.wrapping_add(position.y & 31);
-    let read = |required: ChromaNeighborRequirement,
-                neighbor: Bxy|
-     -> Rav1dResult<Option<ChromaNeighborPrediction>> {
-      match required {
-        ChromaNeighborRequirement::Read => {
-          let ring_row = row.wrapping_add(neighbor.y.wrapping_sub(position.y));
-          let block = read_spatial_block(
-            &self.rf.r,
-            &task.rt.r,
-            Point {
-              x: neighbor.x,
-              y: ring_row,
-            },
-          )?;
-          let [first_reference, _] = block.r#ref.r#ref;
-          let [vector, _] = block.mv.mv;
-          Ok(
-            match u8::try_from(i16::from(first_reference).wrapping_sub(1)) {
-              ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-              ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-            }
-            .map(|reference| ChromaNeighborPrediction {
-              position: neighbor,
-              vector,
-              reference,
-            }),
-          )
-        }
-        ChromaNeighborRequirement::Unused => Ok(None),
-      }
-    };
-    let previous_x = position.x.wrapping_sub(1);
-    let previous_y = position.y.wrapping_sub(1);
-    let left = read(
-      ChromaNeighborRequirement::from(needs_left),
-      Bxy {
-        x: previous_x,
-        y: position.y,
-      },
-    )?;
-    let above = read(
-      ChromaNeighborRequirement::from(needs_above),
-      Bxy {
-        x: position.x,
-        y: previous_y,
-      },
-    )?;
-    let diagonal = read(
-      ChromaNeighborRequirement::from(needs_left && needs_above),
-      Bxy {
-        x: previous_x,
-        y: previous_y,
-      },
-    )?;
-    let uses_neighbors = (needs_left || needs_above)
-      && (!needs_left || left.is_some())
-      && (!needs_above || above.is_some())
-      && (!(needs_left && needs_above) || diagonal.is_some());
-    Ok(uses_neighbors.then_some(ChromaMotionNeighbors {
-      left,
-      above,
-      diagonal,
-    }))
+    let left = ChromaSideNeed::from(needs_left);
+    let above = ChromaSideNeed::from(needs_above);
+    let neighbors = self.read_chroma_neighbor_set(task, left, above)?;
+
+    match chroma_neighbors_complete(left, above, &neighbors) {
+      Ok(ChromaNeighborsUse::Ready) => Ok(Some(neighbors)),
+      Ok(ChromaNeighborsUse::Missing) => Ok(None),
+    }
   }
 
   pub(crate) fn tile(&self, position: u32) -> Rav1dResult<&Rav1dTileState> {

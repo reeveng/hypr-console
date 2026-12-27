@@ -3,6 +3,30 @@
 version = 4
 
 [[package]]
+name = "console-core-application-programming-interface-compatibility"
+version = "0.1.0"
+
+[[package]]
+name = "console-core-arithmetic"
+version = "0.1.0"
+dependencies = [
+ "console-core-application-programming-interface-compatibility",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-iteration"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-never"
+version = "0.1.0"
+
+[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -36,6 +60,8 @@ dependencies = [
 name = "rename-words"
 version = "0.1.0"
 dependencies = [
+ "console-core-arithmetic",
+ "console-core-iteration",
  "serde_json",
 ]
 

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::lexer::{Token, TokenKind as K};
 use super::*;
 use crate::diagrams::scan::is_ecmascript_whitespace;
@@ -520,7 +522,7 @@ impl<'a> Parser<'a> {
             actor,
             shape,
             parent: parent
-                .filter(|parent_2| !parent_2.is_empty())
+                .reject(|parent_2| parent_2.is_empty())
                 .map(str::to_owned),
             metadata,
             stereotype,
@@ -819,9 +821,9 @@ impl<'a> Parser<'a> {
             ) {
             self.text(&last)
                 .bytes()
-                .filter(|byte| *byte == b'-')
+                .reject(|byte| *byte != b'-')
                 .count()
-                .saturating_sub(1)
+                .within_limits_subtract(1)
                 .max(1)
         } else {
             1
@@ -1157,7 +1159,7 @@ impl<'a> Parser<'a> {
                         .iter()
                         .map(|json| (json.node.id.as_str(), EditorSemanticKind::Object)),
                 )
-                .chain(self.draft.relationships.iter().filter_map(|relation| {
+                .chain(self.draft.relationships.iter().flat_map(|relation| {
                     relation
                         .edge
                         .explicit_id

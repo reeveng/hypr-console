@@ -10,16 +10,17 @@ use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index, whole_u16, whole_u32};
 use console_core_time::Duration;
-pub use console_operating_system_linux::unix_datagram::LocalDatagrams;
-use console_operating_system_linux::unix_datagram::{self, Datagrams, Timeouts};
-use console_operating_system_linux::unix_stream::{self, Connector};
-pub use console_operating_system_linux::{Effect, run_shared};
+pub use console_operating_system::unix_datagram::LocalDatagrams;
+use console_operating_system::unix_datagram::{self, Datagrams, Timeouts};
+use console_operating_system::unix_stream::{self, Connector};
+pub use console_operating_system::{Effect, run_shared};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::setup::{Mode, Output, OutputFocus, OutputRule, OutputScale, RefreshHertz};
 use crate::{
-  Action, Carrying, Layer, Monitor, RequestedDirection, TileChange, Workspace, WorkspaceTarget,
+  Action, Carrying, Layer, Monitor, RequestedDirection, TileChange, Window, Workspace,
+  WorkspaceTarget,
 };
 
 mod actions;
@@ -64,10 +65,10 @@ impl std::fmt::Display for Error {
       Self::InvalidWorkspace => {
         out.write_str("workspace number must be a positive 32-bit integer")
       }
-      Self::InvalidReply => out.write_str("unexpected reply from the Console compositor"),
-      Self::InvalidOutputConfiguration => out.write_str("invalid display settings"),
-      Self::OutputConfigurationRejected(message) => message.fmt(out),
-      Self::Rejected(status) => write!(
+      Error::InvalidReply => out.write_str("unexpected reply from the Console compositor"),
+      Error::InvalidOutputConfiguration => out.write_str("invalid display settings"),
+      Error::OutputConfigurationRejected(message) => std::fmt::Display::fmt(message, out),
+      Error::Rejected(status) => write!(
         out,
         "the Console compositor rejected the request ({status})"
       ),
@@ -115,21 +116,29 @@ pub fn read_update<'a>() -> impl Effect<WorkspaceUpdate, io::Error, &'a UnixStre
 
     match run_shared(unix_stream::read_available(&mut buffer), *stream) {
       Ok([]) => Ok(WorkspaceUpdate::Disconnected),
-      Ok(events) => match events.iter().find(|&&version| version != 1) {
-        None => Ok(WorkspaceUpdate::Modified),
-        Some(_unsupported_version) => Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "unknown compositor notification",
-        )),
-      },
-      Err(fault) => match UpdateReadFailure::from(matches!(
-        fault.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-      )) {
-        UpdateReadFailure::Retry => Ok(WorkspaceUpdate::Pending),
-        UpdateReadFailure::Failed => Err(fault),
-      },
+      Ok(events) => updated_events(events),
+      Err(fault) => failed_update(fault),
     }
+  }
+}
+
+fn updated_events(events: &[u8]) -> Result<WorkspaceUpdate, io::Error> {
+  match events.iter().find(|&&version| version != 1) {
+    None => Ok(WorkspaceUpdate::Modified),
+    Some(_unsupported_version) => Err(io::Error::new(
+      io::ErrorKind::InvalidData,
+      "unknown compositor notification",
+    )),
+  }
+}
+
+fn failed_update(fault: io::Error) -> Result<WorkspaceUpdate, io::Error> {
+  match UpdateReadFailure::from(matches!(
+    fault.kind(),
+    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+  )) {
+    UpdateReadFailure::Retry => Ok(WorkspaceUpdate::Pending),
+    UpdateReadFailure::Failed => Err(fault),
   }
 }
 
@@ -377,7 +386,75 @@ fn transaction<T: serde::de::DeserializeOwned>(
   at: &Path,
   request: Command,
 ) -> Result<(T, String, std::os::unix::net::UnixDatagram), Error> {
-  let patience = match request {
+  let Ok(patience) = request_patience(&request);
+  let packet = serde_json::to_vec(&Envelope {
+    version: VERSION,
+    request,
+  })
+  .map_err(Error::Json)?;
+  let socket = opened_socket(sockets, at, patience)?;
+  run_shared(unix_datagram::send(&packet), &socket).map_err(Error::Io)?;
+  let (text, envelope) = read_envelope(&socket)?;
+
+  Ok((envelope.reply, text, socket))
+}
+
+fn opened_socket(
+  sockets: &mut impl Datagrams,
+  at: &Path,
+  patience: Duration,
+) -> Result<std::os::unix::net::UnixDatagram, Error> {
+  let socket = unix_datagram::unnamed().run(sockets).map_err(Error::Io)?;
+  let limits = Timeouts {
+    receive: patience,
+    send: patience,
+  };
+  run_shared(unix_datagram::timeouts(limits), &socket).map_err(Error::Io)?;
+  run_shared(unix_datagram::connect(at), &socket).map_err(Error::Io)?;
+
+  Ok(socket)
+}
+
+fn read_envelope<T: serde::de::DeserializeOwned>(
+  socket: &std::os::unix::net::UnixDatagram,
+) -> Result<(String, EnvelopeReply<T>), Error> {
+  let mut buffer = vec![0; const { 256 * 1024 }];
+  let Ok(capacity) = fixed_index(buffer.len());
+  let received = run_shared(unix_datagram::receive(&mut buffer), socket)
+    .map(fixed_index)
+    .map_err(Error::Io)?;
+  let Ok(received_bytes) = received;
+
+  match received_bytes.cmp(&capacity) {
+    std::cmp::Ordering::Less => decode_envelope(buffer, received_bytes),
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Err(Error::InvalidReply),
+  }
+}
+
+fn decode_envelope<T: serde::de::DeserializeOwned>(
+  mut buffer: Vec<u8>,
+  received_bytes: u64,
+) -> Result<(String, EnvelopeReply<T>), Error> {
+  let Ok(used) = index(received_bytes);
+  buffer.truncate(used);
+  let text = String::from_utf8(buffer).map_err(|_encoding| Error::InvalidReply)?;
+  let envelope: EnvelopeReply<T> = serde_json::from_str(&text).map_err(Error::Json)?;
+
+  match Equality::from(envelope.version == VERSION) {
+    Equality::Equal => Ok((text, envelope)),
+    Equality::Unequal => Err(Error::InvalidReply),
+  }
+}
+
+fn request_patience(request: &Command) -> Result<Duration, Never> {
+  Ok(match request {
+    Command::Shell
+    | Command::PlaceBeside { .. }
+    | Command::MoveWindowToWorkspace { .. }
+    | Command::ResizeWindow { .. } => LAYOUT_PATIENCE,
+    Command::SetLayouts { .. }
+    | Command::SwitchLayout { .. }
+    | Command::SetDisplayPower { .. } => SLOW_REQUEST_PATIENCE,
     Command::PlaceLaunch { .. }
     | Command::Outputs
     | Command::Layers
@@ -395,22 +472,15 @@ fn transaction<T: serde::de::DeserializeOwned>(
     | Command::DisconnectWindow { .. }
     | Command::SetColorGains { .. }
     | Command::PasteInto { .. }
-    | Command::RegisterShortcuts { .. } => PATIENCE,
-    Command::FocusWindow { .. }
+    | Command::RegisterShortcuts { .. }
+    | Command::FocusWindow { .. }
     | Command::FocusOutput { .. }
     | Command::ToggleSpecialWorkspace(_)
     | Command::ToggleFloating { .. }
     | Command::SetFloatingGeometry { .. }
     | Command::SetSplitRatio { .. }
-    | Command::ReloadConfiguration => PATIENCE,
-    Command::Shell
-    | Command::PlaceBeside { .. }
-    | Command::MoveWindowToWorkspace { .. }
-    | Command::ResizeWindow { .. } => LAYOUT_PATIENCE,
-    Command::SetLayouts { .. }
-    | Command::SwitchLayout { .. }
-    | Command::SetDisplayPower { .. } => SLOW_REQUEST_PATIENCE,
-    Command::Workspaces
+    | Command::ReloadConfiguration
+    | Command::Workspaces
     | Command::OutputConfigurations
     | Command::ConfigureOutput { .. }
     | Command::SessionProtection
@@ -421,75 +491,39 @@ fn transaction<T: serde::de::DeserializeOwned>(
     | Command::CloseWindow { .. }
     | Command::ToggleFullscreen { .. }
     | Command::ToggleSplit => PATIENCE,
-  };
-  let packet = serde_json::to_vec(&Envelope {
-    version: VERSION,
-    request,
   })
-  .map_err(Error::Json)?;
-  let socket = unix_datagram::unnamed().run(sockets).map_err(Error::Io)?;
-  let limits = Timeouts {
-    receive: patience,
-    send: patience,
-  };
-  run_shared(unix_datagram::timeouts(limits), &socket).map_err(Error::Io)?;
-  run_shared(unix_datagram::connect(at), &socket).map_err(Error::Io)?;
-  run_shared(unix_datagram::send(&packet), &socket).map_err(Error::Io)?;
-  let mut buffer = vec![0; const { 256 * 1024 }];
-  let Ok(capacity) = fixed_index(buffer.len());
-  let received = run_shared(unix_datagram::receive(&mut buffer), &socket)
-    .map(fixed_index)
-    .map_err(Error::Io)?;
-  let Ok(received_bytes) = received;
-
-  match received_bytes.cmp(&capacity) {
-    std::cmp::Ordering::Less => {}
-    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => return Err(Error::InvalidReply),
-  }
-
-  let Ok(used) = index(received_bytes);
-  buffer.truncate(used);
-  let text = String::from_utf8(buffer).map_err(|_encoding| Error::InvalidReply)?;
-  let envelope: EnvelopeReply<T> = serde_json::from_str(&text).map_err(Error::Json)?;
-
-  match Equality::from(envelope.version == VERSION) {
-    Equality::Equal => {}
-    Equality::Unequal => return Err(Error::InvalidReply),
-  }
-
-  Ok((envelope.reply, text, socket))
 }
 
 impl Reply {
   fn answer(self) -> Result<Answer, Error> {
-    let status = match self {
-      Self::InvalidGeometry => "invalid window geometry",
-      Self::InvalidRatio => "invalid split ratio",
-      Self::ConfigurationFailed { message } => return Err(Error::Io(io::Error::other(message))),
-      Self::InvalidBinding => "invalid keyboard shortcut",
-      Self::InvalidRequest => "invalid request",
-      Self::UnsupportedVersion => "unsupported version",
-      Self::UnknownScript => "unknown script",
-      Self::UnknownWindow => "unknown window",
-      Self::UnknownOutput => "unknown display",
-      Self::NoFocusedWindow => "no focused window",
-      Self::FloatingWindow => "floating window",
-      Self::NotPinnable => "only floating windows on regular workspaces can be pinned",
-      Self::InvalidWorkspaceOffset => "workspace offset is outside the numbered workspaces",
-      Self::DisplayPowerUnsupported => return Err(Error::Unsupported),
-      Self::DisplayPowerFailed { message } => return Err(Error::Io(io::Error::other(message))),
+    match self {
+      Self::InvalidGeometry => Err(Error::Rejected("invalid window geometry")),
+      Self::InvalidRatio => Err(Error::Rejected("invalid split ratio")),
+      Self::ConfigurationFailed { message } => Err(Error::Io(io::Error::other(message))),
+      Self::InvalidBinding => Err(Error::Rejected("invalid keyboard shortcut")),
+      Self::InvalidRequest => Err(Error::Rejected("invalid request")),
+      Self::UnsupportedVersion => Err(Error::Rejected("unsupported version")),
+      Self::UnknownScript => Err(Error::Rejected("unknown script")),
+      Self::UnknownWindow => Err(Error::Rejected("unknown window")),
+      Self::UnknownOutput => Err(Error::Rejected("unknown display")),
+      Self::NoFocusedWindow => Err(Error::Rejected("no focused window")),
+      Self::FloatingWindow => Err(Error::Rejected("floating window")),
+      Self::NotPinnable => Err(Error::Rejected(
+        "only floating windows on regular workspaces can be pinned",
+      )),
+      Self::InvalidWorkspaceOffset => Err(Error::Rejected(
+        "workspace offset is outside the numbered workspaces",
+      )),
+      Self::DisplayPowerUnsupported => Err(Error::Unsupported),
+      Self::DisplayPowerFailed { message } => Err(Error::Io(io::Error::other(message))),
+      Self::Outputs { outputs } => Ok(Answer::Outputs(outputs)),
+      Self::SessionProtection { state } => Ok(Answer::SessionProtection(Protection::from(state))),
+      Self::Applied => Ok(Answer::Applied),
       Self::OutputConfigurationRejected { message } => {
-        return Err(Error::OutputConfigurationRejected(message));
+        Err(Error::OutputConfigurationRejected(message))
       }
-      Self::Workspaces { workspaces } => return Ok(Answer::Workspaces(workspaces)),
-      Self::Outputs { outputs } => return Ok(Answer::Outputs(outputs)),
-      Self::SessionProtection { state } => {
-        return Ok(Answer::SessionProtection(Protection::from(state)));
-      }
-      Self::Applied => return Ok(Answer::Applied),
-    };
-
-    Err(Error::Rejected(status))
+      Self::Workspaces { workspaces } => Ok(Answer::Workspaces(workspaces)),
+    }
   }
 }
 
@@ -530,36 +564,51 @@ fn workspace_reply(
       return Err(Error::InvalidReply);
     }
   };
+  let state = numbered_workspaces(workspaces)?;
+
+  Ok((state, text))
+}
+
+fn numbered_workspaces(
+  workspaces: Vec<WorkspaceEntry>,
+) -> Result<WorkspaceState, Error> {
   let mut active = None;
   let mut list = Vec::new();
 
   for entry in workspaces {
-    let id = match entry.id {
-      WorkspaceKey::Number(id) => id,
-      WorkspaceKey::Label(_name) => continue,
-    };
-    let Ok(windows) = fitted(entry.windows);
-    let workspace = Workspace {
-      id: i64::from(id.get()),
-      named: id.to_string(),
-      windows: Some(windows),
-    };
-
-    match entry.active {
-      Selection::Active => active = Some(workspace.clone()),
-      Selection::Inactive => {}
-    }
-
-    list.push(workspace);
+    numbered_workspace(&mut active, &mut list, entry)?;
   }
 
-  Ok((
-    WorkspaceState {
-      active,
-      numbered: list,
-    },
-    text,
-  ))
+  Ok(WorkspaceState {
+    active,
+    numbered: list,
+  })
+}
+
+fn numbered_workspace(
+  active: &mut Option<Workspace>,
+  list: &mut Vec<Workspace>,
+  entry: WorkspaceEntry,
+) -> Result<(), Error> {
+  let id = match entry.id {
+    WorkspaceKey::Number(id) => id,
+    WorkspaceKey::Label(_name) => return Ok(()),
+  };
+  let Ok(windows) = fitted(entry.windows);
+  let workspace = Workspace {
+    id: i64::from(id.get()),
+    named: id.to_string(),
+    windows: Some(windows),
+  };
+
+  match entry.active {
+    Selection::Active => *active = Some(workspace.clone()),
+    Selection::Inactive => {}
+  }
+
+  list.push(workspace);
+
+  Ok(())
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -582,42 +631,56 @@ pub fn output_configurations<Sockets: Datagrams>(
 fn displays(outputs: &[OutputEntry]) -> Result<Vec<Output>, Error> {
   let displays = outputs
     .iter()
-    .map(|output| {
-      let identifier = output.identifier.ok_or(Error::InvalidReply)?;
-      let (x, y) = output.x.zip(output.y).ok_or(Error::InvalidReply)?;
-      let focus = output.focused.ok_or(Error::InvalidReply)?;
-
-      Ok(Output {
-        id: i64::from(identifier),
-        connector: output.name.to_string(),
-        make: String::new(),
-        model: String::new(),
-        serial: String::new(),
-        physical_size_mm: None,
-        mode: (i64::from(output.mode_width), i64::from(output.mode_height)),
-        refresh: RefreshHertz(f64::from(output.refresh_millihertz) / 1000.0),
-        available_modes: output
-          .available_modes
-          .iter()
-          .map(|mode| Mode {
-            size: (i64::from(mode.width), i64::from(mode.height)),
-            refresh: RefreshHertz(f64::from(mode.refresh_millihertz) / 1000.0),
-          })
-          .collect(),
-        position: (i64::from(x), i64::from(y)),
-        scale: OutputScale(f64::from(output.scale_percent) / 100.0),
-        transform: output.transform,
-        mirror: None,
-        active: None,
-        focused: match focus {
-          Selection::Active => OutputFocus::Focused,
-          Selection::Inactive => OutputFocus::Unfocused,
-        },
-      })
-    })
+    .map(display_of)
     .collect::<Result<Vec<_>, Error>>()?;
 
   Ok(displays)
+}
+
+fn display_of(output: &OutputEntry) -> Result<Output, Error> {
+  let identifier = output.identifier.ok_or(Error::InvalidReply)?;
+  let (x, y) = output.x.zip(output.y).ok_or(Error::InvalidReply)?;
+  let focus = output.focused.ok_or(Error::InvalidReply)?;
+  let Ok(focused) = display_focus(focus);
+  let Ok(available_modes) = display_modes(output);
+
+  Ok(Output {
+    id: i64::from(identifier),
+    connector: output.name.to_string(),
+    make: String::new(),
+    model: String::new(),
+    serial: String::new(),
+    physical_size_mm: None,
+    mode: (i64::from(output.mode_width), i64::from(output.mode_height)),
+    refresh: RefreshHertz(f64::from(output.refresh_millihertz) / 1000.0),
+    available_modes,
+    position: (i64::from(x), i64::from(y)),
+    scale: OutputScale(f64::from(output.scale_percent) / 100.0),
+    transform: output.transform,
+    mirror: None,
+    active: None,
+    focused,
+  })
+}
+
+fn display_focus(focus: Selection) -> Result<OutputFocus, Never> {
+  Ok(match focus {
+    Selection::Active => OutputFocus::Focused,
+    Selection::Inactive => OutputFocus::Unfocused,
+  })
+}
+
+fn display_modes(output: &OutputEntry) -> Result<Vec<Mode>, Never> {
+  Ok(
+    output
+      .available_modes
+      .iter()
+      .map(|mode| Mode {
+        size: (i64::from(mode.width), i64::from(mode.height)),
+        refresh: RefreshHertz(f64::from(mode.refresh_millihertz) / 1000.0),
+      })
+      .collect(),
+  )
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -627,40 +690,7 @@ pub fn configure_output<Sockets: Datagrams>(
   rule: OutputRule<'_>,
 ) -> impl Effect<OutputScale, Error, Sockets> {
   move |sockets: &mut Sockets| {
-    match Equality::from(rule.mirror.is_none()) {
-      Equality::Equal => {}
-      Equality::Unequal => return Err(Error::Unsupported),
-    }
-
-    let output = u32::try_from(identifier).map_err(|_| Error::InvalidOutputConfiguration)?;
-    let width = u32::try_from(rule.mode.0).map_err(|_| Error::InvalidOutputConfiguration)?;
-    let height = u32::try_from(rule.mode.1).map_err(|_| Error::InvalidOutputConfiguration)?;
-    let x = i32::try_from(rule.position.0).map_err(|_| Error::InvalidOutputConfiguration)?;
-    let y = i32::try_from(rule.position.1).map_err(|_| Error::InvalidOutputConfiguration)?;
-    let scale = rule.scale.0 * 100.0;
-    let frequency = rule.refresh.0 * 1000.0;
-
-    match Equality::from(
-      (1.0..=f64::from(u16::MAX)).contains(&scale)
-        && (1.0..=f64::from(u32::MAX)).contains(&frequency),
-    ) {
-      Equality::Equal => {}
-      Equality::Unequal => return Err(Error::InvalidOutputConfiguration),
-    }
-
-    let Ok(scale_percent) = whole_u16(scale);
-    let Ok(refresh_millihertz) = whole_u32(frequency);
-    let settings = OutputConfiguration {
-      mode: AvailableMode {
-        width,
-        height,
-        refresh_millihertz,
-      },
-      x,
-      y,
-      scale_percent,
-      transform: rule.transform,
-    };
+    let (output, settings, scale_percent) = configured_output(identifier, rule)?;
     let (answer, _) = exchange(
       sockets,
       at,
@@ -676,71 +706,186 @@ pub fn configure_output<Sockets: Datagrams>(
   }
 }
 
+fn configured_output(
+  identifier: i64,
+  rule: OutputRule<'_>,
+) -> Result<(u32, OutputConfiguration, u16), Error> {
+  match Equality::from(rule.mirror.is_none()) {
+    Equality::Equal => {}
+    Equality::Unequal => return Err(Error::Unsupported),
+  }
+
+  let output = u32::try_from(identifier).map_err(|_| Error::InvalidOutputConfiguration)?;
+  let width = u32::try_from(rule.mode.0).map_err(|_| Error::InvalidOutputConfiguration)?;
+  let height = u32::try_from(rule.mode.1).map_err(|_| Error::InvalidOutputConfiguration)?;
+  let x = i32::try_from(rule.position.0).map_err(|_| Error::InvalidOutputConfiguration)?;
+  let y = i32::try_from(rule.position.1).map_err(|_| Error::InvalidOutputConfiguration)?;
+  let scale = rule.scale.0 * 100.0;
+  let frequency = rule.refresh.0 * 1000.0;
+
+  match Equality::from(
+    (1.0..=f64::from(u16::MAX)).contains(&scale)
+      && (1.0..=f64::from(u32::MAX)).contains(&frequency),
+  ) {
+    Equality::Equal => {}
+    Equality::Unequal => return Err(Error::InvalidOutputConfiguration),
+  }
+
+  let Ok(scale_percent) = whole_u16(scale);
+  let Ok(refresh_millihertz) = whole_u32(frequency);
+
+  Ok((
+    output,
+    OutputConfiguration {
+      mode: AvailableMode {
+        width,
+        height,
+        refresh_millihertz,
+      },
+      x,
+      y,
+      scale_percent,
+      transform: rule.transform,
+    },
+    scale_percent,
+  ))
+}
+
 pub(crate) fn dispatch(at: &Path, action: Action) -> Result<(), Error> {
-  let request = match action {
+  let request = dispatched_command(at, action)?;
+
+  match request {
+    Some(request_2) => {
+      let (answer, _text) = exchange(&mut LocalDatagrams, at, request_2)?;
+      applied(answer)
+    }
+    None => Ok(()),
+  }
+}
+
+fn dispatched_command(at: &Path, action: Action) -> Result<Option<Command>, Error> {
+  match action {
     Action::MoveWorkspace { target, carrying } => {
-      let workspace = match target {
-        WorkspaceTarget::Number(id) => {
-          let narrowed = u32::try_from(id).map_err(|_| Error::InvalidWorkspace)?;
-          let number =
-            std::num::NonZeroU32::try_from(narrowed).map_err(|_| Error::InvalidWorkspace)?;
-          let Ok(absolute) = ControlWorkspace::number(number);
+      let command = moved_workspace_command(target, carrying)?;
 
-          absolute
-        }
-        WorkspaceTarget::Relative(step) => ControlWorkspace::Relative(step),
-      };
+      Ok(Some(command))
+    }
+    Action::Focus(direction) => Ok(Some(Command::FocusDirection { direction })),
+    Action::CloseWindow => Ok(Some(Command::CloseWindow { id: None })),
+    Action::ToggleFullscreen => Ok(Some(Command::ToggleFullscreen { id: None })),
+    Action::Tile(change) => dispatched_tile(at, change),
+  }
+}
 
-      match carrying {
-        Carrying::None => Command::SwitchWorkspace { workspace },
-        Carrying::Window => Command::MoveWindowToWorkspace {
-          id: None,
-          workspace,
-          visit: RequestedVisit::Switch,
-        },
-      }
+fn moved_workspace_command(
+  target: WorkspaceTarget,
+  carrying: Carrying,
+) -> Result<Command, Error> {
+  let workspace = match target {
+    WorkspaceTarget::Number(id) => {
+      let absolute = numbered_workspace_target(id)?;
+
+      absolute
     }
-    Action::Focus(direction) => Command::FocusDirection { direction },
-    Action::Tile(TileChange::Swap(direction)) => Command::SwapDirection { direction },
-    Action::Tile(TileChange::ToggleSplit) => Command::ToggleSplit,
-    Action::CloseWindow => Command::CloseWindow { id: None },
-    Action::ToggleFullscreen => Command::ToggleFullscreen { id: None },
-    Action::Tile(TileChange::Resize(direction)) => {
-      let (x, y) = match direction {
-        RequestedDirection::Left => (-32, 0),
-        RequestedDirection::Right => (32, 0),
-        RequestedDirection::Up => (0, -32),
-        RequestedDirection::Down => (0, 32),
-      };
-      Command::ResizeWindow { id: None, x, y }
-    }
-    Action::Tile(TileChange::MoveToRoot) => Command::MoveToRoot,
-    Action::Tile(TileChange::Place { column, edge }) => {
-      let (shell, _) = snapshot(at)?;
-      let clients = shell.clients()?;
-      let active = shell.active_window()?;
-      let window = active.ok_or(Error::Rejected("no focused window"))?;
-      let Ok(anchor) = crate::tile_position::anchor(&clients, &window, column, edge);
-      let target = match anchor {
-        Some(address) => address,
-        None => return Ok(()),
-      };
-      let side = match edge {
-        crate::TileEdge::Above => RequestedDirection::Up,
-        crate::TileEdge::Below => RequestedDirection::Down,
-      };
-      let moving = shell.window(&window.address)?;
-      let beside = shell.window(&target)?;
-      Command::PlaceBeside {
-        id: moving.id,
-        anchor: beside.id,
-        side,
-      }
-    }
+    WorkspaceTarget::Relative(step) => ControlWorkspace::Relative(step),
   };
-  let (answer, _text) = exchange(&mut LocalDatagrams, at, request)?;
 
-  applied(answer)
+  Ok(match carrying {
+    Carrying::None => Command::SwitchWorkspace { workspace },
+    Carrying::Window => Command::MoveWindowToWorkspace {
+      id: None,
+      workspace,
+      visit: RequestedVisit::Switch,
+    },
+  })
+}
+
+fn numbered_workspace_target(id: i64) -> Result<ControlWorkspace, Error> {
+  let narrowed = u32::try_from(id).map_err(|_| Error::InvalidWorkspace)?;
+  let number = std::num::NonZeroU32::try_from(narrowed).map_err(|_| Error::InvalidWorkspace)?;
+  let Ok(absolute) = ControlWorkspace::number(number);
+
+  Ok(absolute)
+}
+
+fn dispatched_tile(at: &Path, change: TileChange) -> Result<Option<Command>, Error> {
+  match change {
+    TileChange::Swap(direction) => Ok(Some(Command::SwapDirection { direction })),
+    TileChange::ToggleSplit => Ok(Some(Command::ToggleSplit)),
+    TileChange::Resize(direction) => {
+      let Ok(command) = resized_window(direction);
+
+      Ok(Some(command))
+    }
+    TileChange::MoveToRoot => Ok(Some(Command::MoveToRoot)),
+    TileChange::Place { column, edge } => placed_beside(at, column, edge),
+  }
+}
+
+fn resized_window(direction: RequestedDirection) -> Result<Command, Never> {
+  let (x, y) = match direction {
+    RequestedDirection::Left => (-32, 0),
+    RequestedDirection::Right => (32, 0),
+    RequestedDirection::Up => (0, -32),
+    RequestedDirection::Down => (0, 32),
+  };
+
+  Ok(Command::ResizeWindow { id: None, x, y })
+}
+
+fn placed_beside(
+  at: &Path,
+  column: crate::TileColumn,
+  edge: crate::TileEdge,
+) -> Result<Option<Command>, Error> {
+  let focused = focused_place(at, column, edge)?;
+
+  match focused {
+    Some((shell, window, target)) => {
+      let command = beside_command(&shell, &window, target.as_str(), edge)?;
+
+      Ok(Some(command))
+    }
+    None => Ok(None),
+  }
+}
+
+fn focused_place(
+  at: &Path,
+  column: crate::TileColumn,
+  edge: crate::TileEdge,
+) -> Result<Option<(shell::Shell, Window, String)>, Error> {
+  let (shell, _) = snapshot(at)?;
+  let clients = shell.clients()?;
+  let active = shell.active_window()?;
+  let window = active.ok_or(Error::Rejected("no focused window"))?;
+  let Ok(anchor) = crate::tile_position::anchor(&clients, &window, column, edge);
+
+  Ok(anchor.map(|target| (shell, window, target)))
+}
+
+fn beside_command(
+  shell: &shell::Shell,
+  window: &Window,
+  target: &str,
+  edge: crate::TileEdge,
+) -> Result<Command, Error> {
+  let Ok(side) = placed_side(edge);
+  let moving = shell.window(&window.address)?;
+  let beside = shell.window(target)?;
+
+  Ok(Command::PlaceBeside {
+    id: moving.id,
+    anchor: beside.id,
+    side,
+  })
+}
+
+fn placed_side(edge: crate::TileEdge) -> Result<RequestedDirection, Never> {
+  Ok(match edge {
+    crate::TileEdge::Above => RequestedDirection::Up,
+    crate::TileEdge::Below => RequestedDirection::Down,
+  })
 }
 
 pub struct ShortcutFeed(std::os::unix::net::UnixDatagram);
@@ -793,7 +938,7 @@ pub(crate) fn start(program: std::process::Command) -> Result<crate::DispatchRes
 
 fn spawn(mut program: std::process::Command) -> Result<u32, Error> {
   use console_core_time::Effect;
-  use console_operating_system_linux::program_runtime::commands::reap_in_background;
+  use console_operating_system::program_runtime::commands::reap_in_background;
   use console_program_lifetime::let_go;
   program.stdin(std::process::Stdio::null());
 

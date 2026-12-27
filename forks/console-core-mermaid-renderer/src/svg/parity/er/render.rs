@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::super::css::er_css_with_resolved_typography;
 use super::super::*;
 
@@ -589,7 +591,7 @@ pub(crate) fn render_er_diagram_svg_model(
         for edge in &edges {
             options
                 .work_meter()
-                .charge(edge.points.len().saturating_add(2))?;
+                .charge(edge.points.len().within_limits_add(2))?;
         }
 
         if effective_config_2
@@ -623,7 +625,7 @@ pub(crate) fn render_er_diagram_svg_model(
     let mut marker_conflicts = std::collections::BTreeSet::new();
 
     if options.debug.include_edges && entity_theme.has_relation_stroke() {
-        for edge in edges.iter().filter(|edge| edge.points.len() >= 2) {
+        for edge in edges.iter().reject(|edge| !(edge.points.len() >= 2)) {
             let Some(stroke) = er_rel_idx_from_edge_id(&edge.id)
                 .and_then(|index| entity_theme.typed_relation_stroke(index))
             else {
@@ -661,7 +663,7 @@ pub(crate) fn render_er_diagram_svg_model(
         )
     });
 
-    let diagram_title_2 = diagram_title.map(str::trim).filter(|t| !t.is_empty());
+    let diagram_title_2 = diagram_title.map(str::trim).reject(|t| t.is_empty());
     let is_empty_diagram = nodes.is_empty() && edges.is_empty() && diagram_title_2.is_none();
 
     let bounds = compute_layout_bounds(&layout.clusters, &nodes, &edges).unwrap_or({
@@ -1014,7 +1016,7 @@ pub(crate) fn render_er_diagram_svg_model(
         options
             .work_meter()
             .charge(edges.iter().fold(0usize, |work, edge| {
-                work.saturating_add(edge.points.len()).saturating_add(1)
+                work.within_limits_add(edge.points.len()).within_limits_add(1)
             }))?;
         edges
             .iter()

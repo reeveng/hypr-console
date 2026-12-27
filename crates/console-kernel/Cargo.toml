@@ -10,9 +10,15 @@ name = "console_kernel"
 path = "src/lib.rs"
 
 [features]
+native-session = ["dep:console-kernel-files", "dep:console-kernel-programs", "dep:console-kernel-software"]
 paravirtual-devices = ["dep:console-kernel-paravirtual-devices"]
 
 [dependencies]
+console-kernel-files = { workspace = true, optional = true }
+console-kernel-programs = { workspace = true, optional = true }
+console-kernel-software = { workspace = true, optional = true }
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-kernel-paravirtual-devices = { workspace = true, optional = true }
 console-kernel-site-isolation.workspace = true
 console-core-bitmap-font.workspace = true

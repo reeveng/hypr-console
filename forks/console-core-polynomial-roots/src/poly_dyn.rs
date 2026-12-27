@@ -3,6 +3,8 @@
 //! Copyright 2025 the Kurbo Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::{Cubic, Quadratic, different_signs, yuksel};
 
 #[derive(Clone, Debug)]
@@ -14,7 +16,7 @@ impl<'a> std::ops::Mul<&'a PolyDyn> for &'a PolyDyn {
     type Output = PolyDyn;
 
     fn mul(self, rhs: &PolyDyn) -> PolyDyn {
-        let mut coeffs = vec![0.0; self.coeffs.len().wrapping_add(rhs.coeffs.len()).saturating_sub(1)];
+        let mut coeffs = vec![0.0; self.coeffs.len().wrapping_add(rhs.coeffs.len()).within_limits_subtract(1)];
 
         for (i, c) in self.coeffs.iter().enumerate() {
             for (j, d) in rhs.coeffs.iter().enumerate() {
@@ -54,7 +56,7 @@ impl PolyDyn {
 
     #[must_use]
     pub fn deriv(&self) -> PolyDyn {
-        let mut coeffs = Vec::with_capacity(self.coeffs.len().saturating_sub(1));
+        let mut coeffs = Vec::with_capacity(self.coeffs.len().within_limits_subtract(1));
 
 
 
@@ -80,7 +82,7 @@ impl PolyDyn {
 
     #[must_use]
     pub fn degree(&self) -> usize {
-        self.coeffs.len().saturating_sub(1)
+        self.coeffs.len().within_limits_subtract(1)
     }
 
     #[must_use]
@@ -152,7 +154,7 @@ impl PolyDyn {
 
         match self.to_quadratic() {
             Some(q) => {
-                out.extend(q.roots().into_iter().filter(|&r| lower <= r && r <= upper));
+                out.extend(q.roots().into_iter().reject(|&r| !(lower <= r) || !(r <= upper)));
                 return;
             },
             ::core::option::Option::None => {},

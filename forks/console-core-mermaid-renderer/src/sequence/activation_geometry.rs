@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{SequenceLayoutCheckpoints, sequence_activation_start_x};
 use crate::model::{LayoutEdge, LayoutNode};
 use merman_model::families::sequence::{SequenceDiagramModel, SequenceMessageKind};
@@ -178,7 +179,7 @@ impl SequencePreparedActivationGeometry {
                         match groups.get_mut(start.group_index) {
                             Some(slot) => {
                                 *slot = Some(rect);
-                                rect_count = rect_count.saturating_add(1);
+                                rect_count = rect_count.within_limits_add(1);
                             },
                             ::core::option::Option::None => {},
                         };

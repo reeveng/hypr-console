@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::defs::{FlowchartMarkerEmissionPlan, prepare_flowchart_defs};
 use super::document::{FlowchartSvgDocumentRequest, prepare_flowchart_svg_document};
 use super::document_ids::FlowchartDocumentIds;
@@ -227,7 +228,7 @@ pub(super) fn render_flowchart_svg_model(
 
             if let Some(base_typography) = svg_label_sidecar
                 .base_typography()
-                .filter(|plan| plan.requires_terminal_evidence())
+                .reject(|plan| !plan.requires_terminal_evidence())
             {
                 base_typography.begin_terminal_emission();
             }
@@ -281,7 +282,7 @@ pub(super) fn render_flowchart_svg_model(
 
             if let Some(base_typography) = svg_label_sidecar
                 .base_typography()
-                .filter(|plan| plan.requires_terminal_evidence())
+                .reject(|plan| !plan.requires_terminal_evidence())
             {
                 base_typography.record_stylesheet_emission(font_family, font_size);
             }
@@ -448,9 +449,9 @@ pub(super) fn flowchart_node_theme_ordinals<'a>(
         }
     }
 
-    for subgraph in subgraphs.iter().filter(|subgraph| {
-        render_context.collapsed_replacement(&subgraph.id).is_none()
-            && (render_context.is_subgraph_collapsed(&subgraph.id)
+    for subgraph in subgraphs.iter().reject(|subgraph| {
+        render_context.collapsed_replacement(&subgraph.id).is_some()
+            || !(render_context.is_subgraph_collapsed(&subgraph.id)
                 || !uses_elk_adapter_dom && subgraph.nodes.is_empty())
     }) {
         if let std::collections::hash_map::Entry::Vacant(entry) =

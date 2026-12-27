@@ -529,6 +529,7 @@ impl Arc {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use crate::{BezPath, CubicBez, Line, ParamCurve, PathEl, PathSeg, Point, QuadBez, Shape};
 
     #[test]
@@ -666,7 +667,7 @@ mod tests {
             let kind = rng.random_range(0..3);
 
             let first = position
-                .filter(|_| should_follow)
+                .reject(|_| !should_follow)
                 .unwrap_or_else(|| Point::new(rng.random(), rng.random()));
 
             let element: PathSeg = match kind {

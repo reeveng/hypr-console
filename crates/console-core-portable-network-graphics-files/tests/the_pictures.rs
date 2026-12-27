@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::error::Error;
 
 use console_core_geometry::Size;
@@ -117,7 +118,7 @@ fn a_file_that_is_not_a_png_says_so() {
 fn a_file_cut_short_is_refused_rather_than_drawn_in_part() -> Result<(), Box<dyn Error>> {
   let (_, png, _) = fixture!("rgba-8");
 
-  for cut in [4, 20, 40, png.len().saturating_sub(20)] {
+  for cut in [4, 20, 40, png.len().within_limits_subtract(20)] {
     let short = png
       .get(..cut)
       .ok_or("the fixture ends before the requested cut")?;

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[cfg(all(feature = "svg", feature = "layout-cytoscape"))]
 #[test]
 fn mindmap_br_variants_031_preserves_multiline_label_geometry() {
@@ -79,10 +81,10 @@ fn mindmap_br_variants_031_preserves_multiline_label_geometry() {
 
     let label_rows = node_1_fo
         .descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .map(str::trim)
-        .filter(|text| !text.is_empty())
+        .reject(|text| text.is_empty())
         .collect::<Vec<_>>();
     assert_eq!(label_rows, ["line 1", "line 2"]);
 

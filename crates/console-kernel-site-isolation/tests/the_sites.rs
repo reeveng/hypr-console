@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_kernel_site_isolation::{
   Browser, Opening, Parent, Permission, Sandbox, Site, SiteIsolationError,
 };
@@ -167,7 +168,7 @@ fn the_browser_is_opened_in_a_job_of_its_own_whose_share_comes_out_of_the_job_it
   let own = browser.budget(&mut kernel)?;
   assert_eq!(own.share, BROWSER_SHARE);
   let during = kernel.budget(root, root_job)?;
-  assert!(during.charged.0 >= before.charged.0.saturating_add(BROWSER_SHARE.0));
+  assert!(during.charged.0 >= before.charged.0.within_limits_add(BROWSER_SHARE.0));
 
   kernel.kill(root, parent.job)?;
   kernel.close(root, parent.process)?;
@@ -232,7 +233,7 @@ fn the_first_tab_on_a_site_starts_a_renderer_in_a_job_with_its_own_share_that_ma
   let own = system.browser.site_budget(&mut system.kernel, &news)?;
   assert_eq!(own.share, SITE_SHARE);
   let after = system.browser.budget(&mut system.kernel)?;
-  assert!(after.charged.0 >= before.charged.0.saturating_add(SITE_SHARE.0));
+  assert!(after.charged.0 >= before.charged.0.within_limits_add(SITE_SHARE.0));
   let only = bootstrap(&mut system.kernel, renderer)?;
   assert_eq!(system.kernel.handles(renderer), Ok(vec![only]));
   assert_eq!(
@@ -946,8 +947,8 @@ fn a_renderer_that_never_reads_stops_the_browser_at_the_channel_bound_and_costs_
 
   let full = Err(SiteIsolationError::Kernel(HandleError::ChannelFull));
   let spent =
-    u64::from(WAITING_MESSAGES_LIMIT).saturating_mul(FRAME_BYTES.saturating_add(MESSAGE_COST.0));
-  let bound = ByteCount(before.charged.0.saturating_add(spent));
+    u64::from(WAITING_MESSAGES_LIMIT).within_limits_multiply(FRAME_BYTES.within_limits_add(MESSAGE_COST.0));
+  let bound = ByteCount(before.charged.0.within_limits_add(spent));
 
   assert_eq!(system.browser.send(&mut system.kernel, &deaf, FRAME), full);
   assert_eq!(

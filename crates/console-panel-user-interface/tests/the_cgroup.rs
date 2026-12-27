@@ -15,15 +15,16 @@
 //! or without a user systemd to talk to. Both are common in a CI environment
 //! and neither is a reason to fail the rest of the suite.
 
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::process::Stdio;
 
 use console_core_external_programs::command_for;
 use console_core_never::Never;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::systemd::LocalSystemd;
-use console_operating_system_linux::systemd::{Scopes, in_a_scope_of_its_own, scopes};
-use console_operating_system_process_supervision_local::alongside;
+use console_operating_system::Effect;
+use console_operating_system::systemd::LocalSystemd;
+use console_operating_system::systemd::{Scopes, in_a_scope_of_its_own, scopes};
+use console_operating_system::program_lifetime::alongside;
 use console_waiting::clock::LiveClock;
 
 type Failure = Box<dyn std::error::Error>;
@@ -74,7 +75,7 @@ fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
   };
   let Ok(pid) = child.id();
   let Ok(cgroup) = wait_for_cgroup(pid);
-  let _exit = LiveClock::run(child.terminate_within(MOVES))?;
+  let _exit = LiveClock::run(child.kill_and_wait(MOVES))?;
   let observed = cgroup.ok_or(format!(
     "/proc/{pid}/cgroup could not be read, though the program was given {HELD} seconds \
          to be there. Something ended it early, and this test has asked nothing."
@@ -108,7 +109,7 @@ fn wait_for_cgroup(pid: u32) -> Result<Option<String>, Never> {
     console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
       let Ok(now) = read_cgroup(pid);
 
-      Ok(now.filter(|now_2| moved(now_2) == Ok(Moved::Yes)))
+      Ok(now.reject(|now_2| moved(now_2) != Ok(Moved::Yes)))
     }));
 
   match found {

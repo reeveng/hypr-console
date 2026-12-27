@@ -499,7 +499,7 @@ mod __parse__FlowchartAst {
     ];
     #[must_use]
     fn __expected_tokens(__state: i8) -> alloc::vec::Vec<alloc::string::String> {
-        __TERMINAL.iter().enumerate().filter_map(|(index, terminal)| {
+        __TERMINAL.iter().enumerate().flat_map(|(index, terminal)| {
             let next_state = __action(__state, index);
 
             match next_state {
@@ -523,7 +523,7 @@ mod __parse__FlowchartAst {
         _: core::marker::PhantomData<()>,
     ) -> alloc::vec::Vec<alloc::string::String>
     {
-        __TERMINAL.iter().enumerate().filter_map(|(index, terminal)| {
+        __TERMINAL.iter().enumerate().flat_map(|(index, terminal)| {
             if __accepts(None, __states, Some(index), core::marker::PhantomData::<()>) {
                 Some(alloc::string::ToString::to_string(terminal))
             } else {

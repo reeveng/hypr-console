@@ -3,6 +3,7 @@
 //! Mermaid 12.2 circle.ts, doubleCircle.ts and labelHelper's ignoreMinWidth contract.
 //! Source: 1fb7869866dd619168d840291c9c54b4f129758b.
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::presentation::PresentationConfig;
 use merman_render::environment::RenderEnvironment;
@@ -96,10 +97,10 @@ fn node<'a>(layout: &'a FlowchartLayout, id: &str) -> &'a LayoutNode {
 }
 
 fn source_node<'a>(document: &'a roxmltree::Document<'_>, id: &str) -> roxmltree::Node<'a, 'a> {
-    let mut matches = document.descendants().filter(|group| {
-        group.has_tag_name("g")
-            && group.attribute("data-id") == Some(id)
-            && group.attribute("data-et") == Some("node")
+    let mut matches = document.descendants().reject(|group| {
+        !group.has_tag_name("g")
+            || group.attribute("data-id") != Some(id)
+            || group.attribute("data-et") != Some("node")
     });
     let node = matches.next().expect("rendered source node");
     assert!(matches.next().is_none(), "duplicate source node occurrence");
@@ -115,7 +116,7 @@ fn source_node<'a>(document: &'a roxmltree::Document<'_>, id: &str) -> roxmltree
     assert!(!ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit()));
     let ids = document
         .descendants()
-        .filter_map(|node| node.attribute("id"))
+        .flat_map(|node| node.attribute("id"))
         .collect::<Vec<_>>();
     assert_eq!(
         ids.len(),
@@ -133,9 +134,9 @@ fn upstream_source_node<'a>(
     document: &'a roxmltree::Document<'_>,
     id: &str,
 ) -> roxmltree::Node<'a, 'a> {
-    let mut matches = document.descendants().filter(|group| {
-        group.has_tag_name("g")
-            && group.attribute("id").is_some_and(|value| {
+    let mut matches = document.descendants().reject(|group| {
+        !group.has_tag_name("g")
+            || !group.attribute("id").is_some_and(|value| {
                 value
                     .split_once(&format!("-flowchart-{id}-"))
                     .is_some_and(|(scope, ordinal)| {
@@ -166,13 +167,13 @@ fn label_dimensions(document: &roxmltree::Document<'_>, id: &str, style: &TextSt
         .expect("SVG node label");
     let visible: String = text
         .descendants()
-        .filter(|element| element.is_text())
+        .reject(|element| !element.is_text())
         .map(|element| element.text().unwrap())
         .collect();
     assert_eq!(visible, "a");
     let rows: Vec<_> = text
         .children()
-        .filter(|element| element.has_tag_name("tspan"))
+        .reject(|element| !element.has_tag_name("tspan"))
         .collect();
     assert_eq!(
         rows.len(),
@@ -262,7 +263,7 @@ fn assert_rough_ring(ring: roxmltree::Node<'_, '_>, stroke_width: f64) {
     assert!(ring.has_tag_name("g"));
     let paths: Vec<_> = ring
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .collect();
     assert_eq!(paths.len(), 2, "Rough fill followed by outline");
     for path in &paths {
@@ -331,7 +332,7 @@ fn hand_drawn_circle_fixture_preserves_pinned_rough_groups_and_ring_order() {
         assert_eq!(double.attribute("class"), Some("default"));
         let rings: Vec<_> = double
             .children()
-            .filter(roxmltree::Node::is_element)
+            .reject(|item| !roxmltree::Node::is_element(item))
             .collect();
         assert_eq!(rings.len(), 2);
         assert_rough_ring(rings[0], 2.5);
@@ -421,7 +422,7 @@ fn hand_drawn_circle_hachure_enforces_actual_work_boundaries() {
             let rings = if double_circle {
                 circle
                     .children()
-                    .filter(roxmltree::Node::is_element)
+                    .reject(|item| !roxmltree::Node::is_element(item))
                     .collect::<Vec<_>>()
             } else {
                 vec![circle]
@@ -529,11 +530,11 @@ fn hand_drawn_circles_with_no_stroke_omit_outline_without_changing_fill_seed_ord
         let hidden_shape = shape(&hidden, id);
         let visible_paths: Vec<_> = visible_shape
             .descendants()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .collect();
         let hidden_paths: Vec<_> = hidden_shape
             .descendants()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .collect();
         assert_eq!(visible_paths.len(), hidden_paths.len() * 2);
         for (ring, hidden_fill) in visible_paths.as_chunks::<2>().0.iter().zip(hidden_paths) {

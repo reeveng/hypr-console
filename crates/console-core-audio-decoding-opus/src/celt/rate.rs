@@ -8,6 +8,7 @@
 //! the quotient is zero. Both searches over the allocation table and the walk that gives the
 //! highest bands back are bounded by the bands they search.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 
 use std::collections::BTreeMap;
@@ -152,8 +153,8 @@ pub(crate) fn pvq_v(
           let up = *slot;
 
           *slot = up
-            .saturating_add(left)
-            .saturating_add(diagonal)
+            .within_limits_add(left)
+            .within_limits_add(diagonal)
             .min(PVQ_CAP);
           diagonal = up;
           left = *slot;

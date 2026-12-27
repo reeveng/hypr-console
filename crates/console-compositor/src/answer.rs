@@ -50,14 +50,7 @@ fn each_string_decoded(printed: &[u8]) -> Result<String, Never> {
   let mut standing = Standing::Between;
 
   for byte in printed {
-    let (next, read) = match (standing, *byte) {
-      (Standing::Between, b'"') => (Standing::Inside, Read::Quote),
-      (Standing::Between, _structure) => (Standing::Between, Read::Within),
-      (Standing::Inside, b'"') => (Standing::Between, Read::Quote),
-      (Standing::Inside, b'\\') => (Standing::Escaped, Read::Within),
-      (Standing::Inside, _written) => (Standing::Inside, Read::Within),
-      (Standing::Escaped, _escaped) => (Standing::Inside, Read::Within),
-    };
+    let Ok((next, read)) = step_byte(standing, *byte);
 
     match read {
       Read::Within => unit.push(*byte),
@@ -75,6 +68,29 @@ fn each_string_decoded(printed: &[u8]) -> Result<String, Never> {
   let Ok(()) = decoded_onto(&mut text, &unit);
 
   Ok(text)
+}
+
+fn step_byte(standing: Standing, byte: u8) -> Result<(Standing, Read), Never> {
+  match standing {
+    Standing::Between => between_byte(byte),
+    Standing::Inside => inside_byte(byte),
+    Standing::Escaped => Ok((Standing::Inside, Read::Within)),
+  }
+}
+
+fn between_byte(byte: u8) -> Result<(Standing, Read), Never> {
+  Ok(match byte {
+    b'"' => (Standing::Inside, Read::Quote),
+    _structure => (Standing::Between, Read::Within),
+  })
+}
+
+fn inside_byte(byte: u8) -> Result<(Standing, Read), Never> {
+  Ok(match byte {
+    b'"' => (Standing::Between, Read::Quote),
+    b'\\' => (Standing::Escaped, Read::Within),
+    _written => (Standing::Inside, Read::Within),
+  })
 }
 
 fn decoded_onto(text: &mut String, unit: &[u8]) -> Result<(), Never> {

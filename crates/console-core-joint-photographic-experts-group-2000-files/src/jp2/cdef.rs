@@ -1,5 +1,6 @@
 //! The channel definition box (cdef), defined in I.5.3.6.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec::Vec;
 
 use crate::error::{FormatError, Result};
@@ -24,7 +25,7 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
   }
 
   let mut definitions =
-    Vec::with_capacity(count.min(data.len().saturating_sub(2).wrapping_div(6)));
+    Vec::with_capacity(count.min(data.len().within_limits_subtract(2).wrapping_div(6)));
 
   for _ in 0..count {
     let channel_index = (match reader.read_u16() {

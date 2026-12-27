@@ -40,39 +40,54 @@ pub fn ask_together<
   second: SecondQuestion,
 ) -> impl crate::Effect<(FirstQuestion::Reply, SecondQuestion::Reply), Error, CompositorConnection>
 {
-  use crate::Effect;
   move |connection: &mut CompositorConnection| {
     let Ok(native) = connection.native_control();
 
     match native {
-      Some(endpoint) => {
-        let (shell, _) = crate::native::snapshot(&endpoint)
-          .map_err(|why| Error::Question(HyprctlError::Console(FirstQuestion::ASKED, why)))?;
-        let a = FirstQuestion::from_shell(&shell)
-          .map_err(|why| Error::Question(HyprctlError::Console(FirstQuestion::ASKED, why)))?;
-        let b = SecondQuestion::from_shell(&shell)
-          .map_err(|why| Error::Question(HyprctlError::Console(SecondQuestion::ASKED, why)))?;
-        return Ok((a, b));
-      }
-      None => {}
+      Some(endpoint) => native_pair::<FirstQuestion, SecondQuestion>(&endpoint),
+      None => socket_pair(first, second, connection),
     }
-
-    let at = socket::socket(socket::Socket::Requests)
-      .run(connection)
-      .map_err(|fault| Error::Socket(socket::SocketError::Unplaced(fault)))?;
-    let bytes = read_at(
-      &at,
-      &[FirstQuestion::ASKED, SecondQuestion::ASKED],
-      connection,
-    )?;
-
-    decode(&bytes, |replies| {
-      let a = next(replies, first)?;
-      let b = next(replies, second)?;
-
-      Ok((a, b))
-    })
   }
+}
+
+fn native_pair<FirstQuestion: Question, SecondQuestion: Question>(
+  endpoint: &Path,
+) -> Result<(FirstQuestion::Reply, SecondQuestion::Reply), Error> {
+  let (shell, _) = crate::native::snapshot(endpoint)
+    .map_err(|why| Error::Question(HyprctlError::Console(FirstQuestion::ASKED, why)))?;
+  let a = FirstQuestion::from_shell(&shell)
+    .map_err(|why| Error::Question(HyprctlError::Console(FirstQuestion::ASKED, why)))?;
+  let b = SecondQuestion::from_shell(&shell)
+    .map_err(|why| Error::Question(HyprctlError::Console(SecondQuestion::ASKED, why)))?;
+
+  Ok((a, b))
+}
+
+fn socket_pair<
+  FirstQuestion: Question,
+  SecondQuestion: Question,
+  CompositorConnection: socket::Connection,
+>(
+  first: FirstQuestion,
+  second: SecondQuestion,
+  connection: &mut CompositorConnection,
+) -> Result<(FirstQuestion::Reply, SecondQuestion::Reply), Error> {
+  use crate::Effect;
+  let at = socket::socket(socket::Socket::Requests)
+    .run(connection)
+    .map_err(|fault| Error::Socket(socket::SocketError::Unplaced(fault)))?;
+  let bytes = read_at(
+    &at,
+    &[FirstQuestion::ASKED, SecondQuestion::ASKED],
+    connection,
+  )?;
+
+  decode(&bytes, |replies| {
+    let a = next(replies, first)?;
+    let b = next(replies, second)?;
+
+    Ok((a, b))
+  })
 }
 
 fn line(questions: &[Query]) -> Result<String, Never> {

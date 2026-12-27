@@ -5,7 +5,7 @@
 
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
-use console_core_time::Duration;
+use console_core_time::{Duration, WithinLimitsDuration};
 
 #[doc = "A timestamp relative to 1970-01-01 00:00:00 UTC, with subsecond precision and leap seconds excluded."]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,10 @@ impl UnixTime {
     Ok(match (self, earlier) {
       (Self::SinceEpoch(now), Self::SinceEpoch(then)) => now.checked_sub(then),
       (Self::BeforeEpoch(now), Self::BeforeEpoch(then)) => then.checked_sub(now),
-      (Self::SinceEpoch(after), Self::BeforeEpoch(before)) => Some(after.saturating_add(before)),
+      (Self::SinceEpoch(after), Self::BeforeEpoch(before)) => {
+        let Ok(total) = WithinLimitsDuration(after).add(before);
+        Some(total)
+      }
       (Self::BeforeEpoch(Duration::ZERO), Self::SinceEpoch(Duration::ZERO)) => {
         Some(Duration::ZERO)
       }

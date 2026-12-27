@@ -22,6 +22,13 @@ pub mod document_store;
 pub mod events;
 pub mod frame_mappings;
 
+#[cfg(feature = "native-session")]
+pub use console_kernel_files as files;
+#[cfg(feature = "native-session")]
+pub use console_kernel_programs as programs;
+#[cfg(feature = "native-session")]
+pub use console_kernel_software as software;
+
 pub mod handles {
   pub use console_kernel_handles::*;
 }
@@ -129,6 +136,7 @@ pub fn run_with_frame(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -167,7 +175,7 @@ mod tests {
       HOSTED_MEMORY,
       |_| {},
       |size, pixels| {
-        frames.set(frames.get().saturating_add(1));
+        frames.set(frames.get().within_limits_add(1));
         assert_eq!(
           size,
           Size {
@@ -184,7 +192,7 @@ mod tests {
           paper, paper, paper, paper, ink, ink, ink, ink, ink, ink, ink, ink,
         ];
         assert_eq!(
-          pixels.get(start..start.saturating_add(scanline.len())),
+          pixels.get(start..start.within_limits_add(scanline.len())),
           Some(scanline.as_slice())
         );
         let blank = pixels.get(20_480..30_720);

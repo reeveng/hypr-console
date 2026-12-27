@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::EMPTY_LAYER_SLOT;
 use super::OrderEdgeWeight;
 use crate::graphlib::Graph;
@@ -143,7 +144,7 @@ where
     E: Default + OrderEdgeWeight + 'static,
     G: Default,
 {
-    charge_nonzero(work_control, layering.len().saturating_sub(1))?;
+    charge_nonzero(work_control, layering.len().within_limits_subtract(1))?;
     let mut cc: f64 = 0.0;
     let mut zero_domain = ZeroCrossingDomain::default();
 

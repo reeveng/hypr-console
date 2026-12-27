@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{MindmapDiagramModel, MindmapDisplayPolicy, MindmapNodeModel};
 #[cfg(feature = "presentation-data")]
 use super::{MindmapDiagramRenderModel, MindmapDiagramRenderNode};
@@ -120,7 +121,7 @@ impl<'a> MindmapTerminalView<'a> {
             #[cfg(feature = "presentation-data")]
             MindmapTerminalBacking::Render(_) => (&[][..], None),
         };
-        let semantic_nodes = semantic.iter().filter_map(move |node| {
+        let semantic_nodes = semantic.iter().flat_map(move |node| {
             display.map(|display| MindmapTerminalNode::from_semantic(node, display))
         });
 
@@ -239,12 +240,12 @@ impl<'a> MindmapTerminalView<'a> {
                     MindmapComplexity::from_semantic_model(model).as_model_complexity();
                 complexity.text_bytes = complexity
                     .text_bytes
-                    .saturating_add(display.shape(super::NODE_TYPE_DEFAULT).len());
+                    .within_limits_add(display.shape(super::NODE_TYPE_DEFAULT).len());
 
                 for node in &model.nodes {
                     complexity.text_bytes = complexity
                         .text_bytes
-                        .saturating_add(display.shape(node.node_type).len());
+                        .within_limits_add(display.shape(node.node_type).len());
                 }
 
                 complexity

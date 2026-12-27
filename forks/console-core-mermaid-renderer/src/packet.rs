@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::model::{Bounds, PacketBlockLayout, PacketDiagramLayout, PacketWordLayout};
 use crate::text::TextMeasurer;
 use crate::{Error, Result};
@@ -30,8 +31,8 @@ pub(crate) fn layout_packet_diagram_typed(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|t| !t.is_empty());
-    let title_from_meta = diagram_title.map(str::trim).filter(|t| !t.is_empty());
+        .reject(|t| t.is_empty());
+    let title_from_meta = diagram_title.map(str::trim).reject(|t| t.is_empty());
     let has_title = title_from_semantic.or(title_from_meta).is_some();
 
     let words_count = model.packet.len();

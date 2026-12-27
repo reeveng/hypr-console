@@ -1,3 +1,5 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::error::Error;
 use std::hint::black_box;
@@ -14,7 +16,7 @@ use console_status_bar::measuring::{compact, sized};
 use console_status_bar::preferences::{Placement, Preferences};
 use console_status_bar::reading::{Reading, StatusItem, Tone};
 use console_status_bar::retained::{HoverFrame, Scene, Volume, VolumeTiles, pixels};
-use console_status_bar::settings::SettingsTab;
+use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::showing::{self, BarAction, Filling, Fitting, Layout, Rendered, Wearing};
 use console_status_bar::state::BarState;
 use criterion::measurement::WallTime;
@@ -135,14 +137,14 @@ fn sound_button(drawn: &Rendered) -> Result<Point<i32>, Box<dyn Error>> {
   let Ok(y) = fitted::<_, i32>(hit.panel.size.height.div_euclid(2));
 
   Ok(Point {
-    x: hit.panel.at.x.saturating_add(x),
-    y: hit.panel.at.y.saturating_add(y),
+    x: hit.panel.at.x.within_limits_add(x),
+    y: hit.panel.at.y.within_limits_add(y),
   })
 }
 
 fn frame(scenario: &Scenario, points: Size<u32>) -> Result<Frame, Never> {
   let (numerator, denominator) = scenario.scale;
-  let scaled = |length: u32| length.saturating_mul(numerator).div_ceil(denominator);
+  let scaled = |length: u32| length.within_limits_multiply(numerator).div_ceil(denominator);
 
   Ok(Frame {
     points,
@@ -205,8 +207,8 @@ fn register_hover(
   let Ok(Frame { device, .. }) = frame(scenario, drawn.room);
   let frame = HoverFrame::new(&drawn, device)?;
   let bytes = u64::from(device.width)
-    .saturating_mul(u64::from(device.height))
-    .saturating_mul(4);
+    .within_limits_multiply(u64::from(device.height))
+    .within_limits_multiply(4);
   let buffer = LocalSharedMemory::run(Shared::of(bytes))?;
   let setup = || warm_hover(&frame, wearing, &buffer);
   let _prepared = setup()?;
@@ -311,8 +313,8 @@ fn register_paint(
 ) -> Result<(), Box<dyn Error>> {
   let Ok(frame) = frame(scenario, drawn.room);
   let bytes = u64::from(frame.device.width)
-    .saturating_mul(u64::from(frame.device.height))
-    .saturating_mul(4);
+    .within_limits_multiply(u64::from(frame.device.height))
+    .within_limits_multiply(4);
   let Ok(length) = index(bytes);
   let mut pixels = vec![0; length.min(4_194_304)];
   onto(&mut pixels, frame, &drawn.shapes)?;
@@ -404,8 +406,8 @@ impl VolumeRun {
     let (_, initial) = tile.ok_or(std::io::ErrorKind::InvalidData)?;
     let Ok(size) = initial.tile_size();
     let length = u64::from(size.width)
-      .saturating_mul(u64::from(size.height))
-      .saturating_mul(4);
+      .within_limits_multiply(u64::from(size.height))
+      .within_limits_multiply(4);
     let first = console_draw_surface::memory::LocalSharedMemory::run(Shared::of(length))?;
     let second = console_draw_surface::memory::LocalSharedMemory::run(Shared::of(length))?;
     initial.write_tile(&first)?;
@@ -444,7 +446,7 @@ impl VolumeRun {
       }
 
       let Ok(()) = self.samples.record(elapsed);
-      total = total.saturating_add(elapsed);
+      total = total.within_limits_add(elapsed);
       self.volumes.rotate_left(1);
       self.buffers.rotate_left(1);
     }
@@ -469,31 +471,31 @@ impl Default for Latencies {
 
 impl Latencies {
   fn record(&mut self, elapsed: Duration) -> Result<(), Never> {
-    let Ok(last) = fixed_index(self.bins.len().saturating_sub(1));
+    let Ok(last) = fixed_index(self.bins.len().within_limits_subtract(1));
     let Ok(bin) = index(elapsed.as_nanos().div_ceil(100).min(u128::from(last)));
 
     match self.bins.get_mut(bin) {
-      Some(count) => *count = count.saturating_add(1),
+      Some(count) => *count = count.within_limits_add(1),
       None => {}
     }
 
-    self.count = self.count.saturating_add(1);
+    self.count = self.count.within_limits_add(1);
 
     Ok(())
   }
 
   #[must_use]
   fn percentile(&self, percent: u64) -> Result<String, Never> {
-    let rank = self.count.saturating_mul(percent).div_ceil(100);
+    let rank = self.count.within_limits_multiply(percent).div_ceil(100);
     let mut seen = 0_u64;
 
     for (bin, count) in self.bins.iter().enumerate() {
-      seen = seen.saturating_add(*count);
+      seen = seen.within_limits_add(*count);
 
       match seen.cmp(&rank) {
         core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
           let Ok(bucket) = fixed_index(bin);
-          let nanos = bucket.saturating_mul(100);
+          let nanos = bucket.within_limits_multiply(100);
 
           return Ok(match nanos {
             1_000_000.. => String::from("over 1 ms"),

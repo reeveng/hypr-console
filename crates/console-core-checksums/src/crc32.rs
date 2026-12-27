@@ -70,6 +70,7 @@ pub fn update(register: u32, bytes: &[u8]) -> Result<u32, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use alloc::vec::Vec;
 
@@ -79,7 +80,7 @@ mod tests {
   fn every_table_entry_matches_its_polynomial() {
     for (extra_bytes, table) in (0u32..8).zip(crate::tables::CRC32.iter()) {
       for (byte, entry) in (0u32..=255).zip(table) {
-        let bits = extra_bytes.saturating_add(1).saturating_mul(8);
+        let bits = extra_bytes.within_limits_add(1).within_limits_multiply(8);
         let expected = (0..bits).fold(byte, |register, _bit| match register & 1 {
           1 => register.wrapping_shr(1) ^ POLYNOMIAL,
           _low => register.wrapping_shr(1),

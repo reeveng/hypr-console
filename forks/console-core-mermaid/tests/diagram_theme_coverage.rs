@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::svg::{
     CssOverridePolicy, DiagramTheme, DiagramThemeCompiler, SvgOutputPolicy, SvgPipeline,
     SvgPipelinePreset, TextMeasurementPolicy, ThemePreset,
@@ -214,13 +215,13 @@ fn assert_contains_all(name: &str, svg: &str, expected: &[&str]) {
 fn assert_current_dom_consumes(name: &str, svg: &str, expected: &[&str]) {
     let normalized_svg = svg
         .chars()
-        .filter(|ch| !ch.is_ascii_whitespace())
+        .reject(|ch| ch.is_ascii_whitespace())
         .collect::<String>();
     for needle in expected {
         let found = if needle.contains('{') {
             let normalized_needle = needle
                 .chars()
-                .filter(|ch| !ch.is_ascii_whitespace())
+                .reject(|ch| ch.is_ascii_whitespace())
                 .collect::<String>();
             normalized_svg.contains(&normalized_needle)
         } else {
@@ -238,10 +239,10 @@ fn assert_gitgraph_branch_label_baselines_centered(name: &str, svg: &str, expect
         roxmltree::Document::parse(svg).unwrap_or_else(|err| panic!("{name}: invalid SVG: {err}"));
     let mut seen = Vec::new();
 
-    for label_group in document.descendants().filter(|node| {
-        node.is_element()
-            && node.tag_name().name() == "g"
-            && node.attribute("class").is_some_and(|classes| {
+    for label_group in document.descendants().reject(|node| {
+        !node.is_element()
+            || node.tag_name().name() != "g"
+            || !node.attribute("class").is_some_and(|classes| {
                 classes.split_whitespace().any(|class| class == "label")
                     && classes
                         .split_whitespace()
@@ -298,10 +299,10 @@ fn assert_gitgraph_branch_labels_keep_mermaid_parity_baseline(name: &str, svg: &
         roxmltree::Document::parse(svg).unwrap_or_else(|err| panic!("{name}: invalid SVG: {err}"));
     let mut checked = 0usize;
 
-    for label_group in document.descendants().filter(|node| {
-        node.is_element()
-            && node.tag_name().name() == "g"
-            && node.attribute("class").is_some_and(|classes| {
+    for label_group in document.descendants().reject(|node| {
+        !node.is_element()
+            || node.tag_name().name() != "g"
+            || !node.attribute("class").is_some_and(|classes| {
                 classes.split_whitespace().any(|class| class == "label")
                     && classes
                         .split_whitespace()
@@ -809,7 +810,7 @@ fn editor_dark_gantt_keeps_task_state_surfaces_and_labels() {
             .attribute("style")
             .expect("typed task paint")
             .split(';')
-            .filter_map(|declaration| declaration.split_once(':'))
+            .flat_map(|declaration| declaration.split_once(':'))
             .map(|(key, value)| (key.trim(), value.trim()))
             .collect::<Vec<_>>();
         assert!(
@@ -975,7 +976,7 @@ fn diagram_theme_keeps_shared_canvas_and_typography_on_unadapted_family_roles() 
         );
         let compact_svg = svg
             .chars()
-            .filter(|ch| !ch.is_ascii_whitespace())
+            .reject(|ch| ch.is_ascii_whitespace())
             .collect::<String>();
         assert!(
             compact_svg.contains("font-family:Inter,ui-sans-serif,system-ui,sans-serif"),

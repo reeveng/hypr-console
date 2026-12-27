@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use std::sync::Arc;
@@ -961,7 +963,7 @@ fn cynefin_domain_palette_repeats_by_domain_and_is_shared_with_items() {
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let domains = document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("cynefinDomain"))
+        .reject(|node| node.attribute("class") != Some("cynefinDomain"))
         .collect::<Vec<_>>();
     assert_eq!(domains.len(), 4);
     for (domain, expected) in domains
@@ -976,7 +978,7 @@ fn cynefin_domain_palette_repeats_by_domain_and_is_shared_with_items() {
     );
     for item in document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("cynefinItem"))
+        .reject(|node| node.attribute("class") != Some("cynefinItem"))
     {
         let label = item.next_sibling_element().unwrap().text().unwrap();
         assert_eq!(

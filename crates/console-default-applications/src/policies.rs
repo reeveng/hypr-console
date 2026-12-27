@@ -91,6 +91,21 @@ pub fn chromium(engine: &Engine) -> Result<String, Never> {
 }
 
 pub fn mozilla(place: &Where, engine: &Engine, beneath: &str) -> Result<String, Never> {
+  let Ok(searching) = search_engines(place, engine);
+  let mut top: Map<String, Value> = match serde_json::from_str(beneath) {
+    Ok(policies) => policies,
+    Err(_not_a_policy_object) => Map::new(),
+  };
+  let Ok(mut policies) = take_object(&mut top, "policies");
+  policies.insert("SearchEngines".to_string(), Value::Object(searching));
+
+  let Ok(()) = extensions(&mut policies);
+  let Ok(()) = preferences(&mut policies);
+  top.insert("policies".to_string(), Value::Object(policies));
+  pretty(&Value::Object(top))
+}
+
+fn search_engines(place: &Where, engine: &Engine) -> Result<Map<String, Value>, Never> {
   let known: &Known = match place.file {
     FIREFOX_FILE => &engine.firefox,
     _ => &engine.librewolf,
@@ -99,7 +114,7 @@ pub fn mozilla(place: &Where, engine: &Engine, beneath: &str) -> Result<String, 
 
   match known.registration {
     Registration::AddViaPolicy => {
-      let asking = engine.search_url(WHERE_THE_QUESTION_GOES)?;
+      let Ok(asking) = engine.search_url(WHERE_THE_QUESTION_GOES);
 
       searching.insert(
         "Add".to_string(),
@@ -115,14 +130,11 @@ pub fn mozilla(place: &Where, engine: &Engine, beneath: &str) -> Result<String, 
 
   searching.insert("Default".to_string(), json!(known.called));
 
-  let mut top: Map<String, Value> = match serde_json::from_str(beneath) {
-    Ok(policies) => policies,
-    Err(_not_a_policy_object) => Map::new(),
-  };
-  let mut policies = take_object(&mut top, "policies")?;
-  policies.insert("SearchEngines".to_string(), Value::Object(searching));
+  Ok(searching)
+}
 
-  let mut installed = take_object(&mut policies, "ExtensionSettings")?;
+fn extensions(policies: &mut Map<String, Value>) -> Result<(), Never> {
+  let Ok(mut installed) = take_object(policies, "ExtensionSettings");
 
   for addon in ADDONS.iter() {
     installed.insert(
@@ -137,9 +149,13 @@ pub fn mozilla(place: &Where, engine: &Engine, beneath: &str) -> Result<String, 
 
   policies.insert("ExtensionSettings".to_string(), Value::Object(installed));
 
-  let mut held = take_object(&mut policies, "Preferences")?;
+  Ok(())
+}
 
-  let wanted = preferred()?;
+fn preferences(policies: &mut Map<String, Value>) -> Result<(), Never> {
+  let Ok(mut held) = take_object(policies, "Preferences");
+
+  let Ok(wanted) = preferred();
 
   for (name, value) in wanted {
     held.insert(
@@ -154,9 +170,7 @@ pub fn mozilla(place: &Where, engine: &Engine, beneath: &str) -> Result<String, 
     policies.insert(named.to_string(), json!(true));
   }
 
-  top.insert("policies".to_string(), Value::Object(policies));
-
-  pretty(&Value::Object(top))
+  Ok(())
 }
 
 fn taken_from(said: Value) -> Result<Map<String, Value>, Never> {

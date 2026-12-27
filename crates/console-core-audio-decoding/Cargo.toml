@@ -7,6 +7,7 @@ license.workspace = true
 description = "Every audio format and codec the music player plays, registered in one place."
 
 [features]
+opus = ["dep:console-core-audio-decoding-opus"]
 default = ["playback"]
 metadata = ["dep:console-core-audio-decoding-metadata", "console-core-audio-decoding-metadata/file"]
 playback = [
@@ -22,7 +23,7 @@ playback = [
   "dep:console-core-audio-decoding-uncompressed",
   "dep:console-core-audio-decoding-vorbis",
   "dep:console-core-audio-decoding-wave-container",
-  "dep:console-core-audio-decoding-opus",
+  "opus",
   "dep:console-core-never",
   "dep:console-core-number-conversion",
 ]
@@ -32,6 +33,8 @@ name = "the_lists"
 required-features = ["playback"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-audio-decoding-advanced-audio-coding = { optional = true, path = "../console-core-audio-decoding-advanced-audio-coding" }
 console-core-audio-decoding-apple-lossless = { optional = true, path = "../console-core-audio-decoding-apple-lossless" }
 console-core-audio-decoding-free-lossless-audio-codec = { optional = true, path = "../console-core-audio-decoding-free-lossless-audio-codec" }

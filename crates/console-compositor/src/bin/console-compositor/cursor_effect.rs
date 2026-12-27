@@ -6,6 +6,7 @@
 //! spring segment starts with the current scale and velocity so a new gesture
 //! can redirect the animation smoothly.
 
+use console_core_time::DurationArithmetic;
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
@@ -22,9 +23,7 @@ use console_core_motion::{Position, Sample, Spring, Velocity};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::{Errno, fcntl_dupfd_cloexec};
-use rustix::net::{RecvFlags, SendFlags, Shutdown, recv, send, shutdown, sockopt};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 const FRAME: Duration = Duration::from_millis(8);
 const HOLD: Duration = Duration::from_millis(125);
@@ -153,14 +152,14 @@ impl Animation {
         response: GROWTH_RESPONSE,
       },
       started: now,
-      quiet: now.saturating_add(HOLD),
+      quiet: now.within_limits_add(HOLD),
     })
   }
 
   fn continued(self, now: Duration) -> Result<Self, Never> {
     match now.cmp(&self.quiet) {
       Ordering::Less | Ordering::Equal => Ok(Self {
-        quiet: now.saturating_add(HOLD),
+        quiet: now.within_limits_add(HOLD),
         ..self
       }),
       Ordering::Greater => {
@@ -172,10 +171,10 @@ impl Animation {
   }
 
   fn sample(self, now: Duration) -> Result<Sample, Never> {
-    let until_quiet = now.min(self.quiet).saturating_sub(self.started);
+    let until_quiet = now.min(self.quiet).within_limits_subtract(self.started);
     let Ok(expanding) = self.growth.sample(until_quiet);
 
-    match now.saturating_sub(self.quiet) {
+    match now.within_limits_subtract(self.quiet) {
       Duration::ZERO => Ok(expanding),
       since_quiet => {
         let returning = Spring {
@@ -199,7 +198,9 @@ struct State {
 
 impl State {
   fn moved(&mut self, now: Duration, motion: Motion) -> Result<Option<Effect>, Never> {
-    let age = now.saturating_sub(self.last_motion).div_duration_f64(DECAY);
+    let age = now
+      .within_limits_subtract(self.last_motion)
+      .div_duration_f64(DECAY);
     let remaining = (-age).exp();
     self.recent = Motion {
       horizontal: LogicalPixels(self.recent.horizontal.0 * remaining + motion.horizontal.0),
@@ -221,7 +222,7 @@ impl State {
         let Ok(animation) = Animation::grow(initial, now);
         self.phase = Phase::Moving(animation);
 
-        Some(Effect::ScheduleFrame(now.saturating_add(FRAME)))
+        Some(Effect::ScheduleFrame(now.within_limits_add(FRAME)))
       }
       (Phase::Moving(animation), Some(())) => {
         let Ok(continued) = animation.continued(now);
@@ -236,31 +237,39 @@ impl State {
     match self.phase {
       Phase::Still => Ok(None),
       Phase::Moving(animation) => {
-        let Ok(sample) = animation.sample(now);
-        let settled = now >= animation.quiet
-          && (sample.position.0 - NORMAL.0).abs() <= REST_POSITION.0
-          && sample.velocity.0.abs() <= REST_VELOCITY.0;
-        let finished = settled.then_some(Effect::Draw {
-          scale: NORMAL,
-          next: None,
-        });
+        let Ok((phase, effect)) = moving_frame(animation, now);
+        self.phase = phase;
 
-        Ok(Some(match finished {
-          Some(draw) => {
-            self.phase = Phase::Still;
-            draw
-          }
-          None => {
-            let Ok(scale) = Scale::at(sample.position);
-            Effect::Draw {
-              scale,
-              next: Some(now.saturating_add(FRAME)),
-            }
-          }
-        }))
+        Ok(Some(effect))
       }
     }
   }
+}
+
+fn moving_frame(animation: Animation, now: Duration) -> Result<(Phase, Effect), Never> {
+  let Ok(sample) = animation.sample(now);
+  let settled = now >= animation.quiet
+    && (sample.position.0 - NORMAL.0).abs() <= REST_POSITION.0
+    && sample.velocity.0.abs() <= REST_VELOCITY.0;
+  let finished = settled.then_some(Effect::Draw {
+    scale: NORMAL,
+    next: None,
+  });
+
+  Ok(match finished {
+    Some(draw) => (Phase::Still, draw),
+    None => {
+      let Ok(scale) = Scale::at(sample.position);
+
+      (
+        Phase::Moving(animation),
+        Effect::Draw {
+          scale,
+          next: Some(now.within_limits_add(FRAME)),
+        },
+      )
+    }
+  })
 }
 
 enum Request {
@@ -326,29 +335,49 @@ enum Input {
 }
 
 fn input(socket: impl AsFd, until_frame: Option<Duration>) -> io::Result<Input> {
-  let mut watched = [PollFd::new(&socket, PollFlags::IN)];
-  let timeout = until_frame.map(|remaining| Timespec {
-    tv_sec: 0,
-    tv_nsec: i64::from(remaining.min(FRAME).subsec_nanos()),
-  });
+  let Ok(ready) = polled_input(&socket, until_frame);
+  let ready_2 = ready?;
 
-  match poll(&mut watched, timeout.as_ref()) {
-    Ok(0) => return Ok(Input::Frame),
-    Ok(_) => {}
-    Err(Errno::INTR) => return Ok(Input::Interrupted),
-    Err(fault) => return Err(io::Error::from(fault)),
+  match ready_2 {
+    InputReady::Frame => Ok(Input::Frame),
+    InputReady::Interrupted => Ok(Input::Interrupted),
+    InputReady::Readable => received_input(socket),
   }
+}
 
+enum InputReady {
+  Frame,
+  Interrupted,
+  Readable,
+}
+
+fn polled_input(
+  socket: &impl AsFd,
+  until_frame: Option<Duration>,
+) -> Result<io::Result<InputReady>, Never> {
+  let mut watched = [WatchSource::new(socket, Conditions::READABLE)];
+  let timeout = until_frame.map(|remaining| remaining.min(FRAME));
+
+  Ok(match wait_sources(&mut watched, timeout.as_ref()) {
+    Ok(0) => Ok(InputReady::Frame),
+    Ok(_) => Ok(InputReady::Readable),
+    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(InputReady::Interrupted),
+    Err(fault) => Err(io::Error::from(fault)),
+  })
+}
+
+fn received_input(socket: impl AsFd) -> io::Result<Input> {
   let mut packet = [0; 24];
 
-  match recv(socket, &mut packet, RecvFlags::TRUNC) {
+  match console_operating_system::sockets::receive_packet(socket, &mut packet) {
     Ok((0, _)) => Ok(Input::Closed),
     Ok((24, 24)) => Motion::read(&packet).map(Input::Motion),
     Ok(_) => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       "incomplete cursor motion",
     )),
-    Err(Errno::INTR) => Ok(Input::Interrupted),
+    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(Input::Interrupted),
+
     Err(fault) => Err(io::Error::from(fault)),
   }
 }
@@ -359,13 +388,13 @@ enum Output {
 }
 
 fn publish(socket: impl AsFd, Scale(scale): Scale) -> io::Result<Output> {
-  match send(socket, &scale.to_le_bytes(), SendFlags::NOSIGNAL) {
+  match console_operating_system::sockets::send_packet(socket, &scale.to_le_bytes()) {
     Ok(8) => Ok(Output::Sent),
     Ok(_) => Err(io::Error::new(
       io::ErrorKind::WriteZero,
       "incomplete cursor scale",
     )),
-    Err(Errno::PIPE | Errno::CONNRESET) => Ok(Output::Closed),
+    Err(fault) if matches!(fault.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset) => Ok(Output::Closed),
     Err(fault) => Err(io::Error::from(fault)),
   }
 }
@@ -374,9 +403,9 @@ struct ScaleSocket(OwnedFd);
 
 impl Drop for ScaleSocket {
   fn drop(&mut self) {
-    match shutdown(&self.0, Shutdown::Both) {
+    match console_operating_system::sockets::disconnect(&self.0) {
       Ok(()) => {}
-      Err(Errno::NOTCONN) => {
+      Err(fault) if fault.kind() == std::io::ErrorKind::NotConnected => {
         console_core_logging::debug!("console-cursor: writer was already disconnected")
       }
       Err(fault) => {
@@ -393,30 +422,12 @@ struct Frames {
 
 impl Frames {
   fn start(socket: impl AsFd) -> io::Result<Self> {
-    let output = fcntl_dupfd_cloexec(socket, 3)?;
-    sockopt::set_socket_timeout(&output, sockopt::Timeout::Send, Some(SEND_TIMEOUT))?;
+    let output = console_operating_system::sockets::bounded_sender(socket, SEND_TIMEOUT)?;
     let mut connection = Some(ScaleSocket(output));
     let (report, faults) = sync_channel(1);
     let writer = console_concurrency::HostWorkers::run(LatestValue::start(
       "console-cursor-writer".to_owned(),
-      move |scale| {
-        let outbound = match &connection {
-          Some(connected) => &connected.0,
-          None => return Ok(()),
-        };
-
-        match publish(outbound, scale) {
-          Ok(Output::Sent) => return Ok(()),
-          Ok(Output::Closed) => {}
-          Err(fault) => {
-            let _reader_may_have_closed = report.try_send(fault);
-          }
-        }
-
-        connection = None;
-
-        Ok(())
-      },
+      move |scale| written_scale(&mut connection, &report, scale),
     ))?;
 
     Ok(Self { writer, faults })
@@ -442,6 +453,76 @@ impl Frames {
   }
 }
 
+fn written_scale(
+  connection: &mut Option<ScaleSocket>,
+  report: &std::sync::mpsc::SyncSender<io::Error>,
+  scale: Scale,
+) -> Result<(), Never> {
+  let outbound = match connection {
+    Some(connected) => &connected.0,
+    None => return Ok(()),
+  };
+
+  match publish(outbound, scale) {
+    Ok(Output::Sent) => return Ok(()),
+    Ok(Output::Closed) => {}
+    Err(fault) => {
+      let _reader_may_have_closed = report.try_send(fault);
+    }
+  }
+
+  *connection = None;
+
+  Ok(())
+}
+
+fn remaining_input(
+  socket: &impl AsFd,
+  remaining: Option<Duration>,
+) -> Result<io::Result<Input>, Never> {
+  Ok(match remaining {
+    Some(Duration::ZERO) => Ok(Input::Frame),
+    Some(until) => input(socket, Some(until)),
+    None => input(socket, None),
+  })
+}
+
+enum Advance {
+  Halt(io::Result<()>),
+  Again(Drive),
+  Handle {
+    driver: Drive,
+    request: Request,
+    scheduled: Option<Duration>,
+  },
+}
+
+fn received_step(
+  driver: Drive,
+  received: io::Result<Input>,
+  now: Duration,
+) -> Result<Advance, Never> {
+  Ok(match received {
+    Ok(Input::Closed) => Advance::Halt(Ok(())),
+    Ok(Input::Interrupted) => Advance::Again(driver),
+    Ok(Input::Motion(motion)) => {
+      let scheduled = driver.frame;
+
+      Advance::Handle {
+        driver,
+        request: Request::Moved(now, motion),
+        scheduled,
+      }
+    }
+    Ok(Input::Frame) => Advance::Handle {
+      driver,
+      request: Request::Frame(now),
+      scheduled: None,
+    },
+    Err(fault) => Advance::Halt(Err(fault)),
+  })
+}
+
 struct Drive {
   state: State,
   frame: Option<Duration>,
@@ -455,20 +536,28 @@ impl Drive {
     frames: &mut Frames,
   ) -> Result<Step<Self, io::Result<()>>, Never> {
     let Ok(before) = clock.elapsed();
-    let remaining = self.frame.map(|due| due.saturating_sub(before));
-    let received = match remaining {
-      Some(Duration::ZERO) => Ok(Input::Frame),
-      Some(until) => input(socket, Some(until)),
-      None => input(socket, None),
-    };
+    let remaining = self.frame.map(|due| due.within_limits_subtract(before));
+    let Ok(received) = remaining_input(socket, remaining);
     let Ok(now) = clock.elapsed();
-    let (request, scheduled) = match received {
-      Ok(Input::Closed) => return Ok(Step::Halt(Ok(()))),
-      Ok(Input::Interrupted) => return Ok(Step::Again(self)),
-      Ok(Input::Motion(motion)) => (Request::Moved(now, motion), self.frame),
-      Ok(Input::Frame) => (Request::Frame(now), None),
-      Err(fault) => return Ok(Step::Halt(Err(fault))),
-    };
+    let Ok(step) = received_step(self, received, now);
+
+    match step {
+      Advance::Halt(result) => Ok(Step::Halt(result)),
+      Advance::Again(driver) => Ok(Step::Again(driver)),
+      Advance::Handle {
+        driver,
+        request,
+        scheduled,
+      } => driver.handled(frames, request, scheduled),
+    }
+  }
+
+  fn handled(
+    self,
+    frames: &mut Frames,
+    request: Request,
+    scheduled: Option<Duration>,
+  ) -> Result<Step<Self, io::Result<()>>, Never> {
     let Ok(next) = Cursor::handle(self.state, request);
     let driver = Self {
       state: next.state,
@@ -540,6 +629,7 @@ pub(super) fn run(mut socket: impl AsFd) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_arithmetic::WithinLimitsMultiply;
 
   fn observe(
     state: State,
@@ -559,7 +649,7 @@ mod tests {
   fn ordinary_motion_stays_at_normal_size() {
     let Ok(initial) = Cursor::initialize(&(), None);
     let normal = (0_u64..50).fold(initial.state, |state, sample| {
-      let Ok(moved) = observe(state, sample.saturating_mul(10), LogicalPixels(4.0));
+      let Ok(moved) = observe(state, sample.within_limits_multiply(10), LogicalPixels(4.0));
       assert_eq!(moved.effect, None);
 
       moved.state

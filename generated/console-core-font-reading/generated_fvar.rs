@@ -105,49 +105,49 @@ impl<'a> Fvar<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_instance_arrays_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_instance_arrays_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn instance_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn instance_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.instance_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -284,7 +284,7 @@ impl<'a> AxisInstanceArrays<'a> {
         let start = 0u64;
         let Ok(value_4) = transforms::to_u64(axis_count);
 
-        let end = start.saturating_add(value_4.saturating_mul(VariationAxisRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_4.within_limits_multiply(VariationAxisRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -300,7 +300,7 @@ impl<'a> AxisInstanceArrays<'a> {
             axis_count,
             instance_size,
         )));
-        let end = start.saturating_add(value_5.saturating_mul(
+        let end = start.within_limits_add(value_5.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)

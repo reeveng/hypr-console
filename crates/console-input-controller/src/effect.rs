@@ -14,7 +14,7 @@ use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Service};
 use console_input_event_devices::EventType;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Output {
   pub kind: EventType,
   pub code: u16,
@@ -39,7 +39,7 @@ impl Output {
   }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Effect {
   Run(Vec<String>),
   Dispatch(CompositorAction),
@@ -62,7 +62,7 @@ impl EffectDependencies for Effect {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Reconnected {
   pub device: crate::reading::From,
   pub gone: console_core_time::Duration,

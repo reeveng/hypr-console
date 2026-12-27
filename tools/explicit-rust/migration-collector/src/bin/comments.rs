@@ -16,6 +16,8 @@
 //! left for a person to move. A crate root that warns or denies `missing_docs` is contradicting
 //! the rule this pass applies; the lint is taken out of the attribute, and the report says so.
 #![feature(rustc_private)]
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 extern crate rustc_driver;
 extern crate rustc_lexer;
 #[path = "../edits.rs"]
@@ -149,7 +151,7 @@ fn documents_an_unsafe_contract(text: &str, run: &Run) -> bool {
         return false;
     }
     let after = &text[run.tokens.last().expect("a token").hi..];
-    for line in after.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in after.lines().map(str::trim).reject(|line| line.is_empty()) {
         if line.starts_with("#[") || line.starts_with("//") {
             continue;
         }
@@ -223,7 +225,7 @@ fn deletions(text: &str, deleted: &[Token]) -> Vec<(usize, usize)> {
     let lines = Text::new(text);
     let mut on_line = BTreeMap::<usize, Vec<&Token>>::new();
     for token in deleted {
-        for line in lines.line_of(token.lo)..=lines.line_of(token.hi.saturating_sub(1).max(token.lo)) {
+        for line in lines.line_of(token.lo)..=lines.line_of(token.hi.within_limits_subtract(1).max(token.lo)) {
             on_line.entry(line).or_default().push(token);
         }
     }
@@ -251,7 +253,7 @@ fn deletions(text: &str, deleted: &[Token]) -> Vec<(usize, usize)> {
     let mut ranges = vec![];
     for token in deleted {
         let first = lines.line_of(token.lo);
-        let last = lines.line_of(token.hi.saturating_sub(1).max(token.lo));
+        let last = lines.line_of(token.hi.within_limits_subtract(1).max(token.lo));
         if (first..=last).all(|line| whole.contains(&line)) {
             continue;
         }
@@ -283,7 +285,7 @@ fn deletions(text: &str, deleted: &[Token]) -> Vec<(usize, usize)> {
         while last + 1 < total && (whole.contains(&(last + 1)) || blank(last + 1)) {
             last += 1;
         }
-        let blanks = (first..=last).filter(|at| blank(*at)).collect::<Vec<_>>();
+        let blanks = (first..=last).reject(|at| !blank(*at)).collect::<Vec<_>>();
         let opened = first == 0 || opens(lines.line(first - 1));
         let closed = last + 1 >= total || closes(lines.line(last + 1));
         let keep = match (blanks.is_empty(), opened || closed) {
@@ -337,7 +339,7 @@ fn head_end(text: &str) -> Option<usize> {
                     match tokens[index].0 {
                         TokenKind::OpenBracket => depth += 1,
                         TokenKind::CloseBracket => {
-                            depth = depth.saturating_sub(1);
+                            depth = depth.within_limits_subtract(1);
                             if depth == 0 {
                                 break;
                             }
@@ -393,13 +395,13 @@ fn without_missing_docs(text: &str) -> Option<(usize, usize, String)> {
         let Some(list) = inner.strip_suffix(")]") else {
             continue;
         };
-        let lints = list.split(',').map(str::trim).filter(|lint| !lint.is_empty()).collect::<Vec<_>>();
+        let lints = list.split(',').map(str::trim).reject(|lint| lint.is_empty()).collect::<Vec<_>>();
         if !lints.contains(&"missing_docs") {
             continue;
         }
         let start = text.lines().take(index).map(|line| line.len() + 1).sum::<usize>();
         let end = start + line.len();
-        let kept = lints.iter().filter(|lint| **lint != "missing_docs").copied().collect::<Vec<_>>();
+        let kept = lints.iter().reject(|lint| **lint == "missing_docs").copied().collect::<Vec<_>>();
         return Some(match kept.is_empty() {
             true => (start, (end + 1).min(text.len()), String::new()),
             false => {

@@ -9,15 +9,15 @@ license.workspace = true
 testing = []
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-controls.workspace = true
 console-core-localization.workspace = true
 console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
-console-status-bar.workspace = true
 
 [lints]
 workspace = true

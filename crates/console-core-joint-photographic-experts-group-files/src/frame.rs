@@ -16,6 +16,7 @@
 //! be drawn wider than eight is it drawn at eight and stretched the rest of
 //! the way.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -147,7 +148,7 @@ fn components(listed: &[u8], count: u8) -> Result<Vec<Component>, JpegError> {
 }
 
 pub(crate) fn scaled(stored: Size<u32>, eighths: u32) -> Result<Size<u32>, Never> {
-  stored.map(|side| side.saturating_mul(eighths).div_ceil(BLOCK))
+  stored.map(|side| side.within_limits_multiply(eighths).div_ceil(BLOCK))
 }
 
 pub(crate) fn eighths(stored: Size<u32>, covering: Size<u32>) -> Result<u32, Never> {
@@ -184,11 +185,11 @@ pub(crate) fn geometry(frame: &Frame, eighths: u32) -> Result<Geometry, JpegErro
   });
 
   let units = Size {
-    width: frame.size.width.div_ceil(most.width.saturating_mul(BLOCK)),
+    width: frame.size.width.div_ceil(most.width.within_limits_multiply(BLOCK)),
     height: frame
       .size
       .height
-      .div_ceil(most.height.saturating_mul(BLOCK)),
+      .div_ceil(most.height.within_limits_multiply(BLOCK)),
   };
 
   let mut layouts = Vec::new();
@@ -245,12 +246,12 @@ fn axis(axis: Axis) -> Result<Measured, JpegError> {
     None => return Err(JpegError::Corrupt),
   };
 
-  match (ratio, ratio.saturating_mul(axis.sampling).cmp(&axis.most)) {
+  match (ratio, ratio.within_limits_multiply(axis.sampling).cmp(&axis.most)) {
     (1 | 2 | 4, Ordering::Equal) => {}
     (_, _) => return Err(JpegError::Unsupported(Unsupported::Sampling)),
   }
 
-  let span = axis.eighths.saturating_mul(ratio);
+  let span = axis.eighths.within_limits_multiply(ratio);
   let drawn = span.min(BLOCK);
 
   let stretched = match span.checked_div(drawn) {
@@ -259,10 +260,10 @@ fn axis(axis: Axis) -> Result<Measured, JpegError> {
   };
 
   Ok(Measured {
-    grid: axis.units.saturating_mul(axis.sampling),
+    grid: axis.units.within_limits_multiply(axis.sampling),
     filled: axis
       .stored
-      .saturating_mul(axis.sampling)
+      .within_limits_multiply(axis.sampling)
       .div_ceil(axis.most)
       .div_ceil(BLOCK),
     drawn,
@@ -272,18 +273,18 @@ fn axis(axis: Axis) -> Result<Measured, JpegError> {
 
 pub(crate) fn plane(layout: Layout) -> Result<Size<u32>, Never> {
   Ok(Size {
-    width: layout.grid.width.saturating_mul(layout.drawn.width),
-    height: layout.grid.height.saturating_mul(layout.drawn.height),
+    width: layout.grid.width.within_limits_multiply(layout.drawn.width),
+    height: layout.grid.height.within_limits_multiply(layout.drawn.height),
   })
 }
 
 fn area(size: Size<u32>) -> Result<u64, Never> {
-  Ok(u64::from(size.width).saturating_mul(u64::from(size.height)))
+  Ok(u64::from(size.width).within_limits_multiply(u64::from(size.height)))
 }
 
 pub(crate) fn affordable(geometry: &Geometry, process: Process) -> Result<(), JpegError> {
   let Ok(output) = area(geometry.output);
-  let mut needed = output.saturating_mul(RGBA);
+  let mut needed = output.within_limits_multiply(RGBA);
 
   for layout in &geometry.layouts {
     let Ok(plane) = plane(*layout);
@@ -292,10 +293,10 @@ pub(crate) fn affordable(geometry: &Geometry, process: Process) -> Result<(), Jp
 
     let gathered = match process {
       Process::Sequential => 0,
-      Process::Progressive => blocks.saturating_mul(COEFFICIENT_BYTES),
+      Process::Progressive => blocks.within_limits_multiply(COEFFICIENT_BYTES),
     };
 
-    needed = needed.saturating_add(drawn).saturating_add(gathered);
+    needed = needed.within_limits_add(drawn).within_limits_add(gathered);
   }
 
   match needed.cmp(&MOST_BYTES) {

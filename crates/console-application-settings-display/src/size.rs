@@ -50,7 +50,7 @@
 //! reports it as drift the moment anything on the machine edits it. So the file
 //! goes on declaring the size this device is set up as, and a machine standing
 //! somewhere else says so under `~/.config/console/screens`, which is no one's
-//! to check. Same shape as [`console_night_light`], and for the same reason.
+//! to check. Same shape as [`console_night_light_client`], and for the same reason.
 //!
 //! It is a rung per screen rather than a rung for the machine, and
 //! [`crate::screens`] is the argument: a rung is a canvas divided into the

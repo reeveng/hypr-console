@@ -10,6 +10,7 @@
 //! applied, so nothing of hers is kept there. The ones under her own directory
 //! are the ones she added, and nothing but she takes them away.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -91,7 +92,12 @@ impl Default for LocalWallpaperFiles {
 
 impl LocalWallpaperFiles {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -174,50 +180,87 @@ pub fn count_dropped<Dependency: WallpaperFiles>() -> impl Effect<u32, Never, De
 
 fn count_dropped_files(wallpapers: &mut impl WallpaperFiles) -> Result<u32, Never> {
   let Ok(location) = dropped().run(wallpapers.places());
-  let path = match location {
-    Some(path) => path,
-    None => return Ok(0),
-  };
-  let entries = match filesystem::read_directory(&path).run(wallpapers.files()) {
-    Ok(entries) => entries,
-    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-      Ordering::Equal => return Ok(0),
-      Ordering::Less | Ordering::Greater => {
-        console_core_logging::warn!(
-          "could not read dropped wallpapers at {}: {fault}",
-          path.display()
-        );
-        return Ok(0);
-      }
-    },
-  };
 
+  match location {
+    Some(path) => count_folder(&path, wallpapers),
+    None => Ok(0),
+  }
+}
+
+fn count_folder(path: &Path, wallpapers: &mut impl WallpaperFiles) -> Result<u32, Never> {
+  match filesystem::read_directory(path).run(wallpapers.files()) {
+    Ok(entries) => count_entries(entries, wallpapers),
+    Err(fault) => {
+      let Ok(()) = unread_folder(path, &fault);
+
+      Ok(0)
+    }
+  }
+}
+
+fn unread_folder(path: &Path, fault: &std::io::Error) -> Result<(), Never> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    Ordering::Equal => Ok(()),
+    Ordering::Less | Ordering::Greater => {
+      console_core_logging::warn!(
+        "could not read dropped wallpapers at {}: {fault}",
+        path.display()
+      );
+
+      Ok(())
+    }
+  }
+}
+
+fn count_entries(
+  entries: filesystem::ReadDir,
+  wallpapers: &mut impl WallpaperFiles,
+) -> Result<u32, Never> {
   let mut count = 0u32;
 
   for entry in entries {
-    let file = match entry {
-      Ok(found) => found.path(),
-      Err(fault) => {
-        console_core_logging::warn!("could not read a dropped wallpaper entry: {fault}");
-        continue;
-      }
-    };
-
-    match filesystem::metadata(&file).run(wallpapers.files()) {
-      Ok(metadata) => count = count.saturating_add(u32::from(metadata.is_file())),
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        Ordering::Equal => {}
-        Ordering::Less | Ordering::Greater => {
-          console_core_logging::warn!(
-            "could not check dropped wallpaper {}: {fault}",
-            file.display()
-          );
-        }
-      },
-    }
+    let Ok(added) = count_one(entry, wallpapers);
+    count = count.within_limits_add(added);
   }
 
   Ok(count)
+}
+
+fn count_one(
+  entry: std::io::Result<filesystem::DirectoryEntry>,
+  wallpapers: &mut impl WallpaperFiles,
+) -> Result<u32, Never> {
+  let file = match entry {
+    Ok(found) => found.path(),
+    Err(fault) => {
+      console_core_logging::warn!("could not read a dropped wallpaper entry: {fault}");
+
+      return Ok(0);
+    }
+  };
+
+  file_count(&file, wallpapers)
+}
+
+fn file_count(file: &Path, wallpapers: &mut impl WallpaperFiles) -> Result<u32, Never> {
+  match filesystem::metadata(file).run(wallpapers.files()) {
+    Ok(metadata) => Ok(u32::from(metadata.is_file())),
+    Err(fault) => unchecked_file(file, &fault),
+  }
+}
+
+fn unchecked_file(file: &Path, fault: &std::io::Error) -> Result<u32, Never> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    Ordering::Equal => Ok(0),
+    Ordering::Less | Ordering::Greater => {
+      console_core_logging::warn!(
+        "could not check dropped wallpaper {}: {fault}",
+        file.display()
+      );
+
+      Ok(0)
+    }
+  }
 }
 
 pub(crate) const SELECTION: &str = "sky.toml";
@@ -249,17 +292,35 @@ fn find_picture(
   let mine = hers.map(|at| at.join(&checked));
   let theirs = Path::new(CAME_WITH).join(checked);
 
-  for at in [mine.as_deref(), Some(&theirs)].into_iter().flatten() {
-    let moving = at.with_extension("webp");
+  search_pair([mine.as_deref(), Some(theirs.as_path())], wallpapers)
+}
 
-    match file_status(&moving).run(wallpapers.files()) {
-      Ok(FileStatus::File) => return Ok(Some((moving, at.with_extension("still.webp")))),
-      Ok(FileStatus::Other) => {}
-      Err(_candidate_unavailable) => continue,
+fn search_pair(
+  places: [Option<&Path>; 2],
+  wallpapers: &mut impl WallpaperFiles,
+) -> Result<Option<(PathBuf, PathBuf)>, Never> {
+  for at in places.into_iter().flatten() {
+    let Ok(found) = picture_at(at, wallpapers);
+
+    match found {
+      Some(pair) => return Ok(Some(pair)),
+      None => {}
     }
   }
 
   Ok(None)
+}
+
+fn picture_at(
+  at: &Path,
+  wallpapers: &mut impl WallpaperFiles,
+) -> Result<Option<(PathBuf, PathBuf)>, Never> {
+  let moving = at.with_extension("webp");
+
+  Ok(match file_status(&moving).run(wallpapers.files()) {
+    Ok(FileStatus::File) => Some((moving, at.with_extension("still.webp"))),
+    Ok(FileStatus::Other) | Err(_) => None,
+  })
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -269,63 +330,106 @@ pub fn every<Dependency: WallpaperFiles>() -> impl Effect<Vec<String>, Never, De
 
 fn list_wallpapers(wallpapers: &mut impl WallpaperFiles) -> Result<Vec<String>, Never> {
   let Ok(hers) = user().run(wallpapers.places());
-  let mut names: Vec<String> = Vec::new();
+  let mut names = Vec::new();
 
   for at in [hers, Some(PathBuf::from(CAME_WITH))].into_iter().flatten() {
-    let found = match filesystem::read_directory(&at).run(wallpapers.files()) {
-      Ok(found) => found,
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => continue,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          console_core_logging::warn!("{}: {fault}", at.display());
-
-          continue;
-        }
-      },
-    };
-
-    'over_entries: for entry in found {
-      let path = match entry {
-        Ok(entry_2) => entry_2.path(),
-        Err(fault) => {
-          console_core_logging::warn!(
-            "console-wallpaper: {}: reading what is in it: {fault}",
-            at.display()
-          );
-
-          continue 'over_entries;
-        }
-      };
-
-      match path.extension() {
-        Some(extension) => match extension.cmp(std::ffi::OsStr::new("webp")) {
-          std::cmp::Ordering::Equal => {}
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => continue 'over_entries,
-        },
-        None => continue 'over_entries,
-      }
-
-      let name = match path.file_name().and_then(|name| name.to_str()) {
-        Some(name) => name,
-        None => continue 'over_entries,
-      };
-
-      let name_3 = match name.strip_suffix(".webp") {
-        Some(name_2) => name_2,
-        None => continue 'over_entries,
-      };
-
-      match name_3.as_bytes() {
-        [.., b'.', b's', b't', b'i', b'l', b'l'] => {}
-        _animated => names.push(name_3.to_string()),
-      }
-    }
+    let Ok(()) = names_in(&at, wallpapers, &mut names);
   }
 
   names.sort();
   names.dedup();
 
   Ok(names)
+}
+
+fn names_in(
+  at: &Path,
+  wallpapers: &mut impl WallpaperFiles,
+  names: &mut Vec<String>,
+) -> Result<(), Never> {
+  match filesystem::read_directory(at).run(wallpapers.files()) {
+    Ok(found) => collect_entries(at, found, names),
+    Err(fault) => skip_folder(at, &fault),
+  }
+}
+
+fn skip_folder(at: &Path, fault: &std::io::Error) -> Result<(), Never> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    Ordering::Equal => Ok(()),
+    Ordering::Less | Ordering::Greater => {
+      console_core_logging::warn!("{}: {fault}", at.display());
+
+      Ok(())
+    }
+  }
+}
+
+fn collect_entries(
+  at: &Path,
+  found: filesystem::ReadDir,
+  names: &mut Vec<String>,
+) -> Result<(), Never> {
+  for entry in found {
+    let Ok(()) = keep_entry(at, entry, names);
+  }
+
+  Ok(())
+}
+
+fn keep_entry(
+  at: &Path,
+  entry: std::io::Result<filesystem::DirectoryEntry>,
+  names: &mut Vec<String>,
+) -> Result<(), Never> {
+  let path = match entry {
+    Ok(entry_2) => entry_2.path(),
+    Err(fault) => {
+      console_core_logging::warn!(
+        "console-wallpaper: {}: reading what is in it: {fault}",
+        at.display()
+      );
+
+      return Ok(());
+    }
+  };
+
+  remember_webp(&path, names)
+}
+
+fn remember_webp(path: &Path, names: &mut Vec<String>) -> Result<(), Never> {
+  let Ok(candidate) = webp_name(path);
+  let name = match candidate {
+    Some(name) => name,
+    None => return Ok(()),
+  };
+
+  match name.as_bytes() {
+    [.., b'.', b's', b't', b'i', b'l', b'l'] => Ok(()),
+    _animated => {
+      names.push(name.to_string());
+
+      Ok(())
+    }
+  }
+}
+
+fn webp_name(path: &Path) -> Result<Option<&str>, Never> {
+  match path
+    .extension()
+    .map(|extension| extension.cmp(std::ffi::OsStr::new("webp")))
+  {
+    Some(Ordering::Equal) => file_stem(path),
+    Some(Ordering::Less | Ordering::Greater) | None => Ok(None),
+  }
+}
+
+fn file_stem(path: &Path) -> Result<Option<&str>, Never> {
+  let name = match path.file_name().and_then(|file| file.to_str()) {
+    Some(name) => name,
+    None => return Ok(None),
+  };
+
+  Ok(name.strip_suffix(".webp"))
 }
 
 pub fn current_picture(query: &str) -> Result<String, Never> {

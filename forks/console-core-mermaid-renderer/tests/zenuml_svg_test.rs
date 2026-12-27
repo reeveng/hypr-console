@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::DiagramFamilyId;
 use merman_render::LayoutOptions;
@@ -196,8 +197,8 @@ fn zenuml_title_fill_reaches_frame_title_and_family_evidence() {
         let document = roxmltree::Document::parse(rendered.svg()).expect("valid themed ZenUML SVG");
         let frame_titles = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("text") && node.attribute("class") == Some("frame-title")
+            .reject(|node| {
+                !node.has_tag_name("text") || node.attribute("class") != Some("frame-title")
             })
             .collect::<Vec<_>>();
         assert_eq!(frame_titles.len(), 1);
@@ -322,13 +323,13 @@ fn zenuml_ordinal_title_fill_does_not_claim_a_static_frame_title() {
         assert!(!rendered.svg().contains("#abcdef"));
         let frame_fill = stylesheet
             .split('}')
-            .filter_map(|rule| rule.split_once('{'))
+            .flat_map(|rule| rule.split_once('{'))
             .find(|(selector, _)| selector.trim().ends_with(".frame-title"))
             .and_then(|(_, declarations)| {
                 declarations
                     .split(';')
                     .rev()
-                    .filter_map(|declaration| declaration.split_once(':'))
+                    .flat_map(|declaration| declaration.split_once(':'))
                     .find_map(|(property, value)| {
                         (property.trim() == "fill").then_some(value.trim())
                     })
@@ -415,7 +416,7 @@ fn zenuml_configured_css_font_is_xml_encoded_once() {
         );
         let styles = document
             .descendants()
-            .filter(|node| node.has_tag_name("style"))
+            .reject(|node| !node.has_tag_name("style"))
             .collect::<Vec<_>>();
         assert_eq!(styles.len(), 1);
         let css = styles[0].text().unwrap();
@@ -447,7 +448,7 @@ fn zenuml_configured_css_colors_remain_xml_character_data() {
         );
         let styles = document
             .descendants()
-            .filter(|node| node.has_tag_name("style"))
+            .reject(|node| !node.has_tag_name("style"))
             .collect::<Vec<_>>();
         assert_eq!(styles.len(), 1);
         let css = styles[0].text().unwrap();
@@ -932,7 +933,7 @@ fn zenuml_fragment_only_sequence_numbers_apply_static_fill_and_reject_unsupporte
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let numbers = document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("seq-number"))
+        .reject(|node| node.attribute("class") != Some("seq-number"))
         .collect::<Vec<_>>();
     assert_eq!(numbers.len(), 2);
     assert!(
@@ -1130,7 +1131,7 @@ fn zenuml_source_font_sizes_reserve_participant_and_fragment_title_rows() {
         );
         for header in document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("fragment-header"))
+            .reject(|node| node.attribute("class") != Some("fragment-header"))
         {
             assert_eq!(
                 header.attribute("height").unwrap().parse::<f64>().unwrap(),
@@ -1154,8 +1155,8 @@ fn zenuml_small_source_font_keeps_icons_inside_their_reserved_rows() {
     let coordinate = |node: roxmltree::Node<'_, '_>, attribute| {
         node.attribute(attribute).unwrap().parse::<f64>().unwrap()
     };
-    for fragment in document.descendants().filter(|node| {
-        node.attribute("class")
+    for fragment in document.descendants().reject(|node| {
+        !node.attribute("class")
             .is_some_and(|classes| classes.starts_with("fragment fragment-"))
     }) {
         let header = fragment
@@ -1193,7 +1194,7 @@ fn zenuml_small_source_font_keeps_icons_inside_their_reserved_rows() {
         .unwrap();
     for call in document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("message self-call"))
+        .reject(|node| node.attribute("class") != Some("message self-call"))
     {
         let icon = call
             .children()
@@ -1206,7 +1207,7 @@ fn zenuml_small_source_font_keeps_icons_inside_their_reserved_rows() {
     }
     for participant in document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("participant"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("participant"))
     {
         if let Some(icon) = participant
             .children()

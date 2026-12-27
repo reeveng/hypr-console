@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::explicit_answers::{
   Alternatives, BreakSafety, ConcatSafety, Flag, GlyphInterval, GlyphSource, GraphemesClass,
   LowerBound, Membership, MonotoneClass, Overlap, PatternMatch, Requirements, TatweelSafety,
@@ -248,10 +249,9 @@ impl GlyphFlags {
   #[inline(always)]
   #[must_use]
   pub const fn contains(self, other: Self) -> core::result::Result<Membership, Never> {
-    Ok(match other.0 & !self.0 {
-      0 => Membership::Included,
-      _ => Membership::Excluded,
-    })
+    use console_core_computer_concepts::BitMask;
+
+    BitMask(self.0).contains(BitMask(other.0))
   }
 
   #[doc = " Returns `true` if any of the flags in `other` are contained within `self`."]
@@ -768,13 +768,13 @@ impl hb_buffer_t {
 
   #[inline]
   pub fn cur(&self, i: u64) -> Result<&GlyphInfo, BufferLimit> {
-    let Ok(index) = console_core_number_conversion::index(self.idx.saturating_add(i));
+    let Ok(index) = console_core_number_conversion::index(self.idx.within_limits_add(i));
     self.info.get(index).ok_or(BufferLimit::GlyphIndex)
   }
 
   #[inline]
   pub fn cur_mut(&mut self, i: u64) -> Result<&mut GlyphInfo, BufferLimit> {
-    let Ok(index) = console_core_number_conversion::index(self.idx.saturating_add(i));
+    let Ok(index) = console_core_number_conversion::index(self.idx.within_limits_add(i));
     self.info.get_mut(index).ok_or(BufferLimit::GlyphIndex)
   }
 
@@ -1024,12 +1024,12 @@ impl hb_buffer_t {
       Some([]) | None => return Ok(None),
     };
 
-    let mut end = start.saturating_add(1);
+    let mut end = start.within_limits_add(1);
 
     for next in remaining {
       match next.is_continuation() {
         Ok(crate::explicit_answers::ContinuationClass::Continuation) => {
-          end = end.saturating_add(1)
+          end = end.within_limits_add(1)
         }
         Ok(crate::explicit_answers::ContinuationClass::Other) => break,
       }
@@ -1177,7 +1177,7 @@ impl hb_buffer_t {
       Ok(()) => {}
     }
 
-    match Requirements::from(num_in <= self.len.saturating_sub(self.idx)) {
+    match Requirements::from(num_in <= self.len.within_limits_subtract(self.idx)) {
       Requirements::Met => {}
       Requirements::Unmet => {
         return self.record_limit(BufferLimit::GlyphIndex);
@@ -1905,9 +1905,9 @@ impl hb_buffer_t {
 
   pub fn delete_glyphs_inplace(
     &mut self,
-    filter: impl Fn(&GlyphInfo) -> bool,
+    reject: impl Fn(&GlyphInfo) -> bool,
   ) -> core::result::Result<(), Never> {
-    match self.delete_glyphs_inplace_checked(filter) {
+    match self.delete_glyphs_inplace_checked(reject) {
       Ok(()) => Ok(()),
       Err(limit) => self.record_limit(limit),
     }
@@ -1915,14 +1915,14 @@ impl hb_buffer_t {
 
   fn delete_glyphs_inplace_checked(
     &mut self,
-    filter: impl Fn(&GlyphInfo) -> bool,
+    reject: impl Fn(&GlyphInfo) -> bool,
   ) -> Result<(), crate::BufferLimit> {
     let mut j = 0;
 
     for i in 0..self.len {
       let glyph_i = self.info.glyph_record(i)?;
 
-      match PatternMatch::from(filter(glyph_i)) {
+      match PatternMatch::from(reject(glyph_i)) {
         PatternMatch::Matched => {
           let glyph_i_2 = self.info.glyph_record(i)?;
           let cluster = glyph_i_2.cluster;
@@ -2009,16 +2009,12 @@ impl hb_buffer_t {
     start: Option<u64>,
     end: Option<u64>,
   ) -> core::result::Result<(), Never> {
-    match Membership::from(
-      self
-        .flags
-        .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL),
-    ) {
-      Membership::Excluded => {
+    match self.flags.includes(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL) {
+      Ok(Membership::Excluded) => {
         let Ok(()) = self.unsafe_to_break(start, end);
         return Ok(());
       }
-      Membership::Included => {}
+      Ok(Membership::Included) => {}
     }
 
     let Ok(()) = self.set_glyph_flags(
@@ -2220,9 +2216,9 @@ impl hb_buffer_t {
     start: Option<u64>,
     end: Option<u64>,
   ) -> core::result::Result<(), Never> {
-    match Membership::from(self.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)) {
-      Membership::Excluded => return Ok(()),
-      Membership::Included => {}
+    match self.flags.includes(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
+      Ok(Membership::Excluded) => return Ok(()),
+      Ok(Membership::Included) => {}
     }
 
     let Ok(()) =
@@ -2252,9 +2248,9 @@ impl hb_buffer_t {
     start: Option<u64>,
     end: Option<u64>,
   ) -> core::result::Result<(), Never> {
-    match Membership::from(self.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)) {
-      Membership::Excluded => return Ok(()),
-      Membership::Included => {}
+    match self.flags.includes(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
+      Ok(Membership::Excluded) => return Ok(()),
+      Ok(Membership::Included) => {}
     }
 
     let Ok(()) = self.set_glyph_flags(
@@ -2296,7 +2292,7 @@ impl hb_buffer_t {
     match Requirements::from(
       i <= self
         .out_len
-        .saturating_add(self.len.saturating_sub(self.idx)),
+        .within_limits_add(self.len.within_limits_subtract(self.idx)),
     ) {
       Requirements::Met => {}
       Requirements::Unmet => {
@@ -2394,7 +2390,7 @@ impl hb_buffer_t {
 
     let Ok(length) = console_core_number_conversion::index(size);
     let Ok(in_use) = console_core_number_conversion::fixed_index(self.info.len());
-    let Ok(additional) = console_core_number_conversion::index(size.saturating_sub(in_use));
+    let Ok(additional) = console_core_number_conversion::index(size.within_limits_subtract(in_use));
 
     match self.info.try_reserve(additional.min(0x3FFF_FFFF)) {
       Ok(()) => {}
@@ -2405,7 +2401,7 @@ impl hb_buffer_t {
     }
 
     let Ok(positions) = console_core_number_conversion::fixed_index(self.pos.len());
-    let Ok(extra) = console_core_number_conversion::index(size.saturating_sub(positions));
+    let Ok(extra) = console_core_number_conversion::index(size.within_limits_subtract(positions));
 
     match self.pos.try_reserve(extra.min(0x3FFF_FFFF)) {
       Ok(()) => {}
@@ -2814,7 +2810,7 @@ impl hb_buffer_t {
   #[doc = " Checks that buffer contains no elements."]
   #[must_use]
   pub fn is_empty(&self) -> core::result::Result<crate::explicit_answers::Emptiness, Never> {
-    Ok(crate::explicit_answers::Emptiness::from(self.len == 0))
+    crate::explicit_answers::Emptiness::of_count(self.len)
   }
 
   fn push_str(&mut self, text: &str) -> core::result::Result<(), Never> {
@@ -2858,7 +2854,7 @@ impl hb_buffer_t {
 
     for (slot, codepoint) in slots.iter_mut().zip(codepoints) {
       *slot = codepoint;
-      *length = length.saturating_add(1);
+      *length = length.within_limits_add(1);
     }
 
     Ok(())
@@ -2895,7 +2891,7 @@ impl hb_buffer_t {
         .count(),
     );
 
-    *cursor = start.saturating_add(1).saturating_add(additional);
+    *cursor = start.within_limits_add(1).within_limits_add(additional);
     Ok(Some(start..*cursor))
   }
 
@@ -3035,12 +3031,7 @@ impl UnicodeBuffer {
   #[inline]
   #[must_use]
   pub fn is_empty(&self) -> core::result::Result<crate::explicit_answers::Emptiness, Never> {
-    let Ok(is_empty) = self.0.is_empty();
-
-    Ok(crate::explicit_answers::Emptiness::from(matches!(
-      is_empty,
-      crate::explicit_answers::Emptiness::Empty
-    )))
+    self.0.is_empty()
   }
 
   #[doc = " Pushes a string to a buffer."]
@@ -3337,12 +3328,7 @@ impl GlyphBuffer {
   #[inline]
   #[must_use]
   pub fn is_empty(&self) -> core::result::Result<crate::explicit_answers::Emptiness, Never> {
-    let Ok(is_empty) = self.0.is_empty();
-
-    Ok(crate::explicit_answers::Emptiness::from(matches!(
-      is_empty,
-      crate::explicit_answers::Emptiness::Empty
-    )))
+    self.0.is_empty()
   }
 
   fn glyph_slice<'a, T>(&self, entries: &'a [T]) -> Result<&'a [T], Never> {
@@ -3405,9 +3391,9 @@ impl GlyphBuffer {
     let mut x = 0;
     let mut y = 0;
     let names = font.glyph_names();
-    let glyph_metrics = match Membership::from(flags.contains(SerializeFlags::GLYPH_EXTENTS)) {
-      Membership::Included => Some(font.glyph_metrics()),
-      Membership::Excluded => None,
+    let glyph_metrics = match flags.includes(SerializeFlags::GLYPH_EXTENTS) {
+      Ok(Membership::Included) => Some(font.glyph_metrics()),
+      Ok(Membership::Excluded) => None,
     };
 
     for (info_2, pos_2) in info.iter().zip(pos) {
@@ -3418,8 +3404,8 @@ impl GlyphBuffer {
         },
       );
 
-      match Membership::from(flags.contains(SerializeFlags::NO_GLYPH_NAMES)) {
-        Membership::Excluded => {
+      match flags.includes(SerializeFlags::NO_GLYPH_NAMES) {
+        Ok(Membership::Excluded) => {
           let Ok(explicit_value) = names.get({
             let Ok(info_2_as_glyph) = info_2.as_glyph();
             let Ok(value) = info_2_as_glyph.to_u32();
@@ -3431,20 +3417,20 @@ impl GlyphBuffer {
             None => write!(&mut s, "gid{}", info_2.glyph_id)?,
           }
         }
-        Membership::Included => {
+        Ok(Membership::Included) => {
           write!(&mut s, "{}", info_2.glyph_id)?;
         }
       }
 
-      match Membership::from(flags.contains(SerializeFlags::NO_CLUSTERS)) {
-        Membership::Excluded => {
+      match flags.includes(SerializeFlags::NO_CLUSTERS) {
+        Ok(Membership::Excluded) => {
           write!(&mut s, "={}", info_2.cluster)?;
         }
-        Membership::Included => {}
+        Ok(Membership::Included) => {}
       }
 
-      match Membership::from(flags.contains(SerializeFlags::NO_POSITIONS)) {
-        Membership::Excluded => {
+      match flags.includes(SerializeFlags::NO_POSITIONS) {
+        Ok(Membership::Excluded) => {
           match Alternatives::from(
             i32::wrapping_add(x, pos_2.x_offset) != 0
               || i32::wrapping_add(y, pos_2.y_offset) != 0,
@@ -3460,18 +3446,18 @@ impl GlyphBuffer {
             Alternatives::None => {}
           }
 
-          match Membership::from(flags.contains(SerializeFlags::NO_ADVANCES)) {
-            Membership::Excluded => {
+          match flags.includes(SerializeFlags::NO_ADVANCES) {
+            Ok(Membership::Excluded) => {
               write_advances(&mut s, pos_2)?;
             }
-            Membership::Included => {}
+            Ok(Membership::Included) => {}
           }
         }
-        Membership::Included => {}
+        Ok(Membership::Included) => {}
       }
 
-      match Membership::from(flags.contains(SerializeFlags::GLYPH_FLAGS)) {
-        Membership::Included => {
+      match flags.includes(SerializeFlags::GLYPH_FLAGS) {
+        Ok(Membership::Included) => {
           match Equality::from(info_2.mask & GlyphFlags::DEFINED_BITS == 0) {
             Equality::Unequal => {
               write!(&mut s, "#{:X}", info_2.mask & GlyphFlags::DEFINED_BITS)?;
@@ -3479,23 +3465,16 @@ impl GlyphBuffer {
             Equality::Equal => {}
           }
         }
-        Membership::Excluded => {}
+        Ok(Membership::Excluded) => {}
       }
 
-      match Membership::from(flags.contains(SerializeFlags::GLYPH_EXTENTS)) {
-        Membership::Included => {
-          let extents = {
-            let match_value = {
-              let checked_value = glyph_metrics.as_ref().ok_or(core::fmt::Error)?;
-              let Ok(info_2_as_glyph_2) = info_2.as_glyph();
-              let Ok(explicit_value) = checked_value.extents(info_2_as_glyph_2, font.coords());
-              explicit_value
-            };
-
-            match match_value {
-              Some(found_value) => found_value,
-              None => Default::default(),
-            }
+      match &glyph_metrics {
+        Some(metrics) => {
+          let Ok(glyph) = info_2.as_glyph();
+          let Ok(measured) = metrics.extents(glyph, font.coords());
+          let extents = match measured {
+            Some(found) => found,
+            None => Default::default(),
           };
           write!(
             &mut s,
@@ -3503,15 +3482,15 @@ impl GlyphBuffer {
             extents.x_bearing, extents.y_bearing, extents.width, extents.height
           )?;
         }
-        Membership::Excluded => {}
+        None => {}
       }
 
-      match Membership::from(flags.contains(SerializeFlags::NO_ADVANCES)) {
-        Membership::Included => {
+      match flags.includes(SerializeFlags::NO_ADVANCES) {
+        Ok(Membership::Included) => {
           x = i32::wrapping_add(x, pos_2.x_advance);
           y = i32::wrapping_add(y, pos_2.y_advance);
         }
-        Membership::Excluded => {}
+        Ok(Membership::Excluded) => {}
       }
     }
 
@@ -3693,6 +3672,7 @@ fn write_advances(s: &mut String, pos_2: &GlyphPosition) -> Result<(), core::fmt
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -3734,9 +3714,9 @@ mod tests {
         let output = GlyphBuffer(buffer.0);
         let Ok(glyphs) = output.glyph_infos();
         let want =
-          match Membership::from(flags.contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)) {
-            Membership::Included => input,
-            Membership::Excluded => expected,
+          match flags.includes(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE) {
+            Ok(Membership::Included) => input,
+            Ok(Membership::Excluded) => expected,
           };
         assert!(
           glyphs
@@ -3754,7 +3734,7 @@ mod tests {
     assert_eq!(
       buffer.reserve({
         let Ok(size) =
-          console_core_number_conversion::index(hb_buffer_t::MAX_LEN_DEFAULT.saturating_add(1));
+          console_core_number_conversion::index(hb_buffer_t::MAX_LEN_DEFAULT.within_limits_add(1));
         size
       }),
       Err(BufferLimit::Length)

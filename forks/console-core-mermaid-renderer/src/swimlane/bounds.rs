@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::config::{
     MIN_TOP_LANE_HORIZONTAL_PADDING, TOP_LANE_MIN_HEADER_MARGIN, TOP_LANE_TITLE_BAND_HEIGHT,
 };
@@ -111,7 +112,7 @@ pub(super) fn assign_canonical_group_bounds(layout: &mut WorkingLayout) {
     let mut group_ids: Vec<String> = layout
         .nodes
         .values()
-        .filter(|node| node.is_group())
+        .reject(|node| !node.is_group())
         .map(|node| node.id.clone())
         .collect();
     group_ids.sort_by_key(|id| std::cmp::Reverse(group_depth(layout, id)));
@@ -154,7 +155,7 @@ pub(super) fn assign_canonical_group_bounds(layout: &mut WorkingLayout) {
     let top_lane_ids: Vec<String> = layout
         .nodes
         .values()
-        .filter(|node| lane_model.is_lane(&node.id))
+        .reject(|node| !lane_model.is_lane(&node.id))
         .map(|node| node.id.clone())
         .collect();
     let mut global_min_y = f64::INFINITY;
@@ -207,7 +208,7 @@ pub(super) fn assign_canonical_group_bounds(layout: &mut WorkingLayout) {
 
     let mut sorted: Vec<String> = top_lane_ids
         .iter()
-        .filter(|id| source_bounds.contains_key(*id))
+        .reject(|id| !source_bounds.contains_key(*id))
         .cloned()
         .collect();
     sorted.sort_by(|left, right| {
@@ -284,7 +285,7 @@ pub(super) fn recompute_nested_group_bounds(layout: &mut WorkingLayout) {
     let mut group_ids: Vec<String> = layout
         .nodes
         .values()
-        .filter(|node| node.is_group() && node.parent_id.is_some())
+        .reject(|node| !node.is_group() || node.parent_id.is_none())
         .map(|node| node.id.clone())
         .collect();
     group_ids.sort_by_key(|id| std::cmp::Reverse(group_depth(layout, id)));

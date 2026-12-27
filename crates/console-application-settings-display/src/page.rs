@@ -21,7 +21,7 @@ use console_application_settings_navigation::Navigation;
 use console_application_settings_navigation::choosing::{SettingsEffect, SettingsEvent};
 use console_application_settings_navigation::press;
 
-use crate::rows::{ScreenScale, screen_rows_with};
+use crate::rows::{ScreenControls, ScreenScale, screen_rows_with};
 use crate::{display, size, turning};
 
 pub(super) const SCREENS: &str = "screens";
@@ -103,7 +103,14 @@ fn display_rows<P: crate::DisplaySettings>(
     match optional_output {
       Some(matched_output) => matched_output,
       ::core::option::Option::None => {
-        return screen_rows_with::<P>(brightness, dim, room, warmth, None, home);
+        return screen_rows_with::<P>(ScreenControls {
+          brightness,
+          dim,
+          room,
+          warm: warmth,
+          scale: None,
+          home,
+        });
       }
     }
   };
@@ -126,7 +133,14 @@ fn display_rows<P: crate::DisplaySettings>(
       turn,
     }
   });
-  let Ok(controls) = screen_rows_with::<P>(brightness, dim, room, warmth, scale, home);
+  let Ok(controls) = screen_rows_with::<P>(ScreenControls {
+    brightness,
+    dim,
+    room,
+    warm: warmth,
+    scale,
+    home,
+  });
   rows.extend(controls);
 
   Ok(rows)
@@ -232,7 +246,7 @@ fn grid(held: &Navigation, heard: SettingsEvent) -> Result<(), Never> {
     }
   };
 
-  for shape in effects.iter().filter_map(|effect| {
+  for shape in effects.iter().flat_map(|effect| {
     let Ok(shape) = shaped(effect);
 
     shape

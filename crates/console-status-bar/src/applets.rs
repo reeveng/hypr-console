@@ -1,6 +1,7 @@
 //! Applets publish text or an indicator state in the session runtime directory.
 //! Their manifests supply the label and an optional desktop entry to open.
 
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
@@ -188,7 +189,7 @@ fn label(text: &str) -> Result<String, Never> {
       .collect::<Vec<_>>()
       .join(" ")
       .chars()
-      .filter(|character| !character.is_control())
+      .reject(|character| character.is_control())
       .take(80)
       .collect(),
   )
@@ -313,10 +314,10 @@ pub fn discover(folders: &[PathBuf], applications: &[PathBuf]) -> Result<Vec<App
   Ok(
     applets
       .into_values()
-      .filter(|applet| {
+      .reject(|applet| {
         let Ok(available) = applet.availability(applications);
 
-        matches!(available, Availability::Available)
+        !matches!(available, Availability::Available)
       })
       .collect(),
   )
@@ -341,7 +342,7 @@ pub fn arranged_slots(
     applets
       .iter()
       .enumerate()
-      .filter_map(|(offset, applet)| {
+      .flat_map(|(offset, applet)| {
         let Ok(visibility) = preferences.applet_visibility(&applet.id);
 
         match visibility {
@@ -443,7 +444,7 @@ impl Applet {
 
     match path {
       Some(file) => {
-        let Ok(command) = console_operating_system_linux::gio::launch_command(&file);
+        let Ok(command) = console_operating_system::gio::launch_command(&file);
 
         Ok(Some(command))
       }

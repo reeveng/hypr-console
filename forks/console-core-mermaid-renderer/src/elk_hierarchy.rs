@@ -1,6 +1,7 @@
 //! Mermaid's cross-parent ELK hierarchy policy, shared by registered graph families.
 //! Source: Mermaid 12 render.ts configureCrossHierarchyEdges/setIncludeChildrenPolicy.
 
+use console_core_iteration::reject::*;
 use crate::Result;
 use crate::layout_work::OperationLayoutWorkControl;
 use crate::resources::OperationWorkMeter;
@@ -322,10 +323,10 @@ pub(crate) fn include_children<'a>(
     let parents = nodes.clone().collect::<HashMap<_, _>>();
     charge_adapter_work(work_control, edges.len())?;
     let cross_parent_edges = edges
-        .filter(|(source, target)| {
-            parents.contains_key(source)
-                && parents.contains_key(target)
-                && parents[source] != parents[target]
+        .reject(|(source, target)| {
+            !parents.contains_key(source)
+                || !parents.contains_key(target)
+                || parents[source] == parents[target]
         })
         .collect::<Vec<_>>();
     if cross_parent_edges.is_empty() {
@@ -420,7 +421,7 @@ pub(crate) fn apply_to_graph(
         .nodes
         .iter()
         .enumerate()
-        .filter_map(|(index, node)| {
+        .flat_map(|(index, node)| {
             (node.kind == NodeKind::Group && included.contains(node.id.as_str())).then_some(index)
         })
         .collect::<Vec<_>>();

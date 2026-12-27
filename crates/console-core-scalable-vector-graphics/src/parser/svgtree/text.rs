@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_extensible_markup::{Children, Error};
 use console_core_never::Never;
 
@@ -134,7 +136,7 @@ fn parse_svg_text_element_impl<'input>(
           children: children_2,
           parent_id: node_id,
           space: span_space,
-          depth: depth.saturating_add(1),
+          depth: depth.within_limits_add(1),
         });
       }
       TextChild::Ignore => {}
@@ -236,12 +238,12 @@ fn resolve_tref_text(
 
   let Ok(node_descendants) = node.descendants();
   let text: String = node_descendants
-    .filter(|n| {
+    .reject(|n| {
       let Ok(is_text) = n.is_text();
 
-      is_text == console_core_extensible_markup::NodeMatch::Matches
+      is_text != console_core_extensible_markup::NodeMatch::Matches
     })
-    .filter_map(|n| {
+    .flat_map(|n| {
       let Ok(n_text) = n.text();
 
       n_text
@@ -341,7 +343,7 @@ fn trim_text_nodes(
   }
 
   let mut previous_nonempty = None;
-  let Ok(last_pair) = console_core_number_conversion::fixed_index(nodes.len().saturating_sub(2));
+  let Ok(last_pair) = console_core_number_conversion::fixed_index(nodes.len().within_limits_subtract(2));
 
   for (index, pair) in (0u64..).zip(nodes.windows(2)) {
     let ((original_left, left_depth), (right, right_depth)) = match pair {
@@ -507,7 +509,7 @@ fn collect_text_nodes(
       (crate::NodeMatch::Matches, _) => nodes.push((child.id, current_depth)),
       (crate::NodeMatch::Different, crate::NodeMatch::Matches) => {
         let Ok(nested) = child.children();
-        pending.push((nested, current_depth.saturating_add(1)));
+        pending.push((nested, current_depth.within_limits_add(1)));
       }
       (crate::NodeMatch::Different, crate::NodeMatch::Different) => {}
     }

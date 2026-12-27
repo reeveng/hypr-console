@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::{ScaleFactor, derive_settings};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
@@ -292,7 +293,7 @@ impl<'cache> Renderer<'cache> {
       ImageData::Luma(luma) => luma.data.len(),
     });
     let expected = match image_data {
-      ImageData::Rgb(_) => count_3.saturating_mul(3),
+      ImageData::Rgb(_) => count_3.within_limits_multiply(3),
       ImageData::Luma(_) => count_3,
     };
 
@@ -522,7 +523,7 @@ impl<'cache> Renderer<'cache> {
     };
     let Ok(length) = fitted::<_, u64>(rgba.len());
 
-    match Equality::from(length == u64::from(width).saturating_mul(u64::from(height))) {
+    match Equality::from(length == u64::from(width).within_limits_multiply(u64::from(height))) {
       Equality::Equal => {}
       Equality::Unequal => return Ok(()),
     }
@@ -1197,7 +1198,7 @@ impl<'a> Device<'a> for Renderer<'_> {
 }
 
 fn image_area(size: Size<u32>) -> Result<Option<u32>, Never> {
-  let count = u64::from(size.width).saturating_mul(u64::from(size.height));
+  let count = u64::from(size.width).within_limits_multiply(u64::from(size.height));
 
   Ok(match count {
     1..=MAX_IMAGE_PIXELS => {
@@ -1242,8 +1243,8 @@ struct PaddedGlyph {
 
 fn padded_glyph(pixels: &[u8], size: Size<u32>) -> Result<Option<PaddedGlyph>, Never> {
   let padded = Size {
-    width: size.width.saturating_add(4),
-    height: size.height.saturating_add(4),
+    width: size.width.within_limits_add(4),
+    height: size.height.within_limits_add(4),
   };
   let Ok(area) = image_area(padded);
 
@@ -1252,7 +1253,7 @@ fn padded_glyph(pixels: &[u8], size: Size<u32>) -> Result<Option<PaddedGlyph>, N
     None => return Ok(None),
   }
 
-  let Ok(row_bytes) = index(size.width.saturating_mul(4));
+  let Ok(row_bytes) = index(size.width.within_limits_multiply(4));
   let first_row = match pixels.get(..row_bytes) {
     Some(row) => row,
     None => return Ok(None),

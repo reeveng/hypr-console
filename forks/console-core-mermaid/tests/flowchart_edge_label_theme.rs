@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::svg::{DiagramTheme, SvgPipeline, ThemePortabilityRequirement};
 use merman::{
     OperationControl, RenderOutput, RenderRequest, Renderer, SvgEnvironment, SvgOutput, SvgRequest,
@@ -49,9 +50,9 @@ fn edge_label_text_content(svg: &str) -> Vec<String> {
     let document = roxmltree::Document::parse(svg).expect("valid Flowchart SVG XML");
     document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("text")
-                && node.ancestors().any(|ancestor| {
+        .reject(|node| {
+            !node.has_tag_name("text")
+                || !node.ancestors().any(|ancestor| {
                     ancestor.has_tag_name("g")
                         && ancestor.attribute("class").is_some_and(|classes| {
                             classes
@@ -62,8 +63,8 @@ fn edge_label_text_content(svg: &str) -> Vec<String> {
         })
         .map(|node| {
             node.descendants()
-                .filter(|part| part.is_text())
-                .filter_map(|part| part.text())
+                .reject(|part| !part.is_text())
+                .flat_map(|part| part.text())
                 .collect()
         })
         .collect()

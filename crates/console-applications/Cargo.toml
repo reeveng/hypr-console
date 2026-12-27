@@ -24,6 +24,8 @@ desktop = [
 ]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-content-types = { workspace = true, optional = true }
 console-core-atomic-writes = { workspace = true, optional = true }
 console-core-directory-listing = { workspace = true, optional = true }

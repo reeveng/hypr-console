@@ -6,6 +6,7 @@
 //! control group of its own, the way `just alone` ran it, so what a run starts
 //! at whatever depth is stopped with it rather than found weeks later.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -27,10 +28,10 @@ use console_development_tasks::ready::{
   Before, Checkout, Ready, ReadyEffect, ReadyEvent, Run, Step, Tree,
 };
 use console_development_tasks::task::{self, Suite, Task};
-use console_operating_system_linux::program_runtime::{self, Clock, Interpreter};
-use console_operating_system_linux::systemd::LocalSystemd;
-use console_operating_system_linux::systemd::{Scopes, nothing_left_in, scopes};
-use console_operating_system_process_supervision_local::alongside;
+use console_operating_system::program_runtime::{self, Clock, Interpreter};
+use console_operating_system::systemd::LocalSystemd;
+use console_operating_system::systemd::{Scopes, nothing_left_in, scopes};
+use console_operating_system::program_lifetime::alongside;
 use console_program_contract::{Event, Exit};
 
 mod guest;
@@ -126,6 +127,11 @@ fn run(line: &CommandLine<Task>) -> Result<(), TaskError> {
 
       println!("{said}");
 
+      Ok(())
+    }
+    Task::Solutions => {
+      let guide = console_development_tasks::solutions::lookup(rest).map_err(TaskError::Test)?;
+      println!("{guide}");
       Ok(())
     }
     Task::Test => {
@@ -237,7 +243,7 @@ fn started(words: &[String], environment: &[(&str, &str)]) -> Result<(), TaskErr
 
   command.args(rest).envs(environment.iter().copied());
 
-  let began = console_operating_system_linux::Effect::run(alongside(), &mut command);
+  let began = console_operating_system::Effect::run(alongside(), &mut command);
   let mut running = began.map_err(|why| TaskError::Unstarted(said.clone(), why))?;
   let waited = console_waiting::clock::LiveClock::run(running.wait());
   let status = waited.map_err(|why| TaskError::Unstarted(said.clone(), why))?;
@@ -315,9 +321,9 @@ fn test_run(arguments: &[String]) -> Result<Run, TaskError> {
       let Ok(panel) = Suite::Panels.word();
 
       return match Equality::from(suite == panel) {
-        Equality::Equal => match Emptiness::from(name.is_empty()) {
-          Emptiness::Empty => Ok(Run::Tests(vec![Suite::Panels])),
-          Emptiness::Nonempty => Ok(Run::PanelTest(name.clone())),
+        Equality::Equal => match name.as_str() {
+          "" => Ok(Run::Tests(vec![Suite::Panels])),
+          _ => Ok(Run::PanelTest(name.clone())),
         },
         Equality::Unequal => invalid_test_selection(),
       };
@@ -377,7 +383,7 @@ fn passed_at() -> Result<PathBuf, TaskError> {
 }
 
 fn ready(root: &Path, run: &Run) -> Result<(), TaskError> {
-  let completed = console_operating_system_linux::Effect::run(
+  let completed = console_operating_system::Effect::run(
     program_runtime::execute::<Ready, _>("cargo x", run),
     &mut ReadyInterpreter { root },
   )
@@ -621,7 +627,7 @@ fn rules(flags: &[String]) -> Result<(), TaskError> {
       .chain(
         flags
           .iter()
-          .filter(|flag| flag.as_str() == "--no-deps")
+          .reject(|flag| flag.as_str() != "--no-deps")
           .cloned(),
       )
       .chain(
@@ -632,7 +638,7 @@ fn rules(flags: &[String]) -> Result<(), TaskError> {
       .chain(
         flags
           .iter()
-          .filter(|flag| flag.as_str() != "--no-deps")
+          .reject(|flag| flag.as_str() == "--no-deps")
           .cloned(),
       )
       .collect(),
@@ -653,7 +659,7 @@ fn rules(flags: &[String]) -> Result<(), TaskError> {
         .chain(
           flags
             .iter()
-            .filter(|flag| flag.as_str() == "--no-deps")
+            .reject(|flag| flag.as_str() != "--no-deps")
             .cloned(),
         )
         .chain(
@@ -748,7 +754,7 @@ fn checked_from_nothing() -> Result<(), TaskError> {
   ) {
     Ok(entries) => entries
       .flatten()
-      .filter_map(|entry| match entry.file_type() {
+      .flat_map(|entry| match entry.file_type() {
         Ok(kind) => match DirectoryKind::from(kind.is_dir()) {
           DirectoryKind::Directory => Some(entry.path()),
           DirectoryKind::Other => None,
@@ -808,48 +814,36 @@ fn reached_since(root: &Path, since: Option<String>) -> Result<Scope, TaskError>
   Ok(scope)
 }
 
+fn changed_file(
+  since: &str,
+  file: &str,
+  changed: &[String],
+  affected: impl FnOnce(Change<&str>) -> Result<Affected, Never>,
+) -> Result<Affected, TaskError> {
+  let name = match changed.iter().find(|path| path.as_str() == file) {
+    Some(name) => name,
+    None => {
+      let Ok(none) = Affected::none();
+      return Ok(none);
+    }
+  };
+
+  let before = from_history(&format!("{since}:{name}"))?;
+  let after = on_disk(name)?;
+  let Ok(result) = affected(Change { before: &before, after: &after });
+
+  Ok(result)
+}
+
 fn affected_by_what_every_crate_is_built_from(
   since: &str,
   changed: &[String],
   packages: &[Package],
 ) -> Result<Affected, TaskError> {
-  let lock = match Membership::from(changed.iter().any(|path| path == LOCK)) {
-    Membership::Included => {
-      let before = from_history(&format!("{since}:{LOCK}"))?;
-      let after = on_disk(LOCK)?;
-      let Ok(affected) = reached::affected_by_lock(Change {
-        before: &before,
-        after: &after,
-      });
-
-      affected
-    }
-    Membership::Excluded => {
-      let Ok(none) = Affected::none();
-
-      none
-    }
-  };
-  let manifest = match Membership::from(changed.iter().any(|path| path == MANIFEST)) {
-    Membership::Included => {
-      let before = from_history(&format!("{since}:{MANIFEST}"))?;
-      let after = on_disk(MANIFEST)?;
-      let Ok(affected) = reached::affected_by_manifest(
-        Change {
-          before: &before,
-          after: &after,
-        },
-        packages,
-      );
-
-      affected
-    }
-    Membership::Excluded => {
-      let Ok(none) = Affected::none();
-
-      none
-    }
-  };
+  let lock = changed_file(since, LOCK, changed, reached::affected_by_lock)?;
+  let manifest = changed_file(since, MANIFEST, changed, |change| {
+    reached::affected_by_manifest(change, packages)
+  })?;
   let Ok(both) = lock.and(manifest);
 
   Ok(both)
@@ -878,7 +872,7 @@ fn on_disk(file: &str) -> Result<String, TaskError> {
 fn walking_out(root: &Path, packages: &[Package]) -> Result<BTreeSet<String>, Never> {
   Ok(packages
         .iter()
-        .filter(|package| package.member == Member::Yes)
+        .reject(|package| package.member != Member::Yes)
         .flat_map(|package| {
             #[cfg_attr(dylint_lib = "explicit086_no_climbing_join", expect(explicit086_no_climbing_join, reason = "package directories come from package(), which strips the checkout root and checks every remaining path component"))]
             let folder = root.join(&package.directory);
@@ -892,10 +886,10 @@ fn walking_out(root: &Path, packages: &[Package]) -> Result<BTreeSet<String>, Ne
                 .map(|file| (package.directory.clone(), file))
                 .collect::<Vec<(String, PathBuf)>>()
         })
-        .filter(|(_folder, file)| {
+        .reject(|(_folder, file)| {
             let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(file));
 
-            match held {
+            !match held {
                 Stored::Text(said) => said.contains(WALKS_OUT),
                 Stored::Absent => false,
                 Stored::Failed(_unread) => false,
@@ -918,8 +912,8 @@ fn metadata(root: &Path) -> Result<Vec<Package>, TaskError> {
     read
       .packages
       .into_iter()
-      .filter(|entry| entry.source.is_none())
-      .filter_map(|entry| {
+      .reject(|entry| entry.source.is_some())
+      .flat_map(|entry| {
         let Ok(found) = package(entry, root, &members);
 
         found
@@ -949,10 +943,7 @@ fn package(
     },
     Err(_outside_checkout) => None,
   };
-  let member = match Membership::from(members.contains(&read.id)) {
-    Membership::Included => Member::Yes,
-    Membership::Excluded => Member::No,
-  };
+  let member = members.get(&read.id).map_or(Member::No, |_| Member::Yes);
 
   Ok(directory.map(|under_root| {
     Package {
@@ -962,7 +953,7 @@ fn package(
       dependencies: read
         .dependencies
         .into_iter()
-        .filter(|needed| needed.path.is_some())
+        .reject(|needed| needed.path.is_none())
         .map(|needed| {
           let kind = match needed.kind {
             DependencyKind::Development => Kind::Development,
@@ -979,20 +970,6 @@ fn package(
         .collect(),
     }
   }))
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }
 
 enum DirectoryKind {
@@ -1019,20 +996,6 @@ impl ::core::convert::From<bool> for DirectoryKind {
     match directory {
       true => Self::Directory,
       false => Self::Other,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

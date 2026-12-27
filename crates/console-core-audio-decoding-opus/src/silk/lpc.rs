@@ -10,6 +10,7 @@
 //! saturate. The stabilisation loops are the RFC's: twenty rounds of moving the closest pair
 //! apart, and sixteen of bandwidth expansion.
 
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use std::cell::Cell;
@@ -456,7 +457,7 @@ fn move_apart(nlsf: &mut [i32], spacing: &[i32], at: u32) -> Result<(), Never> {
       let below: i32 = spacing.iter().take(split).sum();
       let above: i32 = spacing
         .iter()
-        .skip(split.saturating_add(1))
+        .skip(split.within_limits_add(1))
         .take(count)
         .sum();
       let min_center = below.wrapping_add(here.wrapping_shr(1));
@@ -593,7 +594,7 @@ fn reflected(
     crate::quantities::Q31Coefficient(rc_q31),
   );
   let Ok(value) = rshift_round64(
-    i64::from(own.saturating_sub(taken)).wrapping_mul(i64::from(rc_mult2)),
+    i64::from(own.within_limits_subtract(taken)).wrapping_mul(i64::from(rc_mult2)),
     mult2q,
   );
 
@@ -724,7 +725,7 @@ fn find_poly(
       None => 0,
     };
 
-    match cells.get(at.saturating_add(1)) {
+    match cells.get(at.within_limits_add(1)) {
       Some(cell) => cell.set(
         earlier
           .wrapping_mul(2)
@@ -796,7 +797,7 @@ fn limited(a32: &mut [i32]) -> Result<Stability, Never> {
     let mut at = 0i32;
 
     for (place, value) in (0i32..).zip(a32.iter()) {
-      let magnitude = value.saturating_abs();
+      let magnitude = value.within_limits_absolute_value();
 
       match magnitude.cmp(&largest) {
         Ordering::Greater => {

@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 use core::num::NonZeroU16;
@@ -225,20 +226,20 @@ fn coverage_of(samples: Range<u32>, sample_y: u32) -> Result<Coverage, Never> {
   let first = samples.start & MASK;
   let last = samples.end & MASK;
   let (from, interior, to) = match (stop.cmp(&start), first) {
-    (Ordering::Greater, 0) => (0, stop.saturating_sub(start), last),
+    (Ordering::Greater, 0) => (0, stop.within_limits_subtract(start), last),
     (Ordering::Greater, _) => (
-      SCALE.saturating_sub(first),
-      stop.saturating_sub(start).saturating_sub(1),
+      SCALE.within_limits_subtract(first),
+      stop.within_limits_subtract(start).within_limits_subtract(1),
       last,
     ),
-    (Ordering::Less | Ordering::Equal, _) => (last.saturating_sub(first), 0, 0),
+    (Ordering::Less | Ordering::Equal, _) => (last.within_limits_subtract(first), 0, 0),
   };
   let Ok(first_alpha) = partial_alpha(from);
   let Ok(last_alpha) = partial_alpha(to);
-  let final_sample = (sample_y & MASK).saturating_add(1).wrapping_shr(SHIFT);
+  let final_sample = (sample_y & MASK).within_limits_add(1).wrapping_shr(SHIFT);
   let full = 1u32
-    .wrapping_shl(8u32.saturating_sub(SHIFT))
-    .saturating_sub(final_sample);
+    .wrapping_shl(8u32.within_limits_subtract(SHIFT))
+    .within_limits_subtract(final_sample);
   let Ok(full_alpha) = fitted::<u32, AlphaU8>(full);
 
   Ok(Coverage {
@@ -250,7 +251,7 @@ fn coverage_of(samples: Range<u32>, sample_y: u32) -> Result<Coverage, Never> {
 }
 
 fn partial_alpha(coverage: u32) -> Result<AlphaU8, Never> {
-  let shift = 8u32.saturating_sub(2u32.saturating_mul(SHIFT));
+  let shift = 8u32.within_limits_subtract(2u32.within_limits_multiply(SHIFT));
 
   fitted::<u32, AlphaU8>(coverage.wrapping_shl(shift))
 }

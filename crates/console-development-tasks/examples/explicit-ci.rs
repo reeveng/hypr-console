@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
@@ -14,7 +15,7 @@ use console_core_number_conversion::index;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 const TOOLCHAIN: &str = "nightly-2026-05-28";
@@ -102,12 +103,12 @@ fn portable(build: &Path) -> Result<(), Failure> {
   let packages: Vec<_> = metadata
     .packages
     .iter()
-    .filter(|package| {
+    .reject(|package| {
       package
         .metadata
         .pointer("/console/portable")
         .and_then(serde_json::Value::as_bool)
-        == Some(true)
+        != Some(true)
     })
     .map(|package| package.name.as_str())
     .collect();
@@ -235,7 +236,7 @@ fn changed(root: &Path, base: &OsStr) -> Result<(String, Vec<PathBuf>), Failure>
   ]))?;
   let changed_paths = paths
     .split(|byte| *byte == 0)
-    .filter(|path| !path.is_empty())
+    .reject(|path| path.is_empty())
     .map(|path| PathBuf::from(OsStr::from_bytes(path)))
     .collect();
 
@@ -261,9 +262,9 @@ fn packages(root: &Path, paths: &[PathBuf]) -> Result<Vec<String>, Failure> {
     .exec()?;
   let sources: Vec<_> = paths
     .iter()
-    .filter(|path| {
+    .reject(|path| {
       let Ok(source) = rust_source(path);
-      source.is_some()
+      source.is_none()
     })
     .collect();
   let whole = sources
@@ -274,7 +275,7 @@ fn packages(root: &Path, paths: &[PathBuf]) -> Result<Vec<String>, Failure> {
   let mut packages: Vec<_> = metadata
     .packages
     .iter()
-    .filter_map(|package| {
+    .flat_map(|package| {
       let absolute = package.manifest_path.as_std_path().parent()?;
       let relative = match absolute.strip_prefix(root) {
         Ok(relative) => relative,
@@ -442,7 +443,7 @@ fn baseline(checkout: &Checkout, packages: &[String]) -> Result<PathBuf, Failure
   reports.sort_by_key(console_core_atomic_writes::filesystem::DirectoryEntry::file_name);
   let located = reports
     .into_iter()
-    .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"run-"))
+    .reject(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"run-"))
     .map(|entry| entry.path().join("remaining.json"))
     .find(|path| matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path)), Ok(metadata) if metadata.is_file()))
     .ok_or_else(|| io::Error::other("baseline audit produced no remaining.json"))?;

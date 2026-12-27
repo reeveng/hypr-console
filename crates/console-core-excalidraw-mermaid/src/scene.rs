@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::Error;
 use console_core_bytes::base64;
 use console_core_geometry::Point;
@@ -67,7 +68,7 @@ impl Scene {
     for line in text.lines() {
       let Ok(chars) = fitted::<_, u32>(line.chars().count());
       longest = longest.max(chars);
-      rows = rows.saturating_add(1);
+      rows = rows.within_limits_add(1);
     }
 
     let w = (f64::from(longest) * 0.6 * f64::from(size)).max(1.0);
@@ -94,16 +95,24 @@ impl Scene {
   }
 }
 
-fn dimensions(svg: &str) -> Result<[f64; 2], Error> {
+fn view_box(svg: &str) -> Result<&str, Error> {
   let (_, rest) = svg.split_once("viewBox=\"").ok_or(Error::Absent)?;
   let (numbers, _) = rest.split_once('"').ok_or(Error::Absent)?;
+
+  Ok(numbers)
+}
+
+fn parse_length(text: &str) -> Result<f64, Error> {
+  text.parse::<f64>().map_err(|_invalid| Error::Incomplete)
+}
+
+fn dimensions(svg: &str) -> Result<[f64; 2], Error> {
+  let numbers = view_box(svg)?;
   let mut values = numbers.split_whitespace().skip(2);
   let width = values.next().ok_or(Error::Absent)?;
   let height = values.next().ok_or(Error::Absent)?;
-  let w = width.parse::<f64>().map_err(|_invalid| Error::Incomplete)?;
-  let h = height
-    .parse::<f64>()
-    .map_err(|_invalid| Error::Incomplete)?;
+  let w = parse_length(width)?;
+  let h = parse_length(height)?;
   let scale = 1.0_f64.min(1600.0 / w.max(h));
   Ok([(w * scale).max(1.0), (h * scale).max(1.0)])
 }

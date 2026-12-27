@@ -366,9 +366,9 @@ impl EncodedShadingType {
     color_space: &ColorSpace,
   ) -> core::result::Result<Option<AlphaColor>, console_core_never::Never> {
     Ok(match self {
-      Self::FunctionBased { domain, function } => match Membership::from(domain.contains(pos)) {
-        Membership::Excluded => Some(bg_color),
-        Membership::Included => {
+      Self::FunctionBased { domain, function } => match domain.contains(pos).then_some(pos) {
+        None => Some(bg_color),
+        Some(pos) => {
           let Ok(eval) = function.eval(&vec![
             match ::console_core_number_conversion::nearest_f32_from_f64(pos.x) {
               ::core::result::Result::Ok(_converted_number) => _converted_number,
@@ -568,20 +568,6 @@ fn radial_pos(
   };
 
   Ok(take_max.or(take_min))
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

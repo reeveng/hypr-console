@@ -1,5 +1,7 @@
 //! Immutable, fingerprint-checked source snapshots and nested byte-span edits.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -62,7 +64,7 @@ impl Source {
         let bom = raw.starts_with(&[0xef, 0xbb, 0xbf]);
         let body = if bom { &raw[3..] } else { &raw[..] };
         let body = std::str::from_utf8(body)?;
-        let linefeeds = body.bytes().filter(|byte| *byte == b'\n').count();
+        let linefeeds = body.bytes().reject(|byte| *byte != b'\n').count();
         let crlf = linefeeds > 0 && body.matches("\r\n").count() == linefeeds;
         let text = body.replace("\r\n", "\n");
         Ok(Self {
@@ -154,7 +156,7 @@ impl Plan {
 
     pub fn validate_fingerprints(&self, records: &[Value], policy: Fingerprints) -> Outcome<()> {
         let mut supplied = BTreeMap::<PathBuf, (String, u64)>::new();
-        for record in records.iter().filter(|r| r["kind"] == "source") {
+        for record in records.iter().reject(|r| r["kind"] != "source") {
             let span = Span::from_json(&record["span"], &self.root)?;
             let digest = record["fnv1a64"]
                 .as_str()
@@ -442,7 +444,7 @@ impl Plan {
                 .zip(after[prefix..].iter().rev())
                 .take_while(|(a, b)| a == b)
                 .count();
-            let start = prefix.saturating_sub(3);
+            let start = prefix.within_limits_subtract(3);
             let old_changed_end = before.len() - suffix;
             let new_changed_end = after.len() - suffix;
             let old_end = (old_changed_end + 3).min(before.len());
@@ -499,7 +501,7 @@ impl Plan {
         let backup = backup_root.join(format!("batch-{nonce}-{}", std::process::id()));
         fs::create_dir(&backup)?;
         // Back up everything before starting the first source write.
-        for path in outputs.keys().filter(|path| path.exists()) {
+        for path in outputs.keys().reject(|path| !path.exists()) {
             let destination = backup.join(path.strip_prefix(&self.root)?);
             fs::create_dir_all(destination.parent().ok_or("backup has no parent")?)?;
             fs::copy(path, destination)?;

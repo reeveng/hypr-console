@@ -1,5 +1,6 @@
 //! Flowchart v2 icon shape.
 
+use console_core_iteration::reject::*;
 use crate::svg::parity::flowchart::escape_attr;
 use crate::svg::parity::fmt;
 
@@ -109,7 +110,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_icon(
         escape_attr(&outer_path)
     );
 
-    match common.node_icon.filter(|icon| !icon.trim().is_empty()) {
+    match common.node_icon.reject(|icon| icon.trim().is_empty()) {
         Some(icon_name) => {
             let icon_tx = -icon_size / 2.0;
             let icon_ty = icon_dy - icon_size / 2.0;

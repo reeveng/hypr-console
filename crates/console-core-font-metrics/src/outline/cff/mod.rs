@@ -1,5 +1,7 @@
 //! Support for scaling CFF outlines.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 mod hint;
 
 use super::{GlyphHMetrics, OutlinePen};
@@ -248,7 +250,7 @@ impl<'a> Outlines<'a> {
     let private_dict =
       PrivateDict::new(self.offset_data, font_dict.private_dict_range, blend_state)?;
     let Ok(upem) = console_core_number_conversion::wrapped::<_, i32>(self.units_per_em);
-    let mut scale = size.filter(|_| upem > 0).map(|ppem| {
+    let mut scale = size.reject(|_| upem == 0).map(|ppem| {
           let Ok(value) = Fixed::from_bits({
             let Ok(migrated_value) =
               console_core_number_conversion::toward_zero_i32(f64::from(ppem * 64.));
@@ -455,7 +457,7 @@ impl<'a> Outlines<'a> {
             }
           }
         })
-        .filter(|w| (*w) >= 0.0),
+        .reject(|w| !((*w) >= 0.0)),
     )
   }
 
@@ -494,7 +496,7 @@ fn scale_for_hinting(scale: Option<Fixed>) -> core::result::Result<Fixed, Never>
       .to_bits();
       value
     }
-    .saturating_add(32),
+    .within_limits_add(32),
     64,
   ));
 
@@ -1139,6 +1141,7 @@ impl<S: CommandSink> CommandSink for HintedTransformingSink<'_, S> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::{super::pen::SvgPen, *};
   use crate::{
     MetadataProvider,
@@ -1557,7 +1560,7 @@ mod tests {
     )?;
 
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(
-      pen.to_string().chars().filter(|ch| *ch == 'Z').count(),
+      pen.to_string().chars().reject(|ch| *ch != 'Z').count(),
     );
     assert_eq!(fixed_index, 2);
     ::core::result::Result::Ok(())

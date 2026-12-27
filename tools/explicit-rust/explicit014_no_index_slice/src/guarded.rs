@@ -1,5 +1,6 @@
 //! Replace a short-circuiting bounds check and its scalar reads together.
 
+use console_core_iteration::reject::*;
 use super::{
   binary_search::{inherent_receiver, same_place},
   fixes::clean,
@@ -47,7 +48,7 @@ impl<'tcx> Lookup<'tcx> {
   fn position(self, cx: &LateContext<'_>, key: &Expr<'_>) -> Option<u8> {
     match self {
       Self::Element(offset) => same_offset(cx, key, offset, 8).then_some(0),
-      Self::Prefix(length) => literal_position(cx, key).filter(|position| *position < length),
+      Self::Prefix(length) => literal_position(cx, key).reject(|position| !(*position < length)),
     }
   }
 

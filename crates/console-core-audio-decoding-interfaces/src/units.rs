@@ -7,6 +7,8 @@
 //! it is narrowed. A time base with a zero in it is no clock, so one is refused
 //! where it is made instead of dividing by it later.
 
+use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_time::DurationArithmetic;
 use std::cmp::Ordering;
 use std::fmt;
 use std::num::{NonZeroU32, NonZeroU128};
@@ -128,7 +130,7 @@ impl From<Time> for console_core_time::Duration {
   fn from(time: Time) -> Self {
     let Ok(nanoseconds) = toward_zero_u32(NANOSECONDS_PER_SECOND * f64::from(time.frac));
 
-    console_core_time::Duration::from_secs(time.seconds).saturating_add(
+    console_core_time::Duration::from_secs(time.seconds).within_limits_add(
       console_core_time::Duration::from_nanos(u64::from(nanoseconds)),
     )
   }
@@ -162,7 +164,7 @@ impl TimeBase {
 
   #[must_use]
   pub fn calc_time(&self, ts: TimeStamp) -> std::result::Result<Time, console_core_never::Never> {
-    let dividend = u128::from(ts).saturating_mul(u128::from(self.numer.get()));
+    let dividend = u128::from(ts).within_limits_multiply(u128::from(self.numer.get()));
 
     Ok(match dividend.cmp(&EXACT_IN_A_FLOAT) {
       Ordering::Less => {
@@ -197,7 +199,7 @@ impl TimeBase {
     time: Time,
   ) -> std::result::Result<TimeStamp, console_core_never::Never> {
     let k = 1.0 / f64::from(self.numer.get());
-    let product = u128::from(time.seconds).saturating_mul(u128::from(self.denom.get()));
+    let product = u128::from(time.seconds).within_limits_multiply(u128::from(self.denom.get()));
 
     let whole = match product.cmp(&EXACT_IN_A_FLOAT) {
       Ordering::Greater => {

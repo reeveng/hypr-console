@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use futures::executor::block_on;
 mod common;
 
@@ -113,7 +114,7 @@ fn path_element_count(chunk: &str) -> usize {
 fn first_svg_move_y(d: &str) -> f64 {
     let rest = d.strip_prefix('M').expect("path starts with move");
     rest.split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
-        .filter(|part| !part.is_empty())
+        .reject(|part| part.is_empty())
         .nth(1)
         .expect("move y")
         .parse::<f64>()

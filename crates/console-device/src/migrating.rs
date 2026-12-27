@@ -32,6 +32,7 @@
 //! The desktop is down between the disable and the enable, so a machine doing
 //! this from its own screen has no way of finishing the job.
 
+use console_core_iteration::reject::*;
 use console_core_arguments::{CommandLine, NoSubcommand, Operands};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::{Program, shell};
@@ -279,14 +280,21 @@ fn at(
 ) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
   let Ok(at) = here(step, going);
 
+  at_continued(step, going, event, at)
+}
+
+fn at_continued(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
   match (step, event) {
     (Step::Owning, Event::Opened) => {
       let Ok(homes) = console_device_name::homes_command();
       let Ok(runs) = on(going, &homes);
 
       Transition::new(at.clone(), vec![Effect::Run(runs)])
-    }
-
+    },
     (Step::Owning, Event::Replied(answer)) => {
       let Ok(owner) = console_device_name::sole_home(&answer.output);
 
@@ -302,8 +310,17 @@ fn at(
           )
         }
       }
-    }
+    },
+    split_rest => at_continued_continued(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::OwningUid, Event::Replied(answer)) => {
       let Ok(owner) = console_device_name::account(&answer.output);
 
@@ -315,8 +332,17 @@ fn at(
           &format!("no account on {} to own the desktop", going.host),
         ),
       }
-    }
+    },
+    split_rest => at_continued_continued_2(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_2(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Numbering, Event::Replied(answer)) => {
       let Ok(account) = match answer.status {
         ExitStatus::Success => login(AccountRecord {
@@ -354,8 +380,17 @@ fn at(
           Effect::Run(runs),
         ],
       )
-    }
+    },
+    split_rest => at_continued_continued_3(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_3(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Naming, Event::Replied(answer)) => {
       let Ok(asked) = parse_tree(&answer.output);
       let going_3 = Going {
@@ -372,8 +407,7 @@ fn at(
           Effect::Run(runs),
         ],
       )
-    }
-
+    },
     (Step::Listing, Event::Replied(answer)) => {
       let Ok(old) = names_like(&answer.output, Like("legion"));
       let Ok(new) = names_like(&answer.output, Like("console"));
@@ -395,8 +429,7 @@ fn at(
           Effect::Run(runs),
         ],
       )
-    }
-
+    },
     (Step::Homing, Event::Replied(answer)) => {
       let Ok(runs) = on(
         going,
@@ -412,10 +445,18 @@ fn at(
           Effect::Run(runs),
         ],
       )
-    }
-
+    },
     (Step::Locally, Event::Replied(answer)) => after_local_listing(&at, going, &answer.output),
+    split_rest => at_continued_continued_4(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_4(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Committed, Event::Replied(answer)) => match answer.output.trim().as_bytes() {
       [] => {
         let Ok(runs) = once(going, &format!("pgrep -u {} -x librewolf", going.whom));
@@ -432,7 +473,16 @@ fn at(
                  commit, not to a working tree",
       ),
     },
+    split_rest => at_continued_continued_5(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_5(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Browsing, Event::Replied(answer)) => match answer.status {
       ExitStatus::Success => stopped(
         step,
@@ -462,7 +512,16 @@ fn at(
         }
       },
     },
+    split_rest => at_continued_continued_6(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_6(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Wondering, Event::Replied(answer)) => match answer.status {
       ExitStatus::Success => taking(going),
       ExitStatus::Failure(Some(SAID_NO)) => stopped(step, going, "nothing done"),
@@ -487,11 +546,28 @@ fn at(
         )
       }
     },
+    split_rest => at_continued_continued_7(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_7(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Wondering, Event::Chosen(Choice::Yes)) => taking(going),
-
     (Step::Wondering, Event::Chosen(Choice::No)) => stopped(step, going, "nothing done"),
+    split_rest => at_continued_continued_8(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_8(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Atticking, Event::Replied(answer)) => {
       let attic = answer.output.trim().to_string();
 
@@ -517,8 +593,17 @@ fn at(
           )
         }
       }
-    }
+    },
+    split_rest => at_continued_continued_9(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_9(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Walking(left), Event::Replied(answer)) => {
       let first = left.first();
       let rest: Vec<Piece> = left.iter().skip(1).cloned().collect();
@@ -552,8 +637,17 @@ fn at(
           }
         },
       }
-    }
+    },
+    split_rest => at_continued_continued_10(split_rest.0, going, split_rest.1, at),
+  }
+}
 
+fn at_continued_continued_10(
+  step: &Step,
+  going: &Going,
+  event: &Event<console_core_never::Never>,
+at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>>, Never> {
+  match (step, event) {
     (Step::Checking, Event::Replied(_)) => {
       let Ok(remoting) = Command::external(
         Program::Git,
@@ -569,8 +663,7 @@ fn at(
         Migrating::At(Step::Remoting, going.clone()),
         vec![Effect::Run(remoting)],
       )
-    }
-
+    },
     (Step::Remoting, Event::Replied(_)) => Transition::new(
       at.clone(),
       vec![
@@ -583,8 +676,7 @@ fn at(
         Effect::Stop(Exit::Success),
       ],
     ),
-
-    (_, _) => Transition::without_effects(at.clone()),
+    (_, _) => Transition::without_effects(at),
   }
 }
 
@@ -828,6 +920,14 @@ fn after_local_listing(
     None => {}
   }
 
+  after_local_listing_continued(state, going, told)
+}
+
+fn after_local_listing_continued(
+  state: &Migrating,
+  going: &Going,
+  told: Effect<Never>,
+) -> Result<Transition<Migrating, Effect<Never>>, Never> {
   match going.tree {
     Tree::Nowhere => Transition::new(
       state.clone(),
@@ -846,7 +946,7 @@ fn after_local_listing(
         Migrating::At(Step::Committed, going.clone()),
         vec![told, Effect::Run(standing)],
       )
-    }
+    },
   }
 }
 
@@ -887,8 +987,8 @@ fn names_like(said: &str, like: Like<'_>) -> Result<Vec<String>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| line.split_whitespace().next())
-      .filter(|name| name.starts_with(like.0))
+      .flat_map(|line| line.split_whitespace().next())
+      .reject(|name| !name.starts_with(like.0))
       .map(str::to_string)
       .collect(),
   )
@@ -899,7 +999,7 @@ fn lines(said: &str) -> Result<Vec<String>, Never> {
     said
       .lines()
       .map(str::trim)
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .map(str::to_string)
       .collect(),
   )
@@ -962,14 +1062,14 @@ fn looking_in_a_home(going: &Going) -> Result<String, Never> {
   let Ok(ls) = Program::Ls.name();
   let paths: Vec<_> = homes
     .iter()
-    .filter_map(|(was, _)| {
+    .flat_map(|(was, _)| {
       let Ok(entry) = HomeEntry::relative(was);
       entry.map(|relative| going.home.join(relative))
     })
     .collect();
   let words: Vec<_> = [ls, "-d", "--"]
     .into_iter()
-    .chain(paths.iter().filter_map(|path| path.to_str()))
+    .chain(paths.iter().flat_map(|path| path.to_str()))
     .collect();
 
   reaching::as_user(reaching::Whom(&going.whom), &words)
@@ -1076,6 +1176,7 @@ fn stopped(
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use console_core_state_machine::run;
   use console_program_contract::Answer;
 
@@ -1228,7 +1329,7 @@ mod tests {
     let Ok(effects) = said.effects();
     let asked: Vec<String> = effects
       .iter()
-      .filter_map(|effect| match effect {
+      .flat_map(|effect| match effect {
         Effect::Run(runs) | Effect::Stream(runs) => runs.arguments.last().cloned(),
         Effect::Spawn(_)
         | Effect::Fork(_)
@@ -1471,7 +1572,7 @@ mod tests {
     assert_eq!(
       every
         .iter()
-        .filter(|word| word.contains("enable --now console.target"))
+        .reject(|word| !word.contains("enable --now console.target"))
         .count(),
       1
     );

@@ -1,10 +1,91 @@
 //! Deferred work that can borrow its inputs and run on freestanding targets.
 //! The caller supplies the service when running the effect.
 //! Combinators borrow the same service for each step and need no allocator.
+//! A caller can supply a fixed buffer. Exhaustion leaves the buffer intact.
+//!
+//! ```
+//! use console_core_state_machine::portable::Effect;
+//!
+//! fn write<'a>(input: &'a [u8]) -> impl Effect<(), &'static str, &'a mut [u8]> {
+//!   move |buffer: &mut &'a mut [u8]| {
+//!     let destination = buffer.get_mut(..input.len()).ok_or("full")?;
+//!     destination.copy_from_slice(input);
+//!     Ok(())
+//!   }
+//! }
+//!
+//! let mut fixed = [0; 3];
+//! assert_eq!(write(b"abc").provide_service(&mut fixed).run(&mut ()), Ok(()));
+//! assert_eq!(write(b"abcd").provide_service(&mut fixed).run(&mut ()), Err("full"));
+//! assert_eq!(&fixed, b"abc");
+//! ```
 
 #[must_use]
 pub trait Effect<Value, Error, Dependency: ?Sized> {
   fn run(self, dependency: &mut Dependency) -> Result<Value, Error>;
+
+  #[doc = "Bind an owned service, including a borrowed adapter, without running the program."]
+  #[must_use]
+  fn provide_service(self, service: Dependency) -> impl Effect<Value, Error, ()>
+  where
+    Self: Sized,
+    Dependency: Sized,
+  {
+    self.provide_with(move |_: &mut ()| Ok(service))
+  }
+
+  #[doc = "Acquire one provider for this entire program when it runs. The resulting"]
+  #[doc = "effect requires only the constructor's inputs. A failed acquisition skips"]
+  #[doc = "the program, and the provider is dropped on either program outcome."]
+  #[must_use]
+  fn provide_with<Requirements: ?Sized>(
+    self,
+    acquire: impl Effect<Dependency, Error, Requirements>,
+  ) -> impl Effect<Value, Error, Requirements>
+  where
+    Self: Sized,
+    Dependency: Sized,
+  {
+    self.provide_scoped(acquire, |_, service, result| {
+      drop(service);
+      result
+    })
+  }
+
+  #[doc = "Construct a default service once per execution."]
+  #[must_use]
+  fn provide_default(self) -> impl Effect<Value, Error, ()>
+  where
+    Self: Sized,
+    Dependency: Default + Sized,
+  {
+    self.provide_with(|_: &mut ()| Ok(Dependency::default()))
+  }
+
+  #[doc = "Release the owned provider on either returned outcome. Supply the"]
+  #[doc = "original requirements to cleanup so the owner can join workers or"]
+  #[doc = "return a handle. Use the hosted resource API for panic capture."]
+  #[must_use]
+  fn provide_scoped<Requirements: ?Sized>(
+    self,
+    acquire: impl Effect<Dependency, Error, Requirements>,
+    release: impl FnOnce(&mut Requirements, Dependency, Result<Value, Error>) -> Result<Value, Error>,
+  ) -> impl Effect<Value, Error, Requirements>
+  where
+    Self: Sized,
+    Dependency: Sized,
+  {
+    move |requirements: &mut Requirements| {
+      let Ok(result) = crate::scope::run(
+        requirements,
+        |input| acquire.run(input).map_err(Err),
+        |_, service| self.run(service),
+        release,
+      );
+
+      result
+    }
+  }
 
   #[doc = "Pass this borrowed recipe to a function that composes or interprets it."]
   #[must_use]
@@ -159,9 +240,9 @@ pub fn run_on_drop<Value, Error, Owner: ?Sized>(
 
 pub fn run_shared<'dependency, Value, Error, Dependency: ?Sized>(
   effect: impl Effect<Value, Error, &'dependency Dependency>,
-  mut dependency: &'dependency Dependency,
+  dependency: &'dependency Dependency,
 ) -> Result<Value, Error> {
-  effect.run(&mut dependency)
+  effect.provide_service(dependency).run(&mut ())
 }
 
 impl<Value, Error, Dependency: ?Sized, Function> Effect<Value, Error, Dependency> for Function
@@ -175,6 +256,7 @@ where
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[derive(Debug, PartialEq, Eq)]
@@ -186,10 +268,10 @@ mod tests {
     let mut machine = (0_u32, 20_u32);
     let read = try_fold(&readings, 0_u32, |total, reading| {
       move |used: &mut u32| {
-        *used = used.saturating_add(1);
+        *used = used.within_limits_add(1);
         match *reading {
           7 => Err(Rejected),
-          value => Ok(total.saturating_add(value)),
+          value => Ok(total.within_limits_add(value)),
         }
       }
     })

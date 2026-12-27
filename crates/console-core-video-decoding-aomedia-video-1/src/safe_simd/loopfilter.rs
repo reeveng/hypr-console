@@ -18,6 +18,9 @@
 #![cfg_attr(not(feature = "unchecked"), forbid(unsafe_code))]
 #![cfg_attr(feature = "unchecked", deny(unsafe_code))]
 
+#[cfg(target_arch = "wasm32")]
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(target_arch = "x86_64")]
 use crate::src::safe_simd::pixel_access::{loadu_128, storeu_128};
 #[cfg(target_arch = "x86_64")]
@@ -2782,7 +2785,7 @@ struct FilterReach {
 #[cfg(target_arch = "x86_64")]
 impl FilterSpan {
   fn relative_reach(&self, taps: FilterReach) -> Rav1dResult<FilterReach> {
-    let last_lane = u64::from(self.groups).wrapping_mul(4).saturating_sub(1);
+    let last_lane = u64::from(self.groups).wrapping_mul(4).within_limits_subtract(1);
     let (before, after) = match self.direction {
       HV::H => (
         Some(taps.before),
@@ -2952,7 +2955,7 @@ fn prepare_loop_filter<'a>(
     HV::V => level_stride.unsigned_abs(),
   };
   let lookback = lookback_cells.checked_mul(4).ok_or(Rav1dError::ERANGE)?;
-  let start = offset.saturating_sub(lookback) & !3;
+  let start = offset.within_limits_subtract(lookback) & !3;
   let Ok(native_start) = console_core_number_conversion::index(start);
   let levels = lvl.data.get(native_start..).ok_or(Rav1dError::EINVAL)?;
 
@@ -3088,7 +3091,7 @@ pub fn loopfilter_sb_dispatch<BD: BitDepth>(
     HV::V => b4_stride.unsigned_abs() as usize,
   };
   let lvl_lookback_bytes = b4_strideb_entries * 4;
-  let lvl_start = lvl.offset.saturating_sub(lvl_lookback_bytes) & !3;
+  let lvl_start = lvl.offset.within_limits_subtract(lvl_lookback_bytes) & !3;
   let lvl_slice = &lvl.data[lvl_start..];
   let lvl_byte_idx = lvl.offset % 4;
   let lvl_base = (lvl.offset - lvl_byte_idx - lvl_start) / 4;
@@ -3114,7 +3117,7 @@ pub fn loopfilter_sb_dispatch<BD: BitDepth>(
       };
 
       let buf_pixel_len = dst.data.pixel_len::<BitDepth8>();
-      match dst.offset < reach_before || dst.offset.saturating_add(reach_after) > buf_pixel_len {
+      match dst.offset < reach_before || dst.offset.within_limits_add(reach_after) > buf_pixel_len {
         true => {
           return FilterDispatch::ScalarFallback;
         }
@@ -3159,7 +3162,7 @@ pub fn loopfilter_sb_dispatch<BD: BitDepth>(
       };
 
       let buf_pixel_len = dst.data.pixel_len::<BitDepth16>();
-      match dst.offset < reach_before || dst.offset.saturating_add(reach_after) > buf_pixel_len {
+      match dst.offset < reach_before || dst.offset.within_limits_add(reach_after) > buf_pixel_len {
         true => {
           return FilterDispatch::ScalarFallback;
         }

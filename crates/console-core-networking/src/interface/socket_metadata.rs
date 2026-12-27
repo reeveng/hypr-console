@@ -84,7 +84,7 @@ impl SingleEffectMachine for Discovery {
   ) -> Result<SingleTransition<NeighborState, Lookup>, Never> {
     let next = match (state, request) {
       (_, Request::Absent { neighbor, now }) => {
-        let Ok(silent_until) = now.saturating_add(Metadata::DISCOVERY_SILENT_TIME);
+        let Ok(silent_until) = now.within_limits_add(Metadata::DISCOVERY_SILENT_TIME);
         NeighborState::Waiting {
           neighbor,
           silent_until,
@@ -133,9 +133,9 @@ impl Metadata {
     timestamp: Instant,
     mut has_neighbor: F,
   ) -> Result<NeighborState, Never> {
-    let Ok(start) = Discovery::initialize(&timestamp, Some(self.neighbor_state));
+    let lookup = Discovery::program(timestamp, Some(self.neighbor_state), 1, Lookup::query);
 
-    match Discovery::run_portable_effects(start, 1, &mut has_neighbor, Lookup::query) {
+    match lookup.run(&mut has_neighbor) {
       Ok(state) => Ok(state),
       Err(pending) => Ok(pending.state),
     }
@@ -257,7 +257,7 @@ mod tests {
     let Ok(t0) = Instant::from_millis(1000);
     let Ok(()) = m.neighbor_missing(t0, NEIGHBOR);
     let silent_until = {
-      let Ok(deadline) = t0.saturating_add(Metadata::DISCOVERY_SILENT_TIME);
+      let Ok(deadline) = t0.within_limits_add(Metadata::DISCOVERY_SILENT_TIME);
       deadline
     };
 
@@ -284,7 +284,7 @@ mod tests {
     let Ok(t0) = Instant::from_millis(1000);
     let Ok(()) = m.neighbor_missing(t0, NEIGHBOR);
     let silent_until = {
-      let Ok(deadline) = t0.saturating_add(Metadata::DISCOVERY_SILENT_TIME);
+      let Ok(deadline) = t0.within_limits_add(Metadata::DISCOVERY_SILENT_TIME);
       deadline
     };
 
@@ -323,7 +323,7 @@ mod tests {
     let Ok(t0) = Instant::from_millis(1000);
     let Ok(()) = m.neighbor_missing(t0, NEIGHBOR);
     let silent_until = {
-      let Ok(deadline) = t0.saturating_add(Metadata::DISCOVERY_SILENT_TIME);
+      let Ok(deadline) = t0.within_limits_add(Metadata::DISCOVERY_SILENT_TIME);
       deadline
     };
 
@@ -341,7 +341,7 @@ mod tests {
     let Ok(t0) = Instant::from_millis(1000);
     let Ok(()) = m.neighbor_missing(t0, NEIGHBOR);
     let silent_until = {
-      let Ok(deadline) = t0.saturating_add(Metadata::DISCOVERY_SILENT_TIME);
+      let Ok(deadline) = t0.within_limits_add(Metadata::DISCOVERY_SILENT_TIME);
       deadline
     };
 

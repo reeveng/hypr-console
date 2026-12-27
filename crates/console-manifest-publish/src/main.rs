@@ -18,6 +18,7 @@
 //! the private tree and leaves no `target` there at all, which is why that
 //! went unseen for as long as it did.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -67,12 +68,10 @@ impl std::fmt::Display for Unpublished {
       Unpublished::Holding(at, fault) => {
         write!(to, "{} could not be made: {fault}", at.display())
       }
-      Unpublished::Unwritten(fault) => write!(to, "{fault}"),
-      Unpublished::NotAName(at) => {
-        write!(to, "{} is not a name git can be given", at.display())
-      }
-      Unpublished::InvalidPath(fault) => write!(to, "{fault}"),
-      Unpublished::Untracked(fault) => write!(to, "{fault}"),
+      Unpublished::InvalidPath(why) => write!(to, "{why}"),
+      Unpublished::Untracked(why) => write!(to, "{why}"),
+      Unpublished::Unwritten(why) => write!(to, "{why}"),
+      Unpublished::NotAName(at) => write!(to, "{} is not a name git can be given", at.display()),
       Unpublished::PrivacyCheckIncomplete => {
         to.write_str("The export privacy check did not finish.")
       }
@@ -142,7 +141,7 @@ fn run(publication: Publication) -> Result<ExitCode, Unpublished> {
       source
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty())
+        .reject(|line| line.is_empty())
         .map(|line| Watched {
           name: line.to_owned(),
           what: "an identifier from the private file",
@@ -173,41 +172,86 @@ impl From<bool> for EntryDisposition {
   }
 }
 
-fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
-  let held = match console_core_atomic_writes::LocalFiles::run(
+fn listed(
+  where_: &Path,
+) -> Result<Option<console_core_atomic_writes::filesystem::ReadDir>, Unpublished> {
+  match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_directory(where_),
   ) {
-    Ok(held) => held,
-    Err(_nothing_there) => return Ok(()),
+    Ok(held) => Ok(Some(held)),
+    Err(_nothing_there) => Ok(None),
+  }
+}
+
+fn delete_path(
+  entry: console_core_atomic_writes::filesystem::DirectoryEntry,
+) -> Result<(), Unpublished> {
+  let path = entry.path();
+  let what = entry
+    .file_type()
+    .map_err(|fault| Unpublished::Read(path.clone(), fault))?;
+
+  match DirectoryKind::from(what.is_dir()) {
+    DirectoryKind::Directory => {
+      LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(&path))
+    }
+    DirectoryKind::Other => console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&path),
+    ),
+  }
+  .map_err(|fault| Unpublished::Uncleared(path, fault))
+}
+
+fn remove_entry(
+  where_: &Path,
+  entry: std::io::Result<console_core_atomic_writes::filesystem::DirectoryEntry>,
+) -> Result<(), Unpublished> {
+  let entry_2 = entry.map_err(|fault| Unpublished::Read(where_.to_path_buf(), fault))?;
+  let name = entry_2.file_name();
+  let kept = KEPT
+    .iter()
+    .any(|keep| std::ffi::OsStr::new(keep) == name);
+
+  match EntryDisposition::from(kept) {
+    EntryDisposition::Retained => Ok(()),
+    EntryDisposition::Exported => delete_path(entry_2),
+  }
+}
+
+fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
+  let found = listed(where_)?;
+  let held = match found {
+    Some(held) => held,
+    None => return Ok(()),
   };
 
   for entry in held {
-    let entry_2 = entry.map_err(|fault| Unpublished::Read(where_.to_path_buf(), fault))?;
-    let name = entry_2.file_name();
-    let kept = KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name);
-
-    match EntryDisposition::from(kept) {
-      EntryDisposition::Retained => continue,
-      EntryDisposition::Exported => {}
-    }
-
-    let path = entry_2.path();
-    let what = entry_2
-      .file_type()
-      .map_err(|fault| Unpublished::Read(path.clone(), fault))?;
-
-    match DirectoryKind::from(what.is_dir()) {
-      DirectoryKind::Directory => LocalFiles::run(
-        console_core_atomic_writes::filesystem::remove_folder_tree(&path),
-      ),
-      DirectoryKind::Other => console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::remove_file(&path),
-      ),
-    }
-    .map_err(|fault| Unpublished::Uncleared(path.clone(), fault))?;
+    remove_entry(where_, entry)?;
   }
 
   Ok(())
+}
+
+fn place_forks(
+  repository: &Path,
+  where_: &Path,
+  carried: Vec<String>,
+) -> Result<(), Unpublished> {
+  for name in carried {
+    let relative = RelativePath::new(Path::new(&name)).map_err(Unpublished::InvalidPath)?;
+
+    carry(&repository.join(&relative), &where_.join(&relative))?;
+  }
+
+  Ok(())
+}
+
+fn write_papers(where_: &Path, written: &str) -> Result<(), Unpublished> {
+  let manifest = where_.join(console_repository::MARK);
+  write(&manifest, written)?;
+  write(&where_.join(papers::FORKS_AT), papers::FORKS)?;
+
+  write(&where_.join(papers::README_AT), papers::README)
 }
 
 fn publish(repository: &Path, where_: &Path) -> Result<(), Unpublished> {
@@ -219,22 +263,15 @@ fn publish(repository: &Path, where_: &Path) -> Result<(), Unpublished> {
   .map_err(|fault| Unpublished::Holding(where_.to_path_buf(), fault))?;
 
   let tracked = tracked_files(repository)?;
-
   let Ok(carried) = tree::binary_forks(tracked);
 
-  for name in carried {
-    let relative = RelativePath::new(Path::new(&name)).map_err(Unpublished::InvalidPath)?;
-
-    carry(&repository.join(&relative), &where_.join(&relative))?;
-  }
+  place_forks(repository, where_, carried)?;
 
   let manifest = where_.join(console_repository::MARK);
   let held = read(&manifest)?;
   let Ok(written) = tree::manifest(&held);
 
-  write(&manifest, &written)?;
-  write(&where_.join(papers::FORKS_AT), papers::FORKS)?;
-  write(&where_.join(papers::README_AT), papers::README)
+  write_papers(where_, &written)
 }
 
 fn carry(source: &Path, target: &Path) -> Result<(), Unpublished> {
@@ -264,60 +301,71 @@ fn carry(source: &Path, target: &Path) -> Result<(), Unpublished> {
   .map_err(Unpublished::Unwritten)
 }
 
-fn check(
-  repository: &Path,
-  where_: &Path,
-  export_only: Presence,
-  identifiers: Vec<Watched>,
-) -> Result<ExitCode, Unpublished> {
-  let report = privacy::scan(repository, where_, identifiers);
-  let report_2 = report?;
-  let privacy::Report { missing, findings } = report_2;
-
-  for said in &missing {
+fn say_missing(missing: &[String]) -> Result<(), Never> {
+  for said in missing {
     eprintln!("{said}");
   }
 
-  match missing.as_slice() {
+  match missing {
     [] => {}
     [_, ..] => {
       eprintln!("Export privacy check incomplete. Keep this copy local until the check passes.");
     }
   }
 
-  match findings.as_slice() {
-    [] => {}
+  Ok(())
+}
+
+fn list_findings(where_: &Path, findings: Vec<(PathBuf, &'static str)>) -> Result<(), Never> {
+  for (path, category) in findings {
+    let relative = match path.strip_prefix(where_) {
+      Ok(relative) => relative,
+      Err(_outside_the_copy) => path.as_path(),
+    };
+
+    eprintln!("  {} contains {category}", relative.display());
+  }
+
+  Ok(())
+}
+
+fn say_findings(
+  where_: &Path,
+  findings: Vec<(PathBuf, &'static str)>,
+) -> Result<Option<ExitCode>, Never> {
+  Ok(match findings.as_slice() {
+    [] => None,
     [_, ..] => {
       eprintln!("The export contains personal identifiers.");
+      let Ok(()) = list_findings(where_, findings);
 
-      for (path, category) in findings {
-        let relative = match path.strip_prefix(where_) {
-          Ok(relative) => relative,
-          Err(_outside_the_copy) => path.as_path(),
-        };
-
-        eprintln!("  {} contains {category}", relative.display());
-      }
-
-      return Ok(ExitCode::FAILURE);
+      Some(ExitCode::FAILURE)
     }
-  }
+  })
+}
 
-  match (export_only, missing.as_slice()) {
+fn after_privacy(export_only: Presence, missing: &[String]) -> Result<Option<ExitCode>, Never> {
+  Ok(match (export_only, missing) {
     (Presence::Present, []) => {
       println!("Export privacy check passed.");
-      return Ok(ExitCode::SUCCESS);
-    }
-    (Presence::Present, [_, ..]) => return Ok(ExitCode::FAILURE),
-    (Presence::Absent, []) => println!("Export privacy check passed."),
-    (Presence::Absent, [_, ..]) => {}
-  }
 
+      Some(ExitCode::SUCCESS)
+    }
+    (Presence::Present, [_, ..]) => Some(ExitCode::FAILURE),
+    (Presence::Absent, []) => {
+      println!("Export privacy check passed.");
+
+      None
+    }
+    (Presence::Absent, [_, ..]) => None,
+  })
+}
+
+fn build_and_test(repository: &Path, where_: &Path) -> Result<ExitCode, Never> {
   let where_it_builds = [(
     "CARGO_TARGET_DIR",
     repository.join("target/published").display().to_string(),
   )];
-
   let Ok(built) = ran(
     where_,
     Program::Cargo,
@@ -341,6 +389,33 @@ fn check(
     Passed::Yes => ExitCode::SUCCESS,
     Passed::No => ExitCode::FAILURE,
   })
+}
+
+fn check(
+  repository: &Path,
+  where_: &Path,
+  export_only: Presence,
+  identifiers: Vec<Watched>,
+) -> Result<ExitCode, Unpublished> {
+  let report = privacy::scan(repository, where_, identifiers);
+  let report_2 = report?;
+  let privacy::Report { missing, findings } = report_2;
+
+  let Ok(()) = say_missing(&missing);
+
+  match say_findings(where_, findings) {
+    Ok(Some(code)) => return Ok(code),
+    Ok(None) => {}
+  }
+
+  match after_privacy(export_only, missing.as_slice()) {
+    Ok(Some(code)) => return Ok(code),
+    Ok(None) => {}
+  }
+
+  let Ok(code) = build_and_test(repository, where_);
+
+  Ok(code)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -379,21 +454,83 @@ fn ran(
   )
 }
 
+fn descend(where_: &Path, holding: &Path) -> Result<Descend, Never> {
+  let at_the_copy = holding.parent() == Some(where_);
+  let kept_name = holding.file_name().is_some_and(|name| {
+    KEPT
+      .iter()
+      .any(|keep| std::ffi::OsStr::new(keep) == name)
+  });
+
+  Ok(match EntryDisposition::from(at_the_copy && kept_name) {
+    EntryDisposition::Retained => Descend::Past,
+    EntryDisposition::Exported => Descend::Into,
+  })
+}
+
+fn note_path(
+  said: &mut Vec<(PathBuf, &'static str)>,
+  path: &Path,
+  where_: &Path,
+  names: &[Watched],
+) -> Result<(), Never> {
+  let inside_the_copy = match path.strip_prefix(where_) {
+    Ok(inside_the_copy) => inside_the_copy,
+    Err(_outside_the_copy) => path,
+  };
+  let Ok(named) = names::leaks(inside_the_copy.as_os_str().as_encoded_bytes(), names);
+
+  match named {
+    Some(watched) => said.push((path.to_path_buf(), watched.what)),
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn readable(path: &Path) -> Result<Option<Vec<u8>>, Unpublished> {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(path),
+  ) {
+    Ok(bytes) => Ok(Some(bytes)),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::IsADirectory) {
+      ::core::cmp::Ordering::Equal => Ok(None),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(Unpublished::Read(path.to_path_buf(), fault))
+      }
+    },
+  }
+}
+
+fn note_bytes(
+  said: &mut Vec<(PathBuf, &'static str)>,
+  path: PathBuf,
+  names: &[Watched],
+) -> Result<(), Unpublished> {
+  let read = readable(&path)?;
+  let bytes = match read {
+    Some(bytes) => bytes,
+    None => return Ok(()),
+  };
+  let Ok(leaks) = names::leaks(&bytes, names);
+
+  match leaks {
+    Some(watched) => said.push((path, watched.what)),
+    None => {}
+  }
+
+  Ok(())
+}
+
 fn files_naming(
   where_: &Path,
   names: &[Watched],
 ) -> Result<Vec<(PathBuf, &'static str)>, Unpublished> {
   let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
     console_core_directory_listing::recursive(where_, |holding| {
-      let kept = holding.parent() == Some(where_)
-        && holding
-          .file_name()
-          .is_some_and(|name| KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name));
+      let Ok(answer) = descend(where_, holding);
 
-      match EntryDisposition::from(kept) {
-        EntryDisposition::Retained => Descend::Past,
-        EntryDisposition::Exported => Descend::Into,
-      }
+      answer
     }),
   );
   let mut said = Vec::new();
@@ -402,37 +539,12 @@ fn files_naming(
     let path =
       entry.map_err(|Unlisted { directory, fault }| Unpublished::Read(directory, fault))?;
 
-    let inside_the_copy = match path.strip_prefix(where_) {
-      Ok(inside_the_copy) => inside_the_copy,
-      Err(_outside_the_copy) => &path,
-    };
-    let Ok(named) = names::leaks(inside_the_copy.as_os_str().as_encoded_bytes(), names);
-
-    match named {
-      Some(watched) => said.push((path.clone(), watched.what)),
-      None => {}
-    }
-
-    let bytes = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&path),
-    ) {
-      Ok(bytes) => bytes,
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::IsADirectory) {
-        ::core::cmp::Ordering::Equal => continue,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          return Err(Unpublished::Read(path, fault));
-        }
-      },
-    };
-    let Ok(leaks) = names::leaks(&bytes, names);
-
-    match leaks {
-      Some(watched) => said.push((path, watched.what)),
-      None => {}
-    }
+    let Ok(()) = note_path(&mut said, &path, where_, names);
+    note_bytes(&mut said, path, names)?;
   }
 
   said.sort_by(|(one, _), (other, _)| one.cmp(other));
+
   Ok(said)
 }
 
@@ -494,15 +606,7 @@ mod tests {
     Ok(at)
   }
 
-  #[test]
-  fn every_file_and_every_path_in_the_copy_is_read_and_nothing_above_it()
-  -> Result<(), Box<dyn Error>> {
-    let copy = somewhere("walk")?;
-    let names = vec![Watched {
-      name: "ada".to_string(),
-      what: "someone",
-    }];
-
+  fn planted(copy: &Path) -> Result<(), Box<dyn Error>> {
     LocalFiles::run(console_core_atomic_writes::whole(
       &copy.join("clean.txt"),
       b"nothing of anyone",
@@ -519,11 +623,25 @@ mod tests {
       b"",
     ))?;
 
+    Ok(())
+  }
+
+  #[test]
+  fn every_file_and_every_path_in_the_copy_is_read_and_nothing_above_it()
+  -> Result<(), Box<dyn Error>> {
+    let copy = somewhere("walk")?;
+    let names = vec![Watched {
+      name: "ada".to_string(),
+      what: "someone",
+    }];
+
+    planted(&copy)?;
+
     let found = files_naming(&copy, &names)?;
     let said: Vec<String> = found
       .iter()
       .map(|(path, _)| match path.strip_prefix(&copy) {
-        Ok(inside) => inside.display().to_string(),
+        Ok(relative) => relative.display().to_string(),
         Err(_outside) => path.display().to_string(),
       })
       .collect();

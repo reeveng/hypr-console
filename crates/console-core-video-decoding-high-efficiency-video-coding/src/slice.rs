@@ -1,5 +1,6 @@
 //! NAL unit header (7.3.1.2) and slice segment header (7.3.6).
 
+use console_core_iteration::reject::*;
 use crate::decoder::ParameterSnapshot;
 use crate::error::{Result, ensure, invalid};
 use crate::mvpred::MotionList;
@@ -284,11 +285,11 @@ impl SliceHeader {
         .s0
         .iter()
         .chain(self.st_rps.s1.iter())
-        .filter(|e| e.1)
+        .reject(|e| !e.1)
         .count(),
     );
     let ::core::result::Result::Ok(lt) =
-      ::console_core_number_conversion::fixed_index(self.lt.iter().filter(|e| e.1).count());
+      ::console_core_number_conversion::fixed_index(self.lt.iter().reject(|e| !e.1).count());
 
     Ok({
       let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(

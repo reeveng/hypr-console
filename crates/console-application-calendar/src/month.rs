@@ -1,5 +1,6 @@
 //! Month navigation and current-day highlighting for the calendar panel.
 
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 pub use console_operating_system_calendar::{Grid, WEEK};
@@ -49,12 +50,12 @@ impl Month {
     Ok(
       match ::core::cmp::PartialOrd::partial_cmp(&(self.month), &(A_YEAR)) {
         Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Month {
-          year: self.year.saturating_add(1),
+          year: self.year.within_limits_add(1),
           month: THE_FIRST_MONTH,
         },
         Some(::core::cmp::Ordering::Less) | None => Month {
           year: self.year,
-          month: self.month.saturating_add(1),
+          month: self.month.within_limits_add(1),
         },
       },
     )
@@ -64,12 +65,12 @@ impl Month {
     Ok(
       match ::core::cmp::PartialOrd::partial_cmp(&(self.month), &(THE_FIRST_MONTH)) {
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Month {
-          year: self.year.saturating_sub(1),
+          year: self.year.within_limits_subtract(1),
           month: A_YEAR,
         },
         Some(::core::cmp::Ordering::Greater) | None => Month {
           year: self.year,
-          month: self.month.saturating_sub(1),
+          month: self.month.within_limits_subtract(1),
         },
       },
     )
@@ -78,7 +79,7 @@ impl Month {
   pub fn add_months(self, by: i32) -> Result<Self, Never> {
     let mut at = self;
 
-    for _month in 0..by.saturating_abs() {
+    for _month in 0..by.within_limits_absolute_value() {
       let Ok(stepped) = match ::core::cmp::PartialOrd::partial_cmp(&(by), &(0)) {
         Some(::core::cmp::Ordering::Greater) => at.after(),
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => at.before(),

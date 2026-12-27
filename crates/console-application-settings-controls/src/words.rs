@@ -9,7 +9,7 @@
 //! exists to stop.
 
 use console_core_localization::Localized;
-use console_status_bar::settings::SettingsTab;
+use console_panel_user_interface::settings::SettingsTab;
 
 pub enum Word {
   Sound,

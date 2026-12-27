@@ -3,6 +3,8 @@
 //! Parsing, analysis, SVG, ASCII, and export all need the same operation-scoped cancellation and
 //! deadline semantics. Their layout and output budgets remain adapter-owned.
 
+#[cfg(any(test, feature = "test-support"))]
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::fmt;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::AtomicU64;
@@ -492,7 +494,7 @@ impl OperationControl {
         self.state
             .successful_checkpoints_before_cancellation
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
-                (remaining != u64::MAX).then(|| remaining.saturating_sub(1))
+                (remaining != u64::MAX).then(|| remaining.within_limits_subtract(1))
             })
             .is_ok_and(|remaining| remaining == 0)
     }

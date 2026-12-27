@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::explicit_answers::{
   ActionReadiness, Alternatives, LowerBound, Minimum, PatternMatch, Requirements,
 };
@@ -374,14 +375,14 @@ struct StateMachineDriver {
 
 pub trait CollectGlyphs {
   #[doc = " For each valid index, read the value of type `T`."]
-  #[doc = " If `filter(&value)` returns true, insert the index into `set`."]
-  fn collect_glyphs_filtered<F>(&self, _set: &mut U32Set, _num_glyphs: u32, _filter: F)
+  #[doc = " Insert the index into `set` unless `reject(value)` is true."]
+  fn collect_glyphs_except<F>(&self, _set: &mut U32Set, _num_glyphs: u32, _reject: F)
   where
     F: Fn(u8) -> bool;
 }
 
 impl CollectGlyphs for aat::ClassSubtable<'_> {
-  fn collect_glyphs_filtered<F>(&self, set: &mut U32Set, _num_glyphs: u32, filter: F)
+  fn collect_glyphs_except<F>(&self, set: &mut U32Set, _num_glyphs: u32, reject: F)
   where
     F: Fn(u8) -> bool,
   {
@@ -398,7 +399,7 @@ impl CollectGlyphs for aat::ClassSubtable<'_> {
         migrated_value
       });
 
-      match PatternMatch::from(filter(*class)) {
+      match PatternMatch::from(!reject(*class)) {
         PatternMatch::Matched => {
           let Ok(_) = set.insert(gid);
         }
@@ -462,23 +463,23 @@ fn collect_initial_glyphs(
     }
   }
 
-  let filter = |class: u8| {
+  let reject = |class: u8| {
     let Ok(value) = classes.contains({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(class);
       migrated_value
     });
 
-    matches!(value, console_core_integer_sets::Presence::Present)
+    matches!(value, console_core_integer_sets::Presence::Absent)
   };
 
-  match PatternMatch::from(filter(aat::class::DELETED_GLYPH)) {
+  match PatternMatch::from(!reject(aat::class::DELETED_GLYPH)) {
     PatternMatch::Matched => {
       let Ok(_) = glyphs.insert(DELETED_GLYPH);
     }
     PatternMatch::Mismatched => {}
   }
 
-  class_table_3.collect_glyphs_filtered(glyphs, num_glyphs, filter);
+  class_table_3.collect_glyphs_except(glyphs, num_glyphs, reject);
 
   Ok(())
 }
@@ -530,8 +531,8 @@ fn apply_state_machine_kerning(
     let step_limit = c
       .buffer
       .len
-      .saturating_add(u64::from(extra))
-      .saturating_add(1);
+      .within_limits_add(u64::from(extra))
+      .within_limits_add(1);
 
     for step in 0..=step_limit {
       match Equality::from(step == step_limit) {
@@ -885,7 +886,7 @@ impl SimpleKerning for Subtable2<'_> {
     let last_glyphs = u32::wrapping_add(first_glyph, {
       let Ok(n_glyphs) = left_classes.n_glyphs();
       let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u32>(n_glyphs.saturating_sub(1));
+        console_core_number_conversion::wrapped::<_, u32>(n_glyphs.within_limits_subtract(1));
       migrated_value
     });
     let Ok(()) = first_set.insert_range((first_glyph)..=last_glyphs);
@@ -898,7 +899,7 @@ impl SimpleKerning for Subtable2<'_> {
     let last_glyphs_2 = u32::wrapping_add(first_glyph_2, {
       let Ok(n_glyphs) = right_classes.n_glyphs();
       let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u32>(n_glyphs.saturating_sub(1));
+        console_core_number_conversion::wrapped::<_, u32>(n_glyphs.within_limits_subtract(1));
       migrated_value
     });
     let Ok(()) = second_set.insert_range((first_glyph_2)..=last_glyphs_2);
@@ -915,7 +916,7 @@ impl SimpleKerning for Subtable3<'_> {
       0..=({
         let Ok(glyph_count) = self.glyph_count();
         let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(glyph_count.saturating_sub(1));
+          console_core_number_conversion::wrapped::<_, u32>(glyph_count.within_limits_subtract(1));
         migrated_value
       }),
     );
@@ -923,7 +924,7 @@ impl SimpleKerning for Subtable3<'_> {
       0..=({
         let Ok(glyph_count) = self.glyph_count();
         let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(glyph_count.saturating_sub(1));
+          console_core_number_conversion::wrapped::<_, u32>(glyph_count.within_limits_subtract(1));
         migrated_value
       }),
     );
@@ -1032,20 +1033,20 @@ pub(crate) fn adjust_pair(
       let left = positions.glyph_record_mut(first)?;
 
       match orientation {
-        Orientation::Horizontal => left.x_advance = left.x_advance.saturating_add(leading),
-        Orientation::Vertical => left.y_advance = left.y_advance.saturating_add(leading),
+        Orientation::Horizontal => left.x_advance = left.x_advance.within_limits_add(leading),
+        Orientation::Vertical => left.y_advance = left.y_advance.within_limits_add(leading),
       }
 
       let right = positions.glyph_record_mut(last)?;
 
       match orientation {
         Orientation::Horizontal => {
-          right.x_advance = right.x_advance.saturating_add(trailing);
-          right.x_offset = right.x_offset.saturating_add(trailing);
+          right.x_advance = right.x_advance.within_limits_add(trailing);
+          right.x_offset = right.x_offset.within_limits_add(trailing);
         }
         Orientation::Vertical => {
-          right.y_advance = right.y_advance.saturating_add(trailing);
-          right.y_offset = right.y_offset.saturating_add(trailing);
+          right.y_advance = right.y_advance.within_limits_add(trailing);
+          right.y_offset = right.y_offset.within_limits_add(trailing);
         }
       }
     }
@@ -1096,8 +1097,8 @@ pub(crate) fn adjust_state_position(
       }
 
       match orientation {
-        Orientation::Horizontal => pos.y_offset = pos.y_offset.saturating_add(amount),
-        Orientation::Vertical => pos.x_offset = pos.x_offset.saturating_add(amount),
+        Orientation::Horizontal => pos.y_offset = pos.y_offset.within_limits_add(amount),
+        Orientation::Vertical => pos.x_offset = pos.x_offset.within_limits_add(amount),
       }
 
       Ok(Presence::Present)
@@ -1106,13 +1107,13 @@ pub(crate) fn adjust_state_position(
     (KerningAxis::Along, Flag::Set) => {
       match orientation {
         Orientation::Horizontal => {
-          pos.x_advance = pos.x_advance.saturating_add(amount);
-          pos.x_offset = pos.x_offset.saturating_add(amount);
+          pos.x_advance = pos.x_advance.within_limits_add(amount);
+          pos.x_offset = pos.x_offset.within_limits_add(amount);
         }
         Orientation::Vertical => match pos.y_offset {
           0 => {
-            pos.y_advance = pos.y_advance.saturating_add(amount);
-            pos.y_offset = pos.y_offset.saturating_add(amount);
+            pos.y_advance = pos.y_advance.within_limits_add(amount);
+            pos.y_offset = pos.y_offset.within_limits_add(amount);
           }
           _ => {}
         },

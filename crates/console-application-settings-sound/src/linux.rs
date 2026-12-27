@@ -1,10 +1,12 @@
+use console_core_iteration::reject::*;
 use crate::playback::{MAX_GAIN, MIN_GAIN};
+use crate::preview::{Preview, VolumeChange};
 use crate::rocker;
-use crate::rocker::{preview, sound_server};
+use crate::rocker::sound_server;
 use crate::sound;
 use crate::sound::{VolumeStep, volume_argument};
 use crate::{Band, Playback, Sound, rows::SoundControls};
-use console_application_settings_controls::level::{Muted, Step, apply_step};
+use console_application_settings_controls::level::{Muted, Step};
 use console_application_settings_controls::rows::adjustment;
 use console_application_settings_controls::{Freshness, Linux, Reading};
 use console_core_audio_stream_contract::microphone::{Change, Input, Inputs, Microphones, Mute};
@@ -16,7 +18,7 @@ use console_panel_user_interface::before::{LocalObservations, keep, last, query}
 use console_panel_user_interface::page::{Handler, Level};
 use console_panel_user_interface::running::run_output;
 use console_sound_effects::SoundEffects;
-use std::{cmp::Ordering, io};
+use std::io;
 
 fn pactl(arguments: &[&str]) -> Result<String, Never> {
   console_panel_user_interface::running::background(run_output(Program::Pactl, arguments))
@@ -41,7 +43,7 @@ fn hush(target: sound::VolumeTarget) -> Result<Handler, Never> {
     let Ok(items) = of_kind(kind);
     let items_2: Vec<_> = items
       .iter()
-      .filter(|item| target.matches(item) == Ok(sound::TargetMatch::Selected))
+      .reject(|item| target.matches(item) != Ok(sound::TargetMatch::Selected))
       .collect();
     let mute = match Muted::from(items_2.iter().all(|item| item.mute == Muted::Yes)) {
       Muted::Yes => "0",
@@ -63,11 +65,6 @@ fn select_sound_output(name: &str) -> core::result::Result<(), console_core_neve
   };
 
   Ok(())
-}
-
-enum VolumeChange {
-  Applied,
-  Failed,
 }
 
 struct VolumeSetting<'a> {
@@ -103,40 +100,25 @@ fn turn_to(target: sound::VolumeTarget) -> Result<Level, Never> {
     let Ok(items) = of_kind(kind);
     let items_2: Vec<_> = items
       .iter()
-      .filter(|item| target.matches(item) == Ok(sound::TargetMatch::Selected))
+      .reject(|item| target.matches(item) != Ok(sound::TargetMatch::Selected))
       .collect();
     let Ok(level) = sound::loudest(&items_2);
-    let Ok(going) = apply_step(level, Step(step));
-
-    match going.cmp(&level) {
-      Ordering::Equal => return,
-      Ordering::Less | Ordering::Greater => {}
-    }
-
-    let Ok(volume) = sound::volume_argument(sound::VolumeStep {
-      from: level,
-      to: going,
-    });
+    let Ok(change) = VolumeStep::adjust(level, Step(step));
+    let adjustment = match change {
+      Some(adjustment) => adjustment,
+      None => return,
+    };
+    let Ok(volume) = volume_argument(adjustment);
 
     for item in items_2 {
-      let Ok(change) = set_volume(VolumeSetting {
+      let Ok(result) = set_volume(VolumeSetting {
         kind,
         index: item.index,
         volume: &volume,
       });
 
-      match (change, &target, item.mute) {
-        (VolumeChange::Applied, sound::VolumeTarget::Output(_), Muted::No) => {
-          let Ok(()) = crate::rocker::LocalPreview::run(preview(
-            &item.name,
-            Muted::No,
-            Some(i64::from(going)),
-          ));
-        }
-        (VolumeChange::Failed, _, _)
-        | (VolumeChange::Applied, sound::VolumeTarget::App(_), _)
-        | (VolumeChange::Applied, sound::VolumeTarget::Output(_), Muted::Yes) => {}
-      }
+      let Ok(plan) = Preview::slider(result, &target, item, adjustment.to);
+      let Ok(()) = rocker::LocalPreview::run(plan.play());
     }
   })
 }
@@ -148,12 +130,12 @@ fn reset_app_volumes(
     let Ok(playing) = of_kind("sink-input");
     let default = format!("{}%", sound::DEFAULT_APP_VOLUME);
 
-    for stream in playing.iter().filter(|stream| {
-      stream.node() == Ok(sound::AudioNode::Application)
-        && sound::adjusted(stream) == Ok(sound::StreamVolume::Adjusted)
-        && app.is_none_or(|filter| {
+    for stream in playing.iter().reject(|stream| {
+      stream.node() != Ok(sound::AudioNode::Application)
+        || sound::adjusted(stream) != Ok(sound::StreamVolume::Adjusted)
+        || app.is_some_and(|requested| {
           let Ok(identity) = stream.app();
-          &identity == filter
+          &identity != requested
         })
     }) {
       match set_volume(VolumeSetting {
@@ -228,17 +210,33 @@ fn report_leveling(
   response: io::Result<std::process::Output>,
 ) -> Result<(), Never> {
   match response {
-    Ok(output) => match output.status.code() {
-      Some(0) => {}
-      Some(_) | None => match std::str::from_utf8(&output.stderr) {
-        Ok(text) => console_core_logging::warn!("could not change {setting}: {}", text.trim()),
-        Err(fault) => console_core_logging::warn!(
-          "could not change {setting}: {} with invalid diagnostic text ({fault})",
-          output.status,
-        ),
-      },
-    },
+    Ok(output) => {
+      let Ok(()) = report_output(setting, &output);
+    }
     Err(fault) => console_core_logging::warn!("could not change {setting}: {fault}"),
+  }
+
+  Ok(())
+}
+
+fn report_output(setting: &str, output: &std::process::Output) -> Result<(), Never> {
+  match output.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
+      let Ok(()) = report_diagnostic(setting, output);
+    }
+  }
+
+  Ok(())
+}
+
+fn report_diagnostic(setting: &str, output: &std::process::Output) -> Result<(), Never> {
+  match std::str::from_utf8(&output.stderr) {
+    Ok(text) => console_core_logging::warn!("could not change {setting}: {}", text.trim()),
+    Err(fault) => console_core_logging::warn!(
+      "could not change {setting}: {} with invalid diagnostic text ({fault})",
+      output.status,
+    ),
   }
 
   Ok(())
@@ -306,6 +304,81 @@ fn key(band: Band) -> Result<&'static str, Never> {
   })
 }
 
+enum GainReport {
+  Missing,
+  Read(String),
+}
+
+fn gain_report(reading: Reading, key: &str) -> Result<GainReport, Never> {
+  Ok(match reading {
+    Reading::Cached => {
+      let Ok(previous) = LocalObservations::run(last(key));
+
+      GainReport::Read(previous)
+    }
+    Reading::Fresh => match LocalObservations::run(query(Program::Wpctl, &["settings", key])) {
+      Ok(value) => GainReport::Read(value),
+      Err(_unavailable) => GainReport::Missing,
+    },
+  })
+}
+
+fn remembered_gain(
+  reading: Reading,
+  key: &str,
+  report: GainReport,
+) -> Result<Option<i32>, Never> {
+  let text = match report {
+    GainReport::Missing => return Ok(None),
+    GainReport::Read(text) => text,
+  };
+  let Ok(value) = gain(&text);
+
+  match (reading, value) {
+    (Reading::Fresh, Some(_)) => {
+      let Ok(()) = LocalObservations::run(keep(key, text.as_bytes()));
+    }
+    (Reading::Fresh, None) | (Reading::Cached, _) => {}
+  }
+
+  Ok(value)
+}
+
+fn playing_now(freshness: Freshness) -> Result<Vec<sound::Thing>, Never> {
+  match freshness {
+    Freshness::Current => of_kind("sink-input"),
+    Freshness::Preview | Freshness::Unavailable => Ok(Vec::new()),
+  }
+}
+
+fn settings_for(freshness: Freshness) -> Result<Reading, Never> {
+  Ok(match freshness {
+    Freshness::Current => Reading::Fresh,
+    Freshness::Preview | Freshness::Unavailable => Reading::Cached,
+  })
+}
+
+fn bypassed_now(
+  playing: &[sound::Thing],
+  leveling: Option<Switch>,
+) -> Result<Option<std::collections::BTreeSet<String>>, Never> {
+  Ok(match (playing, leveling) {
+    ([], _) | (_, None) => None,
+    ([_, ..], Some(Switch::On | Switch::Off)) => {
+      let Ok(found) = bypassed_metadata();
+
+      found
+    }
+  })
+}
+
+fn bypassed_metadata() -> Result<Option<std::collections::BTreeSet<String>>, Never> {
+  match LocalObservations::run(query(Program::PwMetadata, &["-n", sound::APP_LEVELING, "0"])) {
+    Ok(metadata) => sound::bypassed_apps(&metadata),
+    Err(_unavailable) => Ok(None),
+  }
+}
+
 fn setting(reading: Reading, key: &str) -> Result<String, Never> {
   match reading {
     Reading::Fresh => match LocalObservations::run(query(Program::Wpctl, &["settings", key])) {
@@ -328,8 +401,8 @@ impl crate::MicrophoneSettings for Linux {
 }
 
 impl Sound for Linux {
-  fn changed(line: &str) -> Result<console_events::again::Worth, Never> {
-    console_events::again::mixer(line)
+  fn changed(line: &str) -> Result<console_events_client::again::Worth, Never> {
+    console_events_client::again::mixer(line)
   }
 
   fn effects() -> Result<SoundEffects, Never> {
@@ -359,26 +432,9 @@ impl Sound for Linux {
 
   fn gain(reading: Reading, band: Band) -> Result<Option<i32>, Never> {
     let Ok(key) = key(band);
-    let report = match reading {
-      Reading::Cached => {
-        let Ok(previous) = LocalObservations::run(last(key));
-        previous
-      }
-      Reading::Fresh => match LocalObservations::run(query(Program::Wpctl, &["settings", key])) {
-        Ok(value) => value,
-        Err(_unavailable) => return Ok(None),
-      },
-    };
-    let Ok(value) = gain(&report);
+    let Ok(report) = gain_report(reading, key);
 
-    match (reading, value) {
-      (Reading::Fresh, Some(_)) => {
-        let Ok(()) = LocalObservations::run(keep(key, report.as_bytes()));
-      }
-      (Reading::Fresh, None) | (Reading::Cached, _) => {}
-    }
-
-    Ok(value)
+    remembered_gain(reading, key, report)
   }
 
   fn set_gain(band: Band, value: i32) -> Result<(), Never> {
@@ -393,33 +449,13 @@ impl Sound for Linux {
   fn playback(reading: Reading) -> Result<Playback, Never> {
     let Ok((freshness, (outputs, selected))) =
       reading.snapshot("audio outputs", current_outputs, cached_outputs);
-    let Ok(playing) = match freshness {
-      Freshness::Current => of_kind("sink-input"),
-      Freshness::Preview | Freshness::Unavailable => Ok(Vec::new()),
-    };
-    let settings = match freshness {
-      Freshness::Current => Reading::Fresh,
-      Freshness::Preview | Freshness::Unavailable => Reading::Cached,
-    };
+    let Ok(playing) = playing_now(freshness);
+    let Ok(settings) = settings_for(freshness);
     let Ok(report) = setting(settings, sound::AUTOMATIC_LEVELING);
     let Ok(leveling) = sound::automatic_leveling(&report);
     let Ok(mode) = setting(settings, sound::NIGHT_MODE);
     let Ok(night) = sound::automatic_leveling(&mode);
-    let bypassed = match (playing.as_slice(), leveling) {
-      ([], _) | ([_, ..], None) => None,
-      ([_, ..], Some(Switch::On | Switch::Off)) => {
-        match LocalObservations::run(query(
-          Program::PwMetadata,
-          &["-n", sound::APP_LEVELING, "0"],
-        )) {
-          Ok(metadata) => {
-            let Ok(bypassed) = sound::bypassed_apps(&metadata);
-            bypassed
-          }
-          Err(_unavailable) => None,
-        }
-      }
-    };
+    let Ok(bypassed) = bypassed_now(&playing, leveling);
     let controls = SoundControls {
       select: (|explicit_argument_0| {
         let Ok(explicit_value) = select_sound_output(explicit_argument_0);
@@ -447,6 +483,35 @@ impl Sound for Linux {
   }
 }
 
+fn fresh_inputs() -> io::Result<Inputs> {
+  let (report, default) = LocalObservations::run(
+    query(Program::Pactl, &["-f", "json", "list", "sources"])
+      .zip(query(Program::Pactl, &["get-default-source"])),
+  )?;
+  let devices = sound::decode(&report)?;
+  let Ok(((), ())) = LocalObservations::run(
+    keep(SOURCES, report.as_bytes()).zip(keep(MICROPHONE, default.as_bytes())),
+  );
+  let Ok(inputs) = input_devices(&devices, &default);
+
+  Ok(inputs)
+}
+
+fn cached_inputs() -> io::Result<Inputs> {
+  let Ok((report, default)) = LocalObservations::run(last(SOURCES).zip(last(MICROPHONE)));
+  let devices = cached_devices(&report)?;
+  let Ok(inputs) = input_devices(&devices, &default);
+
+  Ok(inputs)
+}
+
+fn cached_devices(report: &str) -> io::Result<Vec<sound::Thing>> {
+  match report {
+    "" => Ok(Vec::new()),
+    cached => sound::decode(cached),
+  }
+}
+
 fn reported_level(report: String) -> io::Result<i32> {
   let Ok(percent) = rocker::level(&report);
   let Ok(value) = rocker::value(percent);
@@ -462,27 +527,8 @@ impl Microphones for LinuxInputs {
 
   fn inputs(&mut self) -> io::Result<Inputs> {
     match self.0 {
-      Reading::Fresh => {
-        let (report, default) = LocalObservations::run(
-          query(Program::Pactl, &["-f", "json", "list", "sources"])
-            .zip(query(Program::Pactl, &["get-default-source"])),
-        )?;
-        let devices = sound::decode(&report)?;
-        let Ok(((), ())) = LocalObservations::run(
-          keep(SOURCES, report.as_bytes()).zip(keep(MICROPHONE, default.as_bytes())),
-        );
-        let Ok(inputs) = input_devices(&devices, &default);
-        Ok(inputs)
-      }
-      Reading::Cached => {
-        let Ok((report, default)) = LocalObservations::run(last(SOURCES).zip(last(MICROPHONE)));
-        let devices = match report.as_str() {
-          "" => Vec::new(),
-          cached => sound::decode(cached)?,
-        };
-        let Ok(inputs) = input_devices(&devices, &default);
-        Ok(inputs)
-      }
+      Reading::Fresh => fresh_inputs(),
+      Reading::Cached => cached_inputs(),
     }
   }
 

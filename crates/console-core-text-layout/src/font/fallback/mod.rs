@@ -1,7 +1,9 @@
+use console_core_iteration::reject::*;
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_database::Family;
 use console_core_writing_scripts::Script;
@@ -51,8 +53,8 @@ impl Fallbacks {
     let mut lists = Vec::with_capacity(
       common
         .len()
-        .saturating_add(forbidden.len())
-        .saturating_add(scripts.len()),
+        .within_limits_add(forbidden.len())
+        .within_limits_add(scripts.len()),
     );
     let Ok(common_fallback_range) = Self::appended(&mut lists, common);
     let Ok(forbidden_fallback_range) = Self::appended(&mut lists, forbidden);
@@ -82,13 +84,12 @@ impl Fallbacks {
     self.lists.reserve(scripts.len());
 
     for &script in scripts {
-      match Membership::from(self.script_fallback_ranges.contains_key(&script)) {
-        Membership::Included => {}
-        Membership::Excluded => {
+      match self.script_fallback_ranges.entry(script) {
+        std::collections::hash_map::Entry::Occupied(_) => {}
+        std::collections::hash_map::Entry::Vacant(slot) => {
           let names = fallbacks.script_fallback(script, &self.locale);
           let Ok(range) = Self::appended(&mut self.lists, names);
-
-          self.script_fallback_ranges.insert(script, range);
+          slot.insert(range);
         }
       }
     }
@@ -204,6 +205,12 @@ pub struct MonospaceFallbackInfo {
 }
 
 #[derive(Debug)]
+enum Search {
+  Active,
+  Exhausted,
+}
+
+#[derive(Debug)]
 pub struct FontFallbackIter<'a> {
   font_system: &'a mut FontSystem,
   font_match_keys: &'a [FontMatchKey],
@@ -214,19 +221,31 @@ pub struct FontFallbackIter<'a> {
   script_i: (u32, u32),
   common_i: u32,
   other_i: u32,
-  end: bool,
+  search: Search,
   ideal_weight: console_core_font_database::Weight,
 }
 
+#[derive(Debug)]
+pub struct FontFallbackRequest<'a> {
+  pub font_system: &'a mut FontSystem,
+  pub font_match_keys: &'a [FontMatchKey],
+  pub default_families: &'a [&'a Family<'a>],
+  pub scripts: &'a [Script],
+  pub word: &'a str,
+  pub ideal_weight: console_core_font_database::Weight,
+}
+
 impl<'a> FontFallbackIter<'a> {
-  pub fn new(
-    font_system: &'a mut FontSystem,
-    font_match_keys: &'a [FontMatchKey],
-    default_families: &'a [&'a Family<'a>],
-    scripts: &'a [Script],
-    word: &'a str,
-    ideal_weight: console_core_font_database::Weight,
-  ) -> Result<Self, console_core_never::Never> {
+  pub fn new(request: FontFallbackRequest<'a>) -> Result<Self, console_core_never::Never> {
+    let FontFallbackRequest {
+      font_system,
+      font_match_keys,
+      default_families,
+      scripts,
+      word,
+      ideal_weight,
+    } = request;
+
     {
       let Ok(()) = font_system
         .fallbacks
@@ -243,61 +262,73 @@ impl<'a> FontFallbackIter<'a> {
         script_i: (0, 0),
         common_i: 0,
         other_i: 0,
-        end: false,
+        search: Search::Active,
         ideal_weight,
       })
     }
   }
 
   pub fn check_missing(&self, word: &str) -> Result<(), console_core_never::Never> {
-    let Ok(locale) = self.font_system.locale();
-
-    match (
-      self.end,
-      self.other_i,
-      self.scripts.is_empty(),
-      self.common_i,
-    ) {
-      (true, _, _, _) => {
+    match self.search {
+      Search::Exhausted => {
+        let Ok(locale) = self.font_system.locale();
         missing_warn!(
           "Failed to find any fallback for {:?} locale '{}': '{}'",
           self.scripts,
           locale,
           word
         );
+
+        Ok(())
       }
-      (false, 1.., _, _) => {
-        let Ok(previous) = console_core_number_conversion::index(self.other_i.saturating_sub(1));
-        let key = match self.font_match_keys.get(previous) {
-          Some(key) => key,
-          None => return Ok(()),
-        };
-        let Ok(face) = self.face_name(key.id);
-        missing_warn!(
-          "Failed to find preset fallback for {:?} locale '{}', used '{}': '{}'",
-          self.scripts,
-          locale,
-          face,
-          word
-        );
-      }
-      (false, 0, false, 1..) => {
-        let Ok(families) = self.font_system.fallbacks.common_fallback();
-        let Ok(previous) = console_core_number_conversion::index(self.common_i.saturating_sub(1));
-        let family = match families.get(previous) {
-          Some(family) => family,
-          None => return Ok(()),
-        };
-        missing_warn!(
-          "Failed to find script fallback for {:?} locale '{}', used '{}': '{}'",
-          self.scripts,
-          locale,
-          family,
-          word
-        );
-      }
-      (false, 0, true, _) | (false, 0, false, 0) => {}
+      Search::Active => self.check_missing_progress(word),
     }
+  }
+
+  fn check_missing_progress(&self, word: &str) -> Result<(), console_core_never::Never> {
+    match (self.other_i, self.scripts.is_empty(), self.common_i) {
+      (1.., _, _) => self.warn_preset_fallback(word),
+      (0, false, 1..) => self.warn_script_fallback(word),
+      (0, true, _) | (0, false, 0) => Ok(()),
+    }
+  }
+
+  fn warn_preset_fallback(&self, word: &str) -> Result<(), console_core_never::Never> {
+    let Ok(previous) =
+      console_core_number_conversion::index(self.other_i.within_limits_subtract(1));
+    let key = match self.font_match_keys.get(previous) {
+      Some(key) => key,
+      None => return Ok(()),
+    };
+    let Ok(face) = self.face_name(key.id);
+    let Ok(locale) = self.font_system.locale();
+    missing_warn!(
+      "Failed to find preset fallback for {:?} locale '{}', used '{}': '{}'",
+      self.scripts,
+      locale,
+      face,
+      word
+    );
+
+    Ok(())
+  }
+
+  fn warn_script_fallback(&self, word: &str) -> Result<(), console_core_never::Never> {
+    let Ok(families) = self.font_system.fallbacks.common_fallback();
+    let Ok(previous) =
+      console_core_number_conversion::index(self.common_i.within_limits_subtract(1));
+    let family = match families.get(previous) {
+      Some(family) => family,
+      None => return Ok(()),
+    };
+    let Ok(locale) = self.font_system.locale();
+    missing_warn!(
+      "Failed to find script fallback for {:?} locale '{}', used '{}': '{}'",
+      self.scripts,
+      locale,
+      family,
+      word
+    );
 
     Ok(())
   }
@@ -341,7 +372,10 @@ impl<'a> FontFallbackIter<'a> {
   fn default_font_match_key(&self) -> Result<Option<&FontMatchKey>, console_core_never::Never> {
     {
       let default_family = *(match (self.default_families).get(
-        match console_core_number_conversion::index(u32::saturating_sub(self.default_i, 1)) {
+        match console_core_number_conversion::index(u32::within_limits_subtract(
+          self.default_i,
+          1,
+        )) {
           Ok(position) => position,
         },
       ) {
@@ -355,7 +389,7 @@ impl<'a> FontFallbackIter<'a> {
         self
           .font_match_keys
           .iter()
-          .filter(|m_key| m_key.font_weight_diff == 0 || m_key.variable_weight_match)
+          .reject(|m_key| m_key.font_weight_diff != 0 && !m_key.variable_weight_match)
           .find(|m_key| {
             let Ok(face_contains_family) =
               self.face_contains_family(m_key.id, default_family_name);
@@ -373,32 +407,45 @@ impl<'a> FontFallbackIter<'a> {
     let Ok(queued) = self.pop_monospace();
 
     match queued {
-      Some(font) => return Ok(Some(font)),
-      None => {}
+      Some(font) => Ok(Some(font)),
+      None => self.next_after_monospace(fallbacks),
     }
+  }
 
+  fn next_after_monospace(
+    &mut self,
+    fallbacks: &Fallbacks,
+  ) -> Result<Option<<Self as Iterator>::Item>, console_core_never::Never> {
     let Ok(preferred) = self.next_default();
 
     match preferred {
-      Some(font) => return Ok(Some(font)),
-      None => {}
+      Some(font) => Ok(Some(font)),
+      None => self.next_after_default(fallbacks),
     }
+  }
 
+  fn next_after_default(
+    &mut self,
+    fallbacks: &Fallbacks,
+  ) -> Result<Option<<Self as Iterator>::Item>, console_core_never::Never> {
     let Ok(script) = self.next_script(fallbacks);
 
     match script {
-      Some(font) => return Ok(Some(font)),
-      None => {}
+      Some(font) => Ok(Some(font)),
+      None => self.next_after_script(fallbacks),
     }
+  }
 
+  fn next_after_script(
+    &mut self,
+    fallbacks: &Fallbacks,
+  ) -> Result<Option<<Self as Iterator>::Item>, console_core_never::Never> {
     let Ok(common) = self.next_common(fallbacks);
 
     match common {
-      Some(font) => return Ok(Some(font)),
-      None => {}
+      Some(font) => Ok(Some(font)),
+      None => self.next_other(fallbacks),
     }
-
-    self.next_other(fallbacks)
   }
 
   fn pop_monospace(
@@ -417,36 +464,72 @@ impl<'a> FontFallbackIter<'a> {
       console_core_number_conversion::fitted::<_, u32>(self.default_families.len());
 
     for _ in self.default_i..length {
-      let Ok(index) = console_core_number_conversion::index(self.default_i);
-      let family = match self.default_families.get(index) {
-        Some(family) => family,
-        None => return Ok(None),
-      };
-      self.default_i = self.default_i.saturating_add(1);
-      let Ok(candidate) = self.default_font_match_key();
-      let preferred = candidate.copied();
+      let Ok(found) = self.next_default_family();
 
-      match (**family == Family::Monospace, preferred) {
-        (false, None) => {
-          missing_warn!(
-            "No default font match for {family:?} at weight {}",
-            self.ideal_weight.0
-          );
-          return Ok(None);
-        }
-        (false, Some(key)) => return self.font_system.get_font(key.id, self.ideal_weight),
-        (true, _) => {}
-      }
-
-      let Ok(monospace) = self.next_monospace(preferred);
-
-      match monospace {
-        Some(font) => return Ok(Some(font)),
-        None => {}
+      match found {
+        NextDefault::Font(font) => return Ok(Some(font)),
+        NextDefault::Missing => return Ok(None),
+        NextDefault::Continue => {}
       }
     }
 
     Ok(None)
+  }
+
+  fn next_default_family(
+    &mut self,
+  ) -> Result<NextDefault<<Self as Iterator>::Item>, console_core_never::Never> {
+    let Ok(index) = console_core_number_conversion::index(self.default_i);
+    let family = match self.default_families.get(index) {
+      Some(family) => family,
+      None => return Ok(NextDefault::Missing),
+    };
+    self.default_i = self.default_i.within_limits_add(1);
+    let Ok(candidate) = self.default_font_match_key();
+    let preferred = candidate.copied();
+
+    match **family {
+      Family::Monospace => self.next_default_monospace(preferred),
+      Family::Name(_) | Family::Serif | Family::SansSerif | Family::Cursive | Family::Fantasy => {
+        self.next_default_proportional(family, preferred)
+      }
+    }
+  }
+
+  fn next_default_proportional(
+    &mut self,
+    family: &Family<'_>,
+    preferred: Option<FontMatchKey>,
+  ) -> Result<NextDefault<<Self as Iterator>::Item>, console_core_never::Never> {
+    match preferred {
+      None => {
+        missing_warn!(
+          "No default font match for {family:?} at weight {}",
+          self.ideal_weight.0
+        );
+        Ok(NextDefault::Missing)
+      }
+      Some(key) => {
+        let Ok(font) = self.font_system.get_font(key.id, self.ideal_weight);
+
+        Ok(match font {
+          Some(font_2) => NextDefault::Font(font_2),
+          None => NextDefault::Missing,
+        })
+      }
+    }
+  }
+
+  fn next_default_monospace(
+    &mut self,
+    preferred: Option<FontMatchKey>,
+  ) -> Result<NextDefault<<Self as Iterator>::Item>, console_core_never::Never> {
+    let Ok(monospace) = self.next_monospace(preferred);
+
+    Ok(match monospace {
+      Some(font) => NextDefault::Font(font),
+      None => NextDefault::Continue,
+    })
   }
 
   fn preferred_monospace(
@@ -490,35 +573,56 @@ impl<'a> FontFallbackIter<'a> {
     let default_id = preferred.map(|key| key.id);
 
     for &key in self.font_match_keys.iter() {
-      match Equality::from(Some(key.id) == default_id) {
-        Equality::Equal => continue,
-        Equality::Unequal => {}
-      }
-
-      let Ok(spacing) = monospace_spacing(self.font_system, &scripts, key.id);
-
-      match spacing {
-        crate::Spacing::Proportional => continue,
-        crate::Spacing::Monospaced => {}
-      }
-
-      let Ok(candidate) = monospace_info(
-        self.font_system,
-        key,
-        self.word,
-        self.ideal_weight,
-        word_size,
-      );
-
-      match candidate {
-        Some(info) => {
-          let Ok(()) = queue_monospace(self.font_system, info);
-        }
-        None => {}
-      }
+      let Ok(()) = self.consider_monospace_key(key, default_id, &scripts, word_size);
     }
 
     self.pop_monospace()
+  }
+
+  fn consider_monospace_key(
+    &mut self,
+    key: FontMatchKey,
+    default_id: Option<console_core_font_database::ID>,
+    scripts: &[console_core_font_database::ID],
+    word_size: u32,
+  ) -> Result<(), console_core_never::Never> {
+    match Equality::from(Some(key.id) == default_id) {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => self.consider_monospaced_key(key, scripts, word_size),
+    }
+  }
+
+  fn consider_monospaced_key(
+    &mut self,
+    key: FontMatchKey,
+    scripts: &[console_core_font_database::ID],
+    word_size: u32,
+  ) -> Result<(), console_core_never::Never> {
+    let Ok(spacing) = monospace_spacing(self.font_system, scripts, key.id);
+
+    match spacing {
+      crate::Spacing::Proportional => Ok(()),
+      crate::Spacing::Monospaced => self.queue_monospaced_candidate(key, word_size),
+    }
+  }
+
+  fn queue_monospaced_candidate(
+    &mut self,
+    key: FontMatchKey,
+    word_size: u32,
+  ) -> Result<(), console_core_never::Never> {
+    let Ok(candidate) = monospace_info(
+      self.font_system,
+      key,
+      self.word,
+      self.ideal_weight,
+      word_size,
+    );
+
+    match candidate {
+      Some(info) => queue_monospace(self.font_system, info),
+      None => Ok(()),
+    }
   }
 
   fn covering_default(
@@ -539,7 +643,7 @@ impl<'a> FontFallbackIter<'a> {
   fn script_monospace_ids(
     &self,
   ) -> Result<Vec<console_core_font_database::ID>, console_core_never::Never> {
-    let scripts = self.scripts.iter().filter_map(|script| {
+    let scripts = self.scripts.iter().flat_map(|script| {
       let Ok(short_name) = script.short_name();
       let lower = short_name.to_lowercase();
 
@@ -562,34 +666,63 @@ impl<'a> FontFallbackIter<'a> {
     let Ok(count) = console_core_number_conversion::fitted::<_, u32>(self.scripts.len());
 
     for _ in self.script_i.0..count {
-      let Ok(index) = console_core_number_conversion::index(self.script_i.0);
-      let script = match self.scripts.get(index) {
-        Some(&script) => script,
-        None => return Ok(None),
-      };
-      let Ok(families) = fallbacks.script_fallback(script);
-      let Ok(start) = console_core_number_conversion::index(self.script_i.1);
+      let Ok(found) = self.next_script_families(fallbacks);
 
-      for &family in families.iter().skip(start) {
-        self.script_i.1 = self.script_i.1.saturating_add(1);
-        let Ok(candidate) = self.first_in_family(family);
+      match found {
+        Some(font) => return Ok(Some(font)),
+        None => {}
+      }
+    }
 
-        match candidate {
-          Some(font) => return Ok(Some(font)),
-          None => {}
-        }
+    Ok(None)
+  }
 
+  fn next_script_families(
+    &mut self,
+    fallbacks: &Fallbacks,
+  ) -> Result<Option<<Self as Iterator>::Item>, console_core_never::Never> {
+    let Ok(index) = console_core_number_conversion::index(self.script_i.0);
+    let script = match self.scripts.get(index) {
+      Some(&script) => script,
+      None => return Ok(None),
+    };
+    let Ok(families) = fallbacks.script_fallback(script);
+    let Ok(start) = console_core_number_conversion::index(self.script_i.1);
+
+    for &family in families.iter().skip(start) {
+      let Ok(candidate) = self.next_script_family(family, script);
+
+      match candidate {
+        Some(font) => return Ok(Some(font)),
+        None => {}
+      }
+    }
+
+    self.script_i.0 = self.script_i.0.within_limits_add(1);
+    self.script_i.1 = 0;
+
+    Ok(None)
+  }
+
+  fn next_script_family(
+    &mut self,
+    family: &str,
+    script: Script,
+  ) -> Result<Option<<Self as Iterator>::Item>, console_core_never::Never> {
+    self.script_i.1 = self.script_i.1.within_limits_add(1);
+    let Ok(candidate) = self.first_in_family(family);
+
+    match candidate {
+      Some(font) => Ok(Some(font)),
+      None => {
         let Ok(locale) = self.font_system.locale();
         console_core_logging::debug!(
           "failed to find family '{family}' for script {script:?} and locale '{locale}'"
         );
+
+        Ok(None)
       }
-
-      self.script_i.0 = self.script_i.0.saturating_add(1);
-      self.script_i.1 = 0;
     }
-
-    Ok(None)
   }
 
   fn next_common(
@@ -600,7 +733,7 @@ impl<'a> FontFallbackIter<'a> {
     let Ok(start) = console_core_number_conversion::index(self.common_i);
 
     for &family in families.iter().skip(start) {
-      self.common_i = self.common_i.saturating_add(1);
+      self.common_i = self.common_i.within_limits_add(1);
       let Ok(candidate) = self.first_in_family(family);
 
       match candidate {
@@ -619,17 +752,10 @@ impl<'a> FontFallbackIter<'a> {
     let candidates = self
       .font_match_keys
       .iter()
-      .filter(|key| key.font_weight_diff == 0 || key.variable_weight_match);
+      .reject(|key| key.font_weight_diff != 0 && !key.variable_weight_match);
 
     for key in candidates {
-      let Ok(contains) = self.face_contains_family(key.id, family);
-
-      match contains {
-        crate::Presence::Present => {}
-        crate::Presence::Absent => continue,
-      }
-
-      let Ok(candidate) = self.font_system.get_font(key.id, self.ideal_weight);
+      let Ok(candidate) = self.family_candidate(key, family);
 
       match candidate {
         Some(font) => return Ok(Some(font)),
@@ -638,6 +764,19 @@ impl<'a> FontFallbackIter<'a> {
     }
 
     Ok(None)
+  }
+
+  fn family_candidate(
+    &mut self,
+    key: &FontMatchKey,
+    family: &str,
+  ) -> Result<Option<<Self as Iterator>::Item>, console_core_never::Never> {
+    let Ok(contains) = self.face_contains_family(key.id, family);
+
+    match contains {
+      crate::Presence::Present => self.font_system.get_font(key.id, self.ideal_weight),
+      crate::Presence::Absent => Ok(None),
+    }
   }
 
   fn next_other(
@@ -649,7 +788,7 @@ impl<'a> FontFallbackIter<'a> {
 
     for key in self.font_match_keys.iter().skip(start) {
       let id = key.id;
-      self.other_i = self.other_i.saturating_add(1);
+      self.other_i = self.other_i.within_limits_add(1);
       let eligible = forbidden
         .iter()
         .all(|family| self.face_contains_family(id, family) == Ok(crate::Presence::Absent));
@@ -667,7 +806,7 @@ impl<'a> FontFallbackIter<'a> {
       }
     }
 
-    self.end = true;
+    self.search = Search::Exhausted;
 
     Ok(None)
   }
@@ -684,7 +823,7 @@ fn monospace_info(
 
   Ok(supported.map(|known| MonospaceFallbackInfo {
     font_weight_diff: Some(key.font_weight_diff),
-    codepoint_non_matches: Some(word_size.saturating_sub(known)),
+    codepoint_non_matches: Some(word_size.within_limits_subtract(known)),
     font_weight: key.font_weight,
     id: key.id,
   }))
@@ -750,16 +889,8 @@ impl Iterator for FontFallbackIter<'_> {
   }
 }
 
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
+enum NextDefault<T> {
+  Font(T),
+  Missing,
+  Continue,
 }

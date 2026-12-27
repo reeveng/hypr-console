@@ -4,6 +4,8 @@
 //! rather than beside the code. Everything that can be decided from a string
 //! alone is tested next to the function that decides it.
 
+use console_core_iteration::reject::*;
+
 mod reading;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -168,6 +170,9 @@ fn doctor_is_listed_in_help_and_checks_paths_without_a_manifest() -> Result<(), 
   let command_help = String::from_utf8(commands.stdout)?;
   assert!(commands.status.success());
   assert!(command_help.contains("doctor"));
+  assert!(command_help.contains("update"));
+  assert!(command_help.contains("console-update"));
+  assert!(command_help.contains("brightness"));
 
   let help = console(&["doctor", "--help"])?;
   let profile_help = String::from_utf8(help.stdout)?;
@@ -275,7 +280,7 @@ fn every((under, ending): (&str, &str)) -> Result<Vec<PathBuf>, Failure> {
   Ok(
     carried
       .into_iter()
-      .filter(|(_, live)| live.contains(under) && live.ends_with(ending))
+      .reject(|(_, live)| !live.contains(under) || !live.ends_with(ending))
       .map(|(path, _)| path)
       .collect(),
   )
@@ -298,11 +303,11 @@ fn named_by(unit: &str) -> Result<Vec<String>, Never> {
   Ok(
     unit
       .lines()
-      .filter_map(|line| line.split_once('='))
-      .filter(|(key, _)| key.starts_with("Exec"))
+      .flat_map(|line| line.split_once('='))
+      .reject(|(key, _)| !key.starts_with("Exec"))
       .flat_map(|(_, command)| command.split_whitespace())
       .map(|word| word.trim_start_matches(['-', '@', ':', '+', '!']))
-      .filter(|word| word.starts_with('/'))
+      .reject(|word| !word.starts_with('/'))
       .map(str::to_owned)
       .collect(),
   )
@@ -412,7 +417,7 @@ fn the_paper_service_sets_a_ground_and_paints_no_picture_of_its_own() -> Result<
   let held = read("files/etc/systemd/user/console-paper.service")?;
   let sets = held
     .lines()
-    .filter(|line| line.starts_with("ExecStart="))
+    .reject(|line| !line.starts_with("ExecStart="))
     .collect::<Vec<_>>();
 
   assert!(
@@ -435,7 +440,7 @@ fn the_keyboard_follows_nothing_because_it_takes_the_devices_itself() -> Result<
   let held = read("files/etc/systemd/user/console-input-keyboard.service")?;
   let ordered: Vec<&str> = held
     .lines()
-    .filter(|line| line.starts_with("After=") || line.starts_with("Requires="))
+    .reject(|line| !line.starts_with("After=") && !line.starts_with("Requires="))
     .collect();
 
   assert!(
@@ -549,7 +554,8 @@ fn every_file_the_manifest_lists_is_in_the_tree() -> Result<(), Failure> {
 
   for path in listed {
     let relative = LiveFile::parse(&path)?;
-    let installed = files.join(relative);
+    let Ok(source_path) = relative.source_path();
+    let installed = files.join(source_path);
     let metadata = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::metadata(&installed),
     )
@@ -565,7 +571,12 @@ fn every_file_the_manifest_lists_is_in_the_tree() -> Result<(), Failure> {
 fn every_file_in_the_tree_is_listed() -> Result<(), Failure> {
   let manifest = manifest()?;
   let files = section(&manifest, Section::Files)?;
-  let listed: BTreeSet<String> = files.into_iter().collect();
+  let mut listed = BTreeSet::new();
+  for path in files {
+    let relative = LiveFile::parse(&path)?;
+    let Ok(source_path) = relative.source_path();
+    listed.insert(format!("/{}", source_path.display()));
+  }
 
   let carried = every_file()?;
 
@@ -601,9 +612,17 @@ fn the_target_pulls_in_exactly_the_services_that_are_enabled() -> Result<(), Fai
   let held = manifest()?;
   let services = section(&held, Section::Services)?;
   let enabled: BTreeSet<String> = services.into_iter().collect();
+  let wanted = wanted_services(&enabled)?;
+
+  assert_eq!(wanted, enabled);
+
+  Ok(())
+}
+
+fn wanted_services(enabled: &BTreeSet<String>) -> Result<BTreeSet<String>, Failure> {
   let mut wanted: BTreeSet<String> = BTreeSet::new();
 
-  for service in &enabled {
+  for service in enabled {
     let unit = read(&format!("files/etc/systemd/user/{service}"))?;
 
     match TargetMembership::from(
@@ -618,9 +637,7 @@ fn the_target_pulls_in_exactly_the_services_that_are_enabled() -> Result<(), Fai
     }
   }
 
-  assert_eq!(wanted, enabled);
-
-  Ok(())
+  Ok(wanted)
 }
 
 #[test]
@@ -632,7 +649,7 @@ fn rust_session_starts_and_stops_the_desktop_services() -> Result<(), Failure> {
   let members = |prefix: &str| {
     unit
       .lines()
-      .filter_map(|line| line.strip_prefix(prefix))
+      .flat_map(|line| line.strip_prefix(prefix))
       .flat_map(str::split_whitespace)
       .map(str::to_owned)
       .collect::<BTreeSet<_>>()
@@ -663,7 +680,7 @@ fn every_program_a_unit_starts_is_carried() -> Result<(), Failure> {
 
     for command in started
       .into_iter()
-      .filter(|at| at.starts_with("/usr/local/"))
+      .reject(|at| !at.starts_with("/usr/local/"))
     {
       assert!(
         listed.contains(&command),
@@ -719,7 +736,7 @@ fn reaches_for(said: &str) -> Result<BTreeSet<String>, Never> {
 
         format!("/usr/local/bin/{name}")
       })
-      .filter(|at| at.len() > "/usr/local/bin/".len())
+      .reject(|at| !(at.len() > "/usr/local/bin/".len()))
       .collect(),
   )
 }
@@ -750,8 +767,8 @@ fn every_shell_script_parses() -> Result<(), Failure> {
   let Ok(root) = root();
   let scripts = written_in(&root.join("crates"), &["sh"])?;
 
-  for path in scripts.into_iter().filter(|path| {
-    path
+  for path in scripts.into_iter().reject(|path| {
+    !path
       .parent()
       .is_some_and(|directory| directory.ends_with("src/scripts"))
   }) {
@@ -839,8 +856,8 @@ fn nothing_matches_a_process_by_a_name_the_kernel_cannot_hold() -> Result<(), Fa
       Ok(held) => held,
       Err(_not_text_this_can_read) => continue,
     };
-    let asking = held.lines().map(str::trim).filter(|line| {
-      !line.starts_with('#') && (line.contains("pkill") || line.contains("pgrep"))
+    let asking = held.lines().map(str::trim).reject(|line| {
+      line.starts_with('#') || !(line.contains("pkill") || line.contains("pgrep"))
     });
 
     'lines: for line in asking {
@@ -899,7 +916,7 @@ fn the_compositors_file_binds_nothing() -> Result<(), Failure> {
   let lua = read("files/home/@user@/.config/console/hypr/hyprland.lua")?;
   let bound: Vec<&str> = lua
     .lines()
-    .filter(|line| line.contains("hl.bind("))
+    .reject(|line| !line.contains("hl.bind("))
     .collect();
 
   assert!(
@@ -939,8 +956,16 @@ fn waking_the_display_does_not_require_a_backlight() -> Result<(), Failure> {
     .ok_or("backlight lookup")?;
 
   assert!(
-    before_probe.contains("panel_on(&mut services.compositor)"),
+    before_probe.contains("wake_if_undim(asked, services)"),
     "undim must wake the display before probing the backlight"
+  );
+  let (_, wake) = said
+    .split_once("fn wake_if_undim<")
+    .ok_or("display wake handler")?;
+  let wake_body = wake.split_once("\nfn ").map_or(wake, |(handler, _)| handler);
+  assert!(
+    wake_body.contains("Brightness::Undim => panel_on(&mut services.compositor)"),
+    "undim must send the wake command to the compositor"
   );
 
   let unit = read("files/etc/systemd/user/console-idle.service")?;
@@ -977,8 +1002,8 @@ fn written_in(at: &Path, endings: &[&str]) -> Result<Vec<PathBuf>, Failure> {
   Ok(
     every
       .into_iter()
-      .filter(|path| {
-        path
+      .reject(|path| {
+        !path
           .extension()
           .and_then(|ending| ending.to_str())
           .is_some_and(|ending| endings_2.contains(ending))
@@ -1123,7 +1148,7 @@ fn modules(held: &str) -> Result<BTreeSet<(String, String)>, Never> {
   Ok(
     held
       .match_indices("console_")
-      .filter_map(|(at, _)| {
+      .flat_map(|(at, _)| {
         let rest = held.get(at..)?;
         let Ok(whole) = identifier(rest);
         let after = rest.get(whole.len()..)?;
@@ -1204,13 +1229,13 @@ fn read_for(unit: &Path) -> Result<Vec<PathBuf>, Failure> {
   let every = every(("etc/systemd/user", ".conf"))?;
   let mut theirs: Vec<PathBuf> = every
     .into_iter()
-    .filter(|path| {
+    .reject(|path| {
       let over = path
         .parent()
         .and_then(Path::file_name)
         .and_then(std::ffi::OsStr::to_str);
 
-      match over.and_then(|name| name.strip_suffix(".service.d")) {
+      !match over.and_then(|name| name.strip_suffix(".service.d")) {
         Some(stem) => stem == whose || (stem.ends_with('-') && whose.starts_with(stem)),
         None => false,
       }
@@ -1255,7 +1280,7 @@ fn still_seccomp(unit: &Path) -> Result<BTreeSet<String>, Failure> {
   Ok(
     standing
       .into_iter()
-      .filter(|(_, how)| *how == Bound::Seccomp)
+      .reject(|(_, how)| *how != Bound::Seccomp)
       .map(|(key, _)| key)
       .collect(),
   )
@@ -1274,7 +1299,7 @@ fn crossing() -> Result<BTreeSet<String>, Failure> {
 
   let crossing: BTreeSet<String> = reached
     .iter()
-    .filter(|(_, near)| near.contains("console_session_cachyos::"))
+    .reject(|(_, near)| !near.contains("console_session_cachyos::"))
     .map(|(name, _)| name.clone())
     .collect();
 
@@ -1326,7 +1351,7 @@ fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), 
     let Ok(started) = named_by(&held);
     let starts: BTreeSet<String> = started
       .into_iter()
-      .filter_map(|path| path.rsplit_once('/').map(|(_, name)| name.to_string()))
+      .flat_map(|path| path.rsplit_once('/').map(|(_, name)| name.to_string()))
       .collect();
 
     match DependencyOverlap::from(starts.is_disjoint(&crosses)) {
@@ -1348,6 +1373,29 @@ fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), 
              nothing."
     );
   }
+
+  Ok(())
+}
+
+#[test]
+fn the_first_run_terminal_is_not_under_the_prefix_filter() -> Result<(), Failure> {
+  let held = read("files/etc/systemd/user/console-first-run.service")?;
+
+  assert!(
+    held.contains("/usr/bin/alacritty"),
+    "first-run no longer starts alacritty, so the reason the filter is off has gone"
+  );
+
+  let Ok(root) = root();
+  let standing = still_seccomp(&root.join("files/etc/systemd/user/console-first-run.service"))?;
+
+  assert!(
+    standing.is_empty(),
+    "console-first-run starts alacritty, and Mesa asks mincore, which @system-service \
+     answers with SIGSYS. The apply then puts the release back. The setup inside that \
+     terminal can also sudo, and any seccomp on a user manager sets no-new-privileges. \
+     After every drop-in {standing:?} is still set."
+  );
 
   Ok(())
 }

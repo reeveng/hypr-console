@@ -138,13 +138,28 @@ pub fn restores_needed(
     .iter()
     .map(|which| Restore::Close(which.clone()))
     .collect();
+  let Ok(()) = keyboard_restore(&mut wanted, found.keyboard, now.keyboard);
+  let Ok(()) = level_restores(&mut wanted, found, now);
+  let Ok(()) = named_restores(&mut wanted, found, now);
 
-  match (found.keyboard, now.keyboard) {
+  Ok(wanted)
+}
+
+fn keyboard_restore(
+  wanted: &mut Vec<Restore>,
+  found: Ready,
+  now: Ready,
+) -> Result<(), Never> {
+  match (found, now) {
     (Ready::NotYet, Ready::Yes) => wanted.push(Restore::Keyboard(Show::Away)),
     (Ready::Yes, Ready::NotYet) => wanted.push(Restore::Keyboard(Show::Up)),
     (Ready::Yes, Ready::Yes) | (Ready::NotYet, Ready::NotYet) => {}
   }
 
+  Ok(())
+}
+
+fn level_restores(wanted: &mut Vec<Restore>, found: &Found, now: &Found) -> Result<(), Never> {
   let Ok(brightness) = back_to(found.brightness, now.brightness);
 
   match brightness {
@@ -159,6 +174,10 @@ pub fn restores_needed(
     None => {}
   }
 
+  Ok(())
+}
+
+fn named_restores(wanted: &mut Vec<Restore>, found: &Found, now: &Found) -> Result<(), Never> {
   let Ok(profile) = back_on(Then {
     found: &found.profile,
     now: &now.profile,
@@ -179,34 +198,13 @@ pub fn restores_needed(
     None => {}
   }
 
-  Ok(wanted)
+  Ok(())
 }
 
 pub fn summarize(handed: &Provided) -> Result<String, Never> {
-  let sentence = |every: &[Restore]| {
-    let said: Vec<String> = every
-      .iter()
-      .map(|putting| {
-        let Ok(said) = putting.describe();
-
-        said
-      })
-      .collect();
-
-    said.join(", ")
-  };
-
   let mut lines: Vec<String> = Vec::new();
-
-  match handed.back.len() {
-    0 => {}
-    1.. => lines.push(format!("handed back: {}", sentence(&handed.back))),
-  }
-
-  match handed.stuck.len() {
-    0 => {}
-    1.. => lines.push(format!("could not put back: {}", sentence(&handed.stuck))),
-  }
+  let Ok(()) = note_line(&mut lines, &handed.back, "handed back");
+  let Ok(()) = note_line(&mut lines, &handed.stuck, "could not put back");
 
   match lines.len() {
     0 => lines.push("the device is as it was found".to_string()),
@@ -214,6 +212,33 @@ pub fn summarize(handed: &Provided) -> Result<String, Never> {
   }
 
   Ok(lines.join("\n"))
+}
+
+fn note_line(lines: &mut Vec<String>, every: &[Restore], label: &str) -> Result<(), Never> {
+  match every.len() {
+    0 => {}
+    1.. => {
+      let Ok(said) = sentence(every);
+
+      lines.push(format!("{label}: {said}"));
+    }
+  }
+
+  Ok(())
+}
+
+fn sentence(every: &[Restore]) -> Result<String, Never> {
+  Ok(
+    every
+      .iter()
+      .map(|putting| {
+        let Ok(said) = putting.describe();
+
+        said
+      })
+      .collect::<Vec<_>>()
+      .join(", "),
+  )
 }
 
 pub fn observe(stage: &mut Device) -> Result<Found, Never> {
@@ -274,35 +299,40 @@ fn restore(stage: &mut Device, putting: &Restore) -> Result<Outcome, Never> {
   match putting {
     Restore::Close(which) => stage.close_window(which),
     Restore::Keyboard(show) => keyboard(stage, *show),
-    Restore::Brightness(level) => {
-      let Ok(()) = stage.brightness_to(*level);
-
-      set_level(stage, Device::brightness, *level)
-    }
-    Restore::Volume(level) => {
-      let Ok(()) = stage.volume_to(*level);
-
-      set_level(stage, Device::volume, *level)
-    }
-    Restore::Profile(name) => {
-      let Ok(word) = worn_as(name);
-      let Ok(()) = stage.load_profile(&word);
-      let wanted = name.clone();
-
-      stage.until::<Never>(
-        |seen| {
-          let Ok(now) = seen.profile();
-
-          Ok(match Equality::from(now == wanted) {
-            Equality::Equal => Ready::Yes,
-            Equality::Unequal => Ready::NotYet,
-          })
-        },
-        PATIENCE,
-      )
-    }
+    Restore::Brightness(level) => brightness_restore(stage, *level),
+    Restore::Volume(level) => volume_restore(stage, *level),
+    Restore::Profile(name) => profile_restore(stage, name),
     Restore::Workspace(name) => stage.go_to(name),
   }
+}
+
+fn brightness_restore(stage: &mut Device, level: i64) -> Result<Outcome, Never> {
+  let Ok(()) = stage.brightness_to(level);
+
+  set_level(stage, Device::brightness, level)
+}
+
+fn volume_restore(stage: &mut Device, level: i64) -> Result<Outcome, Never> {
+  let Ok(()) = stage.volume_to(level);
+
+  set_level(stage, Device::volume, level)
+}
+
+fn profile_restore(stage: &mut Device, name: &str) -> Result<Outcome, Never> {
+  let Ok(word) = worn_as(name);
+  let Ok(()) = stage.load_profile(&word);
+  let wanted = name.to_string();
+
+  stage.until::<Never>(|seen| profile_ready(seen, &wanted), PATIENCE)
+}
+
+fn profile_ready(seen: &mut Device, wanted: &str) -> Result<Ready, Never> {
+  let Ok(now) = seen.profile();
+
+  Ok(match Equality::from(now == wanted) {
+    Equality::Equal => Ready::Yes,
+    Equality::Unequal => Ready::NotYet,
+  })
 }
 
 const SILENT: i64 = 0;

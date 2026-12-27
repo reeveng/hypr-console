@@ -1,5 +1,6 @@
 //! Direct rasterization for axis-aligned opaque panels and their borders.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::num::NonZeroU32;
 
@@ -18,6 +19,11 @@ use crate::{FastPath, Frame};
 pub(super) enum PanelPaint {
   Rendered,
   Fallback,
+}
+
+enum RoundedFill<'a> {
+  Ground(&'a [ClipBounds]),
+  Blend,
 }
 
 enum Coverage {
@@ -208,10 +214,10 @@ pub(super) fn paint_ground(
         panel,
         PanelInset {
           inset: 0,
-          radius_halves: HalfPoints(round.saturating_mul(2)),
+          radius_halves: HalfPoints(round.within_limits_multiply(2)),
         },
       );
-      let Ok(()) = fill_rounded_ground(canvas, device_box, full, pixel, covered);
+      let Ok(()) = fill_rounded(canvas, device_box, full, pixel, RoundedFill::Ground(covered));
     }
   }
 
@@ -249,10 +255,10 @@ pub(super) fn paint(
     panel,
     PanelInset {
       inset: 0,
-      radius_halves: HalfPoints(round.saturating_mul(2)),
+      radius_halves: HalfPoints(round.within_limits_multiply(2)),
     },
   );
-  let Ok(()) = fill_rounded(canvas, device_box, clip, pixel, Coverage::Blend);
+  let Ok(()) = fill_rounded(canvas, device_box, clip, pixel, RoundedFill::Blend);
 
   finish_edge(canvas, panel, clip)
 }
@@ -318,7 +324,7 @@ pub(super) fn paint_line(
     },
   };
   let Ok(pixel) = opaque_pixel(ink);
-  let Ok(()) = fill_rounded(canvas, device_box, clip, pixel, Coverage::Blend);
+  let Ok(()) = fill_rounded(canvas, device_box, clip, pixel, RoundedFill::Blend);
 
   Ok(PanelPaint::Rendered)
 }
@@ -406,7 +412,7 @@ fn paint_edge(
   clip: ClipBounds,
   ink: Color,
 ) -> Result<PanelPaint, Never> {
-  let doubled = wide.saturating_mul(2);
+  let doubled = wide.within_limits_multiply(2);
 
   match (
     wide > 0,
@@ -420,11 +426,11 @@ fn paint_edge(
   let Round(round) = panel.round;
   let outer_radius = match round {
     0 => HalfPoints(0),
-    many => HalfPoints(many.saturating_mul(2).saturating_add(wide)),
+    many => HalfPoints(many.within_limits_multiply(2).within_limits_add(wide)),
   };
   let inner_radius = match round {
     0 => HalfPoints(0),
-    many => HalfPoints(many.saturating_mul(2).saturating_sub(wide)),
+    many => HalfPoints(many.within_limits_multiply(2).within_limits_subtract(wide)),
   };
   let Ok(outer) = device_panel_box(
     canvas.transform,
@@ -574,48 +580,6 @@ fn row_bands(extents: VerticalExtents, height: u32, clip: ClipBounds) -> Result<
   })
 }
 
-fn fill_rounded_ground(
-  canvas: &mut Canvas<'_>,
-  shape: RoundedBox,
-  clip: ClipBounds,
-  pixel: [u8; 4],
-  occluded: &[ClipBounds],
-) -> Result<(), Never> {
-  let Ok(width) = canvas.pixels.width();
-  let Ok(height) = canvas.pixels.height();
-  let stride = match NonZeroU32::new(width) {
-    Some(stride) => stride,
-    None => return Ok(()),
-  };
-
-  match (height, clip.left < clip.right, clip.top < clip.bottom) {
-    (1.., true, true) => {}
-    _ => return Ok(()),
-  }
-
-  let Ok(bands) = row_bands(
-    VerticalExtents {
-      outer: HorizontalSpan {
-        edges: [shape.bounds.y0, shape.bounds.y1],
-      },
-      flat: HorizontalSpan {
-        edges: [
-          shape.bounds.y0 + shape.radii.height,
-          shape.bounds.y1 - shape.radii.height,
-        ],
-      },
-    },
-    height,
-    clip,
-  );
-  let Ok(simd) = Simd::detected();
-  let context = RowContext { width, clip, simd };
-  let Ok(data) = canvas.pixels.data_mut();
-  let pixels = data.as_chunks_mut::<4>().0;
-
-  fill_cleared_rows(pixels, stride, context, bands, shape, pixel, occluded)
-}
-
 fn fill_visible_band(
   pixels: &mut [[u8; 4]],
   stride: NonZeroU32,
@@ -670,8 +634,8 @@ fn fill_contiguous_rows(
   band: Span,
   pixel: [u8; 4],
 ) -> Result<(), Never> {
-  let Ok(start) = index(u64::from(band.start).saturating_mul(u64::from(width)));
-  let Ok(end) = index(u64::from(band.end).saturating_mul(u64::from(width)));
+  let Ok(start) = index(u64::from(band.start).within_limits_multiply(u64::from(width)));
+  let Ok(end) = index(u64::from(band.end).within_limits_multiply(u64::from(width)));
 
   match pixels.get_mut(start..end) {
     Some(slice) => slice.fill(pixel),
@@ -712,8 +676,8 @@ fn fill_band_spans(
   }
 
   let Ok(row_len) = index(width);
-  let Ok(start) = index(u64::from(band.start).saturating_mul(u64::from(width)));
-  let Ok(end) = index(u64::from(band.end).saturating_mul(u64::from(width)));
+  let Ok(start) = index(u64::from(band.start).within_limits_multiply(u64::from(width)));
+  let Ok(end) = index(u64::from(band.end).within_limits_multiply(u64::from(width)));
 
   match pixels.get_mut(start..end) {
     Some(slice) => {
@@ -732,19 +696,19 @@ fn fill_rounded(
   shape: RoundedBox,
   clip: ClipBounds,
   pixel: [u8; 4],
-  mode: Coverage,
+  mode: RoundedFill<'_>,
 ) -> Result<(), Never> {
   let Ok(width) = canvas.pixels.width();
   let Ok(height) = canvas.pixels.height();
-  let stride = match NonZeroU32::new(width) {
-    Some(stride) => stride,
-    None => return Ok(()),
-  };
-
-  match (height, clip.left < clip.right, clip.top < clip.bottom) {
-    (1.., true, true) => {}
+  let stride = match (
+    NonZeroU32::new(width),
+    height,
+    clip.left < clip.right,
+    clip.top < clip.bottom,
+  ) {
+    (Some(stride), 1.., true, true) => stride,
     _ => return Ok(()),
-  }
+  };
 
   let Ok(bands) = row_bands(
     VerticalExtents {
@@ -767,8 +731,10 @@ fn fill_rounded(
   let pixels = data.as_chunks_mut::<4>().0;
 
   match mode {
-    Coverage::Clear => fill_cleared_rows(pixels, stride, context, bands, shape, pixel, &[]),
-    Coverage::Blend => fill_blended_rows(pixels, stride, context, bands, shape, pixel),
+    RoundedFill::Ground(covered) => {
+      fill_cleared_rows(pixels, stride, context, bands, shape, pixel, covered)
+    }
+    RoundedFill::Blend => fill_blended_rows(pixels, stride, context, bands, shape, pixel),
   }
 }
 
@@ -809,9 +775,9 @@ fn fill_cleared_rows(
   match (&spec.full_width, bands.flat_top.cmp(&bands.flat_bottom)) {
     (FastPath::Available, Ordering::Less) => {
       let Ok(flat_start) =
-        index(u64::from(bands.flat_top).saturating_mul(u64::from(stride.get())));
+        index(u64::from(bands.flat_top).within_limits_multiply(u64::from(stride.get())));
       let Ok(flat_end) =
-        index(u64::from(bands.flat_bottom).saturating_mul(u64::from(stride.get())));
+        index(u64::from(bands.flat_bottom).within_limits_multiply(u64::from(stride.get())));
 
       match pixels.get_mut(..flat_start) {
         Some(top_pixels) => {
@@ -838,7 +804,7 @@ fn fill_cleared_rows(
         Some(bottom_pixels) => {
           for (offset, row) in bottom_pixels.chunks_exact_mut(row_len.max(1)).enumerate() {
             let Ok(delta) = fitted::<_, u32>(offset);
-            let py = bands.flat_bottom.saturating_add(delta);
+            let py = bands.flat_bottom.within_limits_add(delta);
             let Ok(()) = fill_one_cleared_row(row, py, context, &spec, pixel);
           }
         }
@@ -903,14 +869,14 @@ fn fill_blended_rows(
   let flat_top = bands.flat_top.clamp(bands.row_start, bands.row_end);
   let flat_bottom = bands.flat_bottom.clamp(flat_top, bands.row_end);
 
-  let Ok(top_start) = index(u64::from(bands.row_start).saturating_mul(u64::from(stride.get())));
-  let Ok(top_end) = index(u64::from(flat_top).saturating_mul(u64::from(stride.get())));
+  let Ok(top_start) = index(u64::from(bands.row_start).within_limits_multiply(u64::from(stride.get())));
+  let Ok(top_end) = index(u64::from(flat_top).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(top_start..top_end) {
     Some(slice) => {
       for (offset, row) in slice.chunks_exact_mut(row_len.max(1)).enumerate() {
         let Ok(delta) = fitted::<_, u32>(offset);
-        let py = bands.row_start.saturating_add(delta);
+        let py = bands.row_start.within_limits_add(delta);
         let Ok(()) = paint_curved_row(row, context, py, shape, pixel, Coverage::Blend);
       }
     }
@@ -923,8 +889,8 @@ fn fill_blended_rows(
     },
     context.clip,
   );
-  let Ok(flat_start) = index(u64::from(flat_top).saturating_mul(u64::from(stride.get())));
-  let Ok(flat_end) = index(u64::from(flat_bottom).saturating_mul(u64::from(stride.get())));
+  let Ok(flat_start) = index(u64::from(flat_top).within_limits_multiply(u64::from(stride.get())));
+  let Ok(flat_end) = index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(flat_start..flat_end) {
     Some(slice) => {
@@ -935,14 +901,14 @@ fn fill_blended_rows(
     None => {}
   }
 
-  let Ok(bot_start) = index(u64::from(flat_bottom).saturating_mul(u64::from(stride.get())));
-  let Ok(bot_end) = index(u64::from(bands.row_end).saturating_mul(u64::from(stride.get())));
+  let Ok(bot_start) = index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
+  let Ok(bot_end) = index(u64::from(bands.row_end).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(bot_start..bot_end) {
     Some(slice) => {
       for (offset, row) in slice.chunks_exact_mut(row_len.max(1)).enumerate() {
         let Ok(delta) = fitted::<_, u32>(offset);
-        let py = flat_bottom.saturating_add(delta);
+        let py = flat_bottom.within_limits_add(delta);
         let Ok(()) = paint_curved_row(row, context, py, shape, pixel, Coverage::Blend);
       }
     }
@@ -993,14 +959,14 @@ fn stroke_rounded(
   let flat_top = bands.flat_top.clamp(bands.row_start, bands.row_end);
   let flat_bottom = bands.flat_bottom.clamp(flat_top, bands.row_end);
 
-  let Ok(top_start) = index(u64::from(bands.row_start).saturating_mul(u64::from(stride.get())));
-  let Ok(top_end) = index(u64::from(flat_top).saturating_mul(u64::from(stride.get())));
+  let Ok(top_start) = index(u64::from(bands.row_start).within_limits_multiply(u64::from(stride.get())));
+  let Ok(top_end) = index(u64::from(flat_top).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(top_start..top_end) {
     Some(slice) => {
       for (offset, row) in slice.chunks_exact_mut(row_len.max(1)).enumerate() {
         let Ok(delta) = fitted::<_, u32>(offset);
-        let py = bands.row_start.saturating_add(delta);
+        let py = bands.row_start.within_limits_add(delta);
         let Ok(()) = paint_stroke_curved_row(row, context, py, boxes, pixel);
       }
     }
@@ -1019,8 +985,8 @@ fn stroke_rounded(
     },
     context.clip,
   );
-  let Ok(flat_start) = index(u64::from(flat_top).saturating_mul(u64::from(stride.get())));
-  let Ok(flat_end) = index(u64::from(flat_bottom).saturating_mul(u64::from(stride.get())));
+  let Ok(flat_start) = index(u64::from(flat_top).within_limits_multiply(u64::from(stride.get())));
+  let Ok(flat_end) = index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(flat_start..flat_end) {
     Some(slice) => {
@@ -1032,14 +998,14 @@ fn stroke_rounded(
     None => {}
   }
 
-  let Ok(bot_start) = index(u64::from(flat_bottom).saturating_mul(u64::from(stride.get())));
-  let Ok(bot_end) = index(u64::from(bands.row_end).saturating_mul(u64::from(stride.get())));
+  let Ok(bot_start) = index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
+  let Ok(bot_end) = index(u64::from(bands.row_end).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(bot_start..bot_end) {
     Some(slice) => {
       for (offset, row) in slice.chunks_exact_mut(row_len.max(1)).enumerate() {
         let Ok(delta) = fitted::<_, u32>(offset);
-        let py = flat_bottom.saturating_add(delta);
+        let py = flat_bottom.within_limits_add(delta);
         let Ok(()) = paint_stroke_curved_row(row, context, py, boxes, pixel);
       }
     }
@@ -1274,7 +1240,7 @@ fn paint_stroke_curved_row(
   let inner_count = inner_spans
     .into_iter()
     .flatten()
-    .fold(0u8, |acc, _| acc.saturating_add(1));
+    .fold(0u8, |acc, _| acc.within_limits_add(1));
 
   match inner_count {
     0 => paint_sampled_spans(row, context, outer_spans, pixel, Coverage::Blend),
@@ -1335,7 +1301,7 @@ fn fill_transition_middle(
 
   for (out_span, in_span) in outer_spans.into_iter().zip(inner_spans) {
     match (out_span, in_span) {
-      (Some(_), None) => net_active = net_active.saturating_add(1),
+      (Some(_), None) => net_active = net_active.within_limits_add(1),
       _ => {}
     }
   }
@@ -1435,7 +1401,7 @@ fn summarize_spans(spans: [Option<HorizontalSpan>; 4]) -> Result<SpanSummary, Ne
       Some(HorizontalSpan {
         edges: [left, right],
       }) => {
-        active = active.saturating_add(1);
+        active = active.within_limits_add(1);
         min_left = min_left.min(left);
         max_left = max_left.max(left);
         min_right = min_right.min(right);
@@ -1623,9 +1589,9 @@ fn write_pixel(
 }
 
 fn div_255(value: u16) -> Result<u8, Never> {
-  let rounded = value.saturating_add(128);
+  let rounded = value.within_limits_add(128);
   let shifted = rounded
-    .saturating_add(rounded.wrapping_shr(8))
+    .within_limits_add(rounded.wrapping_shr(8))
     .wrapping_shr(8);
 
   fitted::<u16, u8>(shifted)
@@ -1638,9 +1604,9 @@ fn premultiply_coverage(pixel: [u8; 4], coverage: u8) -> Result<[u8; 4], Never> 
     alpha => {
       let a = u16::from(alpha);
       let [c0, c1, c2, _] = pixel;
-      let Ok(b0) = div_255(u16::from(c0).saturating_mul(a));
-      let Ok(b1) = div_255(u16::from(c1).saturating_mul(a));
-      let Ok(b2) = div_255(u16::from(c2).saturating_mul(a));
+      let Ok(b0) = div_255(u16::from(c0).within_limits_multiply(a));
+      let Ok(b1) = div_255(u16::from(c1).within_limits_multiply(a));
+      let Ok(b2) = div_255(u16::from(c2).within_limits_multiply(a));
 
       Ok([b0, b1, b2, alpha])
     }
@@ -1656,13 +1622,13 @@ fn blend_over(target: &mut [u8; 4], pixel: [u8; 4], coverage: u8) -> Result<(), 
     }
     alpha => {
       let a = u16::from(alpha);
-      let uncovered = 255_u16.saturating_sub(a);
+      let uncovered = 255_u16.within_limits_subtract(a);
 
       for (dst, src) in target.iter_mut().zip(pixel) {
         let Ok(channel) = div_255(
           u16::from(src)
-            .saturating_mul(a)
-            .saturating_add(u16::from(*dst).saturating_mul(uncovered)),
+            .within_limits_multiply(a)
+            .within_limits_add(u16::from(*dst).within_limits_multiply(uncovered)),
         );
         *dst = channel;
       }
@@ -1674,6 +1640,8 @@ fn blend_over(target: &mut [u8; 4], pixel: [u8; 4], coverage: u8) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
   use console_core_color::{Oklch, Rgba};
   use console_core_geometry::{Point, Size};
   use console_core_path_rasterizer::{LineCap, Paint, PathBuilder, Stroke, Transform};
@@ -1715,12 +1683,12 @@ mod tests {
       .0
       .iter()
       .zip(right.as_chunks::<4>().0.iter())
-      .filter(|(a, b)| {
-        a.iter()
+      .reject(|(a, b)| {
+        !a.iter()
           .zip(b.iter())
           .any(|(ca, cb)| ca.abs_diff(*cb) > tolerance)
       })
-      .fold(0u32, |acc, _| acc.saturating_add(1));
+      .fold(0u32, |acc, _| acc.within_limits_add(1));
 
     Ok(total)
   }
@@ -1742,7 +1710,7 @@ mod tests {
 
   fn buffer_of(frame: Frame, ground: [u8; 4]) -> Result<Vec<u8>, console_core_never::Never> {
     let pixel_count =
-      u64::from(frame.device.width).saturating_mul(u64::from(frame.device.height));
+      u64::from(frame.device.width).within_limits_multiply(u64::from(frame.device.height));
     let Ok(count) = console_core_number_conversion::index(pixel_count);
 
     Ok(std::iter::repeat_n(ground, count).flatten().collect())
@@ -1805,8 +1773,8 @@ mod tests {
   fn div_255_is_bit_exact_for_all_u8_products() {
     for a in 0u16..=255 {
       for b in 0u16..=255 {
-        let product = a.saturating_mul(b);
-        let expected = product.saturating_add(127).saturating_div(255);
+        let product = a.within_limits_multiply(b);
+        let expected = product.within_limits_add(127).within_limits_divide(255);
         let Ok(actual) = div_255(product);
         assert_eq!(u16::from(actual), expected);
       }
@@ -1851,7 +1819,7 @@ mod tests {
       width: 80,
       height: 60,
     };
-    let Ok(device) = points.map(|side: u32| side.saturating_mul(num).div_ceil(den));
+    let Ok(device) = points.map(|side: u32| side.within_limits_multiply(num).div_ceil(den));
     let frame = Frame { device, points };
     let origin = Point { x: 10, y: 8 };
     let Ok(clips) = test_panel_clips();
@@ -1924,7 +1892,7 @@ mod tests {
     let origin = Point { x: 12, y: 20 };
 
     for (num, den) in [(1u32, 1u32), (3, 2), (5, 2)] {
-      let Ok(device) = points.map(|side: u32| side.saturating_mul(num).div_ceil(den));
+      let Ok(device) = points.map(|side: u32| side.within_limits_multiply(num).div_ceil(den));
       let frame = Frame { device, points };
       let panel = Panel {
         at: origin,
@@ -1959,7 +1927,7 @@ mod tests {
       height: 100,
     };
     let origin = Point { x: 10, y: 12 };
-    let Ok(device) = points.map(|side: u32| side.saturating_mul(num).div_ceil(den));
+    let Ok(device) = points.map(|side: u32| side.within_limits_multiply(num).div_ceil(den));
     let frame = Frame { device, points };
     let bg = Panel {
       at: origin,
@@ -2059,7 +2027,7 @@ mod tests {
     let origin = Point { x: 4, y: 6 };
 
     for (num, den) in [(1u32, 1u32), (3, 2), (5, 2)] {
-      let Ok(device) = points.map(|side: u32| side.saturating_mul(num).div_ceil(den));
+      let Ok(device) = points.map(|side: u32| side.within_limits_multiply(num).div_ceil(den));
       let frame = Frame { device, points };
       let Ok(transform) = transform_for(frame, origin);
 
@@ -2174,7 +2142,7 @@ mod tests {
     };
 
     for (num, den) in [(1u32, 1u32), (5, 2)] {
-      let Ok(device) = points.map(|side: u32| side.saturating_mul(num).div_ceil(den));
+      let Ok(device) = points.map(|side: u32| side.within_limits_multiply(num).div_ceil(den));
       let frame = Frame { device, points };
       let Ok(mut unclipped) = buffer_of(frame, [0, 0, 0, 0]);
       let Ok(mut clipped) = buffer_of(frame, [0, 0, 0, 0]);
@@ -2218,7 +2186,7 @@ mod tests {
         origin,
       )?;
 
-      let clip_x = 50u32.saturating_mul(num).div_ceil(den);
+      let clip_x = 50u32.within_limits_multiply(num).div_ceil(den);
       let Ok(()) = check_glyph_rows([&unclipped, &clipped], device, clip_x, bg);
     }
 

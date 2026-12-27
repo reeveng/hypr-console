@@ -1,6 +1,7 @@
 //! Assign compatible controllers without letting a flexible connector take the
 //! only route another connector can use.
 
+use console_core_iteration::reject::*;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::slice;
@@ -93,7 +94,7 @@ fn augment<Controller: Copy + Eq + Hash>(
       } => {
         let occupied = remaining
           .by_ref()
-          .filter(|route| !visited.contains(*route))
+          .reject(|route| visited.contains(*route))
           .find_map(|route| owners.get(route).map(|owner| (*route, *owner)));
 
         match occupied {

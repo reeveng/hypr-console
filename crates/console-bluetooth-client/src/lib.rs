@@ -25,6 +25,8 @@
 
 pub mod adapter;
 pub mod agent;
+pub mod cards;
+pub mod command;
 pub mod device;
 pub mod errors;
 pub mod objects;

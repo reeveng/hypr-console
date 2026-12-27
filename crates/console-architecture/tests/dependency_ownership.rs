@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use cargo_metadata::MetadataCommand;
+use cargo_metadata::{Dependency, MetadataCommand, Package};
+use console_core_never::Never;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -25,30 +26,46 @@ fn only_the_linux_display_adapter_declares_kms_packages() -> Result<(), Failure>
   let mut violations = BTreeSet::new();
 
   for package in workspace.workspace_packages() {
-    let name = package.name.as_str();
-
-    for dependency in &package.dependencies {
-      let target = dependency.name.as_str();
-
-      match (
-        LINUX_KMS_PACKAGES.contains(&target),
-        name,
-        dependency.optional,
-      ) {
-        (false, _, _) | (true, "console-operating-system-linux-display", true) => {}
-        (true, "console-operating-system-linux-display", false) => {
-          let _ = violations.insert(format!("{target} must be optional in {name}"));
-        }
-        (true, _, _) => {
-          let _ = violations.insert(format!(
-            "{name} declares {target}. Use console-operating-system-linux."
-          ));
-        }
-      }
-    }
+    let Ok(()) = note_package(package, &mut violations);
   }
 
   assert!(violations.is_empty(), "{violations:#?}");
+
+  Ok(())
+}
+
+fn note_package(package: &Package, violations: &mut BTreeSet<String>) -> Result<(), Never> {
+  let name = package.name.as_str();
+
+  for dependency in &package.dependencies {
+    let Ok(()) = note_dependency(name, dependency, violations);
+  }
+
+  Ok(())
+}
+
+fn note_dependency(
+  name: &str,
+  dependency: &Dependency,
+  violations: &mut BTreeSet<String>,
+) -> Result<(), Never> {
+  let target = dependency.name.as_str();
+
+  match (
+    LINUX_KMS_PACKAGES.contains(&target),
+    name,
+    dependency.optional,
+  ) {
+    (false, _, _) | (true, "console-operating-system-linux-display", true) => {}
+    (true, "console-operating-system-linux-display", false) => {
+      let _ = violations.insert(format!("{target} must be optional in {name}"));
+    }
+    (true, _, _) => {
+      let _ = violations.insert(format!(
+        "{name} declares {target}. Use console-operating-system-linux."
+      ));
+    }
+  }
 
   Ok(())
 }
@@ -64,7 +81,7 @@ fn only_the_linux_vulkan_adapter_declares_ash() -> Result<(), Failure> {
       package
         .dependencies
         .iter()
-        .filter_map(|dependency| match dependency.name.as_str() {
+        .flat_map(|dependency| match dependency.name.as_str() {
           "ash" => Some(package.name.as_str()),
           _ => None,
         })

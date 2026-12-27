@@ -12,6 +12,7 @@
 //! program can see: the inner block was the function's only statement, so whatever it declared
 //! lived until the function returned either way.
 
+use console_core_iteration::reject::*;
 use crate::lift::Idents;
 use crate::names::Namer;
 use crate::source::{self, Text};
@@ -107,10 +108,10 @@ impl Finder<'_> {
             Some(Stmt::Expr(expression, None)) => Some(expression),
             _ => None,
         };
-        let hoisted_tail = tail.filter(|expression| {
-            arms.is_none()
-                && unit(&signature.output)
-                && matches!(
+        let hoisted_tail = tail.reject(|expression| {
+            arms.is_some()
+                || !unit(&signature.output)
+                || !matches!(
                     expression,
                     Expr::Match(_) | Expr::If(_) | Expr::ForLoop(_) | Expr::While(_) | Expr::Loop(_) | Expr::Block(_)
                 )

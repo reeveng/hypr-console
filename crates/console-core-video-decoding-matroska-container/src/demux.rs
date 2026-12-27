@@ -13,6 +13,8 @@
 //! to `forks/console-core-video-decoding-matroska-container-writer`, which is
 //! the only thing that read a file that way.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{string::String, vec, vec::Vec};
 
@@ -290,7 +292,7 @@ impl MkvFile {
     Ok(end.map(|end_2| {
       let Ok(ticks) = wrapped::<i64, u64>(end_2.max(0));
 
-      ticks.saturating_mul(scale)
+      ticks.within_limits_multiply(scale)
     }))
   }
 
@@ -310,7 +312,7 @@ impl MkvFile {
       .tracks
       .iter()
       .zip(0u64..)
-      .filter(|(track, _)| track.kind == kind);
+      .reject(|(track, _)| track.kind != kind);
     let first = of_kind.clone().next().map(|(_, at)| at);
 
     Ok(match of_kind.find(|(track, _)| track.default) {
@@ -364,7 +366,7 @@ impl MkvFile {
     let Ok(prefix) = width(&data);
     let Ok(from) = index(prefix);
 
-    resize_read_buffer(&mut data, prefix.saturating_add(size))?;
+    resize_read_buffer(&mut data, prefix.within_limits_add(size))?;
 
     match data.get_mut(from..) {
       Some(frame) => src.read_at(stored.offset, frame)?,

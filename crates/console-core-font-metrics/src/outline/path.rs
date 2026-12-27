@@ -1,5 +1,6 @@
 //! TrueType style outline to path conversion.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::pen::{OutlinePen, PathStyle};
 use console_core_font_reading::{
   tables::glyf::{CurveMembership, PointControl, PointCoord, PointFlags},
@@ -145,7 +146,7 @@ pub(crate) fn to_path<C: PointCoord>(
         ToPathError::ContourOrder(_) | ToPathError::PointFlagMismatch { .. } => e,
       }
     })?;
-    start_ix = end_ix.saturating_add(1);
+    start_ix = end_ix.within_limits_add(1);
   }
 
   Ok(())
@@ -247,7 +248,7 @@ fn contour_to_path_freetype<C: PointCoord>(
 
   let Ok(available) = console_core_number_conversion::fixed_index(points_2.len());
   let count = match crate::explicit_answers::Flag::from(omit_last) {
-    crate::explicit_answers::Flag::Set => available.saturating_sub(1),
+    crate::explicit_answers::Flag::Set => available.within_limits_subtract(1),
     crate::explicit_answers::Flag::Clear => available,
   };
 
@@ -311,7 +312,7 @@ fn contour_to_path_harfbuzz<C: PointCoord>(
     state.emit(fixed_index, point_2, pen)?;
   }
 
-  for (ix, point_3) in trailing_points.iter().filter_map(|x| *x) {
+  for (ix, point_3) in trailing_points.iter().flat_map(|x| *x) {
     state.emit(ix, point_3, pen)?;
   }
 

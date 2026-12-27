@@ -164,6 +164,9 @@
 //! Each recorded `KeyPress` includes the effective XKB modifiers at the
 //! time of the press.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use crate::client::{EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch};
 use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Insets, Point, Size};
@@ -192,7 +195,7 @@ use wayland_client::protocol::{
   wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
   wl_touch,
 };
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
+use wayland_client::{Connection, EventQueue, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::ext::session_lock::v1::client::{
   ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
@@ -436,9 +439,9 @@ enum Closure {
 
 #[derive(Debug)]
 pub enum SurfaceError {
-  Compositor(wayland_client::ConnectError),
+  Compositor(io::Error),
   Global(&'static str),
-  Went(wayland_client::DispatchError),
+  Went(io::Error),
   Hung,
   Memory(io::Error),
 }
@@ -677,8 +680,8 @@ pub fn on_the_device(part: Part, logical: Size<u32>, device: Size<u32>) -> Resul
       y: top_2,
     },
     size: Size {
-      width: right_2.saturating_sub(left_2),
-      height: bottom_2.saturating_sub(top_2),
+      width: right_2.within_limits_subtract(left_2),
+      height: bottom_2.within_limits_subtract(top_2),
     },
   })
 }
@@ -991,7 +994,7 @@ fn frame_for(
       let frame = spare.swap_remove(position);
       Ok(Some(frame))
     }
-    None => match spare.iter().filter(|frame| frame.reuse == reuse).count() {
+    None => match spare.iter().reject(|frame| frame.reuse != reuse).count() {
       0..=1 => Frame::allocate(shm, hand, device, reuse).map(Some),
       _ => Ok(None),
     },
@@ -1064,7 +1067,7 @@ fn region_frame<State>(
       let shown = match layer
         .shown
         .as_ref()
-        .filter(|_| layer.retained_geometry == Some((part, scale)))
+        .reject(|_| layer.retained_geometry != Some((part, scale)))
       {
         Some(shown) => shown,
         None => return Ok(None),
@@ -1180,7 +1183,7 @@ fn import_prepared(
   device: Size<u32>,
   cached: Option<&PreparedFrame>,
 ) -> Result<Option<Frame>, Never> {
-  let prepared = match cached.filter(|frame| frame.size() == Ok(device)) {
+  let prepared = match cached.reject(|frame| frame.size() != Ok(device)) {
     Some(prepared) => prepared,
     None => return Ok(None),
   };
@@ -1207,7 +1210,7 @@ fn pick_free<T>(
 ) -> Result<(Option<T>, Vec<T>), Never> {
   let (mut free, mut busy): (Vec<T>, Vec<T>) = spare
     .into_iter()
-    .filter(|frame| state(frame).0 == device)
+    .reject(|frame| state(frame).0 != device)
     .partition(|frame| state(frame).1 == Buffer::Released);
 
   let taken = free.pop();
@@ -1586,6 +1589,38 @@ impl Bound {
   }
 }
 
+/// Open a drawing surface without exposing its protocol connection.
+pub trait SurfaceProvider {
+  fn open_surface(&mut self) -> Result<Surface, SurfaceError>;
+}
+
+pub struct LocalSurfaces;
+
+impl SurfaceProvider for LocalSurfaces {
+  fn open_surface(&mut self) -> Result<Surface, SurfaceError> {
+    crate::LocalWayland.open_surface()
+  }
+}
+
+impl<Provider: crate::Connections> SurfaceProvider for Provider {
+  fn open_surface(&mut self) -> Result<Surface, SurfaceError> {
+    let connection =
+      crate::Effect::run(crate::connect(), self).map_err(|fault| SurfaceError::Compositor(io::Error::other(fault)))?;
+    let (globals, queue) = registry::queue::<Bound>(&connection)
+      .map_err(|_| SurfaceError::Global("a list of globals"))?;
+    let hand = queue.handle();
+
+    let bound = Bound::bind(&globals, &hand)?;
+
+    Ok(Surface {
+      connection,
+      globals,
+      queue,
+      bound,
+    })
+  }
+}
+
 impl Surface {
   pub fn perform<Value, Failure>(
     &mut self,
@@ -1595,30 +1630,15 @@ impl Surface {
   }
 
   pub fn run<Value, Failure>(
-    effect: impl crate::Effect<Value, Failure, crate::LocalWayland>,
+    effect: impl crate::Effect<Value, Failure, LocalSurfaces>,
   ) -> Result<Value, Failure> {
-    crate::LocalWayland::run(effect)
+    crate::Effect::run(effect, &mut LocalSurfaces)
   }
 
   #[must_use = "this effect does nothing until it is run"]
-  pub fn connect<ConnectionService: crate::Connections>()
+  pub fn connect<ConnectionService: SurfaceProvider>()
   -> impl crate::Effect<Surface, SurfaceError, ConnectionService> {
-    move |wayland: &mut ConnectionService| {
-      let connection =
-        crate::Effect::run(crate::connect(), wayland).map_err(SurfaceError::Compositor)?;
-      let (globals, queue) = registry::queue::<Bound>(&connection)
-        .map_err(|_| SurfaceError::Global("a list of globals"))?;
-      let hand = queue.handle();
-
-      let bound = Bound::bind(&globals, &hand)?;
-
-      Ok(Surface {
-        connection,
-        globals,
-        queue,
-        bound,
-      })
-    }
+    ConnectionService::open_surface
   }
 
   #[doc = "Finish seat discovery and the resulting keyboard keymap on the"]
@@ -1629,11 +1649,11 @@ impl Surface {
       let _seat = surface
         .queue
         .roundtrip(&mut surface.bound)
-        .map_err(SurfaceError::Went)?;
+        .map_err(|fault| SurfaceError::Went(io::Error::other(fault)))?;
       let _devices = surface
         .queue
         .roundtrip(&mut surface.bound)
-        .map_err(SurfaceError::Went)?;
+        .map_err(|fault| SurfaceError::Went(io::Error::other(fault)))?;
       Ok(())
     }
   }
@@ -1898,7 +1918,7 @@ impl Surface {
 
       match this.queue.blocking_dispatch(&mut this.bound) {
         Ok(_dispatched) => ControlFlow::Continue(this),
-        Err(fault) => ControlFlow::Break(Err(SurfaceError::Went(fault))),
+        Err(fault) => ControlFlow::Break(Err(SurfaceError::Went(io::Error::other(fault)))),
       }
     });
 
@@ -1995,7 +2015,7 @@ impl Surface {
     self
       .queue
       .roundtrip(&mut self.bound)
-      .map_err(SurfaceError::Went)?;
+      .map_err(|fault| SurfaceError::Went(io::Error::other(fault)))?;
 
     Ok(Unlocked::Yes)
   }
@@ -2654,7 +2674,7 @@ impl Surface {
             layer.retained_geometry = None;
             layer
               .spare
-              .extend(Some(previous).filter(|frame| frame.reuse == Reuse::Writable));
+              .extend(Some(previous).reject(|frame| frame.reuse != Reuse::Writable));
           }
           None => {}
         },
@@ -2711,7 +2731,7 @@ impl Surface {
 
       match (
         fit,
-        layer.shown.as_ref().filter(|frame| frame.size == device),
+        layer.shown.as_ref().reject(|frame| frame.size != device),
       ) {
         (Fit::Inside, Some(_)) => {}
         (Fit::Outside, _) | (_, None) => return Ok(Visible::NotYet),
@@ -2989,7 +3009,7 @@ impl Surface {
     let previous = layer.shown.replace(frame);
     layer
       .spare
-      .extend(previous.filter(|former| former.reuse == Reuse::Writable));
+      .extend(previous.reject(|former| former.reuse != Reuse::Writable));
     let child = layer.surface.clone();
     let Ok(()) = record_frame(Timing {
       bound: &mut self.bound,
@@ -3511,10 +3531,10 @@ impl Surface {
     let Ok(memory) = frame.storage.retained_memory();
     let Ok(destination) = memory.descriptor();
     let length = u64::from(size.width)
-      .saturating_mul(u64::from(size.height))
-      .saturating_mul(4);
+      .within_limits_multiply(u64::from(size.height))
+      .within_limits_multiply(4);
     let transfer =
-      console_core_atomic_writes::filesystem::copy_range(offset..offset.saturating_add(length));
+      console_core_atomic_writes::filesystem::copy_range(offset..offset.within_limits_add(length));
     let copied = crate::Effect::run(transfer, &mut (source, destination));
     let snapshot = match copied {
       Ok(written) => match Equality::from(written == length) {
@@ -3686,7 +3706,7 @@ impl Surface {
       }
       Err(fault) => {
         self.bound.closed = Closure::Ended;
-        Err(SurfaceError::Went(fault))
+        Err(SurfaceError::Went(io::Error::other(fault)))
       }
     }
   }
@@ -3759,7 +3779,7 @@ impl Surface {
       }
       Err(WaitError::Wayland(fault)) => {
         self.bound.closed = Closure::Ended;
-        return Err(SurfaceError::Went(fault));
+        return Err(SurfaceError::Went(io::Error::other(fault)));
       }
     };
     let Ok(after_wait) = SystemMonotonicClock::run(monotonic_time());
@@ -3829,7 +3849,7 @@ fn record_frame(timing: Timing<'_>) -> Result<(), Never> {
   } = timing;
 
   match (
-    bound.drawing.as_ref().filter(|_| region.is_none()),
+    bound.drawing.as_ref().reject(|_| region.is_some()),
     bound.presentation.as_ref(),
     bound.up.as_ref(),
   ) {
@@ -3937,6 +3957,7 @@ fn edges(anchor: Anchor) -> Result<zwlr_layer_surface_v1::Anchor, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::{
     AnimationFrame, Damage, LayerSupport, Part, Surface, SurfaceError, Visible, Window,
   };
@@ -3991,7 +4012,7 @@ mod tests {
         (&mut cache, &mut painted),
         |count, pixels, _, _| {
           pixels.fill(255);
-          *count = count.saturating_add(1);
+          *count = count.within_limits_add(1);
 
           Ok(())
         },
@@ -4087,7 +4108,7 @@ mod tests {
       }))
     })?;
     let total_late_frames = late_frames(&surface)?;
-    let child_late_frames = total_late_frames.saturating_sub(baseline_late_frames);
+    let child_late_frames = total_late_frames.within_limits_subtract(baseline_late_frames);
     let layer = surface
       .bound
       .region
@@ -4151,22 +4172,22 @@ mod tests {
   ) -> Result<(), Never> {
     use console_core_number_conversion::fitted;
 
-    let stride = u64::from(device.width).saturating_mul(4);
+    let stride = u64::from(device.width).within_limits_multiply(4);
     let Ok(x) = fitted::<_, u32>(damage.at.x.max(0));
     let Ok(y) = fitted::<_, u32>(damage.at.y.max(0));
     let Ok(wide) = fitted::<_, u32>(damage.size.width.max(0));
     let Ok(tall) = fitted::<_, u32>(damage.size.height.max(0));
-    let left = u64::from(x).saturating_mul(4);
-    let right = left.saturating_add(u64::from(wide).saturating_mul(4));
+    let left = u64::from(x).within_limits_multiply(4);
+    let right = left.within_limits_add(u64::from(wide).within_limits_multiply(4));
 
     match ::core::cmp::PartialOrd::partial_cmp(&(right), &(stride)) {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
       Some(::core::cmp::Ordering::Greater) | None => return Ok(()),
     }
 
-    for scanline in y..y.saturating_add(tall).min(device.height) {
-      let row = u64::from(scanline).saturating_mul(stride);
-      let Ok(columns) = indices(row.saturating_add(left)..row.saturating_add(right));
+    for scanline in y..y.within_limits_add(tall).min(device.height) {
+      let row = u64::from(scanline).within_limits_multiply(stride);
+      let Ok(columns) = indices(row.within_limits_add(left)..row.within_limits_add(right));
 
       match pixels.get_mut(columns) {
         Some(part) => {
@@ -4500,34 +4521,18 @@ mod tests {
   }
 }
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Bound {
-  fn event(
-    _bound: &mut Self,
-    _registry: &wl_registry::WlRegistry,
-    _event: wl_registry::Event,
-    _held: &GlobalListContents,
-    _connection: &Connection,
-    _hand: &QueueHandle<Self>,
-  ) {
-  }
-}
+delegate_dispatch!(Bound: [wl_registry::WlRegistry: GlobalListContents] => RegistryEvents);
 
-impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [zwlr_layer_surface_v1::ZwlrLayerSurfaceV1: ()] => QueueEvents);
+
+impl HandleEvent<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
   fn event(
     bound: &mut Self,
     layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
     event: zwlr_layer_surface_v1::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     let active = match &bound.up {
       Some(Up {
         role: Role::Layer(current),
@@ -4540,7 +4545,7 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
       Same::No => {
         let standby = match &mut bound.standby {
           Some(standby) => standby,
-          None => return,
+          None => return Ok(()),
         };
         let matching = match &standby.up.role {
           Role::Layer(next) => Same::from(next == layer),
@@ -4548,7 +4553,7 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
         };
 
         match matching {
-          Same::No => return,
+          Same::No => return Ok(()),
           Same::Yes => (
             &mut standby.logical,
             standby.wanted.room,
@@ -4558,8 +4563,10 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
       }
     };
 
-    match event {
-      zwlr_layer_surface_v1::Event::Configure {
+    let Ok(heard) = crate::heard::layer_surface(event);
+
+    match heard {
+      crate::heard::LayerSurface::Configure {
         serial,
         width,
         height,
@@ -4574,56 +4581,50 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
         layer.set_exclusive_zone(zone);
         *dimensions = Some(logical);
       }
-      zwlr_layer_surface_v1::Event::Closed => match active {
+      crate::heard::LayerSurface::Closed => match active {
         Same::No => {
           let Ok(()) = bound.discard_standby();
         }
         Same::Yes => bound.closed = Closure::Ended,
       },
-      _ => {}
+      crate::heard::LayerSurface::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [xdg_wm_base::XdgWmBase: ()] => QueueEvents);
+
+impl HandleEvent<xdg_wm_base::XdgWmBase, ()> for Bound {
   fn event(
     _bound: &mut Self,
     windows: &xdg_wm_base::XdgWmBase,
     event: xdg_wm_base::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
-    match event {
-      xdg_wm_base::Event::Ping { serial } => windows.pong(serial),
-      _ => {}
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::wm_base(event);
+
+    match heard {
+      crate::heard::WmBase::Ping { serial } => windows.pong(serial),
+      crate::heard::WmBase::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<xdg_surface::XdgSurface, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [xdg_surface::XdgSurface: ()] => QueueEvents);
+
+impl HandleEvent<xdg_surface::XdgSurface, ()> for Bound {
   fn event(
     bound: &mut Self,
     framed: &xdg_surface::XdgSurface,
     event: xdg_surface::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     let target = match bound.up.as_ref() {
       Some(Up {
         role: Role::Window(current, _),
@@ -4634,11 +4635,13 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Bound {
 
     match target {
       Same::Yes => {}
-      Same::No => return,
+      Same::No => return Ok(()),
     }
 
-    match event {
-      xdg_surface::Event::Configure { serial } => {
+    let Ok(heard) = crate::heard::xdg_surface(event);
+
+    match heard {
+      crate::heard::XdgSurface::Configure { serial } => {
         framed.ack_configure(serial);
 
         let fallback = match bound.logical.or(bound.asked) {
@@ -4659,27 +4662,23 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Bound {
           },
         });
       }
-      _ => {}
+      crate::heard::XdgSurface::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [xdg_toplevel::XdgToplevel: ()] => QueueEvents);
+
+impl HandleEvent<xdg_toplevel::XdgToplevel, ()> for Bound {
   fn event(
     bound: &mut Self,
     toplevel: &xdg_toplevel::XdgToplevel,
     event: xdg_toplevel::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     let target = match bound.up.as_ref() {
       Some(Up {
         role: Role::Window(_, current),
@@ -4690,15 +4689,13 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Bound {
 
     match target {
       Same::Yes => {}
-      Same::No => return,
+      Same::No => return Ok(()),
     }
 
-    match event {
-      xdg_toplevel::Event::Configure {
-        width,
-        height,
-        states: _,
-      } => {
+    let Ok(heard) = crate::heard::toplevel(event);
+
+    match heard {
+      crate::heard::Toplevel::Configure { width, height } => {
         let Ok(width_2) = fitted::<i32, u32>(width);
         let Ok(height_2) = fitted::<i32, u32>(height);
 
@@ -4707,57 +4704,53 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Bound {
           height: height_2,
         };
       }
-      xdg_toplevel::Event::Close => match bound.closed {
+      crate::heard::Toplevel::Close => match bound.closed {
         Closure::Open | Closure::WindowRequested => bound.closed = Closure::WindowRequested,
         Closure::Ended => {}
       },
-      _ => {}
+      crate::heard::Toplevel::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<ext_session_lock_v1::ExtSessionLockV1, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [ext_session_lock_v1::ExtSessionLockV1: ()] => QueueEvents);
+
+impl HandleEvent<ext_session_lock_v1::ExtSessionLockV1, ()> for Bound {
   fn event(
     bound: &mut Self,
     _session: &ext_session_lock_v1::ExtSessionLockV1,
     event: ext_session_lock_v1::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
-    match event {
-      ext_session_lock_v1::Event::Locked => bound.lock = Lock::Acquired,
-      ext_session_lock_v1::Event::Finished => bound.lock = Lock::Denied,
-      _ => {}
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::session_lock(event);
+
+    match heard {
+      crate::heard::SessionLock::Locked => bound.lock = Lock::Acquired,
+      crate::heard::SessionLock::Finished => bound.lock = Lock::Denied,
+      crate::heard::SessionLock::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [ext_session_lock_surface_v1::ExtSessionLockSurfaceV1: ()] => QueueEvents);
+
+impl HandleEvent<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for Bound {
   fn event(
     bound: &mut Self,
     surface: &ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
     event: ext_session_lock_surface_v1::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
-    match event {
-      ext_session_lock_surface_v1::Event::Configure {
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::lock_surface(event);
+
+    match heard {
+      crate::heard::LockSurface::Configure {
         serial,
         width,
         height,
@@ -4769,29 +4762,27 @@ impl Dispatch<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for Boun
           height: height.max(1),
         });
       }
-      _ => {}
+      crate::heard::LockSurface::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [wp_fractional_scale_v1::WpFractionalScaleV1: ()] => QueueEvents);
+
+impl HandleEvent<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for Bound {
   fn event(
     bound: &mut Self,
     fraction: &wp_fractional_scale_v1::WpFractionalScaleV1,
     event: wp_fractional_scale_v1::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
-    match event {
-      wp_fractional_scale_v1::Event::PreferredScale { scale } => {
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::fractional_scale(event);
+
+    match heard {
+      crate::heard::FractionalScale::Preferred { scale } => {
         let Ok(said) = Scale::of(scale);
 
         let current = bound.up.as_ref().and_then(|up| up.fraction.as_ref());
@@ -4801,38 +4792,34 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for Bound {
           Same::No => match bound
             .standby
             .as_mut()
-            .filter(|next| next.up.fraction.as_ref() == Some(fraction))
+            .reject(|next| next.up.fraction.as_ref() != Some(fraction))
           {
             Some(standby) => standby.scale = Some(said),
             None => {}
           },
         }
       }
-      _ => {}
+      crate::heard::FractionalScale::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<wl_seat::WlSeat, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [wl_seat::WlSeat: ()] => QueueEvents);
+
+impl HandleEvent<wl_seat::WlSeat, ()> for Bound {
   fn event(
     bound: &mut Self,
     seat: &wl_seat::WlSeat,
     event: wl_seat::Event,
     _held: &(),
-    _connection: &Connection,
     hand: &QueueHandle<Self>,
-  ) {
-    match event {
-      wl_seat::Event::Capabilities {
-        capabilities: wayland_client::WEnum::Value(has),
-      } => {
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::seat(event);
+
+    match heard {
+      crate::heard::Seat::Capabilities(wayland_client::WEnum::Value(has)) => {
         match bound.seat_events.as_mut() {
           Some(events) => events.push(SeatEvent::Capabilities(has)),
           None => {}
@@ -4842,8 +4829,11 @@ impl Dispatch<wl_seat::WlSeat, ()> for Bound {
         let Ok(()) = bound.touch_capability(seat, has, hand);
         let Ok(()) = bound.keyboard_capability(seat, has, hand);
       }
-      _ => {}
+      crate::heard::Seat::Capabilities(wayland_client::WEnum::Unknown(_))
+      | crate::heard::Seat::Other => {}
     }
+
+    Ok(())
   }
 }
 
@@ -5030,48 +5020,40 @@ impl Bound {
   }
 }
 
-impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [wl_keyboard::WlKeyboard: ()] => QueueEvents);
+
+impl HandleEvent<wl_keyboard::WlKeyboard, ()> for Bound {
   fn event(
     bound: &mut Self,
     keyboard: &wl_keyboard::WlKeyboard,
     event: wl_keyboard::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match Equality::from(bound.keys.device.as_ref() == Some(keyboard)) {
       Equality::Equal => {}
-      Equality::Unequal => return,
+      Equality::Unequal => return Ok(()),
     }
 
     match bound.seat_events.as_mut() {
       Some(events) => {
-        let surface = match &event {
-          wl_keyboard::Event::Enter { surface, .. }
-          | wl_keyboard::Event::Leave { surface, .. } => Some(surface),
-          _ => None,
-        };
-        let Ok(membership) = seat_event_membership(bound.up.as_ref(), surface);
+        let Ok(surface) = crate::heard::keyboard_surface(&event);
+        let Ok(route) = seat_route(bound.up.as_ref(), surface);
 
-        match membership {
-          Membership::Included => events.push(SeatEvent::Keyboard(event)),
-          Membership::Excluded => {}
+        match route {
+          SeatRoute::Deliver => events.push(SeatEvent::Keyboard(event)),
+          SeatRoute::Ignore => {}
         }
 
-        return;
+        return Ok(());
       }
       None => {}
     }
 
-    match event {
-      wl_keyboard::Event::Keymap {
+    let Ok(heard) = crate::heard::keyboard(event);
+
+    match heard {
+      crate::heard::Keyboard::Keymap {
         format: wayland_client::WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
         fd,
         size,
@@ -5083,27 +5065,28 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
           Err(why) => console_core_logging::warn!("{why}"),
         }
       }
-      wl_keyboard::Event::RepeatInfo { rate, delay } => {
+      crate::heard::Keyboard::RepeatInfo { rate, delay } => {
         let Ok(cadence) = Cadence::from_repeat_info(RepeatInfo { rate, delay });
         bound.keys.cadence = cadence;
         let Ok(()) = bound.keys.repeat.stop();
       }
-      wl_keyboard::Event::Enter { surface, .. } => {
-        match Membership::from(bound.up.as_ref().is_some_and(|up| up.surface == surface)) {
-          Membership::Included => bound.focus = KeyboardFocus::Here,
-          Membership::Excluded => {}
+      crate::heard::Keyboard::Enter { surface, .. } => {
+        let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
+
+        match route {
+          SeatRoute::Deliver => bound.focus = KeyboardFocus::Here,
+          SeatRoute::Ignore => {}
         }
       }
-      wl_keyboard::Event::Leave { .. } => {
+      crate::heard::Keyboard::Leave { .. } => {
         bound.focus = KeyboardFocus::Elsewhere;
         let Ok(()) = bound.keys.repeat.stop();
       }
-      wl_keyboard::Event::Modifiers {
+      crate::heard::Keyboard::Modifiers {
         mods_depressed,
         mods_latched,
         mods_locked,
         group,
-        ..
       } => match bound.keys.typing.as_mut() {
         Some(typing) => {
           typing.held.mods_pressed = ModifierMask(mods_depressed);
@@ -5115,7 +5098,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
         }
         None => {}
       },
-      wl_keyboard::Event::Key {
+      crate::heard::Keyboard::Key {
         key,
         state: wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed),
         ..
@@ -5123,52 +5106,54 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
         let Ok(received) = SystemMonotonicClock::run(monotonic_time());
         let Ok(()) = bound.key_down(key, received);
       }
-      wl_keyboard::Event::Key {
+      crate::heard::Keyboard::Key {
         key,
         state: wayland_client::WEnum::Value(wl_keyboard::KeyState::Released),
         ..
       } => {
         let Ok(()) = bound.keys.repeat.released(key);
       }
-      _ => {}
+      crate::heard::Keyboard::Keymap { .. }
+      | crate::heard::Keyboard::Key { .. }
+      | crate::heard::Keyboard::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1, ()>
+delegate_dispatch!(Bound: [zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1: ()] => QueueEvents);
+
+impl HandleEvent<zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1, ()>
   for Bound
 {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "the Wayland protocol enum is non_exhaustive, and unknown events do not change shortcut inhibition"
-    )
-  )]
   fn event(
     bound: &mut Self,
     inhibitor: &zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
     event: zwp_keyboard_shortcuts_inhibitor_v1::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::shortcut_inhibitor(event);
+
     match bound
       .shortcut_capture
       .as_mut()
-      .filter(|capture| &capture.inhibitor == inhibitor)
+      .reject(|capture| &capture.inhibitor != inhibitor)
     {
-      Some(capture) => match event {
-        zwp_keyboard_shortcuts_inhibitor_v1::Event::Active => {
+      Some(capture) => match heard {
+        crate::heard::ShortcutInhibitor::Active => {
           capture.inhibition = Inhibition::Active;
         }
-        zwp_keyboard_shortcuts_inhibitor_v1::Event::Inactive => {
+        crate::heard::ShortcutInhibitor::Inactive => {
           capture.inhibition = Inhibition::Inactive;
         }
-        _ => {}
+        crate::heard::ShortcutInhibitor::Other => {}
       },
       None => {}
     }
+
+    Ok(())
   }
 }
 
@@ -5283,89 +5268,86 @@ fn pointer_moved(was: &mut (f64, f64), at: (f64, f64)) -> Result<Option<PointerE
   Ok(moved)
 }
 
-impl Dispatch<wl_pointer::WlPointer, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [wl_pointer::WlPointer: ()] => QueueEvents);
+
+impl HandleEvent<wl_pointer::WlPointer, ()> for Bound {
   fn event(
     bound: &mut Self,
     pointer: &wl_pointer::WlPointer,
     event: wl_pointer::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match Equality::from(bound.pointer.proxy.as_ref() == Some(pointer)) {
       Equality::Equal => {}
-      Equality::Unequal => return,
+      Equality::Unequal => return Ok(()),
     }
 
     match bound.seat_events.as_mut() {
       Some(events) => {
-        let surface = match &event {
-          wl_pointer::Event::Enter { surface, .. } | wl_pointer::Event::Leave { surface, .. } => {
-            Some(surface)
-          }
-          _ => None,
-        };
-        let Ok(membership) = seat_event_membership(bound.up.as_ref(), surface);
+        let Ok(surface) = crate::heard::pointer_surface(&event);
+        let Ok(route) = seat_route(bound.up.as_ref(), surface);
 
-        match membership {
-          Membership::Included => {}
-          Membership::Excluded => return,
+        match route {
+          SeatRoute::Deliver => {}
+          SeatRoute::Ignore => return Ok(()),
         }
 
-        match &event {
-          wl_pointer::Event::Enter { serial, .. } => pointer.set_cursor(*serial, None, 0, 0),
-          _ => {}
+        let Ok(serial) = crate::heard::pointer_enter_serial(&event);
+
+        match serial {
+          Some(serial_2) => pointer.set_cursor(serial_2, None, 0, 0),
+          None => {}
         }
 
         events.push(SeatEvent::Pointer(event));
-        return;
+        return Ok(());
       }
       None => {}
     }
 
-    match event {
-      wl_pointer::Event::Enter {
+    let Ok(heard) = crate::heard::pointer(event);
+
+    match heard {
+      crate::heard::Pointer::Enter {
         serial,
         surface,
         surface_x,
         surface_y,
       } => {
-        match Membership::from(bound.up.as_ref().is_some_and(|up| up.surface == surface)) {
-          Membership::Included => {}
-          Membership::Excluded => return,
+        let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
+
+        match route {
+          SeatRoute::Deliver => {}
+          SeatRoute::Ignore => return Ok(()),
         }
 
         let Ok(()) = bound.pointer_entered(serial, (surface_x, surface_y));
       }
-      wl_pointer::Event::Motion {
+      crate::heard::Pointer::Motion {
         surface_x,
         surface_y,
         ..
       } => {
         let focus = match bound.pointer.focus.as_mut() {
           Some(focus) => focus,
-          None => return,
+          None => return Ok(()),
         };
         let Ok(moved) = pointer_moved(&mut focus.at, (surface_x, surface_y));
 
         bound.pointer_events.extend(moved);
       }
-      wl_pointer::Event::Leave { surface, .. } => {
-        match Membership::from(bound.up.as_ref().is_some_and(|up| up.surface == surface)) {
-          Membership::Included => {
+      crate::heard::Pointer::Leave { surface } => {
+        let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
+
+        match route {
+          SeatRoute::Deliver => {
             let Ok(()) = bound.pointer_left();
           }
-          Membership::Excluded => {}
+          SeatRoute::Ignore => {}
         }
       }
-      wl_pointer::Event::Axis { axis, value, .. } => match axis {
+      crate::heard::Pointer::Axis { axis, value, .. } => match axis {
         wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll) => {
           bound
             .pointer_events
@@ -5375,7 +5357,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Bound {
         | wayland_client::WEnum::Value(_)
         | wayland_client::WEnum::Unknown(_) => {}
       },
-      wl_pointer::Event::Button {
+      crate::heard::Pointer::Button {
         state,
         serial,
         button,
@@ -5383,8 +5365,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Bound {
       } => {
         let Ok(()) = bound.pointer_button(state, PointerButton { serial, button });
       }
-      _ => {}
+      crate::heard::Pointer::Other => {}
     }
+
+    Ok(())
   }
 }
 
@@ -5414,54 +5398,51 @@ mod pointer_tests {
   }
 }
 
-impl Dispatch<wl_touch::WlTouch, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [wl_touch::WlTouch: ()] => QueueEvents);
+
+impl HandleEvent<wl_touch::WlTouch, ()> for Bound {
   fn event(
     bound: &mut Self,
     touch: &wl_touch::WlTouch,
     event: wl_touch::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match Equality::from(bound.touch.as_ref() == Some(touch)) {
       Equality::Equal => {}
-      Equality::Unequal => return,
+      Equality::Unequal => return Ok(()),
     }
 
     match bound.seat_events.as_mut() {
       Some(events) => {
         events.push(SeatEvent::Touch(event));
-        return;
+        return Ok(());
       }
       None => {}
     }
 
-    let gesture = match event {
-      wl_touch::Event::Down {
+    let Ok(heard) = crate::heard::touch(event);
+    let gesture = match heard {
+      crate::heard::Touch::Down {
         surface, id, x, y, ..
       } => {
-        let Ok(membership) = seat_event_membership(bound.up.as_ref(), Some(&surface));
+        let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
 
-        match membership {
-          Membership::Included => Touch::Down { id, at: (x, y) },
-          Membership::Excluded => return,
+        match route {
+          SeatRoute::Deliver => Touch::Down { id, at: (x, y) },
+          SeatRoute::Ignore => return Ok(()),
         }
       }
-      wl_touch::Event::Motion { id, x, y, .. } => Touch::Moved { id, at: (x, y) },
-      wl_touch::Event::Up { id, .. } => Touch::Up { id },
-      wl_touch::Event::Cancel => Touch::Cancelled,
-      _ => return,
+      crate::heard::Touch::Motion { id, x, y, .. } => Touch::Moved { id, at: (x, y) },
+      crate::heard::Touch::Up { id, .. } => Touch::Up { id },
+      crate::heard::Touch::Cancel => Touch::Cancelled,
+      crate::heard::Touch::Frame | crate::heard::Touch::Other => return Ok(()),
     };
-    let Ok(heard) = bound.fingers.handle_touch(gesture);
+    let Ok(heard_2) = bound.fingers.handle_touch(gesture);
 
-    bound.pointer_events.extend(heard);
+    bound.pointer_events.extend(heard_2);
+
+    Ok(())
   }
 }
 
@@ -5484,15 +5465,16 @@ delegate_noop!(Bound: ignore wp_viewport::WpViewport);
 delegate_noop!(Bound: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
 delegate_noop!(Bound: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
 
-impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Bound {
+delegate_dispatch!(Bound: [zwp_relative_pointer_v1::ZwpRelativePointerV1: ()] => QueueEvents);
+
+impl HandleEvent<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Bound {
   fn event(
     bound: &mut Self,
     pointer: &zwp_relative_pointer_v1::ZwpRelativePointerV1,
     event: zwp_relative_pointer_v1::Event,
     _: &(),
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     let active = bound
       .pointer
       .relative
@@ -5506,108 +5488,105 @@ impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Bound {
       (Equality::Equal, Some(events)) => events.push(SeatEvent::RelativePointer(event)),
       (Equality::Equal, None) | (Equality::Unequal, _) => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "Wayland text input events are non-exhaustive and future protocol events have no meaning in this version"
-    )
-  )]
+delegate_dispatch!(Bound: [zwp_text_input_v3::ZwpTextInputV3: ()] => QueueEvents);
+
+impl HandleEvent<zwp_text_input_v3::ZwpTextInputV3, ()> for Bound {
   fn event(
     bound: &mut Self,
     _: &zwp_text_input_v3::ZwpTextInputV3,
     event: zwp_text_input_v3::Event,
     _: &(),
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     let input = match bound.text_input.as_mut() {
       Some(input) => input,
-      None => return,
+      None => return Ok(()),
     };
 
-    use zwp_text_input_v3::Event;
+    let Ok(heard) = crate::heard::text_input(event);
 
-    match event {
-      Event::Enter { surface } => {
-        let current_surface = bound.up.as_ref().is_some_and(|up| up.surface == surface);
-        let focused = match Membership::from(current_surface) {
-          Membership::Included => TextFocus::Entered,
-          Membership::Excluded => TextFocus::Left,
+    match heard {
+      crate::heard::TextInput::Enter { surface } => {
+        let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
+        let focused = match route {
+          SeatRoute::Deliver => TextFocus::Entered,
+          SeatRoute::Ignore => TextFocus::Left,
         };
         let Ok(()) = input.focus(focused);
       }
-      Event::Leave { .. } => {
+      crate::heard::TextInput::Leave => {
         let Ok(()) = input.focus(TextFocus::Left);
       }
-      Event::PreeditString {
+      crate::heard::TextInput::PreeditString {
         text,
         cursor_begin,
         cursor_end,
       } => {
         input.pending.preedit =
           text
-            .filter(|preedit| !preedit.is_empty())
+            .reject(|preedit| preedit.is_empty())
             .map(|preedit| Composition {
               text: preedit,
               cursor_begin,
               cursor_end,
             });
       }
-      Event::CommitString { text } => input.pending.commit = text,
-      Event::DeleteSurroundingText {
+      crate::heard::TextInput::CommitString { text } => input.pending.commit = text,
+      crate::heard::TextInput::DeleteSurroundingText {
         before_length,
         after_length,
       } => {
         input.pending.delete_before = before_length;
         input.pending.delete_after = after_length;
       }
-      Event::Done { serial } => {
+      crate::heard::TextInput::Done { serial } => {
         let Ok(()) = input.done(serial);
       }
-      _ => {}
+      crate::heard::TextInput::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<wl_callback::WlCallback, AnimationCallback> for Bound {
+delegate_dispatch!(Bound: [wl_callback::WlCallback: AnimationCallback] => QueueEvents);
+
+impl HandleEvent<wl_callback::WlCallback, AnimationCallback> for Bound {
   fn event(
     bound: &mut Self,
     callback: &wl_callback::WlCallback,
     _event: wl_callback::Event,
     _animation: &AnimationCallback,
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match Equality::from(bound.animation.as_ref() == Some(callback)) {
       Equality::Equal => bound.animation = None,
       Equality::Unequal => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<wl_buffer::WlBuffer, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [wl_buffer::WlBuffer: ()] => QueueEvents);
+
+impl HandleEvent<wl_buffer::WlBuffer, ()> for Bound {
   fn event(
     bound: &mut Self,
     buffer: &wl_buffer::WlBuffer,
     event: wl_buffer::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
-    match event {
-      wl_buffer::Event::Release => {
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::buffer(event);
+
+    match heard {
+      crate::heard::Buffer::Release => {
         let region_frames = bound
           .region
           .iter_mut()
@@ -5629,66 +5608,61 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Bound {
           }
         }
       }
-      _ => {}
+      crate::heard::Buffer::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<wp_presentation::WpPresentation, ()> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [wp_presentation::WpPresentation: ()] => QueueEvents);
+
+impl HandleEvent<wp_presentation::WpPresentation, ()> for Bound {
   fn event(
     bound: &mut Self,
     _presentation: &wp_presentation::WpPresentation,
     event: wp_presentation::Event,
     _held: &(),
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
-    match event {
-      wp_presentation::Event::ClockId { clk_id } => bound.clock = Some(clk_id),
-      _ => {}
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::presentation(event);
+
+    match heard {
+      crate::heard::Presentation::ClockId { clk_id } => bound.clock = Some(clk_id),
+      crate::heard::Presentation::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, Committed> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "a Wayland protocol enum is somebody else's and is marked non_exhaustive, so the compiler demands an arm for the events this version of the protocol has not heard of; what this desktop does about one is nothing"
-    )
-  )]
+delegate_dispatch!(Bound: [wp_presentation_feedback::WpPresentationFeedback: Committed] => QueueEvents);
+
+impl HandleEvent<wp_presentation_feedback::WpPresentationFeedback, Committed> for Bound {
   fn event(
     bound: &mut Self,
     _feedback: &wp_presentation_feedback::WpPresentationFeedback,
     event: wp_presentation_feedback::Event,
     committed: &Committed,
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     let (tally, clock) = match (bound.timing.as_mut(), bound.clock) {
       (Some(tally), Some(clock)) => (tally, clock),
-      (None, _) | (_, None) => return,
+      (None, _) | (_, None) => return Ok(()),
     };
 
-    match event {
-      wp_presentation_feedback::Event::Presented {
+    let Ok(heard) = crate::heard::presentation_feedback(event);
+
+    match heard {
+      crate::heard::PresentationFeedback::Presented {
         tv_sec_hi,
         tv_sec_lo,
         tv_nsec,
         refresh,
-        ..
       } => {
         let seconds = u64::from(tv_sec_hi)
-          .saturating_mul(SECONDS_IN_THE_HIGH_WORD)
-          .saturating_add(u64::from(tv_sec_lo));
+          .within_limits_multiply(SECONDS_IN_THE_HIGH_WORD)
+          .within_limits_add(u64::from(tv_sec_lo));
         let at = Duration::new(seconds, tv_nsec);
         let refresh_2 = Duration::from_nanos(u64::from(refresh));
 
@@ -5701,61 +5675,56 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, Committed> for B
           },
         ));
       }
-      wp_presentation_feedback::Event::Discarded => {
+      crate::heard::PresentationFeedback::Discarded => {
         let Ok(()) = tally.discarded(*committed);
       }
-      _ => {}
+      crate::heard::PresentationFeedback::Other => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, DrawingId> for Bound {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    allow(
-      explicit016_no_wildcard_arm,
-      reason = "Wayland events are non_exhaustive; only Presented and Discarded complete this frame's feedback"
-    )
-  )]
+delegate_dispatch!(Bound: [wp_presentation_feedback::WpPresentationFeedback: DrawingId] => QueueEvents);
+
+impl HandleEvent<wp_presentation_feedback::WpPresentationFeedback, DrawingId> for Bound {
   fn event(
     bound: &mut Self,
     _feedback: &wp_presentation_feedback::WpPresentationFeedback,
     event: wp_presentation_feedback::Event,
     notice: &DrawingId,
-    _connection: &Connection,
     _hand: &QueueHandle<Self>,
-  ) {
-    let finished = match event {
-      wp_presentation_feedback::Event::Presented { .. } => Drawing::Presented,
-      wp_presentation_feedback::Event::Discarded => Drawing::Discarded,
-      _ => return,
+  ) -> EventResult {
+    let Ok(heard) = crate::heard::presentation_feedback(event);
+    let finished = match heard {
+      crate::heard::PresentationFeedback::Presented { .. } => Drawing::Presented,
+      crate::heard::PresentationFeedback::Discarded => Drawing::Discarded,
+      crate::heard::PresentationFeedback::Other => return Ok(()),
     };
 
     let Ok(()) = finish_drawing(&mut bound.drawing, *notice, finished);
+
+    Ok(())
   }
 }
 
-fn seat_event_membership(
+enum SeatRoute {
+  Deliver,
+  Ignore,
+}
+
+/// Untargeted events continue an existing gesture. A targeted event must belong
+/// to the current surface, including after the previous surface was replaced.
+fn seat_route(
   owner: Option<&Up>,
   surface: Option<&wl_surface::WlSurface>,
-) -> Result<Membership, Never> {
+) -> Result<SeatRoute, Never> {
   Ok(match (owner, surface) {
-    (Some(up), Some(target)) => Membership::from(up.surface == *target),
-    (None, Some(_)) => Membership::Excluded,
-    (_, None) => Membership::Included,
+    (Some(up), Some(target)) => match Equality::from(up.surface == *target) {
+      Equality::Equal => SeatRoute::Deliver,
+      Equality::Unequal => SeatRoute::Ignore,
+    },
+    (None, Some(_)) => SeatRoute::Ignore,
+    (_, None) => SeatRoute::Deliver,
   })
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

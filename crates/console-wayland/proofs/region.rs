@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{AxisSpan, Fit};
 
 #[kani::proof]
@@ -5,7 +6,7 @@ fn a_layer_extent_is_nonempty_and_inside_its_parent_without_wrapping() {
   let parent: u32 = kani::any();
   let start: i32 = kani::any();
   let length: u32 = kani::any();
-  let end = i64::from(start).saturating_add(i64::from(length));
+  let end = i64::from(start).within_limits_add(i64::from(length));
   let region = AxisSpan {
     parent,
     start,

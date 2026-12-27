@@ -1,5 +1,9 @@
 //! One picker at a time, and the door that opened it closes it.
 //!
+//! Pin the owner before waiting for a frame or deferring the handoff.
+//! Another picker may still acquire the lock while the pinned process runs.
+//! Check both the lock and its current record before each signal.
+//!
 //! A picker changes what the buttons do while it is up: they stop being the
 //! desktop's and become move the highlight, confirm, and back out. The daemon
 //! decides that by asking the compositor whether a picker is on the screen,
@@ -71,6 +75,8 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
+use console_operating_system::program_lifetime::{LocalSignals, ProcessHandle};
+use console_program_lifetime::{Insistence, Reached};
 use console_waiting::clock::SystemMonotonicClock;
 use console_waiting::{Outcome, Ready, Schedule, until, until_some_handed};
 use std::fs::File;
@@ -109,10 +115,9 @@ struct Holding {
   lock: Lock,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lock {
   Acquired,
-  AfterDrawing(i32),
+  AfterDrawing(ProcessHandle),
   AfterResident,
 }
 
@@ -210,7 +215,10 @@ pub enum Took {
 
 pub fn take(handle: &File) -> Result<Took, Never> {
   Ok(
-    match rustix::fs::flock(handle, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+    match console_core_atomic_writes::run_shared(
+      console_core_atomic_writes::filesystem::try_lock(),
+      handle,
+    ) {
       Ok(()) => Took::It,
       Err(_someone_else_holds_it) => Took::Not,
     },
@@ -361,19 +369,25 @@ fn told_to_go(where_: &Path) -> Result<Away, Never> {
 
   let Ok((pid, _door)) = holder(&said);
 
-  match pid {
-    ..=0 => return Ok(Away::None),
-    1.. => {}
+  let owner = match open_owner(pid) {
+    Ok(owner) => owner,
+    Err(_unavailable) => return Ok(Away::None),
+  };
+  let Ok(contact) = notify_owner(&handle, &owner, Insistence::Ask);
+
+  Ok(match contact {
+    Contact::Notified => Away::Notified,
+    Contact::Free | Contact::Unavailable => Away::None,
+  })
+}
+
+fn open_owner(pid: i32) -> std::io::Result<ProcessHandle> {
+  let Ok(ours) = fitted::<u32, i32>(std::process::id());
+
+  match (pid, pid == ours) {
+    (..=0, _) | (_, true) => Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+    (1.., false) => LocalSignals::run(ProcessHandle::open(pid)),
   }
-
-  let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
-    console_operating_system_process_supervision_local::signal(
-      pid,
-      rustix::process::Signal::TERM,
-    ),
-  );
-
-  Ok(Away::Notified)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -529,12 +543,16 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
 
   let Ok((pid, holding)) = holder(&said);
 
-  let Ok(ours) = fitted::<u32, i32>(std::process::id());
-
-  match (pid, pid.cmp(&ours)) {
-    (0, _) | (_, std::cmp::Ordering::Equal) => return Ok(Alone::No),
-    (_, std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {}
-  }
+  let owner = match open_owner(pid) {
+    Ok(owner) => owner,
+    Err(_unavailable) => {
+      let Ok(taken) = take(&handle);
+      return match taken {
+        Took::It => take_ownership(&mut held, handle, door_name),
+        Took::Not => Ok(Alone::No),
+      };
+    }
+  };
 
   match (holding.cmp(door_name), again) {
     (std::cmp::Ordering::Equal, Again::Keeps) => {
@@ -563,7 +581,7 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
       *held = Some(Holding {
         handle,
         name: door_name.to_string(),
-        lock: Lock::AfterDrawing(pid),
+        lock: Lock::AfterDrawing(owner),
       });
 
       return Ok(Alone::Yes);
@@ -571,7 +589,7 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     (Handover::OnceDrawn, true) | (Handover::Now, _) => {}
   }
 
-  let Ok(freed) = freed_from(&handle, pid, door_name);
+  let Ok(freed) = freed_from(&handle, &owner, door_name);
 
   match freed {
     Outcome::Happened => {}
@@ -650,13 +668,62 @@ fn freed_from_resident(handle: &File) -> Result<Outcome, Never> {
   }
 }
 
-fn freed_from(handle: &File, pid: i32, name: &str) -> Result<Outcome, Never> {
-  let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
-    console_operating_system_process_supervision_local::signal(
-      pid,
-      rustix::process::Signal::TERM,
-    ),
-  );
+#[derive(Debug, PartialEq, Eq)]
+enum Contact {
+  Free,
+  Notified,
+  Unavailable,
+}
+
+fn notify_owner(
+  handle: &File,
+  owner: &ProcessHandle,
+  insistence: Insistence,
+) -> Result<Contact, Never> {
+  let Ok(expected) = owner.number();
+  notify_if_current(handle, expected, owner.interrupt(insistence))
+}
+
+fn notify_if_current(
+  handle: &File,
+  expected: i32,
+  notify: impl Effect<Reached, Never, LocalSignals>,
+) -> Result<Contact, Never> {
+  match console_core_atomic_writes::run_shared(filesystem::try_lock(), handle) {
+    Ok(()) => Ok(Contact::Free),
+    Err(std::fs::TryLockError::Error(_)) => Ok(Contact::Unavailable),
+    Err(std::fs::TryLockError::WouldBlock) => notify_holder(handle, expected, notify),
+  }
+}
+
+fn notify_holder(
+  handle: &File,
+  expected: i32,
+  notify: impl Effect<Reached, Never, LocalSignals>,
+) -> Result<Contact, Never> {
+  let Ok(record) = read(handle);
+  let Ok((current, _door)) = holder(&record);
+
+  match current.cmp(&expected) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(Contact::Unavailable),
+    std::cmp::Ordering::Equal => {
+      let Ok(reached) = LocalSignals::run(notify);
+      Ok(match reached {
+        Reached::Yes => Contact::Notified,
+        Reached::Gone => Contact::Unavailable,
+      })
+    }
+  }
+}
+
+fn freed_from(handle: &File, owner: &ProcessHandle, name: &str) -> Result<Outcome, Never> {
+  let Ok(contact) = notify_owner(handle, owner, Insistence::Ask);
+
+  match contact {
+    Contact::Free => return Ok(Outcome::Happened),
+    Contact::Unavailable => return given_up(handle, COMING),
+    Contact::Notified => {}
+  }
 
   let Ok(asked) = given_up(handle, PATIENCE);
 
@@ -665,25 +732,18 @@ fn freed_from(handle: &File, pid: i32, name: &str) -> Result<Outcome, Never> {
     Outcome::RanOut => {}
   }
 
-  console_core_logging::warn!("{name}: {pid} would not give the screen up, and is taken off it");
+  let Ok(forced) = notify_owner(handle, owner, Insistence::Insist);
 
-  let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
-    console_operating_system_process_supervision_local::signal(
-      pid,
-      rustix::process::Signal::KILL,
-    ),
-  );
-
-  let Ok(taken) = given_up(handle, COMING);
-
-  match taken {
-    Outcome::Happened => {}
-    Outcome::RanOut => {
-      console_core_logging::warn!("{name}: {pid} was taken off the screen and it is not free")
+  match forced {
+    Contact::Free => return Ok(Outcome::Happened),
+    Contact::Unavailable => {}
+    Contact::Notified => {
+      let Ok(pid) = owner.number();
+      console_core_logging::warn!("{name}: forced picker {pid} to stop after the grace period");
     }
   }
 
-  Ok(taken)
+  given_up(handle, COMING)
 }
 
 pub fn taken_over() -> Result<(), Never> {
@@ -694,9 +754,9 @@ pub fn taken_over() -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  let transfer = match holding.lock {
+  let transfer = match &holding.lock {
     Lock::Acquired => return Ok(()),
-    Lock::AfterDrawing(pid) => freed_from(&holding.handle, pid, &holding.name),
+    Lock::AfterDrawing(owner) => freed_from(&holding.handle, owner, &holding.name),
     Lock::AfterResident => freed_from_resident(&holding.handle),
   };
   let Ok(freed) = transfer;
@@ -782,6 +842,38 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_handoff_never_signals_a_former_owner() -> Result<(), Box<dyn std::error::Error>> {
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("picker-handover"),
+    )?;
+    let path = fresh.join("picker.lock");
+    let held = open_picker(&path)?;
+    assert_eq!(take(&held), Ok(Took::It));
+    let contender = open_picker(&path)?;
+    let notified = std::cell::Cell::new(false);
+    let send = |_: &mut LocalSignals| {
+      notified.set(true);
+      Ok(Reached::Yes)
+    };
+
+    filesystem::write_lock_record(format_args!("42 replacement")).run(&mut &held)?;
+    assert_eq!(
+      notify_if_current(&contender, 41, send),
+      Ok(Contact::Unavailable)
+    );
+    assert!(!notified.get());
+    assert_eq!(
+      notify_if_current(&contender, 42, |_: &mut LocalSignals| Ok(Reached::Gone)),
+      Ok(Contact::Unavailable),
+    );
+    let free = open_picker(&fresh.join("released.lock"))?;
+    filesystem::write_lock_record(format_args!("42 previous")).run(&mut &free)?;
+    assert_eq!(notify_if_current(&free, 42, send), Ok(Contact::Free));
+    assert!(!notified.get());
+    Ok(())
+  }
+
+  #[test]
   fn reopening_requires_a_live_lock_for_the_same_invocation()
   -> Result<(), Box<dyn std::error::Error>> {
     let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
@@ -795,7 +887,7 @@ mod tests {
     assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Absent));
     write_lock_record(&mut handle, "files")?;
     assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Live));
-    drop(handle);
+    console_core_atomic_writes::run_shared(filesystem::unlock(), &handle)?;
     assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Absent));
     Ok(())
   }

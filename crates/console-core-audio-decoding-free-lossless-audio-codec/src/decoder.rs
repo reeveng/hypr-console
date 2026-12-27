@@ -9,6 +9,7 @@
 //! stream's depth, shifted up so the sample sits at the top of the word, which is what the
 //! rest of the player reads.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::flac::metadata::StreamInfo;
 use console_core_audio_decoding_interfaces::audio::{
   AsAudioBufferRef, AudioBuffer, AudioBufferRef,
@@ -77,7 +78,7 @@ fn read_subframes<B: ReadBitsLtr>(
   bits_per_sample: u32,
   buf: &mut AudioBuffer<i32>,
 ) -> Result<()> {
-  let wider = bits_per_sample.saturating_add(1);
+  let wider = bits_per_sample.within_limits_add(1);
 
   match assignment {
     ChannelAssignment::Independent(channels) => {
@@ -150,7 +151,7 @@ impl FlacDecoder {
       None => (),
     }
 
-    let shift = 32u32.saturating_sub(bits_per_sample);
+    let shift = 32u32.within_limits_subtract(bits_per_sample);
 
     let Ok(()) = self.buf.transform(|sample| sample.wrapping_shl(shift));
 
@@ -303,7 +304,7 @@ fn subframe_type(encoded: u32) -> Result<SubFrameType> {
     0x08..=0x0c => Ok(SubFrameType::FixedLinear(Order(encoded & 0x07))),
     0x0d..=0x0f => decode_error("flac: fixed predictor orders of greater than 4 are invalid"),
     0x20..=0x3f => Ok(SubFrameType::Linear(Order(
-      (encoded & 0x1f).saturating_add(1),
+      (encoded & 0x1f).within_limits_add(1),
     ))),
     _ => decode_error("flac: subframe type set to reserved value"),
   }
@@ -326,7 +327,7 @@ fn read_subframe<B: ReadBitsLtr>(bs: &mut B, frame_bps: u32, buf: &mut [i32]) ->
     Bit::One => {
       let zeros = bs.read_unary_zeros()?;
 
-      zeros.saturating_add(1)
+      zeros.within_limits_add(1)
     }
     Bit::Zero => 0,
   };
@@ -444,7 +445,7 @@ fn decode_linear<B: ReadBitsLtr>(
   decode_verbatim(bs, bps, warm)?;
 
   let encoded_precision = bs.read_bits_leq32(4)?;
-  let precision = encoded_precision.saturating_add(1);
+  let precision = encoded_precision.within_limits_add(1);
 
   match precision {
     1..=15 => (),
@@ -587,7 +588,7 @@ fn predict(coefficients: &[i32], shift: u32, buf: &mut [i32]) -> std::result::Re
 
   let cells = Cell::from_mut(buf).as_slice_of_cells();
 
-  for window in cells.windows(order.saturating_add(1)) {
+  for window in cells.windows(order.within_limits_add(1)) {
     match window.split_last() {
       Some((target, history)) => {
         let predicted = coefficients.iter().zip(history).fold(0i64, |sum, (&c, s)| {

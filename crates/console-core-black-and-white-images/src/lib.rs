@@ -32,6 +32,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 use alloc::vec::Vec;
@@ -92,8 +94,8 @@ impl<'a> Image<'a> {
   fn from_segments(segments: Vec<Segment<'a>>) -> Result<Image<'a>, DecodeError> {
     let stripes = segments
       .iter()
-      .filter(|segment| segment.header.kind == Kind::EndOfStripe)
-      .filter_map(|segment| {
+      .reject(|segment| segment.header.kind != Kind::EndOfStripe)
+      .flat_map(|segment| {
         let Ok(height) = stripe_height(segment.data);
 
         height

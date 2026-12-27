@@ -11,3 +11,6 @@ publish = false
 [lib]
 name = "console_core_video_decoding_matroska_container_writer"
 path = "src/mux.rs"
+
+[dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }

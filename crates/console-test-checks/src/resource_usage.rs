@@ -49,10 +49,10 @@ fn kept_there(stage: &mut Device) -> CheckResult {
   let Ok(said) = stage.user(&format!("console-resource-usage --file {store}"));
   let Ok(_) = stage.user(&format!("rm -f {store}"));
 
-  match Membership::from(said.contains(A_PROGRAM)) {
-    Membership::Included => Ok(()),
-    Membership::Excluded => failed(format!("two readings came to {said:?}")),
-  }
+  said.find(A_PROGRAM).map_or_else(
+    || failed(format!("two readings came to {said:?}")),
+    |_| Ok(()),
+  )
 }
 
 fn taken_on_its_own(stage: &mut Device) -> CheckResult {
@@ -61,22 +61,7 @@ fn taken_on_its_own(stage: &mut Device) -> CheckResult {
     "journalctl --user -u {UNIT} -o cat --since=-1min --no-pager"
   ));
 
-  match Membership::from(said.contains(COMPLAINT)) {
-    Membership::Excluded => Ok(()),
-    Membership::Included => failed(format!("the timer's reading said {said:?}")),
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
+  said.find(COMPLAINT).map_or(Ok(()), |_| {
+    failed(format!("the timer's reading said {said:?}"))
+  })
 }

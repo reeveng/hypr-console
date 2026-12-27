@@ -1,5 +1,6 @@
 //! The default applications on the Configuration tab.
 
+use console_core_iteration::reject::*;
 use console_content_types::MimeType;
 use console_core_atomic_writes::Effect;
 use console_core_external_programs::Programs;
@@ -55,14 +56,14 @@ impl Kind {
       }
     }
 
-    match self.mime.family() {
-      Ok("x-scheme-handler") => match browsers::set_default(desktop).run(programs) {
+    match self.mime.as_ref().cmp(MimeType::HTTPS_HANDLER.as_ref()) {
+      std::cmp::Ordering::Equal => match browsers::set_default(desktop).run(programs) {
         Ok(()) => {}
         Err(fault) => {
           console_core_logging::warn!("could not select {desktop} as default browser: {fault}");
         }
       },
-      Ok(_family) => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
     }
 
     Ok(())
@@ -97,11 +98,29 @@ const TEXT: Kind = Kind {
   editor: None,
 };
 
-pub const KINDS: [Kind; 10] = [
+pub const KINDS: [Kind; 13] = [
   Kind {
     says: "Links",
     mime: MimeType::HTTPS_HANDLER,
     and: &[MimeType::HTTP_HANDLER],
+    editor: None,
+  },
+  Kind {
+    says: "Email Links",
+    mime: MimeType::MAILTO_HANDLER,
+    and: &[],
+    editor: None,
+  },
+  Kind {
+    says: "Email Messages",
+    mime: MimeType::MAIL_MESSAGE,
+    and: &[],
+    editor: None,
+  },
+  Kind {
+    says: "Calendar Invitations",
+    mime: MimeType::CALENDAR,
+    and: &[],
     editor: None,
   },
   PICTURES,
@@ -213,7 +232,7 @@ pub fn choice_rows(
   let Ok(default) = now(kind);
   let mut opening: Vec<&Application> = applications
     .iter()
-    .filter(|application| kind.support(application) == Ok(Support::Yes))
+    .reject(|application| kind.support(application) != Ok(Support::Yes))
     .collect();
   opening.sort_by_key(|application| application.says.to_lowercase());
 
@@ -283,7 +302,7 @@ mod tests {
         ),
       ]
       .into_iter()
-      .filter_map(|(id, fields)| {
+      .flat_map(|(id, fields)| {
         let held = format!("[Desktop Entry]\nType=Application\n{fields}");
         let Ok(app) = editors::LocalPrograms::run(Application::read(Path::new(id), &held));
 
@@ -443,6 +462,9 @@ mod tests {
       says(&rows),
       Ok(vec![
         "Links",
+        "Email Links",
+        "Email Messages",
+        "Calendar Invitations",
         "View Pictures",
         "Edit Pictures",
         "View Web Pages",

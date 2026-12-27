@@ -62,7 +62,7 @@ installed ffmpeg to read tags with.
 ## The on-screen keyboard, which used to be on this list
 
 It was wvkbd, a fork carried as a compiled program, and it is now this
-repository's own: `crates/console-input-keyboard`, built on the device like
+repository's own: `crates/console-input-keyboard-service`, built on the device like
 everything else here. What it types it does not carry -- each alphabet is
 composed at startup from the system's own xkb symbols, so a language is a word
 on the keyboard's command line rather than a table in this tree.

@@ -9,7 +9,7 @@ license.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-core-controls.workspace = true
 console-core-never.workspace = true
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 
 [lints]

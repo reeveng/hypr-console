@@ -21,7 +21,7 @@ fn held<'a>(data: &'a [u8], frames: &[Frame]) -> Result<Vec<&'a [u8]>, Never> {
   Ok(
     frames
       .iter()
-      .filter_map(|frame| {
+      .flat_map(|frame| {
         let Ok(found) = frame_bytes(data, frame);
 
         found

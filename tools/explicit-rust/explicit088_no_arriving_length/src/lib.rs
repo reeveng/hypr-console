@@ -16,7 +16,7 @@
 //! What the rule can read is where the number came from, as far as the
 //! function it is in. A literal and a `const` were written. A standard container's
 //! `len()` or `capacity()` measures something already in memory. Counting
-//! a standard slice iterator after `filter` is bounded by that slice,
+//! a standard slice iterator after `reject` is bounded by that slice,
 //! and arithmetic over those is still a measurement. A number passed through
 //! `min` or `clamp` beside one of those has a ceiling somebody wrote, which
 //! is the fix: `declared.min(THE_MOST_A_MESSAGE_IS)`, or better a refusal
@@ -61,7 +61,7 @@ fn in_memory_measure(cx: &LateContext<'_>, receiver: &Expr<'_>, method: &str) ->
     }
 }
 
-fn filtered_slice(cx: &LateContext<'_>, receiver: &Expr<'_>) -> bool {
+fn slice_with_rejections(cx: &LateContext<'_>, receiver: &Expr<'_>) -> bool {
     let ExprKind::MethodCall(_, input, [_], _) = receiver.kind else {
         return false;
     };
@@ -70,9 +70,9 @@ fn filtered_slice(cx: &LateContext<'_>, receiver: &Expr<'_>) -> bool {
         return false;
     };
     cx.tcx.is_diagnostic_item(sym::SliceIter, iterator.did())
-        && types.type_dependent_def_id(receiver.hir_id).is_some_and(|filter| {
-            cx.tcx.item_name(filter).as_str() == "filter"
-                && cx.tcx.trait_of_assoc(filter).is_some_and(|item| cx.tcx.is_diagnostic_item(sym::Iterator, item))
+        && types.type_dependent_def_id(receiver.hir_id).is_some_and(|method| {
+            cx.tcx.item_name(method).as_str() == "reject"
+                && cx.tcx.crate_name(method.krate).as_str() == "console_core_iteration"
         })
 }
 
@@ -107,7 +107,7 @@ fn is_bounded(cx: &LateContext<'_>, length: &Expr<'_>, left: u8) -> bool {
             };
             if !matches!(
                 cx.tcx.crate_name(id.krate).as_str(),
-                "core" | "alloc" | "std"
+                "core" | "alloc" | "std" | "console_core_arithmetic"
             ) {
                 return false;
             }
@@ -117,7 +117,7 @@ fn is_bounded(cx: &LateContext<'_>, length: &Expr<'_>, left: u8) -> bool {
                 || (method.as_str() == "count"
                     && given.is_empty()
                     && cx.tcx.trait_of_assoc(id).is_some_and(|item| cx.tcx.is_diagnostic_item(sym::Iterator, item))
-                    && filtered_slice(cx, receiver))
+                    && slice_with_rejections(cx, receiver))
             {
                 return true;
             }
@@ -130,6 +130,8 @@ fn is_bounded(cx: &LateContext<'_>, length: &Expr<'_>, left: u8) -> bool {
                 ("clamp", [_, upper]) => is_bounded(cx, upper, left),
                 (
                     "saturating_add" | "saturating_sub" | "saturating_mul" | "saturating_div"
+                    | "within_limits_add" | "within_limits_subtract"
+                    | "within_limits_multiply" | "within_limits_divide"
                     | "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_div"
                     | "wrapping_rem" | "div_ceil",
                     [other],

@@ -13,6 +13,8 @@
 //! quantizer and one set of samples for both channels, scaled by each one's
 //! own factors, as layer one does.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_byte_streams::BitReaderLtr;
 use console_core_number_conversion::index;
@@ -371,7 +373,7 @@ fn read_selections(bs: &mut BitReaderLtr<'_>, plan: &Plan, bands: &mut [Band; 32
       .iter()
       .zip(band.selection.iter_mut())
       .take(channels)
-      .filter(|(class, _)| class.is_some())
+      .reject(|(class, _)| class.is_none())
     {
       let code: u32 = bs.field(2)?;
 
@@ -423,7 +425,7 @@ fn read_scale_factors(
 
     for ((_class, selection), scale) in lanes
       .take(channels)
-      .filter(|((class, _), _)| class.is_some())
+      .reject(|((class, _), _)| class.is_none())
     {
       let [first, second, third] = read_codes(bs, selection)?;
       let first_2 = layer12::scale_factor(first)?;
@@ -459,7 +461,7 @@ fn triplet(bs: &mut BitReaderLtr<'_>, class: &QuantClass) -> Result<[f32; 3]> {
     }
   };
 
-  let divisor = f32::from(1u16.wrapping_shl(bits.saturating_sub(1)));
+  let divisor = f32::from(1u16.wrapping_shl(bits.within_limits_subtract(1)));
 
   Ok(raw.map(|raw_2| {
     let Ok(centered) = layer12::centered([raw_2, bits]);
@@ -479,7 +481,7 @@ fn part_scale(scale: [f32; 3], group: u32) -> Infallible<f32> {
 
 fn put_triplet(row: &mut [f32], group: u32, values: [f32; 3]) -> Infallible<()> {
   for (offset, value) in (0u32..).zip(values) {
-    let Ok(()) = layer12::put(row, group.saturating_mul(3).saturating_add(offset), value);
+    let Ok(()) = layer12::put(row, group.within_limits_multiply(3).within_limits_add(offset), value);
   }
 
   Ok(())

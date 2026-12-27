@@ -467,7 +467,14 @@ impl HintingInstance {
       (HinterKind::Varc, OutlineKind::Varc(varc, outline)) => {
         let Ok(explicit_value) =
           super::with_temporary_memory(glyph, Hinting::None, memory, pen, |buf, pen_3| {
-            varc.draw(outline, buf, self.size, &self.coords, path_style, pen_3)?;
+            varc.draw(super::varc::VarcDraw {
+              outline,
+              buf,
+              size: self.size,
+              coords: &self.coords,
+              path_style,
+              pen: pen_3,
+            })?;
             Ok(AdjustedMetrics::default())
           });
         explicit_value

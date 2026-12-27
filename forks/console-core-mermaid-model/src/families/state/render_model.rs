@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -66,10 +67,10 @@ impl StateDiagramRenderModel {
             {
                 match state.doc.and_then(|id| documents.get(id.0)).copied() {
                     Some(doc) => {
-                        result.items = result.items.saturating_add(doc.items);
-                        result.text_bytes = result.text_bytes.saturating_add(doc.text_bytes);
+                        result.items = result.items.within_limits_add(doc.items);
+                        result.text_bytes = result.text_bytes.within_limits_add(doc.text_bytes);
 
-                        result.nesting_depth = result.nesting_depth.max(2usize.saturating_add(doc.depth));
+                        result.nesting_depth = result.nesting_depth.max(2usize.within_limits_add(doc.depth));
                     },
                     ::core::option::Option::None => {},
                 };

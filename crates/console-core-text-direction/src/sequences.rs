@@ -14,6 +14,8 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#BD13>
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec::Vec;
 
 use console_core_never::Never;
@@ -67,13 +69,13 @@ pub(crate) fn found(
 fn alone(paragraph: &Paragraph<'_>, kept: &Retained, run: LevelRun) -> Result<Sequence, Never> {
   let Ok(first) = kept.first_from(run.start);
   let Ok(last) = kept.last_before(run.end);
-  let own_start = match first.filter(|&position| position < run.end) {
+  let own_start = match first.reject(|&position| position >= run.end) {
     Some(position) => position,
     None => run.start,
   };
-  let own_end = match last.filter(|&position| position >= run.start) {
+  let own_end = match last.reject(|&position| position < run.start) {
     Some(position) => position,
-    None => run.end.saturating_sub(1),
+    None => run.end.within_limits_subtract(1),
   };
   let Ok(before) = kept.last_before(run.start);
   let Ok(after) = kept.first_from(run.end);
@@ -102,7 +104,7 @@ fn joined(
       None => BidiClass::BN,
     };
     let Ok(last) = kept.last_before(run.end);
-    let Ok(last_class) = match last.filter(|&position| position >= run.start) {
+    let Ok(last_class) = match last.reject(|&position| position < run.start) {
       Some(position) => at(paragraph.classes, position),
       None => Ok(None),
     };
@@ -140,7 +142,7 @@ fn ended(
     Some(first) => first.start,
     None => 0,
   };
-  let Ok(last_run) = fitted::<_, u32>(runs.len().saturating_sub(1));
+  let Ok(last_run) = fitted::<_, u32>(runs.len().within_limits_subtract(1));
   let end = match runs.last() {
     Some(last) => last.end,
     None => 0,
@@ -167,7 +169,7 @@ fn ended(
   };
   let own_end_2 = match own_end {
     Some(position) => position,
-    None => end.saturating_sub(1),
+    None => end.within_limits_subtract(1),
   };
   let Ok(before) = kept.last_before(start);
   let Ok(last_kept) = kept.last_before(end);
@@ -245,7 +247,7 @@ impl Retained {
     let positions = classes
       .iter()
       .zip(0_u32..)
-      .filter(|&(&class, _)| retention(class) == Ok(Retention::Retained))
+      .reject(|&(&class, _)| retention(class) != Ok(Retention::Retained))
       .map(|(_, position)| position)
       .collect();
 

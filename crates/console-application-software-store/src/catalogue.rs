@@ -1,5 +1,7 @@
 //! A small desktop-first catalogue alongside Nixpkgs search.
 
+use console_core_iteration::reject::*;
+
 pub use console_package_manager::catalogue::{Package, Source};
 use console_package_manager::user::Installable;
 
@@ -107,9 +109,9 @@ pub fn suggested(query: &str) -> core::result::Result<Vec<Package>, core::conver
   Ok(
     packages
       .into_iter()
-      .filter(|item| {
+      .reject(|item| {
         let Ok(selected) = matching(item, &terms);
-        selected.is_some()
+        selected.is_none()
       })
       .collect(),
   )

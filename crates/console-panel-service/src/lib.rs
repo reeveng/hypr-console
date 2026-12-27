@@ -17,11 +17,14 @@
 //! closes. Closing waits for the drawing thread before calling its finalizer.
 //! A surface that outlives the close deadline keeps its finalizer uncalled.
 
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
 use console_core_time::{Duration, MonotonicClock, monotonic_time};
-use console_operating_system_linux::descriptor_wait::{self, Polling, Wake};
-use console_operating_system_linux::unix_stream::{self, Connector, Listeners};
-use console_operating_system_linux::{Effect, run_shared};
+use console_operating_system::descriptor_wait::{self, Polling, Wake};
+use console_operating_system::unix_stream::{self, Connector, Listeners};
+use console_operating_system::{Effect, run_shared};
 use console_response_times::LocalTiming;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader};
@@ -33,7 +36,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Instant;
 
-use rustix::event::{PollFd, PollFlags};
+use console_operating_system_descriptors::{WatchSource, Conditions};
 
 use console_concurrency::{Worker, Workers};
 use console_core_arguments::{Command, Operands};
@@ -265,13 +268,13 @@ impl<Service> PanelResources<'_, Service> {
       .rev()
       .scan(0_u64, |occupied, (_, cached)| {
         let Ok(bytes) = cached.pixel_bytes();
-        *occupied = occupied.saturating_add(bytes);
+        *occupied = occupied.within_limits_add(bytes);
         (*occupied <= PREPARED_BYTES).then_some(())
       });
     drop(
       self
         .prepared
-        .drain(..self.prepared.len().saturating_sub(fitting.count())),
+        .drain(..self.prepared.len().within_limits_subtract(fitting.count())),
     );
 
     Ok(())
@@ -634,7 +637,7 @@ fn wait_for_request_with(
   match stopping {
     Some(stopping_2) => {
       which.push(Watching::Stopping);
-      watch.push(PollFd::from_borrowed_fd(stopping_2.as_fd(), PollFlags::IN));
+      watch.push(WatchSource::borrowed(stopping_2.as_fd(), Conditions::READABLE));
     }
     None => {}
   }
@@ -642,12 +645,12 @@ fn wait_for_request_with(
   match up {
     Some(up_3) => {
       which.push(Watching::Gone);
-      watch.push(PollFd::from_borrowed_fd(up_3.gone, PollFlags::IN));
+      watch.push(WatchSource::borrowed(up_3.gone, Conditions::READABLE));
 
       match up_3.panel {
         Some(panel) => {
           which.push(Watching::Panel);
-          watch.push(PollFd::from_borrowed_fd(panel, PollFlags::IN));
+          watch.push(WatchSource::borrowed(panel, Conditions::READABLE));
         }
         None => {}
       }
@@ -658,7 +661,7 @@ fn wait_for_request_with(
   for (at, request) in pending.iter().enumerate() {
     let Ok(position) = fixed_index(at);
     which.push(Watching::Incoming(position));
-    watch.push(PollFd::new(request.reader.get_ref(), PollFlags::IN));
+    watch.push(WatchSource::new(request.reader.get_ref(), Conditions::READABLE));
   }
 
   let Ok(count) = fixed_index(pending.len());
@@ -666,12 +669,12 @@ fn wait_for_request_with(
   match ::core::cmp::PartialOrd::partial_cmp(&(count), &(PENDING_REQUESTS)) {
     Some(::core::cmp::Ordering::Less) => {
       which.push(Watching::Door);
-      watch.push(PollFd::new(listening, PollFlags::IN));
+      watch.push(WatchSource::new(listening, Conditions::READABLE));
 
       match resident {
         Some(socket) => {
           which.push(Watching::Resident);
-          watch.push(PollFd::new(socket, PollFlags::IN));
+          watch.push(WatchSource::new(socket, Conditions::READABLE));
         }
         None => {}
       }
@@ -680,7 +683,7 @@ fn wait_for_request_with(
   }
 
   let next_expiry = pending.iter().map(|request| request.expires).min();
-  let timeout = next_expiry.map(|expires| expires.saturating_duration_since(now));
+  let timeout = next_expiry.map(|expires| expires.time_since_or_zero(now));
 
   match descriptor_wait::wait(&mut watch, timeout).run(host) {
     Ok(Wake::Ready) => {}
@@ -695,7 +698,7 @@ fn wait_for_request_with(
   let said = watch
     .iter()
     .zip(which)
-    .find(|(fd, _)| !fd.revents().is_empty())
+    .find(|(fd, _)| !fd.observed().is_empty())
     .map(|(_, which_2)| which_2);
 
   Ok(match said {
@@ -1258,7 +1261,7 @@ fn wait_for_drawing<Dependency: Host>(
     let Ok(began) = run_shared(monotonic_time(), host);
     let ended = console_core_iteration::iterate((host, initial), |(waiting, state)| {
       let Ok(now) = run_shared(monotonic_time(), waiting);
-      let remaining = patience.saturating_sub(now.saturating_duration_since(began));
+      let remaining = patience.within_limits_subtract(now.time_since_or_zero(began));
       let Ok(turn) = Opening::handle(state, opening::Request::TimeLeft(remaining));
       let reply = match turn.effect {
         Some(opening::Work::Wait(span)) => {
@@ -1363,8 +1366,8 @@ fn wait_for_close<Dependency: MonotonicClock<Instant = Instant> + Polling>(
     let Ok(began) = run_shared(monotonic_time(), host);
     let waited = console_core_iteration::iterate(host, |waiting| {
       let Ok(now) = run_shared(monotonic_time(), waiting);
-      let remaining = patience.saturating_sub(now.saturating_duration_since(began));
-      let mut watch = [PollFd::new(monitor, PollFlags::empty())];
+      let remaining = patience.within_limits_subtract(now.time_since_or_zero(began));
+      let mut watch = [WatchSource::new(monitor, Conditions::empty())];
 
       match descriptor_wait::wait(&mut watch, Some(remaining)).run(waiting) {
         Ok(Wake::Ready) => Ok(Step::Halt(Outcome::Happened)),
@@ -1520,7 +1523,7 @@ pub fn asked_for<
 mod tests {
   use super::*;
   use console_core_atomic_writes::LocalFiles;
-  use console_operating_system_linux::unix_stream::LocalSocket;
+  use console_operating_system::unix_stream::LocalSocket;
   use host::LocalHost;
   use std::error::Error;
   use std::io::Write;
@@ -1552,16 +1555,16 @@ mod tests {
       console_core_temporary_directories::fresh("panel-socket-startup"),
     )?;
     let socket = fresh.join("panels.sock");
-    let stale = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::bind(&socket),
+    let stale = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(&socket),
     )?;
     drop(stale);
 
     let recovered = no_one_is_there(&socket, &mut LocalSocket, &mut LocalFiles)?;
     assert_eq!(recovered, Free::Yes);
 
-    let listening = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::bind(&socket),
+    let listening = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(&socket),
     )?;
     let occupied = no_one_is_there(&socket, &mut LocalSocket, &mut LocalFiles)?;
     assert_eq!(occupied, Free::Occupied);
@@ -1660,11 +1663,11 @@ mod tests {
       console_core_temporary_directories::fresh("panels-buffered-close"),
     )?;
     let at = fresh.join("panels.sock");
-    let listening = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::bind(&at),
+    let listening = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(&at),
     )?;
-    let _another_open = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::connect(at.as_ref()),
+    let _another_open = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::connect(at.as_ref()),
     )?;
     let (asked_by, mut asker) = UnixStream::pair()?;
 
@@ -1676,7 +1679,7 @@ mod tests {
     let opening = frame.read().run(&mut reader)?;
     assert_eq!(opening, Some(b"open launcher".as_slice()));
 
-    let (while_it_is_up, _still_up) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+    let (while_it_is_up, _still_up) = console_operating_system_descriptors::transfer_pipe()?;
     let heard = wait_for_request(
       (&listening, None),
       None,
@@ -1701,12 +1704,12 @@ mod tests {
       console_core_temporary_directories::fresh("panels-gone"),
     )?;
     let at = fresh.join("panels.sock");
-    let listening = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::bind(&at),
+    let listening = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(&at),
     )?;
     let (asked_by, _still_waiting) = UnixStream::pair()?;
     let (while_it_is_up, told_when_it_is_not) =
-      rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+      console_operating_system_descriptors::transfer_pipe()?;
 
     drop(told_when_it_is_not);
 
@@ -1750,7 +1753,7 @@ mod tests {
   impl Polling for RequestClock {
     fn wait(
       &mut self,
-      descriptors: &mut [PollFd<'_>],
+      descriptors: &mut [WatchSource<'_>],
       timeout: Option<Duration>,
     ) -> io::Result<Wake> {
       let Ok(count) = fixed_index(descriptors.len());
@@ -1808,9 +1811,8 @@ mod tests {
 
   #[test]
   fn a_partial_panel_request_survives_while_a_second_peer_is_read() -> io::Result<()> {
-    let flags = rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK;
-    let (older, slow) = rustix::pipe::pipe_with(flags)?;
-    let (newer, fast) = rustix::pipe::pipe_with(flags)?;
+    let (older, slow) = console_operating_system_descriptors::notification_pipe()?;
+    let (newer, fast) = console_operating_system_descriptors::notification_pipe()?;
     let mut first = BufReader::new(std::fs::File::from(older));
     let mut second = BufReader::new(std::fs::File::from(newer));
     let mut stalled = std::fs::File::from(slow);
@@ -1924,10 +1926,10 @@ mod tests {
       console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut staying)?;
 
     drop(monitor);
-    rustix::io::ioctl_fionbio(&drawing, true)?;
+    console_operating_system_descriptors::nonblocking(&drawing)?;
 
     let mut said = [0_u8; 1];
-    let heard = match rustix::io::read(&drawing, &mut said) {
+    let heard = match console_operating_system_descriptors::read_available(&drawing, &mut said) {
       Ok(0) => "put away",
       Ok(_a_byte) => "told something",
       Err(_still_open) => "nothing yet",

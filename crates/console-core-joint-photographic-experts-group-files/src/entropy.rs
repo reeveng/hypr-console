@@ -16,6 +16,7 @@
 //! 0xFF is followed by a zero, so that nothing in a scan reads as a marker.
 //! The last byte is filled with ones.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -91,10 +92,10 @@ impl Writer {
     let kept = u64::from(bits) & 1u64.wrapping_shl(length_2).wrapping_sub(1);
 
     self.word = self.word.wrapping_shl(length_2) | kept;
-    self.count = self.count.saturating_add(length_2);
+    self.count = self.count.within_limits_add(length_2);
 
     for _byte in 0..self.count.wrapping_shr(3) {
-      self.count = self.count.saturating_sub(8);
+      self.count = self.count.within_limits_subtract(8);
 
       let Ok(byte) = fitted::<u64, u8>(self.word.wrapping_shr(self.count) & 0xFF);
 
@@ -129,7 +130,7 @@ impl Writer {
 
 #[inline(always)]
 fn magnitude(value: i32) -> Result<(u8, u32), Never> {
-  let Ok(size) = fitted::<u32, u8>(32u32.saturating_sub(value.unsigned_abs().leading_zeros()));
+  let Ok(size) = fitted::<u32, u8>(32u32.within_limits_subtract(value.unsigned_abs().leading_zeros()));
 
   let written = match value {
     i32::MIN..=-1 => value.wrapping_sub(1),
@@ -164,7 +165,7 @@ pub(crate) fn block(
     };
 
     match value {
-      0 => zeros = zeros.saturating_add(1),
+      0 => zeros = zeros.within_limits_add(1),
       _ => {
         let Ok(()) = ac(writer, tables.ac, (zeros, value));
 

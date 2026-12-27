@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::ModifierIndex;
 use crate::ModifierMask;
 use crate::xkb::interner::Interned;
@@ -35,7 +36,7 @@ impl Vmodmap {
     }
 
     let Ok(count) = fitted::<_, u32>(self.mods.len());
-    let Ok(found) = ModifierIndex::new(count.saturating_add(8));
+    let Ok(found) = ModifierIndex::new(count.within_limits_add(8));
 
     Ok(match found {
       Some(modifier) => {
@@ -56,7 +57,7 @@ impl Vmodmap {
 
   fn effective(&self, modifier: ModifierIndex) -> Result<ModifierMask, Never> {
     let Ok(raw) = modifier.raw();
-    let Ok(at) = index(raw.saturating_sub(8));
+    let Ok(at) = index(raw.within_limits_subtract(8));
     let definition = self.mods.get(at).and_then(|vmod| vmod.def.get());
 
     Ok(match definition {
@@ -125,7 +126,7 @@ impl ModifierTree {
   }
 
   pub(crate) fn invert(operand: Spanned<Self>) -> Result<Self, Never> {
-    let node_count = operand.val.node_count.saturating_add(1);
+    let node_count = operand.val.node_count.within_limits_add(1);
 
     Ok(Self {
       root: ModifierNode::Not(Box::new(operand)),
@@ -141,8 +142,8 @@ impl ModifierTree {
     let node_count = left
       .val
       .node_count
-      .saturating_add(right.val.node_count)
-      .saturating_add(1);
+      .within_limits_add(right.val.node_count)
+      .within_limits_add(1);
     let l = Box::new(left);
     let r = Box::new(right);
     let root = match operator {
@@ -188,7 +189,7 @@ impl ModifierTree {
   }
 
   fn eval(&self, f: &impl Fn(ModifierIndex) -> ModifierMask) -> Result<Evaluation, Never> {
-    let steps = self.node_count.saturating_mul(3).saturating_add(1);
+    let steps = self.node_count.within_limits_multiply(3).within_limits_add(1);
     let walked = (0..steps).try_fold((Vec::new(), Mode::Enter(self)), |(frames, mode), _| {
       let Ok(stepped) = step(frames, mode, f);
       stepped

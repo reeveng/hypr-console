@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::barycenter::{BarycenterEntryIx, SortEntryIx, SortResultIx, sort_ix};
 use super::{OrderEdgeWeight, OrderNodeLabel, Relationship};
 use crate::graphlib::Graph;
@@ -349,7 +350,7 @@ impl OrderWorkspace {
     {
         let mut node_slots = 0usize;
         g.for_each_node_ix(|node_ix, _id, _node| {
-            node_slots = node_slots.max(node_ix.saturating_add(1));
+            node_slots = node_slots.max(node_ix.within_limits_add(1));
         });
 
         let mut tracked_orders = vec![false; node_slots];
@@ -1080,7 +1081,7 @@ fn resolve_conflicts(
 
         for outgoing in outs {
             conflicts[outgoing].ins.push(entry_ix);
-            conflicts[outgoing].indegree = conflicts[outgoing].indegree.saturating_sub(1);
+            conflicts[outgoing].indegree = conflicts[outgoing].indegree.within_limits_subtract(1);
 
             match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(conflicts[outgoing].indegree), &::core::convert::identity(0)); _explicit_ordering } {
                 ::core::cmp::Ordering::Equal => {

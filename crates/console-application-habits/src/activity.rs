@@ -1,5 +1,8 @@
 //! Sample one focused, visible window and account for elapsed time between samples.
 
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
@@ -16,9 +19,9 @@ use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{open_lock_file, whole};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_operating_system_linux::unix_datagram::LocalDatagrams;
-use console_operating_system_linux::{Effect, run_shared};
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::unix_datagram::LocalDatagrams;
+use console_operating_system::{Effect, run_shared};
+use console_operating_system::wall_clock::SystemWallClock;
 use console_waiting::clock::SystemMonotonicClock;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -171,7 +174,7 @@ fn window(
   let class = match reply
     .initial_class
     .as_deref()
-    .filter(|class| !class.trim().is_empty())
+    .reject(|class| class.trim().is_empty())
     .or(reply.class.as_deref())
   {
     Some(explicit_value) => explicit_value,
@@ -190,7 +193,7 @@ fn window(
   match (
     class_name,
     Equality::from(excluded),
-    title.strip_prefix("Habits · Foreground activity"),
+    title.strip_prefix("Habits \u{b7} Foreground activity"),
   ) {
     ("", _, _) | (_, Equality::Equal, _) | (_, _, Some(_)) => return Ok(None),
     (_, Equality::Unequal, None) => {}
@@ -214,7 +217,7 @@ fn window(
     pid,
     class: class_name
       .chars()
-      .filter(|character| !character.is_control())
+      .reject(|character| character.is_control())
       .take(128)
       .collect(),
     monitor,
@@ -240,7 +243,7 @@ fn app_names() -> core::result::Result<BTreeMap<String, String>, console_core_ne
     let Ok(name) = entry.says();
 
     let name_2 = {
-      let optional_name = name.filter(|_| worth == Worth::Drawing);
+      let optional_name = name.reject(|_| worth != Worth::Drawing);
 
       match optional_name {
         Some(matched_name) => matched_name,
@@ -373,7 +376,7 @@ pub fn read_history<Dependency: FileSystem>(
     let last = now.wrapping_div(DAY);
     let mut history = Vec::new();
 
-    for day in last.saturating_sub(HISTORY_DAYS)..=last {
+    for day in last.within_limits_subtract(HISTORY_DAYS)..=last {
       let spans = read_day(paths, day, files)?;
       history.extend(spans);
     }
@@ -387,10 +390,10 @@ fn append(
   span: Span,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let previous = spans.last_mut().filter(|last| {
+    let previous = spans.last_mut().reject(|last| {
       let adjacent = last.end == span.start;
 
-      adjacent && last.activity == span.activity
+      !adjacent || last.activity != span.activity
     });
 
     match previous {
@@ -411,14 +414,14 @@ impl History {
     let last = now.wrapping_div(DAY);
     let mut days = BTreeMap::new();
 
-    for day in last.saturating_sub(HISTORY_DAYS)..=last {
+    for day in last.within_limits_subtract(HISTORY_DAYS)..=last {
       let spans = read_day(paths, day, &mut LocalFiles)?;
 
-      match Emptiness::from(spans.is_empty()) {
-        Emptiness::Nonempty => {
+      match spans.as_slice() {
+        [_, ..] => {
           days.insert(day, spans);
         }
-        Emptiness::Empty => {}
+        [] => {}
       }
     }
 
@@ -427,12 +430,12 @@ impl History {
 
   fn keep(&mut self, paths: &Paths, span: Span) -> Result<()> {
     let days = bool::then(span.start < span.end, || {
-      span.start.wrapping_div(DAY)..=span.end.saturating_sub(1).wrapping_div(DAY)
+      span.start.wrapping_div(DAY)..=span.end.within_limits_subtract(1).wrapping_div(DAY)
     });
 
     for day in days.into_iter().flatten() {
-      let start = span.start.max(day.saturating_mul(DAY));
-      let end = span.end.min(day.saturating_add(1).saturating_mul(DAY));
+      let start = span.start.max(day.within_limits_multiply(DAY));
+      let end = span.end.min(day.within_limits_add(1).within_limits_multiply(DAY));
       let values = self.days.entry(day).or_default();
       let from = match values.last() {
         Some(last) => start.max(last.end),
@@ -465,7 +468,7 @@ impl History {
     let earliest = span.end.wrapping_div(DAY);
     self
       .days
-      .retain(|day, _| *day >= earliest.saturating_sub(HISTORY_DAYS));
+      .retain(|day, _| *day >= earliest.within_limits_subtract(HISTORY_DAYS));
     Ok(())
   }
 }
@@ -493,7 +496,7 @@ fn between(
   })
   .as_secs();
 
-  let gap = elapsed.cmp(&interval.saturating_add(5));
+  let gap = elapsed.cmp(&interval.within_limits_add(5));
   let drift = elapsed.abs_diff(monotonic).cmp(&2);
 
   match (elapsed, gap, drift) {
@@ -645,7 +648,7 @@ fn receive_before_next_sample(paths: &Paths, sites: &mut Sites, started: Instant
 
     let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
 
-    match at.saturating_duration_since(started).cmp(&interval) {
+    match at.time_since_or_zero(started).cmp(&interval) {
       std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(Step::Halt(Ok(()))),
       std::cmp::Ordering::Less => Ok(match sites_2.wait_for_signal().run(&mut LocalInputWait) {
         Ok(()) => Step::Again(sites_2),
@@ -653,20 +656,6 @@ fn receive_before_next_sample(paths: &Paths, sites: &mut Sites, started: Instant
       }),
     }
   })?
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }
 
 #[cfg(test)]
@@ -683,7 +672,7 @@ mod tests {
       app: String::from("Browser"),
       site: Some(String::from("example.org")),
     };
-    let Ok(instant) = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
+    let Ok(instant) = console_operating_system::unix_stream::SystemMonotonicClock::run(
       console_core_time::monotonic_time(),
     );
     let before = Sample {

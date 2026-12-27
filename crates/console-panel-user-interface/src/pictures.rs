@@ -63,6 +63,8 @@
 //! it is opened the old way, so a store that is missing, stale in part, or
 //! written by an older version of this is slower and never wrong.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_arguments::{Flag, Takes};
 use console_core_geometry::Size;
 use console_core_internal_programs::InternalProgram;
@@ -70,7 +72,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
-use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
+use console_operating_system::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{Launch, Streams};
@@ -166,7 +168,7 @@ pub struct Where {
 impl Where {
   pub fn in_store<'a>(&self, bytes: &'a [u8]) -> Result<Option<&'a [u8]>, Never> {
     let Ok(from) = index(self.at);
-    let Ok(end) = index(self.at.saturating_add(self.long));
+    let Ok(end) = index(self.at.within_limits_add(self.long));
 
     Ok(bytes.get(from..end))
   }
@@ -246,7 +248,7 @@ pub fn read(bytes: &[u8]) -> Result<Option<BTreeMap<String, Where>>, Never> {
 
   let Ok(stored) = fitted::<_, u64>(bytes.len());
   let Ok(after_the_list) = fitted::<_, u64>(rest.len());
-  let began = stored.saturating_sub(after_the_list);
+  let began = stored.within_limits_subtract(after_the_list);
 
   for (of, wide, tall, stride, at, long) in entries {
     let long_3 = u64::from(long);
@@ -462,9 +464,9 @@ pub fn missing_at(wanted: &[String], side: Side) -> Result<Vec<String>, Never> {
     Ok(
       wanted
         .iter()
-        .filter(|path| {
+        .reject(|path| {
           let Ok(named) = key(path, side);
-          !entries.contains_key(&named)
+          entries.contains_key(&named)
         })
         .cloned()
         .collect(),
@@ -561,6 +563,7 @@ fn number(bytes: &[u8]) -> Result<Option<(u32, &[u8])>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
 
   type Failure = Box<dyn std::error::Error>;
@@ -569,7 +572,7 @@ mod tests {
 
   fn a_picture(of: &str, edge: u32) -> Result<Picture, Never> {
     let side = edge.min(32);
-    let Ok(bytes) = index(side.saturating_mul(side).saturating_mul(4).min(LARGE));
+    let Ok(bytes) = index(side.within_limits_multiply(side).within_limits_multiply(4).min(LARGE));
 
     let mut picture_bytes = vec![7; 4096];
     picture_bytes.truncate(bytes);
@@ -619,8 +622,8 @@ mod tests {
       0,
       4,
       MAGIC.len(),
-      MAGIC.len().saturating_add(4),
-      bytes.len().saturating_sub(1),
+      MAGIC.len().within_limits_add(4),
+      bytes.len().within_limits_subtract(1),
     ] {
       assert_eq!(
         bytes.get(..cut).map(read),
@@ -641,7 +644,7 @@ mod tests {
     let Ok(one) = a_picture("/one.svg", 32);
     let Ok(mut bytes) = serialize(&[one]);
     let far = (1_000_000u32).to_le_bytes();
-    let Ok(behind) = index(LARGE.saturating_add(4));
+    let Ok(behind) = index(LARGE.within_limits_add(4));
 
     for (slot, byte) in bytes
       .iter_mut()

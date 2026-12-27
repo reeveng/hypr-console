@@ -2,6 +2,7 @@
 
 
 
+use console_core_arithmetic::WithinLimitsAdd;
 use merman_markup::theme_color::{ColorChannel, ColorSourceFormat, ThemeColor, rgba};
 use std::fmt::Write as _;
 
@@ -537,7 +538,7 @@ pub(super) fn escaped_xml_len(text: &str) -> usize {
     let mut trailing_brackets = 0;
     text_2.chars().fold(0usize, |len, ch| {
         let replacement = xml_text_replacement(ch, &mut trailing_brackets, false);
-        len.saturating_add(replacement.map_or(ch.len_utf8(), str::len))
+        len.within_limits_add(replacement.map_or(ch.len_utf8(), str::len))
     })
 }
 

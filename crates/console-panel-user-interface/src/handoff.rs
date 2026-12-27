@@ -27,8 +27,8 @@ use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 pub use console_core_places::LocalPlaces;
 use console_core_places::Locations;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::unix_stream::{
+use console_operating_system::Effect;
+use console_operating_system::unix_stream::{
   Connector, LocalSocket, MonotonicClock, SystemMonotonicClock, Transfer, Within, connect,
   connect_nonblocking, receive_line_until,
 };
@@ -128,11 +128,18 @@ impl LocalHandoff {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self {
-      places: LocalPlaces,
-      sockets: LocalSocket,
-      clock: SystemMonotonicClock,
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
+    |_: &mut ()| {
+      Ok(Self {
+        places: LocalPlaces,
+        sockets: LocalSocket,
+        clock: SystemMonotonicClock,
+      })
+    }
   }
 }
 
@@ -155,7 +162,7 @@ impl HandoffServices for LocalHandoff {
 
   fn send(&mut self, socket: &UnixStream, packet: &[u8]) -> io::Result<u64> {
     let measured =
-      rustix::net::send(socket, packet, rustix::net::SendFlags::NOSIGNAL).map(fixed_index)?;
+      console_operating_system::sockets::send_packet(socket, packet).map(fixed_index)?;
     let Ok(count) = measured;
 
     Ok(count)

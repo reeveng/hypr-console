@@ -10,6 +10,7 @@
 //! holds the chunks of its picture. Everything that is not a picture is
 //! walked past.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -154,7 +155,7 @@ pub(crate) fn riff(bytes: &[u8]) -> Result<&[u8], WebpError> {
     None => return Err(WebpError::Truncated),
   };
 
-  let Ok(long) = index(said.saturating_sub(HEADER.saturating_sub(AROUND)));
+  let Ok(long) = index(said.within_limits_subtract(HEADER.within_limits_subtract(AROUND)));
 
   match rest.get(..long) {
     Some(body) => Ok(body),
@@ -183,9 +184,9 @@ pub(crate) fn chunk(body: &[u8], at: u32) -> Result<Chunk<'_>, WebpError> {
   };
 
   let next = at
-    .saturating_add(AROUND)
-    .saturating_add(long)
-    .saturating_add(long & 1);
+    .within_limits_add(AROUND)
+    .within_limits_add(long)
+    .within_limits_add(long & 1);
 
   Ok(Chunk {
     kind: *kind,
@@ -211,8 +212,8 @@ fn extended<'a>(body: &'a [u8], from: (u32, Size<u32>)) -> Result<Image<'a>, Web
   };
 
   match CanvasPlacement::from(
-    image.place.x.saturating_add(image.size.width) <= canvas.width
-      && image.place.y.saturating_add(image.size.height) <= canvas.height,
+    image.place.x.within_limits_add(image.size.width) <= canvas.width
+      && image.place.y.within_limits_add(image.size.height) <= canvas.height,
   ) {
     CanvasPlacement::Inside => Ok(image),
     CanvasPlacement::ExceedsBounds => Err(WebpError::Corrupt),
@@ -277,12 +278,12 @@ pub(crate) fn frame(data: &[u8]) -> Result<Image<'_>, WebpError> {
   let Ok(width) = console_core_bytes::endian::u24_le([w0, w1, w2]);
   let Ok(height) = console_core_bytes::endian::u24_le([h0, h1, h2]);
   let place = Point {
-    x: x.saturating_mul(2),
-    y: y.saturating_mul(2),
+    x: x.within_limits_multiply(2),
+    y: y.within_limits_multiply(2),
   };
   let size = Size {
-    width: width.saturating_add(1),
-    height: height.saturating_add(1),
+    width: width.within_limits_add(1),
+    height: height.within_limits_add(1),
   };
 
   let walked = iterate(Walk { at: 0, alpha: None }, |walk| {
@@ -340,7 +341,7 @@ fn canvas(data: &[u8]) -> Result<Size<u32>, WebpError> {
   let Ok(height) = console_core_bytes::endian::u24_le([h0, h1, h2]);
 
   Ok(Size {
-    width: width.saturating_add(1),
-    height: height.saturating_add(1),
+    width: width.within_limits_add(1),
+    height: height.within_limits_add(1),
   })
 }

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_paths::StrictNum;
@@ -268,7 +270,7 @@ fn append_text_leaf(
     Some(span) => span,
     None => {
       let Ok(count) = console_core_number_conversion::fixed_index(text.chars().count());
-      iter.chars_count = iter.chars_count.saturating_add(count);
+      iter.chars_count = iter.chars_count.within_limits_add(count);
 
       return Ok(());
     }
@@ -314,7 +316,7 @@ fn collect_child_chunks(
         }
         None => {
           let Ok(count) = count_chars(child);
-          iter.chars_count = iter.chars_count.saturating_add(count);
+          iter.chars_count = iter.chars_count.within_limits_add(count);
 
           return Ok(());
         }
@@ -369,7 +371,7 @@ fn resolve_authored_span(
   let Ok(declared_length) =
     node.try_convert_length(AId::TextLength, Units::UserSpaceOnUse, state);
   let text_length = declared_length
-    .filter(|value| !matches!(value.partial_cmp(&0.0), Some(core::cmp::Ordering::Less)))
+    .reject(|value| matches!(value.partial_cmp(&0.0), Some(core::cmp::Ordering::Less)))
     .map(crate::UserLength);
   let Ok(visibility) = node.find_attribute(AId::Visibility);
   let Ok(fill) = style::resolve_fill(node, style::ObjectBounds::Available, state, cache);
@@ -499,7 +501,7 @@ fn append_span_characters(
     }
 
     position_in_span = SpanCharacter::Continued;
-    iter.chars_count = iter.chars_count.saturating_add(1);
+    iter.chars_count = iter.chars_count.within_limits_add(1);
   }
 
   Ok(())
@@ -811,14 +813,14 @@ fn resolve_font_weight(node: SvgNode) -> Result<u16, Never> {
           400 => 300,
           _ => 100,
         };
-        weight.saturating_add(step).min(900)
+        weight.within_limits_add(step).min(900)
       }
       Some("lighter") => {
         let step = match weight {
           400 => 200,
           _ => 100,
         };
-        weight.saturating_sub(step).max(100)
+        weight.within_limits_subtract(step).max(100)
       }
       Some(_) | None => weight,
     };
@@ -865,7 +867,7 @@ fn resolve_positions_list(
       (Some(EId::Text | EId::Tspan), _) => {
         let Ok(count) = count_chars(child);
         let Ok(start) = console_core_number_conversion::wrapped_index(offset);
-        let Ok(end) = console_core_number_conversion::wrapped_index(offset.saturating_add(count));
+        let Ok(end) = console_core_number_conversion::wrapped_index(offset.within_limits_add(count));
 
         match positions.get_mut(start..end) {
           Some(targets) => {
@@ -877,7 +879,7 @@ fn resolve_positions_list(
       (_, crate::NodeMatch::Matches) => {
         let Ok(text) = child.text();
         let Ok(count) = console_core_number_conversion::fixed_index(text.chars().count());
-        offset = offset.saturating_add(count);
+        offset = offset.within_limits_add(count);
       }
       (_, crate::NodeMatch::Different) => {}
     }
@@ -926,7 +928,7 @@ fn resolve_rotate_list(text_node: SvgNode) -> Result<Vec<f32>, Never> {
       Ok(crate::NodeMatch::Matches) => {
         let Ok(text) = child.text();
         let Ok(count) = console_core_number_conversion::fixed_index(text.chars().count());
-        offset = offset.saturating_add(count);
+        offset = offset.within_limits_add(count);
         continue;
       }
       Ok(crate::NodeMatch::Different) => {}
@@ -938,7 +940,7 @@ fn resolve_rotate_list(text_node: SvgNode) -> Result<Vec<f32>, Never> {
     };
     let Ok(count) = count_chars(child);
     let Ok(start) = console_core_number_conversion::wrapped_index(offset);
-    let Ok(end) = console_core_number_conversion::wrapped_index(offset.saturating_add(count));
+    let Ok(end) = console_core_number_conversion::wrapped_index(offset.within_limits_add(count));
     let targets = match rotations.get_mut(start..end) {
       Some(targets) => targets,
       None => continue,
@@ -1110,7 +1112,7 @@ fn count_chars(node: SvgNode) -> Result<u64, Never> {
         let Ok(text) = current.text();
         let Ok(length) = console_core_number_conversion::fixed_index(text.chars().count());
 
-        count.saturating_add(length)
+        count.within_limits_add(length)
       }
       Ok(crate::NodeMatch::Different) => count,
     }),

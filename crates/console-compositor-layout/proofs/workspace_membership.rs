@@ -1,3 +1,6 @@
+#[cfg(kani)]
+use console_core_iteration::RejectSome;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 
 #[cfg(kani)]
@@ -24,7 +27,7 @@ fn removing_a_workspace_member_clears_its_focus_and_fullscreen_references() {
   assert!(matches!(group.focus_history.as_slice(), [remaining] if *remaining == other));
   assert_eq!(
     group.fullscreen,
-    fullscreen.filter(|&active| active != window)
+    fullscreen.reject(|&active| active == window)
   );
   assert!((mode == WindowMode::Fullscreen) == (fullscreen == Some(window)));
 }
@@ -146,8 +149,8 @@ fn assert_membership(
       assert_eq!(location, Some(id));
 
       match member {
-        1 => first_memberships = first_memberships.saturating_add(1),
-        2 => second_memberships = second_memberships.saturating_add(1),
+        1 => first_memberships = first_memberships.within_limits_add(1),
+        2 => second_memberships = second_memberships.within_limits_add(1),
         _ => return Err(FixtureProblem::InventedWindow),
       }
     }

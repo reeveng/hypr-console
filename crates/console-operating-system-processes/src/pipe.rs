@@ -1,6 +1,8 @@
 //! Child pipes that give control back when the other end stops responding.
 
-use console_core_time::Duration;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_time::ElapsedTime;
+use console_core_time::{Duration, DurationArithmetic};
 use std::io::{self, Read};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::Instant;
@@ -16,11 +18,19 @@ use crate::Effect;
 pub trait PipeService {
   fn configure_nonblocking(&mut self, endpoint: BorrowedFd<'_>) -> io::Result<()>;
 
-  fn write(&mut self, endpoint: BorrowedFd<'_>, bytes: &[u8]) -> rustix::io::Result<u32>;
+  fn write(&mut self, endpoint: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<u32>;
 
-  fn read(&mut self, endpoint: BorrowedFd<'_>, bytes: &mut [u8]) -> rustix::io::Result<u32>;
+  fn read(&mut self, endpoint: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<u32>;
 
-  fn wait(&mut self, watched: &mut [PollFd<'_>], duration: Duration) -> io::Result<()>;
+  fn wait_readable(&mut self, input: BorrowedFd<'_>, duration: Duration) -> io::Result<()>;
+
+  fn wait_writable(&mut self, output: BorrowedFd<'_>, duration: Duration) -> io::Result<()>;
+
+  fn ready_pair(
+    &mut self,
+    inputs: [BorrowedFd<'_>; 2],
+    duration: Duration,
+  ) -> io::Result<[PipeReady; 2]>;
 }
 
 pub struct LocalPipes;
@@ -29,7 +39,7 @@ impl LocalPipes {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -40,20 +50,45 @@ impl PipeService for LocalPipes {
     Ok(())
   }
 
-  fn write(&mut self, endpoint: BorrowedFd<'_>, bytes: &[u8]) -> rustix::io::Result<u32> {
+  fn write(&mut self, endpoint: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<u32> {
     let written = write(endpoint, bytes).map(u32::try_from)?;
 
-    written.map_err(|_too_large| Errno::OVERFLOW)
+    written.map_err(|_too_large| io::Error::from(Errno::OVERFLOW))
   }
 
-  fn read(&mut self, endpoint: BorrowedFd<'_>, bytes: &mut [u8]) -> rustix::io::Result<u32> {
+  fn read(&mut self, endpoint: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<u32> {
     let received = read(endpoint, bytes).map(u32::try_from)?;
 
-    received.map_err(|_too_large| Errno::OVERFLOW)
+    received.map_err(|_too_large| io::Error::from(Errno::OVERFLOW))
   }
 
-  fn wait(&mut self, watched: &mut [PollFd<'_>], duration: Duration) -> io::Result<()> {
-    wait_ready(watched, duration)
+  fn wait_readable(&mut self, input: BorrowedFd<'_>, duration: Duration) -> io::Result<()> {
+    wait_ready(
+      &mut [PollFd::from_borrowed_fd(input, PollFlags::IN)],
+      duration,
+    )
+  }
+
+  fn wait_writable(&mut self, output: BorrowedFd<'_>, duration: Duration) -> io::Result<()> {
+    wait_ready(
+      &mut [PollFd::from_borrowed_fd(output, PollFlags::OUT)],
+      duration,
+    )
+  }
+
+  fn ready_pair(
+    &mut self,
+    inputs: [BorrowedFd<'_>; 2],
+    duration: Duration,
+  ) -> io::Result<[PipeReady; 2]> {
+    let mut descriptors = inputs.map(|input| PollFd::from_borrowed_fd(input, PollFlags::IN));
+    wait_ready(&mut descriptors, duration)?;
+    Ok(
+      descriptors.map(|descriptor| match descriptor.revents().bits() {
+        0 => PipeReady::Pending,
+        _events => PipeReady::Readable,
+      }),
+    )
   }
 }
 
@@ -81,12 +116,11 @@ impl TimedPipe {
       let endpoint = self.0.as_fd();
       let written = match pipes.write(endpoint, bytes) {
         Ok(written) => written,
-        Err(Errno::AGAIN) => {
-          let mut watched = [PollFd::new(&self.0, PollFlags::OUT)];
-          pipes.wait(&mut watched, duration)?;
+        Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => {
+          pipes.wait_writable(endpoint, duration)?;
           pipes.write(endpoint, bytes)?
         }
-        Err(fault) => return Err(io::Error::from(fault)),
+        Err(fault) => return Err(fault),
       };
 
       Ok(written)
@@ -136,7 +170,7 @@ impl Read for TimedReader {
     let Ok(now) = crate::commands::monotonic_now();
     let remaining = self
       .patience
-      .saturating_sub(now.saturating_duration_since(self.opened));
+      .within_limits_subtract(now.time_since_or_zero(self.opened));
 
     match remaining {
       Duration::ZERO => Err(io::Error::from(io::ErrorKind::TimedOut)),
@@ -183,12 +217,11 @@ impl TimedReadPipe {
       let endpoint = self.0.as_fd();
       let received = match pipes.read(endpoint, bytes) {
         Ok(received) => received,
-        Err(Errno::AGAIN) => {
-          let mut watched = [PollFd::new(&self.0, PollFlags::IN)];
-          pipes.wait(&mut watched, duration)?;
+        Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => {
+          pipes.wait_readable(endpoint, duration)?;
           pipes.read(endpoint, bytes)?
         }
-        Err(fault) => return Err(io::Error::from(fault)),
+        Err(fault) => return Err(fault),
       };
 
       Ok(received)
@@ -236,7 +269,7 @@ impl TimedReadPipe {
 
       match read {
         0 => break,
-        _ => received = received.saturating_add(read),
+        _ => received = received.within_limits_add(read),
       }
     }
 
@@ -251,7 +284,7 @@ impl TimedReadPipe {
     &self,
     duration: Duration,
   ) -> impl Effect<(), io::Error, Dependency> {
-    move |pipes: &mut Dependency| pipes.wait(&mut [PollFd::new(&self.0, PollFlags::IN)], duration)
+    move |pipes: &mut Dependency| pipes.wait_readable(self.0.as_fd(), duration)
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -260,21 +293,7 @@ impl TimedReadPipe {
     second: &Self,
     duration: Duration,
   ) -> impl Effect<[PipeReady; 2], io::Error, Dependency> {
-    move |pipes: &mut Dependency| {
-      let mut descriptors = [
-        PollFd::new(&self.0, PollFlags::IN),
-        PollFd::new(&second.0, PollFlags::IN),
-      ];
-
-      pipes.wait(&mut descriptors, duration)?;
-
-      Ok(
-        descriptors.map(|descriptor| match descriptor.revents().bits() {
-          0 => PipeReady::Pending,
-          _events => PipeReady::Readable,
-        }),
-      )
-    }
+    move |pipes: &mut Dependency| pipes.ready_pair([self.0.as_fd(), second.0.as_fd()], duration)
   }
 }
 

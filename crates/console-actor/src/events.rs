@@ -2,6 +2,7 @@
 //! requests occupy capacity until their completions are received. Each reply
 //! owns one reserved slot and can publish a result or a closure outcome.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_time::Duration;
 use std::fmt;
 use std::num::NonZeroU16;
@@ -60,7 +61,7 @@ impl<Id, E> Completions<Id, E> {
 
   pub fn try_recv(&mut self) -> Result<Completion<Id, E>, TryRecvError> {
     let completion = self.receive.try_recv()?;
-    self.available = self.available.saturating_add(1);
+    self.available = self.available.within_limits_add(1);
 
     Ok(completion)
   }
@@ -70,7 +71,7 @@ impl<Id, E> Completions<Id, E> {
     timeout: Duration,
   ) -> Result<Completion<Id, E>, RecvTimeoutError> {
     let completion = self.receive.recv_timeout(timeout)?;
-    self.available = self.available.saturating_add(1);
+    self.available = self.available.within_limits_add(1);
 
     Ok(completion)
   }
@@ -133,7 +134,7 @@ impl<M: Machine<Effect: Send + 'static>> Actor<M> {
       .try_send(Envelope::Send(request, ReplyTo::Event(reply)))
     {
       Ok(()) => {
-        completions.available = completions.available.saturating_sub(1);
+        completions.available = completions.available.within_limits_subtract(1);
 
         Ok(())
       }

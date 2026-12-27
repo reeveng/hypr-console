@@ -1,5 +1,6 @@
 //! Winning node effects and paint geometry shared by bounds and terminal emission.
 
+use console_core_iteration::reject::*;
 use console_core_perfect_hash::collections::FixedMap;
 
 use super::render::node::helpers::resolve_node_render_info;
@@ -198,7 +199,7 @@ impl FlowchartNodeEffects {
     pub(super) fn expected_applications(&self) -> usize {
         self.nodes
             .values()
-            .filter(|node| node.shadow().is_some())
+            .reject(|node| node.shadow().is_none())
             .count()
     }
 

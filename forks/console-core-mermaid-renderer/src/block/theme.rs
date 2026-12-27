@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "css_binding.rs"]
 mod css_binding;
@@ -114,7 +115,7 @@ impl BlockHtmlLabelPaintFacts {
         let mut first_paragraph_inherited = 0;
 
 
-        for paragraph in document.descendants().filter(|node| node.has_tag_name("p")) {
+        for paragraph in document.descendants().reject(|node| !node.has_tag_name("p")) {
             let fragment = &wrapped[paragraph.range()];
             work.charge(fragment.len())?;
             let paragraph_facts = VisibleTextStyleFacts::from_xhtml_fragment(fragment);
@@ -204,7 +205,7 @@ impl BlockNodeLabelPaintPlan {
         let composites = layout
             .shape_geometries
             .iter()
-            .filter_map(|geometry| {
+            .flat_map(|geometry| {
                 matches!(
                     geometry.boundary,
                     super::BlockShapeBoundary::Rectangle {
@@ -219,12 +220,12 @@ impl BlockNodeLabelPaintPlan {
         let color_classes = model
             .class_defs
             .values()
-            .filter(|class| {
-                class
+            .reject(|class| {
+                !class
                     .styles
                     .iter()
                     .any(|raw| owns_label_color(raw, "color"))
-                    || (!html_labels
+                    && !(!html_labels
                         && class
                             .text_styles
                             .iter()
@@ -371,7 +372,7 @@ impl BlockNodeLabelPaintPlan {
                 winners.extend(
                     style
                         .winner_rule_properties()
-                        .filter_map(|(property, origin)| {
+                        .flat_map(|(property, origin)| {
                             (!((owned || cluster_owns_fill)
                                 && property == ResolvedStyleProperty::Fill))
                                 .then_some((origin.rule_index(), property))
@@ -380,7 +381,7 @@ impl BlockNodeLabelPaintPlan {
 
                 match cluster {
                     Some(cluster_2) => {
-                        winners.extend(cluster_2.winner_rule_properties().filter_map(
+                        winners.extend(cluster_2.winner_rule_properties().flat_map(
                             |(property, origin)| {
                                 (!(owned && property == ResolvedStyleProperty::Fill))
                                     .then_some((origin.rule_index(), property))
@@ -392,7 +393,7 @@ impl BlockNodeLabelPaintPlan {
             }
 
 
-            let style_2 = cluster.filter(|_| cluster_owns_fill).unwrap_or(style);
+            let style_2 = cluster.reject(|_| !cluster_owns_fill).unwrap_or(style);
             let paint_reachable = html_paint
                 .as_ref()
                 .is_none_or(|html| html.first_paragraph_consumes_color);
@@ -860,7 +861,7 @@ impl BlockNodePaintThemePlan {
         let composites = layout
             .shape_geometries
             .iter()
-            .filter_map(|geometry| {
+            .flat_map(|geometry| {
                 matches!(
                     geometry.boundary,
                     super::BlockShapeBoundary::Rectangle {
@@ -1184,7 +1185,7 @@ fn observe_shell_style(
     winners.extend(
         style
             .winner_rule_properties()
-            .filter_map(|(property, origin)| {
+            .flat_map(|(property, origin)| {
                 (!(owns_fill && property == ResolvedStyleProperty::Fill
                     || owns_stroke && property == ResolvedStyleProperty::Stroke))
                     .then_some((origin.rule_index(), property))

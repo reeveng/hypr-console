@@ -18,6 +18,7 @@
 //! from every timestamp (RFC 9559 §5.1.4.1.25), rounded to ticks once so the
 //! tick timestamps stay on the block grid.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{vec, vec::Vec};
 
@@ -113,7 +114,7 @@ fn parse_block<S: ByteSource + ?Sized>(
 ) -> Result<Option<Parsed>, Error> {
   let head = window.peek(Span {
     start: body.start,
-    end: body.start.saturating_add(BLOCK_HEAD).min(body.end),
+    end: body.start.within_limits_add(BLOCK_HEAD).min(body.end),
   })?;
   let Ok(read) = BlockHeader::parse(head);
   let header = match read {
@@ -124,12 +125,12 @@ fn parse_block<S: ByteSource + ?Sized>(
     Some(at) => *at,
     None => return Ok(None),
   };
-  let frames_at = body.start.saturating_add(u64::from(header.header_len));
+  let frames_at = body.start.within_limits_add(u64::from(header.header_len));
   let Ok(lacing) = Lacing::from_flags(header.flags);
 
   let frames = match lacing {
     Lacing::None => {
-      let Ok(size) = wrapped::<u64, u32>(body.end.saturating_sub(frames_at));
+      let Ok(size) = wrapped::<u64, u32>(body.end.within_limits_subtract(frames_at));
 
       vec![Frame {
         offset: frames_at,
@@ -149,7 +150,7 @@ fn parse_block<S: ByteSource + ?Sized>(
             let Ok(size) = wrapped::<u64, u32>(frame.len);
 
             Frame {
-              offset: frames_at.saturating_add(frame.offset),
+              offset: frames_at.within_limits_add(frame.offset),
               size,
             }
           })
@@ -273,7 +274,7 @@ fn damaged_end<S: ByteSource + ?Sized>(
 ) -> Result<u64, Error> {
   let Ok(start) = child.data_start();
   let after = Span {
-    start: scanning.at.saturating_add(1),
+    start: scanning.at.within_limits_add(1),
     end: cluster.segment_end,
   };
 
@@ -287,7 +288,7 @@ fn damaged_end<S: ByteSource + ?Sized>(
     (Size::Known(size), ElementBounds::Overrun, SIMPLE_BLOCK | BLOCK_GROUP) => {
       match ::core::cmp::PartialOrd::partial_cmp(
         &(scanning.window.len),
-        &(start.saturating_add(size)),
+        &(start.within_limits_add(size)),
       ) {
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Ok(cluster.end),
         Some(::core::cmp::Ordering::Greater) | None => resynced(scanning.window, after),
@@ -327,7 +328,7 @@ fn scan_step<'w, 'a, S: ByteSource + ?Sized>(
       let end = resynced(
         scanning.window,
         Span {
-          start: scanning.at.saturating_add(1),
+          start: scanning.at.within_limits_add(1),
           end: cluster.segment_end,
         },
       )?;
@@ -479,7 +480,7 @@ fn add_block(track: &mut Track, block: &Block, scale: u64, cluster: u32) -> Resu
     let (start, end) = match total {
       Some(total_2) => {
         let Ok(start) = share(total_2, lace, count);
-        let Ok(end) = share(total_2, lace.saturating_add(1), count);
+        let Ok(end) = share(total_2, lace.within_limits_add(1), count);
 
         (start, Some(end))
       }

@@ -25,6 +25,8 @@
 
 extern crate alloc;
 
+pub mod privacy;
+
 use alloc::format;
 use alloc::string::{String, ToString};
 

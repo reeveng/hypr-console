@@ -6,6 +6,8 @@
 //! [`TerminalDiagnosticClass`] to distinguish parse, resource, internal, cancellation, and
 //! runtime-policy failures.
 
+use console_core_iteration::reject::*;
+
 pub use merman_model::text::terminal::{normalize_terminal_diagnostic, normalize_terminal_text};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,7 +285,7 @@ fn safe_parse_details(error: &merman_core::Error) -> TerminalDiagnosticDetails {
             details.code = match diagnostic
                 .code()
                 .map(normalize_terminal_diagnostic)
-                .filter(|code| !code.is_empty()) {
+                .reject(|code| code.is_empty()) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => "merman.parse.diagram_parse".to_string(),
             };

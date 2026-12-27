@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }

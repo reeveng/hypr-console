@@ -1,5 +1,6 @@
 //! FLAC's metadata and frame-header fields shared by decoders and containers.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_byte_streams::ReadBytes;
 
@@ -41,14 +42,14 @@ pub fn read_block_size<B: ReadBytes>(encoded: u32, reader: &mut B) -> Result<u16
     0x6 => {
       let size = reader.read_u8()?;
 
-      u16::from(size).saturating_add(1)
+      u16::from(size).within_limits_add(1)
     }
     0x7 => {
       let size = reader.read_be_u16()?;
 
       match size {
         0xffff => return decode_error("flac: block size not allowed to be greater than 65535"),
-        size_2 => size_2.saturating_add(1),
+        size_2 => size_2.within_limits_add(1),
       }
     }
     0x8 => 256,

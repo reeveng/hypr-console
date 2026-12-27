@@ -1,5 +1,8 @@
 //! Halftone regions: a grid of gray values, each one a pattern from a dictionary laid on the page.
 
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -79,11 +82,11 @@ pub(crate) fn decode_patterns(header: &PatternHeader<'_>) -> Result<Patterns, De
   for gray in 0..total {
     let mut pattern = Bitmap::white(size)?;
     let start =
-      i32::try_from(gray.saturating_mul(size.width)).map_err(|_| DecodeError::Overflow)?;
+      i32::try_from(gray.within_limits_multiply(size.width)).map_err(|_| DecodeError::Overflow)?;
     let Ok(()) = pattern.combine(
       &collective,
       Point {
-        x: start.saturating_neg(),
+        x: start.within_limits_reverse_sign(),
         y: 0,
       },
       Operator::Replace,
@@ -106,7 +109,7 @@ fn decode_collective(
   match adaptive.first_mut() {
     Some(slot) => {
       *slot = Point {
-        x: first.saturating_neg(),
+        x: first.within_limits_reverse_sign(),
         y: 0,
       }
     }
@@ -165,7 +168,7 @@ pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeErr
   };
   let width = reader.u32()?;
   let height = reader.u32()?;
-  let area = u64::from(width).saturating_mul(u64::from(height));
+  let area = u64::from(width).within_limits_multiply(u64::from(height));
 
   match (
     width > MAX_DIMENSION,
@@ -228,8 +231,8 @@ impl Grid {
 
   fn next_column(&mut self) -> Result<(), Never> {
     self.at = Point {
-      x: self.at.x.saturating_add(self.vector.x),
-      y: self.at.y.saturating_sub(self.vector.y),
+      x: self.at.x.within_limits_add(self.vector.x),
+      y: self.at.y.within_limits_subtract(self.vector.y),
     };
 
     Ok(())
@@ -237,8 +240,8 @@ impl Grid {
 
   fn next_row(&mut self) -> Result<(), Never> {
     self.row = Point {
-      x: self.row.x.saturating_add(self.vector.y),
-      y: self.row.y.saturating_add(self.vector.x),
+      x: self.row.x.within_limits_add(self.vector.y),
+      y: self.row.y.within_limits_add(self.vector.x),
     };
     self.at = self.row;
 
@@ -263,9 +266,9 @@ fn skipped(
       let Ok(at) = grid.position();
       let (x, y) = (i64::from(at.x), i64::from(at.y));
       let outside = (
-        x.saturating_add(width) <= 0,
+        x.within_limits_add(width) <= 0,
         x >= i64::from(region.width),
-        y.saturating_add(height) <= 0,
+        y.within_limits_add(height) <= 0,
         y >= i64::from(region.height),
       );
 
@@ -288,8 +291,8 @@ fn skipped(
 fn bits_per_pixel(patterns: &Patterns) -> Result<u32, Never> {
   let Ok(count) = fitted::<_, u32>(patterns.bitmaps.len());
 
-  Ok(match count.saturating_sub(1).checked_ilog2() {
-    Some(log) => log.saturating_add(1),
+  Ok(match count.within_limits_subtract(1).checked_ilog2() {
+    Some(log) => log.within_limits_add(1),
     None => 1,
   })
 }
@@ -301,7 +304,7 @@ fn gray_scale(
 ) -> Result<Vec<u32>, DecodeError> {
   let Ok(planes) = bits_per_pixel(patterns);
   let size = header.grid;
-  let Ok(count) = index(u64::from(size.width).saturating_mul(u64::from(size.height)));
+  let Ok(count) = index(u64::from(size.width).within_limits_multiply(u64::from(size.height)));
   #[cfg_attr(
     dylint_lib = "explicit088_no_arriving_length",
     expect(
@@ -333,7 +336,7 @@ fn gray_scale(
 
         let used = mmr::decode(&mut plane, rest)?;
 
-        consumed = consumed.saturating_add(used);
+        consumed = consumed.within_limits_add(used);
       }
       Coding::Decoder => generic::decode(&mut plane, &mut decoder, &mut contexts, &settings)?,
     }

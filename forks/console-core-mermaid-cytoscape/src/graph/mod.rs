@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsMultiply;
 use crate::error::{Error, Result};
 use console_core_perfect_hash::collections::FixedSet;
 
@@ -11,14 +12,14 @@ pub struct Graph {
 impl Graph {
     pub fn validate(&self) -> Result<()> {
         let mut node_exists: FixedSet<&str> = FixedSet::default();
-        node_exists.reserve(self.nodes.len().saturating_mul(2));
+        node_exists.reserve(self.nodes.len().within_limits_multiply(2));
 
         for n in &self.nodes {
             node_exists.insert(n.id.as_str());
         }
 
         let mut compound_exists: FixedSet<&str> = FixedSet::default();
-        compound_exists.reserve(self.compounds.len().saturating_mul(2));
+        compound_exists.reserve(self.compounds.len().within_limits_multiply(2));
 
         for c in &self.compounds {
             compound_exists.insert(c.id.as_str());

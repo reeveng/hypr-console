@@ -1,5 +1,6 @@
 //! A simple bit reader and writer.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::byte_reader::Advance;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -90,7 +91,7 @@ impl<'a> BitReader<'a> {
       },
     );
     let Ok(ByteCount(covered)) =
-      BitCount(u64::from(bit_offset.saturating_add(width))).bytes_rounded_up();
+      BitCount(u64::from(bit_offset.within_limits_add(width))).bytes_rounded_up();
     let Ok(byte_count) = index(covered);
     let source = match self.data.get(
       match ::console_core_number_conversion::index(position) {
@@ -98,7 +99,7 @@ impl<'a> BitReader<'a> {
       }..(match ::console_core_number_conversion::index(position) {
         ::core::result::Result::Ok(native_position) => native_position,
       })
-      .saturating_add(byte_count),
+      .within_limits_add(byte_count),
     ) {
       Some(bytes) => bytes,
       None => return Ok(None),
@@ -110,8 +111,8 @@ impl<'a> BitReader<'a> {
     }
 
     let shift = 64_u32
-      .saturating_sub(u32::from(bit_offset))
-      .saturating_sub(u32::from(width));
+      .within_limits_subtract(u32::from(bit_offset))
+      .within_limits_subtract(u32::from(width));
     let raw = u64::from_be_bytes(bytes).wrapping_shr(shift);
     let Ok(sample) = console_core_number_conversion::wrapped::<_, u32>(raw);
     let Ok(mask) = bit_mask(width);
@@ -240,11 +241,9 @@ impl<'a> BitWriter<'a> {
     data: &'a mut [u8],
     bit_size: u8,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    match RangeMembership::from((1..=32).contains(&bit_size)) {
-      RangeMembership::Outside => {
-        return Ok(None);
-      }
-      RangeMembership::Within => {}
+    match bit_size {
+      1..=32 => {}
+      _ => return Ok(None),
     }
 
     Ok(Some(Self {
@@ -305,15 +304,15 @@ impl<'a> BitWriter<'a> {
         1.. => {}
       }
 
-      let consumed = self.bit_size.saturating_sub(left);
+      let consumed = self.bit_size.within_limits_subtract(left);
       let position = self.cur_pos.wrapping_add(u64::from(consumed));
       let Ok(byte_position) = index(position.wrapping_div(8));
       let Ok(bit_offset) =
         console_core_number_conversion::wrapped::<_, u8>(position.wrapping_rem(8));
-      let byte_bits = 8_u8.saturating_sub(bit_offset);
+      let byte_bits = 8_u8.within_limits_subtract(bit_offset);
       let width = left.min(byte_bits);
-      let remaining = left.saturating_sub(width);
-      let shift = byte_bits.saturating_sub(width);
+      let remaining = left.within_limits_subtract(width);
+      let shift = byte_bits.within_limits_subtract(width);
       let Ok(chunk_mask) = bit_mask(width);
       let portion = sample.wrapping_shr(u32::from(remaining)) & chunk_mask;
       let Ok(data) = console_core_number_conversion::wrapped::<_, u8>(portion);
@@ -487,20 +486,6 @@ impl BitChunk {
     }
 
     Ok(Some(Self { bits }))
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }
 

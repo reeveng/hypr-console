@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{CHECKPOINT_SECONDS, Completion, SECOND};
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 
@@ -42,32 +43,35 @@ impl Machine for Checkpoints {
         effects.offer_all([Work::Advance, Work::NotifyChange])?;
         Ok(0)
       }
-      (Completion::Pending, [SECOND]) => {
-        let elapsed = seconds.saturating_add(1);
-
-        match elapsed.cmp(&CHECKPOINT_SECONDS) {
-          std::cmp::Ordering::Less => {
-            effects.offer(Work::Moved)?;
-            Ok(elapsed)
-          }
-          std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
-            effects.offer_all([Work::Save, Work::Moved])?;
-            Ok(0)
-          }
-        }
-      }
+      (Completion::Pending, [SECOND]) => second_played(seconds, effects),
       (Completion::Pending, _) => Ok(seconds),
+    }
+  }
+}
+
+fn second_played(seconds: u8, effects: &mut Queue<Work>) -> Result<u8, Never> {
+  let elapsed = seconds.within_limits_add(1);
+
+  match elapsed.cmp(&CHECKPOINT_SECONDS) {
+    std::cmp::Ordering::Less => {
+      effects.offer(Work::Moved)?;
+      Ok(elapsed)
+    }
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
+      effects.offer_all([Work::Save, Work::Moved])?;
+      Ok(0)
     }
   }
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
 
   #[test]
   fn completion_takes_priority_over_a_checkpoint() {
-    let due = CHECKPOINT_SECONDS.saturating_sub(1);
+    let due = CHECKPOINT_SECONDS.within_limits_subtract(1);
     let Ok(saved) = Checkpoints::transition(due, (Completion::Pending, [SECOND]));
     assert_eq!(saved.effects, [Work::Save, Work::Moved]);
     let Ok(ended) = Checkpoints::transition(due, (Completion::Ended, [SECOND]));

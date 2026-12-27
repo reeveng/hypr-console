@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagram_theme::{
@@ -82,8 +83,8 @@ impl ClassTitleThemePlan {
         )?;
         plan.static_winners = style
             .winner_rule_properties()
-            .filter(|(property, _)| {
-                *property != ResolvedStyleProperty::Fill || !plan.fill.config_owned()
+            .reject(|(property, _)| {
+                *property == ResolvedStyleProperty::Fill && plan.fill.config_owned()
             })
             .map(|(property, origin)| (property, origin.rule_index()))
             .collect();
@@ -131,8 +132,8 @@ impl ClassTitleThemePlan {
                 )?;
                 let winners = style_2
                     .winner_rule_properties()
-                    .filter(|(property, _)| {
-                        *property != ResolvedStyleProperty::Fill || !plan.fill.config_owned()
+                    .reject(|(property, _)| {
+                        *property == ResolvedStyleProperty::Fill && plan.fill.config_owned()
                     })
                     .map(|(property, origin)| (origin.rule_index(), property))
                     .collect::<Vec<_>>();

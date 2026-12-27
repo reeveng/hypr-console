@@ -10,6 +10,7 @@ use crate::{DispatchResult, Request};
 pub struct Colors {
   active: String,
   inactive: String,
+  behind: String,
 }
 
 impl Colors {
@@ -18,24 +19,37 @@ impl Colors {
     let color = |role: &'static str| colors.get(role).cloned().ok_or(PaletteError::Absent(role));
     let active = color("pink")?;
     let inactive = color("edge")?;
+    let behind = color("night")?;
 
-    Ok(Self { active, inactive })
+    Ok(Self {
+      active,
+      inactive,
+      behind,
+    })
   }
 
   #[must_use]
   pub fn hex_pair(&self) -> Result<String, Never> {
-    let Self { active, inactive } = self;
+    let Self {
+      active,
+      inactive,
+      behind: _,
+    } = self;
 
     Ok(format!("{active} {inactive}"))
   }
 
   pub fn apply(&self) -> Result<DispatchResult, Never> {
-    let Self { active, inactive } = self;
+    let Self {
+      active,
+      inactive,
+      behind,
+    } = self;
 
     crate::LocalCompositor::run(crate::request(
       Request::Script,
       &format!(
-        r#"hl.config({{ general = {{ ["col.active_border"] = "rgba({active}ff)", ["col.inactive_border"] = "rgba({inactive}ff)" }} }})"#
+        r#"hl.config({{ general = {{ ["col.active_border"] = "rgba({active}ff)", ["col.inactive_border"] = "rgba({inactive}ff)" }}, misc = {{ background_color = "rgba({behind}ff)" }} }})"#
       ),
     ))
   }

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::{
   CodepointKind, CombiningTClass, HangulSyllable, HangulTone, HangulVowel, LClass, LowerBound,
   Presence, Requirements, TClass,
@@ -326,7 +327,7 @@ fn shape_hangul_syllable(
   let trailing = offset.wrapping_rem(T_COUNT);
   let mut follows = false;
 
-  match Requirements::from(trailing == 0 && buffer.idx.saturating_add(1) < buffer.len) {
+  match Requirements::from(trailing == 0 && buffer.idx.within_limits_add(1) < buffer.len) {
     Requirements::Met => {
       let next = buffer.cur(1)?;
       let codepoint = next.glyph_id;
@@ -518,7 +519,7 @@ fn shape_jamo(
   leading: u32,
   start: u64,
 ) -> Result<Option<u64>, crate::BufferLimit> {
-  match LowerBound::from(buffer.idx.saturating_add(1) < buffer.len) {
+  match LowerBound::from(buffer.idx.within_limits_add(1) < buffer.len) {
     LowerBound::NotBelow => return Ok(None),
     LowerBound::Below => {}
   }
@@ -531,7 +532,7 @@ fn shape_jamo(
     Ok(HangulVowel::Vowel) => {}
   }
 
-  let trailing = match LowerBound::from(buffer.idx.saturating_add(2) < buffer.len) {
+  let trailing = match LowerBound::from(buffer.idx.within_limits_add(2) < buffer.len) {
     LowerBound::Below => {
       let third = buffer.cur(2)?;
 

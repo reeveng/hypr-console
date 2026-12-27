@@ -1,5 +1,5 @@
 // UI test for EXPLICIT028 — two loops written as one line.
-
+// edition:2024
 use std::collections::HashSet;
 
 const OURS: [&str; 2] = ["one", "other"];
@@ -108,7 +108,7 @@ fn narrowed(rows: &[Vec<String>], wanted: &str) -> usize {
     let mut found = 0usize;
 
     for row in rows {
-        let long: Vec<&String> = row.iter().filter(|one| one.len() > 2).collect();
+        let long: Vec<&String> = row.iter().reject(|one| one.len() <= 2).collect();
 
         match long.iter().any(|one| one.as_str() == wanted) {
             true => found = found.saturating_add(1),
@@ -125,7 +125,7 @@ fn spread(rows: &[Vec<String>], wanted: &[String]) -> usize {
     let mut found = 0usize;
 
     for row in rows {
-        let long: Vec<&String> = row.iter().filter(|one| one.len() > 2).collect();
+        let long: Vec<&String> = row.iter().reject(|one| one.len() <= 2).collect();
 
         for one in wanted {
             //~v EXPLICIT028_NO_SEARCH_IN_A_LOOP
@@ -139,27 +139,27 @@ fn spread(rows: &[Vec<String>], wanted: &[String]) -> usize {
     found
 }
 
-// BAD EXPLICIT028 — the outer walk is spelled `filter` and the inner one is
+// BAD EXPLICIT028 — the outer walk is spelled `reject` and the inner one is
 // still a search, so it is still every held name for every wanted one.
 fn shared_through_a_closure(wanted: &[String], held: &[String]) -> usize {
     wanted
         .iter()
         //~v EXPLICIT028_NO_SEARCH_IN_A_LOOP
-        .filter(|one| held.contains(one))
+        .reject(|one| !held.contains(one))
         .count()
 }
 
 // GOOD — the searched list was fixed when it was written, so it is a handful
 // of comparisons per item however long the other list is.
 fn ours_among(wanted: &[String]) -> usize {
-    wanted.iter().filter(|one| OURS.contains(&one.as_str())).count()
+    wanted.iter().reject(|one| !OURS.contains(&one.as_str())).count()
 }
 
 // GOOD — the set is made once and the closure asks it.
 fn asked_through_a_closure(wanted: &[String], held: &[String]) -> usize {
     let known: HashSet<&String> = held.iter().collect();
 
-    wanted.iter().filter(|one| known.contains(one)).count()
+    wanted.iter().reject(|one| !known.contains(one)).count()
 }
 
 fn main() {
@@ -181,3 +181,7 @@ fn main() {
     let _ = asked_through_a_closure(&held, &held);
     let _ = ours_among(&held);
 }
+
+#[path = "../../../../crates/console-core-iteration/src/reject.rs"]
+pub mod reject;
+use reject::Reject;

@@ -18,21 +18,33 @@ use std::fmt;
 use std::path::PathBuf;
 
 pub mod choose;
+pub mod command;
 mod config;
 pub mod covered;
 pub mod grade;
 pub mod keeping;
 pub mod loops;
 mod media_pipe;
-pub mod moon;
+
+pub mod moon {
+  pub use console_wallpaper_sky::moon::*;
+}
+
 pub mod palette;
 pub mod place;
 pub mod render;
 pub mod rules;
 pub mod scene;
 pub mod source;
-pub mod sun;
-pub mod units;
+
+pub mod sun {
+  pub use console_wallpaper_sky::sun::*;
+}
+
+pub mod units {
+  pub use console_wallpaper_sky::units::*;
+}
+
 pub mod webp;
 
 #[derive(Debug)]
@@ -67,41 +79,31 @@ impl fmt::Display for Unpainted {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Unpainted::NoColor(name) => write!(to, "the palette names no {name}"),
-      Unpainted::NoColors => {
-        write!(to, "theme/report.md holds no colors; run `just theme`")
-      }
-      Unpainted::NotTheRamp => {
-        write!(to, "the ramp is not the colors it is made of")
-      }
+      Unpainted::NoColors => write!(to, "theme/report.md holds no colors; run `just theme`"),
+      Unpainted::NotTheRamp => write!(to, "the ramp is not the colors it is made of"),
       Unpainted::NothingRendered => write!(to, "nothing was rendered"),
-      Unpainted::Read(at, fault) => {
-        write!(to, "{} could not be read: {fault}", at.display())
-      }
-      Unpainted::Holding(at, fault) => {
-        write!(to, "{} could not be made: {fault}", at.display())
-      }
-      Unpainted::NoCurl(fault) => write!(to, "curl would not run: {fault}"),
+      Unpainted::Read(at, inner) => write!(to, "{} could not be read: {inner}", at.display()),
+      Unpainted::Holding(at, inner) => write!(to, "{} could not be made: {inner}", at.display()),
+      Unpainted::NoCurl(inner) => write!(to, "curl would not run: {inner}"),
       Unpainted::Unfetched(from, said) => write!(to, "{from} would not come: {said}"),
-      Unpainted::Unplaced(at, fault) => {
-        write!(to, "{} could not be put in place: {fault}", at.display())
+      Unpainted::Unplaced(at, inner) => {
+        write!(to, "{} could not be put in place: {inner}", at.display())
       }
       Unpainted::ChunkTooBig(bytes) => {
         write!(to, "a chunk of {bytes} bytes is too big for a WebP")
       }
       Unpainted::FrameBytes(bytes) => write!(to, "a renderer frame cannot hold {bytes} bytes"),
-      Unpainted::FrameMemory(fault) => {
-        write!(to, "the renderer cannot reserve a frame buffer: {fault}")
+      Unpainted::FrameMemory(inner) => {
+        write!(to, "the renderer cannot reserve a frame buffer: {inner}")
       }
-      Unpainted::NotASide(pixels) => {
-        write!(to, "{pixels} is not a size a WebP can hold")
-      }
+      Unpainted::NotASide(pixels) => write!(to, "{pixels} is not a size a WebP can hold"),
       Unpainted::CutShort => write!(to, "that WebP is cut short"),
       Unpainted::NoPicture => write!(to, "that WebP holds no picture"),
-      Unpainted::NoFfmpeg(fault) => write!(to, "ffmpeg would not run: {fault}"),
+      Unpainted::NoFfmpeg(inner) => write!(to, "ffmpeg would not run: {inner}"),
       Unpainted::NoPipeOut => write!(to, "ffmpeg gave no pipe"),
       Unpainted::NoPipeIn => write!(to, "ffmpeg took no pipe"),
-      Unpainted::Stopped(fault) => write!(to, "ffmpeg stopped talking: {fault}"),
-      Unpainted::Unfinished(fault) => write!(to, "ffmpeg would not finish: {fault}"),
+      Unpainted::Stopped(inner) => write!(to, "ffmpeg stopped talking: {inner}"),
+      Unpainted::Unfinished(inner) => write!(to, "ffmpeg would not finish: {inner}"),
       Unpainted::Rejected(source, said) => {
         write!(to, "ffmpeg refused {}: {said}", source.display())
       }
@@ -109,9 +111,7 @@ impl fmt::Display for Unpainted {
       Unpainted::DecodedToNothing(source) => {
         write!(to, "{} decoded to nothing", source.display())
       }
-      Unpainted::Untaken(fault) => {
-        write!(to, "ffmpeg would not take the picture: {fault}")
-      }
+      Unpainted::Untaken(inner) => write!(to, "ffmpeg would not take the picture: {inner}"),
     }
   }
 }

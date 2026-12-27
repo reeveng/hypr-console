@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use core::ops::Range;
 
 use crate::{AttrsOwned, HashMap, ShapeGlyph};
@@ -44,9 +45,9 @@ impl ShapeRunCache {
     {
       self
         .cache
-        .retain(|_key, (age, _glyphs)| u64::saturating_add(*age, keep_ages) >= self.age);
+        .retain(|_key, (age, _glyphs)| u64::within_limits_add(*age, keep_ages) >= self.age);
 
-      self.age = (self.age).saturating_add(1);
+      self.age = (self.age).within_limits_add(1);
 
       Ok(())
     }

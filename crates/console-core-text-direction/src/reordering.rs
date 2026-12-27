@@ -14,6 +14,7 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#Reordering_Resolved_Levels>
 
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::ops::Range;
@@ -44,8 +45,8 @@ pub(crate) fn line_levels(
   for (offset, character) in line.text.char_indices() {
     let Ok(step) = fitted::<_, u32>(offset);
     let Ok(width) = fitted::<_, u32>(character.len_utf8());
-    let position = line.range.start.saturating_add(step);
-    let after = position.saturating_add(width);
+    let position = line.range.start.within_limits_add(step);
+    let after = position.within_limits_add(width);
     let Ok(found) = at(classes, position);
 
     match found {

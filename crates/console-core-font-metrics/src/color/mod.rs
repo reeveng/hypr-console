@@ -7,11 +7,11 @@
 //! # use core::result::Result;
 //! # use console_core_font_metrics::{instance::{Size, Location}, color::{ColorGlyphFormat, ColorPainter, PaintError}, GlyphId, MetadataProvider};
 //! # fn get_colr_bb(font: console_core_font_reading::FontRef, color_painter_impl : &mut impl ColorPainter, glyph_id : GlyphId, size: Size) -> Result<(), PaintError> {
-//! match font.color_glyphs()
-//!       .get_with_format(glyph_id, ColorGlyphFormat::ColrV1)
-//!       .expect("Glyph not found.")
-//!       .bounding_box(&Location::default(), size)
-//! {
+//! let Ok(glyph) = font.color_glyphs()
+//!     .get_with_format(glyph_id, ColorGlyphFormat::ColrV1);
+//! let glyph = glyph.expect("Glyph not found");
+//! let Ok(bounds) = glyph.bounding_box(&Location::default(), size);
+//! match bounds {
 //!   Some(bounding_box) => {
 //!       println!("Bounding box is {:?}", bounding_box);
 //!   }
@@ -28,13 +28,15 @@
 //! # use core::result::Result;
 //! # use console_core_font_metrics::{instance::{Size, Location}, color::{ColorGlyphFormat, ColorPainter, PaintError}, GlyphId, MetadataProvider};
 //! # fn paint_colr(font: console_core_font_reading::FontRef, color_painter_impl : &mut impl ColorPainter, glyph_id : GlyphId) -> Result<(), PaintError> {
-//! let color_glyph = font.color_glyphs()
-//!                     .get_with_format(glyph_id, ColorGlyphFormat::ColrV1)
-//!                     .expect("Glyph not found");
+//! let Ok(glyph) = font.color_glyphs()
+//!     .get_with_format(glyph_id, ColorGlyphFormat::ColrV1);
+//! let color_glyph = glyph.expect("Glyph not found");
 //! color_glyph.paint(&Location::default(), color_painter_impl)
 //! # }
 //! ```
 //!
+use console_core_iteration::reject::*;
+
 mod instance;
 mod transform;
 mod traversal;
@@ -63,7 +65,7 @@ pub use cpal::ColorRecord;
 use core::{fmt::Debug, ops::Range};
 
 use traversal::{
-  PaintDecycler, get_clipbox_font_units, traverse_v0_range, traverse_with_callbacks,
+  PaintDecycler, TraverseWalk, get_clipbox_font_units, traverse_v0_range, traverse_with_callbacks,
 };
 
 pub use transform::Transform;
@@ -426,14 +428,13 @@ impl<'a> ColorGlyph<'a> {
         let mut decycler = PaintDecycler::default();
         let mut cycle_guard = decycler.enter(*paint_id)?;
         let resolved = resolve_paint(&instance, paint)?;
-        traverse_with_callbacks(
-          &resolved,
-          &instance,
+        let mut walk = TraverseWalk {
+          instance: &instance,
           painter,
-          &mut cycle_guard,
-          &mut resolved_stops,
-          0,
-        )?;
+          decycler: &mut cycle_guard,
+          resolved_stops: &mut resolved_stops,
+        };
+        traverse_with_callbacks(&resolved, &mut walk)?;
 
         match crate::explicit_answers::Presence::from(clipbox.is_some()) {
           crate::explicit_answers::Presence::Present => {
@@ -553,6 +554,33 @@ pub struct ColorPalette<'a> {
   index: u16,
 }
 
+fn palette_types_array<'a>(
+  cpal: &cpal::Cpal<'a>,
+) -> core::result::Result<Option<&'a [BigEndian<cpal::PaletteType>]>, console_core_never::Never> {
+  Ok(match cpal.palette_types_array() {
+    Ok(types) => types,
+    Err(_unreadable_font_data) => None,
+  })
+}
+
+fn palette_labels_array<'a>(
+  cpal: &cpal::Cpal<'a>,
+) -> core::result::Result<Option<&'a [BigEndian<NameId>]>, console_core_never::Never> {
+  Ok(match cpal.palette_labels_array() {
+    Ok(labels) => labels,
+    Err(_unreadable_font_data) => None,
+  })
+}
+
+fn usable_palette_label(name_id: NameId) -> Result<Option<NameId>, console_core_never::Never> {
+  let Ok(value) = name_id.to_u16();
+
+  Ok(match value {
+    0xFFFF => None,
+    _ => Some(name_id),
+  })
+}
+
 impl ColorPalette<'_> {
   #[doc = " Returns the colors contained within this palette."]
   #[must_use]
@@ -566,64 +594,51 @@ impl ColorPalette<'_> {
   pub fn palette_type(
     &self,
   ) -> core::result::Result<Option<cpal::PaletteType>, console_core_never::Never> {
+    let Ok(types) = palette_types_array(&self.cpal);
+    let types_2 = match types {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+
     Ok(
-      ((match match match self.cpal.palette_types_array() {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      })
-      .get({
-        let Ok(position) = console_core_number_conversion::index({
-          let Ok(converted_position) =
-            ::console_core_number_conversion::index::<::core::primitive::u16>(self.index);
-          converted_position
-        });
-        position
-      }))
-      .map(|p| {
-        let Ok(value) = p.get();
-        value
-      }),
+      types_2
+        .get({
+          let Ok(position) = console_core_number_conversion::index({
+            let Ok(converted_position) =
+              ::console_core_number_conversion::index::<::core::primitive::u16>(self.index);
+            converted_position
+          });
+          position
+        })
+        .map(|p| {
+          let Ok(value) = p.get();
+          value
+        }),
     )
   }
 
   #[doc = " Returns this palette's label/name, if present."]
   #[must_use]
   pub fn label(&self) -> core::result::Result<Option<NameId>, console_core_never::Never> {
-    Ok(
-      ((match match match self.cpal.palette_labels_array() {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      })
-      .get({
-        let Ok(position) = console_core_number_conversion::index({
-          let Ok(converted_position) =
-            ::console_core_number_conversion::index::<::core::primitive::u16>(self.index);
-          converted_position
-        });
-        position
-      }))
-      .and_then(|p| {
-        let Ok(name_id) = p.get();
-        Some(name_id).filter(|name_id_2| {
-          ({
-            let Ok(value) = name_id_2.to_u16();
-            value
-          }) != 0xFFFF
-        })
-      }),
-    )
+    let Ok(labels) = palette_labels_array(&self.cpal);
+    let labels_2 = match labels {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+    let label = match labels_2.get({
+      let Ok(position) = console_core_number_conversion::index({
+        let Ok(converted_position) =
+          ::console_core_number_conversion::index::<::core::primitive::u16>(self.index);
+        converted_position
+      });
+      position
+    }) {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+    let Ok(name_id) = label.get();
+
+    usable_palette_label(name_id)
   }
 
   #[doc = " Returns this palette's index in the CPAL table."]
@@ -771,11 +786,11 @@ impl<'a> ColorPalettes<'a> {
       value
     };
 
-    Ok(Some(name_id).filter(|name_id_2| {
+    Ok(Some(name_id).reject(|name_id_2| {
       ({
         let Ok(value) = name_id_2.to_u16();
         value
-      }) != 0xFFFF
+      }) == 0xFFFF
     }))
   }
 }

@@ -1,5 +1,6 @@
 //! Rough.js helpers used by multiple parity renderers.
 
+use console_core_iteration::reject::*;
 use roughr::core::RoughRandomness;
 use roughr::{PathParser, PathSegment};
 
@@ -167,7 +168,7 @@ pub(in crate::svg::parity) fn roughjs_paths_for_svg_path(
     };
     let move_to_count = normalized_segments
         .iter()
-        .filter(|seg| matches!(seg, PathSegment::MoveTo { abs: svgtypes::CoordinateMode::Absolute, .. }))
+        .reject(|seg| !matches!(seg, PathSegment::MoveTo { abs: svgtypes::CoordinateMode::Absolute, .. }))
         .count();
     let single_set = move_to_count <= 1;
 

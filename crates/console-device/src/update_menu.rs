@@ -10,7 +10,7 @@ use console_concurrency::{HostWorkers, Workers};
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_notifications::delivery::Options;
+use console_notifications_client::delivery::Options;
 use console_panel_user_interface::card::{Build, Card, Door};
 use console_panel_user_interface::handoff::{self, DrawnBy};
 use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
@@ -67,7 +67,7 @@ pub struct LocalUpdates;
 
 impl LocalUpdates {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -226,8 +226,14 @@ fn rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
     Rollback::Checking | Rollback::Absent | Rollback::Available(_) | Rollback::Unavailable => {}
   }
 
-  let Ok(check) = match &view.check {
-    Check::Checking(_) => Row::naming("Check for updates", Aside("Checking…")),
+  rows_continued(view, actions)
+}
+
+fn rows_continued(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
+  let check = match &view.check {
+    Check::Checking(_) => {
+      Row::naming("Check for updates", Aside("Checking…"))
+    }
     Check::Ready { attempt, result } => {
       let aside = match result {
         CheckResult::NotChecked => "GitHub Releases",
@@ -240,7 +246,8 @@ fn rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
       Row::new("Check for updates", Aside(aside), action)
     }
   };
-  let mut drawn = vec![check];
+  let Ok(check_2) = check;
+  let mut drawn = vec![check_2];
 
   match &view.check {
     Check::Ready {
@@ -259,8 +266,8 @@ fn rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
       let detail = fault.clone();
       let Ok(action) = Handler::and_stay(move |_| {
         let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::notify(
-            console_notifications::Application("Console Updates"),
+          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+            console_notifications_client::Application("Console Updates"),
             "Could not check for updates",
             Some(&detail),
           ));
@@ -293,8 +300,8 @@ fn check_action(checking: SyncSender<u64>, seen: u64) -> Result<Handler, Never> 
   Handler::and_stay(move |_| match checking.try_send(seen) {
     Ok(()) | Err(TrySendError::Full(_)) => {}
     Err(TrySendError::Disconnected(_)) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Console Updates"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Console Updates"),
         "Could not start the update check",
         None,
       ));
@@ -336,6 +343,12 @@ fn previous(status: &str) -> Result<Rollback, UpdateError> {
   match status {
     "none" => Ok(Rollback::Absent),
     "pending" => Ok(Rollback::Pending),
+    split_rest => previous_continued(split_rest),
+  }
+}
+
+fn previous_continued(status: &str) -> Result<Rollback, UpdateError> {
+  match status {
     record => {
       let (target, label) = record
         .split_once('\n')
@@ -357,7 +370,7 @@ fn previous(status: &str) -> Result<Rollback, UpdateError> {
           }))
         }
       }
-    }
+    },
   }
 }
 

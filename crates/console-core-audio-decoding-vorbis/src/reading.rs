@@ -16,6 +16,7 @@
 //! decoded what it was given, and `tolerate_end` is where that is told apart
 //! from a fault.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::io::ErrorKind;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error};
@@ -76,7 +77,7 @@ pub(crate) struct Stretch {
 
 pub(crate) fn span(list: &[f32], stretch: Stretch) -> Result<&[f32], Error> {
   let Ok(from) = index(stretch.start);
-  let Ok(to) = index(stretch.start.saturating_add(stretch.length));
+  let Ok(to) = index(stretch.start.within_limits_add(stretch.length));
 
   match list.get(from..to) {
     Some(found) => Ok(found),
@@ -86,7 +87,7 @@ pub(crate) fn span(list: &[f32], stretch: Stretch) -> Result<&[f32], Error> {
 
 pub(crate) fn span_mut(list: &mut [f32], stretch: Stretch) -> Result<&mut [f32], Error> {
   let Ok(from) = index(stretch.start);
-  let Ok(to) = index(stretch.start.saturating_add(stretch.length));
+  let Ok(to) = index(stretch.start.within_limits_add(stretch.length));
 
   match list.get_mut(from..to) {
     Some(found) => Ok(found),

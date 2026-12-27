@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::sync::Arc;
 
 use merman_core::{MermaidEngine, ParseOptions};
@@ -100,8 +101,8 @@ fn railroad_core_paints_reach_real_items_and_tracks_in_all_four_dialects() {
                 let document = roxmltree::Document::parse(rendered.svg()).unwrap();
                 let css = railroad_style(rendered.svg());
                 let mut bodies = 0;
-                for node in document.descendants().filter(|node| {
-                    matches!(
+                for node in document.descendants().reject(|node| {
+                    !matches!(
                         node.attribute("class"),
                         Some("railroad-terminal" | "railroad-nonterminal" | "railroad-special")
                     )
@@ -532,7 +533,7 @@ fn railroad_svg_scopes_every_family_selector_to_the_root_id() {
     let (svg, _) = render_railroad(json!({}));
     let style = railroad_style(&svg);
 
-    for rule in style.split('}').filter(|rule| !rule.is_empty()) {
+    for rule in style.split('}').reject(|rule| rule.is_empty()) {
         let selector = rule
             .split_once('{')
             .map(|(selector, _)| selector)
@@ -1581,11 +1582,11 @@ fn railroad_dialect_combinations_preserve_source_branches_in_actual_reference_sv
             let document = roxmltree::Document::parse(svg).unwrap();
             let texts: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("text"))
+                .reject(|node| !node.has_tag_name("text"))
                 .map(|node| {
                     node.descendants()
-                        .filter(roxmltree::Node::is_text)
-                        .filter_map(|node| node.text())
+                        .reject(|item| !roxmltree::Node::is_text(item))
+                        .flat_map(|node| node.text())
                         .collect::<String>()
                 })
                 .collect();
@@ -1598,7 +1599,7 @@ fn railroad_dialect_combinations_preserve_source_branches_in_actual_reference_sv
                 assert_eq!(
                     document
                         .descendants()
-                        .filter(|node| node.attribute("class") == Some(class))
+                        .reject(|node| node.attribute("class") != Some(class))
                         .count(),
                     count,
                     "{diagram_type}: {class}",

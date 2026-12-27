@@ -6,6 +6,7 @@
 //! after the first in a laced block is one frame duration later than the one
 //! before it.
 
+use console_core_arithmetic::{SignedChange, WithinLimitsAdd};
 use std::collections::HashMap;
 
 use console_core_matroska_blocks::{BlockHeader, Lacing, parse_lacing};
@@ -22,7 +23,7 @@ pub(crate) struct Frame {
 }
 
 pub(crate) fn absolute_timestamp(cluster: u64, relative: i16) -> Result<u64, Never> {
-  Ok(cluster.saturating_add_signed(i64::from(relative)))
+  Ok(cluster.within_limits_add_signed(i64::from(relative)))
 }
 
 pub(crate) fn extract_frames(
@@ -58,7 +59,7 @@ pub(crate) fn extract_frames(
     .scan(first, |at, frame| {
       let timestamp = *at;
 
-      *at = at.saturating_add(duration);
+      *at = at.within_limits_add(duration);
 
       Some((timestamp, frame))
     })

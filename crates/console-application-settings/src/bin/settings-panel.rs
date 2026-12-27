@@ -13,26 +13,64 @@ use std::process::ExitCode;
 use console_application_settings::power::{FLAG, Request};
 use console_compositor::LocalCompositor;
 use console_core_atomic_writes::{Effect, LocalFiles};
+use console_core_never::Never;
 use console_core_places::LocalPlaces;
 use console_panel_user_interface::card::{Panel, opened};
 
 fn main() -> ExitCode {
-  let asked: Vec<String> = std::env::args().skip(1).collect();
+  let Ok(asked) = console_application_settings::command::arguments(std::env::args());
+  let Ok(code) = run(&asked);
 
-  match asked.as_slice() {
+  code
+}
+
+fn run(asked: &[String]) -> Result<ExitCode, Never> {
+  let Ok(power) = power_action(asked);
+
+  match power {
+    Some(code) => Ok(code),
+    None => placement_or_panel(asked),
+  }
+}
+
+fn power_action(words: &[String]) -> Result<Option<ExitCode>, Never> {
+  Ok(match words {
     [flag, action] => match flag.as_str() {
       FLAG => {
-        let Ok(parsed) = Request::from_word(action);
-        return match parsed {
-          Some(request) => {
-            let Ok(status) = request.run();
-            status
-          }
-          None => ExitCode::FAILURE,
-        };
+        let Ok(code) = run_power(action);
+
+        Some(code)
       }
-      _ => {}
+      _other => None,
     },
+    [] | [_] | [_, _, _, ..] => None,
+  })
+}
+
+fn run_power(action: &str) -> Result<ExitCode, Never> {
+  let Ok(parsed) = Request::from_word(action);
+
+  Ok(match parsed {
+    Some(request) => {
+      let Ok(status) = request.run();
+
+      status
+    }
+    None => ExitCode::FAILURE,
+  })
+}
+
+fn placement_or_panel(asked: &[String]) -> Result<ExitCode, Never> {
+  let Ok(placement) = window_placement(asked);
+
+  match placement {
+    Some(code) => Ok(code),
+    None => open_settings(asked),
+  }
+}
+
+fn window_placement(words: &[String]) -> Result<Option<ExitCode>, Never> {
+  Ok(match words {
     [action] => match action.as_str() {
       console_application_settings::TOGGLE_WINDOW_PLACEMENT => {
         let Ok(status) = console_application_settings::toggle_window_placement().run(&mut (
@@ -40,15 +78,18 @@ fn main() -> ExitCode {
           LocalFiles,
           LocalCompositor::default(),
         ));
-        return status;
-      }
-      _ => {}
-    },
-    _ => {}
-  }
 
+        Some(status)
+      }
+      _other => None,
+    },
+    [] | [_, _, ..] => None,
+  })
+}
+
+fn open_settings(asked: &[String]) -> Result<ExitCode, Never> {
   let Ok(code) = opened(
-    &asked,
+    asked,
     Panel {
       who: console_application_settings::WHO,
       command: console_application_settings::COMMAND,
@@ -57,5 +98,5 @@ fn main() -> ExitCode {
     },
   );
 
-  code
+  Ok(code)
 }

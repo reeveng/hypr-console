@@ -6,6 +6,7 @@
 //! how many bits each takes is decided by the side information, which is why
 //! they are read here too.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_byte_streams::ReadBitsLtr;
 use console_core_computer_concepts::Bit;
@@ -121,8 +122,8 @@ fn long_regions<B: ReadBitsLtr>(bs: &mut B, bands: &[u32; 23]) -> Result<Regions
   let region0 = bs.field::<u32>(4)?;
   let region1 = bs.field::<u32>(3)?;
 
-  let region0_count = region0.saturating_add(1);
-  let region0_1_count = region1.saturating_add(region0_count).saturating_add(1);
+  let region0_count = region0.within_limits_add(1);
+  let region0_1_count = region1.within_limits_add(region0_count).within_limits_add(1);
 
   let Ok(region2_start) = match region0_1_count {
     0..=LONG_BAND_COUNT => band_start(bands, region0_1_count),
@@ -308,7 +309,7 @@ fn fill<B: ReadBitsLtr>(
         *slot = value;
       }
 
-      Ok(count.saturating_mul(width))
+      Ok(count.within_limits_multiply(width))
     }
   }
 }
@@ -326,7 +327,7 @@ fn read_short_mpeg1<B: ReadBitsLtr>(
   let first = fill(bs, channel, [0, mixed_short_bands], slen.0)?;
   let second = fill(bs, channel, [mixed_short_bands, 18], slen.1)?;
 
-  Ok(first.saturating_add(second))
+  Ok(first.within_limits_add(second))
 }
 
 fn read_long_mpeg1<B: ReadBitsLtr>(
@@ -344,7 +345,7 @@ fn read_long_mpeg1<B: ReadBitsLtr>(
     .zip([slen.0, slen.0, slen.1, slen.1])
   {
     let Ok(skip) = index(start);
-    let count = end.saturating_sub(start);
+    let count = end.within_limits_subtract(start);
     let Ok(take) = index(count);
 
     let read = match (reuse, previous) {
@@ -367,7 +368,7 @@ fn read_long_mpeg1<B: ReadBitsLtr>(
       }
     }?;
 
-    bits_read = bits_read.saturating_add(read);
+    bits_read = bits_read.within_limits_add(read);
   }
 
   Ok(bits_read)
@@ -418,7 +419,7 @@ fn mpeg2_layout(channel: &GranuleChannel, intensity: Switch) -> Result<([u32; 4]
       )
     }
     (Switch::On, half @ 180..=243, _) => {
-      let above = half.saturating_sub(180);
+      let above = half.within_limits_subtract(180);
 
       (
         [
@@ -431,7 +432,7 @@ fn mpeg2_layout(channel: &GranuleChannel, intensity: Switch) -> Result<([u32; 4]
       )
     }
     (Switch::On, half @ 244..=255, _) => {
-      let above = half.saturating_sub(244);
+      let above = half.within_limits_subtract(244);
 
       ([above.div_euclid(3), above.rem_euclid(3), 0, 0], 2)
     }
@@ -449,7 +450,7 @@ fn mpeg2_layout(channel: &GranuleChannel, intensity: Switch) -> Result<([u32; 4]
       )
     }
     (Switch::Off, _, whole @ 400..=499) => {
-      let above = whole.saturating_sub(400);
+      let above = whole.within_limits_subtract(400);
       let high = above.wrapping_shr(2);
 
       (
@@ -463,7 +464,7 @@ fn mpeg2_layout(channel: &GranuleChannel, intensity: Switch) -> Result<([u32; 4]
       )
     }
     (Switch::Off, _, whole @ 500..=512) => {
-      let above = whole.saturating_sub(500);
+      let above = whole.within_limits_subtract(500);
 
       ([above.div_euclid(3), above.rem_euclid(3), 0, 0], 5)
     }
@@ -507,8 +508,8 @@ pub fn read_scale_factors_mpeg2<B: ReadBitsLtr>(
   for (&width, &count) in slen.iter().zip(nsfb.iter()) {
     let read = fill(bs, channel, [start, count], width)?;
 
-    bits_read = bits_read.saturating_add(read);
-    start = start.saturating_add(count);
+    bits_read = bits_read.within_limits_add(read);
+    start = start.within_limits_add(count);
   }
 
   Ok(bits_read)

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -28,7 +29,7 @@ pub(crate) fn consume_whitespace(pos: &mut u32, c: &[u8], newline: Newline) -> R
   let left = match walked {
     ControlFlow::Break(left) | ControlFlow::Continue(left) => left,
   };
-  let Ok(reached) = fitted::<_, u32>(c.len().saturating_sub(left.len()));
+  let Ok(reached) = fitted::<_, u32>(c.len().within_limits_subtract(left.len()));
   *pos = reached;
 
   Ok(())
@@ -37,12 +38,28 @@ pub(crate) fn consume_whitespace(pos: &mut u32, c: &[u8], newline: Newline) -> R
 fn after_one_space(bytes: &[u8], newline: Newline) -> Result<Option<&[u8]>, Never> {
   Ok(match bytes {
     [0x20 | 0x09, rest @ ..] => Some(rest),
-    [0x0a, rest @ ..] => match newline {
-      Newline::Space => Some(rest),
-      Newline::Significant => None,
-    },
+    [0x0a, rest @ ..] => {
+      let Ok(after) = after_newline(rest, newline);
+      after
+    }
     [0x0b..=0x0d, rest @ ..] => Some(rest),
     [0xc2, 0x85, rest @ ..] => Some(rest),
+    _ => {
+      let Ok(after) = after_unicode_space(bytes);
+      after
+    }
+  })
+}
+
+fn after_newline(rest: &[u8], newline: Newline) -> Result<Option<&[u8]>, Never> {
+  Ok(match newline {
+    Newline::Space => Some(rest),
+    Newline::Significant => None,
+  })
+}
+
+fn after_unicode_space(bytes: &[u8]) -> Result<Option<&[u8]>, Never> {
+  Ok(match bytes {
     [0xe2, 0x80, 0x8e | 0x8f | 0xa8 | 0xa9, rest @ ..] => Some(rest),
     _ => None,
   })

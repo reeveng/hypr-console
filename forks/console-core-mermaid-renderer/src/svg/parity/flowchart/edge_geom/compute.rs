@@ -1,5 +1,6 @@
 //! Flowchart edge path geometry computation.
 
+use console_core_iteration::reject::*;
 use super::*;
 
 pub(in crate::svg::parity::flowchart) fn prepare_edge_route(
@@ -354,7 +355,7 @@ pub(in crate::svg::parity::flowchart) fn finish_edge_route(
 
     let mut line_data: Vec<crate::model::LayoutPoint> = points_for_render
         .iter()
-        .filter(|p| !p.y.is_nan())
+        .reject(|p| p.y.is_nan())
         .cloned()
         .collect();
 

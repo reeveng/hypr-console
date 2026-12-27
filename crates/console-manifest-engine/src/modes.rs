@@ -42,6 +42,10 @@ pub fn of(live: &str, head: &[u8]) -> Result<u32, Never> {
     SudoPolicy::OtherFile => {}
   }
 
+  of_continued(live, head)
+}
+
+fn of_continued(live: &str, head: &[u8], ) -> Result<u32, Never> {
   Ok(
     match ExecutablePath::from(live.contains("/bin/") || live.contains("/sbin/")) {
       ExecutablePath::OnPath => 0o755,

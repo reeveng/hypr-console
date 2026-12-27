@@ -1,5 +1,6 @@
 //! Heuristic text width estimation helpers.
 
+use console_core_iteration::reject::*;
 use unicode_segmentation::{ClusterKind, UnicodeSegmentation};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -104,7 +105,7 @@ fn estimate_grapheme_width_em(grapheme: &str) -> f64 {
         columns => {
             let mut visible = grapheme
                 .chars()
-                .filter(|ch| UnicodeWidthChar::width(*ch).is_some_and(|width| width > 0));
+                .reject(|ch| !UnicodeWidthChar::width(*ch).is_some_and(|width| width > 0));
 
             let base = {
                 let optional_base = visible.next();

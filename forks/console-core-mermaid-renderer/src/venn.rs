@@ -6,6 +6,8 @@
 //! SVG emission. Geometry uses pure Rust transcendental functions because the iterative optimizer
 //! amplifies host math-library differences into visible layout drift.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::model::{
     Bounds as LayoutBounds, VennAreaLayout, VennCircleLayout, VennDiagramLayout,
     VennTextAreaLayout, VennTextDebugCellLayout, VennTextNodeLayout,
@@ -37,7 +39,7 @@ pub(crate) const VENN_TEXT_NODE_CLASS: &str = "venn-text-node";
 
 #[must_use]
 pub(crate) fn rendered_area_label(area: &VennAreaLayout) -> &str {
-    if let Some(label) = area.label.as_deref().filter(|label| !label.is_empty()) {
+    if let Some(label) = area.label.as_deref().reject(|label| label.is_empty()) {
         label
     } else if area.sets.len() == 1 {
         area.sets[0].as_str()
@@ -73,11 +75,11 @@ pub(crate) fn layout_venn_diagram_typed_with_work_meter(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         });
     let scale = cfg.width / REFERENCE_WIDTH;
     let title_height = match title {
@@ -301,17 +303,17 @@ fn ensure_pairwise_subsets_for_layout(
     work_meter.preflight(areas.len())?;
     let mut existing_pairs = areas
         .iter()
-        .filter(|area| area.sets.len() == 2)
+        .reject(|area| area.sets.len() != 2)
         .map(|area| canonical_pair(&area.sets[0], &area.sets[1]))
         .collect::<HashSet<_>>();
     let singleton_sizes = areas
         .iter()
-        .filter(|area| area.sets.len() == 1)
+        .reject(|area| area.sets.len() != 1)
         .map(|area| (area.sets[0].clone(), area.size))
         .collect::<HashMap<_, _>>();
     let mut synthetic = Vec::new();
 
-    for area in areas.iter().filter(|area| area.sets.len() >= 3) {
+    for area in areas.iter().reject(|area| !(area.sets.len() >= 3)) {
         let mut members = area.sets.clone();
         members.sort();
         let mut counted_members = Vec::<(String, usize)>::new();
@@ -320,7 +322,7 @@ fn ensure_pairwise_subsets_for_layout(
             if let Some((previous, count)) = counted_members.last_mut()
                 && previous == &member
             {
-                *count = count.saturating_add(1);
+                *count = count.within_limits_add(1);
             } else {
                 counted_members.push((member, 1));
             }
@@ -349,8 +351,8 @@ fn ensure_pairwise_subsets_for_layout(
                 work_meter.preflight(
                     areas
                         .len()
-                        .saturating_add(synthetic.len())
-                        .saturating_add(1),
+                        .within_limits_add(synthetic.len())
+                        .within_limits_add(1),
                 )?;
                 existing_pairs.insert(pair);
 
@@ -388,7 +390,7 @@ fn ensure_pairwise_subsets_for_layout(
                 continue 'over_right_index_2;
             }
 
-            expanded_area_count = expanded_area_count.saturating_add(1);
+            expanded_area_count = expanded_area_count.within_limits_add(1);
             work_meter.preflight(expanded_area_count)?;
         }
     }
@@ -400,46 +402,46 @@ fn ensure_pairwise_subsets_for_layout(
 fn venn_layout_work_units(areas: &[VennArea], options: &VennLayoutOptions) -> usize {
     let singleton_ids = areas
         .iter()
-        .filter(|area| area.sets.len() == 1)
+        .reject(|area| area.sets.len() != 1)
         .map(|area| area.sets[0].as_str())
         .collect::<HashSet<_>>();
     let set_count = singleton_ids.len();
-    let pair_count = set_count.saturating_mul(set_count.saturating_sub(1)).wrapping_div(2);
+    let pair_count = set_count.within_limits_multiply(set_count.within_limits_subtract(1)).wrapping_div(2);
 
 
 
-    let area_count = areas.len().saturating_add(pair_count);
+    let area_count = areas.len().within_limits_add(pair_count);
 
 
     let mds_work = pair_count
-        .saturating_mul(options.max_iterations)
-        .saturating_mul(options.restarts);
+        .within_limits_multiply(options.max_iterations)
+        .within_limits_multiply(options.restarts);
 
 
 
 
-    let simplex_evaluations = set_count.saturating_mul(2).saturating_add(1);
+    let simplex_evaluations = set_count.within_limits_multiply(2).within_limits_add(1);
     let objective_evaluations = options
         .max_iterations
-        .saturating_mul(4)
-        .saturating_add(simplex_evaluations);
-    let optimizer_loss_work = area_count.saturating_mul(objective_evaluations);
+        .within_limits_multiply(4)
+        .within_limits_add(simplex_evaluations);
+    let optimizer_loss_work = area_count.within_limits_multiply(objective_evaluations);
 
 
 
 
     let intersection_work = areas.iter().fold(0usize, |total, area| {
-        total.saturating_add(area.sets.len().saturating_mul(area.sets.len()))
+        total.within_limits_add(area.sets.len().within_limits_multiply(area.sets.len()))
     });
     let geometry_work = intersection_work
-        .saturating_add(pair_count.saturating_mul(4))
-        .saturating_add(set_count.saturating_mul(set_count));
+        .within_limits_add(pair_count.within_limits_multiply(4))
+        .within_limits_add(set_count.within_limits_multiply(set_count));
 
     area_count
-        .saturating_add(pair_count)
-        .saturating_add(mds_work)
-        .saturating_add(optimizer_loss_work)
-        .saturating_add(geometry_work)
+        .within_limits_add(pair_count)
+        .within_limits_add(mds_work)
+        .within_limits_add(optimizer_loss_work)
+        .within_limits_add(geometry_work)
 }
 
 #[must_use]
@@ -651,7 +653,7 @@ pub fn compute_venn_layout(
         let area_circles: Vec<VennCircle> = area
             .sets
             .iter()
-            .filter_map(|set| circles.get(set).cloned())
+            .flat_map(|set| circles.get(set).cloned())
             .collect();
         let arcs = intersection_area_arcs(&area_circles);
         let path = arcs_to_path(&arcs, options.round);
@@ -848,7 +850,7 @@ pub fn greedy_layout(areas: &[VennArea]) -> VennLayoutResult<VennSolution> {
         return Err(VennLayoutError::EmptySingleSetAreas);
     }
 
-    for area in areas.iter().filter(|a| a.sets.len() == 2) {
+    for area in areas.iter().reject(|a| a.sets.len() != 2) {
         let left = &area.sets[0];
         let right = &area.sets[1];
 
@@ -934,7 +936,7 @@ pub fn greedy_layout(areas: &[VennArea]) -> VennLayoutResult<VennSolution> {
             ::core::option::Option::None => ::std::vec::Vec::new(),
         }
             .into_iter()
-            .filter(|o| positioned.contains(&o.set))
+            .reject(|o| !positioned.contains(&o.set))
             .collect();
         overlap.sort_by(|a, b| b.size.total_cmp(&a.size));
 
@@ -1118,7 +1120,7 @@ fn get_distance_matrices(
     let mut distances = vec![vec![0.0; sets.len()]; sets.len()];
     let mut constraints = vec![vec![0; sets.len()]; sets.len()];
 
-    for current in areas.iter().filter(|a| a.sets.len() == 2) {
+    for current in areas.iter().reject(|a| a.sets.len() != 2) {
         let left = {
             let optional_left = setids.get(&current.sets[0]);
 
@@ -1230,7 +1232,7 @@ pub fn loss_function(circles: &VennSolution, overlaps: &[VennArea]) -> f64 {
             let area_circles: Vec<VennCircle> = area
                 .sets
                 .iter()
-                .filter_map(|set| circles.get(set).cloned())
+                .flat_map(|set| circles.get(set).cloned())
                 .collect();
             intersection_area(&area_circles)
         };
@@ -1464,7 +1466,7 @@ pub fn disjoint_cluster(circles: Vec<VennCircle>) -> Vec<Vec<VennCircle>> {
 
     order
         .into_iter()
-        .filter_map(|root| grouped.shift_remove(&root))
+        .flat_map(|root| grouped.shift_remove(&root))
         .collect()
 }
 
@@ -1564,7 +1566,7 @@ fn intersection_area_stats(circles: &[VennCircle]) -> AreaStats {
     let intersection_points = get_intersection_points(circles);
     let mut inner_points: Vec<IntersectionPoint> = intersection_points
         .into_iter()
-        .filter(|p| contained_in_circles(p.point, circles))
+        .reject(|p| !contained_in_circles(p.point, circles))
         .collect();
 
     let mut arc_area = 0.0;
@@ -2481,6 +2483,7 @@ fn weighted_sum(ret: &mut [f64], w1: f64, v1: &[f64], w2: f64, v2: &[f64]) {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use merman_model::families::venn::{VennDiagramModel, VennSubsetModel};
 
@@ -2803,7 +2806,7 @@ mod tests {
         let pairwise = layout
             .areas
             .iter()
-            .filter(|area| area.sets.len() == 2)
+            .reject(|area| area.sets.len() != 2)
             .map(|area| (area.sets.join("|"), area.size, area.label.as_deref()))
             .collect::<Vec<_>>();
 
@@ -2932,7 +2935,7 @@ mod tests {
         assert_eq!(
             expanded
                 .iter()
-                .filter(|area| area.sets.len() == 2)
+                .reject(|area| area.sets.len() != 2)
                 .map(|area| stable_sets_key(&area.sets))
                 .collect::<Vec<_>>(),
             ["A|A", "A|B", "A|C", "B|B", "B|C"]

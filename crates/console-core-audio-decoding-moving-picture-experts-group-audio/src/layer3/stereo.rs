@@ -7,6 +7,7 @@
 //! first is shared between the two. The bound is found from the top down, as
 //! the first band whose second channel is not silent.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use std::ops::Range;
 
@@ -222,17 +223,17 @@ impl Intensity<'_> {
     let (mut w0, mut w1, mut w2) = (Band::Silent, Band::Silent, Band::Silent);
 
     for (((&s0, &s1), &s2), &s3) in triples {
-      let third = self.window(w2, sfi.saturating_sub(1), pair, &(s2..s3))?;
+      let third = self.window(w2, sfi.within_limits_subtract(1), pair, &(s2..s3))?;
 
-      sfi = sfi.saturating_sub(1);
+      sfi = sfi.within_limits_subtract(1);
 
-      let second = self.window(w1, sfi.saturating_sub(1), pair, &(s1..s2))?;
+      let second = self.window(w1, sfi.within_limits_subtract(1), pair, &(s1..s2))?;
 
-      sfi = sfi.saturating_sub(1);
+      sfi = sfi.within_limits_subtract(1);
 
-      let first_2 = self.window(w0, sfi.saturating_sub(1), pair, &(s0..s1))?;
+      let first_2 = self.window(w0, sfi.within_limits_subtract(1), pair, &(s0..s1))?;
 
-      sfi = sfi.saturating_sub(1);
+      sfi = sfi.within_limits_subtract(1);
 
       (w0, w1, w2) = (first_2, second, third);
 
@@ -255,11 +256,11 @@ impl Intensity<'_> {
           let Ok(quiet) = silence(pair.right, &range);
 
           match quiet {
-            Band::Silent => self.share(sfi.saturating_sub(1), pair, &range)?,
+            Band::Silent => self.share(sfi.within_limits_subtract(1), pair, &range)?,
             Band::Sounding => break,
           }
 
-          sfi = sfi.saturating_sub(1);
+          sfi = sfi.within_limits_subtract(1);
           bound = start;
         }
 
@@ -344,9 +345,9 @@ pub fn stereo(
           };
           let switch = scale_bands.mixed_switch;
           let Ok(switch_at) = index(switch);
-          let Ok(plus_one) = index(switch.saturating_add(1));
+          let Ok(plus_one) = index(switch.within_limits_add(1));
           let Ok(mixed_len) = fitted::<_, u32>(scale_bands.mixed.len());
-          let first_position = mixed_len.saturating_sub(1);
+          let first_position = mixed_len.within_limits_subtract(1);
           let bands = Bands {
             long: scale_bands.mixed.get(..plus_one),
             end,

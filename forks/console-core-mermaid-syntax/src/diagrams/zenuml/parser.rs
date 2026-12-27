@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::ast::*;
 use super::lexer::{self, Keyword, Token, TokenChannel, TokenKind};
 use crate::{MAX_DIAGRAM_NESTING_DEPTH, OperationControl, OperationControlResult, SourceSpan};
@@ -147,7 +149,7 @@ impl<'a> Parser<'a> {
         let parser_tokens_controlled = lexer::parser_tokens_controlled(&raw_tokens, &self.control)?;
         let suffix_tokens = parser_tokens_controlled
             .into_iter()
-            .filter(|token| !matches!(token.kind, TokenKind::Eof))
+            .reject(|token| matches!(token.kind, TokenKind::Eof))
             .map(|mut token| {
                 token.span = SourceSpan::new(
                     suffix_start.wrapping_add(token.span.start),
@@ -557,7 +559,7 @@ impl<'a> Parser<'a> {
                     trimmed_text(
                         self.source,
                         invocation_2.span.start.wrapping_add(1),
-                        invocation_2.span.end.saturating_sub(1),
+                        invocation_2.span.end.within_limits_subtract(1),
                     )
                     .unwrap_or_else(|| SpannedText::new(String::new(), invocation_2.span))
                 })
@@ -669,7 +671,7 @@ impl<'a> Parser<'a> {
         let start = self.bump().span.start;
 
         if matches!(
-            self.tokens[self.cursor.saturating_sub(1)].kind,
+            self.tokens[self.cursor.within_limits_subtract(1)].kind,
             TokenKind::Keyword(Keyword::Return)
         ) {
             let (expr, depth_error) =
@@ -771,9 +773,9 @@ impl<'a> Parser<'a> {
             return None;
         }
 
-        if let Some(message_3) = message.filter(|message_2| {
+        if let Some(message_3) = message.reject(|message_2| {
             let grammar = Grammar::with_control(self.source, &self.tokens, &self.control);
-            grammar.message_candidate_is_complete(message_2.end)
+            !grammar.message_candidate_is_complete(message_2.end)
         }) {
             return self.consume_message(depth, comment, message_3);
         }
@@ -977,7 +979,7 @@ impl<'a> Parser<'a> {
 
     #[must_use]
     fn peek(&self) -> &Token {
-        &self.tokens[self.cursor.min(self.tokens.len().saturating_sub(1))]
+        &self.tokens[self.cursor.min(self.tokens.len().within_limits_subtract(1))]
     }
 
     #[must_use]
@@ -986,7 +988,7 @@ impl<'a> Parser<'a> {
     }
 
     fn bump(&mut self) -> &Token {
-        let index = self.cursor.min(self.tokens.len().saturating_sub(1));
+        let index = self.cursor.min(self.tokens.len().within_limits_subtract(1));
 
         if self.cursor.wrapping_add(1) < self.tokens.len() {
             match (1, &mut self.cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
@@ -998,7 +1000,7 @@ impl<'a> Parser<'a> {
     #[must_use]
     fn previous_end(&self) -> usize {
         self.tokens
-            .get(self.cursor.saturating_sub(1))
+            .get(self.cursor.within_limits_subtract(1))
             .map_or(0, |token| token.span.end)
     }
 
@@ -1433,7 +1435,7 @@ impl<'a> Grammar<'a> {
                 };
             }
 
-            inspected = inspected.saturating_add(1);
+            inspected = inspected.within_limits_add(1);
 
             match task {
                 GrammarTask::Expression {
@@ -1444,7 +1446,7 @@ impl<'a> Grammar<'a> {
                     if depth > MAX_DIAGRAM_NESTING_DEPTH {
                         if self.expression_depth_error.get().is_none() {
                             self.expression_depth_error
-                                .set(Some(self.span(start, start.saturating_add(1))));
+                                .set(Some(self.span(start, start.within_limits_add(1))));
                         }
 
                         result = Some(GrammarValue::Expression(None));
@@ -2052,7 +2054,7 @@ impl<'a> Grammar<'a> {
         self.participant_candidate_evaluations.set(
             self.participant_candidate_evaluations
                 .get()
-                .saturating_add(1),
+                .within_limits_add(1),
         );
         let mut out = Vec::new();
 
@@ -2262,8 +2264,8 @@ impl<'a> Grammar<'a> {
             let mut to = None;
             let mut formatted = String::new();
             let mut signature_span = SourceSpan::new(
-                self.token_end(assignment.end.saturating_sub(1)),
-                self.token_end(assignment.end.saturating_sub(1)),
+                self.token_end(assignment.end.within_limits_subtract(1)),
+                self.token_end(assignment.end.within_limits_subtract(1)),
             );
             let mut end = assignment.end;
 
@@ -2301,7 +2303,7 @@ impl<'a> Grammar<'a> {
                 end = func.end;
                 (func.formatted.clone(), func.span)
             } else {
-                let offset = self.token_end(end.saturating_sub(1));
+                let offset = self.token_end(end.within_limits_subtract(1));
                 (String::new(), SourceSpan::new(offset, offset))
             };
             let span = self.span(start, end);
@@ -2845,7 +2847,7 @@ impl HeadParticipantPrediction {
                 return Vec::new();
             }
 
-            let depth = frames.len().saturating_sub(1);
+            let depth = frames.len().within_limits_subtract(1);
 
 
 
@@ -2855,7 +2857,7 @@ impl HeadParticipantPrediction {
             {
                 return frames
                     .into_iter()
-                    .filter_map(|frame| {
+                    .flat_map(|frame| {
                         frame.chosen.map(|candidate| PlannedHeadParticipant {
                             start: frame.start,
                             candidate,
@@ -2964,7 +2966,7 @@ fn token_name(token: &Token) -> Option<SpannedText> {
 #[must_use]
 fn trimmed_text(source: &str, start: usize, end: usize) -> Option<SpannedText> {
     let raw = source.get(start..end)?;
-    let trimmed_start = raw.len().saturating_sub(raw.trim_start().len());
+    let trimmed_start = raw.len().within_limits_subtract(raw.trim_start().len());
     let trimmed_end = raw.trim_end().len();
     (trimmed_start <= trimmed_end).then(|| {
         SpannedText::new(
@@ -2987,7 +2989,7 @@ mod tests {
         document
             .head
             .iter()
-            .filter_map(|item| match item {
+            .flat_map(|item| match item {
                 HeadItemSyntax::Participant(participant) => Some(participant.as_ref()),
                 HeadItemSyntax::Group(_) => None,
             })

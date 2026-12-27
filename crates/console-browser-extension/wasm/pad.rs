@@ -104,7 +104,10 @@ fn place(rects: &mut [Geometry], viewport_width: f64, viewport_height: f64) {
       let (x, y) = if unoccupied(&first) {
         first
       } else {
-        candidates.find(unoccupied).unwrap_or(first)
+        match candidates.find(unoccupied) {
+          Some(free) => free,
+          None => first,
+        }
       };
       let [out_x, out_y, ..] = rect;
       *out_x = x;

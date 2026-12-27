@@ -6,6 +6,18 @@ use console_core_never::Never;
 
 use crate::paths::{self, ChildName, InvalidName};
 
+struct Climb<'a> {
+  at: &'a Path,
+  top: &'a Path,
+}
+
+fn parent_of<'a>(climb: Climb<'a>) -> Result<&'a Path, Never> {
+  Ok(match climb.at.parent() {
+    Some(above) => above,
+    None => climb.top,
+  })
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Walk {
   top: PathBuf,
@@ -50,11 +62,7 @@ impl Walk {
   }
 
   pub fn above(&self, place: &str) -> Result<Option<String>, Never> {
-    let above = match self.at.parent() {
-      Some(above) => above,
-      None => &self.top,
-    };
-
+    let Ok(above) = parent_of(Climb { at: &self.at, top: &self.top });
     let holding = paths::display_name(above)?;
 
     Ok(match self.marks.len() {

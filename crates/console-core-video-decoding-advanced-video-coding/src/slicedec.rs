@@ -1,5 +1,7 @@
 //! Slice data decoding: macroblock parsing (CAVLC), motion vector derivation, and reconstruction.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::DecodeQuality;
 use crate::cavlc;
 use crate::deblock;
@@ -197,7 +199,7 @@ impl PicState {
   pub fn flush_rows(&mut self, flush: RowFlush) -> core::result::Result<(), Never> {
     let deblock_limit = match flush {
       RowFlush::Finish => self.mb_h,
-      RowFlush::Ready => self.rows_recon.saturating_sub(1),
+      RowFlush::Ready => self.rows_recon.within_limits_subtract(1),
     };
 
     for row in self.rows_deblocked..deblock_limit {
@@ -218,7 +220,7 @@ impl PicState {
 
     let publish_limit = match flush {
       RowFlush::Finish => self.mb_h,
-      RowFlush::Ready => self.rows_deblocked.saturating_sub(1),
+      RowFlush::Ready => self.rows_deblocked.within_limits_subtract(1),
     };
 
     for row in self.rows_published..publish_limit {
@@ -652,7 +654,7 @@ fn median_prediction(
     others => others,
   };
   let matches_reference = |motion: Option<MotionNeighbor>| {
-    motion.filter(|candidate| candidate.reference == Some(reference))
+    motion.reject(|candidate| candidate.reference != Some(reference))
   };
 
   match [
@@ -1130,10 +1132,10 @@ impl<'a> SliceDecoder<'a> {
       (y != 0 && x != 0).then_some(address.wrapping_sub(width).wrapping_sub(1)),
     ];
     self.nb = candidates.map(|candidate| {
-      candidate.filter(|&neighbor| {
+      candidate.reject(|&neighbor| {
         let Ok(state) = self.pic.block_at(neighbor);
 
-        matches!(state, Some(mb) if mb.slice_num == Some(slice))
+        !matches!(state, Some(mb) if mb.slice_num == Some(slice))
       })
     });
     self.mv_done = 0;
@@ -1196,11 +1198,11 @@ impl<'a> SliceDecoder<'a> {
       NeighborSide::TopLeft => top_left,
     };
     let Ok(neighbor) = self.macroblock(address);
-    Ok(neighbor.filter(|state| {
-      !matches!(
+    Ok(neighbor.reject(|state| {
+      matches!(
         self.pps.constrained_intra_pred,
         IntraPrediction::IntraNeighbors
-      ) || MacroblockPrediction::from(state.kind) == MacroblockPrediction::Intra
+      ) && MacroblockPrediction::from(state.kind) != MacroblockPrediction::Intra
     }))
   }
 
@@ -1384,7 +1386,7 @@ impl<'a> SliceDecoder<'a> {
       PartitionPreference::None => None,
     };
 
-    match candidate.filter(|neighbor| neighbor.reference == Some(reference)) {
+    match candidate.reject(|neighbor| neighbor.reference != Some(reference)) {
       Some(neighbor) => Ok(neighbor.vector),
       None => median_prediction(neighbors, reference),
     }
@@ -1518,7 +1520,7 @@ impl<'a> SliceDecoder<'a> {
       neighbors
         .into_iter()
         .flatten()
-        .filter_map(|neighbor| neighbor.reference)
+        .flat_map(|neighbor| neighbor.reference)
         .min()
     };
     let references = [nearest(left), nearest(right)];
@@ -1913,10 +1915,10 @@ impl<'a> SliceDecoder<'a> {
     } = region;
 
     for y in (origin.y..origin.y.wrapping_add(bounds.height))
-      .filter(|y| y.wrapping_sub(origin.y) & filter == 0)
+      .reject(|y| y.wrapping_sub(origin.y) & filter != 0)
     {
       for x in (origin.x..origin.x.wrapping_add(bounds.width))
-        .filter(|x| x.wrapping_sub(origin.x) & filter == 0)
+        .reject(|x| x.wrapping_sub(origin.x) & filter != 0)
       {
         let Ok(()) = self.mc_rect(Rectangle {
           origin: Point { x, y },
@@ -2876,9 +2878,9 @@ impl<'a> SliceDecoder<'a> {
         ReferenceSelection::ActiveLists => num_refs,
       };
 
-      for (_, block) in subtypes.into_iter().zip(0u8..4).filter(|(subtype, _)| {
+      for (_, block) in subtypes.into_iter().zip(0u8..4).reject(|(subtype, _)| {
         let Ok(lists) = subtype.prediction.list_mask();
-        lists & mask != 0
+        lists & mask == 0
       }) {
         self.store_ref_cavlc(reader, list, block, count)?;
       }
@@ -2899,9 +2901,9 @@ impl<'a> SliceDecoder<'a> {
     self.decode_sub_refs_cavlc(reader, info, subtypes)?;
 
     for (list, mask) in PREDICTION_LISTS {
-      for (subtype, block) in subtypes.into_iter().zip(0u8..4).filter(|(subtype, _)| {
+      for (subtype, block) in subtypes.into_iter().zip(0u8..4).reject(|(subtype, _)| {
         let Ok(lists) = subtype.prediction.list_mask();
-        lists & mask != 0
+        lists & mask == 0
       }) {
         let Ok(length) = subtype.shape.block_count();
 

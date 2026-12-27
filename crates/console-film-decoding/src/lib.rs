@@ -30,6 +30,7 @@
 //! started from the middle starts at the key picture before that moment and
 //! decodes forward to it, handing back nothing before it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod colour;
 mod tracks;
 
@@ -132,7 +133,7 @@ pub struct LocalFilmFiles;
 
 impl LocalFilmFiles {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -320,7 +321,7 @@ impl Pictures<'_> {
 
     let decoded = match unit {
       Ok(Some((bytes, pts))) => {
-        self.next = self.next.saturating_add(1);
+        self.next = self.next.within_limits_add(1);
 
         self.decoder.fed(&bytes, pts)
       }

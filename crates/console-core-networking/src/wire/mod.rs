@@ -344,7 +344,7 @@ impl RawHardwareAddress {
   pub fn is_empty(
     &self,
   ) -> core::result::Result<crate::explicit_answers::Emptiness, console_core_never::Never> {
-    Ok(crate::explicit_answers::Emptiness::from(self.len == 0))
+    crate::explicit_answers::Emptiness::of_count(u64::from(self.len))
   }
 
   pub fn parse(&self, medium: Medium) -> Result<HardwareAddress> {

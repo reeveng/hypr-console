@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use super::super::*;
 use crate::diagram_theme::{
     EffectOutsets, SvgFilterRegion, SvgShadowEffect, SvgShadowEvidenceRecorder, ThemeResourcePolicy,
@@ -95,7 +96,7 @@ impl<'a> SequenceTextShadow<'a> {
         self.work_meter.charge(
             text.len()
                 .max(1)
-                .saturating_add(effect.stages().len().saturating_mul(3)),
+                .within_limits_add(effect.stages().len().within_limits_multiply(3)),
         )?;
         let width = measurer.measure_svg_tspan_text_bbox_width_px(text, style);
         let height = measurer.measure_svg_tspan_text_bbox_height_px(text, style);
@@ -189,7 +190,7 @@ impl<'a> SequenceTextShadow<'a> {
                 .as_ref()
                 .expect("a materialized text shadow has an effect");
             evidence.record_application(effect, &application_2.id, application_2.region);
-            self.applications.set(self.len().saturating_add(1));
+            self.applications.set(self.len().within_limits_add(1));
             let [x, y, w, h] = application_2.region.as_array().map(f64::from);
             let y_2 = y + translate_y;
             let mut total = self.bounds.borrow_mut();

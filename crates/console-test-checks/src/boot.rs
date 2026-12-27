@@ -8,6 +8,7 @@
 //! claimed until something restarts it, and a boot that forgot to say it came
 //! up leaves the next one sitting at the menu.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, empty, same};
 use console_test_stages::device::Device;
@@ -26,7 +27,7 @@ fn pad(stage: &mut Device) -> CheckResult {
   let nodes: Vec<&str> = said
     .lines()
     .map(str::trim)
-    .filter(|line| !line.is_empty())
+    .reject(|line| line.is_empty())
     .collect();
 
   match nodes.len() {
@@ -39,7 +40,7 @@ fn pad(stage: &mut Device) -> CheckResult {
   let unclaimed: Vec<&str> = nodes
     .iter()
     .copied()
-    .filter(|line| line.ends_with(" unclaimed"))
+    .reject(|line| !line.ends_with(" unclaimed"))
     .collect();
 
   empty(&unclaimed, || {

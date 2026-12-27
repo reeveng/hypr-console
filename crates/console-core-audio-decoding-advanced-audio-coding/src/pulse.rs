@@ -1,6 +1,7 @@
 //! Pulse data (4.6.3): up to four lines of the spectrum that are corrected
 //! after the rest of it has been dequantised.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::Result;
@@ -96,7 +97,7 @@ impl Pulse {
 
   fn read_fields<B: ReadBitsLtr>(bs: &mut B) -> Result<Self> {
     let extra = bs.read_bits_leq32(2)?;
-    let count = extra.saturating_add(1);
+    let count = extra.within_limits_add(1);
     let start_sfb = bs.read_bits_leq32(6)?;
     let mut offsets = [0; 4];
     let mut amplitudes = [0; 4];
@@ -126,7 +127,7 @@ impl Pulse {
   ) -> Result<()> {
     let Ok(band_count) = fitted::<_, u32>(bands.len());
 
-    match self.start_sfb.cmp(&band_count.saturating_sub(1)) {
+    match self.start_sfb.cmp(&band_count.within_limits_subtract(1)) {
       Ordering::Equal | Ordering::Greater => Ok(()),
       Ordering::Less => self.apply(bands, scales, coeffs),
     }
@@ -139,14 +140,14 @@ impl Pulse {
     for pulse in 0..self.count {
       let offset = self.offsets.at(pulse)?;
 
-      position = position.saturating_add(offset);
+      position = position.within_limits_add(offset);
 
       match position {
         1024.. => return Ok(()),
         0..=1023 => {}
       }
 
-      let Ok(from) = index(band.saturating_add(1));
+      let Ok(from) = index(band.within_limits_add(1));
       let Ok(passed) = fitted::<_, u32>(
         bands
           .iter()
@@ -155,9 +156,9 @@ impl Pulse {
           .count(),
       );
 
-      band = band.saturating_add(passed);
+      band = band.within_limits_add(passed);
 
-      let _next_edge = bands.at(band.saturating_add(1))?;
+      let _next_edge = bands.at(band.within_limits_add(1))?;
       let scale = scales.cell((0, band))?;
       let amplitude = self.amplitudes.at(pulse)?;
       let line = coeffs.at(position)?;

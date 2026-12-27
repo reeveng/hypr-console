@@ -24,7 +24,7 @@
 //!
 //! Every section is here whichever hand is on the machine, and which one is
 //! open first is the whole of what the input decides -- [`opens_on`], read
-//! against the last press. Filtering was the other way to do it and is wrong:
+//! against the last press. Hiding sections would defeat the purpose here.
 //! someone at a keyboard asking what the pad does is the most common reason to
 //! open this at all, and a guide that had hidden the answer would be a guide
 //! that knew it and would not say.
@@ -40,6 +40,7 @@
 //! answers only where the front has nothing to say, which is the desktop
 //! itself.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use console_application_files::doing::{self, FileAction};
@@ -103,8 +104,8 @@ fn lines(
 
   Ok(
     every
-      .filter(|(job, _)| wanted(job))
-      .filter_map(|(job, bound)| {
+      .reject(|(job, _)| !wanted(job))
+      .flat_map(|(job, bound)| {
         let Ok(line) = line(job, bound, on, held);
 
         line
@@ -121,10 +122,10 @@ fn line(
 ) -> Result<Option<Line>, Never> {
   let pressed: Vec<String> = bound
     .iter()
-    .filter(|one| {
+    .reject(|one| {
       let Ok(played) = one.played();
 
-      played == Played::ByAPress && one.on == on && one.held == held
+      played != Played::ByAPress || one.on != on || one.held != held
     })
     .map(|one| {
       let Ok(said) = button_label(&one.pressed);
@@ -149,7 +150,7 @@ fn chords(table: &Table, on: Input) -> Result<Vec<Vec<String>>, Never> {
   let mut held: BTreeSet<Vec<String>> = BTreeSet::new();
 
   for (_, bound) in every {
-    'over_binds: for one in bound.iter().filter(|one| one.on == on) {
+    'over_binds: for one in bound.iter().reject(|one| one.on != on) {
       let Ok(played) = one.played();
 
       match played {
@@ -389,19 +390,17 @@ pub fn compositor_shortcuts(table: &Table) -> Result<Option<Section>, Never> {
 
   let other = held
     .iter()
-    .filter_map(|entry| {
+    .reject(|entry| {
       let about = match entry.about.strip_suffix(" [dispatcher]") {
         Some(description) => description,
         None => entry.about.as_str(),
       };
 
-      match Membership::from(described.contains(&(entry.held, about))) {
-        Membership::Included => None,
-        Membership::Excluded => {
-          let Ok(line) = compositor_line(entry);
-          Some(line)
-        }
-      }
+      described.contains(&(entry.held, about))
+    })
+    .map(|entry| {
+      let Ok(line) = compositor_line(entry);
+      line
     })
     .collect();
   let Ok(section) = Section::of("Other compositor shortcuts", other);
@@ -412,7 +411,7 @@ pub fn compositor_shortcuts(table: &Table) -> Result<Option<Section>, Never> {
 fn compositor_line(entry: &console_compositor::BoundKey) -> Result<Line, Never> {
   let mut keys: Vec<_> = console_input_bindings::keys::MODIFIERS
     .iter()
-    .filter_map(|(_, label, mask, _, _)| ((entry.held & mask) != 0).then_some(*label))
+    .flat_map(|(_, label, mask, _, _)| ((entry.held & mask) != 0).then_some(*label))
     .collect();
   let named = match entry.named.as_str() {
     "" => "Unnamed key",
@@ -426,7 +425,7 @@ fn compositor_line(entry: &console_compositor::BoundKey) -> Result<Line, Never> 
       "" => "No action description".to_owned(),
       about => about
         .chars()
-        .filter(|character| !character.is_control())
+        .reject(|character| character.is_control())
         .collect(),
     },
   })
@@ -499,20 +498,6 @@ fn lines_from(said: &[(&str, &str)]) -> Result<Vec<Line>, Never> {
       })
       .collect(),
   )
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

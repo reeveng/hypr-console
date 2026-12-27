@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::presentation::SourcePresentationConfig;
 use crate::*;
 use futures::executor::block_on;
@@ -1138,7 +1139,7 @@ fn class_relations_create_only_the_first_implicit_entity_occurrence() {
         facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == name)
+            .reject(|symbol| symbol.name != name)
             .map(|symbol| symbol.role)
             .collect::<Vec<_>>()
     };
@@ -1221,7 +1222,7 @@ fn parse_class_editor_facts_preserve_every_crlf_unicode_occurrence_and_payload_s
         let actual = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == name)
+            .reject(|symbol| symbol.name != name)
             .map(|symbol| symbol.selection)
             .collect::<Vec<_>>();
         assert_eq!(

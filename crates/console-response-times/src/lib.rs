@@ -80,13 +80,16 @@
 //! of `Instant`s and a line handed to a queue at the end of something that
 //! already drew a window.
 
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::WithinLimitsAdd;
 pub mod frames;
 pub mod line;
 pub mod measuring;
 pub mod summary;
 pub mod writing;
 
-use console_core_time::Duration;
+use console_core_time::{Duration, DurationArithmetic};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -102,8 +105,7 @@ use console_core_time::MonotonicClock;
 use console_operating_system_wall_clock::wall_time;
 use console_operating_system_wall_clock_local::SystemWallClock;
 use console_waiting::clock::SystemMonotonicClock;
-use rustix::param::clock_ticks_per_second;
-use rustix::time::{ClockId, DynamicClockId, clock_gettime, clock_gettime_dynamic};
+use console_operating_system_wall_clock_local::measurements;
 
 const NOT_SAID: f64 = 0.0;
 
@@ -180,43 +182,16 @@ impl Waiting {
     let Ok(now) = services.now();
 
     let Ok(since) = since_exec().run(services);
-    let Ok(stamped) = since_press(services);
+    let Ok(pressed) = services.environment(PRESSED);
+    let Ok(stamped) = since_press(pressed.as_deref(), services);
+    let Ok(from) = came_from(services);
 
     let exec = match since {
       Some(exec) => exec,
       None => Duration::ZERO,
     };
-    let press = stamped.map(|waited| waited.saturating_sub(exec));
-    let mut marks = Vec::new();
-    let mut before = exec;
 
-    match press {
-      Some(press_2) => {
-        marks.push(("press".to_string(), press_2));
-        before = before.saturating_add(press_2);
-      }
-      None => {}
-    }
-
-    marks.push(("exec".to_string(), exec));
-    let mut notes = Vec::new();
-
-    let Ok(came) = came_from(services);
-
-    match came {
-      Some(from) => notes.push(("from".to_string(), line::Value::Word(from))),
-      None => {}
-    }
-
-    Ok(Waiting {
-      who: wait.who.to_string(),
-      what: wait.what.to_string(),
-      started: now,
-      last: now,
-      marks,
-      notes,
-      before,
-    })
+    Self::opening(wait, now, exec, stamped, from)
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -238,43 +213,55 @@ impl Waiting {
   ) -> Result<Self, Never> {
     let Ok(now) = services.now();
 
-    let stamped = match pressed {
-      Some(raw) => {
-        let Ok(waited) = waited_since(raw).run(services);
-
-        waited
-      }
-      None => None,
+    let Ok(stamped) = since_press(pressed, services);
+    let from = match from.len() {
+      0 => None,
+      1.. => Some(from.to_owned()),
     };
 
-    let press = stamped.map(|waited| waited.saturating_sub(exec));
-    let mut marks = Vec::new();
-    let mut before = exec;
+    Self::opening(wait, now, exec, stamped, from)
+  }
 
-    match press {
-      Some(press_2) => {
-        marks.push(("press".to_string(), press_2));
-        before = before.saturating_add(press_2);
+  fn opening(
+    wait: Wait<'_>,
+    now: Instant,
+    exec: Duration,
+    stamped: Option<Duration>,
+    from: Option<String>,
+  ) -> Result<Self, Never> {
+    let Ok(mut waiting) = Self::at(wait, now);
+
+    waiting.before = match stamped {
+      Some(elapsed) => {
+        let press = elapsed.within_limits_subtract(exec);
+        waiting.marks.push(("press".to_owned(), press));
+
+        exec.within_limits_add(press)
       }
+      None => exec,
+    };
+
+    waiting.marks.push(("exec".to_owned(), exec));
+
+    match from {
+      Some(origin) => waiting
+        .notes
+        .push(("from".to_owned(), line::Value::Word(origin))),
       None => {}
     }
 
-    marks.push(("exec".to_string(), exec));
-    let mut notes = Vec::new();
+    Ok(waiting)
+  }
 
-    match from.len() {
-      0 => {}
-      1.. => notes.push(("from".to_string(), line::Value::Word(from.to_string()))),
-    }
-
-    Ok(Waiting {
-      who: wait.who.to_string(),
-      what: wait.what.to_string(),
+  fn at(wait: Wait<'_>, now: Instant) -> Result<Self, Never> {
+    Ok(Self {
+      who: wait.who.to_owned(),
+      what: wait.what.to_owned(),
       started: now,
       last: now,
-      marks,
-      notes,
-      before,
+      marks: Vec::new(),
+      notes: Vec::new(),
+      before: Duration::ZERO,
     })
   }
 
@@ -283,15 +270,7 @@ impl Waiting {
     move |services: &mut Dependency| {
       let Ok(now) = services.now();
 
-      Ok(Waiting {
-        who: wait.who.to_string(),
-        what: wait.what.to_string(),
-        started: now,
-        last: now,
-        marks: Vec::new(),
-        notes: Vec::new(),
-        before: Duration::ZERO,
-      })
+      Self::at(wait, now)
     }
   }
 
@@ -304,7 +283,7 @@ impl Waiting {
       let Ok(now) = services.now();
       self
         .marks
-        .push((doing.to_string(), now.saturating_duration_since(self.last)));
+        .push((doing.to_string(), now.time_since_or_zero(self.last)));
       self.last = now;
 
       Ok(())
@@ -319,13 +298,13 @@ impl Waiting {
       .find(|(_, (name, _))| name == "exec")
     {
       Some((at, (_, was))) => {
-        *was = was.saturating_sub(took);
+        *was = was.within_limits_subtract(took);
         let Ok(place) = fitted::<_, u64>(at);
 
-        place.saturating_add(1)
+        place.within_limits_add(1)
       }
       None => {
-        self.before = self.before.saturating_add(took);
+        self.before = self.before.within_limits_add(took);
 
         0
       }
@@ -371,7 +350,7 @@ impl Waiting {
       Ok(
         self
           .before
-          .saturating_add(now.saturating_duration_since(self.started)),
+          .within_limits_add(now.time_since_or_zero(self.started)),
       )
     }
   }
@@ -437,7 +416,7 @@ pub struct LocalTiming;
 
 impl LocalTiming {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -466,11 +445,11 @@ impl TimingSources for LocalTiming {
   }
 
   fn ticks_per_second(&mut self) -> Result<u64, Never> {
-    Ok(clock_ticks_per_second())
+    Ok(measurements::ticks_per_second())
   }
 
   fn monotonic(&mut self) -> Result<Option<Duration>, Never> {
-    lasted(clock_gettime(ClockId::Monotonic), "monotonic")
+    lasted(measurements::monotonic(), "monotonic")
   }
 
   fn environment(&mut self, name: &str) -> Result<Option<String>, Never> {
@@ -647,27 +626,20 @@ fn since_exec_with(services: &mut impl TimingSources) -> Result<Option<Duration>
 }
 
 fn since_boot() -> Result<Option<Duration>, Never> {
-  match clock_gettime_dynamic(DynamicClockId::Boottime) {
-    Ok(when) => lasted(when, "boot"),
-    Err(_no_boot_clock) => Ok(None),
+  match measurements::since_boot() {
+    Some(when) => lasted(when, "boot"),
+    None => Ok(None),
   }
 }
 
-fn lasted(when: rustix::time::Timespec, clock: &str) -> Result<Option<Duration>, Never> {
-  Ok(
-    match (u64::try_from(when.tv_sec), u32::try_from(when.tv_nsec)) {
-      (Ok(seconds), Ok(nanoseconds)) => Some(Duration::new(seconds, nanoseconds)),
-      (Err(_out_of_range), _) | (_, Err(_out_of_range)) => {
-        console_core_logging::warn!(
-          "console-response-times: the {clock} clock said {}s {}ns",
-          when.tv_sec,
-          when.tv_nsec
-        );
-
-        None
-      }
-    },
-  )
+fn lasted(when: std::io::Result<Duration>, clock: &str) -> Result<Option<Duration>, Never> {
+  Ok(match when {
+    Ok(time) => Some(time),
+    Err(fault) => {
+      console_core_logging::warn!("console-response-times: the {clock} clock reported {fault}");
+      None
+    }
+  })
 }
 
 pub fn started_at(stat: &str) -> Result<Option<f64>, Never> {
@@ -693,15 +665,14 @@ pub fn started_at(stat: &str) -> Result<Option<f64>, Never> {
   }
 }
 
-fn since_press(services: &mut impl TimingSources) -> Result<Option<Duration>, Never> {
-  let Ok(said) = services.environment(PRESSED);
-
-  let raw = match said {
-    Some(raw) => raw,
-    None => return Ok(None),
-  };
-
-  waited_since(&raw).run(services)
+fn since_press(
+  pressed: Option<&str>,
+  services: &mut impl TimingSources,
+) -> Result<Option<Duration>, Never> {
+  match pressed {
+    Some(raw) => waited_since(raw).run(services),
+    None => Ok(None),
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -709,7 +680,7 @@ pub fn press_said<Dependency: TimingSources>() -> impl Effect<Option<String>, Ne
   |services: &mut Dependency| {
     let Ok(said) = services.environment(PRESSED);
 
-    Ok(said.filter(|said_2| !said_2.trim().is_empty()))
+    Ok(said.reject(|said_2| said_2.trim().is_empty()))
   }
 }
 
@@ -768,7 +739,7 @@ pub fn fresh(waited: Duration) -> Result<Option<Duration>, Never> {
 fn came_from(services: &mut impl TimingSources) -> Result<Option<String>, Never> {
   let Ok(said) = services.environment(FROM);
 
-  Ok(said.filter(|said_2| !said_2.is_empty()))
+  Ok(said.reject(|said_2| said_2.is_empty()))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -864,7 +835,7 @@ mod tests {
   #[test]
   fn a_stamp_older_than_any_opening_is_not_a_press_at_all() {
     assert_eq!(
-      fresh(STALE.saturating_add(Duration::from_secs(1))),
+      fresh(STALE.within_limits_add(Duration::from_secs(1))),
       Ok(None)
     );
     assert_eq!(
@@ -916,7 +887,7 @@ mod tests {
     Ok(
       starting
         .get_envs()
-        .filter_map(|(name, said)| {
+        .flat_map(|(name, said)| {
           let key = name.to_str()?;
           let text = said.and_then(std::ffi::OsStr::to_str).map(str::to_string);
 
@@ -981,20 +952,47 @@ mod tests {
   }
 
   #[test]
+  fn a_short_press_is_zero_and_an_absent_press_is_omitted() {
+    let Ok(now) = SystemMonotonicClock.now();
+    let wait = Wait {
+      who: "a test",
+      what: "opening",
+    };
+    let exec = Duration::from_millis(20);
+    let Ok(short) = Waiting::opening(wait, now, exec, Some(Duration::from_millis(10)), None);
+    assert_eq!(short.before, exec);
+    assert_eq!(
+      short.marks,
+      [
+        ("press".to_owned(), Duration::ZERO),
+        ("exec".to_owned(), exec)
+      ]
+    );
+
+    let Ok(absent) = LocalTiming::run(Waiting::start(wait, None, "", exec));
+    assert_eq!(absent.before, exec);
+    assert_eq!(absent.marks, [("exec".to_owned(), exec)]);
+    assert!(absent.notes.is_empty());
+  }
+
+  #[test]
   fn a_stretch_that_was_already_inside_the_exec_is_moved_out_of_it() {
     let Ok(now) = SystemMonotonicClock.now();
-    let mut waiting = Waiting {
-      who: "a test".to_string(),
-      what: "opening".to_string(),
-      started: now,
-      last: now,
-      marks: vec![
-        ("press".to_string(), Duration::from_millis(10)),
-        ("exec".to_string(), Duration::from_millis(100)),
-      ],
-      notes: Vec::new(),
-      before: Duration::from_millis(110),
-    };
+    let Ok(mut waiting) = Waiting::opening(
+      Wait {
+        who: "a test",
+        what: "opening",
+      },
+      now,
+      Duration::from_millis(100),
+      Some(Duration::from_millis(110)),
+      Some("pad".to_owned()),
+    );
+    assert_eq!(waiting.before, Duration::from_millis(110));
+    assert_eq!(
+      waiting.notes,
+      [("from".to_owned(), line::Value::Word("pad".to_owned()))]
+    );
     let whole = waiting.before;
 
     let Ok(()) = waiting.taking("screen", Duration::from_millis(20));

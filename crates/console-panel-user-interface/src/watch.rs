@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
 use console_core_never::Never;
-use console_operating_system_linux::program_runtime::commands::{
+use console_operating_system::program_runtime::commands::{
   Linux, Timing, alongside_process,
 };
-use console_operating_system_process_supervision_local::BoundToParent;
+use console_operating_system::program_lifetime::BoundToParent;
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{Invocation, Streams};
 

@@ -21,6 +21,7 @@
 //! was open, so that the reader comes back to it rather than to the library
 //! after a restart; it is taken away when the book is closed.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -127,7 +128,7 @@ pub fn fraction(position: Position) -> Result<u32, Never> {
   } = position;
 
   let through = u64::from(page)
-    .saturating_mul(u64::from(WHOLE))
+    .within_limits_multiply(u64::from(WHOLE))
     .checked_div(u64::from(pages));
 
   Ok(match through.map(u32::try_from) {
@@ -149,8 +150,8 @@ pub struct Reached {
 pub fn through_text(reached: Reached) -> Result<u32, Never> {
   let Reached { before, total } = reached;
   let rounded_up = before
-    .saturating_mul(u64::from(WHOLE))
-    .saturating_add(total.saturating_sub(1))
+    .within_limits_multiply(u64::from(WHOLE))
+    .within_limits_add(total.within_limits_subtract(1))
     .checked_div(total);
 
   Ok(match rounded_up.map(u32::try_from) {
@@ -164,21 +165,21 @@ pub fn page_holding(through: Fraction, letters: &[u64]) -> Result<u32, Never> {
   let Fraction(through_2) = through;
   let total = letters
     .iter()
-    .fold(0_u64, |sum, page| sum.saturating_add(*page));
-  let wanted = u64::from(through_2).saturating_mul(total);
+    .fold(0_u64, |sum, page| sum.within_limits_add(*page));
+  let wanted = u64::from(through_2).within_limits_multiply(total);
   let mut start = 0_u64;
   let mut begun = 0_u32;
 
   for page in letters {
-    match start.saturating_mul(u64::from(WHOLE)).cmp(&wanted) {
-      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => begun = begun.saturating_add(1),
+    match start.within_limits_multiply(u64::from(WHOLE)).cmp(&wanted) {
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => begun = begun.within_limits_add(1),
       core::cmp::Ordering::Greater => {}
     }
 
-    start = start.saturating_add(*page);
+    start = start.within_limits_add(*page);
   }
 
-  Ok(begun.saturating_sub(1))
+  Ok(begun.within_limits_subtract(1))
 }
 
 pub fn percent(position: Position, through: Fraction) -> Result<u32, Never> {
@@ -190,11 +191,11 @@ pub fn percent(position: Position, through: Fraction) -> Result<u32, Never> {
     Fraction(through_2),
   ) = (position, through);
   let done = u64::from(section)
-    .saturating_mul(u64::from(WHOLE))
-    .saturating_add(u64::from(through_2));
-  let whole = u64::from(sections).saturating_mul(u64::from(WHOLE));
+    .within_limits_multiply(u64::from(WHOLE))
+    .within_limits_add(u64::from(through_2));
+  let whole = u64::from(sections).within_limits_multiply(u64::from(WHOLE));
 
-  Ok(match done.saturating_mul(100).checked_div(whole) {
+  Ok(match done.within_limits_multiply(100).checked_div(whole) {
     Some(percent) => u32::try_from(percent).map_or(100, |percent_2| percent_2.min(100)),
     None => 0,
   })
@@ -202,6 +203,7 @@ pub fn percent(position: Position, through: Fraction) -> Result<u32, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -231,10 +233,10 @@ mod tests {
     let before = letters
       .iter()
       .take(page_2)
-      .fold(0_u64, |sum, page_3| sum.saturating_add(*page_3));
+      .fold(0_u64, |sum, page_3| sum.within_limits_add(*page_3));
     let total = letters
       .iter()
-      .fold(0_u64, |sum, page_4| sum.saturating_add(*page_4));
+      .fold(0_u64, |sum, page_4| sum.within_limits_add(*page_4));
     let Ok(kept) = through_text(Reached { before, total });
 
     page_holding(Fraction(kept), letters)

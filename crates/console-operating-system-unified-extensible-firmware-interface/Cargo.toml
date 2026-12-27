@@ -12,23 +12,30 @@ test = false
 
 [features]
 effect-smoke = ["dep:console-core-effect"]
+native-network = ["virtio-block-smoke", "dep:console-core-networking", "dep:console-network-service"]
+native-session = ["native-task-scheduling", "virtio-block-recovery", "console-kernel/native-session"]
 native-ipc-benchmark = ["native-task-scheduling"]
 native-hibernation = ["native-task-scheduling", "virtio-block-recovery", "dep:console-operating-system-sleep"]
 native-task-scheduling = ["dep:console-concurrency", "dep:console-core-effect"]
 virtio-block-smoke = ["dep:console-core-effect", "console-kernel/paravirtual-devices"]
-virtio-block-recovery = ["virtio-block-smoke"]
+virtio-block-recovery = ["virtio-block-smoke", "dep:console-program-contract"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-kernel = { path = "../console-kernel" }
 
 [target.'cfg(target_os = "uefi")'.dependencies]
+console-core-networking = { workspace = true, optional = true }
+console-network-service = { path = "../console-network-service", optional = true }
 console-operating-system-sleep = { workspace = true, optional = true }
 console-application-calculator-configuration.workspace = true
 console-concurrency = { path = "../console-concurrency", default-features = false, optional = true }
 console-core-bitmap-font.workspace = true
 console-core-checksums.workspace = true
 console-core-effect = { workspace = true, optional = true }
+console-program-contract = { path = "../console-program-contract", default-features = false, optional = true }
 console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
@@ -37,10 +44,15 @@ console-core-time.workspace = true
 console-program-runtime = { path = "../console-program-runtime", default-features = false }
 
 [dev-dependencies]
+console-program-contract = { path = "../console-program-contract", default-features = false }
+console-core-time.workspace = true
+console-core-effect.workspace = true
+console-core-checksums.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 
 [build-dependencies]
+console-core-arithmetic.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-external-programs.workspace = true

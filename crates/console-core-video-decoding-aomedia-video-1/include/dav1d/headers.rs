@@ -300,12 +300,10 @@ impl TryFrom<Dav1dAdaptiveBoolean> for Rav1dAdaptiveBoolean {
 }
 
 pub type Dav1dRestorationType = u8;
-pub const DAV1D_RESTORATION_NONE: Dav1dRestorationType = Rav1dRestorationType::None.to_repr();
-pub const DAV1D_RESTORATION_SWITCHABLE: Dav1dRestorationType =
-  Rav1dRestorationType::Switchable.to_repr();
-pub const DAV1D_RESTORATION_WIENER: Dav1dRestorationType = Rav1dRestorationType::Wiener.to_repr();
-pub const DAV1D_RESTORATION_SGRPROJ: Dav1dRestorationType =
-  Rav1dRestorationType::SgrProj(SgrIdx::I0).to_repr();
+pub const DAV1D_RESTORATION_NONE: Dav1dRestorationType = 0;
+pub const DAV1D_RESTORATION_SWITCHABLE: Dav1dRestorationType = 1;
+pub const DAV1D_RESTORATION_WIENER: Dav1dRestorationType = 2;
+pub const DAV1D_RESTORATION_SGRPROJ: Dav1dRestorationType = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr)]
 #[cfg_attr(
@@ -335,24 +333,30 @@ pub enum SgrIdx {
 }
 
 impl SgrIdx {
-  const fn code(self) -> Result<u8, Never> {
-    Ok(match self {
-      Self::I0 => 0,
-      Self::I1 => 1,
-      Self::I2 => 2,
-      Self::I3 => 3,
-      Self::I4 => 4,
-      Self::I5 => 5,
-      Self::I6 => 6,
-      Self::I7 => 7,
-      Self::I8 => 8,
-      Self::I9 => 9,
-      Self::I10 => 10,
-      Self::I11 => 11,
-      Self::I12 => 12,
-      Self::I13 => 13,
-      Self::I14 => 14,
-      Self::I15 => 15,
+  fn code(self) -> Result<u8, Never> {
+    const ALL: [(SgrIdx, u8); 16] = [
+      (SgrIdx::I0, 0),
+      (SgrIdx::I1, 1),
+      (SgrIdx::I2, 2),
+      (SgrIdx::I3, 3),
+      (SgrIdx::I4, 4),
+      (SgrIdx::I5, 5),
+      (SgrIdx::I6, 6),
+      (SgrIdx::I7, 7),
+      (SgrIdx::I8, 8),
+      (SgrIdx::I9, 9),
+      (SgrIdx::I10, 10),
+      (SgrIdx::I11, 11),
+      (SgrIdx::I12, 12),
+      (SgrIdx::I13, 13),
+      (SgrIdx::I14, 14),
+      (SgrIdx::I15, 15),
+    ];
+    let found = ALL.into_iter().find(|(candidate, _)| *candidate == self);
+
+    Ok(match found {
+      Some((_, code)) => code,
+      None => 0,
     })
   }
 }
@@ -388,7 +392,7 @@ impl Rav1dRestorationType {
       reason = "the public const encoding is used directly to define the existing C restoration constants"
     )
   )]
-  pub const fn to_repr(&self) -> Dav1dRestorationType {
+  pub fn to_repr(&self) -> Dav1dRestorationType {
     match *self {
       Self::None => 0,
       Self::Switchable => 1,
@@ -1694,18 +1698,45 @@ where
   Domain::try_from(wire).map_err(|_invalid_code| Rav1dError::EINVAL)
 }
 
+fn checked_sequence_profile_fields(
+  value: &Dav1dSequenceHeader,
+) -> Rav1dResult<(
+  Rav1dProfile,
+  Rav1dPixelLayout,
+  Rav1dColorPrimaries,
+  Rav1dTransferCharacteristics,
+)> {
+  let profile = checked_header_field(value.profile)?;
+  let layout = checked_header_field(value.layout)?;
+  let pri = checked_header_field(value.pri)?;
+  let trc = checked_header_field(value.trc)?;
+
+  Ok((profile, layout, pri, trc))
+}
+
+fn checked_sequence_color_fields(
+  value: &Dav1dSequenceHeader,
+) -> Rav1dResult<(
+  Rav1dMatrixCoefficients,
+  Rav1dChromaSamplePosition,
+  Rav1dAdaptiveBoolean,
+  Rav1dAdaptiveBoolean,
+)> {
+  let mtrx = checked_header_field(value.mtrx)?;
+  let chr = checked_header_field(value.chr)?;
+  let screen_content_tools = checked_header_field(value.screen_content_tools)?;
+  let force_integer_mv = checked_header_field(value.force_integer_mv)?;
+
+  Ok((mtrx, chr, screen_content_tools, force_integer_mv))
+}
+
 impl TryFrom<Dav1dSequenceHeader> for Rav1dSequenceHeader {
   type Error = Rav1dError;
 
   fn try_from(value: Dav1dSequenceHeader) -> Rav1dResult<Self> {
-    let profile = checked_header_field(value.profile)?;
-    let layout = checked_header_field(value.layout)?;
-    let pri = checked_header_field(value.pri)?;
-    let trc = checked_header_field(value.trc)?;
-    let mtrx = checked_header_field(value.mtrx)?;
-    let chr = checked_header_field(value.chr)?;
-    let screen_content_tools = checked_header_field(value.screen_content_tools)?;
-    let force_integer_mv = checked_header_field(value.force_integer_mv)?;
+    let (profile, layout, pri, trc) = checked_sequence_profile_fields(&value)?;
+    let (mtrx, chr, screen_content_tools, force_integer_mv) =
+      checked_sequence_color_fields(&value)?;
 
     Ok(Self {
       profile,

@@ -5,6 +5,7 @@
 //! presentation adapter owns submission, output synchronization, and release
 //! of any image resource still in use.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Bounds, Rectangle, Size};
 use console_core_screen_orientation::PictureTransform;
 use console_core_state_machine::Never;
@@ -57,10 +58,10 @@ impl Border {
     let width = i32::from(self.width);
 
     Ok(Bounds {
-      x0: inner.x0.saturating_sub(width),
-      y0: inner.y0.saturating_sub(width),
-      x1: inner.x1.saturating_add(width),
-      y1: inner.y1.saturating_add(width),
+      x0: inner.x0.within_limits_subtract(width),
+      y0: inner.y0.within_limits_subtract(width),
+      x1: inner.x1.within_limits_add(width),
+      y1: inner.y1.within_limits_add(width),
     })
   }
 

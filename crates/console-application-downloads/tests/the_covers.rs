@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use console_application_downloads::covers::{self, Fetched};
 use console_core_time::Duration;
-use console_operating_system_linux::latch::{self, LocalWakeups, Ready};
+use console_operating_system::latch::{self, LocalWakeups, Ready};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 
 const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n a picture the server chose";

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::config::SwimlaneConfig;
 use super::deterministic_identifier_cmp;
 use super::working::{WorkingEdge, WorkingLayout, WorkingNode, WorkingNodeKind};
@@ -112,7 +114,7 @@ fn lane_arrangement_cost(order: &[String], weights: &[WeightedLaneEdge]) -> usiz
         .collect();
     weights
         .iter()
-        .filter_map(|edge| {
+        .flat_map(|edge| {
             Some(
                 edge.weight.wrapping_mul(positions
                         .get(edge.left.as_str())?
@@ -148,7 +150,7 @@ fn greedy_lane_switch(
     for _ in 0..order.len().max(1) {
         let mut changed = false;
 
-        for index in 0..order.len().saturating_sub(1) {
+        for index in 0..order.len().within_limits_subtract(1) {
             order.swap(index, index.wrapping_add(1));
             let next = lane_arrangement_cost(&order, weights);
 
@@ -251,9 +253,9 @@ fn normalized_edges(layout: &WorkingLayout) -> Vec<WorkingEdge> {
     layout
         .graph_edges
         .iter()
-        .filter(|edge| layout.nodes.contains_key(&edge.from) && layout.nodes.contains_key(&edge.to))
-        .filter(|edge| edge.from != edge.to)
-        .filter(|edge| seen.insert(edge.layout_key()))
+        .reject(|edge| !layout.nodes.contains_key(&edge.from) || !layout.nodes.contains_key(&edge.to))
+        .reject(|edge| edge.from == edge.to)
+        .reject(|edge| !seen.insert(edge.layout_key()))
         .cloned()
         .collect()
 }
@@ -388,14 +390,14 @@ fn topo_order(layout: &WorkingLayout, edges: &[WorkingEdge], by_generation: bool
         layout
             .nodes
             .values()
-            .filter(|node| node.kind != WorkingNodeKind::EdgeLabel)
+            .reject(|node| node.kind == WorkingNodeKind::EdgeLabel)
             .map(|node| node.id.clone())
     };
     let mut indegree = indegrees(node_ids(), edges);
     let successors = successor_map(node_ids(), edges);
     let mut frontier: Vec<String> = indegree
         .iter()
-        .filter(|(_, degree)| **degree == 0)
+        .reject(|(_, degree)| **degree != 0)
         .map(|(id, _)| id.clone())
         .collect();
     frontier.sort_by(|left, right| deterministic_identifier_cmp(left, right));
@@ -412,12 +414,12 @@ fn topo_order(layout: &WorkingLayout, edges: &[WorkingEdge], by_generation: bool
     let unconnected = layout
         .nodes
         .keys()
-        .filter(|id| indegree.get(*id) == Some(&0) && is_unconnected(id))
+        .reject(|id| indegree.get(*id) != Some(&0) || !is_unconnected(id))
         .cloned();
 
     for (slot, id) in frontier
         .iter_mut()
-        .filter(|id| is_unconnected(id))
+        .reject(|id| !is_unconnected(id))
         .zip(unconnected)
     {
         *slot = id;
@@ -442,7 +444,7 @@ fn topo_order(layout: &WorkingLayout, edges: &[WorkingEdge], by_generation: bool
             for successor in successors.get(&id).into_iter().flatten() {
                 let degree = indegree.entry(successor.clone()).or_default();
 
-                *degree = degree.saturating_sub(1);
+                *degree = degree.within_limits_subtract(1);
                 if *degree == 0 {
                     if by_generation {
                         next.push(successor.clone());
@@ -476,7 +478,7 @@ fn topo_order(layout: &WorkingLayout, edges: &[WorkingEdge], by_generation: bool
 
 #[must_use]
 fn incoming<'a>(edges: &'a [WorkingEdge], node: &str) -> impl Iterator<Item = &'a WorkingEdge> {
-    edges.iter().filter(move |edge| edge.to == node)
+    edges.iter().reject(move |edge| edge.to != node)
 }
 
 #[must_use]
@@ -487,8 +489,8 @@ fn build_layers(
 ) -> Vec<Vec<String>> {
     let max_rank = match order
         .iter()
-        .filter(|id| {
-            layout
+        .reject(|id| {
+            !layout
                 .nodes
                 .get(*id)
                 .is_some_and(WorkingNode::is_layout_node)
@@ -683,11 +685,11 @@ fn gravity_layering(
                 };
                 let upper = succs
                     .iter()
-                    .filter_map(|succ| {
+                    .flat_map(|succ| {
                         rank_of
                             .get(succ)
                             .copied()
-                            .map(|rank| rank.saturating_sub(1))
+                            .map(|rank| rank.within_limits_subtract(1))
                     })
                     .min();
                 let pred_average = match preds {
@@ -764,7 +766,7 @@ fn rank_crossing_score(
     let layers = build_layers(layout, order, rank_of);
     let mut score = 0;
 
-    for index in 0..layers.len().saturating_sub(1) {
+    for index in 0..layers.len().within_limits_subtract(1) {
         let upper_index: HashMap<&str, usize> = layers[index]
             .iter()
             .enumerate()
@@ -777,7 +779,7 @@ fn rank_crossing_score(
             .collect();
         let mut pairs: Vec<(usize, usize)> = edges
             .iter()
-            .filter_map(|edge| {
+            .flat_map(|edge| {
                 Some((
                     *upper_index.get(edge.from.as_str())?,
                     *lower_index.get(edge.to.as_str())?,
@@ -809,7 +811,7 @@ fn optimize_ranks_by_crossings(
         let mut nodes: Vec<String> = layout
             .nodes
             .values()
-            .filter(|node| node.is_layout_node())
+            .reject(|node| !node.is_layout_node())
             .map(|node| node.id.clone())
             .collect();
         nodes.sort_by(|left, right| {
@@ -1008,7 +1010,7 @@ fn crossings_between(upper: &[String], lower: &[String], edges: &[ProperEdge]) -
         .collect();
     let mut pairs: Vec<(usize, usize)> = edges
         .iter()
-        .filter_map(|edge| {
+        .flat_map(|edge| {
             Some((
                 *upper_index.get(edge.from.as_str())?,
                 *lower_index.get(edge.to.as_str())?,
@@ -1188,7 +1190,7 @@ fn transpose_improve(
     while improved {
         improved = false;
 
-        'over_index_2: for index in 0..current.len().saturating_sub(1) {
+        'over_index_2: for index in 0..current.len().within_limits_subtract(1) {
             if layout.top_lane_of(&current[index]) != layout.top_lane_of(&current[index.wrapping_add(1)]) {
                 continue 'over_index_2;
             }
@@ -1228,7 +1230,7 @@ fn order_layers(
             );
         }
 
-        for index in (0..layers.len().saturating_sub(1)).rev() {
+        for index in (0..layers.len().within_limits_subtract(1)).rev() {
             let reordered = reorder_layer(layout, &layers[::core::primitive::usize::wrapping_add(index, 1)], &layers[index], edges, false);
             layers[index] = reordered;
             let fixed = layers[::core::primitive::usize::wrapping_add(index, 1)].clone();
@@ -1265,7 +1267,7 @@ fn assign_coordinates(
         .map(|layer| {
             layer
                 .iter()
-                .filter_map(|id| layout.nodes.get(id))
+                .flat_map(|id| layout.nodes.get(id))
                 .map(|node| node.height)
                 .fold(0.0, f64::max)
         })
@@ -1292,7 +1294,7 @@ fn assign_coordinates(
         layout
             .top_lane_order
             .iter()
-            .filter(|lane| used_lanes.contains(*lane))
+            .reject(|lane| !used_lanes.contains(*lane))
             .cloned()
             .map(Some),
     );
@@ -1300,11 +1302,11 @@ fn assign_coordinates(
     label_placement.reserve_flow(layout, &mut layer_heights, &mut extra_gaps);
 
     if is_horizontal {
-        for index in 0..layers.len().saturating_sub(1) {
+        for index in 0..layers.len().within_limits_subtract(1) {
             let max_width = |layer: &[String]| {
                 layer
                     .iter()
-                    .filter_map(|id| layout.nodes.get(id))
+                    .flat_map(|id| layout.nodes.get(id))
                     .map(|node| node.width)
                     .fold(0.0, f64::max)
             };
@@ -1337,7 +1339,7 @@ fn assign_coordinates(
 
         for (lane, nodes) in by_lane {
             let width = nodes.iter().map(|node| node.width).sum::<f64>()
-                + config.node_gap * nodes.len().saturating_sub(1) as f64;
+                + config.node_gap * nodes.len().within_limits_subtract(1) as f64;
             lane_width
                 .entry(lane)
                 .and_modify(|current| *current = current.max(width))
@@ -1355,7 +1357,7 @@ fn assign_coordinates(
         .collect();
     let lane_gap = config.node_gap * 2.0;
     let total_width =
-        widths.iter().sum::<f64>() + lane_gap * lane_columns.len().saturating_sub(1) as f64;
+        widths.iter().sum::<f64>() + lane_gap * lane_columns.len().within_limits_subtract(1) as f64;
     let mut cursor = -total_width / 2.0;
     let mut lane_centers = HashMap::new();
 
@@ -1400,10 +1402,10 @@ fn assign_coordinates(
 
             let width = ids
                 .iter()
-                .filter_map(|id| layout.nodes.get(id))
+                .flat_map(|id| layout.nodes.get(id))
                 .map(|node| node.width)
                 .sum::<f64>()
-                + config.node_gap * ids.len().saturating_sub(1) as f64;
+                + config.node_gap * ids.len().within_limits_subtract(1) as f64;
             let mut x = center - width / 2.0;
 
             for (order, id) in ids.iter().enumerate() {

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
     NODE_TYPE_BANG, NODE_TYPE_CIRCLE, NODE_TYPE_CLOUD, NODE_TYPE_DEFAULT, NODE_TYPE_HEXAGON,
     NODE_TYPE_RECT, NODE_TYPE_ROUNDED_RECT,
@@ -61,7 +62,7 @@ impl MindmapDisplayPolicy {
                 ::core::primitive::bool::then_some(self.color_by_depth, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    Some((depth.saturating_sub(1) % MINDMAP_SECTION_COUNT) as i32)
+                    Some((depth.within_limits_subtract(1) % MINDMAP_SECTION_COUNT) as i32)
                 },
                 ::core::option::Option::None => {
                     inherited

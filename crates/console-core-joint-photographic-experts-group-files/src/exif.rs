@@ -6,6 +6,7 @@
 //! read: IFD0's orientation, in the byte order the TIFF header names, and
 //! anything missing or strange in the way of it is a picture as it is stored.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -73,35 +74,35 @@ impl Orientation {
   ) -> Result<Point<u32>, Never> {
     let Point { x, y } = upright;
     let last = Point {
-      x: stored.width.saturating_sub(1),
-      y: stored.height.saturating_sub(1),
+      x: stored.width.within_limits_subtract(1),
+      y: stored.height.within_limits_subtract(1),
     };
 
     Ok(match self {
       Orientation::AsStored => upright,
       Orientation::Mirrored => Point {
-        x: last.x.saturating_sub(x),
+        x: last.x.within_limits_subtract(x),
         y,
       },
       Orientation::HalfTurn => Point {
-        x: last.x.saturating_sub(x),
-        y: last.y.saturating_sub(y),
+        x: last.x.within_limits_subtract(x),
+        y: last.y.within_limits_subtract(y),
       },
       Orientation::Flipped => Point {
         x,
-        y: last.y.saturating_sub(y),
+        y: last.y.within_limits_subtract(y),
       },
       Orientation::Transposed => Point { x: y, y: x },
       Orientation::QuarterTurnClockwise => Point {
         x: y,
-        y: last.y.saturating_sub(x),
+        y: last.y.within_limits_subtract(x),
       },
       Orientation::Transversed => Point {
-        x: last.x.saturating_sub(y),
-        y: last.y.saturating_sub(x),
+        x: last.x.within_limits_subtract(y),
+        y: last.y.within_limits_subtract(x),
       },
       Orientation::QuarterTurnCounterclockwise => Point {
-        x: last.x.saturating_sub(y),
+        x: last.x.within_limits_subtract(y),
         y: x,
       },
     })
@@ -170,7 +171,7 @@ fn tagged(order: Order, tiff: &[u8], first: Option<u32>) -> Result<Option<u16>, 
   };
 
   let Ok(count) = read_u16(order, tiff, first_3);
-  let Ok(entries) = index(first_3.saturating_add(2));
+  let Ok(entries) = index(first_3.within_limits_add(2));
 
   let (count_3, entries_3) = match (count, tiff.get(entries..)) {
     (Some(count_2), Some(entries_2)) => (count_2, entries_2),

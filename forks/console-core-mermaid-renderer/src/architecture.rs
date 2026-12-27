@@ -1,3 +1,8 @@
+use console_core_iteration::reject::*;
+
+#[cfg(test)]
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::architecture_metrics::{
     architecture_cytoscape_child_contribution_bounds, architecture_cytoscape_child_label_bounds,
     architecture_cytoscape_edge_label_metrics,
@@ -254,7 +259,7 @@ fn checked_architecture_relative_constraint_plan<'a>(
 
     for spatial_map in spatial_maps {
         let mut inv: FixedMap<(i32, i32), &str> = FixedMap::default();
-        inv.reserve(spatial_map.len().saturating_mul(2));
+        inv.reserve(spatial_map.len().within_limits_multiply(2));
 
         for (id, (x, y)) in spatial_map.iter() {
             inv.insert((*x, *y), *id);
@@ -262,7 +267,7 @@ fn checked_architecture_relative_constraint_plan<'a>(
 
         let mut positions: FixedMap<(i32, i32), ArchitectureRelativePositionPlan> =
             FixedMap::default();
-        positions.reserve(inv.len().saturating_mul(2));
+        positions.reserve(inv.len().within_limits_multiply(2));
         positions.insert(
             (0, 0),
             ArchitectureRelativePositionPlan {
@@ -387,7 +392,7 @@ fn materialize_architecture_relative_placement_constraints(
         let mut materialized_queue_entries = 0usize;
         let mut pos_queue = std::collections::VecDeque::new();
         let mut visited_pos: FixedSet<(i32, i32)> = FixedSet::default();
-        visited_pos.reserve(spatial.inverse.len().saturating_mul(2));
+        visited_pos.reserve(spatial.inverse.len().within_limits_multiply(2));
         pos_queue.push_back((0, 0));
 
         'inner_while_2: while let Some(curr) = pos_queue.pop_front() {
@@ -620,7 +625,7 @@ fn architecture_seed_policy(
 ) -> manatee::FcoseRandomPolicy {
     let numeric_seed = match value
         .and_then(json_f64)
-        .filter(|value_2| value_2.is_finite()) {
+        .reject(|value_2| !value_2.is_finite()) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 1.0,
     };
@@ -853,7 +858,7 @@ fn js_array_index_key(key: &str) -> Option<u32> {
         return None;
     }
 
-    match key.parse::<u32>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }.filter(|index| *index < u32::MAX)
+    match key.parse::<u32>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }.reject(|index| !(*index < u32::MAX))
 }
 
 #[must_use]
@@ -944,7 +949,7 @@ fn flatten_alignments(
             continue;
         }
 
-        for i in 0..group_order.len().saturating_sub(1) {
+        for i in 0..group_order.len().within_limits_subtract(1) {
             for j in i.wrapping_add(1)..group_order.len() {
                 let (a_group_id, a_node_ids) = alignments
                     .get_index(group_order[i])
@@ -1062,7 +1067,7 @@ impl<'a> ArchitectureModelView<'a> {
     fn from_typed(model: &'a ArchitectureDiagramModel) -> Self {
         #[cfg(test)]
         TYPED_ARCHITECTURE_PROJECTION_COUNT
-            .set(TYPED_ARCHITECTURE_PROJECTION_COUNT.get().saturating_add(1));
+            .set(TYPED_ARCHITECTURE_PROJECTION_COUNT.get().within_limits_add(1));
 
         let nodes = model
             .nodes
@@ -1145,7 +1150,7 @@ fn checked_architecture_spatial_admission<'a>(
     adj_list: &FixedMap<&'a str, IndexMap<&'static str, &'a str>>,
 ) -> Option<ArchitectureSpatialAdmission> {
     let mut globally_visited: FixedSet<&str> = FixedSet::default();
-    globally_visited.reserve(node_ids.len().saturating_mul(2));
+    globally_visited.reserve(node_ids.len().within_limits_multiply(2));
     let mut components = Vec::with_capacity(node_ids.len());
     let mut preflight_work_units = 0usize;
     let mut distances: FixedMap<&str, usize> = FixedMap::default();
@@ -1191,7 +1196,7 @@ fn checked_architecture_spatial_admission<'a>(
 
         let numeric_key_count = discovery
             .iter()
-            .filter(|id| js_array_index_key(id).is_some())
+            .reject(|id| js_array_index_key(id).is_none())
             .count();
         let js_enumeration_work_units = match numeric_key_count {
             0 => {
@@ -1336,7 +1341,7 @@ fn build_architecture_spatial_maps<'a>(
     work_meter: &OperationWorkMeter,
 ) -> Result<ArchitectureSpatialTraversal<'a>> {
     let mut incident_edges: FixedMap<&'a str, Vec<usize>> = FixedMap::default();
-    incident_edges.reserve(model.nodes.len().saturating_mul(2));
+    incident_edges.reserve(model.nodes.len().within_limits_multiply(2));
 
     for (edge_idx, e) in model.edges.iter().enumerate() {
         incident_edges.entry(e.lhs_id).or_default().push(edge_idx);
@@ -1344,7 +1349,7 @@ fn build_architecture_spatial_maps<'a>(
     }
 
     let mut adj_list: FixedMap<&'a str, IndexMap<&'static str, &'a str>> = FixedMap::default();
-    adj_list.reserve(model.nodes.len().saturating_mul(2));
+    adj_list.reserve(model.nodes.len().within_limits_multiply(2));
 
     for &id in node_ids {
         let mut adj: IndexMap<&'static str, &str> = IndexMap::new();
@@ -1405,7 +1410,7 @@ fn build_architecture_spatial_maps<'a>(
 
     let mut spatial_maps: Vec<IndexMap<&str, (i32, i32)>> = Vec::new();
     let mut visited: FixedSet<&str> = FixedSet::default();
-    visited.reserve(model.nodes.len().saturating_mul(2));
+    visited.reserve(model.nodes.len().within_limits_multiply(2));
 
     for &start_id in node_ids {
         if visited.contains(start_id) {
@@ -1536,7 +1541,7 @@ fn architecture_fcose_node_bounds_extras<'a>(
     let text_style = architecture_cytoscape_text_style(font_size_px);
 
     let mut node_bounds_extras: FixedMap<&str, manatee::BoundsExtras> = FixedMap::default();
-    node_bounds_extras.reserve(model.nodes.len().saturating_mul(2));
+    node_bounds_extras.reserve(model.nodes.len().within_limits_multiply(2));
 
     for n in &model.nodes {
         let bounds_extras = if n.in_group.is_some() {
@@ -1647,14 +1652,14 @@ fn build_architecture_fcose_input_plan<'a>(
     }
 
     let mut node_index_by_id: FixedMap<&str, usize> = FixedMap::default();
-    node_index_by_id.reserve(model.nodes.len().saturating_mul(2));
+    node_index_by_id.reserve(model.nodes.len().within_limits_multiply(2));
 
     for (idx, &id) in node_ids.iter().enumerate() {
         node_index_by_id.insert(id, idx);
     }
 
     let mut compound_index_by_id: FixedMap<&str, usize> = FixedMap::default();
-    compound_index_by_id.reserve(model.groups.len().saturating_mul(2));
+    compound_index_by_id.reserve(model.groups.len().within_limits_multiply(2));
 
     for (idx, g) in model.groups.iter().enumerate() {
         compound_index_by_id.insert(g.id, idx);
@@ -1994,7 +1999,7 @@ fn build_architecture_fcose_input_plan<'a>(
             _ => false,
         };
 
-        let (label_width, label_height) = match e.title.map(str::trim).filter(|t| !t.is_empty()) {
+        let (label_width, label_height) = match e.title.map(str::trim).reject(|t| t.is_empty()) {
             Some(label) => {
                 let metrics = architecture_cytoscape_edge_label_metrics(
                     label,
@@ -2117,7 +2122,7 @@ fn architecture_cytoscape_service_bounds<'a>(
 ) -> Vec<ArchitectureCytoscapeServiceBounds> {
     let text_style = architecture_cytoscape_text_style(font_size_px);
     let mut node_by_id: FixedMap<&str, &LayoutNode> = FixedMap::default();
-    node_by_id.reserve(nodes.len().saturating_mul(2));
+    node_by_id.reserve(nodes.len().within_limits_multiply(2));
 
     for node in nodes {
         node_by_id.insert(node.id.as_str(), node);
@@ -2404,7 +2409,7 @@ fn layout_architecture_diagram_model_admitted(
             ::core::option::Option::None => false,
         };
     let fcose_node_separation = match config_f64(effective_config, &["architecture", "nodeSeparation"])
-        .filter(|v| v.is_finite() && *v > 0.0) {
+        .reject(|v| !v.is_finite() || !(*v > 0.0)) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 75.0,
     };
@@ -2412,13 +2417,13 @@ fn layout_architecture_diagram_model_admitted(
         effective_config,
         &["architecture", "idealEdgeLengthMultiplier"],
     )
-    .filter(|v| v.is_finite() && *v > 0.0) {
+    .reject(|v| !v.is_finite() || !(*v > 0.0)) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 1.5,
     };
     let same_group_edge_elasticity =
         match config_f64(effective_config, &["architecture", "edgeElasticity"])
-            .filter(|v| v.is_finite() && *v >= 0.0) {
+            .reject(|v| !v.is_finite() || !(*v >= 0.0)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0.45,
         };
@@ -2714,6 +2719,8 @@ fn layout_architecture_diagram_model_admitted(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
+
     fn layout_node(id: &str, width: f64, height: f64) -> crate::model::LayoutNode {
         crate::model::LayoutNode {
             id: id.to_string(),
@@ -4118,7 +4125,7 @@ mod tests {
         assert_eq!(
             constraints
                 .iter()
-                .filter(|c| c.left == Some(6) && c.right == Some(3))
+                .reject(|c| c.left != Some(6) || c.right != Some(3))
                 .count(),
             2,
             "Mermaid processes the duplicate queued join position before db is visited",
@@ -4126,7 +4133,7 @@ mod tests {
         assert_eq!(
             constraints
                 .iter()
-                .filter(|c| c.top == Some(6) && c.bottom == Some(4))
+                .reject(|c| c.top != Some(6) || c.bottom != Some(4))
                 .count(),
             2,
             "Mermaid processes the duplicate queued join position before cache is visited",

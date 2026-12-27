@@ -14,10 +14,12 @@ name = "console-desktop"
 path = "src/main.rs"
 
 [dependencies]
-console-operating-system-process-supervision-local.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-words.workspace = true
 console-core-arguments.workspace = true
@@ -36,6 +38,9 @@ console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-repository.workspace = true
 console-core-places.workspace = true
+console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 console-program-lifetime.workspace = true
 console-waiting.workspace = true
 console-core-number-conversion.workspace = true
@@ -43,7 +48,7 @@ console-onscreen.workspace = true
 console-panel-user-interface.workspace = true
 console-screen.workspace = true
 console-test-stages.workspace = true
-rustix.workspace = true
+console-operating-system-descriptors.workspace = true
 serde_json = "1"
 
 [lints]

@@ -1,5 +1,6 @@
 //! Bitmap strikes and glyphs.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use crate::explicit_answers::Flag;
 use alloc::vec::Vec;
 use console_core_never::Never;
@@ -46,64 +47,11 @@ impl<'a> BitmapStrikes<'a> {
     font: &FontRef<'a>,
     format: BitmapFormat,
   ) -> core::result::Result<Option<Self>, Never> {
-    let kind = match format {
-      BitmapFormat::Sbix => StrikesKind::Sbix(
-        match match font.sbix() {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        },
-        font.glyph_metrics(
-          {
-            let Ok(explicit_value) = Size::unscaled();
-            explicit_value
-          },
-          LocationRef::default(),
-        ),
-      ),
-      BitmapFormat::Cbdt => StrikesKind::Cbdt({
-        let Ok(explicit_value) = CbdtTables::new(
-          match match font.cblc() {
-            ::core::result::Result::Ok(value_) => Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          },
-          match match font.cbdt() {
-            ::core::result::Result::Ok(value_) => Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          },
-        );
-        explicit_value
-      }),
-      BitmapFormat::Ebdt => StrikesKind::Ebdt({
-        let Ok(explicit_value) = EbdtTables::new(
-          match match font.eblc() {
-            ::core::result::Result::Ok(value_) => Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          },
-          match match font.ebdt() {
-            ::core::result::Result::Ok(value_) => Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          },
-        );
-        explicit_value
-      }),
-    };
-
-    Ok(Some(Self(kind)))
+    match format {
+      BitmapFormat::Sbix => sbix_strikes(font),
+      BitmapFormat::Cbdt => cbdt_strikes(font),
+      BitmapFormat::Ebdt => ebdt_strikes(font),
+    }
   }
 
   #[doc = " Returns the format representing the underlying table for this set of"]
@@ -170,56 +118,14 @@ impl<'a> BitmapStrikes<'a> {
     &self,
     index: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<BitmapStrike<'a>>, Never> {
-    let kind = match &self.0 {
-      StrikesKind::None => return Ok(None),
-      StrikesKind::Sbix(sbix, metrics) => {
-        let Ok(strikes) = sbix.strikes();
+    let Ok(position) = console_core_number_conversion::fixed_index(index);
 
-        StrikeKind::Sbix(
-          match match strikes.get({
-            let Ok(value) = console_core_number_conversion::fitted::<_, u64>(index);
-            value
-          }) {
-            ::core::result::Result::Ok(value_) => Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          },
-          metrics.clone(),
-        )
-      }
-      StrikesKind::Cbdt(tables) => {
-        let Ok(bitmap_sizes) = tables.location.bitmap_sizes();
-
-        let checked_value = match (bitmap_sizes.get({
-          let Ok(position) = console_core_number_conversion::index(index);
-          position
-        }))
-        .copied()
-        {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-        StrikeKind::Cbdt(checked_value, tables.clone())
-      }
-      StrikesKind::Ebdt(tables) => {
-        let Ok(bitmap_sizes) = tables.location.bitmap_sizes();
-
-        let checked_value_2 = match (bitmap_sizes.get({
-          let Ok(position) = console_core_number_conversion::index(index);
-          position
-        }))
-        .copied()
-        {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-        StrikeKind::Ebdt(checked_value_2, tables.clone())
-      }
-    };
-
-    Ok(Some(BitmapStrike(kind)))
+    match &self.0 {
+      StrikesKind::None => Ok(None),
+      StrikesKind::Sbix(sbix, metrics) => sbix_strike_at(sbix, metrics, position),
+      StrikesKind::Cbdt(tables) => cbdt_strike_at(tables, position),
+      StrikesKind::Ebdt(tables) => ebdt_strike_at(tables, position),
+    }
   }
 
   #[doc = " Returns the best matching glyph for the given size and glyph"]
@@ -233,46 +139,13 @@ impl<'a> BitmapStrikes<'a> {
     size: Size,
     glyph_id: GlyphId,
   ) -> core::result::Result<Option<BitmapGlyph<'a>>, Never> {
-    let size_2 = {
-      let Ok(explicit_value) = size.ppem();
+    let Ok(requested) = requested_ppem(size);
+    let Ok(strikes) = self.iter();
 
-      match explicit_value {
-        Some(option_value) => option_value,
-        None => f32::MAX,
-      }
-    };
-
-    Ok(
-      ({
-        let Ok(explicit_value) = self.iter();
-        explicit_value
-      })
-      .fold(None, |best: Option<BitmapGlyph<'a>>, entry| {
-        let Ok(entry_size) = entry.ppem();
-
-        match best {
-          Some(best_2) => {
-            let best_size = best_2.ppem_y.0;
-
-            match crate::explicit_answers::Alternatives::from(
-              (entry_size >= size_2 && entry_size < best_size)
-                || (best_size < size_2 && entry_size > best_size),
-            ) {
-              crate::explicit_answers::Alternatives::Any => ({
-                let Ok(explicit_value) = entry.get(glyph_id);
-                explicit_value
-              })
-              .or(Some(best_2)),
-              crate::explicit_answers::Alternatives::None => Some(best_2),
-            }
-          }
-          None => {
-            let Ok(explicit_value) = entry.get(glyph_id);
-            explicit_value
-          }
-        }
-      }),
-    )
+    Ok(strikes.fold(None, |best: Option<BitmapGlyph<'a>>, entry| {
+      let Ok(chosen) = choose_best_glyph(best, entry, requested, glyph_id);
+      chosen
+    }))
   }
 
   #[doc = " Returns an iterator over all available strikes."]
@@ -286,7 +159,7 @@ impl<'a> BitmapStrikes<'a> {
       (0..(match this.len() {
         Ok(position) => position,
       }))
-        .filter_map(move |ix| {
+        .flat_map(move |ix| {
           let Ok(explicit_value) = this.get(ix);
           explicit_value
         }),
@@ -304,6 +177,119 @@ enum StrikesKind<'a> {
   Sbix(sbix::Sbix<'a>, GlyphMetrics<'a>),
   Cbdt(CbdtTables<'a>),
   Ebdt(EbdtTables<'a>),
+}
+
+fn requested_ppem(size: Size) -> Result<PixelsPerEm, Never> {
+  let Ok(ppem) = size.ppem();
+
+  Ok(match ppem {
+    Some(requested) => PixelsPerEm(requested),
+    None => PixelsPerEm(f32::MAX),
+  })
+}
+
+struct StrikeChoice {
+  candidate: PixelsPerEm,
+  selected: PixelsPerEm,
+  requested: PixelsPerEm,
+}
+
+impl StrikeChoice {
+  fn prefers_candidate(&self) -> Result<crate::explicit_answers::Alternatives, Never> {
+    Ok(crate::explicit_answers::Alternatives::from(
+      (self.candidate >= self.requested && self.candidate < self.selected)
+        || (self.selected < self.requested && self.candidate > self.selected),
+    ))
+  }
+}
+
+fn choose_best_glyph<'a>(
+  best: Option<BitmapGlyph<'a>>,
+  entry: BitmapStrike<'a>,
+  requested: PixelsPerEm,
+  glyph_id: GlyphId,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  match best {
+    Some(best_2) => replace_best_glyph(best_2, entry, requested, glyph_id),
+    None => entry.get(glyph_id),
+  }
+}
+
+fn replace_best_glyph<'a>(
+  best_2: BitmapGlyph<'a>,
+  entry: BitmapStrike<'a>,
+  requested: PixelsPerEm,
+  glyph_id: GlyphId,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  let Ok(entry_size) = entry.ppem();
+  let Ok(better) = StrikeChoice {
+    candidate: PixelsPerEm(entry_size),
+    selected: best_2.ppem_y,
+    requested,
+  }
+  .prefers_candidate();
+
+  match better {
+    crate::explicit_answers::Alternatives::Any => {
+      let Ok(found) = entry.get(glyph_id);
+
+      Ok(found.or(Some(best_2)))
+    }
+    crate::explicit_answers::Alternatives::None => Ok(Some(best_2)),
+  }
+}
+
+fn present_table<T>(
+  read: Result<T, console_core_font_reading::ReadError>,
+) -> Result<Option<T>, Never> {
+  Ok(match read {
+    Ok(value) => Some(value),
+    Err(_unreadable_font_data) => None,
+  })
+}
+
+fn sbix_strikes<'a>(font: &FontRef<'a>) -> Result<Option<BitmapStrikes<'a>>, Never> {
+  let Ok(sbix) = present_table(font.sbix());
+
+  match sbix {
+    Some(sbix_2) => {
+      let Ok(size) = Size::unscaled();
+
+      Ok(Some(BitmapStrikes(StrikesKind::Sbix(
+        sbix_2,
+        font.glyph_metrics(size, LocationRef::default()),
+      ))))
+    }
+    None => Ok(None),
+  }
+}
+
+fn cbdt_strikes<'a>(font: &FontRef<'a>) -> Result<Option<BitmapStrikes<'a>>, Never> {
+  let Ok(location) = present_table(font.cblc());
+  let Ok(data) = present_table(font.cbdt());
+
+  match (location, data) {
+    (Some(location_2), Some(data_2)) => {
+      let Ok(tables) = CbdtTables::new(location_2, data_2);
+
+      Ok(Some(BitmapStrikes(StrikesKind::Cbdt(tables))))
+    }
+    (None, _) | (Some(_), None) => Ok(None),
+  }
+}
+
+fn ebdt_strikes<'a>(font: &FontRef<'a>) -> Result<Option<BitmapStrikes<'a>>, Never> {
+  let Ok(location) = present_table(font.eblc());
+  let Ok(data) = present_table(font.ebdt());
+
+  match (location, data) {
+    (Some(location_2), Some(data_2)) => {
+      let Ok(tables) = EbdtTables::new(location_2, data_2);
+
+      Ok(Some(BitmapStrikes(StrikesKind::Ebdt(tables))))
+    }
+    (None, _) | (Some(_), None) => Ok(None),
+  }
 }
 
 #[doc = " Set of embedded bitmap glyphs of a specific size."]
@@ -337,139 +323,11 @@ impl<'a> BitmapStrike<'a> {
   #[doc = " Returns a bitmap glyph for the given identifier, if available."]
   #[must_use]
   pub fn get(&self, glyph_id: GlyphId) -> core::result::Result<Option<BitmapGlyph<'a>>, Never> {
-    Ok(match &self.0 {
-      StrikeKind::Sbix(sbix, metrics) => {
-        let glyph = match match match sbix.glyph_data(glyph_id) {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-        let Ok(graphic_type) = glyph.graphic_type();
-
-        match console_core_computer_concepts::Equality::from(
-          graphic_type
-            == ({
-              let Ok(value) = Tag::new(b"png ");
-              value
-            }),
-        ) {
-          console_core_computer_concepts::Equality::Unequal => return Ok(None),
-          console_core_computer_concepts::Equality::Equal => {}
-        }
-
-        let glyf_bb = match metrics.bounds(glyph_id) {
-          Ok(Some(found_value)) => found_value,
-          Ok(None) => Default::default(),
-        };
-        let lsb = {
-          let Ok(explicit_value) = metrics.left_side_bearing(glyph_id);
-
-          match explicit_value {
-            Some(option_value) => option_value,
-            None => 0.0,
-          }
-        };
-        let Ok(sbix_ppem) = sbix.ppem();
-        let ppem = f32::from(sbix_ppem);
-        let Ok(png_data) = glyph.data();
-
-        let Ok(reader) = FontData::new(png_data);
-        let width = match match reader.read_at::<u32>(16) {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-        let height = match match reader.read_at::<u32>(20) {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-        let Ok(glyph_data) = glyph.data();
-
-        Some(BitmapGlyph {
-          data: BitmapData::Png(glyph_data),
-          bearing_x: FontUnits(lsb),
-          bearing_y: FontUnits(glyf_bb.y_min),
-          inner_bearing_x: Pixels(f32::from({
-            let Ok(explicit_value) = glyph.origin_offset_x();
-            explicit_value
-          })),
-          inner_bearing_y: Pixels(f32::from({
-            let Ok(explicit_value) = glyph.origin_offset_y();
-            explicit_value
-          })),
-          ppem_x: PixelsPerEm(ppem),
-          ppem_y: PixelsPerEm(ppem),
-          width,
-          height,
-          advance: None,
-          placement_origin: Origin::BottomLeft,
-        })
-      }
-      StrikeKind::Cbdt(size, tables) => {
-        let location = match match size.location(
-          {
-            let Ok(value) = tables.location.offset_data();
-            value
-          },
-          glyph_id,
-        ) {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-        let data = match match tables.data.data(&location) {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-
-        {
-          let Ok(explicit_value) = BitmapGlyph::from_bdt(size, &data);
-          explicit_value
-        }
-      }
-      StrikeKind::Ebdt(size, tables) => {
-        let location = match match size.location(
-          {
-            let Ok(value) = tables.location.offset_data();
-            value
-          },
-          glyph_id,
-        ) {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-        let data = match match tables.data.data(&location) {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        };
-
-        {
-          let Ok(explicit_value) = BitmapGlyph::from_bdt(size, &data);
-          explicit_value
-        }
-      }
-    })
+    match &self.0 {
+      StrikeKind::Sbix(sbix, metrics) => sbix_glyph(sbix, metrics, glyph_id),
+      StrikeKind::Cbdt(size, tables) => cbdt_glyph(size, tables, glyph_id),
+      StrikeKind::Ebdt(size, tables) => ebdt_glyph(size, tables, glyph_id),
+    }
   }
 }
 
@@ -478,6 +336,249 @@ enum StrikeKind<'a> {
   Sbix(sbix::Strike<'a>, GlyphMetrics<'a>),
   Cbdt(bitmap::BitmapSize, CbdtTables<'a>),
   Ebdt(bitmap::BitmapSize, EbdtTables<'a>),
+}
+
+fn sbix_strike_at<'a>(
+  sbix: &sbix::Sbix<'a>,
+  metrics: &GlyphMetrics<'a>,
+  index: u64,
+) -> Result<Option<BitmapStrike<'a>>, Never> {
+  let Ok(strikes) = sbix.strikes();
+  let Ok(found) = present_table(strikes.get(index));
+
+  match found {
+    Some(strike) => Ok(Some(BitmapStrike(StrikeKind::Sbix(
+      strike,
+      metrics.clone(),
+    )))),
+    None => Ok(None),
+  }
+}
+
+fn cbdt_strike_at<'a>(
+  tables: &CbdtTables<'a>,
+  index: u64,
+) -> Result<Option<BitmapStrike<'a>>, Never> {
+  let Ok(bitmap_sizes) = tables.location.bitmap_sizes();
+  let found = bitmap_sizes
+    .get({
+      let Ok(position) = console_core_number_conversion::index(index);
+      position
+    })
+    .copied();
+
+  match found {
+    Some(size) => Ok(Some(BitmapStrike(StrikeKind::Cbdt(size, tables.clone())))),
+    None => Ok(None),
+  }
+}
+
+fn ebdt_strike_at<'a>(
+  tables: &EbdtTables<'a>,
+  index: u64,
+) -> Result<Option<BitmapStrike<'a>>, Never> {
+  let Ok(bitmap_sizes) = tables.location.bitmap_sizes();
+  let found = bitmap_sizes
+    .get({
+      let Ok(position) = console_core_number_conversion::index(index);
+      position
+    })
+    .copied();
+
+  match found {
+    Some(size) => Ok(Some(BitmapStrike(StrikeKind::Ebdt(size, tables.clone())))),
+    None => Ok(None),
+  }
+}
+
+fn sbix_png_glyph<'a>(
+  sbix: &sbix::Strike<'a>,
+  glyph_id: GlyphId,
+) -> Result<Option<sbix::GlyphData<'a>>, Never> {
+  let Ok(found) = present_table(sbix.glyph_data(glyph_id));
+
+  match found {
+    Some(Some(glyph)) => Ok(Some(glyph)),
+    Some(None) | None => Ok(None),
+  }
+}
+
+fn glyph_is_png(glyph: &sbix::GlyphData<'_>) -> Result<console_core_computer_concepts::Equality, Never> {
+  let Ok(graphic_type) = glyph.graphic_type();
+  let Ok(png) = Tag::new(b"png ");
+
+  Ok(console_core_computer_concepts::Equality::from(graphic_type == png))
+}
+
+fn png_dimension(data: &[u8], offset: u64) -> Result<Option<u32>, Never> {
+  let Ok(reader) = FontData::new(data);
+  present_table(reader.read_at::<u32>(offset))
+}
+
+fn sbix_bounds(metrics: &GlyphMetrics<'_>, glyph_id: GlyphId) -> Result<crate::metrics::BoundingBox, Never> {
+  Ok(match metrics.bounds(glyph_id) {
+    Ok(Some(found_value)) => found_value,
+    Ok(None) => Default::default(),
+  })
+}
+
+fn sbix_lsb(metrics: &GlyphMetrics<'_>, glyph_id: GlyphId) -> Result<f32, Never> {
+  let Ok(explicit_value) = metrics.left_side_bearing(glyph_id);
+
+  Ok(match explicit_value {
+    Some(option_value) => option_value,
+    None => 0.0,
+  })
+}
+
+fn sbix_glyph<'a>(
+  sbix: &sbix::Strike<'a>,
+  metrics: &GlyphMetrics<'a>,
+  glyph_id: GlyphId,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  let Ok(found) = sbix_png_glyph(sbix, glyph_id);
+
+  match found {
+    Some(glyph) => sbix_png_bitmap(sbix, metrics, glyph_id, glyph),
+    None => Ok(None),
+  }
+}
+
+fn sbix_png_bitmap<'a>(
+  sbix: &sbix::Strike<'a>,
+  metrics: &GlyphMetrics<'a>,
+  glyph_id: GlyphId,
+  glyph: sbix::GlyphData<'a>,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  let Ok(equality) = glyph_is_png(&glyph);
+
+  match equality {
+    console_core_computer_concepts::Equality::Unequal => Ok(None),
+    console_core_computer_concepts::Equality::Equal => sbix_png_pixels(sbix, metrics, glyph_id, glyph),
+  }
+}
+
+fn sbix_png_pixels<'a>(
+  sbix: &sbix::Strike<'a>,
+  metrics: &GlyphMetrics<'a>,
+  glyph_id: GlyphId,
+  glyph: sbix::GlyphData<'a>,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  let Ok(png_data) = glyph.data();
+  let Ok(width) = png_dimension(png_data, 16);
+  let Ok(height) = png_dimension(png_data, 20);
+
+  match (width, height) {
+    (Some(width_2), Some(height_2)) => {
+      let Ok(built) = build_sbix_glyph(SbixGlyphBuild {
+        sbix,
+        metrics,
+        glyph_id,
+        glyph,
+        width: width_2,
+        height: height_2,
+      });
+      Ok(Some(built))
+    }
+    (None, _) | (Some(_), None) => Ok(None),
+  }
+}
+
+struct SbixGlyphBuild<'a, 'b> {
+  sbix: &'b sbix::Strike<'a>,
+  metrics: &'b GlyphMetrics<'a>,
+  glyph_id: GlyphId,
+  glyph: sbix::GlyphData<'a>,
+  width: u32,
+  height: u32,
+}
+
+fn build_sbix_glyph<'a>(request: SbixGlyphBuild<'a, '_>) -> Result<BitmapGlyph<'a>, Never> {
+  let sbix = request.sbix;
+  let metrics = request.metrics;
+  let glyph_id = request.glyph_id;
+  let glyph = request.glyph;
+  let width = request.width;
+  let height = request.height;
+  let Ok(glyf_bb) = sbix_bounds(metrics, glyph_id);
+  let Ok(lsb) = sbix_lsb(metrics, glyph_id);
+  let Ok(sbix_ppem) = sbix.ppem();
+  let ppem = f32::from(sbix_ppem);
+  let Ok(glyph_data) = glyph.data();
+
+  Ok(BitmapGlyph {
+    data: BitmapData::Png(glyph_data),
+    bearing_x: FontUnits(lsb),
+    bearing_y: FontUnits(glyf_bb.y_min),
+    inner_bearing_x: Pixels(f32::from({
+      let Ok(explicit_value) = glyph.origin_offset_x();
+      explicit_value
+    })),
+    inner_bearing_y: Pixels(f32::from({
+      let Ok(explicit_value) = glyph.origin_offset_y();
+      explicit_value
+    })),
+    ppem_x: PixelsPerEm(ppem),
+    ppem_y: PixelsPerEm(ppem),
+    width,
+    height,
+    advance: None,
+    placement_origin: Origin::BottomLeft,
+  })
+}
+
+fn cbdt_glyph<'a>(
+  size: &bitmap::BitmapSize,
+  tables: &CbdtTables<'a>,
+  glyph_id: GlyphId,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  let Ok(offset_data) = tables.location.offset_data();
+  let Ok(location) = present_table(size.location(offset_data, glyph_id));
+
+  match location {
+    Some(location_2) => cbdt_glyph_data(size, tables, &location_2),
+    None => Ok(None),
+  }
+}
+
+fn cbdt_glyph_data<'a>(
+  size: &bitmap::BitmapSize,
+  tables: &CbdtTables<'a>,
+  location: &bitmap::BitmapLocation,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  let Ok(data) = present_table(tables.data.data(location));
+
+  match data {
+    Some(data_2) => BitmapGlyph::from_bdt(size, &data_2),
+    None => Ok(None),
+  }
+}
+
+fn ebdt_glyph<'a>(
+  size: &bitmap::BitmapSize,
+  tables: &EbdtTables<'a>,
+  glyph_id: GlyphId,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  let Ok(offset_data) = tables.location.offset_data();
+  let Ok(location) = present_table(size.location(offset_data, glyph_id));
+
+  match location {
+    Some(location_2) => ebdt_glyph_data(size, tables, &location_2),
+    None => Ok(None),
+  }
+}
+
+fn ebdt_glyph_data<'a>(
+  size: &bitmap::BitmapSize,
+  tables: &EbdtTables<'a>,
+  location: &bitmap::BitmapLocation,
+) -> Result<Option<BitmapGlyph<'a>>, Never> {
+  let Ok(data) = present_table(tables.data.data(location));
+
+  match data {
+    Some(data_2) => BitmapGlyph::from_bdt(size, &data_2),
+    None => Ok(None),
+  }
 }
 
 #[derive(Clone)]
@@ -543,43 +644,15 @@ impl<'a> BitmapGlyph<'a> {
       }),
     );
     let Ok(bpp) = bitmap_size.bit_depth();
-    let data = match bpp {
-      32 => match &bitmap_data.content {
-        bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::Png, bytes) => {
-          BitmapData::Png(bytes)
-        }
+    let Ok(data) = bdt_bitmap_data(bpp, bitmap_data);
 
-        bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::ByteAligned, bytes) => {
-          BitmapData::Bgra(bytes)
-        }
-        bitmap::BitmapContent::Composite(_)
-        | bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::BitAligned, _) => {
-          return Ok(None);
-        }
-      },
-      1 | 2 | 4 | 8 => {
-        let (data, is_packed) = match &bitmap_data.content {
-          bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::ByteAligned, bytes) => {
-            (bytes, false)
-          }
-          bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::BitAligned, bytes) => {
-            (bytes, true)
-          }
-          bitmap::BitmapContent::Composite(_)
-          | bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::Png, _) => return Ok(None),
-        };
-        BitmapData::Mask(MaskData {
-          bpp,
-          is_packed,
-          data,
-        })
-      }
-
-      _ => return Ok(None),
+    let data_3 = match data {
+      Some(data_2) => data_2,
+      None => return Ok(None),
     };
 
     Ok(Some(Self {
-      data,
+      data: data_3,
       bearing_x: FontUnits(0.0),
       bearing_y: FontUnits(0.0),
       inner_bearing_x: metrics.inner_bearing_x,
@@ -592,6 +665,56 @@ impl<'a> BitmapGlyph<'a> {
       placement_origin: Origin::TopLeft,
     }))
   }
+}
+
+fn bdt_bitmap_data<'a>(
+  bpp: u8,
+  bitmap_data: &bitmap::BitmapData<'a>,
+) -> Result<Option<BitmapData<'a>>, Never> {
+  match bpp {
+    32 => bdt_color_data(bitmap_data),
+    1 | 2 | 4 | 8 => bdt_mask_data(bpp, bitmap_data),
+    _ => Ok(None),
+  }
+}
+
+fn bdt_color_data<'a>(
+  bitmap_data: &bitmap::BitmapData<'a>,
+) -> Result<Option<BitmapData<'a>>, Never> {
+  Ok(match &bitmap_data.content {
+    bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::Png, bytes) => {
+      Some(BitmapData::Png(bytes))
+    }
+    bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::ByteAligned, bytes) => {
+      Some(BitmapData::Bgra(bytes))
+    }
+    bitmap::BitmapContent::Composite(_)
+    | bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::BitAligned, _) => None,
+  })
+}
+
+fn bdt_mask_data<'a>(
+  bpp: u8,
+  bitmap_data: &bitmap::BitmapData<'a>,
+) -> Result<Option<BitmapData<'a>>, Never> {
+  Ok(match &bitmap_data.content {
+    bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::ByteAligned, bytes) => {
+      Some(BitmapData::Mask(MaskData {
+        bpp,
+        is_packed: false,
+        data: bytes,
+      }))
+    }
+    bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::BitAligned, bytes) => {
+      Some(BitmapData::Mask(MaskData {
+        bpp,
+        is_packed: true,
+        data: bytes,
+      }))
+    }
+    bitmap::BitmapContent::Composite(_)
+    | bitmap::BitmapContent::Data(bitmap::BitmapDataFormat::Png, _) => None,
+  })
 }
 
 struct BdtMetrics {
@@ -702,6 +825,131 @@ pub enum MaskDataDecodeError {
   InvalidDimensions,
 }
 
+fn mask_bits(bpp: u8) -> Result<u8, MaskDataDecodeError> {
+  match bpp {
+    1 | 2 | 4 | 8 => Ok(bpp),
+    _ => Err(MaskDataDecodeError::InvalidDimensions),
+  }
+}
+
+fn required_mask_bytes(
+  packing: Flag,
+  dimensions: crate::arguments::BitmapDimensions,
+  count: u64,
+  bpp: u8,
+) -> Result<Option<u64>, Never> {
+  let bits = u64::from(bpp);
+
+  Ok(match packing {
+    Flag::Set => count.checked_mul(bits).map(|total| total.div_ceil(8)),
+    Flag::Clear => u64::from(dimensions.width)
+      .checked_mul(bits)
+      .and_then(|row| row.div_ceil(8).checked_mul(u64::from(dimensions.height))),
+  })
+}
+
+fn copy_unpacked_bytes(output: &mut [u8], data: &[u8]) -> Result<(), Never> {
+  for (pixel, &byte) in output.iter_mut().zip(data) {
+    *pixel = byte;
+  }
+
+  Ok(())
+}
+
+fn mask_scale(bpp: u8) -> Result<(u8, u8), MaskDataDecodeError> {
+  match bpp {
+    1 => Ok((1, 255)),
+    2 => Ok((3, 85)),
+    4 => Ok((15, 17)),
+    _ => Err(MaskDataDecodeError::InvalidDimensions),
+  }
+}
+
+struct PackedMaskWalk<'a> {
+  bytes: core::slice::Iter<'a, u8>,
+  remaining: u8,
+  byte: u8,
+}
+
+fn next_mask_byte(walk: &mut PackedMaskWalk<'_>) -> Result<(), MaskDataDecodeError> {
+  match walk.remaining {
+    0 => {
+      let checked_value = walk
+        .bytes
+        .next()
+        .copied()
+        .ok_or(MaskDataDecodeError::InvalidDimensions)?;
+      walk.byte = checked_value;
+      walk.remaining = 8;
+      Ok(())
+    }
+    _ => Ok(()),
+  }
+}
+
+fn write_mask_pixel(
+  walk: &mut PackedMaskWalk<'_>,
+  WriteMaskPixelArguments { bpp, mask, scale }: WriteMaskPixelArguments,
+  pixel: &mut u8,
+) -> Result<(), MaskDataDecodeError> {
+  next_mask_byte(walk)?;
+  walk.remaining = walk.remaining.wrapping_sub(bpp);
+  let sample = walk.byte.wrapping_shr(u32::from(walk.remaining)) & mask;
+  *pixel = sample.wrapping_mul(scale);
+
+  Ok(())
+}
+
+struct WriteMaskPixelArguments {
+  bpp: u8,
+  mask: u8,
+  scale: u8,
+}
+
+fn unpack_mask_row(
+  mask_data: &MaskData<'_>,
+  walk: &mut PackedMaskWalk<'_>,
+  pixels: &mut core::slice::IterMut<'_, u8>,
+  width: u32,
+  scale_pair: (u8, u8),
+) -> Result<(), MaskDataDecodeError> {
+  match Flag::from(mask_data.is_packed) {
+    Flag::Clear => walk.remaining = 0,
+    Flag::Set => {}
+  }
+
+  let (mask, scale) = scale_pair;
+
+  for _column in 0..width {
+    let pixel = pixels
+      .next()
+      .ok_or(MaskDataDecodeError::InvalidDimensions)?;
+    write_mask_pixel(walk, self::WriteMaskPixelArguments { bpp: mask_data.bpp, mask, scale }, pixel)?;
+  }
+
+  Ok(())
+}
+
+fn unpack_packed_mask(
+  mask_data: &MaskData<'_>,
+  dimensions: crate::arguments::BitmapDimensions,
+  output: &mut [u8],
+) -> Result<(), MaskDataDecodeError> {
+  let scale_pair = mask_scale(mask_data.bpp)?;
+  let mut walk = PackedMaskWalk {
+    bytes: mask_data.data.iter(),
+    remaining: 0,
+    byte: 0,
+  };
+  let mut pixels = output.iter_mut();
+
+  for _row in 0..dimensions.height {
+    unpack_mask_row(mask_data, &mut walk, &mut pixels, dimensions.width, scale_pair)?;
+  }
+
+  Ok(())
+}
+
 impl MaskData<'_> {
   #[doc = " Decodes the raw packed bitmap data into 8-bit-per-pixel values,"]
   #[doc = " writing the result into the provided buffer."]
@@ -733,20 +981,18 @@ impl MaskData<'_> {
       .ok_or(MaskDataDecodeError::SizeOverflow)?;
 
     match count {
-      0 => return Ok(0),
-      _ => {}
+      0 => Ok(0),
+      _ => self.nonzero_pixel_count(dimensions, count),
     }
+  }
 
-    let bits = match self.bpp {
-      1 | 2 | 4 | 8 => u64::from(self.bpp),
-      _ => return Err(MaskDataDecodeError::InvalidDimensions),
-    };
-    let required = match Flag::from(self.is_packed) {
-      Flag::Set => count.checked_mul(bits).map(|total| total.div_ceil(8)),
-      Flag::Clear => width
-        .checked_mul(bits)
-        .and_then(|row| row.div_ceil(8).checked_mul(height)),
-    };
+  fn nonzero_pixel_count(
+    &self,
+    dimensions: crate::arguments::BitmapDimensions,
+    count: u64,
+  ) -> Result<u64, MaskDataDecodeError> {
+    let bits = mask_bits(self.bpp)?;
+    let Ok(required) = required_mask_bytes(Flag::from(self.is_packed), dimensions, count, bits);
     let required_bytes = required.ok_or(MaskDataDecodeError::SizeOverflow)?;
     let Ok(available) = console_core_number_conversion::fixed_index(self.data.len());
 
@@ -762,54 +1008,24 @@ impl MaskData<'_> {
     output: &mut [u8],
   ) -> Result<(), MaskDataDecodeError> {
     match output {
-      [] => return Ok(()),
-      [_, ..] => {}
+      [] => Ok(()),
+      [_, ..] => self.unpack_nonempty(dimensions, output),
     }
+  }
 
-    let (mask, scale) = match self.bpp {
-      1 => (1, 255),
-      2 => (3, 85),
-      4 => (15, 17),
+  fn unpack_nonempty(
+    &self,
+    dimensions: crate::arguments::BitmapDimensions,
+    output: &mut [u8],
+  ) -> Result<(), MaskDataDecodeError> {
+    match self.bpp {
       8 => {
-        for (pixel, &byte) in output.iter_mut().zip(self.data) {
-          *pixel = byte;
-        }
-
-        return Ok(());
+        let Ok(()) = copy_unpacked_bytes(output, self.data);
+        Ok(())
       }
-      _ => return Err(MaskDataDecodeError::InvalidDimensions),
-    };
-    let mut bytes = self.data.iter().copied();
-    let mut remaining = 0u8;
-    let mut byte = 0u8;
-    let mut pixels = output.iter_mut();
-
-    for _row in 0..dimensions.height {
-      match Flag::from(self.is_packed) {
-        Flag::Clear => remaining = 0,
-        Flag::Set => {}
-      }
-
-      for _column in 0..dimensions.width {
-        match remaining {
-          0 => {
-            let checked_value = bytes.next().ok_or(MaskDataDecodeError::InvalidDimensions)?;
-            byte = checked_value;
-            remaining = 8;
-          }
-          _ => {}
-        }
-
-        remaining = remaining.wrapping_sub(self.bpp);
-        let sample = byte.wrapping_shr(u32::from(remaining)) & mask;
-        let pixel = pixels
-          .next()
-          .ok_or(MaskDataDecodeError::InvalidDimensions)?;
-        *pixel = sample.wrapping_mul(scale);
-      }
+      1 | 2 | 4 => unpack_packed_mask(self, dimensions, output),
+      _ => Err(MaskDataDecodeError::InvalidDimensions),
     }
-
-    Ok(())
   }
 
   #[doc = "Decodes a glyph mask to one byte per pixel in row order."]
@@ -823,9 +1039,9 @@ impl MaskData<'_> {
 
     let mut dst = Vec::new();
     dst
-      .try_reserve_exact(length.min(self.data.len().saturating_mul(8)))
+      .try_reserve_exact(length.min(self.data.len().within_limits_multiply(8)))
       .map_err(|_capacity| MaskDataDecodeError::SizeOverflow)?;
-    dst.resize(length.min(self.data.len().saturating_mul(8)), 0);
+    dst.resize(length.min(self.data.len().within_limits_multiply(8)), 0);
     self.unpack(dimensions, &mut dst)?;
 
     Ok(dst)
@@ -842,10 +1058,14 @@ pub enum BitmapFormat {
 
 #[cfg(test)]
 mod tests {
-  use crate::bitmap::{BitmapData, MaskData, MaskDataDecodeError, StrikesKind};
+  use crate::bitmap::{
+    BitmapData, BitmapGlyph, BitmapStrike, BitmapStrikes, MaskData, MaskDataDecodeError,
+    StrikesKind,
+  };
   use crate::prelude::Size;
   use crate::{GlyphId, MetadataProvider};
   use console_core_font_reading::FontRef;
+  use console_core_never::Never;
 
   #[test]
   fn cbdt_metadata() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
@@ -905,36 +1125,34 @@ mod tests {
     ::core::result::Result::Ok(())
   }
 
-  #[test]
-  fn cbdt_glyph_metrics() -> ::core::result::Result<(), &'static str> {
-    let font = FontRef::new(console_core_font_fixtures::CBDT)
-      .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
-    let strike_0 = match font.bitmap_strikes().get(0) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
+  fn expect_some_strike<'a>(
+    found: Result<Option<BitmapStrike<'a>>, Never>,
+  ) -> Result<BitmapStrike<'a>, console_core_font_reading::ReadError> {
+    match found {
+      Ok(Some(read_value)) => Ok(read_value),
+      Ok(None) => Err(console_core_font_reading::ReadError::MalformedData(
+        "missing bitmap fixture entry",
+      )),
+    }
+  }
 
-    let zero = match strike_0.get({
-      let Ok(value) = GlyphId::new(0);
-      value
-    }) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
+  fn expect_some_glyph<'a>(
+    found: Result<Option<BitmapGlyph<'a>>, Never>,
+  ) -> Result<BitmapGlyph<'a>, console_core_font_reading::ReadError> {
+    match found {
+      Ok(Some(read_value)) => Ok(read_value),
+      Ok(None) => Err(console_core_font_reading::ReadError::MalformedData(
+        "missing bitmap fixture entry",
+      )),
+    }
+  }
+
+  #[test]
+  fn cbdt_glyph_metrics() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::CBDT)?;
+    let strike_0 = expect_some_strike(font.bitmap_strikes().get(0))?;
+    let Ok(glyph_0) = GlyphId::new(0);
+    let zero = expect_some_glyph(strike_0.get(glyph_0))?;
     assert_eq!(zero.width, 11);
     assert_eq!(zero.height, 13);
     assert_eq!(zero.bearing_x.0, 0.0);
@@ -943,32 +1161,9 @@ mod tests {
     assert_eq!(zero.inner_bearing_y.0, 13.0);
     assert_eq!(zero.advance, Some(crate::instance::Pixels(12.0)));
 
-    let strike_1 = match font.bitmap_strikes().get(1) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
-
-    let zero_2 = match strike_1.get({
-      let Ok(value) = GlyphId::new(2);
-      value
-    }) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
+    let strike_1 = expect_some_strike(font.bitmap_strikes().get(1))?;
+    let Ok(glyph_2) = GlyphId::new(2);
+    let zero_2 = expect_some_glyph(strike_1.get(glyph_2))?;
     assert_eq!(zero_2.width, 39);
     assert_eq!(zero_2.height, 52);
     assert_eq!(zero_2.bearing_x.0, 0.0);
@@ -979,98 +1174,29 @@ mod tests {
     ::core::result::Result::Ok(())
   }
 
+  fn selected_cbdt_glyph<'a>(
+    strikes: &BitmapStrikes<'a>,
+    size: Size,
+  ) -> Result<BitmapGlyph<'a>, console_core_font_reading::ReadError> {
+    let Ok(glyph_id) = GlyphId::new(2);
+    expect_some_glyph(strikes.glyph_for_size(size, glyph_id))
+  }
+
   #[test]
-  fn cbdt_glyph_selection() -> ::core::result::Result<(), &'static str> {
-    let font = FontRef::new(console_core_font_fixtures::CBDT)
-      .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
+  fn cbdt_glyph_selection() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::CBDT)?;
     let strikes = font.bitmap_strikes();
-
-    let g1 = match strikes.glyph_for_size(
-      {
-        let Ok(explicit_value) = Size::new(12.0);
-        explicit_value
-      },
-      {
-        let Ok(value) = GlyphId::new(2);
-        value
-      },
-    ) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
+    let Ok(size_12) = Size::new(12.0);
+    let g1 = selected_cbdt_glyph(&strikes, size_12)?;
     assert_eq!(g1.ppem_x.0, 16.0);
-
-    let g2 = match strikes.glyph_for_size(
-      {
-        let Ok(explicit_value) = Size::new(17.0);
-        explicit_value
-      },
-      {
-        let Ok(value) = GlyphId::new(2);
-        value
-      },
-    ) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
+    let Ok(size_17) = Size::new(17.0);
+    let g2 = selected_cbdt_glyph(&strikes, size_17)?;
     assert_eq!(g2.ppem_x.0, 64.0);
-
-    let g3 = match strikes.glyph_for_size(
-      {
-        let Ok(explicit_value) = Size::new(60.0);
-        explicit_value
-      },
-      {
-        let Ok(value) = GlyphId::new(2);
-        value
-      },
-    ) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
+    let Ok(size_60) = Size::new(60.0);
+    let g3 = selected_cbdt_glyph(&strikes, size_60)?;
     assert_eq!(g3.ppem_x.0, 64.0);
-
-    let g4 = match strikes.glyph_for_size(
-      {
-        let Ok(explicit_value) = Size::unscaled();
-        explicit_value
-      },
-      {
-        let Ok(value) = GlyphId::new(2);
-        value
-      },
-    ) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
+    let Ok(unscaled) = Size::unscaled();
+    let g4 = selected_cbdt_glyph(&strikes, unscaled)?;
     assert_eq!(g4.ppem_x.0, 128.0);
     ::core::result::Result::Ok(())
   }

@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-er")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -32,8 +33,8 @@ fn render(body: &str, html_labels: bool) -> (serde_json::Value, String) {
 
 fn text(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect()
 }
 
@@ -143,9 +144,9 @@ fn er_attribute_free_entity_uses_draw_rect_generic_source_semantics() {
             } else {
                 let rows = terminal
                     .descendants()
-                    .filter(|node| {
-                        node.has_tag_name("tspan")
-                            && node
+                    .reject(|node| {
+                        !node.has_tag_name("tspan")
+                            || !node
                                 .parent()
                                 .is_some_and(|parent| parent.has_tag_name("text"))
                     })
@@ -191,7 +192,7 @@ fn er_html_entity_name_preserves_source_depth_and_real_breaks() {
         assert_eq!(text(name), expected, "{label}");
         assert_eq!(
             name.descendants()
-                .filter(|node| node.has_tag_name("br"))
+                .reject(|node| !node.has_tag_name("br"))
                 .count(),
             breaks,
             "{label}"
@@ -242,7 +243,7 @@ fn er_svg_relationship_measures_emitted_rows_and_background() {
         );
         let rows = edge
             .descendants()
-            .filter(|node| has_class(*node, "text-outer-tspan"))
+            .reject(|node| !has_class(*node, "text-outer-tspan"))
             .map(text)
             .collect::<Vec<_>>();
         assert_eq!(rows, expected_rows, "{label}");

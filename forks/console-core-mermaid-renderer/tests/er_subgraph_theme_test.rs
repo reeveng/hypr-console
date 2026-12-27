@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::diagram_theme::{
     CanvasPaint, DiagramThemeCompiler, DiagramThemeSpec, FontStack, ThemePortabilityRequirement,
@@ -118,7 +119,7 @@ style Shared stroke-width:7px
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid SVG");
     let clusters: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("cluster first"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("cluster first"))
         .collect();
     assert!(
         !clusters.is_empty(),
@@ -145,8 +146,8 @@ style Shared stroke-width:7px
         assert_eq!(text.attribute("style"), Some("fill:#778899 !important"));
         let title: String = text
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect();
         assert!(title.contains("First"), "{title}");
         assert!(!title.contains("Last"), "{title}");

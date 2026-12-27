@@ -1,6 +1,6 @@
 # Desktop session ends after 30 minutes awake
 
-Fixed in source · Pending release and device verification · Risk of losing unsaved work
+Fixed in source. Release and device verification are pending. Unsaved work may be lost.
 
 The Legion Go was updated from Console 0.1.18 (`6125f3eb`) to 0.1.39
 (`6907eb24`) on December 19, 2026. A user who stays signed in for 30
@@ -34,7 +34,7 @@ In 0.1.18, `BoundToParent::wait` called `Child::wait`. Release 0.1.25
 (`0ef63651`) applied the 30-minute command deadline to that wait.
 In 0.1.39 both `desktop` and the worker supervising the session use it in
 [`login-window.rs`](../../crates/console-login-window/src/bin/login-window.rs).
-[`BoundToParent::wait`](../../crates/console-operating-system-process-supervision-linux/src/lib.rs)
+[`BoundToParent::wait`](../../crates/console-operating-system-linux-process-supervision/src/lib.rs)
 uses [`COMMAND_TIMEOUT`](../../crates/console-operating-system-processes/src/commands.rs).
 On timeout the error unwinds supervision and the owning handle cleans up
 its child. A healthy desktop can therefore be terminated on schedule.

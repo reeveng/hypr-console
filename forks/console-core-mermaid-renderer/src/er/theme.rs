@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -189,8 +191,8 @@ fn compile_er_source_style<'a>(
 ) -> ErEntitySourceStyle {
     let mut seen_classes = BTreeSet::<&str>::new();
     let class_defs = class_names
-        .filter(|class_name| seen_classes.insert(*class_name))
-        .filter_map(|class_name| classes.get(class_name))
+        .reject(|class_name| !seen_classes.insert(*class_name))
+        .flat_map(|class_name| classes.get(class_name))
         .collect::<Vec<_>>();
     let mut rect_map = BTreeMap::<String, ErStyleDeclaration>::new();
     let mut text_map = BTreeMap::<String, ErStyleDeclaration>::new();
@@ -273,7 +275,7 @@ fn charge_er_subgraph_class_style_work(
     let mut seen_classes = BTreeSet::new();
 
     for class_name in class_names {
-        work_meter.charge(1usize.saturating_add(class_name.len()))?;
+        work_meter.charge(1usize.within_limits_add(class_name.len()))?;
 
         if !seen_classes.insert(class_name.as_str()) {
             continue;
@@ -283,7 +285,7 @@ fn charge_er_subgraph_class_style_work(
             match classes.get(class_name) {
                 Some(class) => {
                     for raw in class.styles.iter().chain(&class.text_styles) {
-                        work_meter.charge(1usize.saturating_add(raw.len()))?;
+                        work_meter.charge(1usize.within_limits_add(raw.len()))?;
                     }
                 },
                 ::core::option::Option::None => {},
@@ -337,7 +339,7 @@ fn ordered_declarations(
 ) -> Vec<ErStyleDeclaration> {
     properties
         .iter()
-        .filter_map(|property| declarations.get(*property).cloned())
+        .flat_map(|property| declarations.get(*property).cloned())
         .collect()
 }
 
@@ -416,14 +418,14 @@ impl ErEntityThemePlan {
         let visible_entity_ids = theme
             .into_iter()
             .flat_map(|_| layout.nodes.iter())
-            .filter(|node| !node.is_cluster)
+            .reject(|node| node.is_cluster)
             .map(|node| node.id.as_str())
             .collect::<BTreeSet<_>>();
         let entity_terminal_occurrences = theme
             .into_iter()
             .flat_map(|_| model.entities.values())
             .enumerate()
-            .filter(|(_, entity)| visible_entity_ids.contains(entity.id.as_str()))
+            .reject(|(_, entity)| !visible_entity_ids.contains(entity.id.as_str()))
             .map(|(index, _)| (::core::primitive::usize::wrapping_add(index, 1), ThemeVariant::Default))
             .collect::<Vec<_>>();
         let entity_count = entity_terminal_occurrences.len();
@@ -455,10 +457,10 @@ impl ErEntityThemePlan {
                 continue;
             }
 
-            work_meter.charge(1usize.saturating_add(subgraph.title.len()))?;
+            work_meter.charge(1usize.within_limits_add(subgraph.title.len()))?;
 
             for raw in &subgraph.css_styles {
-                work_meter.charge(1usize.saturating_add(raw.len()))?;
+                work_meter.charge(1usize.within_limits_add(raw.len()))?;
             }
 
             charge_er_subgraph_class_style_work(&subgraph.classes, &model.classes, work_meter)?;
@@ -514,7 +516,7 @@ impl ErEntityThemePlan {
         if needs_text_terminal_evidence
             && let Some(title) = diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         {
             insert_text_terminal(
                 &mut text_terminals,
@@ -593,7 +595,7 @@ impl ErEntityThemePlan {
             .any(ErEntitySourceStyle::owns_text_font_size);
         let diagram_title_2 = diagram_title
             .map(str::trim)
-            .filter(|title| !title.is_empty());
+            .reject(|title| title.is_empty());
         let has_visible_typography =
             text_terminals.keys().any(visible_text_terminal) || diagram_title_2.is_some();
         let has_visible_base_typography = text_terminals.iter().any(|(terminal_id, terminal)| {
@@ -1138,7 +1140,7 @@ impl ErEntityThemePlan {
     fn text_terminal_visual(&self, id: &ErTextTerminalId) -> Option<&visual::ErTextVisual> {
         self.text_terminals
             .get(id)
-            .filter(|terminal| terminal.paint.is_some())
+            .reject(|terminal| terminal.paint.is_none())
             .map(|terminal| &terminal.visual)
     }
 
@@ -1510,7 +1512,7 @@ fn table_occurrence_count(
             variant: Some(variant @ (ThemeVariant::Odd | ThemeVariant::Even)),
         } => table_rows
             .keys()
-            .filter(|terminal| terminal.variant() == variant)
+            .reject(|terminal| terminal.variant() != variant)
             .count(),
         FamilyThemeSelectorShape::Static { variant: Some(_) }
         | FamilyThemeSelectorShape::Ordinal { .. } => table_rows.len(),

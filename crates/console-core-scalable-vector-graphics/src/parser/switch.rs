@@ -59,14 +59,16 @@ pub(crate) fn convert(
   };
 
   let Ok(convert_group) = converter::convert_group(
-    node,
+    converter::GroupCall {
+      node,
+      requirement: converter::GroupRequirement::AsNeeded,
+      collect_children: &|cache_2, g| {
+        let Ok(()) = converter::convert_element(child, state, cache_2, g);
+      },
+    },
     state,
-    converter::GroupRequirement::AsNeeded,
     cache,
     parent,
-    &|cache_2, g| {
-      let Ok(()) = converter::convert_element(child, state, cache_2, g);
-    },
   );
 
   match convert_group {
@@ -83,26 +85,59 @@ pub(crate) fn is_condition_passed(
   node: SvgNode,
   opt: &Options,
 ) -> core::result::Result<crate::IsConditionPassedAnswer, console_core_never::Never> {
-  use crate::{IsConditionPassedAnswer, IsValidSysLangAnswer, NodeMatch, Presence};
+  match element_condition(node) {
+    Ok(Some(answer)) => return Ok(answer),
+    Ok(None) => {}
+  }
+
+  match feature_condition(node) {
+    Ok(Some(answer)) => Ok(answer),
+    Ok(None) => language_condition(node, opt),
+  }
+}
+
+fn element_condition(
+  node: SvgNode,
+) -> Result<Option<crate::IsConditionPassedAnswer>, console_core_never::Never> {
+  use crate::{IsConditionPassedAnswer, NodeMatch};
 
   match node.is_element() {
-    Ok(NodeMatch::Matches) => {}
-    Ok(NodeMatch::Different) => return Ok(IsConditionPassedAnswer::No),
+    Ok(NodeMatch::Matches) => Ok(None),
+    Ok(NodeMatch::Different) => Ok(Some(IsConditionPassedAnswer::No)),
   }
+}
+
+fn feature_condition(
+  node: SvgNode,
+) -> Result<Option<crate::IsConditionPassedAnswer>, console_core_never::Never> {
+  use crate::{IsConditionPassedAnswer, Presence};
 
   match node.has_attribute(AId::RequiredExtensions) {
-    Ok(Presence::Present) => return Ok(IsConditionPassedAnswer::No),
-    Ok(Presence::Absent) => {}
+    Ok(Presence::Present) => Ok(Some(IsConditionPassedAnswer::No)),
+    Ok(Presence::Absent) => unsupported_feature(node),
   }
+}
+
+fn unsupported_feature(
+  node: SvgNode,
+) -> Result<Option<crate::IsConditionPassedAnswer>, console_core_never::Never> {
+  use crate::{IsConditionPassedAnswer, Presence};
 
   let Ok(features) = node.attribute::<&str>(AId::RequiredFeatures);
   let unsupported =
     features.and_then(|list| list.split(' ').find(|feature| !FEATURES.contains(feature)));
 
   match Presence::from(unsupported.is_some()) {
-    Presence::Present => return Ok(IsConditionPassedAnswer::No),
-    Presence::Absent => {}
+    Presence::Present => Ok(Some(IsConditionPassedAnswer::No)),
+    Presence::Absent => Ok(None),
   }
+}
+
+fn language_condition(
+  node: SvgNode,
+  opt: &Options,
+) -> Result<crate::IsConditionPassedAnswer, console_core_never::Never> {
+  use crate::{IsConditionPassedAnswer, IsValidSysLangAnswer};
 
   match is_valid_sys_lang(node, opt) {
     Ok(IsValidSysLangAnswer::Yes) => Ok(IsConditionPassedAnswer::Yes),
@@ -114,31 +149,59 @@ fn is_valid_sys_lang(
   node: SvgNode,
   opt: &Options,
 ) -> Result<crate::IsValidSysLangAnswer, console_core_never::Never> {
-  use crate::{IsValidSysLangAnswer, Presence};
+  use crate::IsValidSysLangAnswer;
 
   let Ok(authored) = node.attribute::<&str>(AId::SystemLanguage);
-  let list = match authored {
-    Some(languages) => languages,
-    None => return Ok(IsValidSysLangAnswer::Yes),
-  };
+
+  match authored {
+    Some(languages) => language_list_accepted(languages, opt),
+    None => Ok(IsValidSysLangAnswer::Yes),
+  }
+}
+
+fn language_list_accepted(
+  list: &str,
+  opt: &Options,
+) -> Result<crate::IsValidSysLangAnswer, console_core_never::Never> {
+  use crate::IsValidSysLangAnswer;
+
   let configured: std::collections::HashSet<_> =
     opt.languages.iter().map(String::as_str).collect();
 
   for language in list.split(',').map(str::trim) {
-    match Presence::from(configured.contains(language)) {
-      Presence::Present => return Ok(IsValidSysLangAnswer::Yes),
-      Presence::Absent => {}
-    }
-
-    let prefix = language
-      .split_once('-')
-      .and_then(|(prefix, _)| configured.get(prefix));
-
-    match Presence::from(prefix.is_some()) {
-      Presence::Present => return Ok(IsValidSysLangAnswer::Yes),
-      Presence::Absent => {}
+    match language_configured(language, &configured) {
+      Ok(IsValidSysLangAnswer::Yes) => return Ok(IsValidSysLangAnswer::Yes),
+      Ok(IsValidSysLangAnswer::No) => {}
     }
   }
 
   Ok(IsValidSysLangAnswer::No)
+}
+
+fn language_configured(
+  language: &str,
+  configured: &std::collections::HashSet<&str>,
+) -> Result<crate::IsValidSysLangAnswer, console_core_never::Never> {
+  use crate::{IsValidSysLangAnswer, Presence};
+
+  match Presence::from(configured.contains(language)) {
+    Presence::Present => Ok(IsValidSysLangAnswer::Yes),
+    Presence::Absent => language_prefix_configured(language, configured),
+  }
+}
+
+fn language_prefix_configured(
+  language: &str,
+  configured: &std::collections::HashSet<&str>,
+) -> Result<crate::IsValidSysLangAnswer, console_core_never::Never> {
+  use crate::{IsValidSysLangAnswer, Presence};
+
+  let prefix = language
+    .split_once('-')
+    .and_then(|(prefix, _)| configured.get(prefix));
+
+  match Presence::from(prefix.is_some()) {
+    Presence::Present => Ok(IsValidSysLangAnswer::Yes),
+    Presence::Absent => Ok(IsValidSysLangAnswer::No),
+  }
 }

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -121,7 +123,7 @@ impl C4ClusterThemePlan {
     ) -> Result<Self, OperationWorkError> {
         let explicit_boundaries = boundaries
             .iter()
-            .filter(|boundary| boundary.alias != "global")
+            .reject(|boundary| boundary.alias == "global")
             .collect::<Vec<_>>();
         let explicit_boundary_count = explicit_boundaries.len();
 
@@ -148,9 +150,9 @@ impl C4ClusterThemePlan {
         let direct_static_radius_rule = static_style
             .radius_resolution()
             .winner()
-            .filter(|origin| {
+            .reject(|origin| {
                 theme_2.rule_facet_disposition(origin.rule_index(), FamilyThemeRuleFacet::Radius)
-                    == Some(FamilyThemeDisposition::TypedAdapter)
+                    != Some(FamilyThemeDisposition::TypedAdapter)
             })
             .map(|origin| origin.rule_index());
         let static_fill_candidate = typed_paint(
@@ -440,7 +442,7 @@ impl C4ClusterThemePlan {
     ) -> Self {
         let boundaries_2 = boundaries
             .iter()
-            .filter(|boundary| boundary.alias != "global")
+            .reject(|boundary| boundary.alias == "global")
             .map(|boundary| C4BoundaryTerminalExpectation::baseline(boundary, config))
             .map(|expectation| (expectation.alias.clone(), expectation))
             .collect::<BTreeMap<_, _>>();
@@ -582,7 +584,7 @@ fn paint_expectation(
     occurrence_winner: Option<usize>,
 ) -> (C4BoundaryPaintExpectation, Option<usize>) {
     let typed_winner =
-        typed_candidate.filter(|candidate| occurrence_winner == Some(candidate.rule_index));
+        typed_candidate.reject(|candidate| occurrence_winner != Some(candidate.rule_index));
 
     match source_token {
         Some(source_token_2) => {
@@ -709,7 +711,7 @@ impl C4ClusterThemeReceipt {
             return;
         }
 
-        self.next_boundary_ordinal = self.next_boundary_ordinal.saturating_add(1);
+        self.next_boundary_ordinal = self.next_boundary_ordinal.within_limits_add(1);
 
         let Some(expectation) = self.expectations.get(boundary_alias) else {
             self.terminals_match = false;

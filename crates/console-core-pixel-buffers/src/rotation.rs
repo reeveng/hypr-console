@@ -1,5 +1,6 @@
 //! Copy a rectangle of packed four-byte pixels through an orthogonal rotation.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{BYTES_PER_PIXEL, RowLayout, RowLayoutError};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
@@ -43,8 +44,8 @@ pub fn copy_rotated_region(
     (1.., 1..) => {}
   }
 
-  let stride = u64::from(size.width).saturating_mul(u64::from(BYTES_PER_PIXEL));
-  let step = i64::from(size.width).saturating_mul(i64::from(BYTES_PER_PIXEL));
+  let stride = u64::from(size.width).within_limits_multiply(u64::from(BYTES_PER_PIXEL));
+  let step = i64::from(size.width).within_limits_multiply(i64::from(BYTES_PER_PIXEL));
   let source_layout = RowLayout::new(
     Size {
       width: stride,
@@ -83,12 +84,12 @@ pub fn copy_rotated_region(
 fn region_layout(area: Rectangle<u32>, stride: u32) -> Result<RowLayout, RowLayoutError> {
   let bytes = u64::from(BYTES_PER_PIXEL);
   let offset = u64::from(area.origin.y)
-    .saturating_mul(u64::from(stride))
-    .saturating_add(u64::from(area.origin.x).saturating_mul(bytes));
+    .within_limits_multiply(u64::from(stride))
+    .within_limits_add(u64::from(area.origin.x).within_limits_multiply(bytes));
 
   RowLayout::new(
     Size {
-      width: u64::from(area.size.width).saturating_mul(bytes),
+      width: u64::from(area.size.width).within_limits_multiply(bytes),
       height: u64::from(area.size.height),
     },
     offset,
@@ -108,7 +109,7 @@ impl PictureRows<'_> {
     let Ok(top) = index(self.area.origin.y);
     let Ok(height) = index(self.area.size.height);
     let Ok(left) = index(self.area.origin.x);
-    let Ok(right) = index(self.area.origin.x.saturating_add(self.area.size.width));
+    let Ok(right) = index(self.area.origin.x.within_limits_add(self.area.size.width));
 
     Ok(
       self
@@ -116,7 +117,7 @@ impl PictureRows<'_> {
         .chunks_exact(stride.max(1))
         .skip(top)
         .take(height)
-        .filter_map(move |row| row.get(left..right)),
+        .flat_map(move |row| row.get(left..right)),
     )
   }
 }
@@ -166,6 +167,7 @@ fn copy_rows(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use alloc::vec;
   use alloc::vec::Vec;
@@ -199,16 +201,16 @@ mod tests {
       let area = Rectangle {
         origin: Point { x: 1, y: 2 },
         size: Size {
-          width: size.width.saturating_sub(1),
-          height: size.height.saturating_sub(2),
+          width: size.width.within_limits_subtract(1),
+          height: size.height.within_limits_subtract(2),
         },
       };
-      let picture: Vec<u8> = (0..size.width.saturating_mul(size.height))
+      let picture: Vec<u8> = (0..size.width.within_limits_multiply(size.height))
         .flat_map(u32::to_le_bytes)
         .collect();
       let bytes = stride
-        .saturating_mul(panel.height.saturating_sub(1))
-        .saturating_add(panel.width.saturating_mul(BYTES_PER_PIXEL));
+        .within_limits_multiply(panel.height.within_limits_subtract(1))
+        .within_limits_add(panel.width.within_limits_multiply(BYTES_PER_PIXEL));
       let Ok(length) = index(bytes);
       let mut pixels = vec![0x5a; length];
       let mut expected = pixels.clone();
@@ -220,13 +222,13 @@ mod tests {
         match containment {
           Containment::Inside => {
             let start = y
-              .saturating_mul(stride)
-              .saturating_add(x.saturating_mul(BYTES_PER_PIXEL));
+              .within_limits_multiply(stride)
+              .within_limits_add(x.within_limits_multiply(BYTES_PER_PIXEL));
             let Ok(first) = index(start);
             let sample = at
               .y
-              .saturating_mul(size.width)
-              .saturating_add(at.x)
+              .within_limits_multiply(size.width)
+              .within_limits_add(at.x)
               .to_le_bytes();
             let pixel = expected
               .get_mut(first..)
@@ -295,11 +297,11 @@ fn transpose(
   turn: QuarterTurn,
 ) -> Result<(), RowLayoutError> {
   let stride = target.stride;
-  let top = u64::from(area.origin.y).saturating_mul(u64::from(stride));
-  let length = u64::from(area.size.height).saturating_mul(u64::from(stride));
+  let top = u64::from(area.origin.y).within_limits_multiply(u64::from(stride));
+  let length = u64::from(area.size.height).within_limits_multiply(u64::from(stride));
   let Ok(start) = index(top);
   let Ok(available) = fixed_index(target.bytes.len());
-  let Ok(limit) = index(top.saturating_add(length).min(available));
+  let Ok(limit) = index(top.within_limits_add(length).min(available));
   let output = target
     .bytes
     .get_mut(start..limit)
@@ -340,7 +342,7 @@ fn transpose_rows<Element>(
   #[doc = "Two strips span the handheld panel’s 2560 rows."]
   const ROWS_PER_STRIP: u64 = 1280;
   let Ok(pitch) = index(grid.stride);
-  let Ok(strip_length) = index(u64::from(grid.stride).saturating_mul(ROWS_PER_STRIP));
+  let Ok(strip_length) = index(u64::from(grid.stride).within_limits_multiply(ROWS_PER_STRIP));
   let source_width = u64::from(source.area.size.width);
   let source_height = u64::from(source.area.size.height);
   let left = u64::from(grid.left);
@@ -349,12 +351,12 @@ fn transpose_rows<Element>(
 
   for (strip_number, strip_rows) in strips.enumerate() {
     let Ok(strip) = fixed_index(strip_number);
-    let first = strip.saturating_mul(ROWS_PER_STRIP);
+    let first = strip.within_limits_multiply(ROWS_PER_STRIP);
     let Ok(row_count) = fixed_index(strip_rows.len().div_ceil(pitch.max(1)));
-    let after = first.saturating_add(row_count);
+    let after = first.within_limits_add(row_count);
     let Ok(span) = indices(match turn {
       QuarterTurn::Clockwise => {
-        source_width.saturating_sub(after)..source_width.saturating_sub(first)
+        source_width.within_limits_subtract(after)..source_width.within_limits_subtract(first)
       }
       QuarterTurn::Counterclockwise => first..after,
     });
@@ -367,35 +369,35 @@ fn transpose_rows<Element>(
       let b = rows.next().flatten().ok_or(RowLayoutError::Bounds)?;
       let c = rows.next().flatten().ok_or(RowLayoutError::Bounds)?;
       let d = rows.next().flatten().ok_or(RowLayoutError::Bounds)?;
-      let first_column = group.saturating_mul(4);
+      let first_column = group.within_limits_multiply(4);
       let columns = strip_rows.chunks_mut(pitch.max(1)).map(pixels);
 
       match turn {
         QuarterTurn::Clockwise => {
           copy_four_columns(
             columns.rev(),
-            left.saturating_add(first_column),
+            left.within_limits_add(first_column),
             [a, b, c, d],
           )?;
         }
         QuarterTurn::Counterclockwise => {
-          let offset = source_height.saturating_sub(4).saturating_sub(first_column);
-          copy_four_columns(columns, left.saturating_add(offset), [d, c, b, a])?;
+          let offset = source_height.within_limits_subtract(4).within_limits_subtract(first_column);
+          copy_four_columns(columns, left.within_limits_add(offset), [d, c, b, a])?;
         }
       }
     }
 
-    for (source_row, row) in (groups.saturating_mul(4)..).zip(rows) {
+    for (source_row, row) in (groups.within_limits_multiply(4)..).zip(rows) {
       let samples = row.ok_or(RowLayoutError::Bounds)?;
       let columns = strip_rows.chunks_mut(pitch.max(1)).map(pixels);
 
       match turn {
         QuarterTurn::Clockwise => {
-          copy_column(columns.rev(), left.saturating_add(source_row), samples)?;
+          copy_column(columns.rev(), left.within_limits_add(source_row), samples)?;
         }
         QuarterTurn::Counterclockwise => {
           let column =
-            left.saturating_add(source_height.saturating_sub(1).saturating_sub(source_row));
+            left.within_limits_add(source_height.within_limits_subtract(1).within_limits_subtract(source_row));
           copy_column(columns, column, samples)?;
         }
       }

@@ -664,17 +664,39 @@ impl<V: PartialEq> Map<V> {
     fn get(&self, key: &str) -> Result<Option<&V>, console_core_never::Never> {
         let Ok(digest) = hash(key, self.key);
         let Ok((bucket, f1, f2)) = split(digest);
+        let displacement = match self.bucket_displacement(bucket) {
+            Ok(None) => return Ok(None),
+            Ok(Some(displacement)) => displacement,
+        };
+
+        let (d1, d2) = displacement;
+
+        self.entry_at(key, DisplaceArguments { f1, f2, d1, d2 })
+    }
+
+    fn bucket_displacement(
+        &self,
+        bucket: u32,
+    ) -> Result<Option<(u32, u32)>, console_core_never::Never> {
         let Ok(bucket_count) = console_core_number_conversion::fixed_index(self.disps.len());
         let index = match u64::from(bucket).checked_rem(bucket_count) {
             Some(index) => index,
             None => return Ok(None),
         };
         let Ok(bucket_index) = console_core_number_conversion::index(index);
-        let (d1, d2) = match self.disps.get(bucket_index) {
-            Some(&displacement) => displacement,
-            None => return Ok(None),
-        };
-        let Ok(displaced) = displace(DisplaceArguments { f1, f2, d1, d2 });
+
+        Ok(match self.disps.get(bucket_index) {
+            Some(&displacement) => Some(displacement),
+            None => None,
+        })
+    }
+
+    fn entry_at(
+        &self,
+        key: &str,
+        coordinates: DisplaceArguments,
+    ) -> Result<Option<&V>, console_core_never::Never> {
+        let Ok(displaced) = displace(coordinates);
         let Ok(entry_count) = console_core_number_conversion::fixed_index(self.entries.len());
         let table_index = match u64::from(displaced).checked_rem(entry_count) {
             Some(index_2) => index_2,
@@ -682,13 +704,7 @@ impl<V: PartialEq> Map<V> {
         };
         let Ok(entry_index) = console_core_number_conversion::index(table_index);
 
-        match self.entries.get(entry_index) {
-            Some((name, value)) => match (*name).cmp(key) {
-                core::cmp::Ordering::Equal => Ok(Some(value)),
-                core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Ok(None),
-            },
-            None => Ok(None),
-        }
+        named_entry(self.entries.get(entry_index), key)
     }
 
     fn key(&self, value: &V) -> Result<&'static str, console_core_never::Never> {
@@ -700,6 +716,19 @@ impl<V: PartialEq> Map<V> {
                 Ok("")
             }
         }
+    }
+}
+
+fn named_entry<'a, V>(
+    entry: Option<&'a (&'static str, V)>,
+    key: &str,
+) -> Result<Option<&'a V>, console_core_never::Never> {
+    match entry {
+        Some((name, value)) => match (*name).cmp(key) {
+            core::cmp::Ordering::Equal => Ok(Some(value)),
+            core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Ok(None),
+        },
+        None => Ok(None),
     }
 }
 

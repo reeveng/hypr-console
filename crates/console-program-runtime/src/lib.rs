@@ -37,7 +37,7 @@ extern crate std;
 pub mod background_job;
 #[cfg(feature = "programs")]
 pub mod commands;
-pub mod configuration;
+pub use console_program_contract::configuration;
 #[cfg(feature = "programs")]
 pub mod execution;
 pub mod installation;

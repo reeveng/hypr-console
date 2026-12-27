@@ -1,6 +1,7 @@
 //! A scoped retry exercised by the UEFI boot test.
 
-use console_core_time::Duration;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_time::{Duration, DurationArithmetic};
 use core::cell::Cell;
 use core::fmt;
 use core::ops::ControlFlow;
@@ -29,7 +30,7 @@ pub(crate) fn run() -> Result<(), UnexpectedRetry> {
   let elapsed = Cell::new(Duration::ZERO);
   let released = Cell::new(0_u8);
   let Ok(spaced) = Schedule::spaced(DELAY);
-  let Ok(schedule) = spaced.up_to(DELAY.saturating_mul(2));
+  let Ok(schedule) = spaced.up_to(DELAY.within_limits_multiply(2));
   let result = console_core_effect::retry_scheduled(
     schedule,
     &mut (),
@@ -44,7 +45,7 @@ pub(crate) fn run() -> Result<(), UnexpectedRetry> {
     },
     || Ok(elapsed.get()),
     |(), delay| {
-      elapsed.set(elapsed.get().saturating_add(delay));
+      elapsed.set(elapsed.get().within_limits_add(delay));
 
       ControlFlow::Continue(())
     },
@@ -57,18 +58,11 @@ pub(crate) fn run() -> Result<(), UnexpectedRetry> {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the attempt returns the layer's typed exit"
-  )
-)]
 fn once(unit: &mut (), attempt: &Cell<Attempt>, released: &Cell<u8>) -> Exit<(), Attempt> {
   let Ok(layer) = Layer::scoped(
     |_: &mut ()| Ok(attempt.replace(Attempt::Available)),
     |_, _: &Exit<(), Attempt>| {
-      released.set(released.get().saturating_add(1));
+      released.set(released.get().within_limits_add(1));
 
       Ok(())
     },

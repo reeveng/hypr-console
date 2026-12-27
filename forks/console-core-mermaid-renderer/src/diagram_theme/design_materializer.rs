@@ -1,5 +1,6 @@
 //! Typed, bounded authoring resolution. Rendering continues to consume concrete specifications.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -249,7 +250,7 @@ fn materialize(
         .transpose()?;
     let used_effects = styles
         .iter()
-        .filter_map(|entry| match entry {
+        .flat_map(|entry| match entry {
             ThemeRuleSetWireV1::Rule {
                 style:
                     ThemeStylePatchWireV1 {
@@ -299,7 +300,7 @@ fn charge_encoded(
 ) -> Result<()> {
     let bytes = super::definition_admission::measure_typed_input_encoded_bytes(resources, value)
         .map_err(encoding_error)?;
-    let next = total.saturating_add(bytes);
+    let next = total.within_limits_add(bytes);
     resources
         .check_theme_encoded_bytes(next)
         .map_err(super::definition_admission::encoded_bytes_contract_error)?;

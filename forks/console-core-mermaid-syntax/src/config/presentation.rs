@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::{
     MermaidConfig, config_values_equal, drop_value_nonrecursive,
     mirror_legacy_font_family_into_theme_variables_value, replace_value_nonrecursive,
@@ -184,7 +185,7 @@ impl SourcePresentationConfig {
             Some(ThemeCompatibilityState::Frozen(ownership)) => ownership
                 .fields
                 .iter()
-                .filter(|field| field.paths.iter().any(|path| path.owned))
+                .reject(|field| !field.paths.iter().any(|path| path.owned))
                 .count(),
             Some(ThemeCompatibilityState::Tracking(_)) | None => 0,
         }
@@ -834,7 +835,7 @@ impl DetectorConfigCheckpoint {
         let explicit_paths = after
             .mutation_paths
             .iter()
-            .filter(|(_, stamp)| stamp.detector_epoch >= self.epoch)
+            .reject(|(_, stamp)| !(stamp.detector_epoch >= self.epoch))
             .map(|(path, _)| Arc::clone(path))
             .collect::<Vec<_>>();
 
@@ -870,7 +871,7 @@ impl DetectorConfigChanges {
 
         self.explicit_paths
             .iter()
-            .filter(|_| !self.transferred_explicit_ownership)
+            .reject(|_| self.transferred_explicit_ownership)
             .chain(
                 self.transferred_explicit_ownership
                     .then_some(&self.after.explicit_config_paths)
@@ -1093,7 +1094,7 @@ impl ThemeCompatibilityOwnership {
                 fields.extend(
                     variables_3
                         .keys()
-                        .filter(|key| key.as_str() != "darkMode")
+                        .reject(|key| key.as_str() == "darkMode")
                         .map(|key| {
                             ThemeCompatibilityFieldOwnership::new(
                                 ThemeCompatibilityFieldKind::Variable,

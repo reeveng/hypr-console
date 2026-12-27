@@ -1,5 +1,6 @@
 //! Paint ownership for the fixed SVG vocabulary emitted by the compiled RaTeX backend.
 
+use console_core_iteration::reject::*;
 use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
 #[cfg(feature = "math")]
@@ -45,7 +46,7 @@ fn owned_property(name: &str) -> Option<&'static str> {
 }
 
 fn valid_property(name: &str, value: &str) -> bool {
-    let finite = || value.parse::<f64>().ok().filter(|value| value.is_finite());
+    let finite = || value.parse::<f64>().ok().reject(|value| !value.is_finite());
     match name {
         "fill" | "stroke" => {
             value == "none"
@@ -147,7 +148,7 @@ pub(super) fn render(
         items: display_list
             .items
             .iter()
-            .filter(|item| {
+            .reject(|item| {
                 let ratex_types::DisplayItem::GlyphPath {
                     x,
                     y,
@@ -157,13 +158,13 @@ pub(super) fn render(
                     ..
                 } = item
                 else {
-                    return false;
+                    return true;
                 };
                 let Some(font) = ratex_font::FontId::parse(font) else {
-                    return false;
+                    return true;
                 };
                 if ratex_font::get_char_metrics(font, *char_code).is_some() {
-                    return false;
+                    return true;
                 }
                 let character = ratex_font::katex_ttf_glyph_char(font, *char_code);
                 if let Some(metrics) = ratex_font::get_char_metrics(font, u32::from(character)) {
@@ -173,9 +174,9 @@ pub(super) fn render(
                         logical_bounds.x0 = logical_bounds.x0.min(*x);
                         logical_bounds.x1 = logical_bounds.x1.max(x + metrics.width * scale);
                     }
-                    return false;
+                    return true;
                 }
-                true
+                false
             })
             .cloned()
             .collect(),
@@ -210,7 +211,7 @@ fn fit_resolved_ink(
         (logical_bounds.x1 * UNITS_PER_EM).round(),
         (logical_bounds.y1 * UNITS_PER_EM).round(),
     );
-    for element in root.children().filter(|node| node.is_element()) {
+    for element in root.children().reject(|node| !node.is_element()) {
         let number = |key, default| -> Option<f64> {
             let value = element
                 .attribute(key)
@@ -309,6 +310,7 @@ fn own_primitive_paint(svg: &str) -> Option<String> {
 
 #[cfg(all(test, feature = "math"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     fn render_formula(latex: &str) -> RenderedFormula {
@@ -350,7 +352,7 @@ mod tests {
             let origin_y = viewport.next().unwrap();
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .map(|node| {
                     let path = kurbo::BezPath::from_svg(node.attribute("d").unwrap()).unwrap();
                     assert!(!path.is_empty());
@@ -452,7 +454,7 @@ mod tests {
             assert!(
                 document
                     .descendants()
-                    .filter(|node| node.has_tag_name("path"))
+                    .reject(|node| !node.has_tag_name("path"))
                     .any(|node| {
                         let path = kurbo::BezPath::from_svg(node.attribute("d").unwrap()).unwrap();
                         let bounds = path.bounding_box();
@@ -481,12 +483,12 @@ mod tests {
         let children: Vec<_> = after
             .root_element()
             .children()
-            .filter(|n| n.is_element())
+            .reject(|n| !n.is_element())
             .collect();
         for (original, sealed) in before
             .root_element()
             .children()
-            .filter(|n| n.is_element())
+            .reject(|n| !n.is_element())
             .zip(&children)
         {
             for attribute in original.attributes() {

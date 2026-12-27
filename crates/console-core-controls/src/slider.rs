@@ -25,6 +25,9 @@
 //! past either end holds at that end, and up or down off the row is still the
 //! level being moved, which is how a scrub has always behaved here.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::num::NonZeroU32;
 
 use console_core_geometry::{Point, Rectangle, Size};
@@ -57,15 +60,15 @@ enum Step {
 
 fn track(frame: Rectangle<i32>) -> Result<Track, Never> {
   let Ok(edges) = edges(frame);
-  let knob = edges.tall.saturating_mul(2).saturating_div(3);
-  let Ok(half_a_knob) = whole(knob.saturating_div(2));
-  let Ok(half_tall) = whole(edges.tall.saturating_div(2));
+  let knob = edges.tall.within_limits_multiply(2).within_limits_divide(3);
+  let Ok(half_a_knob) = whole(knob.within_limits_divide(2));
+  let Ok(half_tall) = whole(edges.tall.within_limits_divide(2));
 
   Ok(Track {
-    start: edges.left.saturating_add(half_a_knob),
-    span: edges.wide.saturating_sub(knob),
+    start: edges.left.within_limits_add(half_a_knob),
+    span: edges.wide.within_limits_subtract(knob),
     knob,
-    middle: edges.top.saturating_add(half_tall),
+    middle: edges.top.within_limits_add(half_tall),
   })
 }
 
@@ -87,8 +90,8 @@ impl Slider {
 
   fn stepped(self, step: Step) -> Result<Answer<Slider>, Never> {
     let went = match step {
-      Step::Less => self.at.saturating_sub(1),
-      Step::More => self.at.saturating_add(1).min(self.most.get()),
+      Step::Less => self.at.within_limits_subtract(1),
+      Step::More => self.at.within_limits_add(1).min(self.most.get()),
     };
     let Ok(now) = Slider::new(went, self.most);
 
@@ -98,16 +101,16 @@ impl Slider {
   fn landed(self, frame: Rectangle<i32>, at: Point<i32>) -> Result<Answer<Slider>, Never> {
     let Ok(track) = track(frame);
     let Ok(span) = whole(track.span);
-    let across = at.x.saturating_sub(track.start).clamp(0, span);
+    let across = at.x.within_limits_subtract(track.start).clamp(0, span);
     let Ok(along) = fitted::<i32, u64>(across);
     let most = u64::from(self.most.get());
     let room = u64::from(track.span);
     let doubled = along
-      .saturating_mul(most)
-      .saturating_mul(2)
-      .saturating_add(room);
+      .within_limits_multiply(most)
+      .within_limits_multiply(2)
+      .within_limits_add(room);
 
-    match doubled.checked_div(room.saturating_mul(2)) {
+    match doubled.checked_div(room.within_limits_multiply(2)) {
       Some(nearest) => {
         let Ok(step) = fitted::<u64, u32>(nearest);
         let Ok(now) = Slider::new(step, self.most);
@@ -143,29 +146,29 @@ impl Slider {
   }
 
   fn knob_across(self, track: Track) -> Result<i32, Never> {
-    let share = u64::from(self.at).saturating_mul(u64::from(track.span));
+    let share = u64::from(self.at).within_limits_multiply(u64::from(track.span));
     let divided = share.checked_div(u64::from(self.most.get()));
     let Ok(into) = fitted::<u64, i32>(match divided {
       Some(quotient) => quotient,
       None => 0,
     });
 
-    Ok(track.start.saturating_add(into))
+    Ok(track.start.within_limits_add(into))
   }
 
   pub fn shapes(self, frame: Rectangle<i32>, inks: Inks) -> Result<Vec<Shape>, Never> {
     let Ok(track) = track(frame);
     let Ok(edges) = edges(frame);
-    let thick = edges.tall.saturating_div(6).max(2);
-    let Ok(half_thick) = whole(thick.saturating_div(2));
+    let thick = edges.tall.within_limits_divide(6).max(2);
+    let Ok(half_thick) = whole(thick.within_limits_divide(2));
     let Ok(round) = rounded(thick);
     let Ok(knob_across) = self.knob_across(track);
-    let Ok(filled) = fitted::<i32, u32>(knob_across.saturating_sub(track.start).max(0));
+    let Ok(filled) = fitted::<i32, u32>(knob_across.within_limits_subtract(track.start).max(0));
 
     let rail = Panel {
       at: Point {
         x: track.start,
-        y: track.middle.saturating_sub(half_thick),
+        y: track.middle.within_limits_subtract(half_thick),
       },
       size: Size {
         width: track.span,
@@ -189,13 +192,13 @@ impl Slider {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    let Ok(half_a_knob) = whole(track.knob.saturating_div(2));
+    let Ok(half_a_knob) = whole(track.knob.within_limits_divide(2));
     let Ok(knob_round) = rounded(track.knob);
 
     shapes.push(Shape::Panel(Panel {
       at: Point {
-        x: knob_across.saturating_sub(half_a_knob),
-        y: track.middle.saturating_sub(half_a_knob),
+        x: knob_across.within_limits_subtract(half_a_knob),
+        y: track.middle.within_limits_subtract(half_a_knob),
       },
       size: Size {
         width: track.knob,
@@ -212,6 +215,7 @@ impl Slider {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   use std::error::Error;
@@ -342,7 +346,7 @@ mod tests {
     let high_knob = panel_of(&high, 2)?;
 
     assert_eq!(low_knob.at.x, 0);
-    assert_eq!(high_knob.at.x.saturating_add(40), 230);
+    assert_eq!(high_knob.at.x.within_limits_add(40), 230);
 
     Ok(())
   }

@@ -1,6 +1,7 @@
 //! The typed evdev and uinput calls, request numbers, and structures from
 //! Linux's `input.h` and `uinput.h`. Only this module speaks the ioctl ABI.
 
+use console_core_arithmetic::WithinLimits;
 use std::ffi::{CStr, c_char, c_void};
 use std::io;
 use std::os::fd::BorrowedFd;
@@ -78,7 +79,10 @@ pub(crate) enum Grab {
 
 struct Axis(u16);
 
-type TouchSlotsRequest = [i32; match const_u16_index(MAX_TOUCH_SLOTS.saturating_add(1)) {
+type TouchSlotsRequest = [i32; match const_u16_index({
+  let Ok(value) = WithinLimits(MAX_TOUCH_SLOTS).add(1);
+  value
+}) {
   Ok(length) => length,
 }];
 

@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -121,12 +122,28 @@ fn key(
         effect: Some(Effect::Keyboard { code, edge, report }),
       });
     }
+    (View::Opening(_) | View::Page { .. }, _, _) => return navigate(view, code, edge, last_row),
+  }
+
+  Ok(SingleTransition {
+    state: view,
+    effect: None,
+  })
+}
+
+fn navigate(
+  mut view: View,
+  code: u16,
+  edge: KeyEdge,
+  last_row: u64,
+) -> Result<SingleTransition<View, Effect>, Never> {
+  match (&mut view, edge, code) {
     (_, KeyEdge::Press, ESCAPE) => view = View::Keyboard,
     (View::Opening(row) | View::Page { row, .. }, KeyEdge::Press, UP) => {
-      *row = row.saturating_sub(1);
+      *row = row.within_limits_subtract(1);
     }
     (View::Opening(row) | View::Page { row, .. }, KeyEdge::Press, DOWN) => {
-      *row = row.saturating_add(1).min(last_row);
+      *row = row.within_limits_add(1).min(last_row);
     }
     (View::Page { restart, .. }, KeyEdge::Press, R) => *restart = true,
     (_, _, _) => {}
@@ -143,11 +160,15 @@ fn idle(view: View, progress: Option<Progress>) -> Result<Option<Effect>, Never>
     (View::Keyboard, Some(_)) => Some(Effect::Close),
     (View::Opening(_), _) => Some(Effect::Open),
     (View::Page { restart: true, .. }, _) => Some(Effect::Restart),
-    (View::Page { row, .. }, Some(page)) => match page.next_scanline {
-      Some(first) => Some(Effect::Present(first)),
-      None => bool::then_some(page.rendered != Some(row), Effect::Render(row)),
-    },
+    (View::Page { row, .. }, Some(page)) => return present_page(row, page),
     (View::Keyboard | View::Page { .. }, None) => None,
+  })
+}
+
+fn present_page(row: u64, page: Progress) -> Result<Option<Effect>, Never> {
+  Ok(match page.next_scanline {
+    Some(first) => Some(Effect::Present(first)),
+    None => bool::then_some(page.rendered != Some(row), Effect::Render(row)),
   })
 }
 

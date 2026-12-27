@@ -7,25 +7,14 @@ use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
 
 use console_core_state_machine::Never;
-use console_operating_system_files::transactions::descriptor_path;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::file_changes::NoticeBuffer;
-use console_operating_system_linux::latch::{self, Activity, LocalWakeups, Ready};
-use console_operating_system_linux::program_runtime::{Delivery, Tell};
+use console_operating_system::Effect;
+use console_operating_system::file_changes::notifications::{FileChange, notifications, watch_file, read_changes, release};
+use console_operating_system::latch::{self, Activity, LocalWakeups, Ready};
+use console_operating_system::program_runtime::{Delivery, Tell};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 use console_stream_privacy::Observation;
-use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
-use rustix::io::{Errno, fcntl_dupfd_cloexec};
 
 type Identity = (u64, u64);
-const LOG_FLAGS: WatchFlags = WatchFlags::MODIFY
-  .union(WatchFlags::MOVE_SELF)
-  .union(WatchFlags::DELETE_SELF);
-const LOG_CHANGES: ReadFlags = ReadFlags::MODIFY
-  .union(ReadFlags::MOVE_SELF)
-  .union(ReadFlags::DELETE_SELF)
-  .union(ReadFlags::QUEUE_OVERFLOW);
-
 pub(crate) struct LogChanges {
   descriptor: OwnedFd,
   observed: BTreeMap<Identity, i32>,
@@ -35,8 +24,8 @@ pub(crate) struct LogChanges {
 
 impl LogChanges {
   pub(crate) fn start(tell: Tell<Observation>) -> io::Result<Self> {
-    let descriptor = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
-    let reading = fcntl_dupfd_cloexec(&descriptor, 3)?;
+    let descriptor = notifications()?;
+    let reading = descriptor.try_clone()?;
     let stop = LocalWakeups::run(latch::pipe())?;
     let acknowledgement = LocalWakeups::run(latch::pipe())?;
     let received = acknowledgement.waiting;
@@ -88,22 +77,14 @@ impl LogChanges {
       .extract_if(.., |identity, _| !active.contains_key(identity));
 
     for (_, descriptor) in retired {
-      match inotify::remove_watch(&self.descriptor, descriptor) {
+      match release(&self.descriptor, descriptor) {
         Ok(()) => {}
-        Err(Errno::INVAL) => continue,
         Err(fault) => console_core_logging::debug!("could not release an OBS log watch: {fault}"),
       }
     }
 
     Ok(())
   }
-}
-
-fn watch_file(descriptor: &OwnedFd, file: &File) -> io::Result<i32> {
-  let at = descriptor_path(&file.as_fd())?;
-  let watch = inotify::add_watch(descriptor, at.as_path(), LOG_FLAGS)?;
-
-  Ok(watch)
 }
 
 enum Announcement {
@@ -139,8 +120,8 @@ fn watch(
     let changed = read_changes(reading, &mut buffer)?;
 
     match changed {
-      LogChange::Unchanged => continue,
-      LogChange::Modified => {}
+      FileChange::Unchanged => continue,
+      FileChange::Modified => {}
     }
 
     let Ok(activity) = latch::drain_pending().run(&mut received);
@@ -157,36 +138,6 @@ fn watch(
       Delivery::Gone => return Ok(()),
     }
   }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum LogChange {
-  Unchanged,
-  Modified,
-}
-
-fn read_changes(reading: &OwnedFd, buffer: &mut [MaybeUninit<u8>]) -> io::Result<LogChange> {
-  let mut reader = inotify::Reader::new(reading, buffer);
-  let mut changes = ReadFlags::empty();
-
-  for _ in 0..256 {
-    match reader.next() {
-      Ok(event) => changes |= event.events() & LOG_CHANGES,
-      Err(Errno::INTR) => continue,
-      Err(Errno::AGAIN) => break,
-      Err(fault) => return Err(io::Error::from(fault)),
-    }
-
-    match NoticeBuffer::from(reader.is_buffer_empty()) {
-      NoticeBuffer::Empty => break,
-      NoticeBuffer::Buffered => {}
-    }
-  }
-
-  Ok(match changes.bits() {
-    0 => LogChange::Unchanged,
-    _events => LogChange::Modified,
-  })
 }
 
 #[cfg(test)]
@@ -206,12 +157,12 @@ mod tests {
       directory.join("current.txt"),
       AppendFile::CreateIfMissing,
     ))?;
-    let descriptor = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
+    let descriptor = notifications()?;
     let _observed = watch_file(&descriptor, &file)?;
     file.write_all(b"==== Streaming Start ====\n")?;
 
     let observed = read_changes(&descriptor, &mut [MaybeUninit::uninit(); 4096])?;
-    assert_eq!(observed, LogChange::Modified);
+    assert_eq!(observed, FileChange::Modified);
 
     Ok(())
   }

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::error::Error;
 use std::path::Path;
 
@@ -44,7 +45,7 @@ fn cabac_fixtures_keep_every_decoded_pixel() -> Result<(), Box<dyn Error>> {
       };
       let Ok(bitmap) = decoded.color_pixels();
 
-      frames = frames.saturating_add(1);
+      frames = frames.within_limits_add(1);
       pixels.extend_from_slice(&bitmap.bytes);
     }
 

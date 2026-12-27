@@ -1,5 +1,6 @@
 //! Convert bounded indexing of fixed-size matrices to iteration over their rows.
 
+use console_core_iteration::reject::*;
 use crate::source::Text;
 use proc_macro2::{TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
@@ -235,7 +236,7 @@ impl Uses<'_> {
         let findings = self
             .marks
             .range((span.0, 0)..=(span.1, span.1))
-            .filter(|(_, end)| *end <= span.1)
+            .reject(|(_, end)| !(*end <= span.1))
             .count();
         let access = Access {
             span,
@@ -345,10 +346,10 @@ impl Loops<'_> {
             .get(ident)
             .into_iter()
             .flatten()
-            .filter(|offset| {
-                body.0 <= **offset
-                    && **offset < body.1
-                    && !accesses
+            .reject(|offset| {
+                !(body.0 <= **offset)
+                    || !(**offset < body.1)
+                    || accesses
                         .iter()
                         .any(|access| access.span.0 <= **offset && **offset < access.span.1)
             })

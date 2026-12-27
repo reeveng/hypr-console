@@ -74,6 +74,8 @@ pdf = [
 ]
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 console-core-time = { path = "../../crates/console-core-time" }
 cssparser = { version = "0.38.0", default-features = false, features = ["fast_match_byte"], optional = true }
 data-url = { package = "console-core-uniform-resource-locators", path = "../../crates/console-core-uniform-resource-locators", optional = true }

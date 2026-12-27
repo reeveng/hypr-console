@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::model::{Bounds, TreeViewDiagramLayout, TreeViewLineLayout, TreeViewNodeLayout};
 use crate::text::{TextMeasurer, TextStyle};
 use crate::{Error, Result};
@@ -63,7 +65,7 @@ pub(crate) fn layout_tree_view_diagram_typed(
     let highlighted_node_count = ctx
         .nodes
         .iter()
-        .filter(|node| is_tree_view_highlight_class(node.css_class.as_deref()))
+        .reject(|node| !is_tree_view_highlight_class(node.css_class.as_deref()))
         .count();
     let total_width =
         ctx.total_width.max(1.0) + highlighted_node_count as f64 * TREE_VIEW_HIGHLIGHT_WIDTH_GROWTH;
@@ -142,7 +144,7 @@ fn validate_tree_view_render_depth(root: &TreeViewNode) -> Result<()> {
         }
 
         for child in &node.children {
-            stack.push((child, depth.saturating_add(1)));
+            stack.push((child, depth.within_limits_add(1)));
         }
     }
 
@@ -189,7 +191,7 @@ fn layout_tree(ctx: &mut LayoutCtx<'_>, root: &TreeViewNode) {
                 for child in node.children.iter().rev() {
                     stack.push(LayoutFrame::Enter {
                         node: child,
-                        depth: depth.saturating_add(1),
+                        depth: depth.within_limits_add(1),
                     });
                 }
             }
@@ -350,7 +352,7 @@ fn resolve_tree_view_node_icon(
         return None;
     }
 
-    match node.icon.as_deref().filter(|icon| !icon.is_empty()) {
+    match node.icon.as_deref().reject(|icon| icon.is_empty()) {
         Some(icon) => {
             return Some(qualify_tree_view_icon(icon, &cfg.default_icon_pack));
         },
@@ -381,7 +383,7 @@ fn resolve_tree_view_node_icon(
 
 #[must_use]
 fn detect_tree_view_file_icon(name: &str, cfg: &TreeViewLayoutSettings) -> Option<String> {
-    match cfg.filename_icons.get(name).filter(|icon| !icon.is_empty()) {
+    match cfg.filename_icons.get(name).reject(|icon| icon.is_empty()) {
         Some(icon) => {
             return Some(icon.clone());
         },
@@ -401,7 +403,7 @@ fn detect_tree_view_file_icon(name: &str, cfg: &TreeViewLayoutSettings) -> Optio
     cfg.extension_icons
         .get(&ext)
         .or_else(|| cfg.extension_icons.get(&ext[1..]))
-        .filter(|icon| !icon.is_empty())
+        .reject(|icon| icon.is_empty())
         .cloned()
 }
 

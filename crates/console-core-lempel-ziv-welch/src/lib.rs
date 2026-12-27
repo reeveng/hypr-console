@@ -11,6 +11,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 extern crate alloc;
 
 use alloc::vec::Vec;
@@ -127,7 +128,7 @@ struct Codes<'a> {
 impl Codes<'_> {
   #[inline]
   fn read(&mut self, width: u32) -> Result<Option<u32>, Never> {
-    for _ in 0..width.saturating_sub(self.count).div_ceil(8) {
+    for _ in 0..width.within_limits_subtract(self.count).div_ceil(8) {
       let byte = match self.bytes.next() {
         Some(&byte) => u32::from(byte),
         None => return Ok(None),
@@ -137,10 +138,10 @@ impl Codes<'_> {
         BitOrder::LeastSignificantFirst => self.held | byte.wrapping_shl(self.count),
         BitOrder::MostSignificantFirst => self.held.wrapping_shl(8) | byte,
       };
-      self.count = self.count.saturating_add(8);
+      self.count = self.count.within_limits_add(8);
     }
 
-    self.count = self.count.saturating_sub(width);
+    self.count = self.count.within_limits_subtract(width);
     let mask = 1u32.wrapping_shl(width).wrapping_sub(1);
     let code = match self.order {
       BitOrder::LeastSignificantFirst => {
@@ -190,8 +191,8 @@ struct Decoder<'a> {
 
 impl Decoder<'_> {
   fn reset(&mut self) -> Result<(), Never> {
-    self.next = self.clear.saturating_add(2);
-    self.width = self.clear.trailing_zeros().saturating_add(1);
+    self.next = self.clear.within_limits_add(2);
+    self.width = self.clear.trailing_zeros().within_limits_add(1);
     self.previous = None;
 
     Ok(())
@@ -241,7 +242,7 @@ impl Decoder<'_> {
           .dictionary
           .get(code_index)
           .ok_or(LzwError::InvalidCode)?;
-        let Ok(range) = indices(entry.start..entry.start.saturating_add(entry.len));
+        let Ok(range) = indices(entry.start..entry.start.within_limits_add(entry.len));
 
         self.output.extend_from_within(range);
       }
@@ -252,7 +253,7 @@ impl Decoder<'_> {
           .get(previous_index)
           .copied()
           .ok_or(LzwError::InvalidCode)?;
-        let Ok(range) = indices(previous.start..previous.start.saturating_add(previous.len));
+        let Ok(range) = indices(previous.start..previous.start.within_limits_add(previous.len));
 
         self.output.extend_from_within(range);
         self.output.push(first);
@@ -266,7 +267,7 @@ impl Decoder<'_> {
     let Ok(end) = fitted::<_, u64>(self.output.len());
     self.previous = Some(Written {
       start,
-      len: end.saturating_sub(start),
+      len: end.within_limits_subtract(start),
     });
 
     Ok(None)
@@ -282,15 +283,15 @@ impl Decoder<'_> {
 
     *slot = Written {
       start: previous.start,
-      len: previous.len.saturating_add(1),
+      len: previous.len.within_limits_add(1),
     };
-    self.next = self.next.saturating_add(1);
+    self.next = self.next.within_limits_add(1);
 
     match WidthUpdate::from(
-      self.next.saturating_add(self.early) == 1u32.wrapping_shl(self.width)
+      self.next.within_limits_add(self.early) == 1u32.wrapping_shl(self.width)
         && self.width < MAX_CODE_WIDTH,
     ) {
-      WidthUpdate::Widen => self.width = self.width.saturating_add(1),
+      WidthUpdate::Widen => self.width = self.width.within_limits_add(1),
       WidthUpdate::Retain => {}
     }
 
@@ -300,6 +301,7 @@ impl Decoder<'_> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
 
   #[must_use]
@@ -311,7 +313,7 @@ mod tests {
     for (code, width) in codes {
       for bit in (0..width).rev() {
         pending = pending.wrapping_shl(1) | u8::from(code & 1u32.wrapping_shl(bit) != 0);
-        count = count.saturating_add(1);
+        count = count.within_limits_add(1);
 
         match count {
           8 => {
@@ -325,7 +327,7 @@ mod tests {
 
     match count {
       0 => {}
-      _ => bytes.push(pending.wrapping_shl(8u32.saturating_sub(count))),
+      _ => bytes.push(pending.wrapping_shl(8u32.within_limits_subtract(count))),
     }
 
     Ok(bytes)

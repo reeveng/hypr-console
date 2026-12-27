@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use futures::executor::block_on;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::environment::RenderEnvironment;
@@ -60,8 +61,8 @@ fn source_node<'a>(document: &'a roxmltree::Document<'_>) -> roxmltree::Node<'a,
                 "node A not found; group IDs: {:?}",
                 document
                     .descendants()
-                    .filter(|node| node.has_tag_name("g"))
-                    .filter_map(|node| node.attribute("id"))
+                    .reject(|node| !node.has_tag_name("g"))
+                    .flat_map(|node| node.attribute("id"))
                     .collect::<Vec<_>>()
             )
         })
@@ -108,7 +109,7 @@ fn ordinary_html_labels_retain_measured_visual_boxes() {
 fn asset_box_size(group: roxmltree::Node<'_, '_>) -> (f64, f64) {
     let path = group
         .children()
-        .filter(|child| child.has_tag_name("g"))
+        .reject(|child| !child.has_tag_name("g"))
         .flat_map(|child| child.children())
         .rfind(|child| {
             child.has_tag_name("path")

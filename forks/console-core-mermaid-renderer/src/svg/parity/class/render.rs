@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::timing::RenderTimings;
 use super::context::ClassEmitCheckpoint;
 use super::groups::ClassSplitEdgeGroupsRenderContext;
@@ -322,7 +323,7 @@ pub(in crate::svg::parity) fn render_class_diagram_svg_model_with_config(
         diagram_title,
         diagram_title_bbox_x: diagram_title
             .map(str::trim)
-            .filter(|title| !title.is_empty())
+            .reject(|title| title.is_empty())
             .map(|title| {
                 let title_style = TextStyle {
                     font_family: settings.text_style().font_family.clone(),
@@ -370,7 +371,7 @@ pub(in crate::svg::parity) fn render_class_diagram_svg_model_with_config(
         let facts_2 = facts.with_paint(
             relation_theme
                 .diagram_title_terminal()
-                .filter(|(_, style)| title_emission == Some(*style)),
+                .reject(|(_, style)| title_emission != Some(*style)),
             title_emission.unwrap_or(""),
         );
         receipt.record_diagram_title(facts_2);

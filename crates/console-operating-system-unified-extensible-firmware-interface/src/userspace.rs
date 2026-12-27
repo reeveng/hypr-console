@@ -3,6 +3,8 @@
 //! resumes user contexts across timer interrupts and system calls. Both
 //! paths use the kernel trap stack and restore the kernel continuation.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsSubtract;
 pub(super) mod document;
 mod paging;
 #[cfg(feature = "native-task-scheduling")]
@@ -14,11 +16,11 @@ use core::fmt;
 
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
-use console_kernel::interrupts::{Address, KERNEL_DATA, USER_CODE, USER_DATA, USER_SYSCALL};
 use console_kernel::handles::{
   Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId,
   Right, Rights, Share,
 };
+use console_kernel::interrupts::{Address, KERNEL_DATA, USER_CODE, USER_DATA, USER_SYSCALL};
 
 pub(super) use paging::IdentityMappedFrames;
 pub use paging::Reserved;
@@ -73,7 +75,7 @@ impl BootstrapProcessor {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -109,6 +111,10 @@ enum Program {
   RegisterProbe,
   Renderer,
   Browser,
+  Probe(Probe),
+}
+
+enum Probe {
   ReadSupervisor,
   WriteByte,
   ExecuteStack,
@@ -153,12 +159,48 @@ impl fmt::Display for Error {
         to.write_str("the frame mapping authorization returned an unexpected result")
       }
       Self::InvalidProgram => to.write_str("the user program has invalid code boundaries"),
+      Self::RegisterProbe(..)
+      | Self::Renderer(..)
+      | Self::Browser(..)
+      | Self::SupervisorAccess(..)
+      | Self::FrameWrite(..)
+      | Self::CodeWrite(..)
+      | Self::StackExecute(..)
+      | Self::RevokedMapping { .. }
+      | Self::FrameOwner(..)
+      | Self::FrameContent
+      | Self::FrameReuse(..) => self.write_task_error(to),
+    }
+  }
+}
+
+impl Error {
+  fn write_task_error(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::RegisterProbe(kind) => write!(to, "{kind:?} register round trip failed"),
       Self::Renderer(reason, value) => write!(to, "renderer exit: {reason:#x}, {value:#x}"),
       Self::Browser(reason, value) => write!(to, "browser exit: {reason:#x}, {value:#x}"),
       Self::SupervisorAccess(reason, value) => {
         write!(to, "supervisor read probe: {reason:#x}, {value:#x}")
       }
+      Self::Paging(..)
+      | Self::Handle(..)
+      | Self::UnexpectedMapping
+      | Self::InvalidProgram
+      | Self::FrameWrite(..)
+      | Self::CodeWrite(..)
+      | Self::StackExecute(..)
+      | Self::RevokedMapping { .. }
+      | Self::FrameOwner(..)
+      | Self::FrameContent
+      | Self::FrameReuse(..) => self.write_protection_error(to),
+    }
+  }
+}
+
+impl Error {
+  fn write_protection_error(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::FrameWrite(reason, value) => {
         write!(to, "read-only frame probe: {reason:#x}, {value:#x}")
       }
@@ -178,11 +220,41 @@ impl fmt::Display for Error {
           "revoked frame probe at {expected:#x}: {reason:#x}, {value:#x}"
         )
       }
+      Self::Paging(..)
+      | Self::Handle(..)
+      | Self::UnexpectedMapping
+      | Self::InvalidProgram
+      | Self::RegisterProbe(..)
+      | Self::Renderer(..)
+      | Self::Browser(..)
+      | Self::SupervisorAccess(..)
+      | Self::FrameOwner(..)
+      | Self::FrameContent
+      | Self::FrameReuse(..) => self.write_frame_error(to),
+    }
+  }
+}
+
+impl Error {
+  fn write_frame_error(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::FrameOwner(reason, value) => {
         write!(to, "frame owner after revocation: {reason:#x}, {value:#x}")
       }
       Self::FrameContent => to.write_str("the shared frame contains unexpected pixels"),
       Self::FrameReuse(reason, value) => write!(to, "frame reuse probe: {reason:#x}, {value:#x}"),
+      Self::Paging(..)
+      | Self::Handle(..)
+      | Self::UnexpectedMapping
+      | Self::InvalidProgram
+      | Self::RegisterProbe(..)
+      | Self::Renderer(..)
+      | Self::Browser(..)
+      | Self::SupervisorAccess(..)
+      | Self::FrameWrite(..)
+      | Self::CodeWrite(..)
+      | Self::StackExecute(..)
+      | Self::RevokedMapping { .. } => Err(fmt::Error),
     }
   }
 }
@@ -439,7 +511,10 @@ global_asm!(
   rendered = const RENDERED,
   read = const READ,
   band = const PIXELS_PER_COLOR,
-  band_bytes = const PIXELS_PER_COLOR.saturating_mul(4),
+  band_bytes = const {
+    let Ok(value) = WithinLimits(PIXELS_PER_COLOR).multiply(4);
+    value
+  },
   first = const COLORS[0],
   second = const COLORS[1],
   third = const COLORS[2],
@@ -476,13 +551,10 @@ impl Program {
       ),
       Self::Renderer => (&raw const renderer_start, &raw const renderer_end),
       Self::Browser => (&raw const browser_start, &raw const browser_end),
-      Self::ReadSupervisor => (
-        &raw const supervisor_read_start,
-        &raw const supervisor_read_end,
-      ),
-      Self::WriteByte => (&raw const write_byte_start, &raw const write_byte_end),
-      Self::ExecuteStack => (&raw const execute_stack_start, &raw const execute_stack_end),
-      Self::ReadZero => (&raw const read_zero_start, &raw const read_zero_end),
+      Self::Probe(probe) => {
+        let Ok(bounds) = probe.bounds();
+        bounds
+      }
     };
     let length = end
       .addr()
@@ -498,6 +570,20 @@ impl Program {
     };
 
     Ok(code)
+  }
+}
+
+impl Probe {
+  fn bounds(self) -> Result<(*const u8, *const u8), Never> {
+    Ok(match self {
+      Self::ReadSupervisor => (
+        &raw const supervisor_read_start,
+        &raw const supervisor_read_end,
+      ),
+      Self::WriteByte => (&raw const write_byte_start, &raw const write_byte_end),
+      Self::ExecuteStack => (&raw const execute_stack_start, &raw const execute_stack_end),
+      Self::ReadZero => (&raw const read_zero_start, &raw const read_zero_end),
+    })
   }
 }
 
@@ -533,6 +619,13 @@ fn expect_unmapped(
     Ok(_granted) => return Err(Error::UnexpectedMapping),
   }
 
+  check_unmapped_trap(task, processor)
+}
+
+fn check_unmapped_trap(
+  task: &mut Task<'_>,
+  processor: &mut impl UserExecution,
+) -> Result<(), Error> {
   let read = Program::Browser.bytes()?;
 
   for address in [FRAME_ADDRESS, FRAME_ALIAS] {
@@ -570,11 +663,10 @@ fn expect_frame_read(
   kernel: &mut Kernel,
   task: &mut Task<'_>,
   frame: HandleValue,
-  program: &[u8],
-  address: u64,
+  (program, address): (&[u8], u64),
   processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
-  let entry = task.enter_mapped(kernel, frame, MappingAccess::Read, program, address);
+  let entry = task.enter_mapped(kernel, (frame, MappingAccess::Read), program, address);
   let trap = entry.run(processor)?;
 
   match trap {
@@ -599,6 +691,14 @@ fn check_on_processor(
   processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
   memory.prepare().run(processor)?;
+  prepare_processes(memory, stack, processor)
+}
+
+fn prepare_processes(
+  memory: &mut Reserved,
+  stack: Address,
+  processor: &mut impl UserExecution,
+) -> Result<(), Error> {
   let Ok(physical) = memory.frame.identity_address();
   check_registers(&mut memory.renderer, stack, physical, processor)?;
   let Boot {
@@ -608,6 +708,28 @@ fn check_on_processor(
     executable_resource: _,
   } = Kernel::boot_with_memory_backing(ByteCount(262_144), ByteCount(0), 0)?;
   let browser_process = kernel.create_process(root, root_job)?;
+  exercise_mappings(
+    memory,
+    (stack, processor, physical),
+    &mut kernel,
+    root,
+    browser_process,
+  )?;
+
+  let next = kernel.create_process(root, root_job)?;
+  let Ok(renderer) = Task::new(next.id, &mut memory.renderer, stack, &memory.frame);
+  let Ok(()) = memory.frame.scrub();
+
+  check_frame_reuse(&mut memory.frame, processor, kernel, renderer, next)
+}
+
+fn exercise_mappings(
+  memory: &mut Reserved,
+  (stack, processor, physical): (Address, &mut impl UserExecution, u64),
+  kernel: &mut Kernel,
+  root: ProcessId,
+  browser_process: CreatedProcess,
+) -> Result<(), Error> {
   let Ok(mut renderer) = Task::new(root, &mut memory.renderer, stack, &memory.frame);
   let Ok(mut browser) = Task::new(
     browser_process.id,
@@ -616,37 +738,38 @@ fn check_on_processor(
     &memory.frame,
   );
   let Ok(()) = memory.frame.scrub();
-
-  let source = memory.frame.register(&mut kernel, root)?;
-  let borrowed = lend_frame(&mut kernel, root, source, &browser_process)?;
-  render_frame(&mut kernel, &mut renderer, source, processor)?;
+  let source = memory.frame.register(kernel, root)?;
+  let borrowed = lend_frame(kernel, root, source, &browser_process)?;
+  render_frame(kernel, &mut renderer, source, processor)?;
   check_permissions(
-    &mut kernel,
-    &mut renderer,
-    &mut browser,
+    kernel,
+    (&mut renderer, &mut browser),
     borrowed,
     Address(physical),
     processor,
   )?;
   check_revocation(
-    &mut kernel,
-    &mut renderer,
-    &mut browser,
+    kernel,
+    (&mut renderer, &mut browser),
     &browser_process,
     FrameHandles { source, borrowed },
     processor,
   )?;
+  Ok(())
+}
 
-  let next = kernel.create_process(root, root_job)?;
-  renderer.id = next.id;
-  let Ok(()) = memory.frame.scrub();
-
-  let reused = memory.frame.register(&mut kernel, next.id)?;
-  let zero = Program::ReadZero.bytes()?;
+fn check_frame_reuse(
+  frame: &mut paging::Frame,
+  processor: &mut impl UserExecution,
+  mut kernel: Kernel,
+  mut renderer: Task<'_>,
+  next: CreatedProcess,
+) -> Result<(), Error> {
+  let reused = frame.register(&mut kernel, next.id)?;
+  let zero = Program::Probe(Probe::ReadZero).bytes()?;
   let entry = renderer.enter_mapped(
     &mut kernel,
-    reused,
-    MappingAccess::Read,
+    (reused, MappingAccess::Read),
     zero,
     FRAME_ADDRESS,
   );
@@ -660,11 +783,21 @@ fn check_on_processor(
     Trap { reason, value } => return Err(Error::FrameReuse(reason, value)),
   }
 
+  verify_pixels(frame, processor, kernel, renderer, (next, reused))
+}
+
+fn verify_pixels(
+  frame: &mut paging::Frame,
+  processor: &mut impl UserExecution,
+  mut kernel: Kernel,
+  mut renderer: Task<'_>,
+  (next, reused): (CreatedProcess, HandleValue),
+) -> Result<(), Error> {
   render_frame(&mut kernel, &mut renderer, reused, processor)?;
   kernel.close(next.id, reused)?;
   kernel.exit(next.id)?;
 
-  let Ok(pixels) = memory.frame.pixels();
+  let Ok(pixels) = frame.pixels();
 
   match Equality::from(
     pixels
@@ -730,7 +863,12 @@ fn render_frame(
   processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
   let program = Program::Renderer.bytes()?;
-  let entry = renderer.enter_mapped(kernel, frame, MappingAccess::Write, program, FRAME_ADDRESS);
+  let entry = renderer.enter_mapped(
+    kernel,
+    (frame, MappingAccess::Write),
+    program,
+    FRAME_ADDRESS,
+  );
   let trap = entry.run(processor)?;
 
   match trap {
@@ -744,34 +882,13 @@ fn render_frame(
 
 fn check_permissions(
   kernel: &mut Kernel,
-  renderer: &mut Task<'_>,
-  browser: &mut Task<'_>,
+  (renderer, browser): (&mut Task<'_>, &mut Task<'_>),
   borrowed: HandleValue,
   physical: Address,
   processor: &mut impl UserExecution,
 ) -> Result<(), Error> {
-  let read = Program::Browser.bytes()?;
-
-  for address in [FRAME_ADDRESS, FRAME_ALIAS] {
-    expect_frame_read(kernel, browser, borrowed, read, address, processor)?;
-  }
-
-  let write_denial = match kernel.authorize_mapping(browser.id, borrowed, MappingAccess::Write) {
-    Err(HandleError::AccessDenied(Right::Write)) => Ok(()),
-    Ok(_granted) => Err(Error::UnexpectedMapping),
-    Err(_other_denial) => Err(Error::UnexpectedMapping),
-  };
-  write_denial?;
-
-  let read_supervisor = Program::ReadSupervisor.bytes()?;
-  let supervisor_read = renderer.space.enter(
-    read_supervisor,
-    UserCall {
-      stack: renderer.stack,
-      argument: physical.0,
-    },
-  );
-  let supervisor = supervisor_read.run(processor)?;
+  let supervisor =
+    run_supervisor_read(kernel, (renderer, browser), borrowed, physical, processor)?;
 
   match Equality::from(
     supervisor
@@ -786,15 +903,16 @@ fn check_permissions(
     }
   }
 
-  let write_byte = Program::WriteByte.bytes()?;
-  let frame_write_entry = browser.enter_mapped(
-    kernel,
-    borrowed,
-    MappingAccess::Read,
-    write_byte,
-    FRAME_ADDRESS,
-  );
-  let frame_write = frame_write_entry.run(processor)?;
+  check_frame_write(kernel, browser, borrowed, processor)
+}
+
+fn check_frame_write(
+  kernel: &mut Kernel,
+  browser: &mut Task<'_>,
+  borrowed: HandleValue,
+  processor: &mut impl UserExecution,
+) -> Result<(), Error> {
+  let (write_byte, frame_write) = try_frame_write(kernel, browser, borrowed, processor)?;
 
   match frame_write {
     Trap {
@@ -804,6 +922,66 @@ fn check_permissions(
     Trap { reason, value } => return Err(Error::FrameWrite(reason, value)),
   }
 
+  check_code_write(browser, processor, write_byte)
+}
+
+fn run_supervisor_read(
+  kernel: &mut Kernel,
+  (renderer, browser): (&mut Task<'_>, &mut Task<'_>),
+  borrowed: HandleValue,
+  physical: Address,
+  processor: &mut impl UserExecution,
+) -> Result<Trap, Error> {
+  let read_supervisor = check_supervisor_read(kernel, browser, borrowed, processor)?;
+  let supervisor_read = renderer.space.enter(
+    read_supervisor,
+    UserCall {
+      stack: renderer.stack,
+      argument: physical.0,
+    },
+  );
+  let supervisor = supervisor_read.run(processor)?;
+  Ok(supervisor)
+}
+
+fn try_frame_write(
+  kernel: &mut Kernel,
+  browser: &mut Task<'_>,
+  borrowed: HandleValue,
+  processor: &mut impl UserExecution,
+) -> Result<(&'static [u8], Trap), Error> {
+  let write_byte = Program::Probe(Probe::WriteByte).bytes()?;
+  let frame_write_entry = browser.enter_mapped(
+    kernel,
+    (borrowed, MappingAccess::Read),
+    write_byte,
+    FRAME_ADDRESS,
+  );
+  let frame_write = frame_write_entry.run(processor)?;
+  Ok((write_byte, frame_write))
+}
+
+fn check_supervisor_read(
+  kernel: &mut Kernel,
+  browser: &mut Task<'_>,
+  borrowed: HandleValue,
+  processor: &mut impl UserExecution,
+) -> Result<&'static [u8], Error> {
+  let read = Program::Browser.bytes()?;
+
+  for address in [FRAME_ADDRESS, FRAME_ALIAS] {
+    expect_frame_read(kernel, browser, borrowed, (read, address), processor)?;
+  }
+
+  let read_supervisor = check_write_denial(kernel, browser, borrowed)?;
+  Ok(read_supervisor)
+}
+
+fn check_code_write(
+  browser: &mut Task<'_>,
+  processor: &mut impl UserExecution,
+  write_byte: &[u8],
+) -> Result<(), Error> {
   let code_write_entry = browser.space.enter(
     write_byte,
     UserCall {
@@ -821,7 +999,14 @@ fn check_permissions(
     Trap { reason, value } => return Err(Error::CodeWrite(reason, value)),
   }
 
-  let execute = Program::ExecuteStack.bytes()?;
+  check_stack_execution(browser, processor)
+}
+
+fn check_stack_execution(
+  browser: &mut Task<'_>,
+  processor: &mut impl UserExecution,
+) -> Result<(), Error> {
+  let execute = Program::Probe(Probe::ExecuteStack).bytes()?;
   let stack_execution = browser.space.enter(
     execute,
     UserCall {
@@ -832,13 +1017,28 @@ fn check_permissions(
   let stack = stack_execution.run(processor)?;
   let denied = Trap {
     reason: USER_EXECUTE_PROTECTION,
-    value: STACK_TOP.saturating_sub(8),
+    value: STACK_TOP.within_limits_subtract(8),
   };
 
   match Equality::from(stack == denied) {
     Equality::Equal => Ok(()),
     Equality::Unequal => Err(Error::StackExecute(stack.reason, stack.value)),
   }
+}
+
+fn check_write_denial(
+  kernel: &mut Kernel,
+  browser: &mut Task<'_>,
+  borrowed: HandleValue,
+) -> Result<&'static [u8], Error> {
+  let write_denial = match kernel.authorize_mapping(browser.id, borrowed, MappingAccess::Write) {
+    Err(HandleError::AccessDenied(Right::Write)) => Ok(()),
+    Ok(_granted) => Err(Error::UnexpectedMapping),
+    Err(_other_denial) => Err(Error::UnexpectedMapping),
+  };
+  write_denial?;
+  let read_supervisor = Program::Probe(Probe::ReadSupervisor).bytes()?;
+  Ok(read_supervisor)
 }
 
 struct FrameHandles {
@@ -848,8 +1048,7 @@ struct FrameHandles {
 
 fn check_revocation(
   kernel: &mut Kernel,
-  renderer: &mut Task<'_>,
-  browser: &mut Task<'_>,
+  (renderer, browser): (&mut Task<'_>, &mut Task<'_>),
   browser_process: &CreatedProcess,
   handles: FrameHandles,
   processor: &mut impl UserExecution,
@@ -858,8 +1057,24 @@ fn check_revocation(
   kernel.revoke(renderer.id, source)?;
   expect_unmapped(kernel, browser, borrowed, HandleError::BadHandle, processor)?;
 
+  check_frame_owner(
+    kernel,
+    (renderer, browser),
+    browser_process,
+    processor,
+    source,
+  )
+}
+
+fn check_frame_owner(
+  kernel: &mut Kernel,
+  (renderer, browser): (&mut Task<'_>, &mut Task<'_>),
+  browser_process: &CreatedProcess,
+  processor: &mut impl UserExecution,
+  source: HandleValue,
+) -> Result<(), Error> {
   let read = Program::Browser.bytes()?;
-  let entry = renderer.enter_mapped(kernel, source, MappingAccess::Read, read, FRAME_ADDRESS);
+  let entry = renderer.enter_mapped(kernel, (source, MappingAccess::Read), read, FRAME_ADDRESS);
   let owner = entry.run(processor)?;
 
   match owner {
@@ -870,13 +1085,45 @@ fn check_revocation(
     Trap { reason, value } => return Err(Error::FrameOwner(reason, value)),
   }
 
+  verify_close_revocation(
+    kernel,
+    (renderer, browser),
+    browser_process,
+    processor,
+    (source, read),
+  )
+}
+
+fn verify_close_revocation(
+  kernel: &mut Kernel,
+  (renderer, browser): (&mut Task<'_>, &mut Task<'_>),
+  browser_process: &CreatedProcess,
+  processor: &mut impl UserExecution,
+  (source, read): (HandleValue, &[u8]),
+) -> Result<(), Error> {
   let closed = lend_frame(kernel, renderer.id, source, browser_process)?;
-  expect_frame_read(kernel, browser, closed, read, FRAME_ADDRESS, processor)?;
+  expect_frame_read(kernel, browser, closed, (read, FRAME_ADDRESS), processor)?;
   kernel.close(browser.id, closed)?;
   expect_unmapped(kernel, browser, closed, HandleError::BadHandle, processor)?;
 
+  verify_exit_revocation(
+    kernel,
+    (renderer, browser),
+    browser_process,
+    processor,
+    (source, read),
+  )
+}
+
+fn verify_exit_revocation(
+  kernel: &mut Kernel,
+  (renderer, browser): (&mut Task<'_>, &mut Task<'_>),
+  browser_process: &CreatedProcess,
+  processor: &mut impl UserExecution,
+  (source, read): (HandleValue, &[u8]),
+) -> Result<(), Error> {
   let exited = lend_frame(kernel, renderer.id, source, browser_process)?;
-  expect_frame_read(kernel, browser, exited, read, FRAME_ALIAS, processor)?;
+  expect_frame_read(kernel, browser, exited, (read, FRAME_ALIAS), processor)?;
   kernel.exit(browser.id)?;
   expect_unmapped(
     kernel,

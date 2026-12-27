@@ -1,6 +1,8 @@
 //! Check blocking operations in destructors and while holding standard guards.
 #![feature(rustc_private)]
 
+use console_core_iteration::reject::*;
+
 extern crate rustc_ast;
 extern crate rustc_hir;
 extern crate rustc_index;
@@ -199,7 +201,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit112BlockingScope {
     let guards: Vec<_> = mir
       .local_decls
       .iter_enumerated()
-      .filter(|(_, decl)| guard(tcx, decl.ty))
+      .reject(|(_, decl)| !guard(tcx, decl.ty))
       .collect();
     let mut liveness = initialized::Locals
       .iterate_to_fixpoint(tcx, mir, None)
@@ -221,7 +223,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit112BlockingScope {
       let live = liveness.get();
       let mut held = guards
         .iter()
-        .filter(|(local, _)| live.contains(*local))
+        .reject(|(local, _)| !live.contains(*local))
         .peekable();
       if held.peek().is_none() {
         continue;

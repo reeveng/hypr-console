@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::borrow::Cow;
 
 use super::util::{
@@ -51,7 +52,7 @@ fn resolve_quadrant_point_fallbacks<'a, E>(
 
     while let Some(tag) = scanner.next_with_checkpoints(checkpoint)? {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
 
         if !is_circle_start_tag(tag.raw()) {
             continue;
@@ -101,7 +102,7 @@ fn resolve_invalid_circle_presentation_with_checkpoints<E>(
 
     while let Some(attr) = { let checked_value = next_svg_quoted_attr_with_checkpoints(tag, cursor, checkpoint)?; checked_value } {
         checkpoint_loop(iteration, checkpoint)?;
-        iteration = iteration.saturating_add(1);
+        iteration = iteration.within_limits_add(1);
         let name = &tag[attr.name_start..attr.name_end];
         let value = &tag[attr.value_start..attr.value_end];
         let fallback = if name.eq_ignore_ascii_case("fill") && is_mermaid_missing_amount_hsl(value)
@@ -177,6 +178,7 @@ fn is_finite_css_percentage(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsAdd;
     use super::*;
 
     #[test]
@@ -261,7 +263,7 @@ mod tests {
         let mut checkpoints = 0usize;
 
         let result = resolve_quadrant_resvg_fallbacks_with_checkpoints(svg, &metadata, &mut || {
-            checkpoints = checkpoints.saturating_add(1);
+            checkpoints = checkpoints.within_limits_add(1);
             if checkpoints == 4 {
                 Err("cancelled")
             } else {

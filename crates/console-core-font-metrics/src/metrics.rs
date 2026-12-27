@@ -22,6 +22,7 @@
 //!   as an argument for this parameter.
 //!
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_font_reading::{
   FontRef, TableProvider,
   tables::{
@@ -545,7 +546,7 @@ impl<'a> GlyphMetrics<'a> {
       }
       (HorizontalMetric::LeftSideBearing, None) => {
         match self.lsbs.get({
-          let Ok(position) = console_core_number_conversion::index(index.saturating_sub({
+          let Ok(position) = console_core_number_conversion::index(index.within_limits_subtract({
             let Ok(length) = console_core_number_conversion::fixed_index(self.h_metrics.len());
             length
           }));

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -741,9 +743,9 @@ fn timeline_source_palette_wins_while_site_palette_yields_to_typed_roles() {
                     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
                     let event = document
                         .descendants()
-                        .filter(|node| {
-                            node.has_tag_name("g")
-                                && node.attribute("class") == Some("eventWrapper")
+                        .reject(|node| {
+                            !node.has_tag_name("g")
+                                || node.attribute("class") != Some("eventWrapper")
                         })
                         .flat_map(|wrapper| wrapper.descendants())
                         .find(|node| {
@@ -1034,10 +1036,10 @@ fn timeline_static_event_fill_reaches_only_event_terminals() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline SVG");
     let event_styles = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style").unwrap_or_default().to_owned())
         .collect::<Vec<_>>();
@@ -1045,10 +1047,10 @@ fn timeline_static_event_fill_reaches_only_event_terminals() {
 
     let typed_fill_paths = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
-        .filter(|node| node.attribute("style") == Some("fill:#123456;"))
+        .reject(|node| node.attribute("style") != Some("fill:#123456;"))
         .count();
     assert_eq!(
         typed_fill_paths, 2,
@@ -1107,13 +1109,13 @@ fn timeline_neo_event_fill_uses_the_active_stylesheet_owner() {
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let paths = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper")
+                .reject(|node| {
+                    !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper")
                 })
                 .flat_map(|wrapper| wrapper.descendants())
-                .filter(|node| {
-                    node.has_tag_name("path")
-                        && node.attribute("class") == Some("node-bkg node-undefined")
+                .reject(|node| {
+                    !node.has_tag_name("path")
+                        || node.attribute("class") != Some("node-bkg node-undefined")
                 })
                 .collect::<Vec<_>>();
             assert_eq!(paths.len(), 1, "{config}, {direction}");
@@ -1177,9 +1179,9 @@ fn timeline_neo_gradient_does_not_consume_classic_palette() {
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let backgrounds = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("path")
-                    && node.attribute("class") == Some("node-bkg node-undefined")
+            .reject(|node| {
+                !node.has_tag_name("path")
+                    || node.attribute("class") != Some("node-bkg node-undefined")
             })
             .collect::<Vec<_>>();
         assert_eq!(backgrounds.len(), 3);
@@ -1217,7 +1219,7 @@ fn timeline_site_owned_color_scale_suppresses_typed_event_fill() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline SVG");
     let event_path = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
         .find(|node| {
             node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
@@ -1264,10 +1266,10 @@ fn timeline_source_owned_color_scale_only_suppresses_its_event_fill_slot() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline SVG");
     let event_styles = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style").map(str::to_owned))
         .collect::<Vec<_>>();
@@ -1302,7 +1304,7 @@ fn timeline_classic_main_background_does_not_claim_event_fill() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline SVG");
     let event_path = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
         .find(|node| {
             node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
@@ -1344,7 +1346,7 @@ fn timeline_redux_main_background_suppresses_typed_event_fill() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline SVG");
     let event_path = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
         .find(|node| {
             node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
@@ -1394,7 +1396,7 @@ fn timeline_redux_color_node_border_does_not_own_fill_when_array_slot_exists() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline SVG");
     let event_path = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
         .find(|node| {
             node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
@@ -1437,7 +1439,7 @@ fn timeline_redux_color_border_array_owns_event_fill() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline SVG");
     let event_path = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
         .find(|node| {
             node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
@@ -1488,7 +1490,7 @@ fn timeline_redux_color_missing_border_array_slot_does_not_claim_node_border_as_
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline SVG");
     let event_path = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
         .find(|node| {
             node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
@@ -1516,8 +1518,8 @@ fn timeline_event_palette_reaches_section_task_and_event_terminals() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline palette SVG");
     let path_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style").unwrap_or_default().to_owned())
         .collect::<Vec<_>>();
@@ -1534,9 +1536,9 @@ fn timeline_event_palette_reaches_section_task_and_event_terminals() {
     );
     let line_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("line")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("line")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.starts_with("node-line-"))
         })
@@ -1581,8 +1583,8 @@ fn timeline_direct_event_fill_overrides_only_event_palette_fill() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline palette SVG");
     let path_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style").unwrap_or_default().to_owned())
         .collect::<Vec<_>>();
@@ -1738,7 +1740,7 @@ fn timeline_typed_typography_reaches_layout_css_and_terminal_receipt() {
         for label in ["Plan", "Task", "Event"] {
             let matching = requests
                 .iter()
-                .filter(|request| request.text == label)
+                .reject(|request| request.text != label)
                 .collect::<Vec<_>>();
             assert!(
                 !matching.is_empty(),
@@ -1971,8 +1973,8 @@ timeline
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline palette SVG");
     let path_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style").unwrap_or_default().to_owned())
         .collect::<Vec<_>>();
@@ -1990,9 +1992,9 @@ timeline
 
     let line_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("line")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("line")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.starts_with("node-line-"))
         })
@@ -2037,8 +2039,8 @@ fn timeline_event_palette_wraps_at_a_reduced_theme_color_limit() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid limited Timeline SVG");
     let path_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style"))
         .collect::<Vec<_>>();
@@ -2080,17 +2082,17 @@ fn timeline_event_palette_wraps_the_default_twelve_slot_ring_for_orphan_tasks() 
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline palette SVG");
     let fills = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style").unwrap_or_default().to_owned())
         .collect::<Vec<_>>();
 
     let line_strokes = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("line")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("line")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.starts_with("node-line-"))
         })
@@ -2148,17 +2150,17 @@ timeline
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Timeline palette SVG");
     let fills = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style").unwrap_or_default().to_owned())
         .collect::<Vec<_>>();
 
     let line_strokes = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("line")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("line")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.starts_with("node-line-"))
         })
@@ -2182,16 +2184,16 @@ fn timeline_event_palette_reaches_top_down_task_and_event_terminals() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid TopDown Timeline SVG");
     let fills = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style").unwrap_or_default().to_owned())
         .collect::<Vec<_>>();
     let line_strokes = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("line")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("line")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.starts_with("node-line-"))
         })
@@ -2234,17 +2236,17 @@ fn timeline_event_transparent_palette_reaches_classic_terminals() {
         roxmltree::Document::parse(rendered.svg()).expect("valid transparent Timeline SVG");
     let path_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style"))
         .collect::<Vec<_>>();
     assert_eq!(path_styles, [Some("fill:#00000000;"); 3]);
     let line_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("line")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("line")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.starts_with("node-line-"))
         })
@@ -2286,8 +2288,8 @@ fn timeline_event_palette_is_not_applicable_to_redux_node_fill() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid Redux Timeline SVG");
     let path_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style"))
         .collect::<Vec<_>>();
@@ -2338,7 +2340,7 @@ fn timeline_static_event_opacity_reaches_each_terminal_wrapper() {
     let document = roxmltree::Document::parse(&svg).expect("valid themed Timeline SVG XML");
     let wrappers = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .collect::<Vec<_>>();
     assert_eq!(wrappers.len(), 2);
     assert!(
@@ -2394,10 +2396,10 @@ fn timeline_static_event_radius_reaches_each_terminal_node_path() {
     let document = roxmltree::Document::parse(&svg).expect("valid themed Timeline SVG XML");
     let event_paths = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|wrapper| wrapper.descendants())
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .collect::<Vec<_>>();
     assert_eq!(event_paths.len(), 2);
@@ -2430,8 +2432,8 @@ fn timeline_static_event_radius_clear_preserves_baseline_geometry() {
     let document = roxmltree::Document::parse(&svg).expect("valid cleared Timeline SVG XML");
     let event_path = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .nth(1)
         .expect("Timeline event path");
@@ -2496,8 +2498,8 @@ fn timeline_redux_event_radius_clear_preserves_sharp_geometry_and_terminal_evide
     let document = roxmltree::Document::parse(&svg).expect("valid Redux Timeline SVG XML");
     let event_path = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .nth(1)
         .expect("Redux Timeline event path");
@@ -2752,7 +2754,7 @@ fn timeline_event_opacity_is_not_applicable_without_events() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+            .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
             .count(),
         0
     );
@@ -2770,7 +2772,7 @@ fn timeline_event_fill_is_not_applicable_without_events() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+            .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
             .count(),
         0
     );
@@ -2834,14 +2836,14 @@ fn timeline_event_stroke_reaches_redux_shapes_labels_and_lines_in_both_direction
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("node-bkg node-undefined"))
+                .reject(|node| node.attribute("class") != Some("node-bkg node-undefined"))
                 .count(),
             5
         );
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("lineWrapper"))
+                .reject(|node| node.attribute("class") != Some("lineWrapper"))
                 .count(),
             3
         );
@@ -3170,7 +3172,7 @@ fn timeline_neo_null_gradient_overrides_keep_materialized_stops_independent_of_s
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let stops = document
         .descendants()
-        .filter(|node| node.has_tag_name("stop"))
+        .reject(|node| !node.has_tag_name("stop"))
         .collect::<Vec<_>>();
     assert_eq!(stops.len(), 2);
     assert_eq!(stops[0].attribute("stop-color"), Some("#0042eb"));
@@ -3253,10 +3255,10 @@ fn repair_u7_timeline_filtered_border_slots_share_the_terminal_index() {
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let styles = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("eventWrapper"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("eventWrapper"))
         .flat_map(|node| node.descendants())
-        .filter(|node| {
-            node.has_tag_name("path") && node.attribute("class") == Some("node-bkg node-undefined")
+        .reject(|node| {
+            !node.has_tag_name("path") || node.attribute("class") != Some("node-bkg node-undefined")
         })
         .map(|node| node.attribute("style"))
         .collect::<Vec<_>>();

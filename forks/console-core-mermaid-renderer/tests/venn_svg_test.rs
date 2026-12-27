@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::DiagramFamilyId;
 use merman_render::LayoutOptions;
@@ -83,8 +84,8 @@ fn venn_core_paints_reach_real_set_paths_and_labels_with_same_render_evidence() 
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let circles = document
                 .descendants()
-                .filter(|node| {
-                    node.attribute("class").is_some_and(|class| {
+                .reject(|node| {
+                    !node.attribute("class").is_some_and(|class| {
                         class.split_whitespace().any(|class| class == "venn-circle")
                     })
                 })
@@ -279,8 +280,8 @@ fn venn_core_paints_reach_hand_drawn_hachure_and_outline_terminals() {
     )
     .unwrap();
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
-    for circle in document.descendants().filter(|node| {
-        node.attribute("class")
+    for circle in document.descendants().reject(|node| {
+        !node.attribute("class")
             .is_some_and(|class| class.split_whitespace().any(|class| class == "venn-circle"))
     }) {
         let paths = circle
@@ -288,7 +289,7 @@ fn venn_core_paints_reach_hand_drawn_hachure_and_outline_terminals() {
             .find(|node| node.has_tag_name("g"))
             .unwrap()
             .children()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .collect::<Vec<_>>();
         assert_eq!(paths.len(), 2);
         let fill = merman_markup::theme_color::transparentize("#123456", 0.7).unwrap();
@@ -361,7 +362,7 @@ fn venn_mixed_node_rule_accounts_supported_fill_and_the_actual_padding_winner() 
         assert!(
             document
                 .descendants()
-                .filter(|node| node.attribute("class").is_some_and(|class| class
+                .reject(|node| !node.attribute("class").is_some_and(|class| class
                     .split_whitespace()
                     .any(|class| class == "venn-circle")))
                 .all(|node| node
@@ -1243,7 +1244,7 @@ style A,B fill:#ffe66d,color:#003333
     let circle_a = find_venn_area(&document, "A", "venn-circle");
     let circle_a_children: Vec<_> = circle_a
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .collect();
     assert_eq!(circle_a_children.len(), 2);
     assert!(circle_a_children[0].has_tag_name("g"));
@@ -1251,7 +1252,7 @@ style A,B fill:#ffe66d,color:#003333
 
     let circle_a_paths: Vec<_> = circle_a_children[0]
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .collect();
     assert_eq!(circle_a_paths.len(), 2);
     assert!(circle_a_paths.iter().all(|path| path.has_tag_name("path")));
@@ -1277,14 +1278,14 @@ style A,B fill:#ffe66d,color:#003333
     let intersection = find_venn_area(&document, "A_B", "venn-intersection");
     let intersection_children: Vec<_> = intersection
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .collect();
     assert_eq!(intersection_children.len(), 2);
     assert!(intersection_children[0].has_tag_name("g"));
     assert!(intersection_children[1].has_tag_name("text"));
     let intersection_paths: Vec<_> = intersection_children[0]
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .collect();
     assert_eq!(intersection_paths.len(), 1);
     assert_eq!(
@@ -1342,7 +1343,7 @@ union A,B
     let intersection = find_venn_area(&document, "A_B", "venn-intersection");
     let children: Vec<_> = intersection
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .collect();
 
     assert_eq!(children.len(), 2);

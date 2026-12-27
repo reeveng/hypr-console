@@ -135,35 +135,35 @@ impl<'a> Gdef<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_class_def_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn attach_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_class_def_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lig_caret_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.attach_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_attach_class_def_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.lig_caret_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -175,7 +175,7 @@ impl<'a> Gdef<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset16::RAW_BYTE_LEN)
+                start.within_limits_add(Offset16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -190,7 +190,7 @@ impl<'a> Gdef<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -401,14 +401,14 @@ impl<'a> AttachList<'a> {
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -419,7 +419,7 @@ impl<'a> AttachList<'a> {
         let Ok(value_9) = transforms::to_u64(glyph_count);
 
         let end =
-            start.saturating_add(value_9.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_9.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -514,7 +514,7 @@ impl<'a> AttachPoint<'a> {
 
     pub fn point_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -524,7 +524,7 @@ impl<'a> AttachPoint<'a> {
         let start = previous.end;
         let Ok(value_12) = transforms::to_u64(point_count);
 
-        let end = start.saturating_add(value_12.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_12.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -637,14 +637,14 @@ impl<'a> LigCaretList<'a> {
 
     pub fn coverage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn lig_glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -655,7 +655,7 @@ impl<'a> LigCaretList<'a> {
         let Ok(value_15) = transforms::to_u64(lig_glyph_count);
 
         let end =
-            start.saturating_add(value_15.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_15.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -756,7 +756,7 @@ impl<'a> LigGlyph<'a> {
 
     pub fn caret_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -767,7 +767,7 @@ impl<'a> LigGlyph<'a> {
         let Ok(value_18) = transforms::to_u64(caret_count);
 
         let end =
-            start.saturating_add(value_18.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_18.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -972,14 +972,14 @@ impl<'a> CaretValueFormat1<'a> {
 
     pub fn caret_value_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.caret_value_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1079,14 +1079,14 @@ impl<'a> CaretValueFormat2<'a> {
 
     pub fn caret_value_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn caret_value_point_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.caret_value_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1185,21 +1185,21 @@ impl<'a> CaretValueFormat3<'a> {
 
     pub fn caret_value_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.caret_value_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn device_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coordinate_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1298,14 +1298,14 @@ impl<'a> MarkGlyphSets<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn mark_glyph_set_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1315,7 +1315,7 @@ impl<'a> MarkGlyphSets<'a> {
         let start = previous.end;
         let Ok(value_28) = transforms::to_u64(mark_glyph_set_count);
 
-        let end = start.saturating_add(value_28.saturating_mul(Offset32::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_28.within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

@@ -296,21 +296,37 @@ impl Standing {
       UpdateRecord::Finished => {}
     }
 
+    Self::summary_continued(self)
+  }
+
+  fn summary_continued(&self, ) -> Result<String, Never> {
     match self.midway.len() {
       1.. => return Ok("Update stopped halfway".to_string()),
       0 => {}
     }
 
+    Self::summary_continued_continued(self)
+  }
+
+  fn summary_continued_continued(&self, ) -> Result<String, Never> {
     match self.leftovers.len() {
       1.. => return Ok("Update didn't finish".to_string()),
       0 => {}
     }
 
+    Self::summary_continued_continued_continued(self)
+  }
+
+  fn summary_continued_continued_continued(&self, ) -> Result<String, Never> {
     match DiskSpace::from(self.cramped.is_some()) {
       DiskSpace::Cramped => return Ok("Running out of room".to_string()),
       DiskSpace::Enough => {}
     }
 
+    Self::summary_continued_continued_continued_continued(self)
+  }
+
+  fn summary_continued_continued_continued_continued(&self, ) -> Result<String, Never> {
     match self.adrift.len() {
       1.. => return Ok("Files have changed".to_string()),
       0 => {}

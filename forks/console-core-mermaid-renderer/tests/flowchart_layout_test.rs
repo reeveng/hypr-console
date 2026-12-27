@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::families::flowchart::FlowchartModel;
 use merman_model::presentation::{PresentationDiagram, RenderSemanticModel};
@@ -38,7 +39,7 @@ fn generated_dagre_rectangular_graphs_preserve_topology_geometry_and_determinism
                     });
                 let finite = |values: &[f64]| values.iter().all(|value| value.is_finite());
                 assert_eq!(
-                    layout.nodes.iter().filter(|node| !node.is_cluster).count(),
+                    layout.nodes.iter().reject(|node| node.is_cluster).count(),
                     graph.leaves.len(),
                     "seed={seed}\n{source}"
                 );
@@ -484,7 +485,7 @@ fn flowchart_layout_produces_positions_and_routes() {
         }
     }
 
-    let labeled = layout.edges.iter().filter(|e| e.label.is_some()).count();
+    let labeled = layout.edges.iter().reject(|e| e.label.is_none()).count();
     assert!(labeled >= 2, "expected at least two labeled edges");
 }
 
@@ -1269,11 +1270,11 @@ fn flowchart_multigraph_edges_keep_distinct_routes_and_labels() {
     let edges = layout
         .edges
         .iter()
-        .filter(|e| e.from == "A" && e.to == "B")
+        .reject(|e| e.from != "A" || e.to != "B")
         .collect::<Vec<_>>();
     assert_eq!(edges.len(), 3, "expected three A->B edges");
 
-    let labeled = edges.iter().filter(|e| e.label.is_some()).count();
+    let labeled = edges.iter().reject(|e| e.label.is_none()).count();
     assert_eq!(labeled, 2, "expected two labeled edges");
 
     for e in edges {
@@ -1397,7 +1398,7 @@ fn flowchart_isolated_cluster_with_multiple_labeled_edges_contains_all_labels() 
     let internal_labeled_edges = layout
         .edges
         .iter()
-        .filter(|e| e.label.is_some())
+        .reject(|e| e.label.is_none())
         .collect::<Vec<_>>();
     assert_eq!(
         internal_labeled_edges.len(),
@@ -2763,7 +2764,7 @@ fn repeated_subgraph_self_membership_flattens_and_lays_out() {
         layout
             .clusters
             .iter()
-            .filter(|cluster| cluster.id == "A")
+            .reject(|cluster| cluster.id != "A")
             .count(),
         1
     );
@@ -2854,7 +2855,7 @@ fn duplicate_subgraph_id_uses_first_definition_for_layout_presentation() {
         let clusters = layout
             .clusters
             .iter()
-            .filter(|cluster| cluster.id == "X")
+            .reject(|cluster| cluster.id != "X")
             .collect::<Vec<_>>();
 
         assert_eq!(clusters.len(), 1, "{source}");
@@ -2883,7 +2884,7 @@ fn dagre_duplicate_subgraph_id_uses_one_first_definition_for_layout_presentation
     let clusters = layout
         .clusters
         .iter()
-        .filter(|cluster| cluster.id == "X")
+        .reject(|cluster| cluster.id != "X")
         .collect::<Vec<_>>();
     assert_eq!(clusters.len(), 1);
     assert_eq!(clusters[0].title, "First title");
@@ -2898,7 +2899,7 @@ fn dagre_duplicate_subgraph_id_keeps_first_title_when_first_definition_is_empty(
     let clusters = layout
         .clusters
         .iter()
-        .filter(|cluster| cluster.id == "X")
+        .reject(|cluster| cluster.id != "X")
         .collect::<Vec<_>>();
     assert_eq!(clusters.len(), 1);
     assert_eq!(clusters[0].title, "First title");
@@ -2913,7 +2914,7 @@ fn dagre_duplicate_subgraph_id_keeps_first_title_when_later_definition_is_empty(
     let clusters = layout
         .clusters
         .iter()
-        .filter(|cluster| cluster.id == "X")
+        .reject(|cluster| cluster.id != "X")
         .collect::<Vec<_>>();
     assert_eq!(clusters.len(), 1);
     assert_eq!(clusters[0].title, "First title");

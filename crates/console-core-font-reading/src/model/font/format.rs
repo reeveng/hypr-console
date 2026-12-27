@@ -25,40 +25,13 @@ impl FontFormat {
     )
   )]
   pub fn new(data: &[u8]) -> Option<Self> {
-    let sfnt = match FileRef::new(data) {
-      Ok(FileRef::Collection(collection)) => {
-        let Ok(count) = collection.len();
-        Some(Self::Sfnt(count))
-      }
-      Ok(FileRef::Font(_font)) => Some(Self::Sfnt(1)),
-      Err(_unreadable_sfnt_header) => None,
-    };
+    match sfnt_format(data) {
+      Ok(Some(format)) => Some(format),
+      Ok(None) => {
+        let Ok(answer) = standalone_format(data);
 
-    match sfnt {
-      Some(format) => return Some(format),
-      None => {}
-    }
-
-    let Ok(direct_header) = type1_header(data);
-    let type1 = direct_header.or_else(|| {
-      let payload = data.get(6..)?;
-      let Ok(pfb_header) = type1_header(payload);
-      pfb_header
-    });
-
-    match type1 {
-      Some(_header) => return Some(Self::Type1),
-      None => {}
-    }
-
-    let Ok(font_data) = crate::FontData::new(data);
-
-    match crate::ps::cff::v1::Cff::read(font_data) {
-      Ok(cff) => {
-        let Ok(count) = cff.top_dicts().count();
-        Some(Self::Cff(u32::from(count)))
-      }
-      Err(_unreadable_cff_header) => None,
+        answer
+      },
     }
   }
 
@@ -100,6 +73,53 @@ fn type1_header(data: &[u8]) -> Result<Option<&[u8]>, console_core_never::Never>
       .strip_prefix(b"%!PS-AdobeFont")
       .or_else(|| data.strip_prefix(b"%!FontType")),
   )
+}
+
+fn sfnt_format(data: &[u8]) -> Result<Option<FontFormat>, console_core_never::Never> {
+  Ok(match FileRef::new(data) {
+    Ok(FileRef::Collection(collection)) => {
+      let Ok(count) = collection.len();
+      Some(FontFormat::Sfnt(count))
+    }
+    Ok(FileRef::Font(_font)) => Some(FontFormat::Sfnt(1)),
+    Err(_unreadable_sfnt_header) => None,
+  })
+}
+
+fn standalone_format(data: &[u8]) -> Result<Option<FontFormat>, console_core_never::Never> {
+  match type1_format(data) {
+    Ok(Some(format)) => Ok(Some(format)),
+    Ok(None) => cff_format(data),
+  }
+}
+
+fn type1_format(data: &[u8]) -> Result<Option<FontFormat>, console_core_never::Never> {
+  let Ok(direct_header) = type1_header(data);
+
+  match direct_header {
+    Some(_header) => Ok(Some(FontFormat::Type1)),
+    None => {
+      let payload = match data.get(6..) {
+        Some(bytes) => bytes,
+        None => return Ok(None),
+      };
+      let Ok(header) = type1_header(payload);
+
+      Ok(header.map(|_| FontFormat::Type1))
+    }
+  }
+}
+
+fn cff_format(data: &[u8]) -> Result<Option<FontFormat>, console_core_never::Never> {
+  let Ok(font_data) = crate::FontData::new(data);
+
+  Ok(match crate::ps::cff::v1::Cff::read(font_data) {
+    Ok(cff) => {
+      let Ok(count) = cff.top_dicts().count();
+      Some(FontFormat::Cff(u32::from(count)))
+    }
+    Err(_unreadable_cff_header) => None,
+  })
 }
 
 #[cfg(test)]

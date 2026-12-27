@@ -1,5 +1,7 @@
 //! Operation-local Flowchart edge source-style plan.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use std::cell::OnceCell;
 use std::sync::Arc;
@@ -39,7 +41,7 @@ impl PreparedEdgeLabelTypography {
                 &typography.font_weight,
                 &typography.font_style,
             ] {
-                retained = retained.saturating_add(value.as_ref().map_or(0, String::len));
+                retained = retained.within_limits_add(value.as_ref().map_or(0, String::len));
             }
         }
 
@@ -94,7 +96,7 @@ impl FlowchartStructuralEdgePathStyle {
     ) -> crate::Result<Vec<Self>> {
         let mut definitions = ["root", "nodes", "edgePaths", "edges"]
             .into_iter()
-            .filter_map(|class| {
+            .flat_map(|class| {
                 class_defs
                     .get_full(class)
                     .map(|(index, _, declarations)| (index, class, declarations))
@@ -543,7 +545,7 @@ impl FlowchartEdgeStylePlan {
         if let Some(source) = occurrence
             .path_sources
             .get()
-            .filter(|source| !source.stroke_width.is_absent())
+            .reject(|source| source.stroke_width.is_absent())
         {
             resolved.precedence = crate::flowchart::FlowchartFacetPrecedence::new(
                 occurrence
@@ -774,7 +776,7 @@ impl FlowchartEdgeStylePlan {
             let terminal = if let Some(layout) = occurrence
                 .layout_typography
                 .get()
-                .filter(|layout| layout.matches_base(base))
+                .reject(|layout| !layout.matches_base(base))
             {
                 Arc::clone(layout)
             } else {

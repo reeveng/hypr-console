@@ -16,6 +16,7 @@
 //! The budget lives on the thread because the paints a device makes on the interpreter's behalf
 //! come back through a fresh context and nothing else is shared between them.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::cache::{Cache, CacheKey};
 use crate::color::ColorSpace;
 use crate::convert::convert_transform;
@@ -62,7 +63,7 @@ fn take_nested_paint(depth: u32) -> Result<PaintBudget, Never> {
     match ::core::cmp::PartialOrd::partial_cmp(&(used), &(MAX_NESTED_PAINTS)) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => PaintBudget::Spent,
       Some(::core::cmp::Ordering::Less) | None => {
-        spent.set(used.saturating_add(1));
+        spent.set(used.within_limits_add(1));
 
         PaintBudget::Granted
       }
@@ -303,7 +304,7 @@ impl<'a> Context<'a> {
             .current
             .clips
             .len()
-            .saturating_sub(restored.clips.len()),
+            .within_limits_subtract(restored.clips.len()),
         );
 
         for _clip in 0..extra {
@@ -364,7 +365,7 @@ impl<'a> Context<'a> {
   }
 
   pub(crate) fn num_states(&self) -> Result<u32, Never> {
-    fitted::<_, u32>(self.saved.len().saturating_add(1))
+    fitted::<_, u32>(self.saved.len().within_limits_add(1))
   }
 
   pub(crate) fn nesting_depth(&self) -> Result<u32, Never> {
@@ -384,11 +385,11 @@ impl<'a> Context<'a> {
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    let Ok(budget) = take_nested_paint(self.nesting_depth.saturating_add(1));
+    let Ok(budget) = take_nested_paint(self.nesting_depth.within_limits_add(1));
 
     match budget {
       PaintBudget::Granted => {
-        self.nesting_depth = self.nesting_depth.saturating_add(1);
+        self.nesting_depth = self.nesting_depth.within_limits_add(1);
 
         Ok(Nesting::Entered)
       }
@@ -401,7 +402,7 @@ impl<'a> Context<'a> {
   }
 
   pub(crate) fn end_nested_interpretation(&mut self) -> Result<(), Never> {
-    self.nesting_depth = self.nesting_depth.saturating_sub(1);
+    self.nesting_depth = self.nesting_depth.within_limits_subtract(1);
 
     Ok(())
   }

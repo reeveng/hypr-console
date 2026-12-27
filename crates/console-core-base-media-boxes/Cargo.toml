@@ -7,9 +7,13 @@ license.workspace = true
 description = "Base media box framing independent of tracks and codecs."
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-bytes.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+console-core-arithmetic.workspace = true

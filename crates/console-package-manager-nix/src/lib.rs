@@ -50,7 +50,12 @@ impl LocalNix {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -425,6 +430,16 @@ pub fn availability<Service: NixService>() -> impl Effect<Installed, Never, Serv
   }
 }
 
+pub fn build_browser_engines(source: &Path, engines: &str, link: &Path) -> Result<Command, Never> {
+  let Ok(mut build) = command();
+  build
+    .args(["build", "--file"])
+    .arg(source.join("nix/browser-engines.nix"))
+    .args(["--arg", "engines", engines, "--out-link"])
+    .arg(link);
+  Ok(build)
+}
+
 pub struct TestBuild<'a> {
   pub file: &'a Path,
   pub attribute: &'a str,
@@ -436,7 +451,7 @@ pub fn build_test(request: TestBuild<'_>) -> Result<Command, Never> {
   let options = request
     .panel_filter
     .into_iter()
-    .flat_map(|filter| ["--argstr", "panelFilter", filter]);
+    .flat_map(|selection| ["--argstr", "panelFilter", selection]);
   command
     .args([
       "build",
@@ -592,11 +607,11 @@ fn literal(term: &str) -> core::result::Result<String, Never> {
   let mut pattern = String::new();
 
   for letter in term.chars() {
-    match Membership::from(".^$|()[]{}*+?\\".contains(letter)) {
-      Membership::Included => {
+    match letter {
+      '.' | '^' | '$' | '|' | '(' | ')' | '[' | ']' | '{' | '}' | '*' | '+' | '?' | '\\' => {
         pattern.push('\\');
       }
-      Membership::Excluded => {}
+      _ => {}
     }
 
     pattern.push(letter);
@@ -748,20 +763,6 @@ fn profile_entries(response: &[u8]) -> io::Result<Vec<ProfileEntry>> {
   }
 
   Ok(rows)
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

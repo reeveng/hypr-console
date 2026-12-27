@@ -10,6 +10,8 @@ bridge = []
 mermaid = ["dep:console-core-excalidraw-mermaid"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-excalidraw-mermaid = { path = "../console-core-excalidraw-mermaid", optional = true }
 console-core-geometry = { workspace = true, features = ["serde"] }
 console-core-state-machine.workspace = true

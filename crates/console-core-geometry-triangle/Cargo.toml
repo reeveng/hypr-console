@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-geometry-point = { path = "../console-core-geometry-point" }
 console-core-geometry-rectangle = { path = "../console-core-geometry-rectangle" }

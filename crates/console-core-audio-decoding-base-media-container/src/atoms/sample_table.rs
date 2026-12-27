@@ -1,6 +1,7 @@
 //! The sample table of a track: how long each sample lasts, which chunk holds it, how big it
 //! is and where the chunk lies in the file.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
@@ -168,7 +169,7 @@ impl StscAtom {
         .entries
         .partition_point(|entry| entry.first_sample < sample_num),
     );
-    let before = after.saturating_sub(1);
+    let before = after.within_limits_subtract(1);
     let Ok(position) = index(before);
 
     Ok(self.entries.get(position))

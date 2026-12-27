@@ -1,4 +1,5 @@
 //! Bind elements in the slice pattern that already decides their presence.
+use console_core_iteration::reject::*;
 use super::fixes::{clean, function_source, position};
 use clippy_utils::visitors::{for_each_expr_without_closures, is_local_used};
 use rustc_ast::LitKind;
@@ -101,7 +102,7 @@ pub(super) fn edits<'tcx>(
                 };
                 let n = usize::try_from(n.get())
                     .ok()
-                    .filter(|&n| n < covered.len())?;
+                    .reject(|&n| !(n < covered.len()))?;
                 Some(n)
             }
             PatKind::Wild => None,

@@ -1,11 +1,12 @@
 //! Navigation and requests for catalog work. Jobs carry the identity of their completion.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use console_core_never::Never;
-use console_music_service::selection::Visibility;
+use console_music_library::selection::Visibility;
 use console_panel_user_interface::page::PagePosition;
 use console_program_contract::ExitStatus;
 
@@ -270,7 +271,7 @@ impl Management {
   }
 
   fn next_id(&mut self) -> Result<u64, Never> {
-    self.turn = self.turn.saturating_add(1);
+    self.turn = self.turn.within_limits_add(1);
 
     Ok(self.turn)
   }

@@ -6,6 +6,7 @@
 //! 2^15, keeping the intermediate values and rounding term within u32.
 //! PQ follows SMPTE ST 2084 with a 10,000 cd/m² reference.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::DynamicRange;
 use console_core_never::Never;
 use console_core_number_conversion::{index, whole_u32};
@@ -66,10 +67,10 @@ impl Tables {
     let blue = decode(blue_code)?;
     let channel = |[red_weight, green_weight, blue_weight]: [u32; 3]| {
       let light = red_weight
-        .saturating_mul(red)
-        .saturating_add(green_weight.saturating_mul(green))
-        .saturating_add(blue_weight.saturating_mul(blue))
-        .saturating_add(16_384)
+        .within_limits_multiply(red)
+        .within_limits_add(green_weight.within_limits_multiply(green))
+        .within_limits_add(blue_weight.within_limits_multiply(blue))
+        .within_limits_add(16_384)
         .wrapping_shr(15);
       let Ok(position) = index(light);
 
@@ -100,7 +101,7 @@ impl Staging {
   ) -> io::Result<()> {
     self
       .0
-      .try_reserve_exact(target.len().saturating_sub(self.0.len()))
+      .try_reserve_exact(target.len().within_limits_subtract(self.0.len()))
       .map_err(io::Error::other)?;
     self.0.resize(target.len(), 0);
     draw(dependency, &mut self.0)?;
@@ -185,7 +186,7 @@ fn extension_range(block: &[u8; 128]) -> Result<DynamicRange, Never> {
     (2, 3.., offset @ 4..=127, 0) => offset,
     (_, _, _, _) => return Ok(DynamicRange::Sdr),
   };
-  let Ok(length) = index(last.saturating_sub(4));
+  let Ok(length) = index(last.within_limits_subtract(4));
   let mut remaining = match collection.get(..length) {
     Some(data) => data,
     None => return Ok(DynamicRange::Sdr),

@@ -752,8 +752,8 @@ impl<'a> IndexSubtableList<'a> {
         let start = 0u64;
         let Ok(value_28) = transforms::to_u64(number_of_index_subtables);
 
-        let end = start.saturating_add(value_28
-                .saturating_mul(IndexSubtableRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_28
+                .within_limits_multiply(IndexSubtableRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -967,21 +967,21 @@ impl<'a> IndexSubtable1<'a> {
 
     pub fn index_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.index_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_data_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -994,8 +994,8 @@ impl<'a> IndexSubtable1<'a> {
         let start = previous.end;
         let Ok(value_35) = transforms::subtract_add_two(last_glyph_index_2, first_glyph_index_2);
 
-        let end = start.saturating_add(value_35
-                .saturating_mul(u32::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_35
+                .within_limits_multiply(u32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1116,35 +1116,35 @@ impl<'a> IndexSubtable2<'a> {
 
     pub fn index_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.index_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_data_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_data_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn big_metrics_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(BigGlyphMetrics::RAW_BYTE_LEN);
+        let end = start.within_limits_add(BigGlyphMetrics::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1287,21 +1287,21 @@ impl<'a> IndexSubtable3<'a> {
 
     pub fn index_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.index_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_data_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1314,8 +1314,8 @@ impl<'a> IndexSubtable3<'a> {
         let start = previous.end;
         let Ok(value_40) = transforms::subtract_add_two(last_glyph_index_2, first_glyph_index_2);
 
-        let end = start.saturating_add(value_40
-                .saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_40
+                .within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1422,28 +1422,28 @@ impl<'a> IndexSubtable4<'a> {
 
     pub fn index_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.index_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_data_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_glyphs_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_data_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1453,8 +1453,8 @@ impl<'a> IndexSubtable4<'a> {
         let start = previous.end;
         let Ok(value_42) = transforms::add(num_glyphs, 1_u64);
 
-        let end = start.saturating_add(value_42
-                .saturating_mul(GlyphIdOffsetPair::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_42
+                .within_limits_multiply(GlyphIdOffsetPair::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1628,42 +1628,42 @@ impl<'a> IndexSubtable5<'a> {
 
     pub fn index_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.index_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_data_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn image_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_data_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn big_metrics_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.image_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(BigGlyphMetrics::RAW_BYTE_LEN);
+        let end = start.within_limits_add(BigGlyphMetrics::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_glyphs_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.big_metrics_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1674,7 +1674,7 @@ impl<'a> IndexSubtable5<'a> {
         let Ok(value_47) = transforms::to_u64(num_glyphs);
 
         let end =
-            start.saturating_add(value_47.saturating_mul(GlyphId16::RAW_BYTE_LEN));
+            start.within_limits_add(value_47.within_limits_multiply(GlyphId16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::presentation::PresentationConfig;
 use merman_render::diagram_theme::{
@@ -216,7 +217,7 @@ fn swimlane_neo_non_palette_lane_stroke_has_the_matching_cluster_css_owner() {
         let selector = "#swimlane-cluster-theme .swimlane.cluster:not([data-color-id]) rect";
         let (_, declarations) = css
             .split('}')
-            .filter_map(|rule| rule.split_once('{'))
+            .flat_map(|rule| rule.split_once('{'))
             .find(|(selectors, _)| selectors.split(',').any(|part| part.trim() == selector))
             .expect("non-palette lane CSS rule matching both real rectangle terminals");
         assert!(
@@ -420,7 +421,7 @@ fn lane_hand_drawn_shell_strokes(document: &roxmltree::Document<'_>) -> Vec<Vec<
                 .unwrap_or_else(|| panic!("Lane {class_name} hand-drawn shell"));
             shell
                 .children()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .map(|path| path.attribute("stroke").unwrap_or_default().to_string())
                 .collect()
         })

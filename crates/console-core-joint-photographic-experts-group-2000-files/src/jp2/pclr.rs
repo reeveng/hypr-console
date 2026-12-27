@@ -1,5 +1,6 @@
 //! The palette box (pclr), defined in I.5.3.4.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec::Vec;
 
 use crate::error::{FormatError, Result};
@@ -25,7 +26,7 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
       )
     })?;
 
-  let mut columns = Vec::with_capacity(num_components.min(data.len().saturating_sub(3)));
+  let mut columns = Vec::with_capacity(num_components.min(data.len().within_limits_subtract(3)));
 
   for _ in 0..num_components {
     let descriptor = (match reader.read_byte() {

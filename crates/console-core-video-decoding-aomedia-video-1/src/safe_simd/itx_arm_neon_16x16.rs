@@ -1725,6 +1725,7 @@ def_16x16_16bpc!(
 #[cfg(test)]
 #[cfg(target_arch = "aarch64")]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use crate::include::common::intops::iclip;
   use archmage::SimdToken;
@@ -2329,7 +2330,7 @@ mod tests {
         ) {
           ::core::result::Result::Ok(converted_position) => converted_position,
         };
-        let col_result = row_result.saturating_mul(2).saturating_add(t2);
+        let col_result = row_result.within_limits_multiply(2).within_limits_add(t2);
 
         let final_val = ::core::primitive::i32::wrapping_shr(col_result + 8, 4_u32);
         let d = <i32 as ::core::convert::From<::core::primitive::u8>>::from(

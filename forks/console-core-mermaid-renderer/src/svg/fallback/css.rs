@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::mermaid_style::{
     parse_style_declaration, strip_css_important,
     visit_style_declaration_boundaries_with_checkpoints,
@@ -32,7 +33,7 @@ pub(super) fn parse_css_px_value(value: &str) -> Option<f64> {
         .trim();
     match number
         .parse::<f64>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
-        .filter(|value_3| value_3.is_finite() && *value_3 > 0.0)
+        .reject(|value_3| !value_3.is_finite() || !(*value_3 > 0.0))
 }
 
 #[cfg(test)]

@@ -2,10 +2,12 @@
 //!
 //! A listing is walked into a folder at a time, which is the right way to read
 //! a place someone knows and the wrong way to find one thing in a place they
-//! do not. So the line at the top of a folder is not a filter on what is in
-//! front of you: it looks under everything below it as well, and the row says
-//! where what it found is.
+//! do not. The search box looks through the entire tree under the current
+//! folder. Each result shows where the file lives.
 
+use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -136,7 +138,7 @@ pub(crate) fn search<'search>(
       let Ok(types) = listing::file_types().run(files);
       let Ok(loaded) = LocalTiming.now();
       let Ok(mut searched) = search_with_types(here, word, &types);
-      searched.types = loaded.saturating_duration_since(started);
+      searched.types = loaded.time_since_or_zero(started);
 
       Ok(searched)
     }
@@ -154,8 +156,8 @@ fn search_with_types(here: &Path, word: &str, types: &Table) -> Result<Searched,
       let Ok(entries) = listing::sorted(opened.entries);
       let Ok(sorted) = LocalTiming.now();
       opened.entries = entries;
-      opened.read = read.saturating_duration_since(started);
-      opened.sort = sorted.saturating_duration_since(read);
+      opened.read = read.time_since_or_zero(started);
+      opened.sort = sorted.time_since_or_zero(read);
 
       opened
     };
@@ -308,47 +310,52 @@ impl SingleEffectMachine for Search {
 
   fn handle(state: SearchState, read: ReadBatch) -> Result<Turn, Never> {
     match state {
-      SearchState::Reading(mut walked) => {
-        let directories = match read {
-          ReadBatch::Serial(directories) => {
-            walked.searched.worker_limit = walked.searched.worker_limit.max(1);
-
-            directories
-          }
-          ReadBatch::Parallel(directories) => {
-            walked.searched.parallel_batches = walked.searched.parallel_batches.saturating_add(1);
-            walked.searched.worker_limit = u64::from(DIRECTORY_WORKERS.get());
-
-            directories
-          }
-        };
-
-        for directory in directories {
-          let Ok(entries) = fitted::<_, u64>(directory.entries.len());
-          walked.searched.entries = walked.searched.entries.saturating_add(entries);
-          walked.searched.directory_work = walked
-            .searched
-            .directory_work
-            .saturating_add(directory.read);
-          walked.searched.sort_work = walked.searched.sort_work.saturating_add(directory.sort);
-          let Ok(enough) = walked.enough();
-
-          match enough {
-            Answers::Yes => {}
-            Answers::No => {
-              let Ok(()) = walked.record(directory);
-            }
-          }
-        }
-
-        walked.next()
-      }
+      SearchState::Reading(walked) => reading(walked, read),
       SearchState::Finished(found) => Ok(SingleTransition {
         state: SearchState::Finished(found),
         effect: None,
       }),
     }
   }
+}
+
+fn reading(mut walked: Walked, read: ReadBatch) -> Result<Turn, Never> {
+  let directories = match read {
+    ReadBatch::Serial(directories) => {
+      walked.searched.worker_limit = walked.searched.worker_limit.max(1);
+
+      directories
+    }
+    ReadBatch::Parallel(directories) => {
+      walked.searched.parallel_batches = walked.searched.parallel_batches.within_limits_add(1);
+      walked.searched.worker_limit = u64::from(DIRECTORY_WORKERS.get());
+
+      directories
+    }
+  };
+
+  for directory in directories {
+    let Ok(()) = absorb(&mut walked, directory);
+  }
+
+  walked.next()
+}
+
+fn absorb(walked: &mut Walked, directory: Directory) -> Result<(), Never> {
+  let Ok(entries) = fitted::<_, u64>(directory.entries.len());
+  walked.searched.entries = walked.searched.entries.within_limits_add(entries);
+  walked.searched.directory_work = walked.searched.directory_work.within_limits_add(directory.read);
+  walked.searched.sort_work = walked.searched.sort_work.within_limits_add(directory.sort);
+  let Ok(enough) = walked.enough();
+
+  match enough {
+    Answers::Yes => {}
+    Answers::No => {
+      let Ok(()) = walked.record(directory);
+    }
+  }
+
+  Ok(())
 }
 
 impl Walked {
@@ -359,16 +366,12 @@ impl Walked {
   }
 
   fn next(mut self) -> Result<Turn, Never> {
-    let remaining = FAR.saturating_sub(self.opened).min(self.per_read);
+    let remaining = FAR.within_limits_subtract(self.opened).min(self.per_read);
     let Ok(slots) = index(remaining);
     let Ok(count) = fitted::<_, u32>(self.pending.len().min(slots));
     let Ok(enough) = self.enough();
-    self.searched.limit = match (self.opened.cmp(&FAR), enough) {
-      (std::cmp::Ordering::Less, Answers::No) => Limit::None,
-      (std::cmp::Ordering::Less, Answers::Yes) => Limit::Matches,
-      (_, Answers::No) => Limit::Directories,
-      (_, Answers::Yes) => Limit::Both,
-    };
+    let Ok(limit) = held_limit(self.opened, enough);
+    self.searched.limit = limit;
 
     match (count, enough) {
       (0, _) | (_, Answers::Yes) => Ok(SingleTransition {
@@ -378,7 +381,7 @@ impl Walked {
       (_, Answers::No) => {
         let Ok(end) = index(count);
         let folders = self.pending.drain(..end).collect();
-        self.opened = self.opened.saturating_add(count);
+        self.opened = self.opened.within_limits_add(count);
         self.searched.directories = u64::from(self.opened);
 
         Ok(SingleTransition {
@@ -396,70 +399,110 @@ impl Walked {
     }: Directory,
   ) -> Result<(), Never> {
     for thing in entries {
-      let name = match ChildName::new(&thing.name) {
-        Ok(name) => name,
-        Err(InvalidName) => continue,
-      };
+      let Ok(()) = self.keep(&within, thing);
+    }
 
-      let Ok(location) = thing.kind();
+    Ok(())
+  }
 
-      match location {
-        crate::places::Is::AFolder => self.pending.push_back(within.join(name)),
-        crate::places::Is::AFile => {}
-      }
+  fn keep(&mut self, within: &Path, thing: Entry) -> Result<(), Never> {
+    let Ok(()) = self.queue_folder(within, &thing);
+    let Ok(answers) = self.folded.matches(&thing.name);
 
-      let Ok(answers) = self.folded.matches(&thing.name);
+    match answers {
+      Answers::Yes => self.searched.found.push(Found {
+        thing,
+        within: within.to_path_buf(),
+      }),
+      Answers::No => {}
+    }
 
-      match answers {
-        Answers::Yes => self.searched.found.push(Found {
-          thing,
-          within: within.clone(),
-        }),
-        Answers::No => {}
-      }
+    Ok(())
+  }
+
+  fn queue_folder(&mut self, within: &Path, thing: &Entry) -> Result<(), Never> {
+    let name = match ChildName::new(&thing.name) {
+      Ok(name) => name,
+      Err(InvalidName) => return Ok(()),
+    };
+    let Ok(location) = thing.kind();
+
+    match location {
+      crate::places::Is::AFolder => self.pending.push_back(within.join(name)),
+      crate::places::Is::AFile => {}
     }
 
     Ok(())
   }
 }
 
+fn held_limit(opened: u32, enough: Answers) -> Result<Limit, Never> {
+  Ok(match (opened.cmp(&FAR), enough) {
+    (std::cmp::Ordering::Less, Answers::No) => Limit::None,
+    (std::cmp::Ordering::Less, Answers::Yes) => Limit::Matches,
+    (std::cmp::Ordering::Equal | std::cmp::Ordering::Greater, Answers::No) => Limit::Directories,
+    (std::cmp::Ordering::Equal | std::cmp::Ordering::Greater, Answers::Yes) => Limit::Both,
+  })
+}
+
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use std::error::Error;
+
+  struct Sample<'a> {
+    names: &'a [&'a str],
+    files: &'a [&'a str],
+  }
+
+  fn sample_entries(sample: Sample<'_>) -> Result<Vec<Entry>, Never> {
+    let mut things: Vec<Entry> = Vec::new();
+
+    for name in sample.names {
+      let Ok(folder) = Entry::folder(name);
+
+      things.push(folder);
+    }
+
+    for name in sample.files {
+      let Ok(file) = Entry::file(name, 1);
+
+      things.push(file);
+    }
+
+    listing::sorted(things)
+  }
 
   fn tree(at: &Path) -> Result<Vec<Entry>, Never> {
     let said = match at.to_str() {
       Some(said) => said,
       None => return Ok(Vec::new()),
     };
-    let of = |names: &[&str], files: &[&str]| {
-      let mut things: Vec<Entry> = Vec::new();
 
-      for name in names {
-        let Ok(folder) = Entry::folder(name);
+    sample_tree(said)
+  }
 
-        things.push(folder);
-      }
-
-      for name in files {
-        let Ok(file) = Entry::file(name, 1);
-
-        things.push(file);
-      }
-
-      let Ok(things_2) = listing::sorted(things);
-
-      things_2
-    };
-
-    Ok(match said {
-      "/home" => of(&["Documents", "Pictures"], &["notes.txt"]),
-      "/home/Documents" => of(&["Holiday"], &["taxes.pdf"]),
-      "/home/Documents/Holiday" => of(&[], &["notes.txt", "beach.jpg"]),
-      "/home/Pictures" => of(&[], &["beach.jpg"]),
-      _ => Vec::new(),
-    })
+  fn sample_tree(said: &str) -> Result<Vec<Entry>, Never> {
+    match said {
+      "/home" => sample_entries(Sample {
+        names: &["Documents", "Pictures"],
+        files: &["notes.txt"],
+      }),
+      "/home/Documents" => sample_entries(Sample {
+        names: &["Holiday"],
+        files: &["taxes.pdf"],
+      }),
+      "/home/Documents/Holiday" => sample_entries(Sample {
+        names: &[],
+        files: &["notes.txt", "beach.jpg"],
+      }),
+      "/home/Pictures" => sample_entries(Sample {
+        names: &[],
+        files: &["beach.jpg"],
+      }),
+      _ => Ok(Vec::new()),
+    }
   }
 
   fn under_home(word: &str) -> Result<Vec<Found>, Never> {
@@ -635,7 +678,7 @@ mod tests {
     let Ok(searched) = run_search("absent", FOLDERS_PER_READ, |ReadFolders(folders)| {
       let Ok(many) = fitted::<_, u32>(folders.len());
       assert!(many <= FOLDERS_PER_READ);
-      opened.set(opened.get().saturating_add(many));
+      opened.set(opened.get().within_limits_add(many));
 
       let directories = folders
         .into_iter()

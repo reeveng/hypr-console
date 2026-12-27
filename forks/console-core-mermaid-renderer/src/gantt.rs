@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::Result;
 use crate::config::{config_bool as cfg_bool, config_f64 as cfg_f64};
 use crate::model::{
@@ -907,7 +909,7 @@ fn write_d3_padded(out: &mut String, value: i64, fill: Option<char>, width: usiz
 
     match fill {
         Some(fill_2) => {
-            for _ in 0..width.saturating_sub(digits) {
+            for _ in 0..width.within_limits_subtract(digits) {
                 out.push(fill_2);
             }
         },
@@ -1117,7 +1119,7 @@ fn build_ticks(request: GanttTickRequest<'_>) -> Vec<GanttAxisTickLayout> {
 
     let parsed = tick_interval
         .and_then(parse_tick_interval)
-        .filter(|(every, unit)| estimate_ticks(min_ms, max_ms, *every, unit) <= MAX_TICK_COUNT);
+        .reject(|(every, unit)| !(estimate_ticks(min_ms, max_ms, *every, unit) <= MAX_TICK_COUNT));
     let (every, unit) = parsed.unwrap_or_else(|| auto_tick_interval(min_ms, max_ms));
     let week_start_2 = if parsed.is_some() && unit == "week" {
         week_start
@@ -1276,7 +1278,7 @@ pub(crate) fn layout_gantt_diagram_typed(
     };
     let gap = bar_height + bar_gap;
 
-    let row_task_count = m.tasks.iter().filter(|task| !task.vert).count();
+    let row_task_count = m.tasks.iter().reject(|task| task.vert).count();
     let categories = collect_categories(&m.tasks);
     let is_compact = m.display_mode == "compact" || cfg_display_mode == "compact";
 
@@ -1326,7 +1328,7 @@ pub(crate) fn layout_gantt_diagram_typed(
             let count = m
                 .tasks
                 .iter()
-                .filter(|t| !t.vert && &t.task_type == c)
+                .reject(|t| t.vert || &t.task_type != c)
                 .count() as i64;
             category_heights.push((c.clone(), count));
         }
@@ -1673,7 +1675,7 @@ pub(crate) fn layout_gantt_diagram_typed(
             .split('\n')
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let dy_em = -((lines.len().saturating_sub(1)) as f64) / 2.0;
+        let dy_em = -((lines.len().within_limits_subtract(1)) as f64) / 2.0;
 
         let sec_num = gantt_section_class_suffix(sec, &categories, number_section_styles);
 
@@ -1703,7 +1705,7 @@ pub(crate) fn layout_gantt_diagram_typed(
     let tick_interval = m
         .tick_interval
         .as_deref()
-        .filter(|interval| !interval.is_empty())
+        .reject(|interval| interval.is_empty())
         .or_else(|| {
             gantt_cfg
                 .get("tickInterval")

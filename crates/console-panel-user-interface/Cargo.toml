@@ -38,6 +38,10 @@ required-features = ["desktop"]
 [features]
 default = ["desktop"]
 desktop = [
+    "dep:serde",
+    "dep:console-core-localization",
+    "dep:console-core-finite-numbers",
+    "dep:console-defaults",
     "dep:console-panel-user-interface-activity",
     "dep:console-panel-user-interface-canvas",
     "dep:console-panel-user-interface-description",
@@ -46,7 +50,7 @@ desktop = [
     "dep:console-panel-user-interface-list",
     "dep:console-panel-user-interface-strip",
     "dep:console-panel-user-interface-theme",
-    "dep:console-notifications",
+    "dep:console-notifications-client",
     "dep:accesskit",
     "dep:accesskit_unix",
     "dep:console-core-arguments",
@@ -78,23 +82,26 @@ desktop = [
     "dep:console-core-number-conversion",
     "dep:console-compositor",
     "dep:console-onscreen",
-    "dep:console-events",
+    "dep:console-events-client",
     "dep:console-program-contract",
-    "dep:console-operating-system-linux",
-    "dep:console-operating-system-process-supervision-local",
-    "dep:console-operating-system-processor-budget-local",
+    "dep:console-operating-system",
     "dep:console-program-runtime",
     "dep:console-response-times",
     "dep:console-pictures",
     "dep:console-sound-effects",
     "dep:console-signals",
-    "dep:rustix",
+    "dep:console-operating-system-descriptors",
     "dep:console-actor",
     "dep:console-core-state-machine",
+    "dep:console-core-synchronization",
 ]
 
 [dependencies]
-console-operating-system-process-supervision-local = { workspace = true, optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+console-core-localization = { workspace = true, optional = true }
+console-core-finite-numbers = { workspace = true, optional = true }
+console-defaults = { workspace = true, optional = true }
+console-core-arithmetic.workspace = true
 console-panel-user-interface-frame = { path = "../console-panel-user-interface-frame" }
 console-panel-user-interface-activity = { optional = true, path = "../console-panel-user-interface-activity" }
 console-panel-user-interface-canvas = { optional = true, path = "../console-panel-user-interface-canvas" }
@@ -105,7 +112,7 @@ console-panel-user-interface-icons = { optional = true, path = "../console-panel
 console-panel-user-interface-list = { optional = true, path = "../console-panel-user-interface-list" }
 console-panel-user-interface-strip = { optional = true, path = "../console-panel-user-interface-strip" }
 console-panel-user-interface-theme = { optional = true, path = "../console-panel-user-interface-theme" }
-console-notifications = { workspace = true, optional = true }
+console-notifications-client = { workspace = true, optional = true }
 accesskit = { version = "0.25.2", optional = true }
 accesskit_unix = { version = "0.24.1", optional = true }
 console-core-arguments = { workspace = true, optional = true }
@@ -137,25 +144,25 @@ console-waiting = { workspace = true, optional = true }
 console-core-number-conversion = { workspace = true, optional = true }
 console-compositor = { workspace = true, optional = true }
 console-onscreen = { workspace = true, optional = true }
-console-events = { workspace = true, optional = true }
+console-events-client = { workspace = true, optional = true }
 console-program-contract = { workspace = true, optional = true }
-console-operating-system-linux = { workspace = true, optional = true }
-console-operating-system-processor-budget-local = { workspace = true, optional = true }
+console-operating-system = { workspace = true, optional = true }
 console-program-runtime = { optional = true, workspace = true, features = ["background-jobs"] }
 console-response-times = { workspace = true, optional = true }
 console-pictures = { workspace = true, optional = true }
 console-sound-effects = { workspace = true, optional = true }
 console-signals = { optional = true, path = "../console-signals" }
-rustix = { optional = true, workspace = true, features = ["net"] }
+console-operating-system-descriptors = { workspace = true, optional = true }
 console-actor = { workspace = true, optional = true }
 console-core-state-machine = { workspace = true, optional = true }
+console-core-synchronization = { workspace = true, optional = true }
 
 [dev-dependencies]
+console-events-service.workspace = true
 console-core-processes.workspace = true
 console-core-portable-network-graphics-files.workspace = true
 console-repository.workspace = true
 console-core-temporary-directories.workspace = true
-console-test-stages.workspace = true
 criterion.workspace = true
 
 [lints]

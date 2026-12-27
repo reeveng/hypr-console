@@ -1,5 +1,13 @@
 //! The machine, moved onto whichever of the Wi-Fi networks it knows is doing
-//! better.
+//! better, or the Wi-Fi tab as a command.
+//!
+//!     console-wifi
+//!     console-wifi on | off | list | scan | share
+//!     console-wifi join NAME [PASSWORD]
+//!     console-wifi forget NAME
+//!
+//! With no words this is the roaming daemon the unit starts. With words it is
+//! the same requests the Wi-Fi tab makes.
 //!
 //! What decides is `console_application_settings::wifi::better`; this is the part that
 //! needs a machine. It wakes when NetworkManager says a scan finished, reads
@@ -21,12 +29,13 @@ use std::process::{ExitCode, ExitStatus, Output};
 use std::sync::mpsc::sync_channel;
 
 use console_application_settings::wifi::{self, DEVICES, IN_RANGE, KNOWN, Left, Receiving, Why};
+use console_application_settings_network::command;
 use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_core_never::Never;
-use console_events::again::{scanned, subscribe};
-use console_events::subscription::{CallbackService, LocalSubscriptions};
-use console_notifications::LocalNotifications;
-use console_notifications::saying::{Delivery, journal};
+use console_events_client::again::{scanned, subscribe};
+use console_events_client::subscription::{CallbackService, LocalSubscriptions};
+use console_notifications_client::LocalNotifications;
+use console_notifications_client::saying::{Delivery, journal};
 use console_program_contract::EventGroup;
 
 #[path = "console-wifi/roaming.rs"]
@@ -36,65 +45,99 @@ use console_core_state_machine::SingleEffectMachine;
 use roaming::{Request, Roaming, Scan, Work};
 
 fn main() -> ExitCode {
-  let Ok(code) = serve().run(&mut (
-    LocalSubscriptions,
-    LocalPrograms,
-    LocalNotifications::default(),
-  ));
+  let Ok(words) = console_application_settings::command::arguments(std::env::args());
+  let Ok(code) = chosen(&words);
 
   code
+}
+
+fn chosen(words: &[String]) -> Result<ExitCode, Never> {
+  match words {
+    [] => serve()
+      .provide_with(
+        LocalNotifications::acquire().map(|notices| (LocalSubscriptions, LocalPrograms, notices)),
+      )
+      .run(&mut ()),
+    [_first, ..] => {
+      console_core_arguments::run_main(&command::COMMAND, words, command::request, |request| {
+        command::carry(&request).map(console_application_settings::command::Lines)
+      })
+    }
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
 fn serve<Events: CallbackService, Commands: Programs, Journal: Delivery>()
 -> impl Effect<ExitCode, Never, (Events, Commands, Journal)> {
   |(events, programs, delivery): &mut (Events, Commands, Journal)| {
-    let (say, heard) = sync_channel(1);
-    let Ok(_subscription) = subscribe(&EventGroup::Wifi, scanned, say).run(events);
-    let Ok(initial) = Roaming::initialize(&(), None);
-    let mut state = initial.state;
-
-    #[cfg_attr(
-      dylint_lib = "explicit055_no_unbounded_loop",
-      expect(
-        explicit055_no_unbounded_loop,
-        reason = "the Wi-Fi service receives until its event subscription disconnects; timers cannot trigger scans or cause the service to expire"
-      )
-    )]
-    for () in heard.iter() {
-      let Ok(start) = Roaming::handle(state, Request::Scanned);
-      let driven = Roaming::run_effects(
-        start,
-        2,
-        &mut (&mut *programs, &mut *delivery),
-        |(commands, journal), work| {
-          let reply = match work {
-            Work::Inspect => look(*commands).map(Request::Observed),
-            Work::Join(chosen) => join(chosen, *commands, *journal).map(|()| Request::Joined),
-          };
-
-          match reply {
-            Ok(request) => request,
-            Err(fault) => {
-              eprintln!("{fault}");
-              Request::Failed
-            }
-          }
-        },
-      );
-      state = match driven {
-        Ok(next) => next,
-        Err(pending) => {
-          let Ok(reset) = Roaming::handle(pending.state, Request::Failed);
-          reset.state
-        }
-      };
-    }
-
-    eprintln!("the event pool stopped saying anything, so there is nothing left to wake for");
-
-    Ok(ExitCode::FAILURE)
+    listen(events, programs, delivery)
   }
+}
+
+fn listen<Events: CallbackService, Commands: Programs, Journal: Delivery>(
+  events: &mut Events,
+  programs: &mut Commands,
+  delivery: &mut Journal,
+) -> Result<ExitCode, Never> {
+  let (say, heard) = sync_channel(1);
+  let Ok(_subscription) = subscribe(&EventGroup::Wifi, scanned, say).run(events);
+  let Ok(initial) = Roaming::initialize(&(), None);
+  let mut state = initial.state;
+
+  #[cfg_attr(
+    dylint_lib = "explicit055_no_unbounded_loop",
+    expect(
+      explicit055_no_unbounded_loop,
+      reason = "the Wi-Fi service receives until its event subscription disconnects; timers cannot trigger scans or cause the service to expire"
+    )
+  )]
+  for () in heard.iter() {
+    let Ok(next) = advance(state, programs, delivery);
+    state = next;
+  }
+
+  eprintln!("the event pool stopped saying anything, so there is nothing left to wake for");
+
+  Ok(ExitCode::FAILURE)
+}
+
+fn advance<Commands: Programs, Journal: Delivery>(
+  state: roaming::State,
+  programs: &mut Commands,
+  delivery: &mut Journal,
+) -> Result<roaming::State, Never> {
+  let scan = Roaming::respond(state, Request::Scanned, 2, |work| {
+    move |context: &mut (&mut Commands, &mut Journal)| perform_work(context, work)
+  });
+  let driven = scan.run(&mut (programs, delivery));
+
+  Ok(match driven {
+    Ok(next) => next,
+    Err(pending) => {
+      let Ok(reset) = Roaming::handle(pending.state, Request::Failed);
+
+      reset.state
+    }
+  })
+}
+
+fn perform_work<Commands: Programs, Journal: Delivery>(
+  context: &mut (&mut Commands, &mut Journal),
+  work: Work,
+) -> Result<Request, Never> {
+  let reply = match work {
+    Work::Inspect => look(context.0).map(Request::Observed),
+    Work::Join(chosen) => join(chosen, context.0, context.1).map(|()| Request::Joined),
+  };
+
+  Ok(match reply {
+    Ok(request) => request,
+    Err(fault) => {
+      eprintln!("{fault}");
+
+      Request::Failed
+    }
+  })
 }
 
 #[derive(Debug)]
@@ -132,22 +175,25 @@ fn look(programs: &mut impl Programs) -> Result<Scan, Unasked> {
   let Ok(networks) = wifi::networks(&in_range);
   let Ok(saved) = wifi::saved(&known);
   let Ok(device) = wifi::wireless(&devices);
-
-  let link = match device {
-    Some(device_2) => {
-      let said = run_output(Program::Iw, &["dev", &device_2, "link"]).run(programs)?;
-      let Ok(link) = wifi::receiving(&said);
-
-      link
-    }
-    None => Receiving::Unknown,
-  };
+  let link = link_of(device, programs)?;
 
   Ok(Scan {
     networks,
     saved,
     link,
   })
+}
+
+fn link_of(device: Option<String>, programs: &mut impl Programs) -> Result<Receiving, Unasked> {
+  match device {
+    Some(device_2) => {
+      let said = run_output(Program::Iw, &["dev", &device_2, "link"]).run(programs)?;
+      let Ok(link) = wifi::receiving(&said);
+
+      Ok(link)
+    }
+    None => Ok(Receiving::Unknown),
+  }
 }
 
 fn join(
@@ -190,30 +236,34 @@ fn output_with(
   let Ok(spelled) = program.arguments(words);
 
   match programs.capture(asking.args(words)) {
-    Ok(Output {
-      status,
-      stdout,
-      stderr,
-    }) => match status.code() {
-      Some(0) => {
-        String::from_utf8(stdout).map_err(|fault| Unasked::InvalidText(spelled.join(" "), fault))
-      }
-      Some(_) | None => {
-        let said = match std::str::from_utf8(&stderr) {
-          Ok(message) => message.trim().to_string(),
-          Err(fault) => format!("stderr was not UTF-8: {fault}"),
-        };
-        Err(Unasked::Failed {
-          asked: spelled.join(" "),
-          status,
-          said,
-        })
-      }
-    },
+    Ok(output) => captured(&spelled, output),
     Err(fault) => {
       let Ok(name) = program.name();
 
       Err(Unasked::NotFound(name, fault))
     }
   }
+}
+
+fn captured(spelled: &[String], output: Output) -> Result<String, Unasked> {
+  match output.status.code() {
+    Some(0) => String::from_utf8(output.stdout)
+      .map_err(|fault| Unasked::InvalidText(spelled.join(" "), fault)),
+    Some(_) | None => {
+      let Ok(said) = stderr_text(&output.stderr);
+
+      Err(Unasked::Failed {
+        asked: spelled.join(" "),
+        status: output.status,
+        said,
+      })
+    }
+  }
+}
+
+fn stderr_text(stderr: &[u8]) -> Result<String, Never> {
+  Ok(match std::str::from_utf8(stderr) {
+    Ok(message) => message.trim().to_string(),
+    Err(fault) => format!("stderr was not UTF-8: {fault}"),
+  })
 }

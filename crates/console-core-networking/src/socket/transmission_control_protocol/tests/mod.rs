@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::capacity::INTERFACE_ADDRESS_CAPACITY;
 use crate::wire::{InternetRepresentation, InternetSubnet};
@@ -180,7 +181,7 @@ where
         assert_eq!(payload_len, buffer_len);
 
         net_trace!("receive: {}", tcp_repr);
-        count.set(count.get().saturating_add(1));
+        count.set(count.get().within_limits_add(1));
         callback(Ok(tcp_repr));
         Ok(())
       });
@@ -457,7 +458,7 @@ fn socket_time_wait(
   let Ok(instant) = Instant::from_secs(1);
   s.timer = Timer::Close {
     expires_at: {
-      let Ok(deadline) = instant.saturating_add(CLOSE_DELAY);
+      let Ok(deadline) = instant.within_limits_add(CLOSE_DELAY);
       deadline
     },
   };

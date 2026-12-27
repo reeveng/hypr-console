@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use merman_model::families::mindmap::MindmapDiagramRenderModel;
@@ -57,7 +58,7 @@ impl MindmapLabelPaintPlan {
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, node)| !node.label.trim().is_empty())
+            .reject(|(_, node)| node.label.trim().is_empty())
             .map(|(index, _)| (::core::primitive::usize::wrapping_add(index, 1), ThemeVariant::Default))
             .collect::<Vec<_>>();
         reconcile_unsupported_terminal_domains(
@@ -90,8 +91,8 @@ impl MindmapLabelPaintPlan {
             winners.extend(
                 style
                     .winner_rule_properties()
-                    .filter(|(property, _)| {
-                        *property != ResolvedStyleProperty::Fill || !source_owned[index]
+                    .reject(|(property, _)| {
+                        *property == ResolvedStyleProperty::Fill && source_owned[index]
                     })
                     .map(|(property, origin)| (origin.rule_index(), property)),
             );
@@ -225,8 +226,8 @@ impl MindmapLabelPaintPlan {
                 self.fills
                     .iter()
                     .enumerate()
-                    .filter(|(_, fill)| {
-                        fill.as_ref()
+                    .reject(|(_, fill)| {
+                        !fill.as_ref()
                             .is_some_and(|fill_2| fill_2.rule_index() == *rule_index)
                     })
                     .all(|(index, _)| {

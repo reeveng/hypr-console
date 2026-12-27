@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 
 #[must_use]
@@ -25,7 +26,7 @@ pub(crate) fn strip_forbidden_xml_1_0_chars(value: &str) -> Cow<'_, str> {
     out.extend(
         value[(::core::num::Wrapping(first_invalid) + ::core::num::Wrapping(invalid.len_utf8())).0..]
             .chars()
-            .filter(|ch| is_xml_1_0_char(*ch)),
+            .reject(|ch| !is_xml_1_0_char(*ch)),
     );
     Cow::Owned(out)
 }
@@ -101,7 +102,7 @@ pub(crate) fn is_valid_xml_entity_reference(entity: &str) -> bool {
 }
 
 fn push_xml_escaped(out: &mut String, value: &str) {
-    for ch in value.chars().filter(|ch| is_xml_1_0_char(*ch)) {
+    for ch in value.chars().reject(|ch| !is_xml_1_0_char(*ch)) {
         match ch {
             '&' => out.push_str("&amp;"),
             '\'' => out.push_str("&apos;"),

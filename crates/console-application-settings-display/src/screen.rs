@@ -31,6 +31,9 @@
 //! stays on a panel that does not need it: losing the top two hundredths of a
 //! backlight costs no one anything, and one panel here goes dark at full.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -115,7 +118,7 @@ impl Panel {
   }
 
   pub fn part(&self, thousandths: i64) -> Result<i64, Never> {
-    Ok(self.top.saturating_mul(thousandths).saturating_div(PARTS))
+    Ok(self.top.within_limits_multiply(thousandths).within_limits_divide(PARTS))
   }
 
   pub fn ceiling(&self) -> Result<i64, Never> {
@@ -139,20 +142,67 @@ impl Panel {
   }
 
   pub fn step_from(&self, now: i64, way: Way) -> Result<i64, Never> {
-    let Ok(step) = self.step();
-    let Ok(ceiling) = self.ceiling();
-    let Ok(floor) = self.floor();
-
-    let next = match way {
-      Way::Up => now.saturating_add(step),
-      Way::Down => now.saturating_sub(step),
+    let by = match way {
+      Way::Up => 1,
+      Way::Down => -1,
     };
 
-    Ok(next.clamp(floor, ceiling))
+    self.shifted(now, by)
+  }
+
+  pub fn shifted(&self, now: i64, by: i32) -> Result<i64, Never> {
+    let Ok(step) = self.stride();
+    let Ok(by_2) = console_core_number_conversion::fitted::<i32, i64>(by);
+    let Ok(floor) = self.floor();
+    let Ok(ceiling) = self.ceiling();
+
+    Ok(
+      now
+        .within_limits_add(step.within_limits_multiply(by_2))
+        .clamp(floor, ceiling),
+    )
+  }
+
+  pub fn steps(&self) -> Result<std::num::NonZeroU32, Never> {
+    let Ok(floor) = self.floor();
+    let Ok(ceiling) = self.ceiling();
+    let Ok(step) = self.stride();
+    let span = ceiling.within_limits_subtract(floor);
+    let count = match span.checked_div(step) {
+      Some(0) | None => 1,
+      Some(count) => count,
+    };
+    let Ok(wide) = console_core_number_conversion::fitted::<i64, u32>(count);
+
+    Ok(match std::num::NonZeroU32::new(wide.max(1)) {
+      Some(many) => many,
+      None => std::num::NonZeroU32::MIN,
+    })
+  }
+
+  pub fn standing(&self, now: i64) -> Result<u32, Never> {
+    let Ok(floor) = self.floor();
+    let Ok(ceiling) = self.ceiling();
+    let Ok(step) = self.stride();
+    let Ok(many) = self.steps();
+    let risen = now.clamp(floor, ceiling).within_limits_subtract(floor);
+    let at = match risen.checked_div(step) {
+      Some(at) => at,
+      None => 0,
+    };
+    let Ok(wide) = console_core_number_conversion::fitted::<i64, u32>(at);
+
+    Ok(wide.min(many.get()))
+  }
+
+  fn stride(&self) -> Result<i64, Never> {
+    let Ok(step) = self.step();
+
+    Ok(step.max(1))
   }
 
   pub fn as_parts(&self, now: i64) -> Result<i64, Never> {
-    Ok(now.saturating_mul(PARTS).saturating_div(self.top.max(1)))
+    Ok(now.within_limits_multiply(PARTS).within_limits_divide(self.top.max(1)))
   }
 
   pub fn as_points(&self, now: i64) -> Result<i64, Never> {
@@ -161,11 +211,20 @@ impl Panel {
 
     Ok(
       now
-        .saturating_sub(floor)
-        .saturating_mul(100)
-        .saturating_div(ceiling.saturating_sub(floor).max(1))
+        .within_limits_subtract(floor)
+        .within_limits_multiply(100)
+        .within_limits_divide(ceiling.within_limits_subtract(floor).max(1))
         .clamp(0, 100),
     )
+  }
+
+  pub fn from_points(&self, points: i64) -> Result<i64, Never> {
+    let Ok(ceiling) = self.ceiling();
+    let Ok(floor) = self.floor();
+    let span = ceiling.within_limits_subtract(floor).max(1);
+    let clamped = points.clamp(0, 100);
+
+    Ok(floor.within_limits_add(clamped.within_limits_multiply(span).within_limits_divide(100)))
   }
 
   pub fn undimming(&self, now: i64, was: Was) -> Result<Option<i64>, Never> {
@@ -293,6 +352,9 @@ pub fn remembered<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{
+    WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+  };
   use super::*;
 
   fn panel(top: i64) -> Result<Panel, Never> {
@@ -349,7 +411,7 @@ mod tests {
     let Ok(top) = panel.ceiling();
 
     assert_eq!(panel.step_from(top, Way::Up), Ok(top));
-    assert_eq!(panel.step_from(top.saturating_sub(1), Way::Up), Ok(top));
+    assert_eq!(panel.step_from(top.within_limits_subtract(1), Way::Up), Ok(top));
     assert!(
       top < panel.top,
       "full is what turns the light off on this panel"
@@ -363,7 +425,7 @@ mod tests {
 
     assert_eq!(panel.step_from(bottom, Way::Down), Ok(bottom));
     assert_eq!(
-      panel.step_from(bottom.saturating_add(1), Way::Down),
+      panel.step_from(bottom.within_limits_add(1), Way::Down),
       Ok(bottom)
     );
   }
@@ -377,7 +439,16 @@ mod tests {
     assert_eq!(panel.as_points(top), Ok(100));
     assert_eq!(panel.as_points(bottom), Ok(0));
     assert_eq!(
-      panel.as_points(top.saturating_add(bottom).saturating_div(2)),
+      panel.as_points(top.within_limits_add(bottom).within_limits_divide(2)),
+      Ok(50)
+    );
+    assert_eq!(panel.from_points(0), Ok(bottom));
+    assert_eq!(panel.from_points(100), Ok(top));
+    assert_eq!(
+      panel.as_points({
+        let Ok(level) = panel.from_points(50);
+        level
+      }),
       Ok(50)
     );
   }
@@ -405,7 +476,7 @@ mod tests {
 
     assert_eq!(panel.undimming(40000, Was(20000)), Ok(None));
     assert_eq!(
-      panel.undimming(dimmed.saturating_add(1), Was(20000)),
+      panel.undimming(dimmed.within_limits_add(1), Was(20000)),
       Ok(None)
     );
   }
@@ -431,6 +502,26 @@ mod tests {
 
     assert_eq!(brightness_label(full), Ok("Brightness 100%".to_string()));
     assert_eq!(brightness_label(none), Ok("Brightness 0%".to_string()));
+  }
+
+  #[test]
+  fn the_slider_and_the_rocker_share_one_step() {
+    let Ok(panel) = this_device();
+    let Ok(floor) = panel.floor();
+    let Ok(step) = panel.step();
+    let Ok(one) = panel.shifted(floor, 1);
+    let Ok(two) = panel.shifted(floor, 2);
+    let Ok(down) = panel.shifted(two, -1);
+    let Ok(top) = panel.ceiling();
+    let Ok(many) = panel.steps();
+
+    assert_eq!(one, floor.within_limits_add(step));
+    assert_eq!(two, floor.within_limits_add(step.within_limits_multiply(2)));
+    assert_eq!(down, one);
+    assert_eq!(panel.shifted(floor, -1), Ok(floor));
+    assert_eq!(panel.standing(floor), Ok(0));
+    assert_eq!(panel.standing(top), Ok(many.get()));
+    assert_eq!(panel.step_from(floor, Way::Up), Ok(one));
   }
 
   #[test]

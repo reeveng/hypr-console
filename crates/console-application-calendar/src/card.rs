@@ -55,7 +55,7 @@ struct Grids(Vec<(Month, Grid)>);
 
 impl Months {
   pub fn open(&mut self) -> Result<Card, Never> {
-    let Ok(calendar) = console_operating_system_calendar_local::local();
+    let Ok(calendar) = console_operating_system::calendar::local();
 
     match calendar {
       Some(source) => self.open_with(crate::local::LocalCalendar(source)),
@@ -250,6 +250,7 @@ fn today(source: &impl Source) -> Result<Option<Day>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   #[derive(Clone, Copy)]
@@ -320,7 +321,7 @@ mod tests {
     let marked: Vec<_> = shown
       .iter()
       .flat_map(|row| row.cells.iter())
-      .filter(|cell| cell.now == Active::Yes)
+      .reject(|cell| cell.now != Active::Yes)
       .map(|cell| cell.says.as_str())
       .collect();
     assert_eq!(marked, ["1"]);
@@ -347,7 +348,7 @@ mod tests {
     let marked: Vec<_> = week
       .cells
       .iter()
-      .filter(|cell| cell.now == Active::Yes)
+      .reject(|cell| cell.now != Active::Yes)
       .map(|cell| cell.says.as_str())
       .collect();
     assert_eq!(marked, ["2"]);

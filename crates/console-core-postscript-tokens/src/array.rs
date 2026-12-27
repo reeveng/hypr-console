@@ -7,6 +7,7 @@
 //! What it finds is a scanner of its own, so an array inside an array is read
 //! the way its outer one was, when it is wanted.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
@@ -35,11 +36,11 @@ pub(crate) fn delimited(after_open: &[u8]) -> Result<(Array<'_>, &[u8]), ScanErr
     match rest {
       [] => return Err(ScanError::SyntaxError),
       [b'[', after @ ..] => {
-        depth = depth.saturating_add(1);
+        depth = depth.within_limits_add(1);
         rest = after;
       }
       [b']', after @ ..] => {
-        depth = depth.saturating_sub(1);
+        depth = depth.within_limits_subtract(1);
 
         match depth {
           0 => {

@@ -7,6 +7,7 @@
 //! but a round only ever reads the sixteen before it, so those sixteen are
 //! all that is kept: each round takes the oldest and appends the next.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
@@ -191,7 +192,7 @@ impl Sha256 {
     let pending = match held {
       0 => bytes,
       _partial => {
-        let needed = 64_u64.saturating_sub(occupied);
+        let needed = 64_u64.within_limits_subtract(occupied);
         let Ok(split) = index(needed);
         let (head, rest) = match bytes.split_at_checked(split) {
           Some(parts) => parts,

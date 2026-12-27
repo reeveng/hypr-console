@@ -190,11 +190,11 @@ fn wallpaper_rule<P: crate::Wallpaper>(
       match saved {
         Ok(()) => showing.refresh(),
         Err(fault) => {
-          let Ok(()) = console_notifications::LocalNotifications::run(
-            console_notifications::saying::report(
-              console_notifications::Application("Settings"),
+          let Ok(()) = console_notifications_client::LocalNotifications::run(
+            console_notifications_client::saying::report(
+              console_notifications_client::Application("Settings"),
               "wallpaper-rules",
-              console_notifications::saying::Content {
+              console_notifications_client::saying::Content {
                 summary: "Couldn't save the wallpaper rules",
                 body: &fault.to_string(),
               },
@@ -262,8 +262,8 @@ fn wallpaper_at<P: crate::Wallpaper>(
     },
   };
   let Ok(taking) = Handler::and_stay(move |showing| {
-    let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-      console_notifications::Application("Settings"),
+    let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+      console_notifications_client::Application("Settings"),
       &match waiting {
         1 => "Adding the picture, about a minute".to_string(),
         many => format!("Adding {many} pictures, a minute each"),
@@ -272,7 +272,7 @@ fn wallpaper_at<P: crate::Wallpaper>(
     ));
     let Ok(()) = console_panel_user_interface::background_job::batch(
       showing,
-      console_notifications::Application("Settings"),
+      console_notifications_client::Application("Settings"),
       jobs.clone(),
     );
   });

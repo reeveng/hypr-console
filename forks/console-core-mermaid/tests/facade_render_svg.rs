@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::model::family::DiagramFamilyId;
 use merman::{OperationControl, RenderError, RenderOutput, RenderRequest, Renderer, SvgRequest};
 
@@ -140,9 +141,9 @@ fn width_callback_controls_emitted_svg_rows_and_node_bounds() {
                 .expect("flowchart node");
             let rows: Vec<String> = node
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("tspan")
-                        && node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.has_tag_name("tspan")
+                        || !node.attribute("class").is_some_and(|classes| {
                             classes
                                 .split_whitespace()
                                 .any(|class| class == "text-outer-tspan")
@@ -150,8 +151,8 @@ fn width_callback_controls_emitted_svg_rows_and_node_bounds() {
                 })
                 .map(|row| {
                     row.descendants()
-                        .filter(|node| node.is_text())
-                        .filter_map(|node| node.text())
+                        .reject(|node| !node.is_text())
+                        .flat_map(|node| node.text())
                         .collect()
                 })
                 .collect();
@@ -229,8 +230,8 @@ flowchart TD
                 node.has_tag_name("foreignObject")
                     && node
                         .descendants()
-                        .filter(|child| child.is_text())
-                        .filter_map(|child| child.text())
+                        .reject(|child| !child.is_text())
+                        .flat_map(|child| child.text())
                         .collect::<String>()
                         == label
             })
@@ -252,8 +253,8 @@ flowchart TD
                 node.attribute("data-merman-foreignobject") == Some("fallback")
                     && fallback_content(*node)
                         .descendants()
-                        .filter(|child| child.has_tag_name("text"))
-                        .filter_map(|child| child.text())
+                        .reject(|child| !child.has_tag_name("text"))
+                        .flat_map(|child| child.text())
                         .collect::<String>()
                         == label
             })
@@ -313,7 +314,7 @@ flowchart TD
         }
         let rows: Vec<_> = content
             .descendants()
-            .filter(|child| child.has_tag_name("text"))
+            .reject(|child| !child.has_tag_name("text"))
             .map(|child| child.text().unwrap_or(""))
             .collect();
         assert_eq!(rows, expected_rows);

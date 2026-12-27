@@ -7,6 +7,7 @@
 //! no timer and no event group hears what its interpreter was handed, in order,
 //! and stops when the interpreter says the thing it was waiting on has gone.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 use console_operating_system_linux::program_runtime::{
   Clock, Delivery, Interpreter, Subscribed, Tell, execute, run,
@@ -148,7 +149,7 @@ impl Interpreter for Failing {
   }
 
   fn finish(&mut self) -> Result<(), io::Error> {
-    self.cleanups = self.cleanups.saturating_add(1);
+    self.cleanups = self.cleanups.within_limits_add(1);
 
     Err(io::Error::other("cleanup failed"))
   }

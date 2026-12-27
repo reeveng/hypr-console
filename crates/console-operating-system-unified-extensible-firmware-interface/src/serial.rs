@@ -66,7 +66,7 @@ impl PrimarySerialPort {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -175,20 +175,61 @@ fn write_register(port: u16, value: u8) -> Result<(), Never> {
   Ok(())
 }
 
+fn read_status() -> Result<u8, Never> {
+  read_register(LINE_STATUS)
+}
+
+#[cfg(feature = "native-session")]
+impl PrimarySerialPort {
+  /// Drop typeahead before a trusted prompt. The 16550 has a 16-byte FIFO.
+  pub(crate) fn discard_input(&mut self) -> Result<(), Never> {
+    for _ in 0..16 {
+      let Ok(status) = self.status();
+
+      match (status, status & 1) {
+        (UNCONNECTED, _) | (_, 0) => return Ok(()),
+        _ready => {
+          let Ok(_discarded) = read_register(DATA);
+        }
+      }
+    }
+
+    Ok(())
+  }
+
+  /// Ring 3 cannot access COM1. Missing, damaged or timed-out input denies.
+  pub(crate) fn answer(&mut self) -> Result<Option<u8>, Never> {
+    for _ in 0..20_000_000 {
+      let Ok(status) = self.status();
+
+      match status & 0x1f {
+        0 => core::hint::spin_loop(),
+        1 => {
+          let Ok(byte) = read_register(DATA);
+          return Ok(Some(byte));
+        }
+        _line_error => return Ok(None),
+      }
+    }
+
+    Ok(None)
+  }
+}
+
 #[must_use]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
-    reason = "COM1 line status is read by the port-I/O instruction"
+    reason = "COM1 input and line status are read by the port-I/O instruction"
   )
 )]
-fn read_status() -> Result<u8, Never> {
+fn read_register(port: u16) -> Result<u8, Never> {
   let value: u8;
 
-  // SAFETY: reading COM1's line status has no effect but the answer; an `in` touches no memory.
+  // SAFETY: the kernel owns COM1 and reads only its line status or a ready input byte; no memory is touched.
   unsafe {
-    core::arch::asm!("in al, dx", out("al") value, in("dx") LINE_STATUS, options(nomem, nostack, preserves_flags))
+    core::arch::asm!("in al, dx", out("al") value, in("dx") port, options(nomem, nostack, preserves_flags))
   };
 
   Ok(value)

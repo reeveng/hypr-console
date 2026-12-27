@@ -24,8 +24,4 @@ impl AsBoolAnswer {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
+pub use console_core_iteration::Emptiness;

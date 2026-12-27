@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -167,8 +169,8 @@ fn ishikawa_core_paints_reach_hand_drawn_body_and_skeleton_paths() {
         MermaidEngine::new(),
     );
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
-    for body in document.descendants().filter(|node| {
-        matches!(
+    for body in document.descendants().reject(|node| {
+        !matches!(
             node.attribute("class"),
             Some("ishikawa-head" | "ishikawa-label-box")
         )
@@ -186,12 +188,12 @@ fn ishikawa_core_paints_reach_hand_drawn_body_and_skeleton_paths() {
     }
     for spine in document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("ishikawa-spine"))
+        .reject(|node| node.attribute("class") != Some("ishikawa-spine"))
     {
         assert!(
             spine
                 .children()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .all(|node| node.attribute("stroke") == Some("#789abc"))
         );
     }
@@ -238,7 +240,7 @@ fn ishikawa_hand_drawn_marker_stroke_remains_residual_with_consumed_fill() {
         assert!(
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .all(|node| node.attribute("stroke") != Some("#ff00ff"))
         );
         let evidence =
@@ -402,20 +404,20 @@ fn ishikawa_visible_text_nodes<'a, 'input>(
 ) -> Vec<roxmltree::Node<'a, 'input>> {
     document
         .descendants()
-        .filter(|node| {
+        .reject(|node| {
             if !node.has_tag_name("text") {
-                return false;
+                return true;
             }
             let class = node.attribute("class").unwrap_or_default();
             let is_ishikawa_text = class == "ishikawa-head-label"
                 || class
                     .split_ascii_whitespace()
                     .any(|token| token == "ishikawa-label");
-            is_ishikawa_text
-                && node
+            !is_ishikawa_text
+                || !node
                     .descendants()
-                    .filter(roxmltree::Node::is_text)
-                    .filter_map(|descendant| descendant.text())
+                    .reject(|item| !roxmltree::Node::is_text(item))
+                    .flat_map(|descendant| descendant.text())
                     .any(|text| !text.trim().is_empty())
         })
         .collect()
@@ -614,7 +616,7 @@ ishikawa-beta
         .expect("Ishikawa diagram group");
     let root_children = diagram_group
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .map(|node| (node.tag_name().name(), node.attribute("class")))
         .collect::<Vec<_>>();
     assert_eq!(
@@ -660,7 +662,7 @@ ishikawa-beta
         .expect("Ishikawa pair group");
     let pair_children = pair_group
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .map(|node| (node.tag_name().name(), node.attribute("class")))
         .collect::<Vec<_>>();
     assert_eq!(
@@ -678,11 +680,11 @@ ishikawa-beta
 
     for label_group in pair_group
         .children()
-        .filter(|node| node.is_element() && node.attribute("class") == Some("ishikawa-label-group"))
+        .reject(|node| !node.is_element() || node.attribute("class") != Some("ishikawa-label-group"))
     {
         let children = label_group
             .children()
-            .filter(roxmltree::Node::is_element)
+            .reject(|item| !roxmltree::Node::is_element(item))
             .map(|node| (node.tag_name().name(), node.attribute("class")))
             .collect::<Vec<_>>();
         assert_eq!(
@@ -696,11 +698,11 @@ ishikawa-beta
 
     for sub_group in pair_group
         .children()
-        .filter(|node| node.is_element() && node.attribute("class") == Some("ishikawa-sub-group"))
+        .reject(|node| !node.is_element() || node.attribute("class") != Some("ishikawa-sub-group"))
     {
         let children = sub_group
             .children()
-            .filter(roxmltree::Node::is_element)
+            .reject(|item| !roxmltree::Node::is_element(item))
             .map(|node| (node.tag_name().name(), node.attribute("class")))
             .collect::<Vec<_>>();
         assert_eq!(
@@ -798,7 +800,7 @@ ishikawa-beta
         .expect("Ishikawa diagram group");
     let root_children = diagram_group
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .map(|node| (node.tag_name().name(), node.attribute("class")))
         .collect::<Vec<_>>();
     assert_eq!(
@@ -817,8 +819,8 @@ ishikawa-beta
     assert_eq!(head.tag_name().name(), "g");
     let head_paths = head
         .children()
-        .filter(roxmltree::Node::is_element)
-        .filter(|node| node.tag_name().name() == "path")
+        .reject(|item| !roxmltree::Node::is_element(item))
+        .reject(|node| node.tag_name().name() != "path")
         .collect::<Vec<_>>();
     assert_eq!(head_paths.len(), 2);
     assert_eq!(
@@ -844,7 +846,7 @@ ishikawa-beta
         .expect("Ishikawa pair group");
     let pair_children = pair
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .map(|node| (node.tag_name().name(), node.attribute("class")))
         .collect::<Vec<_>>();
     assert_eq!(
@@ -878,8 +880,8 @@ ishikawa-beta
         .expect("rough branch arrow");
     let branch_arrow_paths = branch_arrow
         .children()
-        .filter(roxmltree::Node::is_element)
-        .filter(|node| node.tag_name().name() == "path")
+        .reject(|item| !roxmltree::Node::is_element(item))
+        .reject(|node| node.tag_name().name() != "path")
         .collect::<Vec<_>>();
     assert_eq!(branch_arrow_paths.len(), 2);
     assert_eq!(
@@ -906,8 +908,8 @@ ishikawa-beta
     assert_eq!(label_box.tag_name().name(), "g");
     let label_box_paths = label_box
         .children()
-        .filter(roxmltree::Node::is_element)
-        .filter(|node| node.tag_name().name() == "path")
+        .reject(|item| !roxmltree::Node::is_element(item))
+        .reject(|node| node.tag_name().name() != "path")
         .collect::<Vec<_>>();
     assert_eq!(label_box_paths.len(), 2);
     assert_eq!(
@@ -933,7 +935,7 @@ ishikawa-beta
         .expect("Ishikawa sub group");
     let sub_children = sub_group
         .children()
-        .filter(roxmltree::Node::is_element)
+        .reject(|item| !roxmltree::Node::is_element(item))
         .map(|node| (node.tag_name().name(), node.attribute("class")))
         .collect::<Vec<_>>();
     assert_eq!(
@@ -977,8 +979,8 @@ fn ishikawa_text_fill_reaches_every_visible_terminal_in_classic_and_hand_drawn()
                 .iter()
                 .map(|node| {
                     node.descendants()
-                        .filter(roxmltree::Node::is_text)
-                        .filter_map(|descendant| descendant.text())
+                        .reject(|item| !roxmltree::Node::is_text(item))
+                        .flat_map(|descendant| descendant.text())
                         .collect::<String>()
                 })
                 .collect::<Vec<_>>();

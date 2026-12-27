@@ -12,6 +12,7 @@
 //! Renormalising shifts a byte in for each eight bits the range has fallen below the top,
 //! which is at most four times for any range that is not zero; the loop says that bound.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cmp::Ordering;
 
 use console_core_computer_concepts::Bit;
@@ -374,7 +375,7 @@ impl<'a> RangeDecoder<'a> {
   }
 
   pub(crate) fn shrink_storage(&mut self, by: u32) -> Result<(), Never> {
-    self.storage = self.storage.saturating_sub(by);
+    self.storage = self.storage.within_limits_subtract(by);
 
     Ok(())
   }

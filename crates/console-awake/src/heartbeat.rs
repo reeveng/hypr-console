@@ -1,5 +1,7 @@
 //! Keep an SSH inhibitor observable until the connection's input closes.
 
+use console_core_time::ElapsedTime;
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io;
@@ -9,9 +11,7 @@ use std::time::Instant;
 use console_core_never::Never;
 use console_core_time::{Effect, MonotonicClock};
 use console_waiting::clock::SystemMonotonicClock;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-use rustix::io::{Errno, read, write};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 pub const EVERY: Duration = Duration::from_secs(10);
 pub const COMMAND: &str = "device-inhibit-heartbeat";
@@ -29,7 +29,12 @@ pub struct LocalHeartbeat<'clock>(pub &'clock dyn MonotonicClock<Instant = Insta
 
 impl LocalHeartbeat<'static> {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self(&SystemMonotonicClock))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self(&SystemMonotonicClock))
   }
 }
 
@@ -59,8 +64,7 @@ fn forward(
   every: Duration,
   clock: &dyn MonotonicClock<Instant = Instant>,
 ) -> io::Result<()> {
-  let input_flags = fcntl_getfl(from)?;
-  fcntl_setfl(from, input_flags | OFlags::NONBLOCK)?;
+  let input_flags = console_operating_system_descriptors::temporarily_nonblocking(from)?;
   let Ok(last) = clock.now();
   let result = nonblocking_output(
     to,
@@ -71,14 +75,13 @@ fn forward(
       clock,
     },
   );
-  let restored = fcntl_setfl(from, input_flags);
+  let restored = input_flags.restore();
   result?;
-  restored.map_err(io::Error::from)
+  restored
 }
 
 fn nonblocking_output(to: BorrowedFd<'_>, mut heartbeats: Heartbeats<'_, '_>) -> io::Result<()> {
-  let flags = fcntl_getfl(to)?;
-  fcntl_setfl(to, flags | OFlags::NONBLOCK)?;
+  let flags = console_operating_system_descriptors::temporarily_nonblocking(to)?;
   let sent = heartbeats.try_for_each(|event| {
     let pulse = event?;
 
@@ -87,17 +90,18 @@ fn nonblocking_output(to: BorrowedFd<'_>, mut heartbeats: Heartbeats<'_, '_>) ->
       Pulse::Waiting => Ok(()),
     }
   });
-  let restored = fcntl_setfl(to, flags);
+  let restored = flags.restore();
   sent?;
-  restored.map_err(io::Error::from)
+  restored
 }
 
 fn send_pulse(to: BorrowedFd<'_>) -> io::Result<()> {
   for _ in 0..3 {
-    match write(to, b"\n") {
+    match console_operating_system_descriptors::write_available(to, b"\n") {
       Ok(1) => return Ok(()),
       Ok(_) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-      Err(Errno::INTR) => continue,
+      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => continue,
+
       Err(fault) => return Err(io::Error::from(fault)),
     }
   }
@@ -120,25 +124,25 @@ struct Heartbeats<'fd, 'clock> {
 impl Heartbeats<'_, '_> {
   fn wait(&mut self) -> io::Result<Option<Pulse>> {
     let Ok(now) = self.clock.now();
-    let elapsed = now.saturating_duration_since(self.last);
-    let remaining = self.every.saturating_sub(elapsed);
-    let timeout = Timespec::try_from(remaining).map_err(io::Error::other)?;
-    let mut readiness = [PollFd::new(&self.from, PollFlags::IN)];
+    let elapsed = now.time_since_or_zero(self.last);
+    let remaining = self.every.within_limits_subtract(elapsed);
+    let timeout = remaining;
+    let mut readiness = [WatchSource::new(&self.from, Conditions::READABLE)];
     let mut received = [0; 4096];
 
-    match poll(&mut readiness, Some(&timeout)) {
+    match wait_sources(&mut readiness, Some(&timeout)) {
       Ok(0) => {}
-      Ok(_) => match read(self.from, received.as_mut_slice()) {
+      Ok(_) => match console_operating_system_descriptors::read_available(self.from, received.as_mut_slice()) {
         Ok(0) => return Ok(None),
         Ok(_) => {}
-        Err(Errno::AGAIN) => {
+        Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => {
           let Ok(pulse) = self.pulse();
           return Ok(Some(pulse));
         }
-        Err(Errno::INTR) => return Ok(Some(Pulse::Waiting)),
+        Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(Some(Pulse::Waiting)),
         Err(fault) => return Err(io::Error::from(fault)),
       },
-      Err(Errno::INTR) => return Ok(Some(Pulse::Waiting)),
+      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(Some(Pulse::Waiting)),
       Err(fault) => return Err(io::Error::from(fault)),
     }
 
@@ -148,7 +152,7 @@ impl Heartbeats<'_, '_> {
 
   fn pulse(&mut self) -> Result<Pulse, Never> {
     let Ok(current) = self.clock.now();
-    let elapsed = current.saturating_duration_since(self.last);
+    let elapsed = current.time_since_or_zero(self.last);
 
     Ok(match elapsed.cmp(&self.every) {
       Ordering::Equal | Ordering::Greater => {
@@ -175,19 +179,19 @@ mod tests {
   use std::sync::mpsc::sync_channel;
 
   fn received_pulses(receiving: &UnixStream) -> io::Result<[u8; 2]> {
-    let timeout = Timespec::try_from(Duration::from_secs(3)).map_err(io::Error::other)?;
+    let timeout = Duration::from_secs(3);
     let mut pulses = [0; 2];
 
     for pulse in &mut pulses {
-      let mut expected = [PollFd::new(receiving, PollFlags::IN)];
+      let mut expected = [WatchSource::new(receiving, Conditions::READABLE)];
 
-      match poll(&mut expected, Some(&timeout)) {
+      match wait_sources(&mut expected, Some(&timeout)) {
         Ok(0) => return Err(io::Error::from(io::ErrorKind::TimedOut)),
         Ok(_) => {}
         Err(fault) => return Err(io::Error::from(fault)),
       }
 
-      match read(receiving, std::slice::from_mut(pulse)) {
+      match console_operating_system_descriptors::read_available(receiving, std::slice::from_mut(pulse)) {
         Ok(1) => {}
         Ok(_) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
         Err(fault) => return Err(io::Error::from(fault)),

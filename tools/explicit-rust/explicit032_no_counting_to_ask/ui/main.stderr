@@ -1,7 +1,7 @@
 error: this walks the whole iterator to answer whether it holds anything
   --> $DIR/main.rs:7:5
    |
-LL |     held.iter().filter(|one| one.as_str() == wanted).count() > 0
+LL |     held.iter().reject(|one| one.as_str() != wanted).count() > 0
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
    = help: `.any(…)` asks the same thing and stops at the first element that answers it. A count is a walk to the end by definition, and the definition is the part that does not show on the line

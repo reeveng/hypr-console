@@ -5,6 +5,7 @@
 //! are normalised to their ID3v2.4 positions. In unsynchronised data every byte
 //! advances the state, so the second zero in `ff 00 00` is kept.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::io;
 
 use console_core_byte_streams::ReadBytes;
@@ -207,7 +208,7 @@ pub fn read_synchsafe(reader: &mut impl ReadBytes, bit_width: u32) -> io::Result
     let byte = reader.read_u8()?;
     let mask = 1u32.wrapping_shl(taken).wrapping_sub(1);
 
-    remaining = remaining.saturating_sub(taken);
+    remaining = remaining.within_limits_subtract(taken);
     value |= (u32::from(byte) & mask).wrapping_shl(remaining);
   }
 

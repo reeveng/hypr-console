@@ -1,5 +1,6 @@
 //! Network simplex ranker (Dagre-compatible).
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{RankError, feasible_tree, tree, util};
 use crate::graphlib::{EdgeKey, Graph, alg};
 use crate::work::{checked_add, checked_mul, checked_n_log_n, checked_ordered_key_updates};
@@ -284,7 +285,7 @@ impl PinnedUndirectedNeighbors {
         let end = ::core::option::Option::<&_>::copied(self.offsets.get(node_ix.checked_add(1)?))?;
 
         match {
-            ::core::primitive::bool::then_some(position >= end.saturating_sub(start), ())
+            ::core::primitive::bool::then_some(position >= end.within_limits_subtract(start), ())
         } {
             ::core::option::Option::Some(()) => {
                 return None;
@@ -1592,7 +1593,7 @@ fn enter_edge_fast(
         ::core::option::Option::None => {},
     }
 
-    let max_lim = t_state.g_ix_by_lim.len().saturating_sub(1);
+    let max_lim = t_state.g_ix_by_lim.len().within_limits_subtract(1);
 
     match {
         ::core::primitive::bool::then_some(tail_lim_2 > max_lim, ())
@@ -1603,7 +1604,7 @@ fn enter_edge_fast(
         ::core::option::Option::None => {},
     }
 
-    let tail_node_count = checked_add(tail_lim_2.saturating_sub(tail_low_2), 1)?;
+    let tail_node_count = checked_add(tail_lim_2.within_limits_subtract(tail_low_2), 1)?;
     t_state.tail_g_ixs.reserve(tail_node_count);
 
     for lim in tail_low_2..=tail_lim_2 {
@@ -2376,6 +2377,7 @@ pub fn exchange_edges(
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsSubtract;
     use super::*;
     use crate::graphlib::GraphOptions;
 
@@ -2626,7 +2628,7 @@ mod tests {
 
             let numeric_work = simplify_work_units(&numeric).unwrap();
             let ordinary_work = simplify_work_units(&ordinary).unwrap();
-            let numeric_updates = width + (width.saturating_sub(1) * 2);
+            let numeric_updates = width + (width.within_limits_subtract(1) * 2);
             let ordered_work = checked_ordered_key_updates(width, numeric_updates).unwrap();
             assert_eq!(numeric_work, ordinary_work + ordered_work);
         }

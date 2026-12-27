@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagram_theme::{
@@ -85,7 +87,7 @@ impl PacketBlockThemePlan {
         emitted_blocks: usize,
         work: &OperationWorkMeter,
     ) -> Result<FamilyThemeOutcomes, OperationWorkError> {
-        work.charge(emitted_blocks.saturating_mul(2))?;
+        work.charge(emitted_blocks.within_limits_multiply(2))?;
         let fill_owners = vec![self.source_fill; emitted_blocks];
         let stroke_owners = vec![self.source_stroke; emitted_blocks];
         let mut fallbacks = FamilyThemeOutcomes::default();
@@ -128,8 +130,8 @@ impl PacketBlockThemePlan {
                     occurrence_winners.extend(
                         style
                             .winner_rule_properties()
-                            .filter(|(property, _)| {
-                                matches!(
+                            .reject(|(property, _)| {
+                                !matches!(
                                     property,
                                     ResolvedStyleProperty::Fill | ResolvedStyleProperty::Stroke
                                 )
@@ -175,9 +177,9 @@ impl PacketBlockThemePlan {
             };
 
             {
-                match paint.filter(|paint_2| {
-                        paint_2.rule_index() == rule_index
-                            && occurrence_winners.contains(&(rule_index, property))
+                match paint.reject(|paint_2| {
+                        paint_2.rule_index() != rule_index
+                            || !occurrence_winners.contains(&(rule_index, property))
                     }) {
                     Some(paint_3) => {
                         applied

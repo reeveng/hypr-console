@@ -57,6 +57,7 @@ fn memory_sources_answer_the_same_reads() -> Result<(), Failure> {
 
 #[cfg(feature = "std")]
 mod hosted {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::{Failure, SourceErrorKind, boundaries};
   use console_core_byte_sources::{ByteSource, FileSource, ReadSeekSource};
   use console_core_never::Never;
@@ -150,7 +151,7 @@ mod hosted {
       )
     )]
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-      self.reads = self.reads.saturating_add(1);
+      self.reads = self.reads.within_limits_add(1);
 
       let read_fault = match self.reads {
         2 => self.fault.take(),
@@ -170,7 +171,7 @@ mod hosted {
 
   impl Seek for Reader {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-      self.seeks = self.seeks.saturating_add(1);
+      self.seeks = self.seeks.within_limits_add(1);
 
       self.bytes.seek(to)
     }

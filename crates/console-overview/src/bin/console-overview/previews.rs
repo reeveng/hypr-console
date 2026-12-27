@@ -1,6 +1,7 @@
 //! One ordered capture, one reply and at most one follow-up. Every successful
 //! opening requests a refresh, even if the new desktop is empty. Publish::Latest
 //! then suppresses the previous opening's reply. Closing never waits for it.
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -14,8 +15,8 @@ use console_core_shapes::Pixels;
 use console_core_state_machine::refresh::{Effect, Policy, Publish, Refresh, Request, State};
 use console_core_state_machine::{Machine, Service};
 use console_draw_painting::Frame;
-use console_draw_surface::{LocalWayland, Surface, standing::PreparedFrame};
-use console_operating_system_linux::{latch, run_shared};
+use console_draw_surface::{Surface, standing::PreparedFrame};
+use console_operating_system::{latch, run_shared};
 use console_overview::{CachedMetrics, Choosing, Overview, PlaceId, Scene, compose, pictures};
 
 use super::{Showing, Touch};
@@ -71,7 +72,7 @@ impl Task {
   }
 
   fn prepare(self, wearing: &Wearing, metrics: &CachedMetrics) -> Result<Answer, Never> {
-    let taken = match LocalWayland::run(pictures::capture(WIDEST)) {
+    let taken = match pictures::take(WIDEST) {
       Ok(taken) => taken,
       Err(fault) => {
         console_core_logging::warn!("overview capture: {fault}");
@@ -80,8 +81,8 @@ impl Task {
     };
     let pictures: BTreeMap<_, _> = taken
       .into_iter()
-      .filter(|one| {
-        self
+      .reject(|one| {
+        !self
           .laid
           .cards
           .iter()

@@ -135,8 +135,13 @@
 //! machine can be asked whether someone is holding an application instead of
 //! being photographed to find out.
 
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_time::{Duration, MonotonicClock};
-use console_operating_system_linux::{Effect, descriptor_wait, latch, run_shared, unix_datagram};
+use console_operating_system::{Effect, descriptor_wait, latch, run_shared, unix_datagram};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io;
@@ -164,7 +169,7 @@ use console_draw_surface::{
   Activation, Anchor, Closed, Keyboard, LayerSupport, Margin, Part, PointerCursor, PointerEvent,
   Room, Scale, Surface, SurfaceError, Under, Visible, Wanted,
 };
-use console_events::again::Worth;
+use console_events_client::again::Worth;
 use console_home_screen::shape::{self, Layout};
 use console_home_screen::{
   Bare, Flick, HomeScreen, Moved, On, Reached, Spot, Way, flicked, moved, nudged,
@@ -173,7 +178,7 @@ use console_home_screen::{
 use console_onscreen::{Hand, Over, PadInput, WakeState, homeward, over_the_desktop};
 use console_panel_user_interface::pictures::Side;
 use console_program_contract::EventGroup;
-use rustix::event::{PollFd, PollFlags};
+use console_operating_system_descriptors::{WatchSource, Conditions};
 
 #[path = "console-home/host.rs"]
 mod host;
@@ -350,54 +355,68 @@ impl Screen {
   }
 
   fn handle_input(&mut self, said: PadInput, services: &mut impl Services) -> Result<(), Never> {
-    let way = match said {
-      PadInput::Up => Some(Way::Up),
-      PadInput::Down => Some(Way::Down),
-      PadInput::Left => Some(Way::Left),
-      PadInput::Right => Some(Way::Right),
-      PadInput::Pressed
-      | PadInput::More
-      | PadInput::Back
-      | PadInput::Again
-      | PadInput::Payload
-      | PadInput::Off => None,
-    };
+    let Ok(way) = direction(said);
 
     match way {
-      Some(way_2) => {
-        let woke = self.wakes(services)?;
-
-        match (woke, self.pointer) {
-          (Woke::Already, _) | (Woke::Just, Pointer::OnASquare) => {
-            let panes = self.panes()?;
-
-            let moved = moved(self.here, way_2, panes, self.grid)?;
-
-            self.here = moved;
-          }
-          (Woke::Just, Pointer::Elsewhere) => {}
-        }
-
-        return Ok(());
-      }
-      None => {}
+      Some(way_2) => self.walk(way_2, services),
+      None => self.button(said, services),
     }
+  }
 
+  fn walk(&mut self, way: Way, services: &mut impl Services) -> Result<(), Never> {
+    let woke = self.wakes(services)?;
+
+    match (woke, self.pointer) {
+      (Woke::Already, _) | (Woke::Just, Pointer::OnASquare) => self.step(way),
+      (Woke::Just, Pointer::Elsewhere) => Ok(()),
+    }
+  }
+
+  fn step(&mut self, way: Way) -> Result<(), Never> {
+    let panes = self.panes()?;
+    let moved = moved(self.here, way, panes, self.grid)?;
+
+    self.here = moved;
+
+    Ok(())
+  }
+
+  fn button(&mut self, said: PadInput, services: &mut impl Services) -> Result<(), Never> {
     match said {
       PadInput::Pressed => self.press(Activation::Focused, services),
       PadInput::More => self.ways(services),
-      PadInput::Back => {
-        let put = self.put_back(services)?;
-
-        match put {
-          Put::Back => Ok(()),
-          Put::NothingCarried => self.sleeps(services),
-        }
-      }
+      PadInput::Back => self.back(services),
       PadInput::Again => self.reshaped(services),
+      PadInput::Payload
+      | PadInput::Off
+      | PadInput::Up
+      | PadInput::Down
+      | PadInput::Left
+      | PadInput::Right => self.rest_button(said, services),
+    }
+  }
+
+  fn back(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    let put = self.put_back(services)?;
+
+    match put {
+      Put::Back => Ok(()),
+      Put::NothingCarried => self.sleeps(services),
+    }
+  }
+
+  fn rest_button(&mut self, said: PadInput, services: &mut impl Services) -> Result<(), Never> {
+    match said {
       PadInput::Payload => self.lift(services),
       PadInput::Off => self.take_off(services),
-      PadInput::Up | PadInput::Down | PadInput::Left | PadInput::Right => Ok(()),
+      PadInput::Up
+      | PadInput::Down
+      | PadInput::Left
+      | PadInput::Right
+      | PadInput::Pressed
+      | PadInput::More
+      | PadInput::Back
+      | PadInput::Again => Ok(()),
     }
   }
 
@@ -506,7 +525,7 @@ impl Screen {
 
     let panes = self.home.panes()?;
 
-    Ok(panes.saturating_add(carried))
+    Ok(panes.within_limits_add(carried))
   }
 
   fn name_at(&self, spot: Spot) -> Result<Option<String>, Never> {
@@ -535,68 +554,85 @@ impl Screen {
     activation: Activation<Spot>,
     services: &mut impl Services,
   ) -> Result<(), Never> {
-    let reached = match activation {
-      Activation::Focused => Reached::ByButton,
-      Activation::At(_) => Reached::ByTouch,
-    };
+    let Ok(reached) = reached_by(activation);
+    let Ok(optional_target) = activation.resolve(|| Some(self.here), Some);
 
-    let target = {
-      let Ok(optional_target) = activation.resolve(|| Some(self.here), Some);
+    match optional_target {
+      Some(target) => self.press_at(target, reached, services),
+      None => Ok(()),
+    }
+  }
 
-      match optional_target {
-        Some(matched_target) => matched_target,
-        ::core::option::Option::None => return Ok(()),
-      }
-    };
-
+  fn press_at(
+    &mut self,
+    target: Spot,
+    reached: Reached,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
     self.here = target;
 
     let hand = self.hand()?;
 
     match hand {
-      Hand::Carries => return self.put_down(services),
-      Hand::Empty => {}
+      Hand::Carries => self.put_down(services),
+      Hand::Empty => self.press_empty(reached, services),
     }
+  }
 
+  fn press_empty(&mut self, reached: Reached, services: &mut impl Services) -> Result<(), Never> {
     let name = self.name_at(self.here)?;
 
-    let name_3 = match name {
-      Some(name_2) => name_2,
-      None => {
-        let Ok(bare) = on_a_bare_square(reached);
+    match name {
+      Some(name_2) => self.press_named(name_2, services),
+      None => self.press_bare(reached, services),
+    }
+  }
 
-        return match bare {
-          Bare::Chooses => self.place(services),
-          Bare::Waits => Ok(()),
-        };
-      }
-    };
+  fn press_bare(&mut self, reached: Reached, services: &mut impl Services) -> Result<(), Never> {
+    let Ok(bare) = on_a_bare_square(reached);
 
+    match bare {
+      Bare::Chooses => self.place(services),
+      Bare::Waits => Ok(()),
+    }
+  }
+
+  fn press_named(&mut self, name: String, services: &mut impl Services) -> Result<(), Never> {
     let application = self
       .applications
-      .get(&name_3)
+      .get(&name)
       .map(|(application, _)| application.clone());
 
     match application {
-      Some(application_2) => {
-        self.hands_over(services)?;
+      Some(application_2) => self.launch_named(application_2, services),
+      None => {
+        eprintln!(
+          "console-home: {name} is not on this machine any more",
+          name = name
+        );
 
-        let command = found::arguments(&application_2)?;
-
-        match command {
-          Some(arguments) => {
-            let Ok(()) = services.launch(&arguments);
-          }
-          None => {}
-        }
-
-        let Ok(()) = found::bump(&application_2.name).run(services.discovery());
+        Ok(())
       }
-      None => eprintln!(
-        "console-home: {name} is not on this machine any more",
-        name = name_3
-      ),
     }
+  }
+
+  fn launch_named(
+    &mut self,
+    application: Application,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    self.hands_over(services)?;
+
+    let command = found::arguments(&application)?;
+
+    match command {
+      Some(arguments) => {
+        let Ok(()) = services.launch(&arguments);
+      }
+      None => {}
+    }
+
+    let Ok(()) = found::bump(&application.name).run(services.discovery());
 
     Ok(())
   }
@@ -605,22 +641,30 @@ impl Screen {
     let hand = self.hand()?;
 
     match hand {
-      Hand::Carries => return self.put_down(services),
-      Hand::Empty => {}
+      Hand::Carries => self.put_down(services),
+      Hand::Empty => self.lift_empty(services),
     }
+  }
 
+  fn lift_empty(&mut self, services: &mut impl Services) -> Result<(), Never> {
     let from = self.here;
-
     let name = self.name_at(from)?;
 
-    let name_3 = match name {
-      Some(name_2) => name_2,
-      None => return self.place(services),
-    };
+    match name {
+      Some(name_2) => self.lift_named(name_2, from, services),
+      None => self.place(services),
+    }
+  }
 
+  fn lift_named(
+    &mut self,
+    name: String,
+    from: Spot,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
     self.wakes(services)?;
 
-    self.carrying = Some(Carrying { name: name_3, from });
+    self.carrying = Some(Carrying { name, from });
 
     self.told_hand(services)
   }
@@ -633,12 +677,20 @@ impl Screen {
 
     self.told_hand(services)?;
 
+    self.swap_carried(name, from, services)
+  }
+
+  fn swap_carried(
+    &mut self,
+    name: String,
+    from: Spot,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
     let here = self.here;
     let there = self.name_at(here)?;
 
     self.content_revision = self.content_revision.wrapping_add(1);
     self.home.remove(from)?;
-
     self.home.place(here, &name)?;
 
     match there {
@@ -666,20 +718,24 @@ impl Screen {
     let hand = self.hand()?;
 
     match hand {
-      Hand::Carries => return Ok(()),
-      Hand::Empty => {}
+      Hand::Carries => Ok(()),
+      Hand::Empty => self.ways_empty(services),
     }
+  }
 
+  fn ways_empty(&mut self, services: &mut impl Services) -> Result<(), Never> {
     let name = self.name_at(self.here)?;
 
-    let name_3 = match name {
-      Some(name_2) => name_2,
-      None => return self.place(services),
-    };
+    match name {
+      Some(name_2) => self.ways_named(name_2, services),
+      None => self.place(services),
+    }
+  }
 
+  fn ways_named(&mut self, name: String, services: &mut impl Services) -> Result<(), Never> {
     self.hands_over(services)?;
 
-    services.launch(&["home-square".to_string(), name_3])
+    services.launch(&["home-square".to_string(), name])
   }
 
   fn place(&mut self, services: &mut impl Services) -> Result<(), Never> {
@@ -716,6 +772,10 @@ impl Screen {
 
     self.reread(services)?;
 
+    self.keep_here_on_grid(grid)
+  }
+
+  fn keep_here_on_grid(&mut self, grid: shape::Shape) -> Result<(), Never> {
     let on = self.here.on_the_grid(grid)?;
 
     match on {
@@ -737,28 +797,42 @@ impl Screen {
     let Ok(standing) = standing(services.compositor());
     let Ok(held) = console_home_screen::kept(&hers, standing).run(&mut services.storage().1);
 
-    let mut home_3 = match held {
-      Stored::Text(said) => HomeScreen::read(&said)?,
-      Stored::Absent => self.first(services.discovery())?,
+    match held {
+      Stored::Text(said) => self.reread_text(&said, services),
+      Stored::Absent => self.reread_absent(services),
       Stored::Failed(fault) => {
         eprintln!("console-home: the home screen: {fault}");
 
-        return Ok(());
+        Ok(())
       }
-    };
-
-    let Ok(()) = home_3.update_application_names(|name| self.applications.contains_key(name));
-    let home_2 = home_3.fitted(self.grid)?;
-
-    match Change::from(self.home != home_2) {
-      Change::Unchanged => return Ok(()),
-      Change::Modified => {}
     }
+  }
 
-    self.home = home_2;
-    self.content_revision = self.content_revision.wrapping_add(1);
+  fn reread_text(&mut self, said: &str, services: &mut impl Services) -> Result<(), Never> {
+    let home = HomeScreen::read(said)?;
 
-    self.keep(services)
+    self.take_reread(home, services)
+  }
+
+  fn reread_absent(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    let home = self.first(services.discovery())?;
+
+    self.take_reread(home, services)
+  }
+
+  fn take_reread(&mut self, mut home: HomeScreen, services: &mut impl Services) -> Result<(), Never> {
+    let Ok(()) = home.update_application_names(|name| self.applications.contains_key(name));
+    let fitted = home.fitted(self.grid)?;
+
+    match Change::from(self.home != fitted) {
+      Change::Unchanged => Ok(()),
+      Change::Modified => {
+        self.home = fitted;
+        self.content_revision = self.content_revision.wrapping_add(1);
+
+        self.keep(services)
+      }
+    }
   }
 
   fn first(&self, discovery: &mut impl DiscoveryServices) -> Result<HomeScreen, Never> {
@@ -788,18 +862,33 @@ impl Screen {
     let Ok(occupancy) = self.home.occupancy();
 
     match occupancy {
-      console_home_screen::Holding::Occupied => {}
-      console_home_screen::Holding::Empty => {
-        let Ok(existing) = console_core_atomic_writes::read(&at).run(&mut services.storage().1);
-
-        match existing {
-          Stored::Absent => return Ok(()),
-          Stored::Text(_) | Stored::Failed(_) => {}
-        }
-      }
+      console_home_screen::Holding::Occupied => self.write_keep(&hers, standing, services),
+      console_home_screen::Holding::Empty => self.keep_empty(&hers, standing, &at, services),
     }
+  }
 
-    match console_home_screen::keep(&hers, standing, &self.home).run(&mut services.storage().1) {
+  fn keep_empty(
+    &self,
+    hers: &Path,
+    standing: console_screen::Shape,
+    at: &Path,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    let Ok(existing) = console_core_atomic_writes::read(at).run(&mut services.storage().1);
+
+    match existing {
+      Stored::Absent => Ok(()),
+      Stored::Text(_) | Stored::Failed(_) => self.write_keep(hers, standing, services),
+    }
+  }
+
+  fn write_keep(
+    &self,
+    hers: &Path,
+    standing: console_screen::Shape,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    match console_home_screen::keep(hers, standing, &self.home).run(&mut services.storage().1) {
       Ok(()) => {}
       Err(fault) => eprintln!("console-home: {fault}"),
     }
@@ -827,16 +916,27 @@ impl Screen {
       }
     }
 
+    self.settle_over(showing, over, services)
+  }
+
+  fn settle_over(
+    &mut self,
+    showing: Showing,
+    over: Over,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
     match (showing, over) {
-      (Showing::Yes, Over::Clear) => {}
-      _ => {
-        self.nothing_pointed()?;
-
-        self.sleeps(services)?;
-      }
+      (Showing::Yes, Over::Clear) => Ok(()),
+      (Showing::Yes, Over::Covered)
+      | (Showing::No, Over::Clear)
+      | (Showing::No, Over::Covered) => self.settle_covered(services),
     }
+  }
 
-    Ok(())
+  fn settle_covered(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    self.nothing_pointed()?;
+
+    self.sleeps(services)
   }
 
   fn change_surface(
@@ -898,7 +998,7 @@ fn middle(centred: Centred) -> Result<i32, Never> {
   let Ok(room_2) = out(room);
   let Ok(thing_2) = out(thing);
 
-  Ok(room_2.saturating_sub(thing_2).saturating_div(2))
+  Ok(room_2.within_limits_subtract(thing_2).within_limits_divide(2))
 }
 
 fn plate(laid: &Layout, rounding: i32) -> Result<Panel, Never> {
@@ -950,6 +1050,28 @@ fn icon(
   })
 }
 
+fn direction(said: PadInput) -> Result<Option<Way>, Never> {
+  Ok(match said {
+    PadInput::Up => Some(Way::Up),
+    PadInput::Down => Some(Way::Down),
+    PadInput::Left => Some(Way::Left),
+    PadInput::Right => Some(Way::Right),
+    PadInput::Pressed
+    | PadInput::More
+    | PadInput::Back
+    | PadInput::Again
+    | PadInput::Payload
+    | PadInput::Off => None,
+  })
+}
+
+fn reached_by(activation: Activation<Spot>) -> Result<Reached, Never> {
+  Ok(match activation {
+    Activation::Focused => Reached::ByButton,
+    Activation::At(_) => Reached::ByTouch,
+  })
+}
+
 fn words(
   said: &str,
   wide: u32,
@@ -966,38 +1088,27 @@ fn words(
   )?;
 
   match whole.width.cmp(&wide) {
-    Ordering::Less | Ordering::Equal => {
-      return Ok(MeasuredText {
-        said: said.to_string(),
-        width: whole.width,
-      });
-    }
-    Ordering::Greater => {}
+    Ordering::Less | Ordering::Equal => Ok(MeasuredText {
+      said: said.to_string(),
+      width: whole.width,
+    }),
+    Ordering::Greater => cut_words(said, wide, font, services),
   }
+}
 
+fn cut_words(
+  said: &str,
+  wide: u32,
+  font: &Font,
+  services: &impl Services,
+) -> Result<MeasuredText, Never> {
   let letters: Vec<char> = said.chars().collect();
 
   let fits = (0..letters.len()).rev().find_map(|keep| {
-    let mut cut: String = letters.iter().take(keep).collect();
+    let cut = letters.iter().take(keep).collect();
+    let Ok(fitted) = cut_at(cut, wide, font, services);
 
-    cut.push(AND_SO_ON);
-
-    let Ok(size) = services.measure(
-      Run {
-        said: &cut,
-        weight: Weight::Plain,
-        width: WIDE_ENOUGH,
-      },
-      font,
-    );
-
-    match size.width.cmp(&wide) {
-      Ordering::Less | Ordering::Equal => Some(MeasuredText {
-        said: cut,
-        width: size.width,
-      }),
-      Ordering::Greater => None,
-    }
+    fitted
   });
 
   Ok(match fits {
@@ -1006,6 +1117,32 @@ fn words(
       said: String::new(),
       width: 0,
     },
+  })
+}
+
+fn cut_at(
+  mut cut: String,
+  wide: u32,
+  font: &Font,
+  services: &impl Services,
+) -> Result<Option<MeasuredText>, Never> {
+  cut.push(AND_SO_ON);
+
+  let size = services.measure(
+    Run {
+      said: &cut,
+      weight: Weight::Plain,
+      width: WIDE_ENOUGH,
+    },
+    font,
+  )?;
+
+  Ok(match size.width.cmp(&wide) {
+    Ordering::Less | Ordering::Equal => Some(MeasuredText {
+      said: cut,
+      width: size.width,
+    }),
+    Ordering::Greater => None,
   })
 }
 
@@ -1047,104 +1184,262 @@ fn drawing(
   let panes = screen.panes()?;
 
   match screen.here.pane.cmp(&panes) {
-    Ordering::Equal | Ordering::Greater => screen.here.pane = panes.saturating_sub(1),
+    Ordering::Equal | Ordering::Greater => screen.here.pane = panes.within_limits_subtract(1),
     Ordering::Less => {}
   }
 
   let here = screen.here;
-  let inset = square.padding.saturating_mul(2);
+  let inset = square.padding.within_limits_multiply(2);
   let Ok(label_inset) = up(inset);
-  let mut shapes: Vec<Shape> = Vec::new();
-  let mut touching: Vec<Tile> = Vec::new();
-  let mut wanted: Vec<String> = Vec::new();
-
-  for row in 0..grid.rows {
-    for column in 0..grid.columns {
-      let spot = Spot {
-        pane: here.pane,
-        row,
-        column,
-      };
-      let laid = shape::layout(room, grid, spot)?;
-      let plate = plate(&laid, square.rounding)?;
-
-      let (holding, carried) = screen.on(spot)?;
-      let holding_2 = match holding {
-        Some(name) => {
-          let Ok(back) = match carried {
-            Carried::Yes => edged(plate, wears.carried, wears.held),
-            Carried::No => Ok(Panel {
-              fill: wears.plate,
-              ..plate
-            }),
-          };
-          shapes.push(Shape::Panel(back));
-          let at = screen.applications.get(&name).map(|(_, at)| at.as_str());
-          let picture = match (at, side) {
-            (Some(at_2), 1..) => icon(at_2, &laid.icon, &mut wanted, services)?,
-            (None, _) | (_, 0) => None,
-          };
-          let caption = app_label(
-            screen,
-            &name,
-            &laid,
-            label_inset,
-            &font,
-            wears.text,
-            services,
-          )?;
-
-          shapes.extend(picture);
-          shapes.extend(caption);
-          Holding::Application
-        }
-        None => Holding::Empty,
-      };
-
-      touching.push(Tile {
-        spot,
-        plate,
-        holding: holding_2,
-        carried,
-      });
-    }
-  }
-
-  let dots = dots(screen, room, panes, wears)?;
-
-  shapes.extend(dots);
-
-  let waiting = match wanted.len() {
-    0 => Waiting::Ready,
-    1.. => {
-      let Ok(()) = services.request_icons(&wanted, Side(side));
-
-      Waiting::ForAPicture
-    }
+  let mut drawn = DrawnGrid {
+    shapes: Vec::new(),
+    touching: Vec::new(),
+    wanted: Vec::new(),
+  };
+  let look = GridLook {
+    room,
+    grid,
+    pane: here.pane,
+    rounding: square.rounding,
+    side,
+    label_inset,
+    font: &font,
+    wears,
   };
 
+  draw_grid(screen, &look, &mut drawn, services)?;
+
+  finish_drawing(
+    screen,
+    FinishLook {
+      room,
+      panes,
+      wears,
+      side,
+    },
+    drawn,
+    services,
+  )
+}
+
+struct DrawnGrid {
+  shapes: Vec<Shape>,
+  touching: Vec<Tile>,
+  wanted: Vec<String>,
+}
+
+struct GridLook<'a> {
+  room: (i32, i32),
+  grid: shape::Shape,
+  pane: u32,
+  rounding: i32,
+  side: u32,
+  label_inset: u32,
+  font: &'a Font,
+  wears: &'a Wears,
+}
+
+fn draw_grid(
+  screen: &mut Screen,
+  look: &GridLook<'_>,
+  drawn: &mut DrawnGrid,
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  for row in 0..look.grid.rows {
+    let Ok(()) = draw_row(screen, look, drawn, row, services);
+  }
+
+  Ok(())
+}
+
+fn draw_row(
+  screen: &mut Screen,
+  look: &GridLook<'_>,
+  drawn: &mut DrawnGrid,
+  row: u32,
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  for column in 0..look.grid.columns {
+    let Ok(()) = draw_square(screen, look, drawn, (row, column), services);
+  }
+
+  Ok(())
+}
+
+fn draw_square(
+  screen: &mut Screen,
+  look: &GridLook<'_>,
+  drawn: &mut DrawnGrid,
+  at: (u32, u32),
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  let (row, column) = at;
+  let spot = Spot {
+    pane: look.pane,
+    row,
+    column,
+  };
+  let laid = shape::layout(look.room, look.grid, spot)?;
+  let plate = plate(&laid, look.rounding)?;
+  let (holding, carried) = screen.on(spot)?;
+  let Ok(holding_2) = match holding {
+    Some(name) => paint_held(
+      screen,
+      look,
+      drawn,
+      HeldSquare {
+        laid: &laid,
+        plate,
+        carried,
+        name: &name,
+      },
+      services,
+    ),
+    None => Ok(Holding::Empty),
+  };
+
+  drawn.touching.push(Tile {
+    spot,
+    plate,
+    holding: holding_2,
+    carried,
+  });
+
+  Ok(())
+}
+
+struct HeldSquare<'a> {
+  laid: &'a Layout,
+  plate: Panel,
+  carried: Carried,
+  name: &'a str,
+}
+
+fn paint_held(
+  screen: &mut Screen,
+  look: &GridLook<'_>,
+  drawn: &mut DrawnGrid,
+  held: HeldSquare<'_>,
+  services: &mut impl Services,
+) -> Result<Holding, Never> {
+  let Ok(back) = match held.carried {
+    Carried::Yes => edged(held.plate, look.wears.carried, look.wears.held),
+    Carried::No => Ok(Panel {
+      fill: look.wears.plate,
+      ..held.plate
+    }),
+  };
+  drawn.shapes.push(Shape::Panel(back));
+  let picture = held_picture(screen, look, drawn, &held, services)?;
+  let caption = named_label(screen, look, held.laid, held.name, services)?;
+
+  drawn.shapes.extend(picture);
+  drawn.shapes.extend(caption);
+
+  Ok(Holding::Application)
+}
+
+fn held_picture(
+  screen: &Screen,
+  look: &GridLook<'_>,
+  drawn: &mut DrawnGrid,
+  held: &HeldSquare<'_>,
+  services: &mut impl Services,
+) -> Result<Option<Shape>, Never> {
+  let at = screen.applications.get(held.name).map(|(_, at)| at.as_str());
+
+  match (at, look.side) {
+    (Some(at_2), 1..) => icon(at_2, &held.laid.icon, &mut drawn.wanted, services),
+    (None, _) | (_, 0) => Ok(None),
+  }
+}
+
+fn named_label(
+  screen: &mut Screen,
+  look: &GridLook<'_>,
+  laid: &Layout,
+  name: &str,
+  services: &impl Services,
+) -> Result<Option<Shape>, Never> {
+  app_label(
+    screen,
+    LabelAsk {
+      name,
+      laid,
+      inset: look.label_inset,
+      font: look.font,
+      ink: look.wears.text,
+    },
+    services,
+  )
+}
+
+struct FinishLook<'a> {
+  room: (i32, i32),
+  panes: u32,
+  wears: &'a Wears,
+  side: u32,
+}
+
+fn finish_drawing(
+  screen: &Screen,
+  look: FinishLook<'_>,
+  mut drawn: DrawnGrid,
+  services: &mut impl Services,
+) -> Result<Drawing, Never> {
+  let dots = dots(screen, look.room, look.panes, look.wears)?;
+
+  drawn.shapes.extend(dots);
+
+  let Ok(waiting) = waiting_for(&drawn.wanted, look.side, services);
+
   Ok(Drawing {
-    shapes,
-    touching,
+    shapes: drawn.shapes,
+    touching: drawn.touching,
     waiting,
   })
 }
 
+fn waiting_for(
+  wanted: &[String],
+  side: u32,
+  services: &mut impl Services,
+) -> Result<Waiting, Never> {
+  Ok(match wanted.len() {
+    0 => Waiting::Ready,
+    1.. => {
+      let Ok(()) = services.request_icons(wanted, Side(side));
+
+      Waiting::ForAPicture
+    }
+  })
+}
+
+struct LabelAsk<'a> {
+  name: &'a str,
+  laid: &'a Layout,
+  inset: u32,
+  font: &'a Font,
+  ink: Oklch,
+}
+
 fn app_label(
   screen: &mut Screen,
-  name: &str,
-  laid: &Layout,
-  inset: u32,
-  font: &Font,
-  ink: Oklch,
+  ask: LabelAsk<'_>,
   services: &impl Services,
 ) -> Result<Option<Shape>, Never> {
+  let name = ask.name;
+  let laid = ask.laid;
+  let inset = ask.inset;
+  let font = ask.font;
+  let ink = ask.ink;
+
   match font.height {
     0 => return Ok(None),
     1.. => {}
   }
 
-  let label_width = laid.plate.size.width.saturating_sub(inset);
+  let label_width = laid.plate.size.width.within_limits_subtract(inset);
   let one_line = match name.split_once(['\r', '\n']) {
     Some((first, _)) => first,
     None => name,
@@ -1154,7 +1449,7 @@ fn app_label(
     room: laid.plate.size.width,
     thing: words.width,
   });
-  let across = laid.plate.at.x.saturating_add(inside);
+  let across = laid.plate.at.x.within_limits_add(inside);
 
   Ok(Some(Shape::Text(Text {
     at: Point {
@@ -1177,31 +1472,31 @@ fn dots(
 ) -> Result<Vec<Shape>, Never> {
   let Ok(at) = shape::dotted(room);
   let Ok(width) = up(room.0);
-  let Ok(available) = up(room.1.saturating_sub(at.y));
+  let Ok(available) = up(room.1.within_limits_subtract(at.y));
   let diameter = 8_u32.min(available).min(width);
   let gap = diameter;
-  let step = diameter.saturating_add(gap);
+  let step = diameter.within_limits_add(gap);
 
   let visible = match (panes, diameter) {
     (0..=1, _) | (_, 0) => return Ok(Vec::new()),
-    (2.., 1..) => panes.min(width.saturating_add(gap).saturating_div(step)),
+    (2.., 1..) => panes.min(width.within_limits_add(gap).within_limits_divide(step)),
   };
   let here = screen.here.pane;
   let first = here
-    .saturating_sub(visible.saturating_div(2))
-    .min(panes.saturating_sub(visible));
+    .within_limits_subtract(visible.within_limits_divide(2))
+    .min(panes.within_limits_subtract(visible));
   let Ok(half) = out(
     visible
-      .saturating_mul(step)
-      .saturating_sub(gap)
-      .saturating_div(2),
+      .within_limits_multiply(step)
+      .within_limits_subtract(gap)
+      .within_limits_divide(2),
   );
-  let Ok(centred) = out(available.saturating_sub(diameter).saturating_div(2));
+  let Ok(centred) = out(available.within_limits_subtract(diameter).within_limits_divide(2));
   let Ok(step_2) = out(step);
-  let mut x = at.x.saturating_sub(half);
+  let mut x = at.x.within_limits_subtract(half);
   let mut drawn = Vec::new();
 
-  for pane in first..first.saturating_add(visible) {
+  for pane in first..first.within_limits_add(visible) {
     let fill = match pane.cmp(&here) {
       Ordering::Equal => wears.here,
       Ordering::Less | Ordering::Greater => wears.dot,
@@ -1210,7 +1505,7 @@ fn dots(
     drawn.push(Shape::Panel(Panel {
       at: Point {
         x,
-        y: at.y.saturating_add(centred),
+        y: at.y.within_limits_add(centred),
       },
       size: Size {
         width: diameter,
@@ -1220,7 +1515,7 @@ fn dots(
       fill,
       edge: Edge::None,
     }));
-    x = x.saturating_add(step_2);
+    x = x.within_limits_add(step_2);
   }
 
   Ok(drawn)
@@ -1235,21 +1530,56 @@ fn dressing(services: &mut impl Services) -> Result<Wears, WearingError> {
 
 fn wears(spent: &BTreeMap<String, String>) -> Result<Wears, PaletteError> {
   let ground = hex(spent, "ground")?;
+  let plates = plate_wears(spent, ground)?;
+  let inks = ink_wears(spent, ground)?;
 
+  Ok(Wears {
+    plate: plates.plate,
+    bare: plates.bare,
+    edge: plates.edge,
+    carried: plates.carried,
+    held: inks.held,
+    text: inks.text,
+    dot: inks.dot,
+    here: inks.here,
+  })
+}
+
+struct PlateWears {
+  plate: Oklch,
+  bare: Oklch,
+  edge: Oklch,
+  carried: Oklch,
+}
+
+struct InkWears {
+  held: Oklch,
+  text: Oklch,
+  dot: Oklch,
+  here: Oklch,
+}
+
+fn plate_wears(spent: &BTreeMap<String, String>, ground: &str) -> Result<PlateWears, PaletteError> {
   let plate = washed(spent, "night", Ground(ground), Opacity(0.34))?;
   let bare = washed(spent, "panel", Ground(ground), Opacity(0.55))?;
   let edge = palette::find_color(spent, "mint")?;
   let carried = washed(spent, "pink", Ground(ground), Opacity(0.22))?;
+
+  Ok(PlateWears {
+    plate,
+    bare,
+    edge,
+    carried,
+  })
+}
+
+fn ink_wears(spent: &BTreeMap<String, String>, ground: &str) -> Result<InkWears, PaletteError> {
   let held = palette::find_color(spent, "pink")?;
   let text = palette::find_color(spent, "text")?;
   let dot = washed(spent, "text", Ground(ground), Opacity(0.3))?;
   let here = palette::find_color(spent, "pink")?;
 
-  Ok(Wears {
-    plate,
-    bare,
-    edge,
-    carried,
+  Ok(InkWears {
     held,
     text,
     dot,
@@ -1314,20 +1644,8 @@ fn bind_socket(services: &mut impl Services) -> Result<Option<UnixDatagram>, Nev
 }
 
 fn open_home_socket(at: &Path, services: &mut impl Services) -> io::Result<UnixDatagram> {
-  match at.parent() {
-    Some(above) => filesystem::create_folders(above).run(&mut services.storage().1)?,
-    None => {}
-  }
-
-  let cleared = filesystem::remove_file(at)
-    .run(&mut services.storage().1)
-    .or_else(
-      |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        Ordering::Equal => Ok(()),
-        Ordering::Less | Ordering::Greater => Err(fault),
-      },
-    );
-  cleared?;
+  prepare_socket_path(at, services)?;
+  clear_socket(at, services)?;
 
   let socket = unix_datagram::bind(at).run(services.sockets())?;
   run_shared(unix_datagram::nonblocking(), &socket)?;
@@ -1335,40 +1653,58 @@ fn open_home_socket(at: &Path, services: &mut impl Services) -> io::Result<UnixD
   Ok(socket)
 }
 
+fn prepare_socket_path(at: &Path, services: &mut impl Services) -> io::Result<()> {
+  match at.parent() {
+    Some(above) => filesystem::create_folders(above).run(&mut services.storage().1),
+    None => Ok(()),
+  }
+}
+
+fn clear_socket(at: &Path, services: &mut impl Services) -> io::Result<()> {
+  filesystem::remove_file(at)
+    .run(&mut services.storage().1)
+    .or_else(missing_socket)
+}
+
+fn missing_socket(fault: io::Error) -> io::Result<()> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    Ordering::Equal => Ok(()),
+    Ordering::Less | Ordering::Greater => Err(fault),
+  }
+}
+
 fn listened(socket: &UnixDatagram) -> Result<Option<PadInput>, Never> {
   let mut said = SAID_AT_ONCE;
 
-  let heard = match run_shared(unix_datagram::receive(&mut said), socket) {
-    Ok(got) => said.get(..got),
+  match run_shared(unix_datagram::receive(&mut said), socket) {
+    Ok(got) => heard_bytes(said.get(..got)),
     Err(fault) => {
-      let kind = fault.kind();
+      let Ok(()) = note_receive(fault);
 
-      match (
-        kind.cmp(&std::io::ErrorKind::WouldBlock),
-        kind.cmp(&std::io::ErrorKind::Interrupted),
-      ) {
-        (Ordering::Equal, _) | (_, Ordering::Equal) => {}
-        (Ordering::Less | Ordering::Greater, Ordering::Less | Ordering::Greater) => {
-          eprintln!("console-home: nothing more can be said to me: {fault}");
-        }
-      }
-
-      return Ok(None);
+      Ok(None)
     }
-  };
+  }
+}
 
+fn note_receive(fault: io::Error) -> Result<(), Never> {
+  let kind = fault.kind();
+
+  match (
+    kind.cmp(&std::io::ErrorKind::WouldBlock),
+    kind.cmp(&std::io::ErrorKind::Interrupted),
+  ) {
+    (Ordering::Equal, _) | (_, Ordering::Equal) => Ok(()),
+    (Ordering::Less | Ordering::Greater, Ordering::Less | Ordering::Greater) => {
+      eprintln!("console-home: nothing more can be said to me: {fault}");
+
+      Ok(())
+    }
+  }
+}
+
+fn heard_bytes(heard: Option<&[u8]>) -> Result<Option<PadInput>, Never> {
   match heard {
-    Some(bytes) => match std::str::from_utf8(bytes) {
-      Ok(word) => PadInput::read(word),
-      Err(fault) => {
-        eprintln!(
-          "console-home: something said {} bytes that are not words: {fault}",
-          bytes.len()
-        );
-
-        Ok(None)
-      }
-    },
+    Some(bytes) => heard_words(bytes),
     None => {
       eprintln!("console-home: invalid datagram length");
 
@@ -1377,13 +1713,27 @@ fn listened(socket: &UnixDatagram) -> Result<Option<PadInput>, Never> {
   }
 }
 
+fn heard_words(bytes: &[u8]) -> Result<Option<PadInput>, Never> {
+  match std::str::from_utf8(bytes) {
+    Ok(word) => PadInput::read(word),
+    Err(fault) => {
+      eprintln!(
+        "console-home: something said {} bytes that are not words: {fault}",
+        bytes.len()
+      );
+
+      Ok(None)
+    }
+  }
+}
+
 struct Changes {
   reading: OwnedFd,
-  _subscription: console_events::subscription::Subscriptions,
+  _subscription: console_events_client::subscription::Subscriptions,
 }
 
 fn stirring(services: &mut impl Services) -> Result<Option<Changes>, Never> {
-  use console_events::subscription::Delivery;
+  use console_events_client::subscription::Delivery;
   let latch::Latch {
     waiting: hear,
     saying: tell,
@@ -1397,7 +1747,7 @@ fn stirring(services: &mut impl Services) -> Result<Option<Changes>, Never> {
   };
 
   let Ok(subscription) =
-    console_events::again::refresh_on(&EventGroup::Compositor, worth_asking_after, move || {
+    console_events_client::again::refresh_on(&EventGroup::Compositor, worth_asking_after, move || {
       match run_shared(latch::offer(), &tell) {
         Ok(latch::Notification::Active) => Delivery::Sent,
         Ok(latch::Notification::Closed) => Delivery::Closed,
@@ -1416,7 +1766,7 @@ fn stirring(services: &mut impl Services) -> Result<Option<Changes>, Never> {
 }
 
 fn application_changes(services: &mut impl Services) -> io::Result<Changes> {
-  use console_events::subscription::{self, Delivery, Endpoint};
+  use console_events_client::subscription::{self, Delivery, Endpoint};
 
   let Ok(folders) = console_core_places::applications().run(services.discovery().places());
   let groups: Vec<_> = folders.into_iter().map(EventGroup::Path).collect();
@@ -1459,7 +1809,7 @@ fn stirred(hear: &OwnedFd) -> Result<Stirring, Never> {
   })
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Discovery {
   Quick,
   Complete,
@@ -1521,23 +1871,43 @@ fn drive_search(
   let mut state = turn.state;
 
   for effect in turn.effects {
-    match effect {
-      search::Work::Join(job) => job.finished(services.workers())?,
-      search::Work::Start(scans) => {
-        let started = match searching(scans).run(services) {
-          Ok(job) => Some(job),
-          Err(fault) => {
-            console_core_logging::warn!("console-home: starting the application search: {fault}");
-            None
-          }
-        };
-        let Ok(next) = search::State::transition(state, search::Request::Started(started));
-        state = next.state;
-      }
-    }
+    let Ok(next) = drive_effect(state, effect, services);
+    state = next;
   }
 
   Ok(state)
+}
+
+fn drive_effect(
+  state: search::State<AppSearch>,
+  effect: search::Work<AppSearch>,
+  services: &mut impl Services,
+) -> Result<search::State<AppSearch>, Never> {
+  match effect {
+    search::Work::Join(job) => {
+      job.finished(services.workers())?;
+
+      Ok(state)
+    }
+    search::Work::Start(scans) => start_search(state, scans, services),
+  }
+}
+
+fn start_search(
+  state: search::State<AppSearch>,
+  scans: &'static [Discovery],
+  services: &mut impl Services,
+) -> Result<search::State<AppSearch>, Never> {
+  let started = match searching(scans).run(services) {
+    Ok(job) => Some(job),
+    Err(fault) => {
+      console_core_logging::warn!("console-home: starting the application search: {fault}");
+      None
+    }
+  };
+  let Ok(next) = search::State::transition(state, search::Request::Started(started));
+
+  Ok(next.state)
 }
 
 fn discover(
@@ -1547,33 +1917,54 @@ fn discover(
   discovery: &mut impl DiscoveryServices,
 ) -> Result<(), Never> {
   for look in scans {
-    let Ok(discovered) = match look {
-      Discovery::Quick => found::quickly().run(discovery),
-      Discovery::Complete => found::machine().run(discovery),
-    };
+    let Ok(keep) = discover_one(*look, &publish, &tell, discovery);
 
-    match publish.try_send(discovered) {
-      Ok(()) => {}
-      Err(TrySendError::Disconnected(_)) => return Ok(()),
-      Err(TrySendError::Full(_)) => {
-        eprintln!("console-home: no room for an application search result");
-
-        return Ok(());
-      }
-    }
-
-    match run_shared(latch::offer(), &tell) {
-      Ok(latch::Notification::Active) => {}
-      Ok(latch::Notification::Closed) => return Ok(()),
-      Err(fault) => {
-        eprintln!("console-home: waking for an application search result: {fault}");
-
-        return Ok(());
-      }
+    match keep {
+      KeepGoing::Yes => {}
+      KeepGoing::No => return Ok(()),
     }
   }
 
   Ok(())
+}
+
+enum KeepGoing {
+  Yes,
+  No,
+}
+
+fn discover_one(
+  look: Discovery,
+  publish: &mpsc::SyncSender<found::Found>,
+  tell: &std::fs::File,
+  discovery: &mut impl DiscoveryServices,
+) -> Result<KeepGoing, Never> {
+  let Ok(discovered) = match look {
+    Discovery::Quick => found::quickly().run(discovery),
+    Discovery::Complete => found::machine().run(discovery),
+  };
+
+  match publish.try_send(discovered) {
+    Ok(()) => wake_search(tell),
+    Err(TrySendError::Disconnected(_)) => Ok(KeepGoing::No),
+    Err(TrySendError::Full(_)) => {
+      eprintln!("console-home: no room for an application search result");
+
+      Ok(KeepGoing::No)
+    }
+  }
+}
+
+fn wake_search(tell: &std::fs::File) -> Result<KeepGoing, Never> {
+  Ok(match run_shared(latch::offer(), tell) {
+    Ok(latch::Notification::Active) => KeepGoing::Yes,
+    Ok(latch::Notification::Closed) => KeepGoing::No,
+    Err(fault) => {
+      eprintln!("console-home: waking for an application search result: {fault}");
+
+      KeepGoing::No
+    }
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1606,34 +1997,58 @@ fn found_more(
   let Ok(search) = read_search(&searching.wake);
 
   for _ in SEARCHES {
-    let found = match searching.found.try_recv() {
-      Ok(result) => result,
-      Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
-    };
+    let Ok(keep) = take_found(screen, searching, state, services);
 
-    match state {
-      search::State::RefreshNeeded(_) | search::State::Idle | search::State::Starting => continue,
-      search::State::Running(_) => {}
+    match keep {
+      KeepGoing::Yes => {}
+      KeepGoing::No => break,
     }
-
-    let applications = applications_with_icons(found)?;
-
-    screen.applications = applications;
-    screen.content_revision = screen.content_revision.wrapping_add(1);
-
-    screen.reread(services)?;
   }
 
   Ok(search)
+}
+
+fn take_found(
+  screen: &mut Screen,
+  searching: &AppSearch,
+  state: &search::State<AppSearch>,
+  services: &mut impl Services,
+) -> Result<KeepGoing, Never> {
+  match searching.found.try_recv() {
+    Ok(found) => apply_found(screen, state, found, services),
+    Err(TryRecvError::Empty | TryRecvError::Disconnected) => Ok(KeepGoing::No),
+  }
+}
+
+fn apply_found(
+  screen: &mut Screen,
+  state: &search::State<AppSearch>,
+  found: found::Found,
+  services: &mut impl Services,
+) -> Result<KeepGoing, Never> {
+  match state {
+    search::State::RefreshNeeded(_) | search::State::Idle | search::State::Starting => {
+      Ok(KeepGoing::Yes)
+    }
+    search::State::Running(_) => {
+      let applications = applications_with_icons(found)?;
+
+      screen.applications = applications;
+      screen.content_revision = screen.content_revision.wrapping_add(1);
+      screen.reread(services)?;
+
+      Ok(KeepGoing::Yes)
+    }
+  }
 }
 
 fn ready(
   watching: &[BorrowedFd<'_>],
   polling: &mut impl descriptor_wait::Polling,
 ) -> Result<Vec<u32>, Never> {
-  let mut watch: Vec<PollFd<'_>> = watching
+  let mut watch: Vec<WatchSource<'_>> = watching
     .iter()
-    .map(|fd| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
+    .map(|fd| WatchSource::borrowed(*fd, Conditions::READABLE))
     .collect();
   let woke = descriptor_wait::wait(&mut watch, Some(Duration::ZERO)).run(polling);
 
@@ -1650,7 +2065,7 @@ fn ready(
     watch
       .iter()
       .enumerate()
-      .filter(|(_, fd)| fd.revents().intersects(PollFlags::IN | PollFlags::HUP))
+      .reject(|(_, fd)| !fd.observed().intersects(Conditions::READABLE | Conditions::CLOSED))
       .map(|(which, _)| {
         let Ok(which_2) = fitted(which);
 
@@ -1677,7 +2092,7 @@ fn until(
   let hold_wait = hold_in.map(|left| left.max(A_MOMENT));
 
   match retry {
-    Some(retry_2) => least(hold_wait, retry_2.saturating_duration_since(now)),
+    Some(retry_2) => least(hold_wait, retry_2.time_since_or_zero(now)),
     None => Ok(hold_wait),
   }
 }
@@ -1730,29 +2145,38 @@ fn gestured(
       screen.here = spot;
       screen.lift(services)
     }
-    (Some(Gesture::Released { from, at }), _) => {
-      let Ok(flick) = flicked(from, at);
-
-      match flick {
-        Flick::Upward => {
-          screen.hands_over(services)?;
-
-          services.launch(&["launcher".to_string()])
-        }
-        Flick::Across(along) => {
-          let panes = screen.panes()?;
-          let paned = paned(screen.here, along, panes)?;
-
-          screen.here = paned;
-
-          Ok(())
-        }
-        Flick::Nowhere => Ok(()),
-      }
-    }
+    (Some(Gesture::Released { from, at }), _) => flicked_home(screen, from, at, services),
     (Some(Gesture::Tap { .. } | Gesture::Hold { .. }), None)
     | (Some(Gesture::Cancelled) | None, _) => Ok(()),
   }
+}
+
+fn flicked_home(
+  screen: &mut Screen,
+  from: (f64, f64),
+  at: (f64, f64),
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  let Ok(flick) = flicked(from, at);
+
+  match flick {
+    Flick::Upward => {
+      screen.hands_over(services)?;
+
+      services.launch(&["launcher".to_string()])
+    }
+    Flick::Across(along) => pan_home(screen, along),
+    Flick::Nowhere => Ok(()),
+  }
+}
+
+fn pan_home(screen: &mut Screen, along: console_home_screen::Along) -> Result<(), Never> {
+  let panes = screen.panes()?;
+  let paned = paned(screen.here, along, panes)?;
+
+  screen.here = paned;
+
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1832,17 +2256,28 @@ fn see_desktop(
     Err(_the_compositor_said_nothing) => return Ok((Holds::AWindow, Over::Covered)),
   };
 
-  let holds = match workspace {
-    Some(front) => match front.windows {
-      Some(0) => Holds::NoWindows,
-      Some(_held) => Holds::AWindow,
-      None => Holds::AWindow,
-    },
-    None => Holds::AWindow,
-  };
+  let Ok(holds) = desktop_holds(workspace);
   let Ok(over) = over_the_desktop(&layers);
 
   Ok((holds, over))
+}
+
+fn desktop_holds(workspace: Option<console_compositor::Workspace>) -> Result<Holds, Never> {
+  Ok(match workspace {
+    Some(front) => {
+      let Ok(holds) = window_holds(front.windows);
+
+      holds
+    }
+    None => Holds::AWindow,
+  })
+}
+
+fn window_holds(windows: Option<i64>) -> Result<Holds, Never> {
+  Ok(match windows {
+    Some(0) => Holds::NoWindows,
+    Some(_) | None => Holds::AWindow,
+  })
 }
 
 fn applications_with_icons(found: found::Found) -> Result<Named, Never> {
@@ -1863,7 +2298,7 @@ fn applications_with_icons(found: found::Found) -> Result<Named, Never> {
 }
 
 fn main() {
-  let Ok(()) = serve().run(&mut LocalHost::default());
+  let Ok(()) = serve::<LocalHost>().provide_default().run(&mut ());
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -1874,24 +2309,37 @@ fn serve<Dependency: Services>() -> impl Effect<(), Never, Dependency> {
 fn serve_with(services: &mut impl Services) -> Result<(), Never> {
   let Ok(stopping) = services.stopping();
 
-  let wears = match dressing(services) {
-    Ok(wears) => wears,
+  match dressing(services) {
+    Ok(wears) => serve_dressed(services, stopping, wears),
     Err(why) => {
       eprintln!("console-home: no palette: {why}");
 
-      return Ok(());
+      Ok(())
     }
-  };
+  }
+}
 
-  let mut surface = match Surface::connect().run(services.wayland()) {
-    Ok(surface) => surface,
+fn serve_dressed(
+  services: &mut impl Services,
+  stopping: Option<OwnedFd>,
+  wears: Wears,
+) -> Result<(), Never> {
+  match Surface::connect().run(services.surfaces()) {
+    Ok(surface) => serve_surfaced(services, stopping, wears, surface),
     Err(fault) => {
       eprintln!("console-home: no surface: {fault}");
 
-      return Ok(());
+      Ok(())
     }
-  };
+  }
+}
 
+fn serve_surfaced(
+  services: &mut impl Services,
+  stopping: Option<OwnedFd>,
+  wears: Wears,
+  mut surface: Surface,
+) -> Result<(), Never> {
   let Ok(grid) = asked_shape(services);
   let Ok(mut screen) = Screen::new(grid);
   let Ok(remembered) = found::load_cached().run(services.discovery());
@@ -1904,26 +2352,11 @@ fn serve_with(services: &mut impl Services) -> Result<(), Never> {
   let Ok(()) = screen.reread(services);
   let Ok(()) = screen.settle(&mut surface, &mut drew, services);
   let Ok(listening) = bind_socket(services);
-  let app_changes = match application_changes(services) {
-    Ok(changes) => Some(changes),
-    Err(fault) => {
-      console_core_logging::warn!("console-home: watching applications: {fault}");
-      None
-    }
-  };
+  let Ok(app_changes) = watched_applications(services);
   let Ok(initial_search) = search::State::initial_transition(&(), None);
   let Ok(searching) = drive_search(initial_search, services);
-
-  match homeward::publish_wake(WakeState::No).run(services.storage()) {
-    Ok(()) => {}
-    Err(fault) => eprintln!("console-home: no one was told it is asleep: {fault}"),
-  }
-
-  match homeward::publish_hand(Hand::Empty).run(services.storage()) {
-    Ok(()) => {}
-    Err(fault) => eprintln!("console-home: no one was told its hand is empty: {fault}"),
-  }
-
+  let Ok(()) = publish_asleep(services);
+  let Ok(()) = publish_empty_hand(services);
   let Ok(started) = services.clock().now();
   let turning = Turning {
     started,
@@ -1935,12 +2368,50 @@ fn serve_with(services: &mut impl Services) -> Result<(), Never> {
     drew,
     room: (0, 0),
   };
-  let around = Around {
-    wears: &wears,
-    stopping: &stopping,
-    listening: &listening,
-  };
 
+  run_turning(turning, &wears, &stopping, &listening, services)
+}
+
+fn watched_applications(services: &mut impl Services) -> Result<Option<Changes>, Never> {
+  Ok(match application_changes(services) {
+    Ok(changes) => Some(changes),
+    Err(fault) => {
+      console_core_logging::warn!("console-home: watching applications: {fault}");
+      None
+    }
+  })
+}
+
+fn publish_asleep(services: &mut impl Services) -> Result<(), Never> {
+  match homeward::publish_wake(WakeState::No).run(services.storage()) {
+    Ok(()) => {}
+    Err(fault) => eprintln!("console-home: no one was told it is asleep: {fault}"),
+  }
+
+  Ok(())
+}
+
+fn publish_empty_hand(services: &mut impl Services) -> Result<(), Never> {
+  match homeward::publish_hand(Hand::Empty).run(services.storage()) {
+    Ok(()) => {}
+    Err(fault) => eprintln!("console-home: no one was told its hand is empty: {fault}"),
+  }
+
+  Ok(())
+}
+
+fn run_turning(
+  turning: Turning,
+  wears: &Wears,
+  stopping: &Option<OwnedFd>,
+  listening: &Option<UnixDatagram>,
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  let around = Around {
+    wears,
+    stopping,
+    listening,
+  };
   let ended = console_core_iteration::iterate((turning, services), |(turn, host)| {
     let Ok(next) = turned(turn, around, host);
 
@@ -2022,15 +2493,24 @@ struct Presented {
   retry: Option<Instant>,
 }
 
+struct PresentAsk<'a> {
+  wears: &'a Wears,
+  size: Size<u32>,
+  room: (i32, i32),
+  now: Instant,
+}
+
 fn present(
   surface: &mut Surface,
   drew: &mut Option<Presented>,
   screen: &mut Screen,
-  wears: &Wears,
-  (size, room): (Size<u32>, (i32, i32)),
-  now: Instant,
+  ask: PresentAsk<'_>,
   services: &mut impl Services,
 ) -> Result<(), SurfaceError> {
+  let wears = ask.wears;
+  let size = ask.size;
+  let room = ask.room;
+  let now = ask.now;
   let Ok(scale) = surface.scale();
   let Ok(scene) = Scene::current(screen, size, scale);
   let resized = Change::from(
@@ -2074,7 +2554,7 @@ fn present(
     hit
   });
   let clickable =
-    pointed.filter(|tile| tile.holding == Holding::Application || screen.carrying.is_some());
+    pointed.reject(|tile| tile.holding != Holding::Application && screen.carrying.is_none());
   let cursor = clickable.map_or(PointerCursor::Default, |_| PointerCursor::Hand);
   let Ok(()) = surface.set_pointer_cursor(cursor);
 
@@ -2137,16 +2617,16 @@ fn highlight(tile: &Tile, wears: &Wears) -> Result<Highlight, Never> {
       vec![Shape::Panel(bare)]
     }
     Holding::Application => {
-      let inset = plate.round.0.saturating_div(3);
+      let inset = plate.round.0.within_limits_divide(3);
       let Ok(step) = out(inset);
       let inside = Panel {
         at: Point {
-          x: plate.at.x.saturating_add(step),
-          y: plate.at.y.saturating_add(step),
+          x: plate.at.x.within_limits_add(step),
+          y: plate.at.y.within_limits_add(step),
         },
         size: Size {
-          width: plate.size.width.saturating_sub(inset.saturating_mul(2)),
-          height: plate.size.height.saturating_sub(inset.saturating_mul(2)),
+          width: plate.size.width.within_limits_subtract(inset.within_limits_multiply(2)),
+          height: plate.size.height.within_limits_subtract(inset.within_limits_multiply(2)),
         },
         ..plate
       };
@@ -2165,55 +2645,87 @@ impl Presented {
     highlight: Option<&Highlight>,
     refresh: Refresh,
   ) -> Result<(), SurfaceError> {
+    self.show_grid(surface, refresh)?;
+
+    self.show_highlight(surface, highlight)
+  }
+
+  fn show_grid(&mut self, surface: &mut Surface, refresh: Refresh) -> Result<(), SurfaceError> {
     match (self.layer, refresh) {
       (LayerSupport::Available, Refresh::Grid) => {
         let Ok(()) = surface.perform(Surface::clear_layer());
         let Ok(paint) = painter(self.scene.size, &self.drawing.shapes, NAMESPACE);
-        surface.perform(Surface::redraw(paint))?;
+        surface.perform(Surface::redraw(paint))
       }
-      (LayerSupport::Available, Refresh::Highlight) | (LayerSupport::Unavailable, _) => {}
+      (LayerSupport::Available, Refresh::Highlight) | (LayerSupport::Unavailable, _) => Ok(()),
     }
+  }
 
+  fn show_highlight(
+    &mut self,
+    surface: &mut Surface,
+    highlight: Option<&Highlight>,
+  ) -> Result<(), SurfaceError> {
     match (self.layer, highlight) {
-      (LayerSupport::Available, Some(highlight_2)) => {
-        let visible = surface.perform(Surface::draw_layer(
-          highlight_2.part,
-          |pixels, device, _scale| {
-            let frame = Frame {
-              device,
-              points: highlight_2.part.size,
-            };
-
-            match console_draw_painting::onto_region(
-              pixels,
-              frame,
-              &highlight_2.shapes,
-              highlight_2.part.at,
-            ) {
-              Ok(()) => {}
-              Err(fault) => console_core_logging::warn!("console-home: {fault}"),
-            }
-
-            Ok(())
-          },
-        ))?;
-
-        match visible {
-          Visible::Yes => return Ok(()),
-          Visible::NotYet => {
-            let Ok(()) = surface.perform(Surface::clear_layer());
-            self.layer = LayerSupport::Unavailable;
-          }
-        }
-      }
+      (LayerSupport::Available, Some(highlight_2)) => self.draw_layer(surface, highlight_2),
       (LayerSupport::Available, None) => {
         let Ok(()) = surface.perform(Surface::clear_layer());
 
-        return Ok(());
+        Ok(())
       }
-      (LayerSupport::Unavailable, _) => {}
+      (LayerSupport::Unavailable, _) => self.redraw_with(surface, highlight),
     }
+  }
 
+  fn draw_layer(
+    &mut self,
+    surface: &mut Surface,
+    highlight: &Highlight,
+  ) -> Result<(), SurfaceError> {
+    let visible = surface.perform(Surface::draw_layer(
+      highlight.part,
+      |pixels, device, _scale| {
+        let frame = Frame {
+          device,
+          points: highlight.part.size,
+        };
+
+        match console_draw_painting::onto_region(
+          pixels,
+          frame,
+          &highlight.shapes,
+          highlight.part.at,
+        ) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::warn!("console-home: {fault}"),
+        }
+
+        Ok(())
+      },
+    ))?;
+
+    match visible {
+      Visible::Yes => Ok(()),
+      Visible::NotYet => self.layer_failed(surface, highlight),
+    }
+  }
+
+  fn layer_failed(
+    &mut self,
+    surface: &mut Surface,
+    highlight: &Highlight,
+  ) -> Result<(), SurfaceError> {
+    let Ok(()) = surface.perform(Surface::clear_layer());
+    self.layer = LayerSupport::Unavailable;
+
+    self.redraw_with(surface, Some(highlight))
+  }
+
+  fn redraw_with(
+    &self,
+    surface: &mut Surface,
+    highlight: Option<&Highlight>,
+  ) -> Result<(), SurfaceError> {
     let mut shapes = self.drawing.shapes.clone();
 
     match highlight {
@@ -2235,46 +2747,101 @@ fn turned(
   let Ok(now) = services.clock().now();
   let Ok(()) = turning.pointer_input(now, services);
   let Ok(()) = turning.redraw(around.wears, now, services);
-  let woke = match turning.wait_for_input(around, services) {
-    Ok(woke) => woke,
+
+  match turning.wait_for_input(around, services) {
+    Ok(woke) => turned_ready(turning, around, woke, services),
     Err(fault) => {
       eprintln!("console-home: {fault}");
 
-      return Ok(Step::Halt(()));
+      Ok(Step::Halt(()))
     }
-  };
+  }
+}
 
+fn turned_ready(
+  turning: Turning,
+  around: Around<'_>,
+  woke: Vec<Watching>,
+  services: &mut impl Services,
+) -> Result<Step<Turning, ()>, Never> {
   let Ok(closed) = turning.surface.closed();
 
   match closed {
-    Closed::Yes => return Ok(Step::Halt(())),
-    Closed::No => {}
+    Closed::Yes => Ok(Step::Halt(())),
+    Closed::No => turned_open(turning, around, woke, services),
   }
+}
 
+fn turned_open(
+  mut turning: Turning,
+  around: Around<'_>,
+  woke: Vec<Watching>,
+  services: &mut impl Services,
+) -> Result<Step<Turning, ()>, Never> {
   for what in woke {
-    match what {
-      Watching::Signal => return Ok(Step::Halt(())),
-      Watching::Subscriber => {
-        let Ok(()) = turning.read_controller(around.listening, services);
-      }
-      Watching::Searching => {
-        let Ok(()) = turning.read_search_results(services);
-      }
-      Watching::AppsChanged => {
-        let Ok(()) = turning.applications_changed(services);
-      }
-      Watching::Stirred => {
-        let Ok(()) = turning.refresh_workspace(services);
-      }
+    let Ok(step) = turning.watch(what, around, services);
+
+    match step {
+      WatchStep::Halt => return Ok(Step::Halt(())),
+      WatchStep::Again => {}
     }
   }
 
   Ok(Step::Again(turning))
 }
 
+enum WatchStep {
+  Halt,
+  Again,
+}
+
+impl Turning {
+  fn watch(
+    &mut self,
+    what: Watching,
+    around: Around<'_>,
+    services: &mut impl Services,
+  ) -> Result<WatchStep, Never> {
+    match what {
+      Watching::Signal => Ok(WatchStep::Halt),
+      Watching::Subscriber => {
+        let Ok(()) = self.read_controller(around.listening, services);
+
+        Ok(WatchStep::Again)
+      }
+      Watching::Searching => {
+        let Ok(()) = self.read_search_results(services);
+
+        Ok(WatchStep::Again)
+      }
+      Watching::AppsChanged | Watching::Stirred => self.watch_rest(what, services),
+    }
+  }
+
+  fn watch_rest(
+    &mut self,
+    what: Watching,
+    services: &mut impl Services,
+  ) -> Result<WatchStep, Never> {
+    match what {
+      Watching::AppsChanged => {
+        let Ok(()) = self.applications_changed(services);
+
+        Ok(WatchStep::Again)
+      }
+      Watching::Stirred => {
+        let Ok(()) = self.refresh_workspace(services);
+
+        Ok(WatchStep::Again)
+      }
+      Watching::Signal | Watching::Subscriber | Watching::Searching => Ok(WatchStep::Again),
+    }
+  }
+}
+
 impl Turning {
   fn pointer_input(&mut self, now: Instant, services: &mut impl Services) -> Result<(), Never> {
-    let timestamp = now.saturating_duration_since(self.started);
+    let timestamp = now.time_since_or_zero(self.started);
     let Ok(events) = self.surface.pointer_events();
     let screen = &mut self.screen;
     let touching: &[Tile] = match self.drew.as_ref() {
@@ -2285,31 +2852,7 @@ impl Turning {
     for event in events {
       let Ok(gesture) = screen.gestures.observe(event, timestamp);
 
-      match event {
-        PointerEvent::Moved { at } => {
-          let Ok(()) = wandered(screen, touching, at);
-        }
-        PointerEvent::Down { at } => {
-          let Ok(on) = hit(touching, at);
-          let on_2 = on.map(|spot| Spot {
-            pane: screen.here.pane,
-            ..spot
-          });
-
-          screen.finger_on = on_2;
-        }
-        PointerEvent::Up => {
-          let on = screen.finger_on.take();
-          let Ok(()) = gestured(screen, gesture, on, services);
-        }
-        PointerEvent::Left | PointerEvent::Cancelled => {
-          screen.finger_on = None;
-
-          let Ok(()) = screen.nothing_pointed();
-        }
-        PointerEvent::Pinched { .. } => screen.finger_on = None,
-        PointerEvent::Scrolled { .. } => {}
-      }
+      let Ok(()) = pointer_event(screen, touching, event, gesture, services);
     }
 
     let Ok(held) = screen.gestures.poll(timestamp);
@@ -2317,7 +2860,60 @@ impl Turning {
 
     gestured(screen, held, on, services)
   }
+}
 
+fn pointer_event(
+  screen: &mut Screen,
+  touching: &[Tile],
+  event: PointerEvent,
+  gesture: Option<Gesture>,
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  match event {
+    PointerEvent::Moved { at } => wandered(screen, touching, at),
+    PointerEvent::Down { at } => pointer_down(screen, touching, at),
+    PointerEvent::Up => {
+      let on = screen.finger_on.take();
+
+      gestured(screen, gesture, on, services)
+    }
+    PointerEvent::Left
+    | PointerEvent::Cancelled
+    | PointerEvent::Pinched { .. }
+    | PointerEvent::Scrolled { .. } => pointer_rest(screen, event),
+  }
+}
+
+fn pointer_down(screen: &mut Screen, touching: &[Tile], at: (f64, f64)) -> Result<(), Never> {
+  let Ok(on) = hit(touching, at);
+  let on_2 = on.map(|spot| Spot {
+    pane: screen.here.pane,
+    ..spot
+  });
+
+  screen.finger_on = on_2;
+
+  Ok(())
+}
+
+fn pointer_rest(screen: &mut Screen, event: PointerEvent) -> Result<(), Never> {
+  match event {
+    PointerEvent::Left | PointerEvent::Cancelled => {
+      screen.finger_on = None;
+
+      screen.nothing_pointed()
+    }
+    PointerEvent::Pinched { .. } => {
+      screen.finger_on = None;
+
+      Ok(())
+    }
+    PointerEvent::Scrolled { .. } => Ok(()),
+    PointerEvent::Moved { .. } | PointerEvent::Down { .. } | PointerEvent::Up => Ok(()),
+  }
+}
+
+impl Turning {
   fn redraw(
     &mut self,
     wears: &Wears,
@@ -2327,33 +2923,48 @@ impl Turning {
     let Ok(logical) = self.surface.logical();
 
     match logical {
-      Some(logical_2) => {
-        let Ok(across) = out(logical_2.width);
-        let Ok(down) = out(logical_2.height);
+      Some(logical_2) => self.redraw_logical(logical_2, wears, now, services),
+      None => {
+        self.drew = None;
 
-        match self.room.cmp(&(across, down)) {
-          Ordering::Equal => {}
-          Ordering::Less | Ordering::Greater => {
-            let Ok(()) = self.screen.reshaped(services);
-          }
-        }
-
-        self.room = (across, down);
-
-        match present(
-          &mut self.surface,
-          &mut self.drew,
-          &mut self.screen,
-          wears,
-          (logical_2, self.room),
-          now,
-          services,
-        ) {
-          Ok(()) => {}
-          Err(fault) => console_core_logging::warn!("console-home: {fault}"),
-        }
+        Ok(())
       }
-      None => self.drew = None,
+    }
+  }
+
+  fn redraw_logical(
+    &mut self,
+    logical: Size<u32>,
+    wears: &Wears,
+    now: Instant,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    let Ok(across) = out(logical.width);
+    let Ok(down) = out(logical.height);
+
+    match self.room.cmp(&(across, down)) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => {
+        let Ok(()) = self.screen.reshaped(services);
+      }
+    }
+
+    self.room = (across, down);
+
+    match present(
+      &mut self.surface,
+      &mut self.drew,
+      &mut self.screen,
+      PresentAsk {
+        wears,
+        size: logical,
+        room: self.room,
+        now,
+      },
+      services,
+    ) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("console-home: {fault}"),
     }
 
     Ok(())
@@ -2370,7 +2981,7 @@ impl Turning {
       &self.screen,
       retry,
       clock_reading,
-      clock_reading.saturating_duration_since(self.started),
+      clock_reading.time_since_or_zero(self.started),
     );
     let mut watching: Vec<(Watching, BorrowedFd<'_>)> = Vec::new();
 
@@ -2410,7 +3021,7 @@ impl Turning {
     Ok(
       ready
         .iter()
-        .filter_map(|which| {
+        .flat_map(|which| {
           let Ok(at) = index(*which);
 
           watching.get(at).map(|(what, _)| *what)

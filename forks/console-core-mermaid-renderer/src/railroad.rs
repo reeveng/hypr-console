@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::Result;
 use crate::config::{config_bool, value_at};
 use crate::model::{
@@ -196,7 +198,7 @@ fn sanitize_color_value(value: Option<&serde_json::Value>, fallback: &str) -> St
     value
         .and_then(serde_json::Value::as_str)
         .map(trim_ecmascript_whitespace)
-        .filter(|value_2| is_valid_color_value(value_2))
+        .reject(|value_2| !is_valid_color_value(value_2))
         .unwrap_or(fallback)
         .to_string()
 }
@@ -246,9 +248,9 @@ fn sanitize_font_family_value(value: Option<&serde_json::Value>, fallback: &str)
     value
         .and_then(serde_json::Value::as_str)
         .map(trim_ecmascript_whitespace)
-        .filter(|value_2| {
-            !value_2.is_empty()
-                && value_2.chars().all(|character| {
+        .reject(|value_2| {
+            value_2.is_empty()
+                || !value_2.chars().all(|character| {
                     character.is_ascii_alphanumeric()
                         || character == '_'
                         || matches!(character, ' ' | '"' | '\'' | ',' | '.' | '-')
@@ -261,7 +263,7 @@ fn sanitize_font_family_value(value: Option<&serde_json::Value>, fallback: &str)
 #[must_use]
 fn sanitize_number_value(value: Option<&serde_json::Value>, fallback: f64) -> f64 {
     match parse_number_value(value)
-        .filter(|value_2| value_2.is_finite() && *value_2 >= 0.0) {
+        .reject(|value_2| !value_2.is_finite() || !(*value_2 >= 0.0)) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => fallback,
     }
@@ -269,7 +271,7 @@ fn sanitize_number_value(value: Option<&serde_json::Value>, fallback: f64) -> f6
 
 #[must_use]
 fn parse_theme_font_size(value: Option<&serde_json::Value>) -> Option<f64> {
-    parse_number_value(value).filter(|value_2| value_2.is_finite() && *value_2 > 0.0)
+    parse_number_value(value).reject(|value_2| !value_2.is_finite() || !(*value_2 > 0.0))
 }
 
 #[must_use]
@@ -634,7 +636,7 @@ fn layout_sequence(
     }
 
     let mut width = rendered.iter().map(|item| item.width).sum::<f64>();
-    width += (rendered.len().saturating_sub(1)) as f64 * style.horizontal_separation;
+    width += (rendered.len().within_limits_subtract(1)) as f64 * style.horizontal_separation;
     let up = rendered.iter().map(|item| item.up).fold(0.0, f64::max);
     let down = rendered.iter().map(|item| item.down).fold(0.0, f64::max);
     let mut out = ExprLayout {
@@ -703,7 +705,7 @@ fn layout_choice(
 
     let max_width = rendered.iter().map(|item| item.width).fold(0.0, f64::max);
     let mut total_height = rendered.iter().map(|item| item.height).sum::<f64>();
-    total_height += (rendered.len().saturating_sub(1)) as f64 * style.vertical_separation;
+    total_height += (rendered.len().within_limits_subtract(1)) as f64 * style.vertical_separation;
     let arc_radius = style.arc_radius;
     let total_width = max_width + arc_radius * 4.0;
     let center_y = total_height / 2.0;
@@ -1260,6 +1262,7 @@ fn fmt_number(value: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::text::{DeterministicTextMeasurer, TextMetrics};
     use roughr::{PathParser, PathSegment};
@@ -1322,7 +1325,7 @@ mod tests {
             "choice render children must be branch/left-path/right-path triples"
         );
         let mut branches = branches.iter();
-        let mut matching_branches = branches.by_ref().filter_map(|branch| {
+        let mut matching_branches = branches.by_ref().flat_map(|branch| {
             let [
                 branch,
                 RailroadRenderNode::Path(left_path),
@@ -1399,7 +1402,7 @@ mod tests {
         assert_eq!(class, "railroad-repetition");
         children
             .iter()
-            .filter(|child| matches!(child, RailroadRenderNode::Path(_)))
+            .reject(|child| !matches!(child, RailroadRenderNode::Path(_)))
             .count()
     }
 

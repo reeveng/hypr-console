@@ -7,6 +7,7 @@
 //! middle of the screen, which is not what a pad under a thumb is for. So it
 //! is read here, and what comes out is movement rather than position.
 
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -96,7 +97,7 @@ impl Direction {
   fn apply(self, distance: i32) -> Result<i32, Never> {
     Ok(match self {
       Self::Normal => distance,
-      Self::Inverted => distance.saturating_neg(),
+      Self::Inverted => distance.within_limits_reverse_sign(),
     })
   }
 }
@@ -189,20 +190,14 @@ impl Touch {
 
         Ok(())
       }
-      ButtonPress::Up => match core::mem::take(&mut self.contact) {
-        Contact::Lifted => Ok(()),
-        Contact::Tracking(stroke) => {
-          let quick = now.0 - stroke.started.0 < TAP_SECONDS;
+      ButtonPress::Up => self.lift(now, effects),
+    }
+  }
 
-          match Release::from(quick && stroke.travel < TAP_TRAVEL) {
-            Release::Tap => {
-              let Ok(tapped) = click();
-              effects.offer_all(tapped)
-            }
-            Release::Lift => Ok(()),
-          }
-        }
-      },
+  fn lift(&mut self, now: Seconds, effects: &mut Queue<Effect>) -> Result<(), Never> {
+    match core::mem::take(&mut self.contact) {
+      Contact::Lifted => Ok(()),
+      Contact::Tracking(stroke) => tapped(stroke, now, effects),
     }
   }
 
@@ -223,22 +218,35 @@ impl Touch {
       Axis::Sideways => &mut stroke.was.0,
       Axis::Down => &mut stroke.was.1,
     };
-    let step = was.map(|before| value.saturating_sub(before));
+    let step = was.map(|before| value.within_limits_subtract(before));
 
     *was = Some(value);
+    self.apply_step(along, step)
+  }
+
+  fn apply_step(&mut self, along: Axis, step: Option<i32>) -> Result<(), Never> {
     match step {
-      Some(step_2) => {
-        stroke.travel = stroke.travel.saturating_add(step_2.saturating_abs());
+      Some(step_2) => self.step_along(along, step_2),
+      None => Ok(()),
+    }
+  }
+
+  fn step_along(&mut self, along: Axis, step: i32) -> Result<(), Never> {
+    match &mut self.contact {
+      Contact::Lifted => Ok(()),
+      Contact::Tracking(stroke) => {
+        stroke.travel = stroke
+          .travel
+          .within_limits_add(step.within_limits_absolute_value());
 
         match along {
-          Axis::Sideways => self.moved.0 = self.moved.0.saturating_add(step_2),
-          Axis::Down => self.moved.1 = self.moved.1.saturating_add(step_2),
+          Axis::Sideways => self.moved.0 = self.moved.0.within_limits_add(step),
+          Axis::Down => self.moved.1 = self.moved.1.within_limits_add(step),
         }
-      }
-      None => {}
-    }
 
-    Ok(())
+        Ok(())
+      }
+    }
   }
 
   fn emit_motion(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
@@ -275,9 +283,31 @@ impl Touch {
   }
 }
 
+fn tapped(stroke: Stroke, now: Seconds, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  match tap_or_lift(stroke, now) {
+    Ok(Release::Tap) => {
+      let Ok(clicked) = click();
+
+      effects.offer_all(clicked)
+    }
+    Ok(Release::Lift) => Ok(()),
+  }
+}
+
+fn tap_or_lift(stroke: Stroke, now: Seconds) -> Result<Release, Never> {
+  let quick = now.0 - stroke.started.0 < TAP_SECONDS;
+  let still = stroke.travel < TAP_TRAVEL;
+
+  Ok(match (quick, still) {
+    (true, true) => Release::Tap,
+    (true, false) | (false, true) | (false, false) => Release::Lift,
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn a_quick_touch_that_stayed_still_is_a_click() {
@@ -329,7 +359,7 @@ mod tests {
     });
     let Ok(_) = finger.apply(TouchRequest::AxisSample {
       axis: Axis::Sideways,
-      value: TAP_TRAVEL.saturating_add(1),
+      value: TAP_TRAVEL.within_limits_add(1),
     });
 
     assert_eq!(

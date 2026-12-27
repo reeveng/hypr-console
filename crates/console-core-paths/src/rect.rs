@@ -1,10 +1,11 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::StrictNum;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Bounds;
 use core::cmp::Ordering;
 use core::convert::TryFrom;
 
-use crate::{FiniteF32, IntSize, LengthU32, Point, SaturateRound, Size, Transform};
+use crate::{FiniteF32, IntSize, LengthU32, Point, Size, Transform, WithinLimitsRound};
 
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
 use crate::NoStdFloat;
@@ -273,22 +274,22 @@ impl IntRect {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(left) = self.left();
     let Ok(int_rect) = IntRect::from_ltrb(
-      left.saturating_sub(dx),
+      left.within_limits_subtract(dx),
       ({
         let Ok(explicit_value) = self.top();
         explicit_value
       })
-      .saturating_sub(dy),
+      .within_limits_subtract(dy),
       ({
         let Ok(explicit_value) = self.right();
         explicit_value
       })
-      .saturating_add(dx),
+      .within_limits_add(dx),
       ({
         let Ok(explicit_value) = self.bottom();
         explicit_value
       })
-      .saturating_add(dy),
+      .within_limits_add(dy),
     );
 
     Ok(int_rect)
@@ -592,25 +593,25 @@ impl FloatRectangle {
 
   pub fn round(&self) -> core::result::Result<Option<IntRect>, console_core_never::Never> {
     let Ok(own_left) = self.left();
-    let left = i32::saturate_round(own_left);
+    let left = i32::within_limits_round(own_left);
     let Ok(own_top) = self.top();
-    let top = i32::saturate_round(own_top);
+    let top = i32::within_limits_round(own_top);
     let Ok(own_right) = self.right();
-    let right = i32::saturate_round(own_right);
+    let right = i32::within_limits_round(own_right);
     let Ok(own_bottom) = self.bottom();
-    let bottom = i32::saturate_round(own_bottom);
+    let bottom = i32::within_limits_round(own_bottom);
     let Ok(int_rect) = IntRect::from_xywh(
       left,
       top,
       {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(
-          core::cmp::max(1, right.saturating_sub(left)),
+          core::cmp::max(1, right.within_limits_subtract(left)),
         );
         numeric_value
       },
       {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(
-          core::cmp::max(1, bottom.saturating_sub(top)),
+          core::cmp::max(1, bottom.within_limits_subtract(top)),
         );
         numeric_value
       },
@@ -621,25 +622,25 @@ impl FloatRectangle {
 
   pub fn round_out(&self) -> core::result::Result<Option<IntRect>, console_core_never::Never> {
     let Ok(own_left) = self.left();
-    let left = i32::saturate_floor(own_left);
+    let left = i32::within_limits_round_down(own_left);
     let Ok(own_top) = self.top();
-    let top = i32::saturate_floor(own_top);
+    let top = i32::within_limits_round_down(own_top);
     let Ok(own_right) = self.right();
-    let right = i32::saturate_ceil(own_right);
+    let right = i32::within_limits_round_up(own_right);
     let Ok(own_bottom) = self.bottom();
-    let bottom = i32::saturate_ceil(own_bottom);
+    let bottom = i32::within_limits_round_up(own_bottom);
     let Ok(int_rect) = IntRect::from_xywh(
       left,
       top,
       {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(
-          core::cmp::max(1, right.saturating_sub(left)),
+          core::cmp::max(1, right.within_limits_subtract(left)),
         );
         numeric_value
       },
       {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(
-          core::cmp::max(1, bottom.saturating_sub(top)),
+          core::cmp::max(1, bottom.within_limits_subtract(top)),
         );
         numeric_value
       },

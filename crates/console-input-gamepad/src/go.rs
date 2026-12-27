@@ -21,7 +21,8 @@
 //! and the compositor makes it absolute, so on the device it is left alone and
 //! read directly. It is left alone here too.
 
-use console_core_time::{Duration, SaturatingDuration};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_time::{Duration, WithinLimitsDuration};
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_core_geometry::Point;
@@ -131,7 +132,7 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
   pub fn press(&mut self, spoken: &str) -> Result<(), GamepadError> {
     self.button_down(spoken)?;
 
-    let SaturatingDuration(gap) = SaturatingDuration::from(PRESS_SECONDS);
+    let WithinLimitsDuration(gap) = WithinLimitsDuration::from(PRESS_SECONDS);
     let Ok(()) = self.wait(gap);
 
     self.up(spoken)
@@ -380,14 +381,14 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
     self.touch_down(from)?;
 
     let part = |from_2: i32, to_2: i32, step: i32| {
-      let across = to_2.saturating_sub(from_2).saturating_mul(step);
+      let across = to_2.within_limits_subtract(from_2).within_limits_multiply(step);
 
       let part = match across.checked_div(steps) {
         Some(part) => part,
         None => NO_DISTANCE,
       };
 
-      from_2.saturating_add(part)
+      from_2.within_limits_add(part)
     };
 
     for step in 1..=steps {
@@ -398,7 +399,7 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
 
       match seconds.partial_cmp(&0.0) {
         Some(std::cmp::Ordering::Greater) => {
-          let SaturatingDuration(gap) = SaturatingDuration::from(seconds / f64::from(steps));
+          let WithinLimitsDuration(gap) = WithinLimitsDuration::from(seconds / f64::from(steps));
           let Ok(()) = self.wait(gap);
         }
         Some(std::cmp::Ordering::Less) | Some(std::cmp::Ordering::Equal) | None => {}

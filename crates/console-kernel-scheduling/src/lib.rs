@@ -49,6 +49,8 @@
 
 #![no_std]
 
+use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply};
+use console_core_time::DurationArithmetic;
 extern crate alloc;
 
 mod lavd;
@@ -167,7 +169,7 @@ impl Instant {
   #[must_use]
   pub fn after(self, elapsed: Duration) -> Result<Instant, Never> {
     Ok(Instant {
-      since_boot: self.since_boot.saturating_add(elapsed),
+      since_boot: self.since_boot.within_limits_add(elapsed),
     })
   }
 }
@@ -176,8 +178,8 @@ impl Energy {
   #[must_use]
   pub fn spent(at: Power, over: Duration) -> Result<Energy, Never> {
     let product = u128::from(at.milliwatts)
-      .saturating_mul(over.as_micros())
-      .saturating_div(1000);
+      .within_limits_multiply(over.as_micros())
+      .within_limits_divide(1000);
 
     let microjoules = match u64::try_from(product) {
       Ok(microjoules) => microjoules,

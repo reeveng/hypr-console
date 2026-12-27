@@ -2,6 +2,7 @@
 
 #![cfg(target_arch = "x86_64")]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_number_conversion::{fixed_index, index};
 use core::arch::x86_64::*;
 use core::convert::Infallible;
@@ -502,7 +503,7 @@ fn rows_q4_short(
     None => return Ok(prefix),
   };
 
-  match count.saturating_sub(prefix) {
+  match count.within_limits_subtract(prefix) {
     4.. => {
       // SAFETY: Both inputs hold four u16 channels and loadl reads eight bytes.
       let (a, b) = unsafe {

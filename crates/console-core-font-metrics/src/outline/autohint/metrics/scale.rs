@@ -349,8 +349,8 @@ fn scale_cjk_axis_metrics(
       scale_2,
     );
 
-    match Membership::from((-48..=48).contains(&dist)) {
-      Membership::Included => {
+    match dist {
+      -48..=48 => {
         let Ok(pix_round_2) = pix_round(blue.position.scaled);
         blue.position.fitted = pix_round_2;
 
@@ -386,7 +386,7 @@ fn scale_cjk_axis_metrics(
         blue.overshoot.fitted = i32::wrapping_sub(blue.position.fitted, delta2);
         blue.is_active = true;
       }
-      Membership::Excluded => {}
+      _ => {}
     }
 
     axis.blues.push(blue);
@@ -461,8 +461,8 @@ fn scale_vertical_blues(
       axis.scale,
     );
 
-    match Membership::from((-48..=48).contains(&dist)) {
-      Membership::Included => {
+    match dist {
+      -48..=48 => {
         let mut delta: i32 = match dist.abs() {
           ..32 => 0,
           32..48 => 32,
@@ -481,7 +481,7 @@ fn scale_vertical_blues(
         blue.overshoot.fitted = i32::wrapping_sub(blue.position.fitted, delta);
         blue.is_active = true;
       }
-      Membership::Excluded => {}
+      _ => {}
     }
 
     axis.blues.push(blue);

@@ -573,7 +573,7 @@ fn included(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
 
     match explicit_value {
       Ignorability::Ignorable => {
-        return Ok(Membership::from(false));
+        return Ok(Membership::Excluded);
       }
       Ignorability::Retained => {}
     }
@@ -595,14 +595,14 @@ fn included(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
         }
 
         let Ok(is_unicode_mark) = glyph2.get().is_unicode_mark();
-        return Ok(Membership::from(!matches!(
-          is_unicode_mark,
-          crate::explicit_answers::MarkClass::Mark
-        )));
+        return Ok(match is_unicode_mark {
+          crate::explicit_answers::MarkClass::Mark => Membership::Excluded,
+          crate::explicit_answers::MarkClass::Other => Membership::Included,
+        });
       }
     }
     Equality::Unequal => {}
   }
 
-  Ok(Membership::from(true))
+  Ok(Membership::Included)
 }

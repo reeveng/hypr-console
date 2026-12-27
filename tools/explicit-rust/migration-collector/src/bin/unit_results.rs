@@ -102,7 +102,7 @@ fn prepare(plan: &mut Plan) -> Outcome<()> {
         lines.extend(
             text.bytes()
                 .enumerate()
-                .filter_map(|(offset, byte)| (byte == b'\n').then_some(offset + 1)),
+                .flat_map(|(offset, byte)| (byte == b'\n').then_some(offset + 1)),
         );
         let mut visitor = UnitResults {
             text,

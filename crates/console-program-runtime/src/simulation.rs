@@ -7,6 +7,8 @@
 //! unexpected effect, an unfinished script, or an exhausted execution limit
 //! is an error. Shutdown discards scheduled replies for jobs still in flight.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::fmt;
@@ -114,6 +116,45 @@ impl<E, F> Simulation<E, F> {
       }
     }
   }
+
+  fn take_expected(&mut self, effect: &Effect<F>) -> Result<Expected<E, F>, SimulationError>
+  where
+    F: PartialEq,
+  {
+    let expected = match self.expected.pop_front() {
+      Some(expected) => expected,
+      None => return Err(SimulationError::UnexpectedEffect(self.performed)),
+    };
+
+    match EffectMatch::from(expected.effect == *effect) {
+      EffectMatch::Expected => Ok(expected),
+      EffectMatch::Unexpected => Err(SimulationError::UnexpectedEffect(self.performed)),
+    }
+  }
+
+  fn queue_reply(
+    &mut self,
+    immediate: &mut Vec<Event<E>>,
+    reply: After<E>,
+    invocation: Option<Invocation>,
+  ) -> Result<(), SimulationError> {
+    match reply.delay {
+      Elapsed::ZERO => {
+        immediate.push(reply.event);
+
+        Ok(())
+      }
+      _scheduled => {
+        let at = self
+          .now
+          .checked_add(reply.delay)
+          .ok_or(SimulationError::TimeOverflow)?;
+        let Ok(wake) = Wake::from_effect(reply.event, invocation);
+
+        self.schedule(at, wake)
+      }
+    }
+  }
 }
 
 impl<E, F> Clock for Simulation<E, F> {
@@ -133,7 +174,7 @@ impl<E: Clone, F: Clone + PartialEq + EffectDependencies> Platform for Simulatio
 
   fn receive(&mut self, deadline: Option<Elapsed>) -> Result<Wake<E>, SimulationError> {
     let next = self.arrivals.iter().map(|(at, _wake)| *at).min();
-    let reached_deadline = deadline.filter(|due| next.is_none_or(|at| *due <= at));
+    let reached_deadline = deadline.reject(|due| !next.is_none_or(|at| *due <= at));
 
     match reached_deadline {
       Some(due) => {
@@ -161,33 +202,12 @@ impl<E: Clone, F: Clone + PartialEq + EffectDependencies> Platform for Simulatio
     effect: &Effect<F>,
     invocation: Option<Invocation>,
   ) -> Result<Vec<Event<E>>, SimulationError> {
-    let expected = match self.expected.pop_front() {
-      Some(expected) => expected,
-      None => return Err(SimulationError::UnexpectedEffect(self.performed)),
-    };
-
-    match EffectMatch::from(expected.effect == *effect) {
-      EffectMatch::Expected => {}
-      EffectMatch::Unexpected => return Err(SimulationError::UnexpectedEffect(self.performed)),
-    }
-
-    self.performed = self.performed.saturating_add(1);
-
+    let expected = self.take_expected(effect)?;
+    self.performed = self.performed.within_limits_add(1);
     let mut immediate = Vec::new();
 
     for reply in expected.replies {
-      match reply.delay {
-        Elapsed::ZERO => immediate.push(reply.event),
-        _scheduled => {
-          let at = self
-            .now
-            .checked_add(reply.delay)
-            .ok_or(SimulationError::TimeOverflow)?;
-
-          let Ok(wake) = Wake::from_effect(reply.event, invocation);
-          self.schedule(at, wake)?;
-        }
-      }
+      self.queue_reply(&mut immediate, reply, invocation)?;
     }
 
     Ok(immediate)

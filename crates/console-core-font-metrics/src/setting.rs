@@ -98,6 +98,6 @@ impl<T: Copy> From<&(&str, T)> for Setting<T> {
 #[doc = " let slightly_bolder: VariationSetting = (\"wght\", 720.0).into();"]
 #[doc = ""]
 #[doc = " let Ok(weight) = Tag::new(b\"wght\");"]
-#[doc = " assert_eq!(slightly_bolder, VariationSetting::new(weight, 720.0));"]
+#[doc = " assert_eq!(Ok(slightly_bolder), VariationSetting::new(weight, 720.0));"]
 #[doc = " ```"]
 pub type VariationSetting = Setting<f32>;

@@ -136,13 +136,6 @@ unsafe impl GlobalAlloc for Kernel {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "the GlobalAlloc caller provides the pointer and original layout required by the selected allocator"
-    )
-  )]
   unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
     let Ok(_interrupts) = Interrupts::disable();
     let Ok(mut phase) = CURRENT.lock();
@@ -151,18 +144,9 @@ unsafe impl GlobalAlloc for Kernel {
       Phase::Firmware => {
         let Ok(()) = firmware::pool_free(at).run(&mut firmware::LiveFirmwareMemory);
       }
-      Phase::Kernel(heap) => match ptr::NonNull::new(at) {
-        Some(at_2) => {
-          // SAFETY: GlobalAlloc's caller supplies a live allocation and its original layout; the physical heap retains firmware allocations and frees only its own.
-          let freed = unsafe { heap.deallocate(at_2, layout) };
-
-          match freed {
-            Ok(()) => {}
-            Err(_corrupt_heap) => stop_corrupt_heap(),
-          }
-        }
-        None => {}
-      },
+      Phase::Kernel(heap) => {
+        let Ok(()) = return_block(heap, at, layout);
+      }
     }
   }
 }
@@ -180,4 +164,28 @@ static KERNEL: Kernel = Kernel;
 fn stop_corrupt_heap() -> ! {
   // SAFETY: the installed invalid-opcode trap terminates boot without accessing the allocator.
   unsafe { core::arch::asm!("ud2", options(noreturn, nostack)) }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "the GlobalAlloc caller provides the pointer and original layout required by the selected allocator"
+  )
+)]
+fn return_block(heap: &mut Heap<'static>, at: *mut u8, layout: Layout) -> Result<(), Never> {
+  match ptr::NonNull::new(at) {
+    Some(block) => {
+      // SAFETY: GlobalAlloc's caller supplies a live allocation and its original layout; the physical heap retains firmware allocations and frees only its own.
+      let freed = unsafe { heap.deallocate(block, layout) };
+
+      match freed {
+        Ok(()) => {}
+        Err(_corrupt_heap) => stop_corrupt_heap(),
+      }
+    }
+    None => {}
+  }
+
+  Ok(())
 }

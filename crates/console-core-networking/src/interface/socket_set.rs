@@ -160,13 +160,13 @@ impl<'a> SocketSet<'a> {
   pub(crate) fn items(
     &self,
   ) -> core::result::Result<impl Iterator<Item = &Item<'a>> + '_, console_core_never::Never> {
-    Ok(self.sockets.iter().filter_map(|x| x.inner.as_ref()))
+    Ok(self.sockets.iter().flat_map(|x| x.inner.as_ref()))
   }
 
   pub(crate) fn items_mut(
     &mut self,
   ) -> core::result::Result<impl Iterator<Item = &mut Item<'a>> + '_, console_core_never::Never>
   {
-    Ok(self.sockets.iter_mut().filter_map(|x| x.inner.as_mut()))
+    Ok(self.sockets.iter_mut().flat_map(|x| x.inner.as_mut()))
   }
 }

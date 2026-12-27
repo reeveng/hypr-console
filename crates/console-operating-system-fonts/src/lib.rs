@@ -32,11 +32,15 @@ fn mapped_fallback(
   han: fn(&str) -> Result<&'static [&'static str], Never>,
   fonts: &[(Script, &'static [&'static str])],
 ) -> Result<&'static [&'static str], Never> {
-  match (Membership::from(unified.contains(&script)), script) {
-    (Membership::Included, _) => han(locale),
-    (Membership::Excluded, Script::Hangul) => han("ko"),
-    (Membership::Excluded, Script::Hiragana | Script::Katakana) => han("ja"),
-    (Membership::Excluded, _) => Ok(
+  match unified.iter().find(|candidate| **candidate == script).map(|_| locale) {
+    Some(language) => return han(language),
+    None => {}
+  }
+
+  match script {
+    Script::Hangul => han("ko"),
+    Script::Hiragana | Script::Katakana => han("ja"),
+    _ => Ok(
       match fonts.iter().find(|(named, _fonts)| *named == script) {
         Some((_named, families)) => families,
         None => &[],
@@ -46,19 +50,3 @@ fn mapped_fallback(
 }
 
 pub use platform::{common, for_script, forbidden};
-
-#[cfg(all(unix, not(target_os = "android")))]
-enum Membership {
-  Included,
-  Excluded,
-}
-
-#[cfg(all(unix, not(target_os = "android")))]
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}

@@ -51,6 +51,7 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
@@ -123,9 +124,9 @@ impl<'tcx> Visitor<'tcx> for Mentions<'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
         match expr.kind {
             ExprKind::Loop(..) | ExprKind::Closure(..) => {
-                self.depth = self.depth.saturating_add(1);
+                self.depth = self.depth.within_limits_add(1);
                 walk_expr(self, expr);
-                self.depth = self.depth.saturating_sub(1);
+                self.depth = self.depth.within_limits_subtract(1);
                 return;
             }
             ExprKind::Path(QPath::Resolved(None, path)) => match path.res {
@@ -156,7 +157,7 @@ fn what_the_walk_comes_to<'tcx>(cx: &LateContext<'tcx>, from: &'tcx Expr<'tcx>) 
     let mut left = 32usize;
 
     while left > 0 {
-        left = left.saturating_sub(1);
+        left = left.within_limits_subtract(1);
 
         let Node::Expr(above) = cx.tcx.parent_hir_node(at.hir_id) else {
             return at;
@@ -266,7 +267,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit027NoNeedlessCollection {
                 depth: 0,
             };
 
-            let Some(after) = block.stmts.get(at.saturating_add(1)..) else {
+            let Some(after) = block.stmts.get(at.within_limits_add(1)..) else {
                 continue;
             };
 

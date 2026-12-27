@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::TreemapDiagramModel;
 use crate::resources::{ModelComplexity, json_value_complexity};
 
@@ -35,19 +36,19 @@ impl TreemapComplexity {
         ]
         .into_iter()
         .flatten()
-        .fold(0usize, |total, value| total.saturating_add(value.len()));
+        .fold(0usize, |total, value| total.within_limits_add(value.len()));
         let mut nesting_depth = 0usize;
 
         let mut pending = vec![(&model.root, None, 0usize)];
         let mut visited = vec![false; model.nodes.len()];
 
         while let Some((node, index, depth)) = pending.pop() {
-            nodes = nodes.saturating_add(1);
+            nodes = nodes.within_limits_add(1);
             nesting_depth = nesting_depth.max(depth);
             label_bytes = label_bytes
-                .saturating_add(node.name.len())
-                .saturating_add(node.class_selector.as_deref().map_or(0, str::len))
-                .saturating_add(
+                .within_limits_add(node.name.len())
+                .within_limits_add(node.class_selector.as_deref().map_or(0, str::len))
+                .within_limits_add(
                     styles(index)
                         .unwrap_or(&[])
                         .iter()
@@ -58,8 +59,8 @@ impl TreemapComplexity {
             match node.value.as_ref() {
                 Some(value) => {
                     let value_2 = json_value_complexity(value.as_value(), depth);
-                    label_bytes = label_bytes.saturating_add(value_2.text_bytes);
-                    nodes = nodes.saturating_add(value_2.items);
+                    label_bytes = label_bytes.within_limits_add(value_2.text_bytes);
+                    nodes = nodes.within_limits_add(value_2.items);
                     nesting_depth = nesting_depth.max(value_2.nesting_depth);
                 },
                 ::core::option::Option::None => {},
@@ -72,7 +73,7 @@ impl TreemapComplexity {
                             && !visited[*child]
                         {
                             visited[*child] = true;
-                            pending.push((record, Some(*child), depth.saturating_add(1)));
+                            pending.push((record, Some(*child), depth.within_limits_add(1)));
                         }
                     }
                 },
@@ -81,12 +82,12 @@ impl TreemapComplexity {
         }
 
         for (class_name, class_def) in &model.classes {
-            classes = classes.saturating_add(1);
+            classes = classes.within_limits_add(1);
             label_bytes = label_bytes
-                .saturating_add(class_name.len())
-                .saturating_add(class_def.id.len())
-                .saturating_add(class_def.styles.iter().map(String::len).sum::<usize>())
-                .saturating_add(class_def.text_styles.iter().map(String::len).sum::<usize>());
+                .within_limits_add(class_name.len())
+                .within_limits_add(class_def.id.len())
+                .within_limits_add(class_def.styles.iter().map(String::len).sum::<usize>())
+                .within_limits_add(class_def.text_styles.iter().map(String::len).sum::<usize>());
         }
 
         Self {
@@ -100,7 +101,7 @@ impl TreemapComplexity {
     #[must_use]
     pub fn as_model_complexity(self) -> ModelComplexity {
         ModelComplexity::new(
-            self.nodes.saturating_add(self.classes),
+            self.nodes.within_limits_add(self.classes),
             self.label_bytes,
             self.nesting_depth,
         )

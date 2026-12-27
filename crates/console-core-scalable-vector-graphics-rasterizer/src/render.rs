@@ -158,9 +158,9 @@ fn isolated_group(
     None => return Ok(()),
   };
   let Ok(filters) = group.filters();
-  let kind = match Emptiness::from(filters.is_empty()) {
-    Emptiness::Empty => LayerKind::Paint,
-    Emptiness::Nonempty => LayerKind::Filter,
+  let kind = match filters {
+    [] => LayerKind::Paint,
+    [_, ..] => LayerKind::Filter,
   };
   let Ok(geometry) = pixel_bounds(placed_layer, kind);
   let rectangle = match geometry {
@@ -319,20 +319,6 @@ pub(super) fn convert_blend_mode(
       console_core_path_rasterizer::BlendMode::Luminosity
     }
   })
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }
 
 #[cfg(test)]

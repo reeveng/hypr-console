@@ -1,5 +1,7 @@
 //! Source-faithful labels and frozen Flowchart render facts.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{FlowEdge, FlowNode, FlowSubgraph, FlowchartModel, FlowchartSubgraphStyles};
 use crate::{OperationControl, OperationControlResult};
 use console_core_perfect_hash::collections::{FixedMap, FixedSet};
@@ -47,7 +49,7 @@ impl FlowchartRenderLabelSources {
         self.subgraphs
             .get(declaration_ordinal)
             .and_then(Option::as_ref)
-            .filter(|source| source.id == subgraph.id)
+            .reject(|source| source.id != subgraph.id)
             .map(|source| source.source.as_str())
             .unwrap_or(subgraph.title.as_str())
     }
@@ -108,22 +110,22 @@ impl FlowchartRenderLabelSources {
         self.nodes
             .iter()
             .fold(0usize, |total, (id, label)| {
-                total.saturating_add(id.len()).saturating_add(label.len())
+                total.within_limits_add(id.len()).within_limits_add(label.len())
             })
-            .saturating_add(
+            .within_limits_add(
                 self.edges
                     .iter()
                     .map(|(_, source)| source.len())
                     .sum::<usize>(),
             )
-            .saturating_add(
+            .within_limits_add(
                 self.subgraphs
                     .iter()
                     .flatten()
                     .fold(0usize, |total, source| {
                         total
-                            .saturating_add(source.id.len())
-                            .saturating_add(source.source.len())
+                            .within_limits_add(source.id.len())
+                            .within_limits_add(source.source.len())
                     }),
             )
     }
@@ -479,28 +481,28 @@ impl FlowchartRenderContext {
     pub fn retained_bytes(&self) -> usize {
         self.labels
             .retained_bytes()
-            .saturating_add(
+            .within_limits_add(
                 self.collapsed_subgraphs
                     .iter()
                     .map(String::len)
                     .sum::<usize>(),
             )
-            .saturating_add(self.collapsed_replacements.iter().fold(
+            .within_limits_add(self.collapsed_replacements.iter().fold(
                 0usize,
                 |total, (id, replacement)| {
                     total
-                        .saturating_add(id.len())
-                        .saturating_add(replacement.len())
+                        .within_limits_add(id.len())
+                        .within_limits_add(replacement.len())
                 },
             ))
-            .saturating_add(
+            .within_limits_add(
                 self.subgraph_color_ordinals
                     .keys()
                     .chain(self.node_dom_indices.keys())
                     .fold(0usize, |total, id| {
                         total
-                            .saturating_add(id.len())
-                            .saturating_add(std::mem::size_of::<usize>())
+                            .within_limits_add(id.len())
+                            .within_limits_add(std::mem::size_of::<usize>())
                     }),
             )
     }
@@ -542,7 +544,7 @@ fn build_subgraph_color_ordinals(subgraphs: &[FlowSubgraph]) -> FixedMap<String,
     let mut pending: Vec<_> = subgraphs
         .iter()
         .rev()
-        .filter(|graph| !parents.contains_key(graph.id.as_str()))
+        .reject(|graph| parents.contains_key(graph.id.as_str()))
         .map(|graph| graph.id.as_str())
         .collect();
     let mut ordinals = FixedMap::default();

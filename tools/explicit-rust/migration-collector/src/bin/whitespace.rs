@@ -1,4 +1,5 @@
 //! Trim migration residue while retaining every byte inside Rust literals.
+use console_core_arithmetic::WithinLimitsSubtract;
 #[path = "../edits.rs"]
 pub mod edits;
 use edits::{Outcome, Plan, Span};
@@ -15,7 +16,7 @@ fn offset(text: &str, position: proc_macro2::LineColumn) -> Outcome<usize> {
     let mut lines = text.split_inclusive('\n');
     let before = lines
         .by_ref()
-        .take(position.line.saturating_sub(1))
+        .take(position.line.within_limits_subtract(1))
         .map(str::len)
         .sum::<usize>();
     let line = lines.next().unwrap_or("");

@@ -15,6 +15,7 @@
 //! once per table rather than once per frequency, and the product is kept in
 //! sixteen bits, as libjpeg-turbo keeps it.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use core::cmp::Ordering;
 
 use console_core_geometry::Size;
@@ -64,7 +65,7 @@ pub(crate) fn kept(drawn: Size<u32>) -> Result<Retained, Never> {
         let Ok(()) = placed(
           &mut kept,
           (zigzag, natural),
-          down.saturating_mul(drawn.width).saturating_add(across),
+          down.within_limits_multiply(drawn.width).within_limits_add(across),
         );
       }
       (Ordering::Equal | Ordering::Greater, _) | (_, Ordering::Equal | Ordering::Greater) => {}
@@ -99,7 +100,7 @@ fn placed(kept: &mut Retained, frequency: (u32, u8), slot: u32) -> Result<(), Ne
     None => {}
   }
 
-  kept.count = kept.count.saturating_add(1);
+  kept.count = kept.count.within_limits_add(1);
   kept.reach = zigzag;
 
   Ok(())
@@ -124,6 +125,7 @@ pub(crate) fn prepared(quantization: &[u16; 64], drawn: Size<u32>) -> Result<Pre
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
 
   #[test]
@@ -134,7 +136,7 @@ mod tests {
     });
 
     assert_eq!((kept.count, kept.reach), (1, 0));
-    assert_eq!(kept.slots.iter().filter(|slot| **slot != UNKEPT).count(), 1);
+    assert_eq!(kept.slots.iter().reject(|slot| **slot == UNKEPT).count(), 1);
   }
 
   #[test]

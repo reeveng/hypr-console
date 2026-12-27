@@ -1,5 +1,8 @@
 //! A filename index shared by launcher openings in the panel host.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_time::DurationArithmetic;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use std::ffi::OsStr;
@@ -17,7 +20,7 @@ use console_core_never::Never;
 use console_core_places::{Folder, LocalPlaces};
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_core_time::Duration;
-use console_events::subscription::{self, LocalSubscriptions, Received, Subscriber};
+use console_events_client::subscription::{self, LocalSubscriptions, Received, Subscriber};
 use console_panel_user_interface::frames::{Notice, tell};
 use console_panel_user_interface::page::{Aside, Handler, Picture, Row};
 use console_panel_user_interface::running::words_of;
@@ -52,7 +55,10 @@ impl Hit {
       .to_str()
       .and_then(|_| path.file_name())
       .and_then(OsStr::to_str)
-      .filter(|name| !name.starts_with('.'));
+      .reject(|_| {
+        use console_core_file_names::privacy::Visibility;
+        Visibility::of(path.as_os_str().as_encoded_bytes()) == Ok(Visibility::Hidden)
+      });
 
     Ok(indexable_name.map(|name| Self {
       name: name.to_owned(),
@@ -75,8 +81,8 @@ impl PathMatches {
       self
         .hits
         .iter()
-        .filter(|(_, hit)| hit.kind == kind)
-        .filter_map(|(path, hit)| {
+        .reject(|(_, hit)| hit.kind != kind)
+        .flat_map(|(path, hit)| {
           let said = path.to_str()?;
           let Ok(words) = match kind {
             Kind::File => console_default_applications::opening::arguments(said),
@@ -195,8 +201,8 @@ impl Machine for Index {
     effects: &mut Queue<IndexEffect>,
   ) -> Result<Catalog, Never> {
     match request {
-      Request::Observe => catalog.observers = catalog.observers.saturating_add(1),
-      Request::Leave => catalog.observers = catalog.observers.saturating_sub(1),
+      Request::Observe => catalog.observers = catalog.observers.within_limits_add(1),
+      Request::Leave => catalog.observers = catalog.observers.within_limits_subtract(1),
       Request::Revision => {
         let Ok(()) = effects.offer(IndexEffect::Revision(catalog.revision));
       }
@@ -370,7 +376,7 @@ fn start<Host: Workers<StartError = std::io::Error>>()
 -> impl Effect<Option<Cache>, BootError, Host> {
   |host: &mut Host| {
     let Ok(location) = LocalPlaces::run(console_core_places::home());
-    let home = match location.filter(|path| path.is_absolute()) {
+    let home = match location.reject(|path| !path.is_absolute()) {
       Some(path) => path,
       None => return Ok(None),
     };
@@ -414,7 +420,7 @@ fn files_places_outside_home(home: &Path) -> Result<BTreeSet<PathBuf>, Never> {
 
       root
     })
-    .filter(|root| root.is_absolute() && !home.starts_with(root) && !root.starts_with(home))
+    .reject(|root| !root.is_absolute() || home.starts_with(root) || root.starts_with(home))
     .collect();
 
   Ok(roots)
@@ -462,7 +468,7 @@ fn maintain(
     match index.send(request).as_deref() {
       Ok([IndexEffect::Rescan]) => {
         let Ok(age) = SystemMonotonicClock::elapsed_since(last_scan);
-        let Ok(()) = LiveClock::run(space_rescans(MIN_RESCAN_GAP.saturating_sub(age)));
+        let Ok(()) = LiveClock::run(space_rescans(MIN_RESCAN_GAP.within_limits_subtract(age)));
         let Ok(()) = rescan(index, home, roots);
         let Ok(scanned) = SystemMonotonicClock::observe();
         last_scan = scanned;
@@ -522,7 +528,7 @@ impl Batch {
 
     for _ in 1..CHANGE_LIMIT {
       let Ok(elapsed) = SystemMonotonicClock::elapsed_since(began);
-      let remaining = CHANGE_BATCH.saturating_sub(elapsed);
+      let remaining = CHANGE_BATCH.within_limits_subtract(elapsed);
 
       match received.recv_timeout(remaining) {
         Ok(event) => {
@@ -724,7 +730,7 @@ fn paths(
     'entries: for entry in listing {
       match entries_left {
         0 => break 'folders,
-        1.. => entries_left = entries_left.saturating_sub(1),
+        1.. => entries_left = entries_left.within_limits_subtract(1),
       }
 
       let (path, kind) = match entry {

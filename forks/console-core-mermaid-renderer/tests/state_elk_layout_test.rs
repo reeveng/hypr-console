@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -128,7 +129,7 @@ fn state_elk_packing_keeps_missing_sections_but_paints_edges_and_labels() {
     let document = roxmltree::Document::parse(&svg).expect("valid SVG");
     let paths: Vec<_> = document
         .descendants()
-        .filter(|node| node.attribute("data-edge") == Some("true"))
+        .reject(|node| node.attribute("data-edge") != Some("true"))
         .collect();
     assert_eq!(paths.len(), 3);
     assert!(paths.iter().all(|node| {
@@ -433,12 +434,12 @@ fn state_elk_terminal_guard_preserves_browser_reserved_label_lane() {
     };
     for edge in upstream
         .descendants()
-        .filter(|node| node.attribute("data-edge") == Some("true"))
+        .reject(|node| node.attribute("data-edge") != Some("true"))
     {
         let id = edge.attribute("data-id").unwrap();
         let commands = |path: &str| {
             path.chars()
-                .filter(char::is_ascii_uppercase)
+                .reject(|item| !char::is_ascii_uppercase(item))
                 .collect::<String>()
         };
         assert_eq!(
@@ -598,7 +599,7 @@ fn state_elk_compound_routes_with_controlled_browser_measurements() {
                 .attribute("d")
                 .unwrap()
                 .chars()
-                .filter(char::is_ascii_uppercase)
+                .reject(|item| !char::is_ascii_uppercase(item))
                 .collect::<String>()
         };
         assert_eq!(commands(&actual), commands(&upstream), "{id}");
@@ -739,11 +740,11 @@ fn state_elk_remaining_routes_with_controlled_browser_measurements() {
         let upstream = roxmltree::Document::parse(baseline).unwrap();
         for label in upstream
             .descendants()
-            .filter(|node| node.has_tag_name("foreignObject"))
+            .reject(|node| !node.has_tag_name("foreignObject"))
         {
             let text: String = label
                 .descendants()
-                .filter_map(|node| {
+                .flat_map(|node| {
                     if node.is_text() {
                         node.text()
                     } else if node.has_tag_name("br") {
@@ -767,7 +768,7 @@ fn state_elk_remaining_routes_with_controlled_browser_measurements() {
         }
         for expected in upstream
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         {
             let id = expected.attribute("data-id").unwrap();
             let observed = actual
@@ -778,7 +779,7 @@ fn state_elk_remaining_routes_with_controlled_browser_measurements() {
                 node.attribute("d")
                     .unwrap()
                     .chars()
-                    .filter(char::is_ascii_uppercase)
+                    .reject(|item| !char::is_ascii_uppercase(item))
                     .collect::<String>()
             };
             assert_eq!(

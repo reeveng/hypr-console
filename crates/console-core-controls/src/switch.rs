@@ -13,6 +13,9 @@
 //! wandered up or down. It is never a turn, so a knob pushed to the side it is
 //! already on stays there rather than coming back.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_highlight::{Answer, Heading, Press};
 use console_core_never::Never;
@@ -29,7 +32,7 @@ pub enum Switch {
 impl Switch {
   pub fn sized(tall: u32) -> Result<Size<u32>, Never> {
     Ok(Size {
-      width: tall.saturating_mul(5).saturating_div(3),
+      width: tall.within_limits_multiply(5).within_limits_divide(3),
       height: tall,
     })
   }
@@ -90,24 +93,24 @@ impl Switch {
     };
 
     let Ok(track) = pill(frame, fill);
-    let inset = edges.tall.saturating_div(8);
-    let side = edges.tall.saturating_sub(inset.saturating_mul(2));
+    let inset = edges.tall.within_limits_divide(8);
+    let side = edges.tall.within_limits_subtract(inset.within_limits_multiply(2));
     let Ok(inset_across) = whole(inset);
     let Ok(knob_wide) = whole(side);
 
     let across = match self {
       Switch::On => edges
         .right
-        .saturating_sub(inset_across)
-        .saturating_sub(knob_wide),
-      Switch::Off => edges.left.saturating_add(inset_across),
+        .within_limits_subtract(inset_across)
+        .within_limits_subtract(knob_wide),
+      Switch::Off => edges.left.within_limits_add(inset_across),
     };
 
     let Ok(round) = rounded(side);
     let knob = Panel {
       at: Point {
         x: across,
-        y: edges.top.saturating_add(inset_across),
+        y: edges.top.within_limits_add(inset_across),
       },
       size: Size {
         width: side,
@@ -125,7 +128,7 @@ impl Switch {
 fn side(frame: Rectangle<i32>, at: Point<i32>) -> Result<Switch, Never> {
   let Ok(edges) = edges(frame);
   let Ok(wide) = whole(edges.wide);
-  let middle = edges.left.saturating_add(wide.saturating_div(2));
+  let middle = edges.left.within_limits_add(wide.within_limits_divide(2));
 
   Ok(
     match ::core::cmp::PartialOrd::partial_cmp(&(at.x), &(middle)) {
@@ -137,6 +140,7 @@ fn side(frame: Rectangle<i32>, at: Point<i32>) -> Result<Switch, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   use crate::testing::{INKS, frame, panel_of};
@@ -240,7 +244,7 @@ mod tests {
 
     assert!(on_knob.at.x > off_knob.at.x, "on is to the right of off");
     assert_eq!(
-      on_knob.at.x.saturating_add(42),
+      on_knob.at.x.within_limits_add(42),
       180,
       "the knob keeps its inset from the far end"
     );

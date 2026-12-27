@@ -7,6 +7,8 @@ license.workspace = true
 description = "Book pagination, page navigation, and saved reading positions."
 
 [dependencies]
+console-panel-user-interface = { path = "../console-panel-user-interface", default-features = false }
+console-core-arithmetic.workspace = true
 console-core-electronic-publication-files.workspace = true
 console-core-geometry.workspace = true
 console-core-markup-tokens.workspace = true

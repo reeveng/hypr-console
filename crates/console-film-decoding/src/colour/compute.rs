@@ -5,14 +5,15 @@
 //! Packing checks the products the shader uses for 32-bit chroma coordinates.
 //! The color matrix uses bounded fixed-point coefficients for 8-bit samples.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 
 use console_concurrency::Cores;
 use console_core_never::Never;
-use console_operating_system_linux::compute_map;
-use console_operating_system_linux::program_runtime::compute::{
+use console_operating_system::compute_map;
+use console_operating_system::program_runtime::compute::{
   self, Map, MapProgram, Target, Vulkan,
 };
 
@@ -148,7 +149,7 @@ fn append_plane<T: Sample>(
 
   for sample in rows.flatten() {
     word |= u32::from(sample.eight(storage.depth)).wrapping_shl(shift);
-    shift = shift.saturating_add(8);
+    shift = shift.within_limits_add(8);
 
     match shift {
       32 => {
@@ -295,7 +296,7 @@ compute_map! {
     let Ok(across): Result<u32, Never> = item.id(0);
     let Ok(down): Result<u32, Never> = item.id(1);
     let Ok(displayed_width): Result<u32, Never> = item.word(15);
-    let remaining: u32 = u32::saturating_sub(displayed_width, across);
+    let remaining: u32 = u32::within_limits_subtract(displayed_width, across);
 
     match remaining {
       0u32 => { return 0xff00_0000u32; }
@@ -385,7 +386,7 @@ mod tests {
   use super::*;
   use crate::Seconds;
   use crate::colour::{Range, Strides, Turn};
-  use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+  use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 
   #[test]
   fn padded_output_matches_playback_at_each_orientation() -> io::Result<()> {

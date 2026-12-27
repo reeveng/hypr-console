@@ -15,6 +15,8 @@
 //! Streams with more than eight channels have no channel map in the
 //! specification and are refused, as are streams of more than 32.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 mod codebook;
 mod dsp;
 mod floor;
@@ -78,7 +80,7 @@ struct Work<'a> {
 }
 
 fn map_vorbis_channel(num_channels: u8, ch: u32) -> Result<u32, Error> {
-  let map = entry(&CHANNEL_MAPS, u32::from(num_channels).saturating_sub(1))?;
+  let map = entry(&CHANNEL_MAPS, u32::from(num_channels).within_limits_subtract(1))?;
   let mapped = entry(map, ch)?;
 
   Ok(u32::from(*mapped))
@@ -97,7 +99,7 @@ fn select_mode<'a>(
   }
 
   let Ok(count) = fitted::<_, u32>(modes.len());
-  let Ok(width) = ilog(count.saturating_sub(1));
+  let Ok(width) = ilog(count.within_limits_subtract(1));
   let mode_number = bs.read_bits_leq32(width)?;
   let mode = match entry(modes, mode_number) {
     Ok(mode) => *mode,
@@ -149,7 +151,7 @@ impl Work<'_> {
         .channels
         .iter_mut()
         .zip(mapping.multiplex.iter())
-        .filter(|(_, number)| **number == submap_number)
+        .reject(|(_, number)| **number != submap_number)
         .map(|(channel, _)| channel)
         .collect();
       let residue = entry_mut(self.residues, u32::from(submap.residue))?;
@@ -222,7 +224,7 @@ impl VorbisDecoder {
 
         self
           .buf
-          .render_reserved(Some(before.saturating_add(now).wrapping_shr(2)))?;
+          .render_reserved(Some(before.within_limits_add(now).wrapping_shr(2)))?;
       }
       None => {}
     }

@@ -8,22 +8,29 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
-use console_browser_renderer::{MAX_SIDE, invalid};
+use console_browser_renderer::keys::PageKey;
+use console_browser_renderer::tracking::{self, Access};
+use console_browser_renderer::{Instruction, LocalRenderer, MAX_SIDE, invalid};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::nearest_f32_from_f64;
+use console_core_time::{Duration, DurationArithmetic};
+use console_core_web_engine::page_tools::{self, TextRequest};
 use console_core_web_engine::{
-  Event, FindDirection, FrameLayout, READER_SCRIPT, Request, decoded_request, encoded_event,
+  Event, FrameLayout, LoadEvent, PageCommand, PageInput, PageUpdate, Request, TabCommand,
+  encoded_event,
 };
-use rustix::event::{PollFd, PollFlags, poll};
-use rustix::pipe::{PipeFlags, pipe_with};
+use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 use servo::{
   Code, DeviceIntPoint, DeviceIntRect, DeviceIntSize, DevicePoint, EventLoopWaker, InputEvent,
-  JSValue, Key, KeyState, KeyboardEvent, LoadStatus, Location, Modifiers, MouseButton,
-  MouseButtonAction, MouseButtonEvent, PermissionRequest, Preferences, RenderingContext, Servo,
-  ServoBuilder, SoftwareRenderingContext, Theme, WebView, WebViewBuilder, WebViewDelegate,
-  WebViewPoint, WheelDelta, WheelEvent, WheelMode,
+  InputEventId, InputEventResult, JSValue, Key, KeyState, KeyboardEvent, LoadStatus, Location,
+  Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent, PermissionRequest, Preferences,
+  RenderingContext, Servo, ServoBuilder, ServoDelegate, SoftwareRenderingContext, Theme,
+  UserContentManager, UserScript, WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder,
+  WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -44,7 +51,7 @@ impl EventLoopWaker for Wake {
 
   #[doc = "A full nonblocking pipe already has a wake queued."]
   fn wake(&self) {
-    let _notification = rustix::io::write(self.0.as_ref(), &[1]);
+    let _notification = console_operating_system_descriptors::write_available(self.0.as_ref(), &[1]);
   }
 }
 
@@ -60,8 +67,40 @@ enum FramePublication {
   AwaitingRelease,
 }
 
+#[derive(Clone, Copy, Default)]
+enum Click {
+  #[default]
+  Ready,
+  Sent {
+    release: InputEventId,
+    began: Instant,
+  },
+}
+
+impl Click {
+  fn handled(self, event: InputEventId) -> Result<Self, Never> {
+    Ok(match self {
+      Self::Ready => Self::Ready,
+      Self::Sent { release, .. } => (release == event)
+        .then_some(Self::Ready)
+        .map_or(self, core::convert::identity),
+    })
+  }
+
+  fn remaining(self) -> Result<Duration, Never> {
+    let began = match self {
+      Self::Ready => return Ok(Duration::ZERO),
+      Self::Sent { began, .. } => began,
+    };
+
+    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(began);
+    Ok(Duration::from_millis(250).within_limits_subtract(elapsed))
+  }
+}
+
 #[derive(Default)]
 struct Updates {
+  click: Cell<Click>,
   events: Cell<Vec<Event>>,
   frame: Cell<FrameSignal>,
   crashed: Cell<Option<String>>,
@@ -76,7 +115,41 @@ impl Updates {
   }
 }
 
+fn reject_blocked_resource(load: WebResourceLoad) -> Result<(), Never> {
+  let url = &load.request().url;
+  let host = match url.host_str() {
+    Some(host) => host,
+    None => return Ok(()),
+  };
+  let Ok(access) = tracking::access(host);
+
+  match access {
+    Access::Allow => {}
+    Access::Block => {
+      let response = WebResourceResponse::new(url.as_url().clone());
+      load.intercept(response).cancel();
+    }
+  }
+
+  Ok(())
+}
+
+impl ServoDelegate for Updates {
+  fn load_web_resource(&self, load: WebResourceLoad) {
+    let Ok(()) = reject_blocked_resource(load);
+  }
+}
+
 impl WebViewDelegate for Updates {
+  fn notify_input_event_handled(&self, _: WebView, event: InputEventId, _: InputEventResult) {
+    let Ok(click) = self.click.get().handled(event);
+    self.click.set(click);
+  }
+
+  fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
+    let Ok(()) = reject_blocked_resource(load);
+  }
+
   fn request_permission(&self, _: WebView, request: PermissionRequest) {
     request.deny();
   }
@@ -96,8 +169,8 @@ impl WebViewDelegate for Updates {
 
   fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
     let event = match status {
-      LoadStatus::Started => Event::Started,
-      LoadStatus::Complete | LoadStatus::Stopped => Event::Finished,
+      LoadStatus::Started => Event::Load(LoadEvent::Started),
+      LoadStatus::Complete | LoadStatus::Stopped => Event::Load(LoadEvent::Finished),
       LoadStatus::HeadParsed => return,
     };
 
@@ -127,16 +200,6 @@ fn event(socket: BorrowedFd<'_>, event: Event, frame: Option<&OwnedFd>) -> io::R
   ))
 }
 
-fn packet(socket: BorrowedFd<'_>) -> io::Result<String> {
-  let packet =
-    console_browser_renderer::LocalRenderer::run(console_browser_renderer::receive(socket))?;
-
-  match packet.frame {
-    None => Ok(packet.line),
-    Some(_unexpected_memory) => Err(invalid("a renderer request carried memory")),
-  }
-}
-
 fn send_frame(
   socket: BorrowedFd<'_>,
   view: &WebView,
@@ -163,14 +226,21 @@ fn send_frame(
     width: frame_image.width(),
     height: frame_image.height(),
   };
+  publish_frame(socket, size, frame_image.as_raw())
+}
+
+fn publish_frame(
+  socket: BorrowedFd<'_>,
+  size: Size<u32>,
+  pixels: &[u8],
+) -> io::Result<FramePublication> {
   let layout =
     FrameLayout::rgba(size).map_err(|_invalid_layout| invalid("invalid Servo frame layout"))?;
   let _validated_pixels = layout
-    .pixels(frame_image.as_raw())
+    .pixels(pixels)
     .map_err(|_wrong_buffer_length| invalid("incomplete Servo frame"))?;
-  let frame = console_browser_renderer::LocalRenderer::run(console_browser_renderer::sealed(
-    frame_image.as_raw(),
-  ))?;
+  let frame =
+    console_browser_renderer::LocalRenderer::run(console_browser_renderer::sealed(pixels))?;
   event(socket, Event::Frame(size), Some(&frame))?;
 
   Ok(FramePublication::AwaitingRelease)
@@ -199,17 +269,8 @@ enum NamedKey {
 }
 
 fn named_key(name: &str) -> Result<NamedKey, Never> {
-  let named = match name {
-    "BackSpace" => "Backspace",
-    "Return" | "KP_Enter" => "Enter",
-    "Left" => "ArrowLeft",
-    "Right" => "ArrowRight",
-    "Up" => "ArrowUp",
-    "Down" => "ArrowDown",
-    "Page_Up" => "PageUp",
-    "Page_Down" => "PageDown",
-    other => other,
-  };
+  let Ok(mapping) = PageKey::named(name);
+  let named = mapping.map_or(name, |entry| entry.key);
 
   Ok(match named.parse() {
     Ok(key) => NamedKey::Supported(key),
@@ -227,102 +288,139 @@ fn wheel_delta(Point { x, y }: Point<f64>) -> Result<WheelDelta, Never> {
   })
 }
 
+fn input(
+  view: &WebView,
+  updates: &Updates,
+  cursor: &mut WebViewPoint,
+  input: PageInput,
+) -> Result<(), Never> {
+  match input {
+    PageInput::Click(at) => return click(view, updates, cursor, at),
+    PageInput::Scroll(point) => {
+      let Ok(delta) = wheel_delta(point);
+      view.notify_input_event(InputEvent::Wheel(WheelEvent::new(delta, *cursor)));
+    }
+    PageInput::Text(text) | PageInput::Paste(text) => {
+      let Ok(()) = input_key(view, Key::Character(text));
+    }
+    PageInput::Key(name) => return key(view, &name),
+  }
+
+  Ok(())
+}
+
+fn click(
+  view: &WebView,
+  updates: &Updates,
+  cursor: &mut WebViewPoint,
+  Point { x, y }: Point<f64>,
+) -> Result<(), Never> {
+  let Ok(horizontal) = nearest_f32_from_f64(x);
+  let Ok(vertical) = nearest_f32_from_f64(y);
+  *cursor = WebViewPoint::Device(DevicePoint::new(horizontal, vertical));
+
+  let button = |action| {
+    InputEvent::MouseButton(MouseButtonEvent::new(action, MouseButton::Primary, *cursor))
+  };
+  view.notify_input_event(button(MouseButtonAction::Down));
+  let release = view.notify_input_event(button(MouseButtonAction::Up));
+  let Ok(began) = SystemMonotonicClock::observe();
+  updates.click.set(Click::Sent { release, began });
+  Ok(())
+}
+
+fn key(view: &WebView, name: &str) -> Result<(), Never> {
+  let Ok(named) = named_key(name);
+
+  match named {
+    NamedKey::Supported(supported) => input_key(view, supported),
+    NamedKey::Unknown => Ok(()),
+  }
+}
+
+fn tab_command(view: &WebView, command: TabCommand) -> Result<(), Never> {
+  match command {
+    TabCommand::Back => {
+      let _navigation = view.go_back(1);
+    }
+    TabCommand::Forward => {
+      let _navigation = view.go_forward(1);
+    }
+    TabCommand::Stop => {
+      let Ok(script) = page_tools::stop();
+      view.evaluate_javascript(&script, |_| {});
+    }
+    TabCommand::ClosePopup | TabCommand::Visible(_) => {}
+  }
+
+  Ok(())
+}
+
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
     explicit081_no_shared_ownership,
-    reason = "Servo keeps a static reader callback that must post its reply to the WebView delegate's event queue"
+    reason = "Servo keeps static page callbacks that must post their replies to the WebView delegate's event queue"
   )
 )]
-fn control(
+fn page_command(
   view: &WebView,
-  cursor: &mut WebViewPoint,
   updates: &Rc<Updates>,
-  request: Request,
+  command: PageCommand,
 ) -> Result<(), Never> {
-  match request {
-    Request::Open(address) => match address.parse() {
-      Ok(url) => view.load(url),
-      Err(error) => console_core_logging::error!("invalid Servo address: {error}"),
-    },
-    Request::Resize(size) => {
-      let Ok(viewport) = bounded(size);
-      view.resize(From::from(viewport));
+  match command {
+    PageCommand::Tab(tab) => return tab_command(view, tab),
+    PageCommand::Zoom(percent) => view.set_page_zoom(f32::from(percent.clamp(25, 300)) / 100.0),
+    PageCommand::Find { text, direction } => {
+      let Ok(search) = page_tools::find(&text, direction);
+      let destination = Rc::clone(updates);
+      view.evaluate_javascript(&search, move |result| {
+        let found = matches!(result, Ok(JSValue::Boolean(true)));
+        let Ok(()) = destination.record(Event::Update(PageUpdate::FindResult(found)));
+      });
     }
-    Request::Click(Point { x, y }) => {
-      let Ok(horizontal) = nearest_f32_from_f64(x);
-      let Ok(vertical) = nearest_f32_from_f64(y);
-      *cursor = WebViewPoint::Device(DevicePoint::new(horizontal, vertical));
-
-      for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
-        let event = MouseButtonEvent::new(action, MouseButton::Primary, *cursor);
-        view.notify_input_event(InputEvent::MouseButton(event));
-      }
-    }
-    Request::Scroll(point) => {
-      let Ok(delta) = wheel_delta(point);
-      view.notify_input_event(InputEvent::Wheel(WheelEvent::new(delta, *cursor)));
-    }
-    Request::Text(text) | Request::Paste(text) => {
-      let Ok(()) = input_key(view, Key::Character(text));
-    }
-    Request::Key(name) => {
-      let Ok(key) = named_key(&name);
-
-      match key {
-        NamedKey::Supported(supported_key) => {
-          let Ok(()) = input_key(view, supported_key);
-        }
-        NamedKey::Unknown => {}
-      }
-    }
-    Request::Back => {
-      let _navigation = view.go_back(1);
-    }
-    Request::Forward => {
-      let _navigation = view.go_forward(1);
-    }
-    Request::Reload => view.reload(),
-    Request::Stop => view.evaluate_javascript("window.stop()", |_| {}),
-    Request::Zoom(percent) => view.set_page_zoom(f32::from(percent.clamp(25, 300)) / 100.0),
-    Request::Find { text, direction } => {
-      let backward = direction == FindDirection::Previous;
-      let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
-      let search = format!("window.find(\"{escaped}\", false, {backward}, true)");
-      view.evaluate_javascript(&search, |_| {});
-    }
-    Request::Upload { .. }
-    | Request::CopySelection
-    | Request::ClosePopup
-    | Request::Visible(_) => {}
-    Request::Read(id) => {
-      let reader_updates = Rc::clone(updates);
-      view.evaluate_javascript(READER_SCRIPT, move |result| {
-        let text = match result {
-          Ok(JSValue::String(text)) => text,
-          Ok(
-            JSValue::Undefined
-            | JSValue::Null
-            | JSValue::Boolean(_)
-            | JSValue::Number(_)
-            | JSValue::Element(_)
-            | JSValue::ShadowRoot(_)
-            | JSValue::Frame(_)
-            | JSValue::Window(_)
-            | JSValue::Array(_)
-            | JSValue::Object(_),
-          ) => String::new(),
-          Err(fault) => {
-            console_core_logging::debug!("Servo reader evaluation failed: {fault:?}");
-
-            String::new()
-          }
-        };
-        let Ok(()) = reader_updates.record(Event::Reader(id, text));
+    PageCommand::Upload { .. } => {}
+    PageCommand::Extract(request) => {
+      let destination = Rc::clone(updates);
+      return extract_text(view, request, move |event| {
+        let Ok(()) = destination.record(event);
       });
     }
   }
 
+  Ok(())
+}
+
+fn extract_text(
+  view: &WebView,
+  request: TextRequest,
+  publish: impl FnOnce(Event) + 'static,
+) -> Result<(), Never> {
+  let Ok(script) = request.script();
+  view.evaluate_javascript(&script, move |result| {
+    let text = match result {
+      Ok(JSValue::String(text)) => text,
+      Ok(
+        JSValue::Undefined
+        | JSValue::Null
+        | JSValue::Boolean(_)
+        | JSValue::Number(_)
+        | JSValue::Element(_)
+        | JSValue::ShadowRoot(_)
+        | JSValue::Frame(_)
+        | JSValue::Window(_)
+        | JSValue::Array(_)
+        | JSValue::Object(_),
+      ) => String::new(),
+      Err(fault) => {
+        console_core_logging::debug!("Servo text extraction failed: {fault:?}");
+
+        String::new()
+      }
+    };
+    let Ok(reply) = request.reply(text);
+    publish(reply);
+  });
   Ok(())
 }
 
@@ -362,6 +460,10 @@ impl Renderer<'_> {
       event(self.socket, update, None)?;
     }
 
+    self.publish_picture()
+  }
+
+  fn publish_picture(&mut self) -> io::Result<()> {
     match (&self.publication, self.updates.frame.get()) {
       (FramePublication::Available, FrameSignal::Pending) => {
         self.updates.frame.set(FrameSignal::Idle);
@@ -376,20 +478,38 @@ impl Renderer<'_> {
   }
 
   fn receive_request(&mut self) -> io::Result<()> {
-    let line = packet(self.socket)?;
+    let instruction = LocalRenderer::run(console_browser_renderer::instruction(self.socket))?;
 
-    match line.as_str() {
-      console_browser_renderer::RELEASED => self.publication = FramePublication::Available,
-      message => {
-        let Ok(request) = decoded_request(message);
-
-        match request {
-          Some(decoded) => {
-            let Ok(()) = control(self.view, &mut self.cursor, self.updates, decoded);
-          }
-          None => {}
-        }
+    match instruction {
+      Some(Instruction::Release) => self.publication = FramePublication::Available,
+      Some(Instruction::Command(request)) => {
+        let Ok(()) = self.control(request);
       }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn control(&mut self, request: Request) -> Result<(), Never> {
+    match request {
+      Request::Open(address) => return self.open(&address),
+      Request::Resize(size) => {
+        let Ok(viewport) = bounded(size);
+        self.view.resize(From::from(viewport));
+      }
+      Request::Reload => self.view.reload(),
+      Request::Input(action) => return input(self.view, self.updates, &mut self.cursor, action),
+      Request::Command(command) => return page_command(self.view, self.updates, command),
+    }
+
+    Ok(())
+  }
+
+  fn open(&self, address: &str) -> Result<(), Never> {
+    match address.parse() {
+      Ok(url) => self.view.load(url),
+      Err(error) => console_core_logging::error!("invalid Servo address: {error}"),
     }
 
     Ok(())
@@ -397,39 +517,76 @@ impl Renderer<'_> {
 
   fn handle_events(&mut self) -> io::Result<PollProgress> {
     self.publish_updates()?;
+    let events = self.wait()?;
+
+    match events {
+      Some((commands, wake)) => {
+        let Ok(()) = self.woken(wake);
+
+        self.dispatch(commands)
+      }
+      None => Ok(PollProgress::Continue),
+    }
+  }
+
+  fn command_interest(&self) -> io::Result<(Conditions, Option<console_core_time::Duration>)> {
+    let Ok(remaining) = self.updates.click.get().remaining();
+
+    match remaining.cmp(&Duration::ZERO) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+        self.updates.click.set(Click::Ready);
+        Ok((Conditions::READABLE, None))
+      }
+      std::cmp::Ordering::Greater => {
+        let timeout = remaining;
+        Ok((Conditions::empty(), Some(timeout)))
+      }
+    }
+  }
+
+  fn wait(&self) -> io::Result<Option<(Conditions, Conditions)>> {
+    let (interest, timeout) = self.command_interest()?;
     let (command_events, wake_events) = {
       let mut sources = [
-        PollFd::new(&self.socket, PollFlags::IN),
-        PollFd::new(&self.wake_reader, PollFlags::IN),
+        WatchSource::new(&self.socket, interest),
+        WatchSource::new(&self.wake_reader, Conditions::READABLE),
       ];
 
-      match poll(&mut sources, None) {
+      match wait_sources(&mut sources, timeout.as_ref()) {
         Ok(_ready_sources) => {}
-        Err(rustix::io::Errno::INTR) => return Ok(PollProgress::Continue),
+        Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(None),
         Err(poll_failure) => return Err(io::Error::from(poll_failure)),
       }
 
       let [commands, signal] = sources;
-      (commands.revents(), signal.revents())
+      (commands.observed(), signal.observed())
     };
 
+    Ok(Some((command_events, wake_events)))
+  }
+
+  fn dispatch(&mut self, command_events: Conditions) -> io::Result<PollProgress> {
     match (
-      command_events.intersects(PollFlags::HUP | PollFlags::ERR),
-      command_events.contains(PollFlags::IN),
+      command_events.intersects(Conditions::CLOSED | Conditions::FAILED),
+      command_events.contains(Conditions::READABLE),
     ) {
       (true, true | false) => return Ok(PollProgress::Disconnected),
       (false, true) => self.receive_request()?,
       (false, false) => {}
     }
 
-    match WakeSignal::from(wake_events.contains(PollFlags::IN)) {
+    Ok(PollProgress::Continue)
+  }
+
+  fn woken(&self, wake_events: Conditions) -> Result<(), Never> {
+    match WakeSignal::from(wake_events.contains(Conditions::READABLE)) {
       WakeSignal::Received => {
-        let _notification_bytes = rustix::io::read(self.wake_reader, &mut [0_u8; 1024]);
+        let _notification_bytes = console_operating_system_descriptors::read_available(self.wake_reader, &mut [0_u8; 1024]);
       }
       WakeSignal::Idle => {}
     }
 
-    Ok(PollProgress::Continue)
+    Ok(())
   }
 }
 
@@ -460,24 +617,16 @@ impl Iterator for Renderer<'_> {
 }
 
 fn startup(socket: BorrowedFd<'_>) -> io::Result<(Size<u32>, Url)> {
-  let initial_viewport = packet(socket)?;
-  let Ok(first) = decoded_request(&initial_viewport);
+  let page = LocalRenderer::run(console_browser_renderer::opening_page(socket))?;
+  let url = page.address.parse().map_err(io::Error::other)?;
 
-  let size = match first {
-    Some(Request::Resize(size)) => size,
-    Some(_) | None => return Err(invalid("the first renderer request must set the viewport")),
-  };
+  Ok((page.viewport, url))
+}
 
-  let initial_address = packet(socket)?;
-  let Ok(second) = decoded_request(&initial_address);
-
-  let address = match second {
-    Some(Request::Open(address)) => address,
-    Some(_) | None => return Err(invalid("the second renderer request must open the page")),
-  };
-
-  let url = address.parse().map_err(io::Error::other)?;
-  Ok((size, url))
+fn initialize_tls() -> io::Result<()> {
+  rustls::crypto::aws_lc_rs::default_provider()
+    .install_default()
+    .map_err(|_provider_already_installed| io::Error::other("could not initialize TLS"))
 }
 
 #[cfg_attr(
@@ -492,11 +641,8 @@ fn run<Channel: AsFd>() -> impl console_browser_renderer::Effect<(), io::Error, 
   move |channel: &mut Channel| {
     let socket = channel.as_fd();
     let (size, url) = startup(socket)?;
-    rustls::crypto::aws_lc_rs::default_provider()
-      .install_default()
-      .map_err(|_provider_already_installed| io::Error::other("could not initialize TLS"))?;
-
-    let (wake_reader, wake_writer) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
+    initialize_tls()?;
+    let (wake_reader, wake_writer) = console_operating_system_descriptors::notification_pipe()?;
     let Ok(viewport) = bounded(size);
     let software_context =
       SoftwareRenderingContext::new(From::from(viewport)).map_err(|error| {
@@ -522,8 +668,12 @@ fn run<Channel: AsFd>() -> impl console_browser_renderer::Effect<(), io::Error, 
       })
       .build();
     let updates = Rc::new(Updates::default());
+    servo.set_delegate(updates.clone());
+    let manager = Rc::new(UserContentManager::new(&servo));
+    manager.add_script(Rc::new(UserScript::from(tracking::SCRIPT.to_owned())));
     let view = WebViewBuilder::new(&servo, context.clone())
       .url(url)
+      .user_content_manager(manager)
       .delegate(updates.clone())
       .build();
     view.notify_theme_change(Theme::Dark);
@@ -539,11 +689,7 @@ fn run<Channel: AsFd>() -> impl console_browser_renderer::Effect<(), io::Error, 
       publication: FramePublication::Available,
     };
 
-    for result in requests {
-      result?;
-    }
-
-    Ok(())
+    requests.into_iter().try_for_each(|result| result)
   }
 }
 

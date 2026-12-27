@@ -4,6 +4,7 @@
 //! the crates there were, because nothing asked it. So every place it links to
 //! has to be a place the tree has -- or the one the copy is given beside it.
 
+use console_core_iteration::reject::*;
 use std::path::Path;
 
 use console_core_never::Never;
@@ -17,10 +18,25 @@ fn linked(said: &str) -> Result<Vec<&str>, Never> {
     said
       .split("](")
       .skip(1)
-      .filter_map(|after| after.split(')').next())
-      .filter(|target| !target.contains("://"))
+      .flat_map(|after| after.split(')').next())
+      .reject(|target| target.contains("://"))
       .collect(),
   )
+}
+
+fn missing_target(target: &str) -> Result<Option<&str>, Box<dyn std::error::Error>> {
+  let relative = RelativePath::new(Path::new(target))?;
+  let opened = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join(relative)),
+  );
+
+  match opened {
+    Ok(_file) => Ok(None),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(Some(target)),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Box::new(fault)),
+    },
+  }
 }
 
 #[test]
@@ -28,20 +44,12 @@ fn every_place_the_readme_links_to_is_in_the_tree() -> Result<(), Box<dyn std::e
   let Ok(targets) = linked(README);
   let mut missing = Vec::new();
 
-  for target in targets.iter().copied().filter(|target| *target != FORKS_AT) {
-    let relative = RelativePath::new(Path::new(target))?;
-    let opened = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join(relative)),
-    );
+  for target in targets.iter().copied().reject(|target| *target == FORKS_AT) {
+    let absent = missing_target(target)?;
 
-    match opened {
-      Ok(_file) => {}
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => missing.push(target),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          return Err(Box::new(fault));
-        }
-      },
+    match absent {
+      Some(absent_2) => missing.push(absent_2),
+      None => {}
     }
   }
 

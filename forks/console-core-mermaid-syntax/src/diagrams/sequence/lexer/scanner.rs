@@ -3,6 +3,7 @@
 //! The parent module owns the stable token iterator; this module owns mode transitions, scanning,
 //! and token-state transitions as one atomic protocol.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{
     LexError, Tok,
     actor::{
@@ -792,7 +793,7 @@ impl<'input> SequenceScanner<'input> {
         let Some(actual) = self
             .input
             .as_bytes()
-            .get(position..position.saturating_add(expected.len()))
+            .get(position..position.within_limits_add(expected.len()))
         else {
             return false;
         };

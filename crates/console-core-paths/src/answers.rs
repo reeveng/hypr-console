@@ -24,20 +24,7 @@ pub enum CheapDistExceedsLimitAnswer {
   No,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
-
-impl From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::NonEmpty,
-    }
-  }
-}
+pub use console_core_iteration::Emptiness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HasValidTangentAnswer {

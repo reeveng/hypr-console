@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::Result;
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
@@ -280,7 +281,7 @@ fn parse_translate_y(transform: &str) -> Option<f64> {
     let args = &transform[start..end];
     let mut parts = args
         .split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
-        .filter(|part| !part.trim().is_empty());
+        .reject(|part| part.trim().is_empty());
     let _x = parts.next()?;
     parts.next().and_then(parse_f64).or(Some(0.0))
 }
@@ -289,7 +290,7 @@ fn parse_translate_y(transform: &str) -> Option<f64> {
 fn parse_f64(raw: &str) -> Option<f64> {
     match raw.trim()
         .parse::<f64>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
-        .filter(|value| value.is_finite())
+        .reject(|value| !value.is_finite())
 }
 
 #[must_use]

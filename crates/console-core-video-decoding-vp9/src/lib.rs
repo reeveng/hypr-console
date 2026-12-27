@@ -80,7 +80,14 @@ pub fn keyframe_info(
     None => return Ok(None),
   };
   let mut st = header::HeaderState::default();
-  let h = match header::parse_uncompressed(first, &mut st, &[None; 8]) {
+  let parsed = header::parse_uncompressed(first, &mut st, &[None; 8]);
+  keyframe_from_parsed(parsed)
+}
+
+fn keyframe_from_parsed(
+  parsed: core::result::Result<header::Parsed, crate::error::Error>,
+) -> core::result::Result<Option<KeyframeInfo>, console_core_never::Never> {
+  let h = match parsed {
     Ok(header::Parsed::Frame(h)) => h,
     Ok(header::Parsed::Existing { slot: _ }) => return Ok(None),
     Err(_header_does_not_describe_a_decodable_keyframe) => return Ok(None),

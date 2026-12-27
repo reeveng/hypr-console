@@ -225,7 +225,7 @@ fn main() -> Outcome<()> {
         let source = plan.sources[&file].text.clone();
         let tree = syn::parse_file(&source)?;
         let mut lines = vec![0];
-        lines.extend(source.bytes().enumerate().filter_map(|(index, byte)| (byte == b'\n').then_some(index + 1)));
+        lines.extend(source.bytes().enumerate().flat_map(|(index, byte)| (byte == b'\n').then_some(index + 1)));
         let columns = source.split('\n').map(|line| line.char_indices().map(|(index, _)| index).chain(std::iter::once(line.len())).collect()).collect();
         let mut walker = Walker { plan: &mut plan, file, lines, columns, indices: &indices, methods: &methods, scopes: vec![], mutable: false, unknown_receiver: false, prefix_only, failure: None };
         walker.visit_file(&tree);

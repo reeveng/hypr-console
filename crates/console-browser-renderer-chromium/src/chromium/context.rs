@@ -27,7 +27,7 @@ impl State {
 pub(super) enum Request {
   Open,
   Created(String),
-  Attached(bool),
+  Attached,
   Close,
   Disposed,
 }
@@ -58,20 +58,34 @@ impl SingleEffectMachine for Lifecycle {
   }
 
   fn handle(state: State, request: Request) -> Result<SingleTransition<State, Effect>, Never> {
-    let (state_3, effect) = match (state, request) {
+    let (next, effect) = match (state, request) {
       (State::Closed, Request::Open) => (State::Creating, Some(Effect::Create)),
       (State::Creating, Request::Created(id)) => {
         (State::Attaching(id.clone()), Some(Effect::Attach(id)))
       }
-      (State::Attaching(id), Request::Attached(true)) => (State::Open(id), None),
-      (State::Attaching(id), Request::Attached(false)) | (State::Open(id), Request::Close) => {
+      (State::Attaching(id), Request::Attached) => (State::Open(id), None),
+      (current, other) => return Self::closing(current, other),
+    };
+
+    Ok(SingleTransition {
+      state: next,
+      effect,
+    })
+  }
+}
+
+impl Lifecycle {
+  fn closing(state: State, request: Request) -> Result<SingleTransition<State, Effect>, Never> {
+    let (next, effect) = match (state, request) {
+      (State::Attaching(id) | State::Open(id), Request::Close) => {
         (State::Disposing, Some(Effect::Dispose(id)))
       }
       (State::Disposing, Request::Disposed) => (State::Closed, None),
-      (state_2, _) => (state_2, None),
+      (unchanged, _) => (unchanged, None),
     };
+
     Ok(SingleTransition {
-      state: state_3,
+      state: next,
       effect,
     })
   }
@@ -94,13 +108,8 @@ mod tests {
 
   #[test]
   fn closing_disposes_only_the_owned_context() {
-    let Ok(open) = Lifecycle::handle(
-      {
-        let Ok(explicit_value) = attaching();
-        explicit_value
-      },
-      Request::Attached(true),
-    );
+    let Ok(pending) = attaching();
+    let Ok(open) = Lifecycle::handle(pending, Request::Attached);
     let Ok(open_id) = open.state.id();
     assert_eq!(open_id, Some("private"));
     let Ok(close) = Lifecycle::handle(open.state, Request::Close);
@@ -111,13 +120,8 @@ mod tests {
 
   #[test]
   fn a_failed_attach_still_disposes_the_context() {
-    let Ok(failed) = Lifecycle::handle(
-      {
-        let Ok(explicit_value) = attaching();
-        explicit_value
-      },
-      Request::Attached(false),
-    );
+    let Ok(pending) = attaching();
+    let Ok(failed) = Lifecycle::handle(pending, Request::Close);
     assert!(matches!(failed.effect, Some(Effect::Dispose(id)) if id == "private"));
   }
 }

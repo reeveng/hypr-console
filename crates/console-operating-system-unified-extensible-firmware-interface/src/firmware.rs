@@ -26,6 +26,7 @@
 //! last field read. A field this file never reads is still declared, because
 //! the layout is the position and a missing one moves every field after it.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_computer_concepts::Equality;
 use core::alloc::Layout;
 use core::ffi::c_void;
@@ -345,6 +346,10 @@ fn find_hardware_description(system: *const SystemTable) -> Result<Option<acpi::
   // SAFETY: UEFI owns configuration_count live ConfigurationTable entries during this call.
   let entries = unsafe { slice::from_raw_parts(table.configuration_table, count) };
 
+  firmware_root(entries)
+}
+
+fn firmware_root(entries: &[ConfigurationTable]) -> Result<Option<acpi::Root>, Never> {
   for entry in entries {
     match Equality::from(entry.id == ACPI_2) {
       Equality::Equal => {
@@ -453,20 +458,7 @@ fn publish_services(system: *const SystemTable) -> Result<(), Never> {
     reason = "the GOP adapter borrows the firmware system table and its firmware-owned handle buffer"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "a firmware handle count becomes a Rust slice length at this ABI boundary"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit096_no_unchecked_memory",
-  expect(
-    explicit096_no_unchecked_memory,
-    reason = "successful LocateHandleBuffer supplies count initialized handles in one live pool buffer"
-  )
-)]
+
 fn find_graphics(system: *const SystemTable) -> Result<Option<Graphics>, Never> {
   // SAFETY: efi_main passes the live UEFI system table before boot services exit.
   let table = unsafe { &*system };
@@ -479,6 +471,34 @@ fn find_graphics(system: *const SystemTable) -> Result<Option<Graphics>, Never> 
     None => {}
   }
 
+  graphics_handles(table, services)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "a firmware handle count becomes a Rust slice length at this ABI boundary"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "the GOP adapter borrows the firmware system table and its firmware-owned handle buffer"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit096_no_unchecked_memory",
+  expect(
+    explicit096_no_unchecked_memory,
+    reason = "successful LocateHandleBuffer supplies count initialized handles in one live pool buffer"
+  )
+)]
+fn graphics_handles(
+  table: &SystemTable,
+  services: &BootServices,
+) -> Result<Option<Graphics>, Never> {
   let mut count = 0_u64;
   let mut handles = ptr::null();
   let status = (services.locate_handle_buffer)(
@@ -532,13 +552,6 @@ fn scan_graphics(
   Ok(None)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit058_contain_unsafe",
-  expect(
-    explicit058_contain_unsafe,
-    reason = "successful HandleProtocol temporarily lends GOP, the current mode pointer and its size-checked info"
-  )
-)]
 fn graphics_on(
   services: &BootServices,
   handle: *const c_void,
@@ -556,6 +569,17 @@ fn graphics_on(
     _ => return Ok(None),
   }
 
+  active_graphics(output)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "successful HandleProtocol temporarily lends GOP, the current mode pointer and its size-checked info"
+  )
+)]
+fn active_graphics(output: *const GraphicsOutput) -> Result<Option<Graphics>, Never> {
   // SAFETY: a successful lookup supplies the firmware's GOP and its active mode until boot services exit.
   let available = unsafe { output.as_ref().and_then(|gop| gop.mode.as_ref()) };
   let mode = match available {
@@ -563,6 +587,10 @@ fn graphics_on(
     None => return Ok(None),
   };
 
+  graphics_information(mode)
+}
+
+fn graphics_information(mode: &GraphicsMode) -> Result<Option<Graphics>, Never> {
   match u64::try_from(size_of::<ModeInformation>()) {
     Ok(required) => match mode.information_size.cmp(&required) {
       core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
@@ -571,12 +599,30 @@ fn graphics_on(
     Err(_wide) => return Ok(None),
   }
 
+  read_graphics(mode)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "successful HandleProtocol temporarily lends GOP, the current mode pointer and its size-checked info"
+  )
+)]
+fn read_graphics(mode: &GraphicsMode) -> Result<Option<Graphics>, Never> {
   // SAFETY: GOP reports the size of this mode's information structure, checked above.
   let parameters = unsafe { mode.information.as_ref() };
   let information = match parameters {
     Some(information) => information,
     None => return Ok(None),
   };
+  framebuffer(mode, information)
+}
+
+fn framebuffer(
+  mode: &GraphicsMode,
+  information: &ModeInformation,
+) -> Result<Option<Graphics>, Never> {
   let stride = u64::from(information.pixels_per_scan_line);
   let height = u64::from(information.vertical_resolution);
   let width = u64::from(information.horizontal_resolution);
@@ -584,14 +630,13 @@ fn graphics_on(
   let supported = matches!(information.pixel_format, RED_GREEN_BLUE | BLUE_GREEN_RED);
   let aligned = mode.frame_buffer_base.is_multiple_of(BYTES_IN_A_PIXEL);
 
+  let Ok(geometry) = framebuffer_geometry((width, height), (stride, pixels));
+
   match FramebufferSupport::from(
     supported
       && aligned
       && mode.frame_buffer_base != 0
-      && width != 0
-      && height != 0
-      && stride >= width
-      && stride.saturating_mul(height) <= pixels,
+      && matches!(geometry, FramebufferSupport::Supported),
   ) {
     FramebufferSupport::Supported => Ok(Some(Graphics {
       base: mode.frame_buffer_base,
@@ -604,6 +649,15 @@ fn graphics_on(
     })),
     FramebufferSupport::Unsupported => Ok(None),
   }
+}
+
+fn framebuffer_geometry(
+  (width, height): (u64, u64),
+  (stride, pixels): (u64, u64),
+) -> Result<FramebufferSupport, Never> {
+  Ok(FramebufferSupport::from(
+    width != 0 && height != 0 && stride >= width && stride.within_limits_multiply(height) <= pixels,
+  ))
 }
 
 enum FramebufferSupport {
@@ -678,6 +732,10 @@ fn read(services: *mut BootServices, buffer: &mut [u8]) -> Result<MapReply, Firm
     )
   };
 
+  memory_map_status(reading, status)
+}
+
+fn memory_map_status(reading: Reading, status: u64) -> Result<MapReply, FirmwareError> {
   match status {
     SUCCESS => Ok(MapReply::Ready(reading)),
     BUFFER_TOO_SMALL => Ok(MapReply::NeedsBuffer(reading.size)),

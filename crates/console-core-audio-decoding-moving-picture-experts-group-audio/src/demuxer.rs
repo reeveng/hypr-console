@@ -8,6 +8,7 @@
 //! its main data reaches into, because a decoder started there would
 //! otherwise be missing the bytes the frame was coded against.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use std::io::{Seek, SeekFrom};
 
@@ -120,7 +121,7 @@ impl QueryDescriptor for MpaReader {
 }
 
 fn scaled([value, by]: [u64; 2], over: u64) -> Infallible<Option<u64>> {
-  let product = u128::from(value).saturating_mul(u128::from(by));
+  let product = u128::from(value).within_limits_multiply(u128::from(by));
 
   Ok(product.checked_div(u128::from(over)).map(|scaled| {
     let Ok(scaled_2) = fitted::<u128, u64>(scaled);
@@ -146,12 +147,12 @@ fn apply_info(
   };
 
   for frames in tag.num_frames.into_iter() {
-    let total = u64::from(frames).saturating_mul(header.duration);
+    let total = u64::from(frames).within_limits_multiply(header.duration);
 
     let counted = match options.gapless {
       GaplessPlayback::Enabled => total
-        .saturating_sub(u64::from(delay))
-        .saturating_sub(u64::from(padding)),
+        .within_limits_subtract(u64::from(delay))
+        .within_limits_subtract(u64::from(padding)),
       GaplessPlayback::Disabled => total,
     };
 
@@ -177,11 +178,11 @@ fn describe(
     }
     (None, Some(tag)) => {
       let Ok(_configured_with_n_frames) =
-        params.with_n_frames(u64::from(tag.num_mpeg_frames).saturating_mul(header.duration));
+        params.with_n_frames(u64::from(tag.num_mpeg_frames).within_limits_multiply(header.duration));
     }
     (None, None) => {
       let Ok(()) =
-        source.seek_buffered_rev(u64::from(MPEG_HEADER_LEN.saturating_add(header.frame_size)));
+        source.seek_buffered_rev(u64::from(MPEG_HEADER_LEN.within_limits_add(header.frame_size)));
 
       match source.seeking() {
         Seeking::Anywhere => {
@@ -189,7 +190,7 @@ fn describe(
 
           for frames in estimate.into_iter() {
             let Ok(_configured_with_n_frames) =
-              params.with_n_frames(frames.saturating_mul(header.duration));
+              params.with_n_frames(frames.within_limits_multiply(header.duration));
           }
         }
         Seeking::ForwardOnly => {}
@@ -251,7 +252,7 @@ impl FormatReader for MpaReader {
 
     let ts = self.next_packet_ts;
 
-    self.next_packet_ts = ts.saturating_add(header.duration);
+    self.next_packet_ts = ts.within_limits_add(header.duration);
 
     let Ok(mut packet_2) =
       Packet::new_from_boxed_slice(0, ts, header.duration, packet.into_boxed_slice());
@@ -290,7 +291,7 @@ impl FormatReader for MpaReader {
   fn seek(&mut self, mode: SeekMode, to: SeekTo) -> Result<SeekedTo> {
     let desired_ts = self.desired_timestamp(to)?;
     let Ok(delay) = self.gapless(|params| params.delay);
-    let required_ts = desired_ts.saturating_add(delay);
+    let required_ts = desired_ts.within_limits_add(delay);
     let seeking = self.reader.seeking();
 
     match (seeking, required_ts < self.next_packet_ts) {
@@ -320,8 +321,8 @@ impl FormatReader for MpaReader {
 
     Ok(SeekedTo {
       track_id: 0,
-      required_ts: required_ts.saturating_sub(delay),
-      actual_ts: self.next_packet_ts.saturating_sub(delay),
+      required_ts: required_ts.within_limits_subtract(delay),
+      actual_ts: self.next_packet_ts.within_limits_subtract(delay),
     })
   }
 
@@ -379,11 +380,11 @@ impl MpaReader {
       .first()
       .and_then(|track| track.codec_params.n_frames)
     {
-      Some(frames) => frames.saturating_add(delay).saturating_add(padding),
+      Some(frames) => frames.within_limits_add(delay).within_limits_add(padding),
       None => return seek_error(SeekErrorKind::Unseekable),
     };
 
-    let audio_byte_len = total_byte_len.saturating_sub(self.first_packet_pos);
+    let audio_byte_len = total_byte_len.within_limits_subtract(self.first_packet_pos);
     let Ok(located) = scaled([required_ts, audio_byte_len], duration);
 
     let packet_pos = match located {
@@ -392,14 +393,14 @@ impl MpaReader {
     };
 
     let seek_pos = packet_pos
-      .saturating_sub(MAX_MPEG_FRAME_SIZE)
-      .saturating_add(self.first_packet_pos);
+      .within_limits_subtract(MAX_MPEG_FRAME_SIZE)
+      .within_limits_add(self.first_packet_pos);
 
     self.reader.seek(SeekFrom::Start(seek_pos))?;
 
     let (header, _) = read_mpeg_frame_strict(&mut self.reader)?;
 
-    let seeked = self.reader.pos().saturating_sub(self.first_packet_pos);
+    let seeked = self.reader.pos().within_limits_subtract(self.first_packet_pos);
     let Ok(estimated) = scaled([seeked, duration], audio_byte_len);
 
     let ts = match estimated {
@@ -409,7 +410,7 @@ impl MpaReader {
 
     self.next_packet_ts = ts
       .div_euclid(header.duration)
-      .saturating_mul(header.duration);
+      .within_limits_multiply(header.duration);
 
     Ok(())
   }
@@ -435,8 +436,8 @@ impl MpaReader {
   fn scan_frame(&mut self, required_ts: u64, scan: &mut Scan) -> Result<Scanned> {
     let word = sync_frame(&mut self.reader)?;
     let header = parse_frame_header(word)?;
-    let pos = self.reader.pos().saturating_sub(u64::from(MPEG_HEADER_LEN));
-    let Ok(slot) = index(scan.parsed & MAX_REF_FRAMES.saturating_sub(1));
+    let pos = self.reader.pos().within_limits_subtract(u64::from(MPEG_HEADER_LEN));
+    let Ok(slot) = index(scan.parsed & MAX_REF_FRAMES.within_limits_subtract(1));
 
     for entry in scan.ring.get_mut(slot).into_iter() {
       *entry = FramePos {
@@ -445,10 +446,10 @@ impl MpaReader {
       };
     }
 
-    scan.parsed = scan.parsed.saturating_add(1);
+    scan.parsed = scan.parsed.within_limits_add(1);
 
     match ::core::cmp::PartialOrd::partial_cmp(
-      &(self.next_packet_ts.saturating_add(header.duration)),
+      &(self.next_packet_ts.within_limits_add(header.duration)),
       &(required_ts),
     ) {
       Some(::core::cmp::Ordering::Greater) => self.reference(&header, pos, scan),
@@ -461,7 +462,7 @@ impl MpaReader {
   fn pass(&mut self, header: &FrameHeader) -> Result<Scanned> {
     self.reader.ignore_bytes(u64::from(header.frame_size))?;
 
-    self.next_packet_ts = self.next_packet_ts.saturating_add(header.duration);
+    self.next_packet_ts = self.next_packet_ts.within_limits_add(header.duration);
 
     Ok(Scanned::Further)
   }
@@ -470,7 +471,7 @@ impl MpaReader {
     let begin = read_main_data_begin(&mut self.reader, header)?;
     let main_data_begin = u64::from(begin);
 
-    let newest_first = (0..scan.parsed.min(MAX_REF_FRAMES)).filter_map(|back| {
+    let newest_first = (0..scan.parsed.min(MAX_REF_FRAMES)).flat_map(|back| {
       let Ok(slot) =
         index(scan.parsed.wrapping_sub(back).wrapping_sub(1) & MAX_REF_FRAMES.wrapping_sub(1));
 
@@ -481,7 +482,7 @@ impl MpaReader {
       0 => newest_first.clone().next(),
       reach => newest_first
         .clone()
-        .find(|frame| pos.saturating_sub(frame.pos) >= reach)
+        .find(|frame| pos.within_limits_subtract(frame.pos) >= reach)
         .or_else(|| newest_first.clone().next_back()),
     };
 

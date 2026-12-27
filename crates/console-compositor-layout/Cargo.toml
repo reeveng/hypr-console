@@ -9,6 +9,8 @@ license.workspace = true
 portable = true
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-compositor-core.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-geometry.workspace = true

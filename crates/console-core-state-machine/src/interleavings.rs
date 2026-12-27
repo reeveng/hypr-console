@@ -7,6 +7,7 @@
 //! exhaustive pass. Equal requests from different producers remain distinct
 //! schedules, because their position in a producer is part of the scenario.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::{vec, vec::Vec};
 use core::fmt;
 
@@ -29,10 +30,15 @@ pub fn interleavings<R: Clone>(
   maximum: u32,
 ) -> Result<Vec<Vec<R>>, ExplorationError> {
   match maximum {
-    0 => return Err(ExplorationError::Limit(maximum)),
-    _ => {}
+    0 => Err(ExplorationError::Limit(maximum)),
+    1.. => collect(streams, maximum),
   }
+}
 
+fn collect<R: Clone>(
+  streams: &[&[R]],
+  maximum: u32,
+) -> Result<Vec<Vec<R>>, ExplorationError> {
   let request_count = streams.iter().try_fold(0_u64, |count, stream| {
     let Ok(stream_length) = fixed_index(stream.len());
 
@@ -55,23 +61,7 @@ pub fn interleavings<R: Clone>(
     maximum,
     &mut buffers,
     |(positions, schedules), order_2| {
-      positions.fill(0);
-      let mut requests = Vec::with_capacity(order_2.len());
-
-      for &producer_id in order_2 {
-        let producer = checked_index(producer_id).map_err(|_| ExplorationError::Overflow)?;
-        let position = positions
-          .get_mut(producer)
-          .ok_or(ExplorationError::Overflow)?;
-        let offset = checked_index(*position).map_err(|_| ExplorationError::Overflow)?;
-        let request = streams
-          .get(producer)
-          .and_then(|stream| stream.get(offset))
-          .ok_or(ExplorationError::Overflow)?;
-        requests.push(request.clone());
-        *position = position.saturating_add(1);
-      }
-
+      let requests = schedule(streams, positions, order_2)?;
       schedules.push(requests);
 
       Ok(())
@@ -81,6 +71,31 @@ pub fn interleavings<R: Clone>(
   let (_positions, schedules) = buffers;
 
   Ok(schedules)
+}
+
+fn schedule<R: Clone>(
+  streams: &[&[R]],
+  positions: &mut [u64],
+  order: &[u64],
+) -> Result<Vec<R>, ExplorationError> {
+  positions.fill(0);
+  let mut requests = Vec::with_capacity(order.len());
+
+  for &producer_id in order {
+    let producer = checked_index(producer_id).map_err(|_| ExplorationError::Overflow)?;
+    let position = positions
+      .get_mut(producer)
+      .ok_or(ExplorationError::Overflow)?;
+    let offset = checked_index(*position).map_err(|_| ExplorationError::Overflow)?;
+    let request = streams
+      .get(producer)
+      .and_then(|stream| stream.get(offset))
+      .ok_or(ExplorationError::Overflow)?;
+    requests.push(request.clone());
+    *position = position.within_limits_add(1);
+  }
+
+  Ok(requests)
 }
 
 fn explore<C>(
@@ -103,17 +118,15 @@ fn explore<C>(
 }
 
 fn next_order(order: &mut [u64]) -> Result<Permutation, Never> {
-  let from_pivot = match order
-    .array_windows::<2>()
-    .rposition(|[left, right]| left < right)
-  {
-    Some(position) => match order.get_mut(position..) {
-      Some(tail) => tail,
-      None => return Ok(Permutation::Exhausted),
-    },
-    None => return Ok(Permutation::Exhausted),
-  };
+  let Ok(found) = pivot(order);
 
+  match found {
+    Some(tail) => advance(tail),
+    None => Ok(Permutation::Exhausted),
+  }
+}
+
+fn advance(from_pivot: &mut [u64]) -> Result<Permutation, Never> {
   let (value, tail) = match from_pivot.split_first_mut() {
     Some(parts) => parts,
     None => return Ok(Permutation::Exhausted),
@@ -127,6 +140,16 @@ fn next_order(order: &mut [u64]) -> Result<Permutation, Never> {
   tail.reverse();
 
   Ok(Permutation::Advanced)
+}
+
+fn pivot(order: &mut [u64]) -> Result<Option<&mut [u64]>, Never> {
+  Ok(match order
+    .array_windows::<2>()
+    .rposition(|[left, right]| left < right)
+  {
+    Some(position) => order.get_mut(position..),
+    None => None,
+  })
 }
 
 impl fmt::Display for ExplorationError {

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -150,7 +152,7 @@ impl PreparedMathExpectation {
 
     #[must_use]
     pub(crate) fn retained_bytes(&self) -> usize {
-        std::mem::size_of::<Self>().saturating_add(self.occurrence_id.as_str().len())
+        std::mem::size_of::<Self>().within_limits_add(self.occurrence_id.as_str().len())
     }
 }
 
@@ -225,10 +227,10 @@ impl PreparedMathEvidenceLease {
     ) -> usize {
         expectation
             .retained_bytes()
-            .saturating_add(std::mem::size_of::<
+            .within_limits_add(std::mem::size_of::<
                 Option<Arc<super::PreparedMathNativeProjection>>,
             >())
-            .saturating_add(
+            .within_limits_add(
                 projection.map_or(0, super::PreparedMathNativeProjection::retained_bytes),
             )
     }
@@ -312,7 +314,7 @@ impl PreparedMathTerminalReceipt {
         let mut identifiers = HashMap::new();
         let mut references = HashMap::<&str, usize>::new();
 
-        for node in document.descendants().filter(|node| node.is_element()) {
+        for node in document.descendants().reject(|node| !node.is_element()) {
             if let Some(identifier) = node.attribute("id")
                 && identifiers.insert(identifier, node).is_some()
             {
@@ -335,7 +337,7 @@ impl PreparedMathTerminalReceipt {
 
         for (index, node) in document
             .descendants()
-            .filter(|node| node.is_element())
+            .reject(|node| !node.is_element())
             .enumerate()
         {
             let occurrence_id = {
@@ -363,7 +365,7 @@ impl PreparedMathTerminalReceipt {
                 ));
             }
 
-            emitted[expected_index] = emitted[expected_index].saturating_add(1);
+            emitted[expected_index] = emitted[expected_index].within_limits_add(1);
 
             if emitted[expected_index] > expected.expected_emissions() {
                 return Err(format!(
@@ -423,7 +425,7 @@ impl PreparedMathTerminalReceipt {
                 if node.children().any(|child| child.is_element())
                     || node
                         .ancestors()
-                        .filter(|ancestor| ancestor.is_element())
+                        .reject(|ancestor| !ancestor.is_element())
                         .any(|ancestor| {
                             ancestor.tag_name().namespace() != root.tag_name().namespace()
                                 || matches!(
@@ -443,7 +445,7 @@ impl PreparedMathTerminalReceipt {
 
                 definition
             };
-            let mut children = owner.children().filter(|child| child.is_element());
+            let mut children = owner.children().reject(|child| !child.is_element());
             let projection = children.next().ok_or_else(|| {
                 format!("prepared-math terminal occurrence `{occurrence_id}` has no projection")
             })?;

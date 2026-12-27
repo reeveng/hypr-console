@@ -4,6 +4,7 @@
 //! second sample of every second subband that the filterbank's own sign
 //! pattern asks for.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -72,9 +73,9 @@ pub fn reorder(
 
   let written = reordered
     .iter()
-    .fold(0u32, |count, _| count.saturating_add(1));
+    .fold(0u32, |count, _| count.within_limits_add(1));
 
-  channel.rzero = channel.rzero.max(start.saturating_add(written));
+  channel.rzero = channel.rzero.max(start.within_limits_add(written));
 
   Ok(())
 }
@@ -92,7 +93,7 @@ pub fn antialias(
 
   let sb_rzero = channel.rzero.div_euclid(18);
 
-  channel.rzero = 18u32.saturating_mul(sb_limit.min(sb_rzero.saturating_add(2)).min(32));
+  channel.rzero = 18u32.within_limits_multiply(sb_limit.min(sb_rzero.within_limits_add(2)).min(32));
 
   let Ok(antialias) = computed.antialias();
 
@@ -121,7 +122,7 @@ pub fn hybrid_synthesis(
   samples: &mut Spectrum,
   computed: &Computed,
 ) -> Result<(), Never> {
-  let sb_limit = channel.rzero.saturating_add(17).div_euclid(18);
+  let sb_limit = channel.rzero.within_limits_add(17).div_euclid(18);
 
   let sb_split: u32 = match channel.block_type {
     BlockType::Short => 0,

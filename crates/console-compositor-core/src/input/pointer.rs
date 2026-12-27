@@ -1,6 +1,7 @@
 //! Keep a pointer grab on the surface that received the first button press.
 //! The adapter supplies the surface identity, button code, and press token.
 
+use console_core_iteration::reject::*;
 use super::Press;
 use alloc::collections::BTreeSet;
 use console_core_computer_concepts::{Bit, Equality};
@@ -85,10 +86,7 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
     &mut self,
     request: Request<Origin, Button, Token>,
   ) -> Result<Option<Effect<Button>>, Never> {
-    let Ok(SingleTransition { state, effect }) = Self::handle(core::mem::take(self), request);
-    *self = state;
-
-    Ok(effect)
+    Self::apply_to(self, request)
   }
 
   fn press(
@@ -144,7 +142,7 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
       (Bit::One, Equality::Equal) => Some(Effect::Send(Press::Up)),
       (Bit::Zero, _) | (Bit::One, Equality::Unequal) => None,
     };
-    grab.trigger = grab.trigger.filter(|trigger| trigger.button != button);
+    grab.trigger = grab.trigger.reject(|trigger| trigger.button == button);
     let state = match Bit::from(grab.held.is_empty()) {
       Bit::Zero => Self::Pressed(grab),
       Bit::One => Self::Idle,

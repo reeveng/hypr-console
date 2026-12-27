@@ -12,8 +12,8 @@ use console_core_atomic_writes::{gone, whole_with_folders};
 use console_core_computer_concepts::Equality;
 use console_core_places::{Locations, application_runtime};
 use console_core_state_machine::Never;
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::program_runtime::{
+use console_operating_system::Effect;
+use console_operating_system::program_runtime::{
   self, Clock, Interpreter, Subscribed, Tell,
 };
 use console_program_contract::Event;
@@ -24,7 +24,7 @@ use host::{Host, LocalHost};
 use obs::{LogFiles, Logs};
 
 fn main() -> ExitCode {
-  let Ok(code) = serve(Path::new("/proc")).run(&mut LocalHost::default());
+  let Ok(code) = serve::<LocalHost>(Path::new("/proc")).provide_default().run(&mut ());
 
   code
 }

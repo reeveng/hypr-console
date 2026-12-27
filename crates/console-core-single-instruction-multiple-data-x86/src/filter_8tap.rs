@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use super::FilterTaps;
 use console_core_number_conversion::{fixed_index, index};
 use core::arch::x86_64::*;
@@ -29,7 +30,7 @@ pub(super) fn avx2<const SHIFT: i32>(
   let Ok(source_samples) = fixed_index(source.len());
   let Ok(output_samples) = fixed_index(output.len());
   let available = source_samples
-    .saturating_sub(taps.step.saturating_mul(7))
+    .within_limits_subtract(taps.step.within_limits_multiply(7))
     .min(output_samples);
   let vector_count = available & !15;
   let Ok(packed_coefficients) = pairs(coefficients);
@@ -182,7 +183,7 @@ pub(super) fn avx512<const SHIFT: i32>(
   let Ok(source_samples) = fixed_index(source.len());
   let Ok(output_samples) = fixed_index(output.len());
   let available = source_samples
-    .saturating_sub(taps.step.saturating_mul(7))
+    .within_limits_subtract(taps.step.within_limits_multiply(7))
     .min(output_samples);
   let count = available & !31;
   let Ok(packed_coefficients) = pairs(coefficients);

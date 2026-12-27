@@ -33,6 +33,7 @@
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 extern crate alloc;
 
 #[cfg(not(any(feature = "std", test)))]
@@ -217,8 +218,8 @@ pub fn decoded_in_bands(
 fn inside(kept: Rectangle<u32>, canvas: Size<u32>) -> Result<Rectangle<u32>, Never> {
   let x = kept.origin.x.min(canvas.width);
   let y = kept.origin.y.min(canvas.height);
-  let width = kept.size.width.min(canvas.width.saturating_sub(x));
-  let height = kept.size.height.min(canvas.height.saturating_sub(y));
+  let width = kept.size.width.min(canvas.width.within_limits_subtract(x));
+  let height = kept.size.height.min(canvas.height.within_limits_subtract(y));
 
   Ok(Rectangle {
     origin: Point { x, y },
@@ -232,9 +233,9 @@ fn cropped(
   receiver: &mut dyn Receiver,
 ) -> Result<(), Never> {
   let (canvas, kept) = cut;
-  let Ok(line) = index(u64::from(canvas.width).saturating_mul(RGBA));
-  let Ok(left) = index(u64::from(kept.origin.x).saturating_mul(RGBA));
-  let Ok(wide) = index(u64::from(kept.size.width).saturating_mul(RGBA));
+  let Ok(line) = index(u64::from(canvas.width).within_limits_multiply(RGBA));
+  let Ok(left) = index(u64::from(kept.origin.x).within_limits_multiply(RGBA));
+  let Ok(wide) = index(u64::from(kept.size.width).within_limits_multiply(RGBA));
   let Ok(top) = index(kept.origin.y);
   let Ok(tall) = index(kept.size.height);
 
@@ -276,13 +277,13 @@ fn whole(found: &Found<'_>, spread: Spread<'_>) -> Result<Vec<u8>, WebpError> {
 fn affordable(sizes: (Size<u32>, Size<u32>)) -> Result<(), WebpError> {
   let (canvas, frame) = sizes;
   let painted = u64::from(canvas.width)
-    .saturating_mul(u64::from(canvas.height))
-    .saturating_mul(RGBA);
+    .within_limits_multiply(u64::from(canvas.height))
+    .within_limits_multiply(RGBA);
   let decoded = u64::from(frame.width)
-    .saturating_mul(u64::from(frame.height))
-    .saturating_mul(ARGB);
+    .within_limits_multiply(u64::from(frame.height))
+    .within_limits_multiply(ARGB);
 
-  match painted.saturating_add(decoded).cmp(&MOST_BYTES) {
+  match painted.within_limits_add(decoded).cmp(&MOST_BYTES) {
     Ordering::Less | Ordering::Equal => Ok(()),
     Ordering::Greater => Err(WebpError::TooLarge),
   }
@@ -298,14 +299,14 @@ fn affordable(sizes: (Size<u32>, Size<u32>)) -> Result<(), WebpError> {
 fn reserve_to<T>(storage: &mut Vec<T>, count: u64) -> Result<(), WebpError> {
   let Ok(bytes_per_item) = fitted::<_, u64>(core::mem::size_of::<T>());
 
-  match count.saturating_mul(bytes_per_item.max(1)).cmp(&MOST_BYTES) {
+  match count.within_limits_multiply(bytes_per_item.max(1)).cmp(&MOST_BYTES) {
     Ordering::Greater => return Err(WebpError::TooLarge),
     Ordering::Less | Ordering::Equal => {}
   }
 
   let Ok(needed) = index(count);
   storage
-    .try_reserve_exact(needed.saturating_sub(storage.len()))
+    .try_reserve_exact(needed.within_limits_subtract(storage.len()))
     .map_err(|_could_not_reserve| WebpError::TooLarge)
 }
 
@@ -323,7 +324,7 @@ fn resized<T: Clone>(storage: &mut Vec<T>, count: u64, element: T) -> Result<(),
   storage.truncate(needed);
   storage.extend(core::iter::repeat_n(
     element,
-    needed.saturating_sub(storage.len()),
+    needed.within_limits_subtract(storage.len()),
   ));
 
   Ok(())
@@ -338,8 +339,8 @@ fn filled<T: Clone>(count: u64, element: T) -> Result<Vec<T>, WebpError> {
 
 fn painted(canvas: Size<u32>, image: &Image<'_>, pixels: &[u32]) -> Result<Vec<u8>, WebpError> {
   let area = u64::from(canvas.width)
-    .saturating_mul(u64::from(canvas.height))
-    .saturating_mul(RGBA);
+    .within_limits_multiply(u64::from(canvas.height))
+    .within_limits_multiply(RGBA);
 
   let mut rgba = filled(area, 0u8)?;
   let Ok(coverage) = image.coverage(canvas);
@@ -355,7 +356,7 @@ fn painted(canvas: Size<u32>, image: &Image<'_>, pixels: &[u32]) -> Result<Vec<u
     CanvasCoverage::PlacedFrame => {}
   }
 
-  let Ok(line) = index(u64::from(canvas.width).saturating_mul(RGBA));
+  let Ok(line) = index(u64::from(canvas.width).within_limits_multiply(RGBA));
   let Ok(width) = index(image.size.width);
   let Ok(left) = index(image.place.x);
   let Ok(top) = index(image.place.y);
@@ -382,11 +383,11 @@ fn placed(canvas: Size<u32>, image: &Image<'_>, frame: Vec<u8>) -> Result<Vec<u8
   }
 
   let area = u64::from(canvas.width)
-    .saturating_mul(u64::from(canvas.height))
-    .saturating_mul(RGBA);
-  let Ok(line) = index(u64::from(canvas.width).saturating_mul(RGBA));
-  let Ok(frame_line) = index(u64::from(image.size.width).saturating_mul(RGBA));
-  let Ok(left) = index(u64::from(image.place.x).saturating_mul(RGBA));
+    .within_limits_multiply(u64::from(canvas.height))
+    .within_limits_multiply(RGBA);
+  let Ok(line) = index(u64::from(canvas.width).within_limits_multiply(RGBA));
+  let Ok(frame_line) = index(u64::from(image.size.width).within_limits_multiply(RGBA));
+  let Ok(left) = index(u64::from(image.place.x).within_limits_multiply(RGBA));
   let Ok(top) = index(image.place.y);
 
   let mut rgba = filled(area, 0u8)?;
@@ -414,11 +415,12 @@ fn placed(canvas: Size<u32>, image: &Image<'_>, frame: Vec<u8>) -> Result<Vec<u8
 
 #[cfg(test)]
 mod allocation_tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
   fn the_limit_counts_bytes_before_reserving_elements() {
-    let count = MOST_BYTES.wrapping_div(4).saturating_add(1);
+    let count = MOST_BYTES.wrapping_div(4).within_limits_add(1);
 
     assert_eq!(reserved::<u32>(count), Err(WebpError::TooLarge));
   }

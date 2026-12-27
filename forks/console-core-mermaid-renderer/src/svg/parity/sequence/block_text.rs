@@ -340,6 +340,7 @@ fn block_text_dy(index: usize, margin: f64, font_size: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::resources::{OperationWorkMeter, RenderResourcePolicy};
     use std::cell::RefCell;
@@ -440,7 +441,7 @@ mod tests {
                         let document = crate::xml_dom::Document::parse(&svg).unwrap();
                         let rows: Vec<_> = document
                             .descendants()
-                            .filter(|n| n.has_tag_name("text"))
+                            .reject(|n| !n.has_tag_name("text"))
                             .collect();
                         let ys: Vec<_> = rows.iter().map(|n| n.attribute("y").unwrap()).collect();
                         let expected = if margin > 0.0 {

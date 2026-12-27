@@ -6,6 +6,7 @@
 //! those opaque rectangles by horizontal band lets the ground fill skip the
 //! covered spans without changing a single output pixel.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_geometry::{Point, Size};
@@ -85,7 +86,7 @@ impl OpaqueCover {
         match self.rects.get_mut(slot) {
           Some(cell) => {
             *cell = rect;
-            self.count = self.count.saturating_add(1);
+            self.count = self.count.within_limits_add(1);
           }
           None => {}
         }
@@ -259,7 +260,7 @@ pub(crate) fn visible_spans_bounded<const IN_CAP: usize, const OUT_CAP: usize>(
         match clipped.get_mut(slot) {
           Some(cell) => {
             *cell = Span { start, end };
-            clipped_count = clipped_count.saturating_add(1);
+            clipped_count = clipped_count.within_limits_add(1);
           }
           None => {}
         }
@@ -336,7 +337,7 @@ fn insert_span_sorted(spans: &mut [Span], step: u32) -> Result<(), Never> {
   let mut pos = step;
 
   for _ in 0..step {
-    let prev = pos.saturating_sub(1);
+    let prev = pos.within_limits_subtract(1);
     let Ok(prev_slot) = index(prev);
     let prev_span = match spans.get(prev_slot) {
       Some(value) => *value,
@@ -381,7 +382,7 @@ fn push_span<const OUT_CAP: usize>(
       match list.spans.get_mut(slot) {
         Some(cell) => {
           *cell = span;
-          list.count = list.count.saturating_add(1);
+          list.count = list.count.within_limits_add(1);
         }
         None => {}
       }
@@ -457,7 +458,7 @@ fn push_y(list: &mut YBreakpoints, y: u32) -> Result<(), Never> {
       match list.ys.get_mut(slot) {
         Some(cell) => {
           *cell = y;
-          list.count = list.count.saturating_add(1);
+          list.count = list.count.within_limits_add(1);
         }
         None => {}
       }
@@ -483,7 +484,7 @@ fn keep_distinct(sorted: &mut [u32], sample: DedupSample) -> Result<u32, Never> 
       match sorted.get_mut(write_slot) {
         Some(cell) => {
           *cell = sample.current;
-          Ok(sample.write.saturating_add(1))
+          Ok(sample.write.within_limits_add(1))
         }
         None => Ok(sample.write),
       }
@@ -503,7 +504,7 @@ fn dedup_u32(sorted: &mut [u32]) -> Result<u32, Never> {
 
   for read in 1..len {
     let Ok(read_slot) = index(read);
-    let Ok(prev_slot) = index(write.saturating_sub(1));
+    let Ok(prev_slot) = index(write.within_limits_subtract(1));
     let pair = (
       sorted.get(read_slot).copied(),
       sorted.get(prev_slot).copied(),
@@ -552,7 +553,7 @@ pub(crate) fn active_x_spans(
               start: rect.left,
               end: rect.right,
             };
-            count = count.saturating_add(1);
+            count = count.within_limits_add(1);
           }
           None => {}
         }

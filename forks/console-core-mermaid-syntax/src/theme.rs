@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::MermaidConfig;
 use crate::presentation::SourcePresentationConfig;
 use crate::theme_color::{self, ColorAdjustment, ColorError};
@@ -605,7 +606,7 @@ impl ThemeProgram {
     fn variable_dependencies(self) -> impl Iterator<Item = &'static ThemeVariableDependency> {
         THEME_VARIABLE_DEPENDENCIES
             .iter()
-            .filter(move |dependency| dependency.scope.includes(self.id))
+            .reject(move |dependency| !dependency.scope.includes(self.id))
     }
 
     #[must_use]
@@ -677,7 +678,7 @@ impl ThemeProgram {
 
 
         raw.into_iter()
-            .filter(|(_, value)| !value.is_null())
+            .reject(|(_, value)| value.is_null())
             .collect()
     }
 
@@ -933,7 +934,7 @@ fn propagate_standard_color_scale_ownership(config: &mut SourcePresentationConfi
 fn get_truthy_string(map: &Map<String, Value>, key: &str) -> Option<String> {
     map.get(key)
         .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .map(|s| s.to_string())
 }
 
@@ -1702,7 +1703,7 @@ fn calculated_or_fallback_value(
 ) -> Value {
     match (explicit
         .get(key)
-        .filter(|value| is_js_truthy(value))
+        .reject(|value| !is_js_truthy(value))
         .cloned(), fallback) {
         (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
         (::core::option::Option::None, alternate) => alternate,
@@ -1988,7 +1989,7 @@ pub(crate) fn apply_theme_defaults(
         let explicit_dependency_variables = program
             .variable_dependencies()
             .flat_map(|dependency| [dependency.source, dependency.target])
-            .filter_map(|variable| {
+            .flat_map(|variable| {
                 explicit
                     .get(variable)
                     .map(|value| (variable, is_js_truthy(value)))
@@ -2845,6 +2846,7 @@ fn calculate_default_theme_variables(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use serde_json::json;
 
@@ -2885,7 +2887,7 @@ mod tests {
         for theme in MermaidThemeId::ALL
             .iter()
             .copied()
-            .filter(|theme| ThemeProgram::resolve(*theme).staged_program().is_none())
+            .reject(|theme| ThemeProgram::resolve(*theme).staged_program().is_some())
         {
             let unrelated = "retained host data ".repeat(8_192);
             let raw = SourcePresentationConfig::from_value(json!({
@@ -2915,7 +2917,7 @@ mod tests {
         for theme in MermaidThemeId::ALL
             .iter()
             .copied()
-            .filter(|theme| ThemeProgram::resolve(*theme).staged_program().is_none())
+            .reject(|theme| ThemeProgram::resolve(*theme).staged_program().is_some())
         {
             let original = SourcePresentationConfig::from_value(json!({
                 "theme": theme.as_str(),
@@ -2953,7 +2955,7 @@ mod tests {
         for theme in MermaidThemeId::ALL
             .iter()
             .copied()
-            .filter(|theme| ThemeProgram::resolve(*theme).staged_program().is_none())
+            .reject(|theme| ThemeProgram::resolve(*theme).staged_program().is_some())
         {
             let mut config = SourcePresentationConfig::from_value(json!({
                 "theme": theme.as_str(),
@@ -3250,7 +3252,7 @@ mod tests {
             apply_theme_defaults(&mut baseline).unwrap();
             let generated = theme_variables_map(baseline.as_config());
             for (variable, value) in &generated {
-                let Some(nested) = value.as_object().filter(|value| value.len() > 1) else {
+                let Some(nested) = value.as_object().reject(|value| !(value.len() > 1)) else {
                     continue;
                 };
                 let first = nested.keys().next().unwrap();
@@ -5022,7 +5024,7 @@ Alice->>Bob: Hello
                     .as_object()
                     .unwrap()
                     .iter()
-                    .filter(|(_, value)| !value.is_null())
+                    .reject(|(_, value)| value.is_null())
                     .map(|(key, value)| (key.clone(), value.clone())),
             );
             assert_eq!(
@@ -5933,7 +5935,7 @@ flowchart TD
         for theme in MermaidThemeId::ALL
             .iter()
             .copied()
-            .filter(|theme| ThemeProgram::resolve(*theme).staged_program().is_none())
+            .reject(|theme| ThemeProgram::resolve(*theme).staged_program().is_some())
         {
             let binding = merman_model::presentation::ThemeCompatibilityRecipe::try_new(
                 [0x6b; 32],

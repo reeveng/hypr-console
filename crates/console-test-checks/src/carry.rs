@@ -27,37 +27,54 @@ fn carry_here(stage: &mut Here) -> CheckResult {
 }
 
 fn carry_there(stage: &mut Device) -> CheckResult {
-  something_open(stage)?;
+  let shifted = carry_out(stage)?;
 
+  carry_back(stage, &shifted)
+}
+
+struct Shifted {
+  where_: String,
+  set_out: i64,
+  there: String,
+  arrived: i64,
+}
+
+fn carry_out(stage: &mut Device) -> Result<Shifted, console_test_stages::checking::Why> {
+  let () = something_open(stage)?;
   let Ok(where_) = stage.workspace();
   let Ok(set_out) = stage.windows_here();
-
-  stage.trigger("l2", TriggerTravel(1.0))?;
-  stage.trigger("r2", TriggerTravel(1.0))?;
-
+  let () = stage.trigger("l2", TriggerTravel(1.0))?;
+  let () = stage.trigger("r2", TriggerTravel(1.0))?;
   let Ok(()) = stage.press("r1");
-
-  stage.trigger("r2", TriggerTravel(0.0))?;
-  stage.trigger("l2", TriggerTravel(0.0))?;
-
+  let () = stage.trigger("r2", TriggerTravel(0.0))?;
+  let () = stage.trigger("l2", TriggerTravel(0.0))?;
   let Ok(_) = stage.changed(Device::workspace, &where_, PATIENCE);
   let Ok(there) = stage.workspace();
   let Ok(arrived) = stage.windows_here();
 
-  stage.trigger("l2", TriggerTravel(1.0))?;
-  stage.trigger("r2", TriggerTravel(1.0))?;
+  Ok(Shifted {
+    where_,
+    set_out,
+    there,
+    arrived,
+  })
+}
 
+fn carry_back(stage: &mut Device, shifted: &Shifted) -> CheckResult {
+  let () = stage.trigger("l2", TriggerTravel(1.0))?;
+  let () = stage.trigger("r2", TriggerTravel(1.0))?;
   let Ok(()) = stage.press("l1");
+  let () = stage.trigger("r2", TriggerTravel(0.0))?;
+  let () = stage.trigger("l2", TriggerTravel(0.0))?;
+  let Ok(_) = stage.changed(Device::workspace, &shifted.there, PATIENCE);
+  let () = not_same(&shifted.there, &shifted.where_, || "it did not move".to_string())?;
 
-  stage.trigger("r2", TriggerTravel(0.0))?;
-  stage.trigger("l2", TriggerTravel(0.0))?;
-
-  let Ok(_) = stage.changed(Device::workspace, &there, PATIENCE);
-
-  not_same(&there, &where_, || "it did not move".to_string())?;
-
-  same(&arrived, &set_out, || {
-    format!("{set_out} window(s) set out and {arrived} arrived")
+  same(&shifted.arrived, &shifted.set_out, || {
+    format!(
+      "{set_out} window(s) set out and {arrived} arrived",
+      set_out = shifted.set_out,
+      arrived = shifted.arrived
+    )
   })
 }
 
@@ -82,25 +99,28 @@ fn chord_here(stage: &mut Here, (second, carrying): (f64, Payload)) -> CheckResu
 }
 
 fn half_there(stage: &mut Device) -> CheckResult {
-  something_open(stage)?;
-
+  let () = something_open(stage)?;
   let Ok(where_) = stage.workspace();
-
-  stage.trigger("l2", TriggerTravel(1.0))?;
-  stage.trigger("r2", TriggerTravel(0.4))?;
-
+  let () = stage.trigger("l2", TriggerTravel(1.0))?;
+  let () = stage.trigger("r2", TriggerTravel(0.4))?;
   let Ok(()) = stage.press("r1");
-
-  stage.trigger("r2", TriggerTravel(0.0))?;
-  stage.trigger("l2", TriggerTravel(0.0))?;
-
+  let () = stage.trigger("r2", TriggerTravel(0.0))?;
+  let () = stage.trigger("l2", TriggerTravel(0.0))?;
   let Ok(moved) = stage.changed(Device::workspace, &where_, PATIENCE);
   let Ok(there) = stage.workspace();
   let Ok(came) = stage.windows_here();
   let Ok(()) = stage.press("l1");
   let Ok(_) = stage.changed(Device::workspace, &there, PATIENCE);
 
-  happened(moved, || {
+  half_landed(moved, &where_, came)
+}
+
+fn half_landed(
+  moved: console_test_stages::device::Outcome,
+  where_: &str,
+  came: i64,
+) -> CheckResult {
+  let () = happened(moved, || {
     format!("a half pull left us on {where_}, and it should move")
   })?;
 

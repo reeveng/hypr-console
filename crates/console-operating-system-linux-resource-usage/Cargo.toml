@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-program-lifetime.workspace = true
 console-operating-system-battery.workspace = true
 console-resource-usage.workspace = true
@@ -19,7 +21,7 @@ console-core-places.workspace = true
 console-response-times.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-battery-linux.workspace = true
+console-operating-system-linux-battery.workspace = true
 console-operating-system-resource-usage.workspace = true
 console-core-computer-concepts.workspace = true
 

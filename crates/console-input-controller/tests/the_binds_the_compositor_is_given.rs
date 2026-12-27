@@ -12,6 +12,8 @@
 //! The `button-contract.md` note in Orbit is the argument for the move and what
 //! it costs.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::error::Error;
 
 use console_core_never::Never;
@@ -67,9 +69,7 @@ fn super_enter_invokes_the_directory_aware_terminal_launcher() -> Result<(), Fai
   Ok(())
 }
 
-#[test]
-fn a_named_special_workspace_uses_the_same_action_for_keys_and_the_controller()
--> Result<(), Failure> {
+fn named_tasks() -> Result<Tasks, Failure> {
   let read = Tasks::read(
     r#"
 [jobs]
@@ -78,11 +78,23 @@ special-workspace-notes = ["keyboard: super + alt + u", "pad: r2 + y"]
 "#,
   );
   let tasks = read?;
+  Ok(tasks)
+}
+
+#[test]
+fn named_workspaces_survive_a_round_trip() -> Result<(), Failure> {
+  let tasks = named_tasks()?;
   let Ok(saved) = tasks.serialize();
   let reread = Tasks::read(&saved);
   let persisted = reread?;
   assert_eq!(persisted, tasks);
 
+  Ok(())
+}
+
+#[test]
+fn keyboard_shortcuts_quote_named_workspaces() -> Result<(), Failure> {
+  let tasks = named_tasks()?;
   let Ok(table) = Table::of(&tasks);
   let Ok(bindings) = desired_binds(&table);
   let Ok(program) = console_core_internal_programs::InternalProgram::Compositor.path();
@@ -99,6 +111,14 @@ special-workspace-notes = ["keyboard: super + alt + u", "pad: r2 + y"]
   assert_eq!(notes.repeats, RepeatMode::Once);
   assert_eq!(notes.locked, LockBehavior::Unlocked);
 
+  Ok(())
+}
+
+#[test]
+fn pad_opens_notes_on_press_only() -> Result<(), Failure> {
+  let tasks = named_tasks()?;
+  let Ok(table) = Table::of(&tasks);
+  let Ok(program) = console_core_internal_programs::InternalProgram::Compositor.path();
   let Ok(button) = table.what(Input::Pad, &["r2"], "y", Mode::Desktop);
   let job = button.ok_or("the controller shortcut should be available");
   let selected = job?;
@@ -107,7 +127,7 @@ special-workspace-notes = ["keyboard: super + alt + u", "pad: r2 + y"]
   assert_eq!(
     action,
     Some(Effect::Run(vec![
-      program.to_owned(),
+      program.to_string(),
       "special-workspace".to_owned(),
       "notes".to_owned()
     ]))
@@ -245,36 +265,65 @@ fn dedicated_laptop_keys_run_their_actions_once_per_press() -> Result<(), Failur
 #[test]
 fn tiled_windows_use_physical_keys_for_swapping_resizing_and_stacking() -> Result<(), Failure> {
   let Ok(every) = unmoved();
-  let swap = on(&every, &["super", "shift"], "j")?;
-  let resize = on(&every, &["super", "ctrl"], "k")?;
-  let above_left = on(&every, &["super", "shift"], "u")?;
-  let above_right = on(&every, &["super", "shift"], "i")?;
-  let below_left = on(&every, &["super", "shift"], "n")?;
-  let below_right = on(&every, &["super", "shift"], "m")?;
-  let root = on(&every, &["super", "shift"], "backspace")?;
-  let split = on(&every, &["super", "shift"], "enter")?;
+  let cases = tile_binds(&every)?;
 
-  for (bind, dispatched, repeating) in [
-    (
-      swap,
-      "window.swap({ direction = 'down' })",
-      RepeatMode::Once,
-    ),
-    (
-      resize,
-      "window.resize({ x = 0, y = -32, relative = true })",
-      RepeatMode::WhileHeld,
-    ),
-    (
-      above_left,
-      "console-compositor tile-place left above",
-      RepeatMode::Once,
-    ),
-    (
-      above_right,
-      "console-compositor tile-place right above",
-      RepeatMode::Once,
-    ),
+  for (bind, dispatched, repeating) in cases {
+    let Ok(script) = bind.bind_command();
+    assert!(bind.keys.contains("code:"));
+    assert!(script.to_string().contains(dispatched));
+    assert_eq!(bind.repeats, repeating);
+  }
+
+  Ok(())
+}
+
+fn tile_binds(
+  every: &[KeyBinding],
+) -> Result<Vec<(&KeyBinding, &'static str, RepeatMode)>, Failure> {
+  let swap = on(every, &["super", "shift"], "j")?;
+  let resize = on(every, &["super", "ctrl"], "k")?;
+  let above_left = on(every, &["super", "shift"], "u")?;
+  let above_right = on(every, &["super", "shift"], "i")?;
+  let rest = tile_binds_rest(every)?;
+
+  Ok(
+    vec![
+      (
+        swap,
+        "window.swap({ direction = 'down' })",
+        RepeatMode::Once,
+      ),
+      (
+        resize,
+        "window.resize({ x = 0, y = -32, relative = true })",
+        RepeatMode::WhileHeld,
+      ),
+      (
+        above_left,
+        "console-compositor tile-place left above",
+        RepeatMode::Once,
+      ),
+      (
+        above_right,
+        "console-compositor tile-place right above",
+        RepeatMode::Once,
+      ),
+    ]
+    .into_iter()
+    .chain(rest)
+    .collect(),
+  )
+}
+
+fn tile_binds_rest(
+  every: &[KeyBinding],
+) -> Result<Vec<(&KeyBinding, &'static str, RepeatMode)>, Failure> {
+  let below_left = on(every, &["super", "shift"], "n")?;
+  let below_right = on(every, &["super", "shift"], "m")?;
+  let root = on(every, &["super", "shift"], "backspace")?;
+  let split = on(every, &["super", "shift"], "enter")?;
+
+  Ok(vec![
     (
       below_left,
       "console-compositor tile-place left below",
@@ -287,14 +336,7 @@ fn tiled_windows_use_physical_keys_for_swapping_resizing_and_stacking() -> Resul
     ),
     (root, "layout('movetoroot')", RepeatMode::Once),
     (split, "layout('togglesplit')", RepeatMode::Once),
-  ] {
-    let Ok(script) = bind.bind_command();
-    assert!(bind.keys.contains("code:"));
-    assert!(script.to_string().contains(dispatched));
-    assert_eq!(bind.repeats, repeating);
-  }
-
-  Ok(())
+  ])
 }
 
 #[test]
@@ -357,7 +399,7 @@ fn every_key_in_the_table_is_one_the_compositor_can_be_told_about() {
   let mut asked: u32 = 0;
 
   for job in JOBS.iter() {
-    for (_, held, pressed) in job.bound.iter().filter(|(on, _, _)| *on == Input::Keyboard) {
+    for (_, held, pressed) in job.bound.iter().reject(|(on, _, _)| *on != Input::Keyboard) {
       let held_2: Vec<String> = held.iter().map(|word| (*word).to_string()).collect();
 
       assert_ne!(
@@ -367,7 +409,7 @@ fn every_key_in_the_table_is_one_the_compositor_can_be_told_about() {
         job.slug
       );
 
-      asked = asked.saturating_add(1);
+      asked = asked.within_limits_add(1);
     }
   }
 
@@ -419,9 +461,25 @@ fn the_windows_are_reached_on_the_arrows_and_on_hjkl() -> Result<(), Failure> {
     );
   }
 
-  for (arrow, letter, direction) in [("left", "h", "left"), ("right", "l", "right")] {
-    let by_arrow = on(&every, &["super", "shift"], arrow)?;
+  Ok(())
+}
+
+#[test]
+fn shifted_arrows_carry_windows_and_shifted_letters_swap_tiles() -> Result<(), Failure> {
+  use console_compositor::{Action, Carrying, WorkspaceTarget};
+
+  let Ok(every) = unmoved();
+
+  for (direction, letter, offset) in [("left", "h", -1), ("right", "l", 1)] {
+    let by_arrow = on(&every, &["super", "shift"], direction)?;
     let by_letter = on(&every, &["super", "shift"], letter)?;
+    assert_eq!(
+      by_arrow.action,
+      BindingAction::Dispatch(Action::MoveWorkspace {
+        target: WorkspaceTarget::Relative(offset),
+        carrying: Carrying::Window,
+      })
+    );
     let Ok(swap) = by_letter.bind_command();
     assert!(by_arrow.about.starts_with("carry-"));
     assert!(

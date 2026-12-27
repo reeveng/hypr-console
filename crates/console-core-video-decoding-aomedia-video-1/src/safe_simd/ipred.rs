@@ -9,6 +9,7 @@
 //! - Vertical prediction (copy top row)
 //! - Horizontal prediction (fill from left pixels)
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::src::ipred::{EdgeFilter, EdgeUpsampling, PredictionEdge, filter_edge, upsample_edge};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
@@ -1174,7 +1175,7 @@ fn ipred_paeth_8bpc_avx512_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let checked_value = predictor_get(
         topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
@@ -1324,7 +1325,7 @@ fn ipred_smooth_8bpc_avx512_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let checked_value = predictor_get(
         topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
@@ -1478,7 +1479,7 @@ fn ipred_smooth_v_8bpc_avx512_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let checked_value = predictor_get(
         topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
@@ -1610,7 +1611,7 @@ fn ipred_smooth_h_8bpc_avx512_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let checked_value = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
         .ok_or(Rav1dError::EINVAL)?;
       let wh_bytes = loadu_128!(checked_value, [u8; 16]);
@@ -1717,7 +1718,7 @@ fn ipred_paeth_8bpc_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
       let Ok(top_bytes) = partial_simd::mm_loadl_epi64({
         let array_window = {
           let checked_value_25 = predictor_get(
@@ -1905,7 +1906,7 @@ fn ipred_smooth_8bpc_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
       let Ok(top_bytes) = partial_simd::mm_loadl_epi64({
         let array_window = {
           let checked_value_25 = predictor_get(
@@ -2091,7 +2092,7 @@ fn ipred_smooth_v_8bpc_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
       let Ok(top_bytes) = partial_simd::mm_loadl_epi64({
         let array_window = {
           let checked_value_25 = predictor_get(
@@ -2248,7 +2249,7 @@ fn ipred_smooth_h_8bpc_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
       let Ok(w_h_bytes) = partial_simd::mm_loadl_epi64({
         let array_window = {
           let checked_value_25 = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(8)).0)
@@ -2866,10 +2867,10 @@ fn ipred_z1_8bpc_inner(
     match base_inc {
       1 => {
         let source_remaining = max_base_x
-          .saturating_sub(base0.wrapping_add(x))
-          .saturating_sub(1);
+          .within_limits_subtract(base0.wrapping_add(x))
+          .within_limits_subtract(1);
         let group_count = width
-          .saturating_sub(x)
+          .within_limits_subtract(x)
           .min(source_remaining)
           .wrapping_div(16);
 
@@ -3251,7 +3252,7 @@ fn ipred_z1_8bpc_v4x_inner(
         );
         let mut x = 0u64;
 
-        for _ in 0..width.saturating_sub(x).div_ceil(32) {
+        for _ in 0..width.within_limits_subtract(x).div_ceil(32) {
           let xbase = _mm512_set1_epi8(
             match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(
               x.min(127),
@@ -3783,7 +3784,7 @@ fn ipred_z2_8bpc_inner(
 
     match base_inc_x {
       1 => {
-        'inner_while_2: for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+        'inner_while_2: for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
           let ::core::result::Result::Ok(base_x) =
             ::console_core_number_conversion::fitted::<_, u64>({
               let ::core::result::Result::Ok(explicit_position) =
@@ -4378,7 +4379,7 @@ fn ipred_z2_8bpc_v4x_inner(
         let frac_vec = _mm512_set1_epi16(frac_x);
         let inv_frac_vec = _mm512_set1_epi16(inv_frac_x);
 
-        'inner_while_2: for _ in 0..width.saturating_sub(x).wrapping_div(32) {
+        'inner_while_2: for _ in 0..width.within_limits_subtract(x).wrapping_div(32) {
           let base_x = i32::wrapping_add(
             base_x0,
             match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(x) {
@@ -5021,7 +5022,7 @@ fn ipred_z3_8bpc_v4x_inner(
 
         let mut y = 0u64;
 
-        for _ in 0..height.saturating_sub(y).div_ceil(32) {
+        for _ in 0..height.within_limits_subtract(y).div_ceil(32) {
           let ybase = _mm512_set1_epi8(
             match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(
               y.min(127),
@@ -5299,7 +5300,7 @@ fn ipred_v_16bpc_inner(
     );
     let mut x = 0u64;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value =
         predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(32)).0)
@@ -5320,7 +5321,7 @@ fn ipred_v_16bpc_inner(
       let ::core::result::Result::Ok(()) = advance_predictor_position(16, &mut x);
     }
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value_3 =
         predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(16)).0)
@@ -5477,7 +5478,7 @@ fn ipred_v_16bpc_avx512_inner(
     );
     let mut x = 0u64;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(32) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(32) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value =
         predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(64)).0)
@@ -5498,7 +5499,7 @@ fn ipred_v_16bpc_avx512_inner(
       let ::core::result::Result::Ok(()) = advance_predictor_position(32, &mut x);
     }
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value_3 =
         predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(32)).0)
@@ -5519,7 +5520,7 @@ fn ipred_v_16bpc_avx512_inner(
       let ::core::result::Result::Ok(()) = advance_predictor_position(16, &mut x);
     }
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value_5 =
         predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(16)).0)
@@ -6025,7 +6026,7 @@ fn ipred_paeth_16bpc_avx512_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let top_byte_off = (Wrapping(tl_off)
         + Wrapping((Wrapping((Wrapping(x) + Wrapping(1)).0) * Wrapping(2)).0))
       .0;
@@ -6210,7 +6211,7 @@ fn ipred_smooth_16bpc_avx512_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let top_byte_off = (Wrapping(tl_off)
         + Wrapping((Wrapping((Wrapping(x) + Wrapping(1)).0) * Wrapping(2)).0))
       .0;
@@ -6393,7 +6394,7 @@ fn ipred_smooth_v_16bpc_avx512_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let top_byte_off = (Wrapping(tl_off)
         + Wrapping((Wrapping((Wrapping(x) + Wrapping(1)).0) * Wrapping(2)).0))
       .0;
@@ -6563,7 +6564,7 @@ fn ipred_smooth_h_16bpc_avx512_inner(
 
     let mut x = 0;
 
-    for _ in 0..width.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..width.within_limits_subtract(x).wrapping_div(16) {
       let checked_value = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
         .ok_or(Rav1dError::EINVAL)?;
       let wh_bytes = loadu_128!(checked_value, [u8; 16]);
@@ -7514,10 +7515,10 @@ fn ipred_z1_16bpc_inner(
     match base_inc {
       1 => {
         let source_remaining = max_base_x
-          .saturating_sub(base0.wrapping_add(x))
-          .saturating_sub(1);
+          .within_limits_subtract(base0.wrapping_add(x))
+          .within_limits_subtract(1);
         let group_count = width
-          .saturating_sub(x)
+          .within_limits_subtract(x)
           .min(source_remaining)
           .wrapping_div(8);
 
@@ -8606,7 +8607,7 @@ fn ipred_z2_16bpc_inner(
 
     match base_inc_x {
       1 => {
-        'inner_while_2: for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+        'inner_while_2: for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
           let ::core::result::Result::Ok(base_x) =
             ::console_core_number_conversion::fitted::<_, u64>({
               let ::core::result::Result::Ok(explicit_position) =
@@ -9795,7 +9796,7 @@ fn cfl_pred_8bpc_inner(
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         let mut x = 0;
 
-        for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+        for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
           let checked_value = predictor_get(
             ac,
             (Wrapping(ac_off) + Wrapping(x)).0
@@ -9922,7 +9923,7 @@ fn cfl_pred_16bpc_inner(
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         let mut x = 0;
 
-        for _ in 0..width.saturating_sub(x).wrapping_div(8) {
+        for _ in 0..width.within_limits_subtract(x).wrapping_div(8) {
           let checked_value = predictor_get(
             ac,
             (Wrapping(ac_off) + Wrapping(x)).0
@@ -11063,7 +11064,7 @@ fn cfl_ac_420_8bpc_inner(
 
     let mut x = 0;
 
-    for _ in 0..active_w.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..active_w.within_limits_subtract(x).wrapping_div(16) {
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value = predictor_get(
@@ -11156,7 +11157,7 @@ fn cfl_ac_420_8bpc_inner(
       let ::core::result::Result::Ok(()) = advance_predictor_position(16, &mut x);
     }
 
-    for _ in 0..active_w.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..active_w.within_limits_subtract(x).wrapping_div(8) {
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value_4 = predictor_get(
@@ -11421,7 +11422,7 @@ fn cfl_ac_420_8bpc_inner(
     let mut acc = _mm256_setzero_si256();
     let mut i = 0;
 
-    for _ in 0..n.saturating_sub(i).wrapping_div(16) {
+    for _ in 0..n.within_limits_subtract(i).wrapping_div(16) {
       let checked_value_12 =
         predictor_get(&*ac, i..(Wrapping(i) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let checked_value_22 = <&[i16; 16]>::try_from(checked_value_12)
@@ -11463,7 +11464,7 @@ fn cfl_ac_420_8bpc_inner(
     let mean_v = _mm256_set1_epi16(mean);
     let mut i = 0;
 
-    for _ in 0..n.saturating_sub(i).wrapping_div(16) {
+    for _ in 0..n.within_limits_subtract(i).wrapping_div(16) {
       let checked_value_13 =
         predictor_get(&*ac, i..(Wrapping(i) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let checked_value_23 = <&[i16; 16]>::try_from(checked_value_13)
@@ -11528,7 +11529,7 @@ fn cfl_ac_422_8bpc_inner(
 
     let mut x = 0;
 
-    for _ in 0..active_w.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..active_w.within_limits_subtract(x).wrapping_div(16) {
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value = predictor_get(
@@ -11589,7 +11590,7 @@ fn cfl_ac_422_8bpc_inner(
       let ::core::result::Result::Ok(()) = advance_predictor_position(16, &mut x);
     }
 
-    for _ in 0..active_w.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..active_w.within_limits_subtract(x).wrapping_div(8) {
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value_3 = predictor_get(
@@ -11782,7 +11783,7 @@ fn cfl_ac_422_8bpc_inner(
     let mut acc = _mm256_setzero_si256();
     let mut i = 0;
 
-    for _ in 0..n.saturating_sub(i).wrapping_div(16) {
+    for _ in 0..n.within_limits_subtract(i).wrapping_div(16) {
       let checked_value_8 =
         predictor_get(&*ac, i..(Wrapping(i) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let checked_value_16 = <&[i16; 16]>::try_from(checked_value_8)
@@ -11823,7 +11824,7 @@ fn cfl_ac_422_8bpc_inner(
     let mean_v = _mm256_set1_epi16(mean);
     let mut i = 0;
 
-    for _ in 0..n.saturating_sub(i).wrapping_div(16) {
+    for _ in 0..n.within_limits_subtract(i).wrapping_div(16) {
       let checked_value_9 =
         predictor_get(&*ac, i..(Wrapping(i) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let checked_value_17 = <&[i16; 16]>::try_from(checked_value_9)
@@ -11886,7 +11887,7 @@ fn cfl_ac_444_8bpc_inner(
 
     let mut x = 0;
 
-    for _ in 0..active_w.saturating_sub(x).wrapping_div(16) {
+    for _ in 0..active_w.within_limits_subtract(x).wrapping_div(16) {
       let checked_value = predictor_get(
         src_bytes,
         (Wrapping(
@@ -11937,7 +11938,7 @@ fn cfl_ac_444_8bpc_inner(
       let ::core::result::Result::Ok(()) = advance_predictor_position(16, &mut x);
     }
 
-    for _ in 0..active_w.saturating_sub(x).wrapping_div(8) {
+    for _ in 0..active_w.within_limits_subtract(x).wrapping_div(8) {
       let arr: &[u8; 8] = {
         let checked_value_25 = predictor_get(
           src_bytes,
@@ -12100,7 +12101,7 @@ fn cfl_ac_444_8bpc_inner(
     let mut acc = _mm256_setzero_si256();
     let mut i = 0;
 
-    for _ in 0..n.saturating_sub(i).wrapping_div(16) {
+    for _ in 0..n.within_limits_subtract(i).wrapping_div(16) {
       let checked_value_6 =
         predictor_get(&*ac, i..(Wrapping(i) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let checked_value_13 = <&[i16; 16]>::try_from(checked_value_6)
@@ -12141,7 +12142,7 @@ fn cfl_ac_444_8bpc_inner(
     let mean_v = _mm256_set1_epi16(mean);
     let mut i = 0;
 
-    for _ in 0..n.saturating_sub(i).wrapping_div(16) {
+    for _ in 0..n.within_limits_subtract(i).wrapping_div(16) {
       let checked_value_7 =
         predictor_get(&*ac, i..(Wrapping(i) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let checked_value_14 = <&[i16; 16]>::try_from(checked_value_7)

@@ -5,6 +5,7 @@
 //! what they hold is a fingerprint of every sample the predictor and the
 //! rice decoder produced, taken from the decoder as it was ported in.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_audio_decoding_apple_lossless::AlacDecoder;
 use console_core_audio_decoding_interfaces::audio::{AudioBufferRef, Signal};
 use console_core_audio_decoding_interfaces::codecs::{
@@ -197,7 +198,7 @@ fn compressed(stream: Compressed) -> Result<Vec<u8>, Never> {
       .wrapping_add(stream.residual_bytes),
   );
   let mut noise = drawn.into_iter();
-  let coupled = u64::from(stream.channels.saturating_sub(1));
+  let coupled = u64::from(stream.channels.within_limits_subtract(1));
   let Ok(mut fields) = element(coupled, stream.shift_code, Coding::Compressed);
 
   fields.extend([(coupled.wrapping_mul(2), 8), (coupled, 8)]);

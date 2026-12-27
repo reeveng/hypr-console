@@ -14,6 +14,7 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#Explicit_Levels_and_Directions>
 
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -93,12 +94,12 @@ pub(crate) fn resolved(
         let Ok(set) = stepped(&mut stack, class);
         let Ok(level) = written(
           into.levels,
-          position..position.saturating_add(width),
+          position..position.within_limits_add(width),
           set.level,
         );
         let Ok(_class) = written(
           into.processing,
-          position..position.saturating_add(width),
+          position..position.within_limits_add(width),
           set.class,
         );
         let Ok(()) = ran(&mut runs, &mut run, position, class, level);
@@ -195,10 +196,10 @@ fn initiated(
     (_, _, _) => {
       match (status, stack.overflow_isolates) {
         (Status::Isolate, _) => {
-          stack.overflow_isolates = stack.overflow_isolates.saturating_add(1)
+          stack.overflow_isolates = stack.overflow_isolates.within_limits_add(1)
         }
         (Status::Neutral | Status::RightToLeft | Status::LeftToRight, 0) => {
-          stack.overflow_embeddings = stack.overflow_embeddings.saturating_add(1);
+          stack.overflow_embeddings = stack.overflow_embeddings.within_limits_add(1);
         }
         (Status::Neutral | Status::RightToLeft | Status::LeftToRight, _) => {}
       }

@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::{
     MermaidEngine, OperationControl, RenderOutput, RenderRequest, Renderer,
     SourcePresentationConfig, SvgRequest,
@@ -71,10 +72,10 @@ fn excluded_label_content(node: roxmltree::Node<'_, '_>) -> bool {
 fn label_text(document: &roxmltree::Document<'_>) -> Vec<String> {
     document
         .descendants()
-        .filter(|node| {
-            node.is_element()
-                && !excluded_label_content(*node)
-                && (node.has_tag_name((SVG_NS, "text"))
+        .reject(|node| {
+            !node.is_element()
+                || excluded_label_content(*node)
+                || !(node.has_tag_name((SVG_NS, "text"))
                     || node.has_tag_name((SVG_NS, "tspan"))
                     || (node.tag_name().namespace() == Some(XHTML_NS)
                         && matches!(node.tag_name().name(), "div" | "p" | "span")
@@ -86,7 +87,7 @@ fn label_text(document: &roxmltree::Document<'_>) -> Vec<String> {
             let mut text = String::new();
             for descendant in node
                 .descendants()
-                .filter(|node| !excluded_label_content(*node))
+                .reject(|node| excluded_label_content(*node))
             {
                 if descendant.is_text() {
                     text.push_str(descendant.text().expect("text node"));
@@ -859,9 +860,9 @@ fn mindmap_neo_theme_smoke_counts_data_look_dom_and_neo_css_as_visible() {
     let document = roxmltree::Document::parse(&svg).expect("valid Mindmap SVG XML");
     let css: String = document
         .descendants()
-        .filter(|node| node.has_tag_name((SVG_NS, "style")))
+        .reject(|node| !node.has_tag_name((SVG_NS, "style")))
         .flat_map(|node| node.children())
-        .filter_map(|node| node.text())
+        .flat_map(|node| node.text())
         .collect();
 
     assert!(

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::intops::iclip;
@@ -696,7 +697,7 @@ fn validate_filter_window<BD: BitDepth>(
   };
 
   match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(position.saturating_add(reach)),
+    &::core::convert::identity(position.within_limits_add(reach)),
     &::core::convert::identity(limit),
   ) {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(()),
@@ -733,14 +734,14 @@ impl CompactFilterWindow {
         Ok(Self {
           width: along,
           height: across,
-          origin: anchor.saturating_sub(row_offset),
+          origin: anchor.within_limits_subtract(row_offset),
           base: ::core::primitive::u64::wrapping_mul(reach, along),
         })
       }
       HV::H => Ok(Self {
         width: across,
         height: along,
-        origin: anchor.saturating_sub(reach),
+        origin: anchor.within_limits_subtract(reach),
         base: reach,
       }),
     }
@@ -885,7 +886,7 @@ impl<'a, 'b, BD: BitDepth> LfBlock<'a, 'b, BD> {
         .iter()
         .zip(reference)
         .enumerate()
-        .filter_map(|(native_column, (pixel, original))| {
+        .flat_map(|(native_column, (pixel, original))| {
           let Ok(column) = fixed_index(native_column);
           (pixel != original).then_some(column)
         });
@@ -2210,7 +2211,7 @@ mod run_reach {
       YUV::Y => weak | medium | wide,
       YUV::UV => weak | medium,
     };
-    let reaches = (0_u32..32).filter_map(|bit| {
+    let reaches = (0_u32..32).flat_map(|bit| {
       let slot = 1_u32.wrapping_shl(bit);
 
       match active & slot {

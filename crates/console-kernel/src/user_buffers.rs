@@ -3,6 +3,7 @@
 //! Copy-in stages bytes through the caller's fault-aware loader and leaves
 //! the destination untouched until the whole read succeeds.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::frame_mappings::{Access, FrameAccess, user_access};
 
 const PAGE: u64 = 4096;
@@ -35,8 +36,8 @@ pub struct UserBuffer<'table> {
 impl<'table> UserWindow<'table> {
   pub fn new(base: u64, entries: &'table [u64; 2]) -> Result<Self, BufferError> {
     (!(base == 0
-      || base & PAGE.saturating_sub(1) != 0
-      || base > USER_END.saturating_sub(PAGE.saturating_mul(2))))
+      || base & PAGE.within_limits_subtract(1) != 0
+      || base > USER_END.within_limits_subtract(PAGE.within_limits_multiply(2))))
     .then_some(())
     .ok_or(BufferError::Range)?;
 
@@ -50,9 +51,9 @@ impl<'table> UserWindow<'table> {
   ) -> Result<UserBuffer<'_>, BufferError> {
     let UserRange { start, length } = range;
     let end = start.checked_add(length).ok_or(BufferError::Range)?;
-    let middle = self.base.saturating_add(PAGE);
+    let middle = self.base.within_limits_add(PAGE);
 
-    (!(length == 0 || start < self.base || end > middle.saturating_add(PAGE)))
+    (!(length == 0 || start < self.base || end > middle.within_limits_add(PAGE)))
       .then_some(())
       .ok_or(BufferError::Range)?;
 
@@ -60,9 +61,7 @@ impl<'table> UserWindow<'table> {
     let Ok(low) = user_access(first, access);
     let Ok(high) = user_access(second, access);
 
-    (!((start < middle && low == Access::Denied) || (end > middle && high == Access::Denied)))
-      .then_some(())
-      .ok_or(BufferError::Permission)?;
+    check_extent((start, end, middle), low, high)?;
 
     Ok(UserBuffer {
       start,
@@ -72,13 +71,24 @@ impl<'table> UserWindow<'table> {
   }
 }
 
+fn check_extent(
+  (start, end, middle): (u64, u64, u64),
+  low: Access,
+  high: Access,
+) -> Result<(), BufferError> {
+  (!((start < middle && low == Access::Denied) || (end > middle && high == Access::Denied)))
+    .then_some(())
+    .ok_or(BufferError::Permission)?;
+  Ok(())
+}
+
 impl UserBuffer<'_> {
   pub fn copy_in<const N: usize>(
     &self,
     mut load: impl FnMut(u64) -> Result<u8, BufferError>,
     destination: &mut [u8; N],
   ) -> Result<(), BufferError> {
-    (!(u64::try_from(N) != Ok(self.end.saturating_sub(self.start))))
+    (!(u64::try_from(N) != Ok(self.end.within_limits_subtract(self.start))))
       .then_some(())
       .ok_or(BufferError::Length)?;
 

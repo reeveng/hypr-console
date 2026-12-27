@@ -67,14 +67,14 @@ impl<'a> MajorMinorVersion<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn always_present_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -86,7 +86,7 @@ impl<'a> MajorMinorVersion<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -101,7 +101,7 @@ impl<'a> MajorMinorVersion<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u32::RAW_BYTE_LEN)
+                start.within_limits_add(u32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -501,14 +501,14 @@ impl<'a> FlagDay<'a> {
 
     pub fn volume_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.volume_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(GotFlags::RAW_BYTE_LEN);
+        let end = start.within_limits_add(GotFlags::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -519,7 +519,7 @@ impl<'a> FlagDay<'a> {
         let Ok(presence) = flags.contains(GotFlags::FOO);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };
@@ -533,7 +533,7 @@ impl<'a> FlagDay<'a> {
         let Ok(presence) = flags.contains(GotFlags::BAR);
         let end = match presence {
             Presence::Present => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Presence::Absent => start,
         };

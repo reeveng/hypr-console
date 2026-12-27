@@ -122,12 +122,12 @@ fn main() -> ExitCode {
   let result = match command {
     None => {
       let _installed = install_journal();
-      let Ok(status) = show_lock(Request::Lock).run(&mut LocalHost::default());
+      let Ok(status) = show_lock::<LocalHost>(Request::Lock).provide_default().run(&mut ());
       return status;
     }
     Some((Some(RECOVER), [])) => {
       let _installed = install_journal();
-      let Ok(status) = show_lock(Request::Recover).run(&mut LocalHost::default());
+      let Ok(status) = show_lock::<LocalHost>(Request::Recover).provide_default().run(&mut ());
       return status;
     }
     Some((Some("idle"), [])) => install_journal()
@@ -136,7 +136,7 @@ fn main() -> ExitCode {
           "a log destination is already installed",
         ))
       })
-      .and_then(|()| idle_daemon::run().run(&mut idle_daemon::LocalServices::default())),
+      .and_then(|()| idle_daemon::run::<idle_daemon::LocalServices>().provide_default().run(&mut ())),
     Some(_) => {
       eprintln!("Usage: {WHO} [idle]");
       return ExitCode::FAILURE;

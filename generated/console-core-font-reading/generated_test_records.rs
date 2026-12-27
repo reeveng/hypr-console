@@ -73,7 +73,7 @@ impl<'a> BasicTable<'a> {
 
     pub fn simple_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -84,21 +84,21 @@ impl<'a> BasicTable<'a> {
         let Ok(value_2) = transforms::to_u64(simple_count);
 
         let end =
-            start.saturating_add(value_2.saturating_mul(SimpleRecord::RAW_BYTE_LEN));
+            start.within_limits_add(value_2.within_limits_multiply(SimpleRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn arrays_inner_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.simple_records_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn array_records_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.arrays_inner_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -110,7 +110,7 @@ impl<'a> BasicTable<'a> {
 
         let Ok(arrays_inner_count) = self.arrays_inner_count();
         let Ok(size_or_zero) = transforms::size_or_zero(<ContainsArrays as ComputeSize>::compute_size(&arrays_inner_count));
-        let end = start.saturating_add(value_3.saturating_mul(
+        let end = start.within_limits_add(value_3.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -242,14 +242,14 @@ impl ComputeSize for ContainsArrays<'_> {
         let Ok(value_9) = transforms::to_u64(array_len);
 
     let checked_value = result
-            .checked_add(value_9.saturating_mul(u16::RAW_BYTE_LEN))
+            .checked_add(value_9.within_limits_multiply(u16::RAW_BYTE_LEN))
             .ok_or(ReadError::OutOfBounds)?;
     result = checked_value;
         let Ok(value_10) = transforms::to_u64(array_len);
 
     let checked_value_2 = result
             .checked_add(
-                value_10.saturating_mul(SimpleRecord::RAW_BYTE_LEN),
+                value_10.within_limits_multiply(SimpleRecord::RAW_BYTE_LEN),
             )
             .ok_or(ReadError::OutOfBounds)?;
     result = checked_value_2;
@@ -430,7 +430,7 @@ impl<'a> VarLenItem<'a> {
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -439,7 +439,7 @@ impl<'a> VarLenItem<'a> {
         let start = previous.end;
         let Ok(length) = self.data.len();
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: length.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }

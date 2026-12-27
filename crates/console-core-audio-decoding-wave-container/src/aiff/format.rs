@@ -5,6 +5,7 @@
 //! an 80-bit extended float, which `extended` reads and which is cut to the
 //! whole Hz a codec wants.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_audio_decoding_interfaces::codecs::{
   CODEC_TYPE_PCM_ALAW, CODEC_TYPE_PCM_F32BE, CODEC_TYPE_PCM_F64BE, CODEC_TYPE_PCM_MULAW,
   CODEC_TYPE_PCM_S8, CODEC_TYPE_PCM_S16BE, CODEC_TYPE_PCM_S16LE, CODEC_TYPE_PCM_S24BE,
@@ -31,7 +32,7 @@ struct Fields {
 
 impl Fields {
   fn frame_bytes(&self) -> Result<u16, Never> {
-    Ok(self.channels.saturating_mul(self.bits).div_euclid(8))
+    Ok(self.channels.within_limits_multiply(self.bits).div_euclid(8))
   }
 
   fn pcm(

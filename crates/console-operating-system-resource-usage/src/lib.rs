@@ -7,6 +7,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::ByteCount;
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
@@ -30,8 +31,8 @@ impl Percent {
     let bounded = u128::from(portion.used.min(portion.total));
     let capacity = u128::from(portion.total);
     let rounded = bounded
-      .saturating_mul(100)
-      .saturating_add(capacity.div_euclid(2));
+      .within_limits_multiply(100)
+      .within_limits_add(capacity.div_euclid(2));
     let whole = match rounded.checked_div(capacity) {
       Some(whole) => whole,
       None => return Ok(None),

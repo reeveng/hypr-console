@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
@@ -165,7 +166,7 @@ impl GitGraphNodePaintPlan {
             } else {
                 self.stroke.as_ref()
             })
-            .filter(|_| self.available_sources & (1 << i) != 0)
+            .reject(|_| self.available_sources & (1 << i) == 0)
             .map(DirectStaticPaint::css)
         })
     }
@@ -245,10 +246,10 @@ impl GitGraphNodePaintPlan {
                     [self.fill.as_ref(), self.stroke.as_ref()]
                         .into_iter()
                         .enumerate()
-                        .filter(|(i, _)| {
-                            observation.direct & facts.sources & (0b111 << ::core::primitive::usize::wrapping_mul(*(i), 3)) != 0
+                        .reject(|(i, _)| {
+                            observation.direct & facts.sources & (0b111 << ::core::primitive::usize::wrapping_mul(*(i), 3)) == 0
                         })
-                        .filter_map(|(_, paint)| paint.map(DirectStaticPaint::capability)),
+                        .flat_map(|(_, paint)| paint.map(DirectStaticPaint::capability)),
                 );
             } else {
                 evidence.mark_not_applicable(key.clone());

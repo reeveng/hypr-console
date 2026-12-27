@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::Error;
 use crate::layout_work::OperationLayoutWorkControl;
@@ -20,8 +22,8 @@ impl UsecasePreparedHtmlLabel {
     fn new(xhtml: String, work: &OperationLayoutWorkControl) -> Result<Arc<Self>> {
         let bytes = xhtml
             .capacity()
-            .saturating_add(std::mem::size_of::<Self>())
-            .saturating_add(std::mem::size_of::<usize>().wrapping_mul(2));
+            .within_limits_add(std::mem::size_of::<Self>())
+            .within_limits_add(std::mem::size_of::<usize>().wrapping_mul(2));
         let retained_text = work.reserve_prepared_text_retained_bytes(bytes)?;
         Ok(Arc::new(Self {
             xhtml,
@@ -36,7 +38,7 @@ pub(super) fn number(config: &Value, key: &str, fallback: f64) -> f64 {
         .get("usecase")
         .and_then(|value| value.get(key))
         .and_then(Value::as_f64)
-        .filter(|value| value.is_finite() && *value >= 0.0) {
+        .reject(|value| !value.is_finite() || !(*value >= 0.0)) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => fallback,
     }
@@ -123,7 +125,7 @@ fn apply_inline_styles(values: &mut indexmap::IndexMap<String, String>, inline: 
 fn shape_style(styles: &indexmap::IndexMap<String, String>) -> String {
     styles
         .iter()
-        .filter(|(key, _)| !crate::mermaid_style::is_label_style_key(key))
+        .reject(|(key, _)| crate::mermaid_style::is_label_style_key(key))
         .map(|(key, value)| {
             format!(
                 "{key}:{} !important;",
@@ -268,7 +270,7 @@ fn label(
     let source_2 = source.as_ref();
     let math_renderer = context
         .math_renderer
-        .filter(|_| crate::math::contains_delimited_math(source_2));
+        .reject(|_| !crate::math::contains_delimited_math(source_2));
     let html_content = if html {
         Some(
             crate::math::render_math_html_label(source_2, context.config, math_renderer)
@@ -356,7 +358,7 @@ fn label(
         styles: context
             .styles
             .iter()
-            .filter(|(key, _)| crate::mermaid_style::is_label_style_key(key))
+            .reject(|(key, _)| !crate::mermaid_style::is_label_style_key(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
         theme_style: context.theme_style.clone(),
@@ -519,7 +521,7 @@ pub(super) fn measure(
         for node in model
             .nodes
             .iter()
-            .filter(|node| (node.kind == UsecaseNodeKind::Actor) == actor)
+            .reject(|node| (node.kind == UsecaseNodeKind::Actor) != actor)
         {
             work.charge_adapter(1)?;
             let css = styles(model, &node.classes, &node.styles);
@@ -561,7 +563,7 @@ pub(super) fn measure(
                     .is_some_and(|value| !value.is_empty());
             let folded_text = source_stereotype
                 .as_ref()
-                .filter(|_| folded_stereotype)
+                .reject(|_| !folded_stereotype)
                 .map(|stereotype| {
                     let body = if node.label_type == UsecaseLabelType::Text {
                         escaped_markdown(&source_label)
@@ -585,7 +587,7 @@ pub(super) fn measure(
             )?;
             let stereotype = source_stereotype
                 .as_ref()
-                .filter(|value| !value.is_empty() && !folded_stereotype)
+                .reject(|value| value.is_empty() || folded_stereotype)
                 .map(|value| {
 
                     let stereotype_theme = theme_plan.stereotype(&node.id);
@@ -772,7 +774,7 @@ pub(super) fn measure(
         let border_width = match css
             .get("stroke-width")
             .and_then(|value| match value.trim_end_matches("px").parse::<f64>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None })
-            .filter(|value| value.is_finite() && *value >= 0.0)
+            .reject(|value| !value.is_finite() || !(*value >= 0.0))
             .or_else(|| {
                 theme_plan
                     .shell(&node.id)
@@ -894,7 +896,7 @@ pub(super) fn measure(
                     UsecaseArrowType::Line => (None, None),
                 };
                 (
-                    edge.label.as_deref().filter(|value| !value.is_empty()),
+                    edge.label.as_deref().reject(|value| value.is_empty()),
                     edge.label_type.unwrap_or_default(),
                     start,
                     end,
@@ -1006,6 +1008,7 @@ pub(super) fn measure(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::resources::RenderResourcePolicy;
     use crate::text::DeterministicTextMeasurer;
@@ -1206,7 +1209,7 @@ mod tests {
         }
         let helpers = nodes
             .iter()
-            .filter(|node| node.dagre_helper)
+            .reject(|node| !node.dagre_helper)
             .collect::<Vec<_>>();
         assert_eq!(helpers.len(), 2);
         assert!(helpers.iter().all(|node| node.source_style.is_empty()));
@@ -1272,7 +1275,7 @@ mod tests {
             .unwrap();
             let segments: Vec<_> = edges
                 .iter()
-                .filter(|edge| edge.original_id.is_some())
+                .reject(|edge| edge.original_id.is_none())
                 .collect();
             assert_eq!(segments.len(), 3);
             assert!(

@@ -128,6 +128,42 @@ fn own(
   let Ok(()) = allocator::take_over(heap);
   let Ok(()) = own_exceptions(serial, trap_stack);
 
+  let Ok(()) = check_handover(serial, before_handover);
+  let Ok(owned) = report_memory(serial, usable);
+  let Ok(()) = count_ticks(serial);
+
+  launch(
+    serial,
+    reserved,
+    trap_stack,
+    ByteCount(owned),
+    (acpi_root, calculator_configuration),
+  )
+}
+
+fn launch(
+  serial: &Serial,
+  reserved: &mut Reserved,
+  trap_stack: Address,
+  owned: ByteCount,
+  (acpi_root, calculator_configuration): (
+    Option<acpi::Root>,
+    firmware::configuration::Calculator,
+  ),
+) -> ! {
+  match generation::CALCULATOR {
+    Some(calculator) => start_generation(
+      reserved,
+      trap_stack,
+      acpi_root,
+      calculator,
+      calculator_configuration,
+    ),
+    None => start_fixture(serial, reserved, trap_stack, owned, acpi_root),
+  }
+}
+
+fn check_handover(serial: &Serial, before_handover: Vec<u8>) -> Result<(), Never> {
   match console_core_computer_concepts::Equality::from(
     before_handover.iter().all(|byte| *byte == 0x5a),
   ) {
@@ -148,6 +184,13 @@ fn own(
     Err(error) => stop(format_args!("native Effect scoped retry failed: {error}")),
   }
 
+  Ok(())
+}
+
+fn report_memory(
+  serial: &Serial,
+  usable: Result<u64, console_kernel::memory::MemoryError>,
+) -> Result<u64, Never> {
   let owned = match usable {
     Ok(bytes) => {
       let Ok(()) = say(
@@ -170,41 +213,67 @@ fn own(
     }
   };
 
-  let Ok(()) = count_ticks(serial);
+  Ok(owned)
+}
 
-  #[cfg(feature = "native-hibernation")]
-  match generation::CALCULATOR {
-    Some(_calculator) => {}
-    None => hibernation(serial, reserved, trap_stack),
+fn start_generation(
+  reserved: &mut Reserved,
+  trap_stack: Address,
+  acpi_root: Option<acpi::Root>,
+  calculator: &'static [u8],
+  calculator_configuration: firmware::configuration::Calculator,
+) -> ! {
+  match BootstrapProcessor::run(reserved.prepare()) {
+    Ok(()) => {}
+    Err(error) => stop(format_args!("could not prepare user memory: {error}")),
   }
 
-  #[cfg(feature = "virtio-block-recovery")]
-  generation::CALCULATOR.map_or_else(|| storage_recovery(serial), |_calculator| ());
+  let Ok(machine) = machine();
 
-  match generation::CALCULATOR {
-    Some(calculator) => {
-      match BootstrapProcessor::run(reserved.prepare()) {
-        Ok(()) => {}
-        Err(error) => stop(format_args!("could not prepare user memory: {error}")),
-      }
-
-      let Ok(machine) = machine();
-
-      match generation::run(
-        acpi_root,
-        machine,
-        reserved,
-        trap_stack,
-        calculator,
-        calculator_configuration,
-      ) {
-        Ok(()) => exit(GENERATION_EXIT),
-        Err(error) => stop(format_args!("USB keyboard stopped: {error}")),
-      }
-    }
-    None => {}
+  match generation::run(
+    (acpi_root, machine),
+    reserved,
+    trap_stack,
+    calculator,
+    calculator_configuration,
+  ) {
+    Ok(()) => exit(GENERATION_EXIT),
+    Err(error) => stop(format_args!("USB keyboard stopped: {error}")),
   }
+}
 
+fn start_fixture(
+  serial: &Serial,
+  reserved: &mut Reserved,
+  trap_stack: Address,
+  owned: ByteCount,
+  acpi_root: Option<acpi::Root>,
+) -> ! {
+  match (
+    cfg!(feature = "native-network"),
+    cfg!(feature = "native-hibernation"),
+    cfg!(feature = "native-session"),
+    cfg!(feature = "virtio-block-recovery"),
+  ) {
+    #[cfg(feature = "native-network")]
+    (true, _, _, _) => network(serial),
+    #[cfg(feature = "native-hibernation")]
+    (false, true, _, _) => hibernation(serial, reserved, trap_stack),
+    #[cfg(feature = "native-session")]
+    (false, false, true, _) => native_session(serial, reserved, trap_stack),
+    #[cfg(feature = "virtio-block-recovery")]
+    (false, false, false, true) => storage_recovery(serial),
+    _ => run_checks(serial, reserved, trap_stack, owned, acpi_root),
+  }
+}
+
+fn run_checks(
+  serial: &Serial,
+  reserved: &mut Reserved,
+  trap_stack: Address,
+  owned: ByteCount,
+  acpi_root: Option<acpi::Root>,
+) -> ! {
   let Ok(()) = boot_userspace(serial, reserved, trap_stack);
 
   #[cfg(feature = "native-task-scheduling")]
@@ -221,7 +290,36 @@ fn own(
     Err(error) => stop(format_args!("could not run the IPC benchmark: {error}")),
   }
 
-  run(serial, ByteCount(owned), reserved, trap_stack, acpi_root)
+  run(serial, owned, reserved, trap_stack, acpi_root)
+}
+
+#[cfg(feature = "native-session")]
+fn native_session(serial: &Serial, reserved: &mut Reserved, stack: Address) -> ! {
+  let Ok(host) = machine();
+
+  match host {
+    Machine::Physical => stop(format_args!("the native session fixture requires QEMU")),
+    Machine::Virtual => run_session(serial, reserved, stack),
+  }
+}
+
+#[cfg(feature = "native-session")]
+fn run_session(serial: &Serial, reserved: &mut Reserved, stack: Address) -> ! {
+  match BootstrapProcessor::run(reserved.prepare()) {
+    Ok(()) => {}
+    Err(error) => stop(format_args!("could not prepare user memory: {error}")),
+  }
+
+  match userspace::scheduled::check(stack).run(reserved) {
+    Ok(()) => {
+      let Ok(()) = say(
+        serial,
+        format_args!("console-kernel: native session closed"),
+      );
+      exit(SUCCESS)
+    }
+    Err(error) => stop(format_args!("native session failed: {error}")),
+  }
 }
 
 #[cfg(feature = "native-hibernation")]
@@ -264,6 +362,32 @@ fn storage_recovery(serial: &Serial) -> ! {
   exit(SUCCESS)
 }
 
+#[cfg(feature = "native-network")]
+fn network(serial: &Serial) -> ! {
+  match machine() {
+    Ok(Machine::Physical) => stop(format_args!("the network fixture requires QEMU")),
+    Ok(Machine::Virtual) => {}
+  }
+
+  match crate::virtio_network::check().run(&mut crate::virtio_network::LocalNetwork) {
+    Ok(address) => {
+      let Ok(()) = say(
+        serial,
+        format_args!("console-kernel: replacement received DHCP offer {address:?}"),
+      );
+      let Ok(()) = say(
+        serial,
+        format_args!("console-kernel: supervised VirtIO network closed"),
+      );
+      exit(SUCCESS)
+    }
+    Err(crate::virtio_network::Error::Route(reason)) => {
+      stop(format_args!("network route failed: {reason:?}"))
+    }
+    Err(error) => stop(format_args!("network failed: {error:?}")),
+  }
+}
+
 fn boot_userspace(
   serial: &Serial,
   reserved: &mut Reserved,
@@ -302,6 +426,14 @@ fn boot_userspace(
     Ok(Machine::Physical) => {}
   }
 
+  verify_userspace(serial, reserved, trap_stack)
+}
+
+fn verify_userspace(
+  serial: &Serial,
+  reserved: &mut Reserved,
+  trap_stack: Address,
+) -> Result<(), Never> {
   match check_userspace(serial, reserved, trap_stack) {
     Ok(()) => Ok(()),
     Err(error) => stop(format_args!("user tasks failed: {error}")),

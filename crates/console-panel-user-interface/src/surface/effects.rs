@@ -1,6 +1,8 @@
 //! Panel callbacks record effects through `Showing`. The dispatcher owns the
 //! pending effects and applies them before it returns the callback's outcome.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cell::Cell;
 
 use console_core_never::Never;
@@ -96,7 +98,7 @@ impl Front {
       None => return Ok(front),
     };
 
-    let relevant = state.zoom.as_ref().filter(|(on, _)| *on == moving.of);
+    let relevant = state.zoom.as_ref().reject(|(on, _)| *on != moving.of);
     let zoom = match relevant {
       Some((_, setting)) => *setting,
       None => crate::zoom::Zoom::default(),
@@ -141,7 +143,7 @@ impl Front {
 
     match tab.into_inner() {
       Some(tab_2) => {
-        let Ok(last) = fitted(state.pages.len().saturating_sub(1));
+        let Ok(last) = fitted(state.pages.len().within_limits_subtract(1));
 
         let Ok(()) = stood_on(state, tab_2.min(last));
       }
@@ -264,6 +266,19 @@ impl Showing for Front {
     let mut started = self.started.take();
     started.push(task);
     self.started.set(started);
+  }
+
+  fn notify(
+    &self,
+    application: console_notifications_client::Application,
+    summary: &str,
+    body: Option<&str>,
+  ) -> Result<(), Never> {
+    console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+      application,
+      summary,
+      body,
+    ))
   }
 
   fn submit_background_job(&self, submission: background_job::Submission) -> Result<(), Never> {

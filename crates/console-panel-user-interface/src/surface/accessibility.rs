@@ -3,6 +3,8 @@
 //! its current view. A full lifecycle mailbox requests a full tree because the
 //! adapter may have transitioned while the panel was drawing.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsDivide};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash, RandomState};
@@ -12,7 +14,7 @@ use accesskit::{
   Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, Node,
   NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate,
 };
-use console_core_controls::Switch;
+use console_core_controls::{Range, Switch};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_draw_surface::KeyboardFocus;
@@ -113,7 +115,7 @@ impl Publication {
         LifecycleEvent::Activate => Self::Initial,
         LifecycleEvent::Deactivate => Self::Inactive,
       };
-      delivered = delivered.saturating_add(1);
+      delivered = delivered.within_limits_add(1);
     }
 
     Ok(
@@ -299,7 +301,7 @@ impl Snapshot {
   ) -> Result<Option<NodeId>, Never> {
     let first = ids.hash_one(key);
     let Ok(count) = console_core_number_conversion::fitted::<_, u64>(self.nodes.len());
-    let available = (0..count.saturating_add(2))
+    let available = (0..count.within_limits_add(2))
       .map(|offset| NodeId(first.wrapping_add(offset)))
       .find(|id| *id != ROOT && !self.nodes.contains_key(id));
 
@@ -541,7 +543,7 @@ impl Snapshot {
     let nodes = self
       .nodes
       .iter()
-      .filter(|(id, node)| initial || previous.nodes.get(id) != Some(*node))
+      .reject(|(id, node)| !initial && previous.nodes.get(id) == Some(*node))
       .map(|(id, node)| (*id, node.clone()))
       .collect();
 
@@ -583,11 +585,11 @@ impl Snapshot {
       _ => {}
     }
 
-    let hit = self.targets.get(&allowed.target_node).filter(|target| {
+    let hit = self.targets.get(&allowed.target_node).reject(|target| {
       let hit = match target {
         Target::Region(hit) | Target::Choice { picker: hit, .. } => hit,
       };
-      view.touching.contains(hit)
+      !view.touching.contains(hit)
     });
 
     Ok(hit.map(|target| Requested {
@@ -751,7 +753,7 @@ fn hit_row_node(state: &State, lands: Lands, row: &Row) -> Result<Option<Node>, 
       };
       let label = match press.face {
         Face::Written(text) => text.to_owned(),
-        Face::Swatch(_) => format!("Color {}", which.saturating_add(1)),
+        Face::Swatch(_) => format!("Color {}", which.within_limits_add(1)),
         Face::Glyph(icon) => {
           let Ok(name) = icon.name();
           name.trim_end_matches("-symbolic").replace('-', " ")
@@ -903,14 +905,14 @@ pub(super) fn perform(
     (Action::Click, Some(Target::Region(target_2))) => {
       let at = target_2.panel.at;
       let Ok(half_width) = console_core_number_conversion::fitted::<_, i32>(
-        target_2.panel.size.width.saturating_div(2),
+        target_2.panel.size.width.within_limits_divide(2),
       );
       let Ok(half_height) = console_core_number_conversion::fitted::<_, i32>(
-        target_2.panel.size.height.saturating_div(2),
+        target_2.panel.size.height.within_limits_divide(2),
       );
       let point = Point {
-        x: at.x.saturating_add(half_width),
-        y: at.y.saturating_add(half_height),
+        x: at.x.within_limits_add(half_width),
+        y: at.y.within_limits_add(half_height),
       };
       let Ok(outcome) = super::tapped(state, Some(target_2.lands), point, card);
       outcome
@@ -979,7 +981,7 @@ pub(super) fn perform(
       };
       state.at = Some(row);
       state.beside = Beside::No;
-      let Ok(outcome) = super::nudge_level(&state.rows, row, step);
+      let Ok(outcome) = super::nudge_level(&state.rows, row, step, &mut state.model.adjustment);
       let Ok(outcome_2) = super::carried_out(&mut state.model, &state.rows, outcome);
       outcome_2
     }
@@ -990,7 +992,7 @@ pub(super) fn perform(
         ..
       })),
     ) => {
-      let Ok(()) = set_level(&state.rows, row, data);
+      let Ok(()) = set_level(&state.rows, row, data, &mut state.model.adjustment);
 
       ActionOutcome::Stay
     }
@@ -1000,10 +1002,10 @@ pub(super) fn perform(
         &::core::convert::identity(action),
         &::core::convert::identity(Action::ScrollUp),
       ) {
-        ::core::cmp::Ordering::Equal => page.saturating_neg(),
+        ::core::cmp::Ordering::Equal => page.within_limits_reverse_sign(),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => page,
       };
-      let y = state.scroll.saturating_add(offset);
+      let y = state.scroll.within_limits_add(offset);
       let Ok(_dirty) = super::scrolled_to(state, Viewport { room, y });
       ActionOutcome::Stay
     }
@@ -1011,7 +1013,12 @@ pub(super) fn perform(
   })
 }
 
-fn set_level(rows: &[Row], row: u32, data: Option<ActionData>) -> Result<(), Never> {
+fn set_level(
+  rows: &[Row],
+  row: u32,
+  data: Option<ActionData>,
+  held: &mut Option<super::HeldLevel>,
+) -> Result<(), Never> {
   let value = match data {
     Some(ActionData::NumericValue(value)) => value,
     Some(
@@ -1040,19 +1047,11 @@ fn set_level(rows: &[Row], row: u32, data: Option<ActionData>) -> Result<(), Nev
     | ::core::num::FpCategory::Zero => {
       let Ok(requested) = console_core_number_conversion::whole_u32(value);
       let Ok(most) = slider.most();
-      let Ok(at) = slider.at();
-      let Ok(from) = console_core_number_conversion::fitted::<u32, i32>(at);
-      let Ok(to) = console_core_number_conversion::fitted::<u32, i32>(requested.min(most.get()));
-
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(from),
-        &::core::convert::identity(to),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          level(to.saturating_sub(from));
-        }
-        ::core::cmp::Ordering::Equal => {}
-      }
+      let Ok(range) = Range::through(most);
+      let Ok(base) = super::resumed(held, row, slider);
+      let Ok((adjustment, asked)) = base.place(range, requested.min(most.get()));
+      let Ok(()) = super::carry_out(level, asked);
+      let Ok(()) = super::remember(held, row, adjustment, asked);
     }
     ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => {}
   }

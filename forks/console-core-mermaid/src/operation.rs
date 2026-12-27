@@ -1,5 +1,6 @@
 //! Internal operation ownership for the public rendering facade.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "presentation")]
 use merman_model::presentation::{PresentationDiagram, PresentationMetadata};
 
@@ -223,9 +224,9 @@ fn terminate_input_resource_error(
         id: error.limit,
         phase,
         resource_phase: projected.phase,
-        limit: saturating_u64(error.max),
+        limit: count_or_largest_count(error.max),
         consumed: 0,
-        requested: saturating_u64(error.actual),
+        requested: count_or_largest_count(error.actual),
         provenance: OperationResourceProvenance::new(
             OperationResourceDomain::Input,
             Some(error.profile),
@@ -234,7 +235,7 @@ fn terminate_input_resource_error(
                 .iter()
                 .map(|override_| OperationResourceOverride {
                     id: override_.id.as_str(),
-                    value: saturating_u64(override_.value),
+                    value: count_or_largest_count(override_.value),
                 }),
         ),
     };
@@ -255,7 +256,7 @@ pub(crate) fn operation_terminal_error(error: OperationLedgerError) -> RenderErr
             RenderError::ResourceLimitExceeded(ResourceLimitExceeded {
                 id: error_3.id,
                 phase: error_3.resource_phase,
-                actual: error_3.consumed.saturating_add(error_3.requested),
+                actual: error_3.consumed.within_limits_add(error_3.requested),
                 maximum: error_3.limit,
                 cause: ResourceLimitCause::Ceiling,
                 provenance: Some(error_3.provenance),
@@ -280,7 +281,7 @@ pub(crate) fn operation_terminal_error(error: OperationLedgerError) -> RenderErr
 }
 
 #[must_use]
-fn saturating_u64(value: usize) -> u64 {
+fn count_or_largest_count(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 

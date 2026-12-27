@@ -1,5 +1,7 @@
 //! A browser scan is an effect, with one in flight for the window at a time.
 
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io;
@@ -100,7 +102,7 @@ impl SingleEffectMachine for Schedule {
           at: now,
         },
       ) => {
-        let age = now.saturating_duration_since(at);
+        let age = now.time_since_or_zero(at);
 
         match (Equality::from(bounds == desired), age.cmp(&INTERVAL)) {
           (Equality::Equal, Ordering::Less) => SingleTransition {
@@ -268,7 +270,7 @@ impl RefreshHistory {
     match self
       .shown
       .as_ref()
-      .filter(|(bounds, _)| Some(*bounds) == current)
+      .reject(|(bounds, _)| Some(*bounds) != current)
     {
       Some((_, history)) => history.view(scope),
       None => Ok(BrowserHistory::Loading),
@@ -307,7 +309,7 @@ impl RefreshHistory {
     current: Bounds,
     history: History,
   ) -> Result<Refresh, Never> {
-    let shown = self.shown.as_ref().filter(|(bounds, _)| *bounds == current);
+    let shown = self.shown.as_ref().reject(|(bounds, _)| *bounds != current);
 
     match shown {
       Some((
@@ -419,7 +421,7 @@ mod tests {
 
   #[test]
   fn refresh_coalesces_and_discards_results_for_yesterday() {
-    let Ok(at) = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
+    let Ok(at) = console_operating_system::unix_stream::SystemMonotonicClock::run(
       console_core_time::monotonic_time(),
     );
     let first = Bounds {

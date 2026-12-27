@@ -1,3 +1,6 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
+
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::common_db::LangiumCommonDbFields;
@@ -796,7 +799,7 @@ fn construct_radar_semantic_source_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_langium_common_editor_fact(facts, &parsed.fact, "radar");
                 }
@@ -823,7 +826,7 @@ fn construct_radar_semantic_source_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_radar_statement_facts(facts, &parsed.event, control)?;
                 }
@@ -1892,6 +1895,7 @@ impl<'input> TokenParser<'input> {
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::EditorSemanticRole;
@@ -2150,7 +2154,7 @@ ticks 5, max 10, min 1, graticule polygon, showLegend false
             facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.detail.as_deref() == Some(detail))
+                .reject(|symbol| symbol.detail.as_deref() != Some(detail))
                 .map(|symbol| symbol.span)
                 .collect::<Vec<_>>()
         };
@@ -2164,7 +2168,7 @@ ticks 5, max 10, min 1, graticule polygon, showLegend false
         let axis_roles = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "A")
+            .reject(|symbol| symbol.name != "A")
             .map(|symbol| symbol.role)
             .collect::<Vec<_>>();
         assert_eq!(
@@ -2196,7 +2200,7 @@ ticks 5, max 10, min 1, graticule polygon, showLegend false
         let later = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "Later")
+            .reject(|symbol| symbol.name != "Later")
             .collect::<Vec<_>>();
 
         assert_eq!(later.len(), 2);

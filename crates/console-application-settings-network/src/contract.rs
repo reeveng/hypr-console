@@ -4,7 +4,7 @@ use console_bluetooth_client::{
   adapter::{Discovery, Power},
   device::Device,
 };
-use console_bluetooth_pairing_agent::command::Action;
+use console_bluetooth_client::command::Action;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Row, Watch};
 use console_program_contract::Command;

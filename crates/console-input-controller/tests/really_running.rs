@@ -3,11 +3,13 @@
 //! The test VM supplies its own writable /dev/uinput. These checks fail when
 //! the daemon cannot find the emulated devices or publish its virtual pointer.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 mod live;
 mod workspace;
 
 use console_core_time::Duration;
-use console_operating_system_linux::input::{Device, LocalInput, run_shared};
+use console_operating_system::input::{Device, LocalInput, run_shared};
 
 use console_core_geometry::Point;
 use console_input_event_devices::{AbsoluteAxisCode, EventType, KeyCode, RelativeAxisCode};
@@ -65,13 +67,13 @@ fn a_finger_on_the_pad_really_moves_a_pointer() -> Result<(), Failure> {
   let events = running.events(Duration::from_millis(400))?;
   let moved: Vec<(u16, i32)> = events
     .iter()
-    .filter(|event| event.kind == EventType::RELATIVE)
+    .reject(|event| event.kind != EventType::RELATIVE)
     .map(|event| (event.code, event.value))
     .collect();
   let across = moved
     .iter()
-    .filter(|(code, _)| *code == RelativeAxisCode::REL_X.0)
-    .fold(0_i32, |sum, (_, value)| sum.saturating_add(*value));
+    .reject(|(code, _)| *code != RelativeAxisCode::REL_X.0)
+    .fold(0_i32, |sum, (_, value)| sum.within_limits_add(*value));
 
   assert!(across > 0, "the pointer did not move");
   assert!(
@@ -93,7 +95,7 @@ fn a_tap_is_really_a_click() -> Result<(), Failure> {
   let events = running.events(Duration::from_millis(400))?;
   let clicked: Vec<(u16, i32)> = events
     .iter()
-    .filter(|event| event.kind == EventType::KEY)
+    .reject(|event| event.kind != EventType::KEY)
     .map(|event| (event.code, event.value))
     .collect();
 

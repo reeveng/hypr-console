@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -54,7 +55,7 @@ fn mermaid_12_3_shared_members_keep_empty_lane_shells_titles_and_edge_turns() {
     assert!(layout.lanes.iter().all(|lane| lane.id != "dropped"));
     let clusters: Vec<_> = actual
         .descendants()
-        .filter(|node| has_class(*node, "cluster"))
+        .reject(|node| !has_class(*node, "cluster"))
         .collect();
     assert_eq!(clusters.len(), 5);
     for (index, identity) in ["placeholder", "partial", "used", "retained", "inner"]
@@ -75,7 +76,7 @@ fn mermaid_12_3_shared_members_keep_empty_lane_shells_titles_and_edge_turns() {
         );
         let rows = |node: roxmltree::Node<'_, '_>| {
             node.descendants()
-                .filter(|row| has_class(*row, "row"))
+                .reject(|row| !has_class(*row, "row"))
                 .map(text_content)
                 .collect::<Vec<_>>()
         };
@@ -114,7 +115,7 @@ fn path_commands(node: roxmltree::Node<'_, '_>) -> String {
     node.attribute("d")
         .unwrap()
         .chars()
-        .filter(|character| matches!(character, 'M' | 'L' | 'Q' | 'C' | 'A' | 'Z'))
+        .reject(|character| !matches!(character, 'M' | 'L' | 'Q' | 'C' | 'A' | 'Z'))
         .collect()
 }
 
@@ -320,7 +321,7 @@ fn annotation_layout_and_svg_use_shape_wrapping_width_for_html_and_svg_labels() 
                 );
                 let rows: Vec<_> = element
                     .descendants()
-                    .filter(|node| has_class(*node, "row"))
+                    .reject(|node| !has_class(*node, "row"))
                     .map(text_content)
                     .collect();
                 assert!(rows.len() >= 2);
@@ -523,7 +524,7 @@ fn canonical_lane_cluster<'a>(
     assert!(has_class(cluster, "cluster") && has_class(cluster, "swimlane"));
     let ids = document
         .descendants()
-        .filter_map(|node| node.attribute("id"))
+        .flat_map(|node| node.attribute("id"))
         .collect::<Vec<_>>();
     assert_eq!(
         ids.len(),
@@ -541,9 +542,9 @@ fn semantic_element<'a>(
     semantic_id: &str,
     element_type: &str,
 ) -> roxmltree::Node<'a, 'a> {
-    let mut matches = document.descendants().filter(|node| {
-        node.attribute("data-id") == Some(semantic_id)
-            && node.attribute("data-et") == Some(element_type)
+    let mut matches = document.descendants().reject(|node| {
+        node.attribute("data-id") != Some(semantic_id)
+            || node.attribute("data-et") != Some(element_type)
     });
     let element = matches
         .next()
@@ -609,7 +610,7 @@ fn node_element<'a>(
 
 fn text_content(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
-        .filter_map(|child| child.is_text().then(|| child.text()).flatten())
+        .flat_map(|child| child.is_text().then(|| child.text()).flatten())
         .collect()
 }
 
@@ -732,7 +733,7 @@ fn distinct_nested_and_synthetic_lanes_preserve_ownership_ids_and_cross_lane_rou
             assert_eq!(synthetic.attribute("data-id"), Some("__swimlane_default__"));
             let ids = document
                 .descendants()
-                .filter_map(|node| node.attribute("id"))
+                .flat_map(|node| node.attribute("id"))
                 .collect::<Vec<_>>();
             let unique = ids
                 .iter()

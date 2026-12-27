@@ -6,6 +6,7 @@
 //! here. It halves whatever it is applied to, and half of a color chosen to
 //! clear 7:1 is a color that does not.
 
+use console_core_iteration::reject::*;
 use crate::guide::Section;
 use console_core_arguments::{Command, Flag, Operands, Takes};
 use console_core_never::Never;
@@ -61,7 +62,7 @@ pub fn guide(sections: &[Section], ink: Ansi) -> Result<String, Never> {
   let Ok(rule) = index(RULE);
   let Ok(column) = index(COLUMN);
 
-  for section in sections.iter().filter(|section| !section.lines.is_empty()) {
+  for section in sections.iter().reject(|section| section.lines.is_empty()) {
     said.push_str(&format!(
       "\n{}{}{}{}\n{}{}{}\n",
       ink.pink,

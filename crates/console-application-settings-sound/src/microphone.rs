@@ -2,10 +2,8 @@
 //! current level first, since another step can arrive before the next redraw.
 
 use crate::MicrophoneSettings;
-use console_application_settings_controls::{
-  Reading,
-  level::{Step, apply_step},
-};
+use crate::sound::VolumeStep;
+use console_application_settings_controls::{Reading, level::Step};
 use console_core_audio_stream_contract::microphone::{self, Change, Microphones, Mute};
 use console_core_effect::portable::Effect;
 
@@ -13,7 +11,6 @@ use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
-use std::cmp::Ordering;
 
 #[derive(Clone, Copy)]
 pub(super) enum Edit {
@@ -69,19 +66,7 @@ impl<E> SingleEffectMachine for Microphone<E> {
 
   fn handle(state: State<E>, reply: Reply<E>) -> Result<SingleTransition<State<E>, Work>, Never> {
     let next = match (state, reply) {
-      (State::Reading(step), Reply::Level(Ok(from))) => {
-        let Ok(to) = apply_step(from, step);
-
-        match to.cmp(&from) {
-          Ordering::Equal => State::Finished(Ok(())),
-          Ordering::Less | Ordering::Greater => {
-            return Ok(SingleTransition {
-              state: State::Writing,
-              effect: Some(Work::Write(Change::SetVolume { from, to })),
-            });
-          }
-        }
-      }
+      (State::Reading(step), Reply::Level(Ok(from))) => return stepped(from, step),
       (State::Reading(_), Reply::Level(Err(fault))) => State::Finished(Err(fault)),
       (State::Writing, Reply::Written(result)) => State::Finished(result),
       (unchanged, Reply::Level(_) | Reply::Written(_)) => unchanged,
@@ -91,6 +76,24 @@ impl<E> SingleEffectMachine for Microphone<E> {
       state: next,
       effect: None,
     })
+  }
+}
+
+fn stepped<E>(from: i32, step: Step) -> Result<SingleTransition<State<E>, Work>, Never> {
+  let Ok(change) = VolumeStep::adjust(from, step);
+
+  match change {
+    None => Ok(SingleTransition {
+      state: State::Finished(Ok(())),
+      effect: None,
+    }),
+    Some(write) => Ok(SingleTransition {
+      state: State::Writing,
+      effect: Some(Work::Write(Change::SetVolume {
+        from: write.from,
+        to: write.to,
+      })),
+    }),
   }
 }
 
@@ -109,16 +112,12 @@ impl Work {
 impl Edit {
   #[must_use = "this effect does nothing until it is run"]
   fn effect<P: Microphones>(self, source: &str) -> impl Effect<State<P::Error>, Never, P> {
-    move |provider: &mut P| {
-      let Ok(first) = Microphone::initialize(&self, None);
-
-      Ok(
-        match Microphone::run_portable_effects(first, 2, provider, |work| work.perform(source)) {
-          Ok(state) => state,
-          Err(pending) => pending.state,
-        },
-      )
-    }
+    Microphone::program(self, None, 2, move |work| work.perform(source))
+      .result()
+      .map(|turn| match turn {
+        Ok(state) => state,
+        Err(pending) => pending.state,
+      })
   }
 
   pub(super) fn apply<P: MicrophoneSettings>(self, source: &str) -> Result<(), Never> {

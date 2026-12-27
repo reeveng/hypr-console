@@ -25,12 +25,12 @@
 
 use console_core_places::{LocalPlaces, Locations};
 use console_core_time::Duration;
-use console_operating_system_linux::unix_stream::LocalSocket;
+use console_operating_system::unix_stream::LocalSocket;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use console_core_words::Words;
-use console_operating_system_linux::unix_stream::{Within, connect};
+use console_operating_system::unix_stream::{Within, connect};
 
 use crate::Effect;
 
@@ -138,7 +138,12 @@ impl LocalCompositor {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -172,22 +177,45 @@ pub fn socket<CompositorConnection: Connection>(
 ) -> impl Effect<PathBuf, Unplaced, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
     let Ok(native) = connection.native_control();
+    let Ok(placed) = native_socket(native, which);
 
-    match (native, which) {
-      (Some(endpoint), Socket::Events) => return Ok(endpoint.with_extension("events")),
-      (Some(_endpoint), Socket::Requests) => return Err(Unplaced::UsesConsoleControl),
-      (None, _) => {}
+    match placed {
+      NativeSocket::Events(path) => Ok(path),
+      NativeSocket::Requests => Err(Unplaced::UsesConsoleControl),
+      NativeSocket::Hyprland => hyprland_socket(connection, which),
     }
-
-    let locations = connection.locations();
-    let Ok(configured_runtime) = console_core_places::runtime().run(locations);
-    let Ok(instance) = crate::instance().run(locations);
-    let runtime = configured_runtime.ok_or(Unplaced::Sessionless)?;
-    let signature = instance.ok_or(Unplaced::Compositorless)?;
-    let directory = instance_directory(&runtime, &signature)?;
-
-    Ok(directory.join(which))
   }
+}
+
+enum NativeSocket {
+  Events(PathBuf),
+  Requests,
+  Hyprland,
+}
+
+fn native_socket(
+  native: Option<PathBuf>,
+  which: Socket,
+) -> Result<NativeSocket, console_core_never::Never> {
+  Ok(match (native, which) {
+    (Some(endpoint), Socket::Events) => NativeSocket::Events(endpoint.with_extension("events")),
+    (Some(_endpoint), Socket::Requests) => NativeSocket::Requests,
+    (None, _) => NativeSocket::Hyprland,
+  })
+}
+
+fn hyprland_socket<CompositorConnection: Connection>(
+  connection: &mut CompositorConnection,
+  which: Socket,
+) -> Result<PathBuf, Unplaced> {
+  let locations = connection.locations();
+  let Ok(configured_runtime) = console_core_places::runtime().run(locations);
+  let Ok(instance) = crate::instance().run(locations);
+  let runtime = configured_runtime.ok_or(Unplaced::Sessionless)?;
+  let signature = instance.ok_or(Unplaced::Compositorless)?;
+  let directory = instance_directory(&runtime, &signature)?;
+
+  Ok(directory.join(which))
 }
 
 pub fn instance_directory(runtime: &Path, signature: &str) -> Result<PathBuf, Unplaced> {
@@ -221,7 +249,7 @@ fn exchange(at: &Path, line: &str) -> Result<Vec<u8>, SocketError> {
   let stream = connect(at)
     .run(&mut LocalSocket)
     .map_err(|fault| SocketError::Unreachable(at.to_path_buf(), fault))?;
-  let mut timed = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
+  let mut timed = console_operating_system::unix_stream::SystemMonotonicClock::run(
     Within::new(&stream, PATIENCE),
   )
   .map_err(|fault| SocketError::Unreachable(at.to_path_buf(), fault))?;

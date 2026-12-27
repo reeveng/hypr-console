@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsMultiply;
 use super::super::*;
 use super::SequenceEmitCheckpoints;
 use super::geometry::node_left_top;
@@ -82,7 +83,7 @@ impl SequenceNotePaintPlan {
             if let Some(effect_2) = &plan.effect {
                 options
                     .work_meter()
-                    .charge(effect_2.stages().len().saturating_mul(3))?;
+                    .charge(effect_2.stages().len().within_limits_multiply(3))?;
 
                 let materialize_rect = effect_2.materialize_rect(
                     &options.theme_resource_policy(),
@@ -386,6 +387,7 @@ fn render_sequence_note_lines<'a>(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use crate::resources::{OperationWorkMeter, RenderResourcePolicy};
 
     #[test]
@@ -518,7 +520,7 @@ mod tests {
                     let document = crate::xml_dom::Document::parse(&svg).unwrap();
                     let ys: Vec<_> = document
                         .descendants()
-                        .filter(|n| n.has_tag_name("text"))
+                        .reject(|n| !n.has_tag_name("text"))
                         .map(|n| n.attribute("y").unwrap())
                         .collect();
                     assert_eq!(
@@ -531,7 +533,7 @@ mod tests {
                     );
                     for node in document
                         .descendants()
-                        .filter(|node| node.has_tag_name("text"))
+                        .reject(|node| !node.has_tag_name("text"))
                     {
                         assert!(
                             node.attribute("style")

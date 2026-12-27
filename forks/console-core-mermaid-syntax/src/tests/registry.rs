@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::{
     DetectorRegistry, DiagramRegistry, MermaidEngine, RenderDiagramRegistry,
     built_in_typed_render_families, diagram_family_capabilities, diagram_header_facts,
@@ -72,13 +73,13 @@ fn canonical_catalog_has_no_undeclared_semantic_or_editor_capability_gaps() {
     let capabilities = diagram_family_capabilities();
     let semantic_without_editor = capabilities
         .iter()
-        .filter_map(|fact| {
+        .flat_map(|fact| {
             (fact.has_semantic_parser && !fact.has_editor_parser).then_some(fact.diagram_type)
         })
         .collect::<BTreeSet<_>>();
     let without_semantics = capabilities
         .iter()
-        .filter_map(|fact| (!fact.has_semantic_parser).then_some(fact.diagram_type))
+        .flat_map(|fact| (!fact.has_semantic_parser).then_some(fact.diagram_type))
         .collect::<BTreeSet<_>>();
 
     assert_eq!(
@@ -360,7 +361,7 @@ fn canonical_catalog_admits_every_mermaid_family() {
 
     for capability in capabilities
         .iter()
-        .filter(|capability| capability.diagram_type != "error")
+        .reject(|capability| capability.diagram_type == "error")
     {
         assert!(
             capability.has_semantic_parser,
@@ -897,7 +898,7 @@ fn every_combined_catalog_variant_matches_its_standalone_semantic_and_editor_pro
 
     for row in FAMILY_CHARACTERIZATION_MATRIX
         .iter()
-        .filter(|row| row.capabilities.combined)
+        .reject(|row| !row.capabilities.combined)
     {
         let standalone = engine
             .parse_diagram_with_type_sync(

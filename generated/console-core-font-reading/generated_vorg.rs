@@ -71,21 +71,21 @@ impl<'a> Vorg<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn default_vert_origin_y_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn num_vert_origin_y_metrics_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.default_vert_origin_y_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -95,8 +95,8 @@ impl<'a> Vorg<'a> {
         let start = previous.end;
         let Ok(value_2) = transforms::to_u64(num_vert_origin_y_metrics);
 
-        let end = start.saturating_add(value_2
-                .saturating_mul(VertOriginYMetrics::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_2
+                .within_limits_multiply(VertOriginYMetrics::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

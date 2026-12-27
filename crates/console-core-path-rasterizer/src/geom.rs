@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -118,7 +119,7 @@ pub(crate) fn offset_in_rect(width: u32, rect: &IntRect) -> Result<u64, Never> {
   let Ok(column) = console_core_number_conversion::fitted::<_, u64>(left);
   let Ok(row) = console_core_number_conversion::fitted::<_, u64>(top);
 
-  Ok(row.saturating_mul(u64::from(width)).saturating_add(column))
+  Ok(row.within_limits_multiply(u64::from(width)).within_limits_add(column))
 }
 
 #[cfg(test)]

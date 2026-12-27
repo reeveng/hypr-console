@@ -5,6 +5,7 @@
 //! here is one `for` over the children with a `match` on the id. What a child
 //! must carry is said at the end, by the `Missing` it is answered with.
 
+use console_core_iteration::reject::*;
 use console_core_audio_decoding_interfaces::meta::{
   MetadataBuilder, MetadataRevision, Tag, Value,
 };
@@ -72,7 +73,7 @@ pub(crate) fn read_doc_type(data: &[u8]) -> Result<String, DecodeError> {
 
 pub(crate) fn read_tracks(data: &[u8]) -> Result<Vec<TrackElement>, DecodeError> {
   Children::from(data)
-    .filter(|child| child.id == identifiers::TRACK_ENTRY)
+    .reject(|child| child.id != identifiers::TRACK_ENTRY)
     .map(|child| read_track(child.data))
     .collect()
 }
@@ -194,7 +195,7 @@ pub(crate) fn read_seek_head(data: &[u8]) -> Result<Vec<SeekEntry>, DecodeError>
 
 pub(crate) fn read_cues(data: &[u8]) -> Result<Vec<CuePointElement>, DecodeError> {
   Children::from(data)
-    .filter(|child| child.id == identifiers::CUE_POINT)
+    .reject(|child| child.id != identifiers::CUE_POINT)
     .map(|child| read_cue_point(child.data))
     .collect()
 }
@@ -267,8 +268,8 @@ pub(crate) fn read_block_group(data: &[u8]) -> Result<BlockGroupElement, DecodeE
 pub(crate) fn read_tags(data: &[u8]) -> Result<MetadataRevision, DecodeError> {
   let Ok(mut metadata) = MetadataBuilder::new();
 
-  for tag in Children::from(data).filter(|child| child.id == identifiers::TAG) {
-    for simple in Children::from(tag.data).filter(|child| child.id == identifiers::SIMPLE_TAG) {
+  for tag in Children::from(data).reject(|child| child.id != identifiers::TAG) {
+    for simple in Children::from(tag.data).reject(|child| child.id != identifiers::SIMPLE_TAG) {
       let (name, value) = read_simple_tag(simple.data)?;
 
       let Ok(value_1) = Tag::new(None, &name, value);

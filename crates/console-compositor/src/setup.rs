@@ -1,6 +1,8 @@
 //! Output layout and workspace placement for the desktop's compositor clients.
 //! A display edit holds the same lock that excludes other edits and session snapshots.
 
+use console_core_iteration::reject::*;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_operating_system_files::transactions::open_user_lock_file;
 use serde_json::Value;
@@ -48,7 +50,7 @@ impl Question for SessionClients {
     Ok(
       listed
         .iter()
-        .filter_map(|client| {
+        .flat_map(|client| {
           let Ok(parsed) = crate::parse_window(client);
           let window = parsed?;
           let tags = client
@@ -56,7 +58,7 @@ impl Question for SessionClients {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(Value::as_str)
+            .flat_map(Value::as_str)
             .map(str::to_owned)
             .collect();
 
@@ -164,17 +166,7 @@ impl Mode {
       None => said,
     };
     let (size, frequency) = mode.split_once('@').ok_or(InvalidMode)?;
-    let (width, height) = size.split_once('x').ok_or(InvalidMode)?;
-    let wide = width.parse::<i64>().map_err(|_| InvalidMode)?;
-    let tall = height.parse::<i64>().map_err(|_| InvalidMode)?;
-    let refresh = frequency.parse::<f64>().map_err(|_| InvalidMode)?;
-
-    (wide > 0 && tall > 0 && refresh.is_finite() && refresh > 0.0)
-      .then_some(Self {
-        size: (wide, tall),
-        refresh: RefreshHertz(refresh),
-      })
-      .ok_or(InvalidMode)
+    parsed_mode((size, frequency))
   }
 
   #[must_use]
@@ -188,6 +180,27 @@ impl Mode {
         | (_, Some(Ordering::Equal | Ordering::Greater) | None) => ModeMatch::Different,
       },
     )
+  }
+}
+
+fn parsed_mode((size, frequency): (&str, &str)) -> Result<Mode, InvalidMode> {
+  let (width, height) = size.split_once('x').ok_or(InvalidMode)?;
+  let wide = width.parse::<i64>().map_err(|_| InvalidMode)?;
+  let tall = height.parse::<i64>().map_err(|_| InvalidMode)?;
+  let refresh = frequency.parse::<f64>().map_err(|_| InvalidMode)?;
+  ranged_mode(Mode {
+    size: (wide, tall),
+    refresh: RefreshHertz(refresh),
+  })
+}
+
+fn ranged_mode(mode: Mode) -> Result<Mode, InvalidMode> {
+  let (wide, tall) = mode.size;
+  let RefreshHertz(refresh) = mode.refresh;
+
+  match Equality::from(wide > 0 && tall > 0 && refresh.is_finite() && refresh > 0.0) {
+    Equality::Equal => Ok(mode),
+    Equality::Unequal => Err(InvalidMode),
   }
 }
 
@@ -298,9 +311,9 @@ impl Question for Outputs {
       .ok_or(HyprctlError::MissingField(Query::EveryMonitor, "a list"))?;
     listed
       .iter()
-      .filter(|output| {
-        output.get("disabled").and_then(Value::as_bool) != Some(true)
-          && output.get("name").and_then(Value::as_str) != Some("FALLBACK")
+      .reject(|output| {
+        output.get("disabled").and_then(Value::as_bool) == Some(true)
+          || output.get("name").and_then(Value::as_str) == Some("FALLBACK")
       })
       .map(output)
       .collect()
@@ -312,79 +325,180 @@ impl Question for Outputs {
 }
 
 fn output(value: &Value) -> Result<Output, HyprctlError> {
-  let missing = |field| HyprctlError::MissingField(Query::EveryMonitor, field);
-  let text = |field| value.get(field).and_then(Value::as_str);
-  let integer = |field| value.get(field).and_then(Value::as_i64);
-  let number = |field| integer(field).ok_or_else(|| missing(field));
-  let decimal = |field| {
-    value
-      .get(field)
-      .and_then(Value::as_f64)
-      .ok_or_else(|| missing(field))
-  };
-  let active = value.get("activeWorkspace").and_then(|workspace| {
-    let Ok(parsed) = parse_workspace(workspace);
-    parsed
-  });
-  let id = number("id")?;
-  let connector = text("name").ok_or(missing("name"))?;
-  let wide = number("width")?;
-  let tall = number("height")?;
-  let refresh = decimal("refreshRate")?;
-  let x = number("x")?;
-  let y = number("y")?;
-  let scale = decimal("scale")?;
-  let transform = number("transform")?;
+  let measured = measured_output(value)?;
+  let Ok(built) = built_output(value, measured);
+
+  Ok(built)
+}
+
+struct MeasuredOutput {
+  id: i64,
+  connector: String,
+  wide: i64,
+  tall: i64,
+  refresh: RefreshHertz,
+  x: i64,
+  y: i64,
+  scale: OutputScale,
+  transform: i64,
+}
+
+fn measured_output(value: &Value) -> Result<MeasuredOutput, HyprctlError> {
+  let id = output_number(value, "id")?;
+  let connector = output_text(value, "name")?;
+  let sized = sized_output(value)?;
+  let place = placed_output(value)?;
+
+  Ok(MeasuredOutput {
+    id,
+    connector,
+    wide: sized.0,
+    tall: sized.1,
+    refresh: RefreshHertz(sized.2),
+    x: place.0,
+    y: place.1,
+    scale: OutputScale(place.2),
+    transform: place.3,
+  })
+}
+
+fn sized_output(value: &Value) -> Result<(i64, i64, f64), HyprctlError> {
+  let wide = output_number(value, "width")?;
+  let tall = output_number(value, "height")?;
+  let refresh = output_decimal(value, "refreshRate")?;
+
+  Ok((wide, tall, refresh))
+}
+
+fn placed_output(value: &Value) -> Result<(i64, i64, f64, i64), HyprctlError> {
+  let x = output_number(value, "x")?;
+  let y = output_number(value, "y")?;
+  let scale = output_decimal(value, "scale")?;
+  let transform = output_number(value, "transform")?;
+
+  Ok((x, y, scale, transform))
+}
+
+fn output_number(value: &Value, field: &'static str) -> Result<i64, HyprctlError> {
+  value
+    .get(field)
+    .and_then(Value::as_i64)
+    .ok_or(HyprctlError::MissingField(Query::EveryMonitor, field))
+}
+
+fn output_decimal(value: &Value, field: &'static str) -> Result<f64, HyprctlError> {
+  value
+    .get(field)
+    .and_then(Value::as_f64)
+    .ok_or(HyprctlError::MissingField(Query::EveryMonitor, field))
+}
+
+fn output_text(value: &Value, field: &'static str) -> Result<String, HyprctlError> {
+  let text = value
+    .get(field)
+    .and_then(Value::as_str)
+    .ok_or(HyprctlError::MissingField(Query::EveryMonitor, field))?;
+
+  Ok(text.to_owned())
+}
+
+fn built_output(value: &Value, measured: MeasuredOutput) -> Result<Output, Never> {
+  let Ok(make) = output_or_empty(value, "make");
+  let Ok(model) = output_or_empty(value, "model");
+  let Ok(serial) = output_or_empty(value, "serial");
+  let Ok(available_modes) = output_modes(value, &measured.connector);
+  let Ok(focused) = output_focus(value);
+  let Ok(active) = output_active(value);
 
   Ok(Output {
-    id,
-    connector: connector.to_owned(),
-    make: match text("make") {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => "",
-    }
-    .to_owned(),
-    model: match text("model") {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => "",
-    }
-    .to_owned(),
-    serial: match text("serial") {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => "",
-    }
-    .to_owned(),
-    physical_size_mm: integer("physicalWidth")
-      .zip(integer("physicalHeight"))
-      .filter(|(physical_width, physical_height)| *physical_width > 0 && *physical_height > 0),
-    mode: (wide, tall),
-    refresh: RefreshHertz(refresh),
-    available_modes: value
+    id: measured.id,
+    connector: measured.connector,
+    make,
+    model,
+    serial,
+    physical_size_mm: {
+      let Ok(size) = physical_size(value);
+
+      size
+    },
+    mode: (measured.wide, measured.tall),
+    refresh: measured.refresh,
+    available_modes,
+    position: (measured.x, measured.y),
+    scale: measured.scale,
+    transform: measured.transform,
+    mirror: {
+      let Ok(mirror) = output_mirror(value);
+
+      mirror
+    },
+    active,
+    focused,
+  })
+}
+
+fn output_or_empty(value: &Value, field: &str) -> Result<String, Never> {
+  Ok(match value.get(field).and_then(Value::as_str) {
+    Some(present) => present.to_owned(),
+    None => String::new(),
+  })
+}
+
+fn physical_size(value: &Value) -> Result<Option<(i64, i64)>, Never> {
+  Ok(
+    value
+      .get("physicalWidth")
+      .and_then(Value::as_i64)
+      .zip(value.get("physicalHeight").and_then(Value::as_i64))
+      .reject(|(physical_width, physical_height)| *physical_width == 0 || *physical_height == 0),
+  )
+}
+
+fn output_modes(value: &Value, connector: &str) -> Result<Vec<Mode>, Never> {
+  Ok(
+    value
       .get("availableModes")
       .and_then(Value::as_array)
       .into_iter()
       .flatten()
-      .filter_map(Value::as_str)
-      .filter_map(|spelling| match Mode::read(spelling) {
+      .flat_map(Value::as_str)
+      .flat_map(|spelling| match Mode::read(spelling) {
         Ok(mode) => Some(mode),
         Err(InvalidMode) => {
           console_core_logging::debug!("ignoring an invalid mode for {connector}: {spelling:?}");
+
           None
         }
       })
       .collect(),
-    position: (x, y),
-    scale: OutputScale(scale),
-    transform,
-    mirror: text("mirrorOf").and_then(|source| match source.parse() {
-      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-      ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-    }),
-    active: active.filter(|workspace| !workspace.named.is_empty()),
-    focused: match value.get("focused").and_then(Value::as_bool) {
-      Some(true) => OutputFocus::Focused,
-      Some(false) | None => OutputFocus::Unfocused,
-    },
+  )
+}
+
+fn output_mirror(value: &Value) -> Result<Option<i64>, Never> {
+  Ok(
+    value
+      .get("mirrorOf")
+      .and_then(Value::as_str)
+      .and_then(|source| match source.parse() {
+        Ok(value_) => Some(value_),
+        Err(_invalid_integer) => None,
+      }),
+  )
+}
+
+fn output_active(value: &Value) -> Result<Option<Workspace>, Never> {
+  let active = value.get("activeWorkspace").and_then(|workspace| {
+    let Ok(parsed) = parse_workspace(workspace);
+    parsed
+  });
+
+  Ok(active.reject(|workspace| workspace.named.is_empty()))
+}
+
+fn output_focus(value: &Value) -> Result<OutputFocus, Never> {
+  Ok(match value.get("focused").and_then(Value::as_bool) {
+    Some(true) => OutputFocus::Focused,
+    Some(false) | None => OutputFocus::Unfocused,
   })
 }
 
@@ -414,7 +528,7 @@ impl Question for WorkspaceLocations {
     Ok(
       listed
         .iter()
-        .filter_map(|one| {
+        .flat_map(|one| {
           let Ok(parsed) = parse_workspace(one);
           let workspace = parsed?;
           let connector = one.get("monitor").and_then(Value::as_str)?;
@@ -440,14 +554,20 @@ pub fn workspace_selector(id: i64, name: &str) -> Result<String, Never> {
   Ok(match kind {
     crate::WorkspaceKind::Special => name.to_owned(),
     crate::WorkspaceKind::Regular => {
-      let number = id.to_string();
-      let named = (id < 0 && !name.is_empty() && name != number).then(|| format!("name:{name}"));
+      let Ok(selector) = regular_selector(id, name);
 
-      match named {
-        Some(selector) => selector,
-        None => number,
-      }
+      selector
     }
+  })
+}
+
+fn regular_selector(id: i64, name: &str) -> Result<String, Never> {
+  let number = id.to_string();
+  let named = id < 0 && !name.is_empty() && name != number;
+
+  Ok(match Equality::from(named) {
+    Equality::Equal => format!("name:{name}"),
+    Equality::Unequal => number,
   })
 }
 

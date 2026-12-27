@@ -8,12 +8,14 @@
 //! passing, because the list was consistent with itself.  So these ask the two
 //! of them together. Every compiled program in `files/` has to be a fork the
 //! list names; every fork the list names has to be a thing that is there; and
-//! the manifest has to name each one in a form the filter can recognise,
-//! because the filter is what keeps it out of the copy.  They run in the
+//! the manifest has to name each one in a form the exporter can recognise,
+//! because the exporter must reject it when making the copy.  They run in the
 //! published copy too -- `console-manifest-publish` builds it and runs the
 //! suite inside it -- so each one says what it means there as well, which is
 //! the opposite: none of it should have arrived.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -66,6 +68,22 @@ fn as_tracked(path: &Path) -> Result<String, std::io::Error> {
   })
 }
 
+fn loose_programs(programs: &[PathBuf]) -> Result<Vec<String>, Box<dyn Error>> {
+  let mut loose = Vec::new();
+
+  for path in programs {
+    let name = as_tracked(path)?;
+    let Ok(fork) = is_fork(&name);
+
+    match fork {
+      Fork::No => loose.push(name),
+      Fork::Yes => {}
+    }
+  }
+
+  Ok(loose)
+}
+
 #[test]
 fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), Box<dyn Error>> {
   let Ok(under) = console_core_directory_listing::LocalDirectories::run(
@@ -73,8 +91,8 @@ fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), B
   );
   let programs: Vec<PathBuf> = under
     .into_iter()
-    .filter(|path| {
-      match console_core_atomic_writes::LocalFiles::run(
+    .reject(|path| {
+      !match console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::read(path),
       ) {
         Ok(held) => held.starts_with(b"\x7fELF"),
@@ -82,7 +100,6 @@ fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), B
       }
     })
     .collect();
-
   let checkout = checkout()?;
 
   match checkout {
@@ -98,17 +115,7 @@ fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), B
     Checkout::Private => {}
   }
 
-  let mut loose: Vec<String> = Vec::new();
-
-  for path in &programs {
-    let name = as_tracked(path)?;
-    let Ok(fork) = is_fork(&name);
-
-    match fork {
-      Fork::No => loose.push(name),
-      Fork::Yes => {}
-    }
-  }
+  let loose = loose_programs(&programs)?;
 
   assert!(
     loose.is_empty(),
@@ -120,31 +127,41 @@ fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), B
   Ok(())
 }
 
+fn present(checkout: &Checkout, fork: &str) -> Result<(), Box<dyn Error>> {
+  let at = in_the_tree(fork)?;
+  let opened = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(&at),
+  );
+
+  match checkout {
+    Checkout::Published => match opened {
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Box::new(fault)),
+      },
+      Ok(_) => Err(Box::from(format!(
+        "the published copy still carries {fork}"
+      ))),
+    },
+    Checkout::Private => {
+      let _file = opened.map_err(|fault| {
+        format!(
+          "FORKS names {fork}, but {} cannot be opened: {fault}",
+          at.display()
+        )
+      })?;
+
+      Ok(())
+    }
+  }
+}
+
 #[test]
 fn every_fork_the_list_names_is_a_file_that_is_there() -> Result<(), Box<dyn Error>> {
   let checkout = checkout()?;
 
   for fork in FORKS {
-    let at = in_the_tree(fork)?;
-    let opened = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(&at),
-    );
-
-    match checkout {
-      Checkout::Published => assert_eq!(
-        opened.map(|_| ()).map_err(|fault| fault.kind()),
-        Err(std::io::ErrorKind::NotFound),
-        "the copy carries {fork}, which is the whole of what the exclusion is for"
-      ),
-      Checkout::Private => {
-        let _file = opened.map_err(|fault| {
-          format!(
-            "FORKS names {fork}, but {} cannot be opened: {fault}",
-            at.display()
-          )
-        })?;
-      }
-    }
+    present(&checkout, fork)?;
   }
 
   Ok(())
@@ -198,60 +215,61 @@ fn a_vendored_fork_keeps_the_licence_it_came_with() -> Result<(), Box<dyn Error>
 }
 
 #[test]
-fn the_real_manifest_names_every_fork_in_a_form_the_filter_recognises()
+fn the_real_manifest_names_every_fork_in_a_form_the_exporter_recognises()
 -> Result<(), Box<dyn Error>> {
   let held = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(Path::new(ROOT).join("desktop.conf")),
   )?;
   let checkout = checkout()?;
 
-  match checkout {
-    Checkout::Published => {
-      let (files, elsewhere) = held
-        .split_once("[elsewhere]")
-        .ok_or("the copy says elsewhere")?;
-
+  let published = match checkout {
+    Checkout::Published => held,
+    Checkout::Private => {
       for fork in FORKS {
         assert!(
-          !files.lines().any(|line| line.trim() == fork),
-          "the published manifest still has {fork} in [files]"
-        );
-        assert!(
-          elsewhere.contains(fork),
-          "the published manifest does not say where {fork} went"
+          held.lines().any(|line| line.trim() == fork),
+          "desktop.conf needs {fork} on a line of its own for the exporter"
         );
       }
 
-      return Ok(());
+      let Ok(written) = manifest(&held);
+
+      written
     }
-    Checkout::Private => {}
-  }
-
-  for fork in FORKS {
-    assert!(
-      held.lines().any(|line| line.trim() == fork),
-      "desktop.conf does not have {fork} on a line of its own, so tree::manifest will not \
-             take it out and the public copy will name a binary it does not carry."
-    );
-  }
-
-  let Ok(written) = manifest(&held);
-  let (files, elsewhere) = written
+  };
+  let (files, elsewhere) = published
     .split_once("[elsewhere]")
-    .ok_or("a note about the forks")?;
+    .ok_or("the exported manifest needs an [elsewhere] section")?;
 
   for fork in FORKS {
     assert!(
       !files.lines().any(|line| line.trim() == fork),
-      "{fork} survived into [files]"
+      "the published manifest still has {fork} in [files]"
     );
     assert!(
       elsewhere.contains(fork),
-      "{fork} went out without being named"
+      "the published manifest does not say where {fork} went"
     );
   }
 
   Ok(())
+}
+
+fn tracked_names() -> Result<Vec<String>, Box<dyn Error>> {
+  let paths = console_repository::tracked::LocalPrograms::run(
+    console_repository::tracked::tracked(Path::new(ROOT)),
+  )?;
+
+  paths
+    .iter()
+    .map(|file| {
+      file
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("tracked path is not UTF-8: {file:?}"))
+    })
+    .collect::<Result<_, _>>()
+    .map_err(Into::into)
 }
 
 #[test]
@@ -263,18 +281,7 @@ fn nothing_a_fork_owns_survives_being_carried() -> Result<(), Box<dyn Error>> {
     Checkout::Private => {}
   }
 
-  let paths = console_repository::tracked::LocalPrograms::run(
-    console_repository::tracked::tracked(Path::new(ROOT)),
-  )?;
-  let tracked: Vec<String> = paths
-    .iter()
-    .map(|file| {
-      file
-        .to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| format!("tracked path is not UTF-8: {file:?}"))
-    })
-    .collect::<Result<_, _>>()?;
+  let tracked = tracked_names()?;
 
   assert!(
     !tracked.is_empty(),
@@ -285,8 +292,8 @@ fn nothing_a_fork_owns_survives_being_carried() -> Result<(), Box<dyn Error>> {
 
   assert_eq!(
     kept.len(),
-    tracked.len().saturating_sub(FORKS.len()),
-    "the filter took out a number of files the list does not account for"
+    tracked.len().within_limits_subtract(FORKS.len()),
+    "the exporter rejected a number of files the list does not account for"
   );
 
   for name in &kept {

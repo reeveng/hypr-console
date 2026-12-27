@@ -37,7 +37,7 @@ fn assert_fragments_in_order(css: &str, fragments: &[&str]) {
 
 fn css_properties_for_selector(css: &str, selector: &str) -> BTreeMap<String, String> {
     css.split('}')
-        .filter_map(|rule| rule.rsplit_once('{'))
+        .flat_map(|rule| rule.rsplit_once('{'))
         .find_map(|(selectors, declarations)| {
             selectors
                 .split(',')
@@ -46,7 +46,7 @@ fn css_properties_for_selector(css: &str, selector: &str) -> BTreeMap<String, St
                 .then(|| {
                     declarations
                         .split(';')
-                        .filter_map(|declaration| declaration.split_once(':'))
+                        .flat_map(|declaration| declaration.split_once(':'))
                         .map(|(property, value)| {
                             (property.trim().to_string(), value.trim().to_string())
                         })

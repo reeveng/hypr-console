@@ -199,7 +199,7 @@ impl<'a> Lookup0<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -209,7 +209,7 @@ impl<'a> Lookup0<'a> {
         let Ok(value_45) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_45.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_45.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -342,42 +342,42 @@ impl<'a> Lookup2<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn unit_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_units_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.unit_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn search_range_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.n_units_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_selector_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.search_range_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_shift_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_selector_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -388,8 +388,8 @@ impl<'a> Lookup2<'a> {
         let start = previous.end;
         let Ok(value_10) = transforms::add_multiply(unit_size, 0_u64, n_units);
 
-        let end = start.saturating_add(value_10
-                .saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_10
+                .within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -515,42 +515,42 @@ impl<'a> Lookup4<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn unit_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_units_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.unit_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn search_range_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.n_units_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_selector_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.search_range_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_shift_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_selector_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -561,7 +561,7 @@ impl<'a> Lookup4<'a> {
         let Ok(value_12) = transforms::to_u64(n_units);
 
         let end =
-            start.saturating_add(value_12.saturating_mul(LookupSegment4::RAW_BYTE_LEN));
+            start.within_limits_add(value_12.within_limits_multiply(LookupSegment4::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -745,42 +745,42 @@ impl<'a> Lookup6<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn unit_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_units_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.unit_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn search_range_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.n_units_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_selector_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.search_range_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_shift_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_selector_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -791,8 +791,8 @@ impl<'a> Lookup6<'a> {
         let start = previous.end;
         let Ok(value_18) = transforms::add_multiply(unit_size, 0_u64, n_units);
 
-        let end = start.saturating_add(value_18
-                .saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_18
+                .within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -895,21 +895,21 @@ impl<'a> Lookup8<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn first_glyph_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.first_glyph_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -919,7 +919,7 @@ impl<'a> Lookup8<'a> {
         let start = previous.end;
         let Ok(value_20) = transforms::to_u64(glyph_count);
 
-        let end = start.saturating_add(value_20.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_20.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1026,28 +1026,28 @@ impl<'a> Lookup10<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn unit_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn first_glyph_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.unit_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.first_glyph_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1058,8 +1058,8 @@ impl<'a> Lookup10<'a> {
         let start = previous.end;
         let Ok(value_22) = transforms::add_multiply(glyph_count, 0_u64, unit_size);
 
-        let end = start.saturating_add(value_22
-                .saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_22
+                .within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1180,28 +1180,28 @@ impl<'a> StateHeader<'a> {
 
     pub fn state_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class_table_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.state_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn state_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.class_table_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_table_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.state_array_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1303,14 +1303,14 @@ impl<'a> ClassSubtable<'a> {
 
     pub fn first_glyph_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_glyphs_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.first_glyph_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1320,7 +1320,7 @@ impl<'a> ClassSubtable<'a> {
         let start = previous.end;
         let Ok(value_26) = transforms::to_u64(n_glyphs);
 
-        let end = start.saturating_add(value_26.saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_26.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1404,7 +1404,7 @@ impl<'a> RawBytes<'a> {
         let Ok(value_46) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_46.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_46.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -1533,28 +1533,28 @@ impl<'a> StxHeader<'a> {
 
     pub fn n_classes_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn class_table_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.n_classes_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn state_array_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.class_table_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_table_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.state_array_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1639,7 +1639,7 @@ impl<'a> RawWords<'a> {
         let Ok(value_47) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_47.saturating_sub(start), item_width: u16::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_47.within_limits_subtract(start), item_width: u16::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }

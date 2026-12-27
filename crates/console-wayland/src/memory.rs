@@ -2,6 +2,7 @@
 //! attaching a buffer, and capture clients read pixels after capture completes.
 //! A Wayland shared-memory pool length must fit in a signed 32-bit value.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -9,7 +10,6 @@ use std::os::unix::fs::FileExt;
 
 use console_core_never::Never;
 use console_core_number_conversion::{checked_offset, index};
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create};
 
 use crate::Effect;
 
@@ -29,16 +29,13 @@ impl LocalSharedMemory {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
 impl SharedMemory for LocalSharedMemory {
   fn allocate(&mut self, length: u64) -> io::Result<File> {
-    let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
-    let held = memfd_create("console-draw-surface", flags)?;
-    ftruncate(&held, length)?;
-    fcntl_add_seals(&held, SealFlags::SHRINK | SealFlags::GROW)?;
+    let held = console_operating_system_descriptors::memory::fixed_size("console-draw-surface", length)?;
     Ok(File::from(held))
   }
 
@@ -87,6 +84,7 @@ impl Shared {
   }
 
   #[must_use = "this effect does nothing until it is run"]
+  #[cfg(any(feature = "surface", test))]
   pub(crate) fn duplicate<Dependency: SharedMemory>(
     &self,
   ) -> impl Effect<Self, io::Error, Dependency> {
@@ -127,7 +125,7 @@ impl Shared {
       )
     )]
     let reservation = pixels
-      .try_reserve_exact(bytes.saturating_sub(pixels.len()))
+      .try_reserve_exact(bytes.within_limits_subtract(pixels.len()))
       .map_err(io::Error::other);
     reservation?;
     pixels.resize(pixels.capacity().min(bytes), 0);

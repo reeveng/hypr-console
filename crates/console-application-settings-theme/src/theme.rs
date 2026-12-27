@@ -19,6 +19,31 @@ impl From<bool> for Selection {
   }
 }
 
+fn wear_saved<P: crate::Themes>(
+  showing: &dyn Showing,
+  restart: &Task,
+  note: &str,
+) -> Result<(), Never> {
+  match console_operating_system_palette::wear::here() {
+    Ok(()) => {}
+    Err(fault) => {
+      console_core_logging::warn!("settings-panel: wearing the theme: {fault}");
+    }
+  }
+
+  let Ok(()) = P::apply_borders(note);
+  showing.refresh();
+  let Ok(pack) = console_program_contract::Command::internal(
+    console_core_internal_programs::InternalProgram::Web,
+    &[],
+  );
+  let Ok(packing) = Task::of(pack);
+  showing.run(packing);
+  showing.run(restart.clone());
+
+  Ok(())
+}
+
 fn update<P: crate::Themes>(
   showing: &dyn Showing,
   restart: &Task,
@@ -37,16 +62,14 @@ fn update<P: crate::Themes>(
 
     match P::save(&settings) {
       Ok(()) => {
-        let Ok(()) = P::apply_borders(note);
-        showing.refresh();
-        showing.run(restart.clone());
+        let Ok(()) = wear_saved::<P>(showing, restart, note);
       }
       Err(fault) => {
         let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::saying::report(
-            console_notifications::Application("Settings"),
+          console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+            console_notifications_client::Application("Settings"),
             "color-theme",
-            console_notifications::saying::Content {
+            console_notifications_client::saying::Content {
               summary: "Couldn't change the theme",
               body: &fault.to_string(),
             },
@@ -91,6 +114,66 @@ enum ColorSource {
   Override,
 }
 
+fn color_aside(code: Option<&str>, source: ColorSource) -> Result<String, Never> {
+  Ok(match (code, source) {
+    (Some(code_2), ColorSource::Override) => format!("{code_2} (custom)"),
+    (Some(code_3), ColorSource::Base) => code_3.to_string(),
+    (None, _) => String::new(),
+  })
+}
+
+fn entered_color<P: crate::Themes>(
+  showing: &dyn Showing,
+  role: ColorRole,
+  restart: &Task,
+  entered: &str,
+) -> Result<(), Never> {
+  let Ok(label) = role.label();
+
+  Ok(match color_input(entered) {
+    Ok(color) => {
+      let Ok(explicit_value) = update::<P>(
+        showing,
+        restart,
+        &format!("{label} color updated"),
+        |settings| settings.set_color(role, color),
+      );
+      explicit_value
+    }
+    Err(_invalid_color) => {
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
+        "Enter six hex digits or leave blank to reset",
+        None,
+      ));
+    }
+  })
+}
+
+fn edit_color<P: crate::Themes>(
+  showing: &dyn Showing,
+  role: ColorRole,
+  label: &'static str,
+  code: Option<&str>,
+  restart: &Task,
+) -> Result<(), Never> {
+  let restart_2 = restart.clone();
+  let Ok(respond) =
+    console_application_settings_controls::rows::answer(move |showing_2, entered| {
+      let Ok(()) = entered_color::<P>(showing_2, role, &restart_2, entered);
+    });
+  let initial = match code {
+    Some(code_4) => code_4,
+    None => "",
+  };
+  showing.ask_aloud(
+    &format!("{label} (hex, blank for base color)"),
+    Initial(initial),
+    respond,
+  );
+  Ok(())
+}
+
 fn color_row<P: crate::Themes>(
   role: ColorRole,
   displayed: Option<&str>,
@@ -98,45 +181,10 @@ fn color_row<P: crate::Themes>(
   restart: Task,
 ) -> Result<Row, Never> {
   let code = displayed.map(|code| format!("#{}", code.to_ascii_uppercase()));
-  let aside = match (code.as_deref(), source) {
-    (Some(code_2), ColorSource::Override) => format!("{code_2} · Custom"),
-    (Some(code_3), ColorSource::Base) => code_3.to_string(),
-    (None, _) => String::new(),
-  };
+  let Ok(aside) = color_aside(code.as_deref(), source);
   let Ok(label) = role.label();
   let Ok(edit) = Handler::and_stay(move |showing| {
-    let restart_2 = restart.clone();
-    let Ok(respond) =
-      console_application_settings_controls::rows::answer(move |showing_2, entered| {
-        match color_input(entered) {
-          Ok(color) => {
-            let Ok(explicit_value) = update::<P>(
-              showing_2,
-              &restart_2,
-              &format!("{label} color updated"),
-              |settings| settings.set_color(role, color),
-            );
-            explicit_value
-          }
-          Err(_invalid_color) => {
-            let Ok(()) =
-              console_notifications::LocalNotifications::run(console_notifications::notify(
-                console_notifications::Application("Settings"),
-                "Enter six hex digits or leave blank to reset",
-                None,
-              ));
-          }
-        }
-      });
-    let initial = match code.as_deref() {
-      Some(code_4) => code_4,
-      None => "",
-    };
-    showing.ask_aloud(
-      &format!("{label} (hex, blank for base color)"),
-      Initial(initial),
-      respond,
-    );
+    let Ok(()) = edit_color::<P>(showing, role, label, code.as_deref(), &restart);
   });
 
   Row::new(label, Aside(&aside), edit)
@@ -146,18 +194,20 @@ pub fn rows() -> Result<Vec<Row>, Never> {
   rows_with::<console_application_settings_controls::Linux>()
 }
 
-pub(crate) fn rows_with<P: crate::Themes>() -> Result<Vec<Row>, Never> {
-  let Ok(current) = P::theme();
-  let Ok(restart_2) = P::reload();
+fn base_rows<P: crate::Themes>(
+  rows: &mut Vec<Row>,
+  current: &ThemeSettings,
+  restart: &Task,
+) -> Result<(), Never> {
   let Ok(heading) = Row::naming("Base theme", Aside(""));
-  let mut rows = vec![heading];
+  rows.push(heading);
 
   for theme in Theme::EVERY {
     let aside = match Selection::from(theme == current.base) {
       Selection::Current => NOW,
       Selection::Different => "",
     };
-    let restart_3 = restart_2.clone();
+    let restart_3 = restart.clone();
     let Ok(choose) = Handler::and_stay(move |showing| {
       let Ok(explicit_value) = choose_base::<P>(showing, theme, &restart_3);
       explicit_value
@@ -167,44 +217,63 @@ pub(crate) fn rows_with<P: crate::Themes>() -> Result<Vec<Row>, Never> {
     rows.push(row);
   }
 
-  let base_restart = restart_2.clone();
+  Ok(())
+}
+
+fn apply_custom<P: crate::Themes>(
+  showing: &dyn Showing,
+  entered: &str,
+  restart: &Task,
+) -> Result<(), Never> {
+  match Theme::custom(entered) {
+    Ok(theme) => choose_base::<P>(showing, theme, restart),
+    Err(_invalid_base) => {
+      console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
+        "Enter a six-digit hex color, e.g. #6AABCF",
+        None,
+      ))
+    }
+  }
+}
+
+fn custom_base<P: crate::Themes>(showing: &dyn Showing, restart: &Task) -> Result<(), Never> {
+  let Ok(current_2) = P::theme();
+  let Ok(custom) = current_2.base.custom_color();
+  let color = match custom {
+    ::core::option::Option::Some(present) => present,
+    ::core::option::Option::None => ::std::string::String::new(),
+  };
+  let restart_4 = restart.clone();
+  let Ok(respond) =
+    console_application_settings_controls::rows::answer(move |showing_2, entered| {
+      let Ok(()) = apply_custom::<P>(showing_2, entered, &restart_4);
+    });
+  showing.ask_aloud("Base theme color (hex)", Initial(&color), respond);
+  Ok(())
+}
+
+fn custom_row<P: crate::Themes>(current: &ThemeSettings, restart: &Task) -> Result<Row, Never> {
+  let base_restart = restart.clone();
   let Ok(edit) = Handler::and_stay(move |showing| {
-    let Ok(current_2) = P::theme();
-    let Ok(custom) = current_2.base.custom_color();
-    let color = match custom {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => ::std::string::String::new(),
-    };
-    let restart_4 = base_restart.clone();
-    let Ok(respond) =
-      console_application_settings_controls::rows::answer(move |showing_2, entered| {
-        match Theme::custom(entered) {
-          Ok(theme) => {
-            let Ok(explicit_value) = choose_base::<P>(showing_2, theme, &restart_4);
-            explicit_value
-          }
-          Err(_invalid_base) => {
-            let Ok(()) =
-              console_notifications::LocalNotifications::run(console_notifications::notify(
-                console_notifications::Application("Settings"),
-                "Enter a six-digit hex color, e.g. #6AABCF",
-                None,
-              ));
-          }
-        }
-      });
-    showing.ask_aloud("Base theme color (hex)", Initial(&color), respond);
+    let Ok(()) = custom_base::<P>(showing, &base_restart);
   });
   let aside = match current.base {
     Theme::Custom(_) => NOW,
     Theme::Blossom | Theme::Ocean | Theme::Forest | Theme::Slate => "",
   };
-  let Ok(custom) = Row::new("Custom base color", Aside(aside), edit);
-  rows.push(custom);
 
+  Row::new("Custom base color", Aside(aside), edit)
+}
+
+fn color_rows<P: crate::Themes>(
+  rows: &mut Vec<Row>,
+  current: &ThemeSettings,
+  restart: &Task,
+) -> Result<(), Never> {
   let Ok(heading_2) = Row::naming("Individual colors", Aside(""));
   rows.push(heading_2);
-  let Ok(colors) = P::colors(&current);
+  let Ok(colors) = P::colors(current);
 
   for role in ColorRole::EVERY {
     let Ok(key) = role.key();
@@ -213,35 +282,60 @@ pub(crate) fn rows_with<P: crate::Themes>() -> Result<Vec<Row>, Never> {
     let source = overridden
       .as_ref()
       .map_or(ColorSource::Base, |_| ColorSource::Override);
-    let Ok(row) = color_row::<P>(role, code, source, restart_2.clone());
+    let Ok(row) = color_row::<P>(role, code, source, restart.clone());
     rows.push(row);
   }
 
+  Ok(())
+}
+
+fn confirm_reset<P: crate::Themes>(showing: &dyn Showing, restart: Task) -> Result<(), Never> {
+  showing.sure(
+    "Reset all individual colors?",
+    Subject(""),
+    &["Reset colors"],
+    Box::new(move |showing_3, _| {
+      let Ok(()) = update::<P>(
+        showing_3,
+        &restart,
+        "Base theme colors restored",
+        ThemeSettings::reset_colors,
+      );
+    }),
+  );
+  Ok(())
+}
+
+fn reset_row<P: crate::Themes>(
+  rows: &mut Vec<Row>,
+  current: &ThemeSettings,
+  restart: Task,
+) -> Result<(), Never> {
   let Ok(overrides) = current.overrides();
 
   match overrides {
     Overrides::Active => {
       let Ok(reset) = Handler::and_stay(move |showing| {
-        let restart_5 = restart_2.clone();
-        showing.sure(
-          "Reset all individual colors?",
-          Subject(""),
-          &["Reset colors"],
-          Box::new(move |showing_3, _| {
-            let Ok(()) = update::<P>(
-              showing_3,
-              &restart_5,
-              "Base theme colors restored",
-              ThemeSettings::reset_colors,
-            );
-          }),
-        );
+        let Ok(()) = confirm_reset::<P>(showing, restart.clone());
       });
       let Ok(row) = Row::new("Reset individual colors", Aside(""), reset);
       rows.push(row);
     }
     Overrides::None => {}
   }
+
+  Ok(())
+}
+
+pub(crate) fn rows_with<P: crate::Themes>() -> Result<Vec<Row>, Never> {
+  let Ok(current) = P::theme();
+  let Ok(restart_2) = P::reload();
+  let mut rows = Vec::new();
+  let Ok(()) = base_rows::<P>(&mut rows, &current, &restart_2);
+  let Ok(custom) = custom_row::<P>(&current, &restart_2);
+  rows.push(custom);
+  let Ok(()) = color_rows::<P>(&mut rows, &current, &restart_2);
+  let Ok(()) = reset_row::<P>(&mut rows, &current, restart_2);
 
   Ok(rows)
 }

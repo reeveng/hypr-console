@@ -13,13 +13,13 @@ use console_core_places::{LocalPlaces, Locations};
 use console_core_time::{Duration, MonotonicClock};
 use console_input_controller::clock::{self, LocalTime};
 use console_input_controller::mode::WakeState;
-use console_operating_system_linux::descriptor_wait::{LocalPolling, Polling, Wake};
-use console_operating_system_linux::input::{self, LocalInput};
-use console_operating_system_linux::latch::{self, Activity, LocalWakeups, Wakeups};
-use console_operating_system_linux::run_shared;
+use console_operating_system::descriptor_wait::{LocalPolling, Polling, Wake};
+use console_operating_system::input::{self, LocalInput};
+use console_operating_system::latch::{self, Activity, LocalWakeups, Wakeups};
+use console_operating_system::run_shared;
 use console_waiting::clock::SystemMonotonicClock;
-use rustix::event::PollFd;
-use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+use console_operating_system_descriptors::WatchSource;
+use console_operating_system::file_changes::notifications;
 
 pub(super) trait Notifications: Polling {
   fn drain(&mut self, from: &OwnedFd) -> Result<Activity, Never>;
@@ -81,7 +81,7 @@ impl Default for LocalHost {
 impl Polling for LocalHost {
   fn wait(
     &mut self,
-    descriptors: &mut [PollFd<'_>],
+    descriptors: &mut [WatchSource<'_>],
     timeout: Option<Duration>,
   ) -> io::Result<Wake> {
     LocalPolling.wait(descriptors, timeout)
@@ -141,7 +141,7 @@ impl Host for LocalHost {
   }
 
   fn changes(&mut self, bindings: Option<&Path>) -> Result<Option<OwnedFd>, Never> {
-    let listening = match inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK) {
+    let listening = match notifications::notifications() {
       Ok(listening) => listening,
       Err(fault) => {
         eprintln!(
@@ -154,28 +154,37 @@ impl Host for LocalHost {
 
     let input = input::device::INPUT;
 
-    match inotify::add_watch(&listening, input, WatchFlags::CREATE | WatchFlags::ATTRIB) {
+    match notifications::watch_devices(&listening, Path::new(input)) {
       Ok(_watch) => {}
       Err(fault) => eprintln!("controller-desktop: {input}: {fault}"),
     }
 
     let folder = bindings.and_then(Path::parent);
-    let written =
-      WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO | WatchFlags::CREATE | WatchFlags::DELETE;
 
-    match folder.map(|directory| {
-      (
-        directory,
-        inotify::add_watch(&listening, directory, written),
-      )
-    }) {
-      Some((_, Ok(_))) | None => {}
-      Some((directory, Err(fault))) => eprintln!(
-        "controller-desktop: {}: {fault}; the bindings are read again at the next press",
-        directory.display()
-      ),
-    }
+    let Ok(()) = watch_bindings(&listening, folder);
 
     Ok(Some(listening))
+  }
+}
+
+fn watch_bindings(
+  listening: &OwnedFd,
+  folder: Option<&Path>,
+) -> Result<(), Never> {
+  match folder.map(|directory| {
+    (
+      directory,
+      notifications::watch_configuration(listening, directory),
+    )
+  }) {
+    Some((_, Ok(_))) | None => Ok(()),
+    Some((directory, Err(fault))) => {
+      eprintln!(
+        "controller-desktop: {}: {fault}; the bindings are read again at the next press",
+        directory.display()
+      );
+
+      Ok(())
+    }
   }
 }

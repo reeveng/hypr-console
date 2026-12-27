@@ -169,12 +169,19 @@ impl<'a> FontRef<'a> {
 
   pub fn table_data(&self, tag: Tag) -> Result<Option<FontData<'a>>, ReadError> {
     let Ok(record) = self.record(tag);
-    let record_3 = match record {
-      Some(record_2) => record_2,
-      None => return Ok(None),
-    };
-    let Ok(offset) = record_3.offset();
-    let Ok(length) = record_3.length();
+
+    match record {
+      Some(record_2) => self.table_data_from_record(record_2),
+      None => Ok(None),
+    }
+  }
+
+  fn table_data_from_record(
+    &self,
+    record: &TableRecord,
+  ) -> Result<Option<FontData<'a>>, ReadError> {
+    let Ok(offset) = record.offset();
+    let Ok(length) = record.length();
 
     match offset {
       0 => return Err(ReadError::NullOffset),

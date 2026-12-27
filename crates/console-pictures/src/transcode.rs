@@ -267,9 +267,7 @@ impl<Source: AsRef<Path> + Clone> Transcode<Source> {
     const PIPELINE_STEPS: u32 = 3;
 
     move |sources: &mut Dependency| {
-      let Ok(first) = Self::initialize(&self, None);
-
-      match Self::run_portable_effects(first, PIPELINE_STEPS, sources, Work::perform) {
+      match Self::program(self, None, PIPELINE_STEPS, Work::perform).run(sources) {
         Ok(State::Finished(result)) => result,
         Ok(State::Decoding { .. } | State::Transforming(_) | State::Encoding) | Err(_) => {
           Err(Error::Incomplete)

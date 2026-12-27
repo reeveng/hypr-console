@@ -52,6 +52,7 @@
 //! kept and never showed, so a whole evening of timeouts read as bad Wi-Fi. The
 //! link is printed on its own line whenever ssh says one.
 
+use console_core_iteration::reject::*;
 use console_compositor::{Query, Request};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::{Program, shell};
@@ -64,7 +65,7 @@ pub fn shell_quote(word: &str) -> Result<String, console_core_never::Never> {
 }
 
 use console_core_time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use console_core_geometry::Point;
@@ -105,7 +106,7 @@ pub fn host() -> Result<String, Error> {
   }
 }
 
-const PIECES: [&str; 21] = [
+const PIECES: [&str; 23] = [
   "console-input-controller",
   "console-input-keyboard",
   "console-bar",
@@ -121,6 +122,8 @@ const PIECES: [&str; 21] = [
   "console-control-center",
   "console-overview",
   "console-idle",
+  "console-power-key",
+  "console-first-run",
   "console-warm",
   "console-light",
   "console-wifi",
@@ -129,7 +132,9 @@ const PIECES: [&str; 21] = [
   "syncthing",
 ];
 
-const CONDITIONAL: [&str; 3] = [
+const CONDITIONAL: [&str; 5] = [
+  "console-power-key",
+  "console-first-run",
   "console-warm",
   "console-light",
   "console-upload-errors-network",
@@ -143,7 +148,7 @@ fn logins(said: &str) -> Result<Vec<&str>, Never> {
   Ok(
     said
       .split_whitespace()
-      .filter(|word| word.starts_with(LOGIN))
+      .reject(|word| !word.starts_with(LOGIN))
       .collect(),
   )
 }
@@ -380,10 +385,60 @@ impl<'watch> Device<'watch> {
 
   pub fn whoever(&mut self) -> Result<String, Never> {
     match &self.whom {
-      Some(known) => return Ok(known.clone()),
-      None => {}
+      Some(known) => Ok(known.clone()),
+      None => self.discover_owner(),
     }
+  }
 
+  fn discover_owner(&mut self) -> Result<String, Never> {
+    let Ok(told) = Self::console_user();
+    let discovered = match told {
+      Some(said) => said,
+      None => {
+        let found = self.discovered_account()?;
+
+        found
+      }
+    };
+    let Ok(said) = Self::named_account(&discovered);
+
+    self.whom = Some(said.clone());
+
+    Ok(said)
+  }
+
+  fn discovered_account(&mut self) -> Result<String, Never> {
+    let Ok(homes) = console_device_name::homes();
+    let Ok(listed) = self.discovery_output(&homes);
+    let Ok(home) = console_device_name::sole_home(&listed);
+
+    match home {
+      Some(name) => Ok(name.to_owned()),
+      None => self.fallback_account(),
+    }
+  }
+
+  fn fallback_account(&mut self) -> Result<String, Never> {
+    let Ok(fallback) = console_device_name::fallback();
+    let Ok(found) = self.discovery_output(&fallback);
+    let Ok(owner) = console_device_name::account(&found);
+
+    Ok(
+      match owner {
+        Some(present) => present,
+        None => "",
+      }
+      .to_owned(),
+    )
+  }
+
+  pub fn home(&mut self) -> Result<String, Never> {
+    let Ok(whom) = self.whoever();
+
+    Ok(format!("/home/{whom}"))
+  }
+
+  fn console_user() -> Result<Option<String>, Never> {
     #[cfg_attr(
       dylint_lib = "explicit026_env_read_once",
       allow(
@@ -399,46 +454,38 @@ impl<'watch> Device<'watch> {
       Err(_unset) => None,
     };
 
-    let discovered = match told {
-      Some(said) => said,
-      None => {
-        let Ok(homes) = console_device_name::homes();
-        let Ok(listed) = self.discovery_output(&homes);
-
-        let Ok(home) = console_device_name::sole_home(&listed);
-
-        match home {
-          Some(name) => name.to_owned(),
-          None => {
-            let Ok(fallback) = console_device_name::fallback();
-            let Ok(found) = self.discovery_output(&fallback);
-
-            let Ok(owner) = console_device_name::account(&found);
-
-            match owner {
-              Some(present) => present,
-              None => "",
-            }
-            .to_owned()
-          }
-        }
-      }
-    };
-
-    let said = match discovered.trim().as_bytes() {
-      [] => console_manifest_migrations::USER.to_string(),
-      [_, ..] => discovered.trim().to_string(),
-    };
-
-    self.whom = Some(said.clone());
-
-    Ok(said)
+    Ok(told)
   }
 
-  pub fn home(&mut self) -> Result<String, Never> {
-    let Ok(whom) = self.whoever();
+  fn named_account(discovered: &str) -> Result<String, Never> {
+    Ok(match discovered.trim().as_bytes() {
+      [] => console_manifest_migrations::USER.to_string(),
+      [_, ..] => discovered.trim().to_string(),
+    })
+  }
 
-    Ok(format!("/home/{whom}"))
+  fn wrapped_progress(
+    progress: &console_notifications_client::updating::Progress,
+    arguments: &[&str],
+  ) -> Result<String, Never> {
+    let Ok(console) = InternalProgram::Console.path();
+    let amount = progress.permille.to_string();
+
+    shell::join(
+      [console, "device-progress", "then", &amount, &progress.label]
+        .into_iter()
+        .chain(arguments.iter().copied()),
+    )
+  }
+
+  fn command_name(arguments: &[&str]) -> Result<String, Never> {
+    Ok(
+      match arguments.first().copied() {
+        Some(present) => present,
+        None => "",
+      }
+      .to_owned(),
+    )
   }
 
   pub fn set_watching(
@@ -450,7 +497,7 @@ impl<'watch> Device<'watch> {
     Ok(())
   }
 
-  fn along(&mut self) -> Result<Option<console_notifications::updating::Progress>, Never> {
+  fn along(&mut self) -> Result<Option<console_notifications_client::updating::Progress>, Never> {
     let watching = match self.watching {
       Some(watching) => watching,
       None => return Ok(None),
@@ -469,32 +516,40 @@ impl<'watch> Device<'watch> {
   }
 
   pub fn ssh(&mut self, command: &str) -> Result<String, Never> {
+    let Ok(asked) = self.asked(command);
+
+    self.ssh_text_of(RecordedCommand {
+      label: command,
+      script: &asked,
+    })
+  }
+
+  fn asked(&mut self, command: &str) -> Result<String, Never> {
     let Ok(along) = self.along();
-    let asked = match along {
+
+    Ok(match along {
       Some(progress) => {
         let Ok(writing) = crate::watching::writing(&progress);
+
         format!("{command}; {writing}")
       }
       None => command.to_owned(),
-    };
+    })
+  }
 
-    Ok(
-      match self.ssh_output(RecordedCommand {
-        label: command,
-        script: &asked,
-      }) {
-        Ok(Some(output)) => {
-          let ssh_text = self.ssh_text(&output.stdout, "stdout")?;
+  fn ssh_text_of(&mut self, recorded: RecordedCommand<'_>) -> Result<String, Never> {
+    Ok(match self.ssh_output(recorded) {
+      Ok(Some(output)) => {
+        let ssh_text = self.ssh_text(&output.stdout, "stdout")?;
 
-          ssh_text.trim().to_owned()
-        }
-        Ok(None) => String::new(),
-        Err(fault) => {
-          console_core_logging::warn!("console-test-stages: ssh {}: {fault}", self.host);
-          String::new()
-        }
-      },
-    )
+        ssh_text.trim().to_owned()
+      }
+      Ok(None) => String::new(),
+      Err(fault) => {
+        console_core_logging::warn!("console-test-stages: ssh {}: {fault}", self.host);
+        String::new()
+      }
+    })
   }
 
   fn ssh_output(
@@ -528,20 +583,7 @@ impl<'watch> Device<'watch> {
 
   pub fn ssh_args(&mut self, arguments: &[&str]) -> Result<String, Error> {
     let Ok(command) = shell::join(arguments);
-    let Ok(along) = self.along();
-    let asked = match along {
-      Some(progress) => {
-        let Ok(console) = InternalProgram::Console.path();
-        let amount = progress.permille.to_string();
-        let Ok(wrapped) = shell::join(
-          [console, "device-progress", "then", &amount, &progress.label]
-            .into_iter()
-            .chain(arguments.iter().copied()),
-        );
-        wrapped
-      }
-      None => command.clone(),
-    };
+    let Ok(asked) = self.progress_script(&command, arguments);
     let remote = self
       .ssh_output(RecordedCommand {
         label: &command,
@@ -549,26 +591,42 @@ impl<'watch> Device<'watch> {
       })
       .map_err(Error::Machine)?;
 
+    self.answered(arguments, remote)
+  }
+
+  fn progress_script(&mut self, command: &str, arguments: &[&str]) -> Result<String, Never> {
+    let Ok(along) = self.along();
+
+    match along {
+      Some(progress) => Self::wrapped_progress(&progress, arguments),
+      None => Ok(command.to_owned()),
+    }
+  }
+
+  fn answered(
+    &self,
+    arguments: &[&str],
+    remote: Option<std::process::Output>,
+  ) -> Result<String, Error> {
     let output = match remote {
       Some(matched_output) => matched_output,
-      ::core::option::Option::None => return Ok(String::new()),
+      None => return Ok(String::new()),
     };
-
     let Ok(stdout) = self.ssh_text(&output.stdout, "stdout");
     let Ok(stderr) = self.ssh_text(&output.stderr, "stderr");
 
     match output.status.code() {
       Some(0) => Ok(stdout.trim().to_owned()),
-      Some(_) | None => Err(Error::RemoteCommand {
-        host: self.host.clone(),
-        command: match arguments.first().copied() {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => "",
-        }
-        .to_owned(),
-        status: output.status,
-        stderr: stderr.trim().to_owned(),
-      }),
+      Some(_) | None => {
+        let Ok(command) = Self::command_name(arguments);
+
+        Err(Error::RemoteCommand {
+          host: self.host.clone(),
+          command,
+          status: output.status,
+          stderr: stderr.trim().to_owned(),
+        })
+      }
     }
   }
 
@@ -665,7 +723,7 @@ impl<'watch> Device<'watch> {
     Ok(
       said
         .lines()
-        .filter_map(
+        .flat_map(
           |line| match console_panel_user_interface::description::read(line) {
             Ok(drew) => Some(drew),
             Err(_not_a_draw) => None,
@@ -773,9 +831,9 @@ impl<'watch> Device<'watch> {
       }
     };
 
-    match RangeMembership::from((0.0..=1.0).contains(&amount)) {
-      RangeMembership::Within => {}
-      RangeMembership::Outside => {
+    match console_core_arithmetic::checked_in(amount, 0.0..=1.0) {
+      Ok(_) => {}
+      Err(_) => {
         return failed(format!("a trigger is pulled between 0 and 1, not {amount}"));
       }
     }
@@ -801,9 +859,9 @@ impl<'watch> Device<'watch> {
     };
 
     for amount in [to.x, to.y] {
-      match RangeMembership::from((-1.0..=1.0).contains(&amount)) {
-        RangeMembership::Within => {}
-        RangeMembership::Outside => {
+      match console_core_arithmetic::checked_in(amount, -1.0..=1.0) {
+        Ok(_) => {}
+        Err(_) => {
           return failed(format!("push a thumbstick between -1 and 1, not {amount}"));
         }
       }
@@ -851,10 +909,7 @@ impl<'watch> Device<'watch> {
     let asked = format!("{call} {quoted} {} 2>&1", value.0);
     let Ok(said) = self.ssh(&asked);
 
-    match Membership::from(said.contains("Call failed")) {
-      Membership::Included => failed(format!("{capability} was not sent: {}", said.trim())),
-      Membership::Excluded => Ok(()),
-    }
+    said.find("Call failed").map_or(Ok(()), |_| failed(format!("{capability} was not sent: {}", said.trim())))
   }
 
   pub fn tap(&mut self, _at: Point<i32>) -> CheckResult {
@@ -931,66 +986,127 @@ impl<'watch> Device<'watch> {
     words.extend([x.as_str(), y.as_str()]);
     words.extend_from_slice(doing);
 
-    match self.in_session(&words) {
+    self.pointed(&words, at)
+  }
+
+  fn pointed(&mut self, words: &[&str], at: (u32, u32)) -> CheckResult {
+    match self.in_session(words) {
       Ok(_) => Ok(()),
-      Err(fault @ Error::RemoteCommand { status, .. }) => match status.code() {
-        Some(97) => cannot("this device has no console-point; deploy before pointing at it"),
-        Some(_) | None => failed(format!("the pointer could not be put at {at:?}: {fault}")),
-      },
-      Err(fault) => failed(format!("the pointer could not be put at {at:?}: {fault}")),
+      Err(fault) => Self::point_fault(fault, at),
+    }
+  }
+
+  fn point_fault(fault: Error, at: (u32, u32)) -> CheckResult {
+    match &fault {
+      Error::RemoteCommand { status, .. } => Self::refused_point(status.code(), &fault, at),
+      Error::Machine(_)
+      | Error::Scratch(_)
+      | Error::Unwritten(_)
+      | Error::NoPointer(_)
+      | Error::AlreadyTaken(_)
+      | Error::NoBus(_)
+      | Error::TookNoPicture(_)
+      | Error::NestedPictureGone
+      | Error::NoScreenSaid(_, _)
+      | Error::NoScreenAtAll(_)
+      | Error::NoSize(_, _)
+      | Error::NoWindowsSaid(_, _)
+      | Error::Query(_)
+      | Error::Pressing(_)
+      | Error::Layers(_)
+      | Error::Read(_, _)
+      | Error::NotAPicture(_, _)
+      | Error::OffTheEdge(_, _)
+      | Error::Hostless
+      | Error::Unnamed(_)
+      | Error::DeviceWroteNoPicture
+      | Error::DevicePictureGone
+      | Error::Undeclared(_)
+      | Error::NotInside(_, _)
+      | Error::UnnamedKey
+      | Error::NotBuilt(_)
+      | Error::Stale(_)
+      | Error::SaidNothingDrawn(_, _, _)
+      | Error::NotNested(_, _)
+      | Error::RenderError(_)
+      | Error::DrewNothing(_)
+      | Error::OfferUnanswered(_, _)
+      | Error::MarkWithoutOffer(_)
+      | Error::TooManyMarks(_, _)
+      | Error::OutOfReach(_, _, _)
+      | Error::NoWayOut(_, _)
+      | Error::Hidden(_, _) => failed(format!("the pointer could not be put at {at:?}: {fault}")),
+    }
+  }
+
+  fn refused_point(code: Option<i32>, fault: &Error, at: (u32, u32)) -> CheckResult {
+    match code {
+      Some(97) => cannot("this device has no console-point; deploy before pointing at it"),
+      Some(_) | None => failed(format!("the pointer could not be put at {at:?}: {fault}")),
     }
   }
 
   pub fn home_awake(&mut self) -> Result<Ready, Never> {
     let Ok(said) = self.user("test -e \"$XDG_RUNTIME_DIR/console/home-awake\" && echo awake");
 
-    Ok(match Membership::from(said.contains("awake")) {
-      Membership::Included => Ready::Yes,
-      Membership::Excluded => Ready::NotYet,
-    })
+    Ok(Ready::from(said.contains("awake")))
   }
 
   pub fn home_carrying(&mut self) -> Result<Ready, Never> {
     let Ok(said) =
       self.user("test -e \"$XDG_RUNTIME_DIR/console/home-carrying\" && echo carrying");
 
-    Ok(match Membership::from(said.contains("carrying")) {
-      Membership::Included => Ready::Yes,
-      Membership::Excluded => Ready::NotYet,
-    })
+    Ok(Ready::from(said.contains("carrying")))
   }
 
   pub fn layer(&mut self, namespace: &str) -> Result<Option<(u32, u32, u32, u32)>, Never> {
     let Ok(said) = self.compositor_text(Query::Layers);
     let Ok(read) = parse_answer(console_compositor::Layers, &said);
 
-    let surfaces = match read {
-      Some(surfaces) => surfaces,
-      None => return Ok(None),
-    };
+    match read {
+      Some(surfaces) => Self::layer_box(&surfaces, namespace),
+      None => Ok(None),
+    }
+  }
 
-    for layer in &surfaces {
-      match Equality::from(layer.namespace == namespace) {
-        Equality::Equal => {}
-        Equality::Unequal => continue,
+  fn layer_box(
+    surfaces: &[console_compositor::Layer],
+    namespace: &str,
+  ) -> Result<Option<(u32, u32, u32, u32)>, Never> {
+    for layer in surfaces {
+      let placed = Self::place_layer(layer, namespace)?;
+
+      match placed {
+        Placed::Elsewhere => {}
+        Placed::Missing => return Ok(None),
+        Placed::At(corner) => return Ok(Some(corner)),
       }
-
-      let Ok(said_where) = layer.corner();
-
-      let corner = match said_where {
-        Some(corner) => corner,
-        None => return Ok(None),
-      };
-
-      let Ok(x) = fitted::<i64, u32>(corner.x);
-      let Ok(y) = fitted::<i64, u32>(corner.y);
-      let Ok(wide) = fitted::<i64, u32>(corner.width);
-      let Ok(tall) = fitted::<i64, u32>(corner.height);
-
-      return Ok(Some((x, y, wide, tall)));
     }
 
     Ok(None)
+  }
+
+  fn place_layer(layer: &console_compositor::Layer, namespace: &str) -> Result<Placed, Never> {
+    match Equality::from(layer.namespace == namespace) {
+      Equality::Unequal => Ok(Placed::Elsewhere),
+      Equality::Equal => Self::fitted_corner(layer),
+    }
+  }
+
+  fn fitted_corner(layer: &console_compositor::Layer) -> Result<Placed, Never> {
+    let Ok(said_where) = layer.corner();
+
+    match said_where {
+      Some(corner) => {
+        let Ok(x) = fitted::<i64, u32>(corner.x);
+        let Ok(y) = fitted::<i64, u32>(corner.y);
+        let Ok(wide) = fitted::<i64, u32>(corner.width);
+        let Ok(tall) = fitted::<i64, u32>(corner.height);
+
+        Ok(Placed::At((x, y, wide, tall)))
+      }
+      None => Ok(Placed::Missing),
+    }
   }
 
   pub fn load_profile(&mut self, name: &str) -> Result<(), Never> {
@@ -1012,7 +1128,7 @@ impl<'watch> Device<'watch> {
     Ok(
       clients
         .iter()
-        .filter_map(|client| {
+        .flat_map(|client| {
           let Ok(address) = address(client);
 
           address
@@ -1021,21 +1137,15 @@ impl<'watch> Device<'watch> {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit028_no_search_in_a_loop",
-    allow(
-      explicit028_no_search_in_a_loop,
-      reason = "the windows a check opened against the windows the compositor says are up, which is tens of either"
-    )
-  )]
   pub fn opened(&mut self) -> Result<Vec<String>, Never> {
     let Ok(open) = self.addresses();
+    let showing: BTreeSet<&str> = open.iter().map(String::as_str).collect();
 
     Ok(
       self
         .opened
         .iter()
-        .filter(|which| open.contains(which))
+        .reject(|which| !showing.contains(which.as_str()))
         .cloned()
         .collect(),
     )
@@ -1048,10 +1158,7 @@ impl<'watch> Device<'watch> {
       |seen| {
         let Ok(open) = seen.addresses();
 
-        Ok(match Membership::from(open.contains(&going)) {
-          Membership::Included => Ready::NotYet,
-          Membership::Excluded => Ready::Yes,
-        })
+        Ok(Ready::from(!open.contains(&going)))
       },
       seconds,
     )
@@ -1149,59 +1256,38 @@ impl<'watch> Device<'watch> {
       DryRun::Pretend => {
         let Ok(_) = self.exec_cmd(command);
 
-        return Ok(Some(String::new()));
+        Ok(Some(String::new()))
       }
-      DryRun::Really => {}
+      DryRun::Really => self.open_really(command, seconds),
     }
+  }
 
+  fn open_really(
+    &mut self,
+    command: &str,
+    seconds: impl Into<Wait>,
+  ) -> Result<Option<String>, Never> {
     let Ok(was) = self.addresses();
     let Ok(_) = self.exec_cmd(command);
     let mut came = Came::default();
     let Ok(arrived) = self.until_handed::<Came, Never>(
       &mut came,
-      |came_2, seen| {
-        seen.capture = Capture::Pending;
-
-        let Ok(now) = seen.clients();
-        let new = now.iter().find(|client| {
-          let Ok(address) = address(client);
-
-          address.is_some_and(|found| !was.contains(&found))
-        });
-
-        let new_3 = match new {
-          Some(new_2) => new_2,
-          None => return Ok(Ready::NotYet),
-        };
-
-        let Ok(found) = address(new_3);
-
-        came_2.which = match found {
-          Some(found_2) => found_2,
-          None => String::new(),
-        };
-
-        came_2.where_ = match new_3
-          .get("workspace")
-          .and_then(|workspace| workspace.get("name"))
-          .and_then(|name| name.as_str())
-        {
-          Some(named) => named.to_string(),
-          None => String::new(),
-        };
-
-        Ok(Ready::Yes)
-      },
+      |came_2, seen| arrived_client(came_2, seen, &was),
       seconds,
     );
 
+    self.finish_open(came, arrived)
+  }
+
+  fn finish_open(&mut self, came: Came, arrived: Outcome) -> Result<Option<String>, Never> {
     match arrived {
-      Outcome::Happened => {}
-      Outcome::RanOut => return Ok(None),
+      Outcome::Happened => self.arrived_open(came),
+      Outcome::RanOut => Ok(None),
     }
+  }
 
+  fn arrived_open(&mut self, came: Came) -> Result<Option<String>, Never> {
     self.opened.push(came.which.clone());
-
     let Ok(there) = self.go_to(&came.where_);
 
     Ok(match there {
@@ -1329,10 +1415,7 @@ impl<'watch> Device<'watch> {
 
     let Ok(said) = self.chorded(&chord);
 
-    match Membership::from(said.contains("Call failed")) {
-      Membership::Included => failed(format!("{chord:?} was not sent: {}", said.trim())),
-      Membership::Excluded => Ok(()),
-    }
+    said.find("Call failed").map_or(Ok(()), |_| failed(format!("{chord:?} was not sent: {}", said.trim())))
   }
 
   pub fn windows_here(&mut self) -> Result<i64, Never> {
@@ -1355,10 +1438,7 @@ impl<'watch> Device<'watch> {
   pub fn keyboard(&mut self) -> Result<Ready, Never> {
     let Ok(said) = self.compositor_text(Query::Layers);
 
-    Ok(match Membership::from(said.contains("console-keyboard")) {
-      Membership::Included => Ready::Yes,
-      Membership::Excluded => Ready::NotYet,
-    })
+    Ok(Ready::from(said.contains("console-keyboard")))
   }
 
   pub fn profile(&mut self) -> Result<String, Never> {
@@ -1410,7 +1490,7 @@ impl<'watch> Device<'watch> {
   pub fn services(&mut self) -> Result<Vec<String>, Never> {
     let asking: Vec<&str> = PIECES
       .into_iter()
-      .filter(|piece| !CONDITIONAL.contains(piece))
+      .reject(|piece| CONDITIONAL.contains(piece))
       .collect();
     let Ok(said) = self.user(&format!("systemctl --user is-active {}", asking.join(" ")));
 
@@ -1443,7 +1523,7 @@ impl<'watch> Device<'watch> {
     let Ok(said) = self.user(&format!("ls -1 {quoted} 2>/dev/null"));
     let mut found: Vec<String> = said
       .lines()
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .map(str::to_string)
       .collect();
 
@@ -1462,33 +1542,40 @@ impl<'watch> Device<'watch> {
     let Ok(said) = self.compositor_text(Query::Layers);
     let Ok(read) = read(&said);
 
-    let found = match read {
-      Some(found) => found,
-      None => return Ok(Vec::new()),
-    };
+    match read {
+      Some(found) => Self::menu_names(found),
+      None => Ok(Vec::new()),
+    }
+  }
 
-    let mut named = Vec::new();
-
+  fn menu_names(found: serde_json::Value) -> Result<Vec<String>, Never> {
     let surfaces = match console_compositor::said_of(console_compositor::Layers, found) {
       Ok(surfaces) => surfaces,
       Err(_unreadable) => Vec::new(),
     };
+    let mut named = Vec::new();
 
     for layer in &surfaces {
-      let namespace = layer.namespace.as_str();
-
-      match (
-        namespace,
-        console_input_controller::mode::SYSTEM_SURFACES.contains(&namespace),
-      ) {
-        (WALLPAPER_SURFACE, _) | (_, true) => {}
-        (_, false) => named.push(namespace.to_string()),
-      }
+      let Ok(()) = Self::keep_menu(&mut named, layer);
     }
 
     named.sort();
 
     Ok(named)
+  }
+
+  fn keep_menu(named: &mut Vec<String>, layer: &console_compositor::Layer) -> Result<(), Never> {
+    let namespace = layer.namespace.as_str();
+
+    match (
+      namespace,
+      console_input_controller::mode::SYSTEM_SURFACES.contains(&namespace),
+    ) {
+      (WALLPAPER_SURFACE, _) | (_, true) => {}
+      (_, false) => named.push(namespace.to_string()),
+    }
+
+    Ok(())
   }
 
   pub fn until<Why>(
@@ -1617,43 +1704,7 @@ impl<'watch> Device<'watch> {
   fn picture(&mut self) -> Result<&Picture, Error> {
     match self.capture {
       Capture::Pending => {
-        let Ok(_) = self.exec_cmd("grim /tmp/console-check.png");
-        let Ok(written) = self.until::<Never>(
-          |seen| {
-            let Ok(said) =
-              seen.ssh("test -s /tmp/console-check.png && echo written || echo not-yet");
-
-            Ok(match Equality::from(said.trim() == "written") {
-              Equality::Equal => Ready::Yes,
-              Equality::Unequal => Ready::NotYet,
-            })
-          },
-          A_PICTURE,
-        );
-
-        match written {
-          Outcome::Happened => {}
-          Outcome::RanOut => return Err(Error::DeviceWroteNoPicture),
-        }
-
-        let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-          console_core_temporary_directories::fresh("shot"),
-        )
-        .map_err(Error::Scratch)?;
-        let shot = here.join("screen.png");
-        let Ok(()) = self.fetch_picture(&shot);
-
-        let picture = match Picture::read(&shot) {
-          Ok(picture) => picture,
-          Err(fault) => {
-            let Ok(()) = crate::remove_scratch(&here);
-
-            return Err(fault);
-          }
-        };
-
-        self.capture = Capture::Success(picture);
-        self.kept = Some(here);
+        self.take_shot()?;
       }
       Capture::Success(_) => {}
     }
@@ -1662,6 +1713,48 @@ impl<'watch> Device<'watch> {
       Capture::Success(picture) => Ok(picture),
       Capture::Pending => Err(Error::DevicePictureGone),
     }
+  }
+
+  fn take_shot(&mut self) -> Result<(), Error> {
+    let Ok(_) = self.exec_cmd("grim /tmp/console-check.png");
+    let Ok(written) = self.wait_for_picture();
+
+    self.keep_shot(written)
+  }
+
+  fn wait_for_picture(&mut self) -> Result<Outcome, Never> {
+    self.until::<Never>(Self::picture_written, A_PICTURE)
+  }
+
+  fn picture_written(seen: &mut Self) -> Result<Ready, Never> {
+    let Ok(said) = seen.ssh("test -s /tmp/console-check.png && echo written || echo not-yet");
+
+    Ok(match Equality::from(said.trim() == "written") {
+      Equality::Equal => Ready::Yes,
+      Equality::Unequal => Ready::NotYet,
+    })
+  }
+
+  fn keep_shot(&mut self, written: Outcome) -> Result<(), Error> {
+    match written {
+      Outcome::Happened => self.fetch_and_keep(),
+      Outcome::RanOut => Err(Error::DeviceWroteNoPicture),
+    }
+  }
+
+  fn fetch_and_keep(&mut self) -> Result<(), Error> {
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("shot"),
+    )
+    .map_err(Error::Scratch)?;
+    let shot = here.join("screen.png");
+    let Ok(()) = self.fetch_picture(&shot);
+    let picture = read_shot(&here, &shot)?;
+
+    self.capture = Capture::Success(picture);
+    self.kept = Some(here);
+
+    Ok(())
   }
 
   pub fn background(&mut self) -> Result<String, Error> {
@@ -1742,10 +1835,19 @@ impl<'watch> Device<'watch> {
     self.screen = None;
 
     match self.dry_run {
-      DryRun::Pretend => return Ok(()),
-      DryRun::Really => {}
+      DryRun::Pretend => Ok(()),
+      DryRun::Really => self.fresh_device(),
     }
+  }
 
+  fn fresh_device(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.release_pad();
+    let Ok(()) = self.close_menus();
+
+    self.router_profile()
+  }
+
+  fn release_pad(&mut self) -> Result<(), Never> {
     match self.pushed {
       Pushed::None => {}
       Pushed::Some => match self.let_go() {
@@ -1756,46 +1858,66 @@ impl<'watch> Device<'watch> {
       },
     }
 
+    Ok(())
+  }
+
+  fn close_menus(&mut self) -> Result<(), Never> {
     for _ in 0..3 {
-      let Ok(menus) = self.menus();
+      let closed = self.close_one_menu()?;
 
-      match menus.len() {
-        0 => break,
-        1.. => {}
-      }
-
-      let Ok(()) = self.press("b");
-      let Ok(_closed) = self.wait_for_close(A_MOMENT);
-    }
-
-    let Ok(profile) = self.profile();
-
-    match Equality::from(profile == "Router") {
-      Equality::Equal => {}
-      Equality::Unequal => {
-        let Ok(()) = self.load_profile(console_input_gamepad::router::NAME);
-        let Ok(loaded) = self.until::<Never>(
-          |seen| {
-            let Ok(now) = seen.profile();
-
-            Ok(match Equality::from(now == "Router") {
-              Equality::Equal => Ready::Yes,
-              Equality::Unequal => Ready::NotYet,
-            })
-          },
-          A_MOMENT,
-        );
-
-        match loaded {
-          Outcome::Happened => {}
-          Outcome::RanOut => {
-            console_core_logging::warn!("console-test-stages: the router profile would not load");
-          }
-        }
+      match closed {
+        MenusLeft::Clear => break,
+        MenusLeft::Open => {}
       }
     }
 
     Ok(())
+  }
+
+  fn close_one_menu(&mut self) -> Result<MenusLeft, Never> {
+    let Ok(menus) = self.menus();
+
+    match menus.len() {
+      0 => Ok(MenusLeft::Clear),
+      1.. => {
+        let Ok(()) = self.press("b");
+        let Ok(_closed) = self.wait_for_close(A_MOMENT);
+
+        Ok(MenusLeft::Open)
+      }
+    }
+  }
+
+  fn router_profile(&mut self) -> Result<(), Never> {
+    let Ok(profile) = self.profile();
+
+    match Equality::from(profile == "Router") {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => self.load_router(),
+    }
+  }
+
+  fn load_router(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.load_profile(console_input_gamepad::router::NAME);
+    let Ok(loaded) = self.until::<Never>(Self::router_ready, A_MOMENT);
+
+    match loaded {
+      Outcome::Happened => {}
+      Outcome::RanOut => {
+        console_core_logging::warn!("console-test-stages: the router profile would not load");
+      }
+    }
+
+    Ok(())
+  }
+
+  fn router_ready(seen: &mut Self) -> Result<Ready, Never> {
+    let Ok(now) = seen.profile();
+
+    Ok(match Equality::from(now == "Router") {
+      Equality::Equal => Ready::Yes,
+      Equality::Unequal => Ready::NotYet,
+    })
   }
 
   pub fn close(&mut self) -> Result<(), Never> {
@@ -1811,21 +1933,36 @@ impl<'watch> Device<'watch> {
 }
 
 pub fn capability_under(here: Option<&Profile>, button: &str) -> Result<Option<String>, Never> {
-  let itself = match vocabulary::button_name(button) {
+  let Ok(itself) = button_capability(button);
+
+  match here {
+    Some(profile) => capability_in(profile, button, itself),
+    None => Ok(itself),
+  }
+}
+
+fn button_capability(button: &str) -> Result<Option<String>, Never> {
+  Ok(match vocabulary::button_name(button) {
     Ok(name) => Some(format!("Gamepad:Button:{name}")),
     Err(_unnamed) => None,
-  };
+  })
+}
 
-  let here_3 = match here {
-    Some(here_2) => here_2,
-    None => return Ok(itself),
-  };
+fn capability_in(
+  profile: &Profile,
+  button: &str,
+  itself: Option<String>,
+) -> Result<Option<String>, Never> {
+  match profile.for_button(button) {
+    Ok(named) => mapped_capability(&named, itself),
+    Err(_no_such_button) => Ok(itself),
+  }
+}
 
-  let named = match here_3.for_button(button) {
-    Ok(named) => named,
-    Err(_no_such_button) => return Ok(itself),
-  };
-
+fn mapped_capability(
+  named: &[&console_input_gamepad::profile::Mapping],
+  itself: Option<String>,
+) -> Result<Option<String>, Never> {
   let sent = named
     .iter()
     .flat_map(|mapping| &mapping.targets)
@@ -1842,6 +1979,62 @@ pub fn capability_under(here: Option<&Profile>, button: &str) -> Result<Option<S
   })
 }
 
+fn arrived_client(
+  came: &mut Came,
+  seen: &mut Device<'_>,
+  was: &[String],
+) -> Result<Ready, Never> {
+  seen.capture = Capture::Pending;
+  let Ok(now) = seen.clients();
+  let new = now.iter().find(|client| {
+    let Ok(address) = address(client);
+
+    address.is_some_and(|found| !was.contains(&found))
+  });
+
+  match new {
+    Some(new_2) => note_arrival(came, new_2),
+    None => Ok(Ready::NotYet),
+  }
+}
+
+fn note_arrival(came: &mut Came, client: &serde_json::Value) -> Result<Ready, Never> {
+  let Ok(found) = address(client);
+
+  came.which = match found {
+    Some(found_2) => found_2,
+    None => String::new(),
+  };
+  let Ok(where_) = workspace_name(client);
+  came.where_ = where_;
+
+  Ok(Ready::Yes)
+}
+
+fn workspace_name(client: &serde_json::Value) -> Result<String, Never> {
+  Ok(
+    match client
+      .get("workspace")
+      .and_then(|workspace| workspace.get("name"))
+      .and_then(|name| name.as_str())
+    {
+      Some(named) => named.to_string(),
+      None => String::new(),
+    },
+  )
+}
+
+fn read_shot(here: &std::path::Path, shot: &std::path::Path) -> Result<Picture, Error> {
+  match Picture::read(shot) {
+    Ok(picture) => Ok(picture),
+    Err(fault) => {
+      let Ok(()) = crate::remove_scratch(here);
+
+      Err(fault)
+    }
+  }
+}
+
 fn address(client: &serde_json::Value) -> Result<Option<String>, Never> {
   Ok(
     client
@@ -1849,6 +2042,17 @@ fn address(client: &serde_json::Value) -> Result<Option<String>, Never> {
       .and_then(|address| address.as_str())
       .map(str::to_string),
   )
+}
+
+enum Placed {
+  Elsewhere,
+  Missing,
+  At((u32, u32, u32, u32)),
+}
+
+enum MenusLeft {
+  Clear,
+  Open,
 }
 
 fn parse_answer<Q: console_compositor::Question>(
@@ -1884,37 +2088,11 @@ fn calling(capabilities: &[String]) -> Result<Vec<String>, Never> {
   front::chord_arguments(capabilities)
 }
 
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::error::Error;
 
   fn dry() -> Result<Device<'static>, crate::Error> {
@@ -1942,7 +2120,7 @@ mod tests {
 
     let mut named: Vec<String> = services
       .into_iter()
-      .filter(|line| line.ends_with(".service"))
+      .reject(|line| !line.ends_with(".service"))
       .map(|line| line.trim_end_matches(".service").to_string())
       .collect();
 
@@ -1966,7 +2144,7 @@ mod tests {
     let Ok(waited) = stage.until_handed::<u32, Never>(
       &mut asks,
       |asks_2, _seen| {
-        *asks_2 = (*asks_2).saturating_add(1);
+        *asks_2 = (*asks_2).within_limits_add(1);
 
         Ok(Ready::NotYet)
       },
@@ -1989,7 +2167,7 @@ mod tests {
     let Ok(waited) = stage.until_handed::<u32, Never>(
       &mut asks,
       |asks_2, _seen| {
-        *asks_2 = (*asks_2).saturating_add(1);
+        *asks_2 = (*asks_2).within_limits_add(1);
 
         Ok(Ready::Yes)
       },

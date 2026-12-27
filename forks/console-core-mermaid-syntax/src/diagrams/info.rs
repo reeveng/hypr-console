@@ -1,3 +1,5 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
 use crate::diagrams::langium_common::{LangiumCommonParse, parse_langium_common};
 #[cfg(feature = "editor-facts")]
 use crate::diagrams::langium_common::{
@@ -247,7 +249,7 @@ fn construct_info_semantic_source_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_langium_common_editor_fact(facts, &parsed.fact, "info");
                 }
@@ -264,7 +266,7 @@ fn construct_info_semantic_source_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_show_info_editor_fact(facts, span);
                 }

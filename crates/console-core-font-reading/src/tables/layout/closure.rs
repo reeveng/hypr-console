@@ -1,5 +1,6 @@
 //! Support Layout Closure
 
+use console_core_iteration::reject::*;
 use console_core_font_types::{BigEndian, GlyphId16, Offset16};
 use console_core_integer_sets::{Membership, Overlap};
 
@@ -66,11 +67,11 @@ impl<'a> CollectFeaturesContext<'a> {
       feature_indices_filter: feature_records
         .iter()
         .enumerate()
-        .filter(|(_i, record)| {
+        .reject(|(_i, record)| {
           let Ok(feature_tag) = record.feature_tag();
           let Ok(value_58) = features.contains(feature_tag);
 
-          value_58 == console_core_integer_sets::Presence::Present
+          value_58 != console_core_integer_sets::Presence::Present
         })
         .map(|(idx, _)| {
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
@@ -181,7 +182,7 @@ impl ScriptList<'_> {
       Membership::Inclusive => {
         let Ok(value_12) = scripts.iter();
 
-        for idx in value_12.filter_map(|tag| self.index_for_tag(tag)) {
+        for idx in value_12.flat_map(|tag| self.index_for_tag(tag)) {
           let Ok(value_20) = console_core_number_conversion::index({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
             migrated_value
@@ -264,7 +265,7 @@ impl Script<'_> {
       Membership::Inclusive => {
         let Ok(value_17) = languages.iter();
 
-        for idx in value_17.filter_map(|tag| self.lang_sys_index_for_tag(tag)) {
+        for idx in value_17.flat_map(|tag| self.lang_sys_index_for_tag(tag)) {
           let Ok(value_35) = console_core_number_conversion::index({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
             migrated_value
@@ -415,7 +416,7 @@ impl FeatureList<'_> {
 
     match membership {
       Membership::Exclusive => {
-        for feature_rec in (0..num_features).filter_map(|i| {
+        for feature_rec in (0..num_features).flat_map(|i| {
           let Ok(value_41) = feature_indices.contains(i);
 
           (value_41 == console_core_integer_sets::Presence::Present)
@@ -447,7 +448,7 @@ impl FeatureList<'_> {
       Membership::Inclusive => {
         let Ok(value_26) = feature_indices.iter();
 
-        for feature_rec in value_26.filter_map(|i| {
+        for feature_rec in value_26.flat_map(|i| {
           let Ok(value_75) = console_core_number_conversion::index({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(i);
             migrated_value
@@ -498,11 +499,11 @@ impl FeatureVariations<'_> {
 
       let Ok(substitutions) = subs.substitutions();
 
-      'over_sub_record_2: for sub_record in substitutions.iter().filter(|sub_rec| {
+      'over_sub_record_2: for sub_record in substitutions.iter().reject(|sub_rec| {
         let Ok(feature_index) = sub_rec.feature_index();
         let Ok(value_66) = feature_indices.contains(feature_index);
 
-        value_66 == console_core_integer_sets::Presence::Present
+        value_66 != console_core_integer_sets::Presence::Present
       }) {
         let Ok(alternate_feature_offset) = sub_record.alternate_feature_offset();
         let Ok(alternate_feature_nullness) = alternate_feature_offset.nullness();
@@ -860,7 +861,7 @@ where
   Ext: ExtensionLookup<'a, T> + 'a,
 {
   fn closure_lookups(&self, c: &mut LookupClosureCtx, arg: u16) -> Result<(), ReadError> {
-    for t in self.iter().filter_map(|table| match table {
+    for t in self.iter().flat_map(|table| match table {
       Err(ReadError::NullOffset) => None,
       Ok(value) => Some(Ok(value)),
       Err(unreadable_layout_record) => Some(Err(unreadable_layout_record)),
@@ -880,7 +881,7 @@ where
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(value_40) = self.iter();
 
-    for t in value_40.filter_map(|table| match table {
+    for t in value_40.flat_map(|table| match table {
       Err(ReadError::NullOffset) => None,
       Ok(value) => Some(Ok(value)),
       Err(unreadable_layout_record) => Some(Err(unreadable_layout_record)),
@@ -1489,11 +1490,11 @@ impl Intersect for ContextFormat1<'_> {
         let Ok(explicit_value) = self.rule_sets();
         explicit_value
       })
-      .filter_map(|(g, rule_set)| {
-        rule_set.transpose().filter(|_| {
+      .flat_map(|(g, rule_set)| {
+        rule_set.transpose().reject(|_| {
           let Ok(value_90) = glyph_set.contains(GlyphId::from(g));
 
-          value_90 == console_core_integer_sets::Presence::Present
+          value_90 != console_core_integer_sets::Presence::Present
         })
       })
     {
@@ -1538,10 +1539,10 @@ impl LookupClosure for ContextFormat1<'_> {
     let intersected_idxes: IntSet<u16> = coverage
       .iter()
       .enumerate()
-      .filter(|&(_, g)| {
+      .reject(|&(_, g)| {
         let Ok(value_91) = glyph_set.contains(GlyphId::from(g));
 
-        value_91 == console_core_integer_sets::Presence::Present
+        value_91 != console_core_integer_sets::Presence::Present
       })
       .map(|(idx, _)| {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
@@ -1551,14 +1552,14 @@ impl LookupClosure for ContextFormat1<'_> {
 
     let Ok(rule_sets) = self.rule_sets();
 
-    for rule_set in rule_sets.enumerate().filter_map(|(idx, rule_set)| {
-      rule_set.transpose().filter(|_| {
+    for rule_set in rule_sets.enumerate().flat_map(|(idx, rule_set)| {
+      rule_set.transpose().reject(|_| {
         let Ok(value_92) = intersected_idxes.contains({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
           migrated_value
         });
 
-        value_92 == console_core_integer_sets::Presence::Present
+        value_92 != console_core_integer_sets::Presence::Present
       })
     }) {
       match c.lookup_budget() {
@@ -1667,7 +1668,7 @@ impl Intersect for ContextFormat2<'_> {
 
     let Ok(rule_sets) = self.rule_sets();
 
-    for rule_set in rule_sets.enumerate().filter_map(|(c, rule_set)| {
+    for rule_set in rule_sets.enumerate().flat_map(|(c, rule_set)| {
       let Ok(value_53) = coverage_glyph_classes.contains({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(c);
         migrated_value
@@ -1783,7 +1784,7 @@ impl LookupClosure for ContextFormat2<'_> {
 
     let Ok(rule_sets) = self.rule_sets();
 
-    for rule_set in rule_sets.enumerate().filter_map(|(c_2, rule_set)| {
+    for rule_set in rule_sets.enumerate().flat_map(|(c_2, rule_set)| {
       let Ok(value_57) = coverage_glyph_classes.contains({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(c_2);
         migrated_value

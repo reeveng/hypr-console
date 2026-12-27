@@ -1,5 +1,7 @@
 //! The average ADTS frame bitrate determines the length of a raw AAC stream.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
@@ -25,7 +27,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   let mut frames = 0u64;
 
   'frames: for _frame in 0..end {
-    match offset.saturating_add(7).cmp(&end) {
+    match offset.within_limits_add(7).cmp(&end) {
       Ordering::Greater => break 'frames,
       Ordering::Less | Ordering::Equal => {}
     }
@@ -37,9 +39,9 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
 
     match parsed {
       Some(frame) => {
-        let next = offset.saturating_add(u64::from(frame.bytes));
+        let next = offset.within_limits_add(u64::from(frame.bytes));
 
-        match next.saturating_add(7).cmp(&end) {
+        match next.within_limits_add(7).cmp(&end) {
           Ordering::Greater => break 'frames,
           Ordering::Less | Ordering::Equal => {}
         }
@@ -49,9 +51,9 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
         let next_header = source.array::<7>()?;
         let following = adts_frame(next_header).map_err(|_invalid| Malformed::Frame)?;
 
-        match following.filter(|candidate| candidate.stream == frame.stream) {
+        match following.reject(|candidate| candidate.stream != frame.stream) {
           None => {
-            offset = offset.saturating_add(1);
+            offset = offset.within_limits_add(1);
 
             continue 'frames;
           }
@@ -59,26 +61,26 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
         }
 
         let bits_per_second = u64::from(frame.bytes)
-          .saturating_mul(u64::from(frame.sample_rate))
+          .within_limits_multiply(u64::from(frame.sample_rate))
           .wrapping_div(1024)
-          .saturating_mul(8);
+          .within_limits_multiply(8);
 
-        rates = rates.saturating_add(bits_per_second.wrapping_div(1024));
-        frames = frames.saturating_add(1);
+        rates = rates.within_limits_add(bits_per_second.wrapping_div(1024));
+        frames = frames.within_limits_add(1);
         offset = next;
       }
-      None => offset = offset.saturating_add(1),
+      None => offset = offset.within_limits_add(1),
     }
   }
 
   let rate = rates.checked_div(frames).ok_or(Malformed::NoAudio)?;
   let stripped = match &id3 {
-    Some(_tag) => beginning.saturating_sub(10),
+    Some(_tag) => beginning.within_limits_subtract(10),
     None => 0,
   };
-  let stream_length = end.saturating_sub(stripped);
+  let stream_length = end.within_limits_subtract(stripped);
   let milliseconds = stream_length
-    .saturating_mul(8)
+    .within_limits_multiply(8)
     .checked_div(rate)
     .ok_or(Malformed::Properties)?;
   let mut tags = Vec::new();

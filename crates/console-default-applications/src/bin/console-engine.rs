@@ -82,20 +82,25 @@ fn main() -> std::process::ExitCode {
       Installed::No => continue,
     }
 
-    let Ok(shipped) = read_shipped(place);
-
-    let Ok(said) = place.policy(engine, &shipped);
-
-    match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-      Path::new(place.file),
-      said.as_bytes(),
-    )) {
-      Ok(()) => println!("{}: {}", engine.says, place.file),
-      Err(why) => eprintln!("{}: {why}", place.file),
-    }
+    let Ok(()) = write_policy(place, engine);
   }
 
   std::process::ExitCode::SUCCESS
+}
+
+fn write_policy(place: &Where, engine: &Engine) -> Result<(), Never> {
+  let Ok(shipped) = read_shipped(place);
+  let Ok(said) = place.policy(engine, &shipped);
+
+  match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    Path::new(place.file),
+    said.as_bytes(),
+  )) {
+    Ok(()) => println!("{}: {}", engine.says, place.file),
+    Err(why) => eprintln!("{}: {why}", place.file),
+  }
+
+  Ok(())
 }
 
 fn read_shipped(place: &Where) -> Result<String, Never> {

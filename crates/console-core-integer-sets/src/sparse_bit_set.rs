@@ -10,6 +10,7 @@
 //! a quotient of the one above it and every child's first value a sum inside
 //! its parent, so those never reach the edge they saturate at.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::{collections::VecDeque, vec::Vec};
 use core::cmp::Ordering;
 use core::error::Error;
@@ -250,7 +251,7 @@ impl EncodingRanges {
   }
 
   fn coverage(&self, node: Extent) -> Result<Coverage, Never> {
-    let last = node.first.saturating_add(node.width.saturating_sub(1));
+    let last = node.first.within_limits_add(node.width.within_limits_subtract(1));
 
     Ok(
       match self.members.get(
@@ -394,7 +395,7 @@ impl BranchFactor {
 
   fn tree_height_for(&self, maximum: u32) -> Result<u8, Never> {
     let Ok(levels) = self.bits_per_level();
-    let bits = match NonZeroU32::new(u32::BITS.saturating_sub(maximum.leading_zeros())) {
+    let bits = match NonZeroU32::new(u32::BITS.within_limits_subtract(maximum.leading_zeros())) {
       Some(bits) => bits,
       None => NonZeroU32::MIN,
     };
@@ -416,8 +417,8 @@ impl BranchFactor {
     Ok(match self {
       BranchFactor::Two => NonZeroU32::MIN,
       BranchFactor::Four => TWO,
-      BranchFactor::Eight => NonZeroU32::MIN.saturating_add(2),
-      BranchFactor::ThirtyTwo => NonZeroU32::MIN.saturating_add(4),
+      BranchFactor::Eight => NonZeroU32::MIN.within_limits_add(2),
+      BranchFactor::ThirtyTwo => NonZeroU32::MIN.within_limits_add(4),
     })
   }
 }
@@ -458,7 +459,7 @@ where
   }
 
   let Ok(bytes) = fitted::<_, u64>(data.len());
-  let node_budget = bytes.saturating_sub(1).saturating_mul(8) / NonZeroU64::from(branches);
+  let node_budget = bytes.within_limits_subtract(1).within_limits_multiply(8) / NonZeroU64::from(branches);
 
   'nodes: for _node in 0..node_budget {
     let extent = match reader.pending.pop_front() {
@@ -506,9 +507,9 @@ impl TreeReader {
   }
 
   fn insert(&mut self, extent: Extent) -> Result<(), Never> {
-    let first = extent.first.saturating_add(u64::from(self.bounds.bias));
+    let first = extent.first.within_limits_add(u64::from(self.bounds.bias));
     let last = first
-      .saturating_add(extent.width.saturating_sub(1))
+      .within_limits_add(extent.width.within_limits_subtract(1))
       .min(u64::from(self.bounds.maximum));
 
     match first.cmp(&last) {

@@ -4,7 +4,7 @@ use std::sync::{Mutex, TryLockError};
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, Row};
 use console_panel_user_interface::tasks::Task;
-use console_program_contract::ExitStatus;
+use console_program_contract::{Answer, ExitStatus};
 
 const ADD: &str = "Add Fingerprint";
 const SCANNING: &str = "Scan your right index finger after approval";
@@ -18,6 +18,21 @@ enum Status {
 }
 
 impl Status {
+  fn from_answer(answer: &Answer) -> Result<Self, Never> {
+    Ok(match answer.status {
+      ExitStatus::Success => Status::Enrolled,
+      ExitStatus::Interrupt => Status::Cancelled,
+      ExitStatus::Failure(_) => {
+        console_core_logging::debug!(
+          "fingerprint enrollment failed: {} {}",
+          answer.output.trim(),
+          answer.error_output.trim()
+        );
+        Status::Failed
+      }
+    })
+  }
+
   fn label(self) -> Result<&'static str, Never> {
     Ok(match self {
       Self::Ready => "May require your password",
@@ -58,18 +73,7 @@ impl Enrollment {
     let Ok(task) = Task::of(command.clone());
     let finished = self.finished.clone();
     let Ok(task_with_feedback) = task.then(move |answer| {
-      let status = match answer.status {
-        ExitStatus::Success => Status::Enrolled,
-        ExitStatus::Interrupt => Status::Cancelled,
-        ExitStatus::Failure(_) => {
-          console_core_logging::debug!(
-            "fingerprint enrollment failed: {} {}",
-            answer.output.trim(),
-            answer.error_output.trim()
-          );
-          Status::Failed
-        }
-      };
+      let Ok(status) = Status::from_answer(answer);
 
       match finished.try_send(status) {
         Ok(()) => {}

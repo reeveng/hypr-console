@@ -1,5 +1,6 @@
 //! The files connecting Habits to the application launcher, systemd and browser extensions.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::fs::Permissions;
 use std::num::NonZeroU32;
 use std::os::unix::fs::PermissionsExt;
@@ -9,7 +10,7 @@ use console_concurrency::Cores;
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem;
 use console_core_atomic_writes::whole_with_folders_and_permissions;
-use console_operating_system_linux::{Effect, systemd};
+use console_operating_system::{Effect, systemd};
 
 use super::{LocalLauncher, executable, quoted};
 use crate::{APP_ID, Paths, Result, browser, xdg};
@@ -46,7 +47,7 @@ fn write(paths: &Paths) -> Result<()> {
     (data.join("applications/console-habits.desktop"), desktop),
     (data.join("systemd/user").join(UNIT), unit),
   ];
-  let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(1));
+  let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(1));
   let written = console_concurrency::for_each(cores, &files, |(at, contents)| {
     LocalFiles::run(whole_with_folders_and_permissions(
       at,

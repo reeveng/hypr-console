@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use crate::kanban::{
     KANBAN_LABEL_FOREIGN_OBJECT_HEIGHT_PX, KANBAN_SECTION_PADDING_PX, KanbanPreparedArtifact,
@@ -237,7 +238,7 @@ fn write_kanban_label_group(
         span_class = span_class,
     );
 
-    if let Some(html_2) = html.filter(|_| text.is_some_and(|text_4| !text_4.is_empty())) {
+    if let Some(html_2) = html.reject(|_| !text.is_some_and(|text_4| !text_4.is_empty())) {
         out.push_str(html_2);
     }
 
@@ -517,7 +518,7 @@ pub(crate) fn render_kanban_diagram_svg(
 
         let ticket_text = n.ticket.as_deref();
 
-        if let Some(t) = ticket_text.filter(|t| !t.is_empty()) {
+        if let Some(t) = ticket_text.reject(|t| t.is_empty()) {
             if let Some(ticket_link) = prepared_item.ticket_link.as_ref() {
                 out.push_str(r#"<a class="kanban-ticket-link""#);
 

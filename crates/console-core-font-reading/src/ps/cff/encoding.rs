@@ -5,6 +5,7 @@
 //! See "Glyph Organization" at <https://adobe-type-tools.github.io/font-tech-notes/pdfs/5176.CFF.pdf#page=18>
 //! for an explanation of how charsets, encodings and glyphs are related.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::charset::Charset;
 use crate::{
   Cursor, FontData, GlyphId, Presence, ReadError,
@@ -76,29 +77,27 @@ impl<'a> CustomEncoding<'a> {
     let format = header & 0x7F;
 
     match format {
-      0 => {
-        let n_codes = cursor.read::<u8>()?;
-        let codes = cursor.read_array({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(n_codes);
-          migrated_value
-        })?;
-        let supp = Self::read_supplement(&mut cursor, supplement)?;
-        Ok(Self::Format0(codes, supp))
-      }
-      1 => {
-        let n_ranges = cursor.read::<u8>()?;
-        let ranges = cursor.read_array({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(n_ranges);
-          migrated_value
-        })?;
-        let supp = Self::read_supplement(&mut cursor, supplement)?;
-        Ok(Self::Format1(ranges, supp))
-      }
+      0 => Self::read_format0(&mut cursor, supplement),
+      1 => Self::read_format1(&mut cursor, supplement),
       _ => Err(ReadError::InvalidFormat({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(format);
         migrated_value
       })),
     }
+  }
+
+  fn read_format0(cursor: &mut Cursor<'a>, supplement: Presence) -> Result<Self, ReadError> {
+    let count = cursor.read::<u8>()?;
+    let codes = cursor.read_array(u64::from(count))?;
+    let extra = Self::read_supplement(cursor, supplement)?;
+    Ok(Self::Format0(codes, extra))
+  }
+
+  fn read_format1(cursor: &mut Cursor<'a>, supplement: Presence) -> Result<Self, ReadError> {
+    let count = cursor.read::<u8>()?;
+    let ranges = cursor.read_array(u64::from(count))?;
+    let extra = Self::read_supplement(cursor, supplement)?;
+    Ok(Self::Format1(ranges, extra))
   }
 
   fn read_supplement(
@@ -152,10 +151,10 @@ impl<'a> CustomEncoding<'a> {
         let mut gid = 1u32;
 
         for range in ranges.iter() {
-          let end = range.first.saturating_add(range.n_left);
+          let end = range.first.within_limits_add(range.n_left);
 
-          match RangeMembership::from((range.first..=end).contains(&code)) {
-            RangeMembership::Within => {
+          match console_core_arithmetic::checked_in(code, range.first..=end) {
+            Ok(_) => {
               {
                 let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
                   {
@@ -176,7 +175,7 @@ impl<'a> CustomEncoding<'a> {
 
               return Some(value_3);
             }
-            RangeMembership::Outside => {}
+            Err(_) => {}
           }
 
           {
@@ -200,20 +199,6 @@ impl<'a> CustomEncoding<'a> {
 
         None
       }),
-    }
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
     }
   }
 }

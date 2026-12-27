@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -42,8 +43,8 @@ fn class_neo_dividers_and_marker_references_follow_look_and_gradient() {
         let document = roxmltree::Document::parse(&svg).expect("valid SVG");
         let dividers: Vec<_> = document
             .descendants()
-            .filter(|node| {
-                node.attribute("class")
+            .reject(|node| {
+                !node.attribute("class")
                     .is_some_and(|value| value.split_whitespace().any(|class| class == "divider"))
             })
             .collect();
@@ -53,7 +54,7 @@ fn class_neo_dividers_and_marker_references_follow_look_and_gradient() {
         }
         for path in document
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         {
             let style = path.attribute("style").unwrap_or_default();
             if look == "neo" {
@@ -113,11 +114,11 @@ fn class_elk_omits_unlabelled_edges_but_keeps_terminal_only_labels() {
         .expect("edge labels container");
     let centers = labels
         .children()
-        .filter(|node| node.attribute("class") == Some("edgeLabel"))
+        .reject(|node| node.attribute("class") != Some("edgeLabel"))
         .count();
     let terminals = labels
         .children()
-        .filter(|node| node.attribute("class") == Some("edgeTerminals"))
+        .reject(|node| node.attribute("class") != Some("edgeTerminals"))
         .count();
     assert_eq!(
         centers, 1,
@@ -143,7 +144,7 @@ fn class_elk_keeps_each_edges_center_and_terminal_labels_together() {
         .unwrap();
     let classes = labels
         .children()
-        .filter_map(|node| node.attribute("class"))
+        .flat_map(|node| node.attribute("class"))
         .collect::<Vec<_>>();
     assert_eq!(
         classes,
@@ -167,15 +168,15 @@ fn class_elk_normalizes_breaks_before_markdown_block_parsing() {
         .descendants()
         .find(|node| node.has_tag_name("span") && node.attribute("class") == Some("edgeLabel"))
         .expect("edge label");
-    let elements: Vec<_> = label.children().filter(|node| node.is_element()).collect();
+    let elements: Vec<_> = label.children().reject(|node| !node.is_element()).collect();
     assert_eq!(elements.len(), 1);
     assert!(elements[0].has_tag_name("p"));
     assert_eq!(elements[0].text(), Some("Hello"));
     assert!(!elements[0].children().any(|node| node.is_element()));
     let trailing: String = label
         .children()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect();
     assert_eq!(
         trailing.split_whitespace().collect::<Vec<_>>(),
@@ -216,7 +217,7 @@ fn class_elk_routes_relations_with_rounded_corners() {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let paths: Vec<_> = document
         .descendants()
-        .filter(|node| node.attribute("data-edge") == Some("true"))
+        .reject(|node| node.attribute("data-edge") != Some("true"))
         .map(|node| node.attribute("d").expect("relation path"))
         .collect();
     assert_eq!(paths.len(), 8);
@@ -257,12 +258,12 @@ fn class_namespace_relations_paint_above_frames_with_scoped_markers() {
                 let document = roxmltree::Document::parse(&svg).expect("valid Class SVG");
                 let roots = document
                     .descendants()
-                    .filter(|node| node.attribute("class") == Some("root"));
+                    .reject(|node| node.attribute("class") != Some("root"));
                 for root in roots {
                     let groups = root
                         .children()
-                        .filter(|node| node.is_element())
-                        .filter_map(|node| node.attribute("class"))
+                        .reject(|node| !node.is_element())
+                        .flat_map(|node| node.attribute("class"))
                         .collect::<Vec<_>>();
                     assert_eq!(
                         groups,
@@ -281,7 +282,7 @@ fn class_namespace_relations_paint_above_frames_with_scoped_markers() {
                 }
                 let paths = document
                     .descendants()
-                    .filter(|node| node.attribute("data-edge") == Some("true"))
+                    .reject(|node| node.attribute("data-edge") != Some("true"))
                     .collect::<Vec<_>>();
                 assert_eq!(paths.len(), 6, "{diagram_id}: every relation must render");
                 let mut marker_count = 0;
@@ -299,8 +300,8 @@ fn class_namespace_relations_paint_above_frames_with_scoped_markers() {
                         assert_eq!(
                             document
                                 .descendants()
-                                .filter(|node| node.has_tag_name("marker")
-                                    && node.attribute("id") == Some(id))
+                                .reject(|node| !node.has_tag_name("marker")
+                                    || node.attribute("id") != Some(id))
                                 .count(),
                             1,
                             "{diagram_id}: each arrow must resolve to its own definition"
@@ -335,7 +336,7 @@ fn class_nested_namespace_original_input_retains_visible_relation_layers() {
     for diagram in document
         .root_element()
         .children()
-        .filter(|node| node.is_element())
+        .reject(|node| !node.is_element())
     {
         let relation = diagram
             .descendants()
@@ -347,7 +348,7 @@ fn class_nested_namespace_original_input_retains_visible_relation_layers() {
             .parent_element()
             .expect("render root")
             .children()
-            .filter(|node| node.is_element())
+            .reject(|node| !node.is_element())
             .collect::<Vec<_>>();
         let clusters = groups
             .iter()

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 mod common;
 
 use common::legacy_init_theme_compat_engine;
@@ -390,9 +392,9 @@ fn pie_terminal_fills(svg: &str) -> (Vec<String>, Vec<String>) {
     let document = roxmltree::Document::parse(svg).expect("valid themed Pie SVG");
     let slice_fills = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("path")
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|part| part == "pieCircle")
@@ -402,9 +404,9 @@ fn pie_terminal_fills(svg: &str) -> (Vec<String>, Vec<String>) {
         .collect();
     let legend_styles = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("rect")
-                && node.parent().is_some_and(|parent| {
+        .reject(|node| {
+            !node.has_tag_name("rect")
+                || !node.parent().is_some_and(|parent| {
                     parent.has_tag_name("g") && parent.attribute("class") == Some("legend")
                 })
         })
@@ -421,14 +423,14 @@ fn pie_stylesheet_property_values(svg: &str, selector: &str, property: &str) -> 
     let document = roxmltree::Document::parse(svg).expect("valid themed Pie SVG");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .flat_map(|css| css.split('}'))
-        .filter_map(|rule| rule.split_once('{'))
-        .filter(|(candidate, _)| candidate.trim() == selector)
+        .flat_map(|rule| rule.split_once('{'))
+        .reject(|(candidate, _)| candidate.trim() != selector)
         .flat_map(|(_, declarations)| declarations.split(';'))
-        .filter_map(|declaration| declaration.split_once(':'))
-        .filter(|(name, _)| name.trim() == property)
+        .flat_map(|declaration| declaration.split_once(':'))
+        .reject(|(name, _)| name.trim() != property)
         .map(|(_, value)| value.trim().to_string())
         .collect()
 }
@@ -457,10 +459,10 @@ fn pie_static_title_fill_is_verified_from_scoped_stylesheet_and_visible_title() 
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("text")
-                        && node.attribute("class") == Some("pieTitleText")
-                        && node.text().is_some_and(|text| !text.trim().is_empty())
+                .reject(|node| {
+                    !node.has_tag_name("text")
+                        || node.attribute("class") != Some("pieTitleText")
+                        || !node.text().is_some_and(|text| !text.trim().is_empty())
                 })
                 .count(),
             1,
@@ -750,10 +752,10 @@ fn pie_explicit_default_text_fill_is_typed_and_verified() {
     assert_eq!(
         document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("text")
-                    && node.attribute("class") == Some("slice")
-                    && node.text().is_some_and(|text| !text.trim().is_empty())
+            .reject(|node| {
+                !node.has_tag_name("text")
+                    || node.attribute("class") != Some("slice")
+                    || !node.text().is_some_and(|text| !text.trim().is_empty())
             })
             .count(),
         1,
@@ -1378,7 +1380,7 @@ fn pie_full_circles_keep_closed_outer_and_reversed_inner_rings() {
             let document = roxmltree::Document::parse(&svg).expect("valid Pie SVG");
             let paths: Vec<_> = document
                 .descendants()
-                .filter(|node| node.attribute("class") == Some("pieCircle"))
+                .reject(|node| node.attribute("class") != Some("pieCircle"))
                 .map(|node| node.attribute("d").expect("slice path data"))
                 .collect();
             assert_eq!(paths, [expected], "hole={hole}, sections={sections}");
@@ -1398,7 +1400,7 @@ pie
     let document = roxmltree::Document::parse(&svg).expect("valid Pie SVG");
     let paths: Vec<_> = document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("pieCircle"))
+        .reject(|node| node.attribute("class") != Some("pieCircle"))
         .map(|node| node.attribute("d").expect("slice path data"))
         .collect();
     assert_eq!(
@@ -1926,9 +1928,9 @@ fn pie_static_stroke_is_verified_from_slice_and_outer_circle_css() {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path")
-                        && node.attribute("class").is_some_and(|class| {
+                .reject(|node| {
+                    !node.has_tag_name("path")
+                        || !node.attribute("class").is_some_and(|class| {
                             class
                                 .split_ascii_whitespace()
                                 .any(|part| part == "pieCircle")

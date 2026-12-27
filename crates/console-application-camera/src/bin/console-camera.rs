@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::convert::Infallible;
 use std::error::Error;
@@ -24,10 +25,10 @@ use console_panel_user_interface::ui::theme;
 #[path = "console-camera/view.rs"]
 mod view;
 
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::camera::{self, LocalCamera, Source, Stream};
-use console_operating_system_linux::screen_capture::{Local, PictureKind, save_picture};
-use console_operating_system_linux::unix_stream::SystemMonotonicClock;
+use console_operating_system::Effect;
+use console_operating_system::camera::{self, LocalCamera, Source, Stream};
+use console_operating_system::screen_capture::{Local, PictureKind, save_picture};
+use console_operating_system::unix_stream::SystemMonotonicClock;
 use view::{Action, Layout};
 
 struct Camera {
@@ -198,7 +199,7 @@ impl Camera {
     });
     self.message = match saved {
       Ok(path) => match path.file_name().and_then(|name| name.to_str()) {
-        Some(name) => format!("Saved to Pictures · {name}"),
+        Some(name) => format!("Saved {name} to Pictures"),
         None => "Saved to Pictures".to_owned(),
       },
       Err(fault) => {
@@ -446,7 +447,7 @@ impl WindowState {
     match event {
       PointerEvent::Down { at: point } => self.pressed = at(point),
       PointerEvent::Moved { at: point } => {
-        self.pressed = self.pressed.filter(|action| at(point) == Some(*action));
+        self.pressed = self.pressed.reject(|action| at(point) != Some(*action));
       }
       PointerEvent::Up => match self.pressed.take() {
         Some(Action::Close) => return Ok(WindowChange::Close),

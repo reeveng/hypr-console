@@ -1,3 +1,7 @@
+use console_core_iteration::reject::*;
+
+#[cfg(feature = "layout-elk")]
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::Error;
 use crate::layout_work::OperationLayoutWorkControl;
@@ -254,7 +258,7 @@ fn finish(
         .map(|plan| (plan.id.as_str(), plan))
         .collect();
     for edge in &mut edges {
-        work.charge_adapter(edge.points.len().saturating_add(1))?;
+        work.charge_adapter(edge.points.len().within_limits_add(1))?;
         let Some(start) = by_id.get(edge.from.as_str()) else {
             continue;
         };
@@ -294,7 +298,7 @@ fn finish(
             .chain(
                 edges
                     .iter()
-                    .filter_map(|edge| edge.label.as_ref())
+                    .flat_map(|edge| edge.label.as_ref())
                     .flat_map(|label| {
                         [
                             (label.x - label.width / 2.0, label.y - label.height / 2.0),
@@ -524,7 +528,7 @@ pub(super) fn prepare_edge_paths(
             if let Some(id) = plan
                 .self_loop_node
                 .as_deref()
-                .filter(|_| !plan.dagre_recursive)
+                .reject(|_| plan.dagre_recursive)
             {
 
 
@@ -620,7 +624,7 @@ pub(super) fn prepare_edge_paths(
                 layout
                     .edges
                     .iter()
-                    .filter_map(|edge| edge.label.as_ref())
+                    .flat_map(|edge| edge.label.as_ref())
                     .flat_map(|label| {
                         [
                             (label.x - label.width / 2.0, label.y - label.height / 2.0),

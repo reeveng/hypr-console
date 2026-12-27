@@ -1,7 +1,7 @@
 //! What the panel presses, answered where kew used to answer it.
 //!
 //! The interface is not this player's design and is not this desktop's either:
-//! it is MPRIS, spelled the way `console_application_music::player` already reads it and
+//! it is MPRIS, spelled the way `console_music_client::player` already reads it and
 //! the way the checks already press it through busctl. So the surface came
 //! first and the player was written to it, which is the opposite of how the
 //! rest of this tree is built and is right here -- a panel that has to be
@@ -35,6 +35,7 @@
 //! needs beyond what a daemon needed is properties and introspection, which
 //! are two more members rather than another library.
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod services;
 
 use console_bus::connection::{ConnectionError, Effect, Sender};
@@ -232,80 +233,148 @@ impl PlayerState {
   fn remembered(&mut self, services: &mut impl PlayerServices) -> Result<(), Never> {
     let Ok(kept) = bookmark::read().run(services);
 
-    let kept_3 = match kept {
-      Some(kept_2) => kept_2,
-      None => return Ok(()),
-    };
+    match kept {
+      Some(kept_2) => self.remembered_bookmark(kept_2, services),
+      None => Ok(()),
+    }
+  }
 
-    let Ok(restored) = self.restore_queue(&kept_3, services);
+  fn remembered_bookmark(
+    &mut self,
+    kept: Bookmark,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
+    let Ok(restored) = self.restore_queue(&kept, services);
 
     match restored {
-      Restored::Yes => return Ok(()),
-      Restored::No => {}
+      Restored::Yes => Ok(()),
+      Restored::No => self.remembered_song(kept, services),
     }
+  }
 
-    let checked = match filesystem::metadata(&kept_3.song).run(services.files()) {
-      Ok(checked) => checked,
+  fn remembered_song(
+    &mut self,
+    kept: Bookmark,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
+    match filesystem::metadata(&kept.song).run(services.files()) {
+      Ok(checked) => self.remembered_file(kept, checked, services),
       Err(fault) => {
-        console_core_logging::debug!("could not restore {}: {fault}", kept_3.song.display());
+        console_core_logging::debug!("could not restore {}: {fault}", kept.song.display());
 
-        return Ok(());
+        Ok(())
       }
-    };
-
-    match RestorableSong::from(checked.is_file()) {
-      RestorableSong::RegularFile => {}
-      RestorableSong::Other => return Ok(()),
     }
+  }
 
-    let under = match &self.folder {
-      Some(folder) => folder.clone(),
-      None => match kept_3.song.parent() {
-        Some(parent) => parent.to_path_buf(),
-        None => return Ok(()),
-      },
+  fn remembered_file(
+    &mut self,
+    kept: Bookmark,
+    checked: std::fs::Metadata,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
+    match RestorableSong::from(checked.is_file()) {
+      RestorableSong::RegularFile => self.remembered_library(kept, services),
+      RestorableSong::Other => Ok(()),
+    }
+  }
+
+  fn remembered_library(
+    &mut self,
+    kept: Bookmark,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
+    let Ok(under) = remembered_folder(self.folder.as_deref(), &kept.song);
+    let under_3 = match under {
+      Some(under_2) => under_2,
+      None => return Ok(()),
     };
-
     let wait = Waiting::here(Wait {
       who: "music-player",
       what: "remembered",
     });
-    let Ok(mut waiting) = wait.run(services.timing());
-    let Ok(songs) = services.songs_under(&under);
+    let Ok(waiting) = wait.run(services.timing());
+    let Ok(songs) = services.songs_under(&under_3);
 
+    self.open_remembered(kept, songs, waiting, services)
+  }
+
+  fn open_remembered(
+    &mut self,
+    kept: Bookmark,
+    songs: Vec<PathBuf>,
+    mut waiting: Waiting,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
     let Ok(()) = waiting.mark("walked").run(services.timing());
     let Ok(many) = fitted::<_, u64>(songs.len());
     let Ok(seed) = seed(services.randomness());
-    let Ok(list) = self.list.open_library(songs, &kept_3.song, seed);
+    let Ok(list) = self.list.open_library(songs, &kept.song, seed);
 
     self.list = list;
+    self.ready_remembered(kept, waiting, many, services)
+  }
 
+  fn ready_remembered(
+    &mut self,
+    kept: Bookmark,
+    mut waiting: Waiting,
+    many: u64,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
     let Ok(()) = waiting.mark("listed").run(services.timing());
-    let Ok(()) = self.describing(&kept_3.song, &mut waiting, services);
+    let Ok(()) = self.describing(&kept.song, &mut waiting, services);
     let Ok(()) = waiting.counted("songs", many);
     let Ok(()) = waiting.done_if_felt().run(services.timing());
 
     self
       .sounding
-      .ready(&kept_3.song, kept_3.at)
+      .ready(&kept.song, kept.at)
       .run(services.playback())
   }
+}
 
+fn remembered_folder(folder: Option<&Path>, song: &Path) -> Result<Option<PathBuf>, Never> {
+  Ok(match folder {
+    Some(folder_2) => Some(folder_2.to_path_buf()),
+    None => song.parent().map(Path::to_path_buf),
+  })
+}
+
+impl PlayerState {
   fn restore_queue(
     &mut self,
     kept: &Bookmark,
     services: &mut impl PlayerServices,
   ) -> Result<Restored, Never> {
     let Ok(saved) = bookmark::read_queue().run(services);
-    let queue = match saved {
-      Some(queue) => queue,
-      None => return Ok(Restored::No),
-    };
+
+    match saved {
+      Some(queue) => self.restore_saved(queue, kept, services),
+      None => Ok(Restored::No),
+    }
+  }
+
+  fn restore_saved(
+    &mut self,
+    queue: SavedQueue,
+    kept: &Bookmark,
+    services: &mut impl PlayerServices,
+  ) -> Result<Restored, Never> {
     let Ok(restored) = Playlist::restored(queue, &kept.song);
-    let playlist = match restored {
-      Some(playlist) => playlist,
-      None => return Ok(Restored::No),
-    };
+
+    match restored {
+      Some(playlist) => self.restore_playlist(playlist, kept, services),
+      None => Ok(Restored::No),
+    }
+  }
+
+  fn restore_playlist(
+    &mut self,
+    playlist: Playlist,
+    kept: &Bookmark,
+    services: &mut impl PlayerServices,
+  ) -> Result<Restored, Never> {
     let Ok(song) = playlist.song();
     let path = match song {
       Some(song_path) => song_path.to_path_buf(),
@@ -313,21 +382,21 @@ impl PlayerState {
     };
 
     self.list = playlist;
+    self.restore_ready(path, kept, services)
+  }
+
+  fn restore_ready(
+    &mut self,
+    path: PathBuf,
+    kept: &Bookmark,
+    services: &mut impl PlayerServices,
+  ) -> Result<Restored, Never> {
     let Ok(checkpoint) = self.list.checkpoint();
     let Ok(context) = self.list.context();
-    self.album = match context {
-      Context::Library | Context::OrderedTracks => None,
-      Context::Album => {
-        let Ok(gain) = services.album_gain(&checkpoint.songs);
-
-        gain
-      }
-    };
+    let Ok(album) = album_for(context, &checkpoint.songs, services);
+    self.album = album;
     self.saved_queue = Some(checkpoint);
-    let at = match path.cmp(&kept.song) {
-      Ordering::Equal => kept.at,
-      Ordering::Less | Ordering::Greater => crate::Seconds(0.0),
-    };
+    let Ok(at) = restored_at(&path, kept);
     let wait = Waiting::here(Wait {
       who: "music-player",
       what: "remembered",
@@ -342,7 +411,31 @@ impl PlayerState {
 
     Ok(Restored::Yes)
   }
+}
 
+fn album_for(
+  context: Context,
+  songs: &[PathBuf],
+  services: &mut impl PlayerServices,
+) -> Result<Option<crate::loudness::AlbumGain>, Never> {
+  Ok(match context {
+    Context::Library | Context::OrderedTracks => None,
+    Context::Album => {
+      let Ok(gain) = services.album_gain(songs);
+
+      gain
+    }
+  })
+}
+
+fn restored_at(path: &Path, kept: &Bookmark) -> Result<crate::Seconds, Never> {
+  Ok(match path.cmp(&kept.song) {
+    Ordering::Equal => kept.at,
+    Ordering::Less | Ordering::Greater => crate::Seconds(0.0),
+  })
+}
+
+impl PlayerState {
   #[must_use = "this effect does nothing until it is run"]
   pub fn apply<'turn, Dependency: PlayerServices>(
     &'turn mut self,
@@ -431,100 +524,174 @@ impl PlayerState {
     services: &mut impl PlayerServices,
   ) -> Result<(), Never> {
     let Ok(saved) = library::album_paths(argument);
-    let library::AlbumQueue { tracks, first } = match saved {
-      Some(queue) => queue,
-      None => return Ok(()),
-    };
+
+    match saved {
+      Some(queue) => self.open_queue(queue, context, services),
+      None => Ok(()),
+    }
+  }
+
+  fn open_queue(
+    &mut self,
+    queue: library::AlbumQueue,
+    context: Context,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
+    let library::AlbumQueue { tracks, first } = queue;
     let Ok(index) = index(first);
     let path = match tracks.get(index) {
       Some(path) => path.clone(),
       None => return Ok(()),
     };
-    let mut playable = Vec::new();
+    let Ok(playable) = playable_tracks(tracks, services);
 
-    for track in tracks {
-      let Ok(available) = library::queueable(&track).run(services.files());
+    self.open_playable(playable, path, context, services)
+  }
 
-      match available {
-        library::Playable::Yes => playable.push(track),
-        library::Playable::No => {}
-      }
-    }
-
+  fn open_playable(
+    &mut self,
+    playable: Vec<PathBuf>,
+    path: PathBuf,
+    context: Context,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
     match RequestedTrack::from(playable.contains(&path)) {
-      RequestedTrack::InQueue => {}
-      RequestedTrack::Absent => return Ok(()),
+      RequestedTrack::InQueue => self.start_sequence(playable, path, context, services),
+      RequestedTrack::Absent => Ok(()),
     }
+  }
 
-    let gain = match context {
-      Context::Library | Context::OrderedTracks => None,
-      Context::Album => {
-        let Ok(gain) = services.album_gain(&playable);
-
-        gain
-      }
-    };
+  fn start_sequence(
+    &mut self,
+    playable: Vec<PathBuf>,
+    path: PathBuf,
+    context: Context,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
+    let Ok(gain) = album_for(context, &playable, services);
     let Ok(list) = Playlist::sequence(playable, &path, context);
     self.album = gain;
     self.list = list;
 
     self.started(services)
   }
+}
 
+fn playable_tracks(
+  tracks: Vec<PathBuf>,
+  services: &mut impl PlayerServices,
+) -> Result<Vec<PathBuf>, Never> {
+  let mut playable = Vec::new();
+
+  for track in tracks {
+    let Ok(available) = library::queueable(&track).run(services.files());
+
+    match available {
+      library::Playable::Yes => playable.push(track),
+      library::Playable::No => {}
+    }
+  }
+
+  Ok(playable)
+}
+
+impl PlayerState {
   fn opened(&mut self, at: &Path, services: &mut impl PlayerServices) -> Result<(), Never> {
     self.album = None;
-    let at_2 = match services.absolute(at) {
-      Ok(path) => path,
-      Err(_unrooted) => return Ok(()),
-    };
 
+    match services.absolute(at) {
+      Ok(path) => self.open_absolute(path, services),
+      Err(_unrooted) => Ok(()),
+    }
+  }
+
+  fn open_absolute(
+    &mut self,
+    at: PathBuf,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
     let wait = Waiting::here(Wait {
       who: "music-player",
       what: "library",
     });
-    let Ok(mut waiting) = wait.run(services.timing());
-    let under = match &self.folder {
-      Some(folder) => folder.clone(),
-      None => match at_2.parent() {
-        Some(parent) => parent.to_path_buf(),
-        None => return Ok(()),
-      },
+    let Ok(waiting) = wait.run(services.timing());
+    let Ok(under) = remembered_folder(self.folder.as_deref(), &at);
+    let under_3 = match under {
+      Some(under_2) => under_2,
+      None => return Ok(()),
     };
+    let Ok(songs) = services.songs_under(&under_3);
+    let Ok(songs_2) = selected_songs(songs, &at, services);
 
-    let Ok(mut songs) = services.songs_under(&under);
+    self.open_library_songs(at, songs_2, waiting, services)
+  }
 
-    match crate::selection::Selection::load().run(services.paths()) {
-      Ok(selection) => songs.retain(|song| {
-        song == &at_2 || selection.visibility(song) == Ok(crate::selection::Visibility::Included)
-      }),
-      Err(fault) => {
-        console_core_logging::warn!("could not read Music Library selections: {fault}")
-      }
-    }
-
-    let requested = (!songs.contains(&at_2)
-      && library::queueable(&at_2).run(services.files()) == Ok(library::Playable::Yes))
-    .then(|| at_2.clone());
-
-    match requested {
-      Some(song) => songs.insert(0, song),
-      None => {}
-    }
-
+  fn open_library_songs(
+    &mut self,
+    at: PathBuf,
+    songs: Vec<PathBuf>,
+    mut waiting: Waiting,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
     let Ok(()) = waiting.mark("walked").run(services.timing());
     let Ok(many) = fitted::<_, u64>(songs.len());
     let Ok(seed) = seed(services.randomness());
-    let Ok(list) = self.list.open_library(songs, &at_2, seed);
+    let Ok(list) = self.list.open_library(songs, &at, seed);
 
     self.list = list;
-
     let Ok(()) = waiting.mark("listed").run(services.timing());
     let Ok(()) = waiting.counted("songs", many);
     let Ok(()) = waiting.done_if_felt().run(services.timing());
 
     self.started(services)
   }
+}
 
+fn selected_songs(
+  mut songs: Vec<PathBuf>,
+  at: &Path,
+  services: &mut impl PlayerServices,
+) -> Result<Vec<PathBuf>, Never> {
+  match crate::selection::Selection::load().run(services.paths()) {
+    Ok(selection) => songs.retain(|song| {
+      song == at || selection.visibility(song) == Ok(crate::selection::Visibility::Included)
+    }),
+    Err(fault) => {
+      console_core_logging::warn!("could not read Music Library selections: {fault}")
+    }
+  }
+
+  include_requested(&mut songs, at, services)?;
+
+  Ok(songs)
+}
+
+fn include_requested(
+  songs: &mut Vec<PathBuf>,
+  at: &Path,
+  services: &mut impl PlayerServices,
+) -> Result<(), Never> {
+  match RequestedTrack::from(songs.iter().any(|song| song.as_path() == at)) {
+    RequestedTrack::InQueue => Ok(()),
+    RequestedTrack::Absent => insert_requested(songs, at, services),
+  }
+}
+
+fn insert_requested(
+  songs: &mut Vec<PathBuf>,
+  at: &Path,
+  services: &mut impl PlayerServices,
+) -> Result<(), Never> {
+  match library::queueable(at).run(services.files()) {
+    Ok(library::Playable::Yes) => {
+      songs.insert(0, at.to_path_buf());
+      Ok(())
+    }
+    Ok(library::Playable::No) | Err(_) => Ok(()),
+  }
+}
+
+impl PlayerState {
   fn started(&mut self, services: &mut impl PlayerServices) -> Result<(), Never> {
     let Ok(song) = self.list.song();
 
@@ -564,7 +731,7 @@ impl PlayerState {
     waiting: &mut Waiting,
     services: &mut impl PlayerServices,
   ) -> Result<(), Never> {
-    self.turn = self.turn.saturating_add(1);
+    self.turn = self.turn.within_limits_add(1);
 
     let Ok(Described { said, art }) = described(song, self.turn).run(services.paths());
     let Ok(()) = waiting.mark("described").run(services.timing());
@@ -620,16 +787,22 @@ impl PlayerState {
 
 fn title_or_filename(song: &Path, title: &str) -> Result<String, Never> {
   match title.len() {
-    1.. => return Ok(title.to_string()),
-    0 => {}
+    1.. => Ok(title.to_string()),
+    0 => filename_title(song),
   }
+}
 
+fn filename_title(song: &Path) -> Result<String, Never> {
   match song.file_stem() {
-    Some(stem) => match stem.to_str() {
-      Some(text) => Ok(text.to_string()),
-      None => console_core_file_uniform_resource_locators::escaped(Path::new(stem)),
-    },
+    Some(stem) => stem_title(stem),
     None => Ok(String::new()),
+  }
+}
+
+fn stem_title(stem: &std::ffi::OsStr) -> Result<String, Never> {
+  match stem.to_str() {
+    Some(text) => Ok(text.to_string()),
+    None => console_core_file_uniform_resource_locators::escaped(Path::new(stem)),
   }
 }
 
@@ -653,16 +826,37 @@ pub fn described<Places: Locations, Files: FileSystem + Writer>(
 }
 
 fn reply_value(said: &Reply) -> Result<Value, Never> {
-  Ok(match said {
-    Reply::Track(path) => Value::variant("o", Value::Path(path.clone()))?,
-    Reply::Word(word) => Value::variant("s", Value::Word(word.clone()))?,
-    Reply::Strings(words) => {
-      let listed = words.iter().map(|word| Value::Word(word.clone())).collect();
+  match said {
+    Reply::Track(path) => track_value(path),
+    Reply::Word(word) => word_value(word),
+    Reply::Strings(words) => strings_value(words),
+    Reply::Long(long) => long_value(*long),
+  }
+}
 
-      Value::variant("as", Value::List(listed))?
-    }
-    Reply::Long(long) => Value::variant("x", Value::Signed64(*long))?,
-  })
+fn track_value(path: &str) -> Result<Value, Never> {
+  let value = Value::variant("o", Value::Path(path.to_string()))?;
+
+  Ok(value)
+}
+
+fn word_value(word: &str) -> Result<Value, Never> {
+  let value = Value::variant("s", Value::Word(word.to_string()))?;
+
+  Ok(value)
+}
+
+fn long_value(long: i64) -> Result<Value, Never> {
+  let value = Value::variant("x", Value::Signed64(long))?;
+
+  Ok(value)
+}
+
+fn strings_value(words: &[String]) -> Result<Value, Never> {
+  let listed = words.iter().map(|word| Value::Word(word.clone())).collect();
+  let value = Value::variant("as", Value::List(listed))?;
+
+  Ok(value)
 }
 
 fn words(said: &[&str]) -> Result<Value, Never> {
@@ -688,63 +882,86 @@ fn metadata(held: &PlayerState) -> Result<Value, Never> {
 }
 
 fn root_says(name: &str) -> Result<Option<Value>, Never> {
-  Ok(match name {
-    "Identity" => Some(Value::Word(answers::IDENTITY.to_string())),
+  match name {
+    "Identity" => Ok(Some(Value::Word(answers::IDENTITY.to_string()))),
     "SupportedUriSchemes" => {
       let Ok(said) = words(&["file"]);
 
-      Some(said)
+      Ok(Some(said))
     }
     "SupportedMimeTypes" => {
       let Ok(said) = words(&[]);
 
-      Some(said)
+      Ok(Some(said))
     }
+    "CanQuit" | "CanRaise" | "HasTrackList" => root_truth(name),
+    _unknown_to_this_player => Ok(None),
+  }
+}
+
+fn root_truth(name: &str) -> Result<Option<Value>, Never> {
+  Ok(match name {
     "CanQuit" => Some(Value::Truth(Truth::Yes)),
     "CanRaise" | "HasTrackList" => Some(Value::Truth(Truth::No)),
-    _unknown_to_this_player => None,
+    _ => None,
   })
 }
 
 fn player_says(held: &PlayerState, name: &str) -> Result<Option<Value>, Never> {
-  Ok(match name {
-    "PlaybackStatus" => {
-      let Ok(status) = held.status();
-      let Ok(said) = status.said();
-
-      Some(Value::Word(said.to_string()))
+  match name {
+    "PlaybackStatus" => playback_status(held),
+    "LoopStatus" => loop_status(held),
+    "Shuffle" => shuffle_status(held),
+    "Metadata" | "Position" | "Rate" | "MinimumRate" | "MaximumRate" | "Volume"
+    | "CanGoNext" | "CanGoPrevious" | "CanPlay" | "CanPause" | "CanSeek" | "CanControl" => {
+      player_says_rest(held, name)
     }
-    "LoopStatus" => {
-      let Ok(over) = held.list.repeating();
-      let Ok(said) = answers::over_said(over);
+    _unknown_to_this_player => Ok(None),
+  }
+}
 
-      Some(Value::Word(said.to_string()))
-    }
-    "Shuffle" => {
-      let Ok(order) = held.list.ordering();
+fn playback_status(held: &PlayerState) -> Result<Option<Value>, Never> {
+  let Ok(status) = held.status();
+  let Ok(said) = status.said();
 
-      Some(Value::Truth(match order {
-        Order::Any => Truth::Yes,
-        Order::AsListed => Truth::No,
-      }))
-    }
+  Ok(Some(Value::Word(said.to_string())))
+}
+
+fn loop_status(held: &PlayerState) -> Result<Option<Value>, Never> {
+  let Ok(over) = held.list.repeating();
+  let Ok(said) = answers::over_said(over);
+
+  Ok(Some(Value::Word(said.to_string())))
+}
+
+fn shuffle_status(held: &PlayerState) -> Result<Option<Value>, Never> {
+  let Ok(order) = held.list.ordering();
+
+  Ok(Some(Value::Truth(match order {
+    Order::Any => Truth::Yes,
+    Order::AsListed => Truth::No,
+  })))
+}
+
+fn player_says_rest(held: &PlayerState, name: &str) -> Result<Option<Value>, Never> {
+  match name {
     "Metadata" => {
       let Ok(said) = metadata(held);
 
-      Some(said)
+      Ok(Some(said))
     }
     "Position" => {
       let Ok(at) = held.sounding.position();
       let Ok(micros) = answers::micros(crate::Seconds(at));
 
-      Some(Value::Signed64(micros))
+      Ok(Some(Value::Signed64(micros)))
     }
-    "Rate" | "MinimumRate" | "MaximumRate" | "Volume" => Some(Value::Fraction(1.0)),
+    "Rate" | "MinimumRate" | "MaximumRate" | "Volume" => Ok(Some(Value::Fraction(1.0))),
     "CanGoNext" | "CanGoPrevious" | "CanPlay" | "CanPause" | "CanSeek" | "CanControl" => {
-      Some(Value::Truth(Truth::Yes))
+      Ok(Some(Value::Truth(Truth::Yes)))
     }
-    _unknown_to_this_player => None,
-  })
+    "PlaybackStatus" | "LoopStatus" | "Shuffle" | _ => Ok(None),
+  }
 }
 
 struct Property<'a> {
@@ -764,13 +981,22 @@ fn says(held: &PlayerState, asked: &Property<'_>) -> Result<Option<Value>, Never
     Some((_, shape)) => *shape,
     None => return Ok(None),
   };
+  let Ok(value) = said_on(held, asked);
 
-  let value = match on {
-    answers::ROOT => root_says(name)?,
-    answers::PLAYER => player_says(held, name)?,
-    _nothing_here_answers_for_that => None,
-  };
+  shaped_value(shape, value)
+}
 
+fn said_on(held: &PlayerState, asked: &Property<'_>) -> Result<Option<Value>, Never> {
+  let Property { on, name } = *asked;
+
+  match on {
+    answers::ROOT => root_says(name),
+    answers::PLAYER => player_says(held, name),
+    _nothing_here_answers_for_that => Ok(None),
+  }
+}
+
+fn shaped_value(shape: &str, value: Option<Value>) -> Result<Option<Value>, Never> {
   Ok(match value {
     Some(value_2) => {
       let Ok(held_2) = Value::variant(shape, value_2);
@@ -791,15 +1017,26 @@ fn says_all(held: &PlayerState, on: &str) -> Result<Value, Never> {
   let mut listed: Vec<Value> = Vec::new();
 
   for (name, _) in every {
-    let said = says(held, &Property { on, name })?;
-
-    match said {
-      Some(said_2) => listed.push(Value::Group(vec![Value::Word((*name).to_string()), said_2])),
-      None => {}
-    }
+    let Ok(()) = push_said(held, Property { on, name }, &mut listed);
   }
 
   Ok(Value::List(listed))
+}
+
+fn push_said(
+  held: &PlayerState,
+  property: Property<'_>,
+  listed: &mut Vec<Value>,
+) -> Result<(), Never> {
+  let said = says(held, &property)?;
+  let name = property.name;
+
+  match said {
+    Some(said_2) => listed.push(Value::Group(vec![Value::Word((*name).to_string()), said_2])),
+    None => {}
+  }
+
+  Ok(())
 }
 
 fn player_told(
@@ -859,6 +1096,22 @@ fn doing(
   services: &mut impl PlayerServices,
 ) -> Result<(), Never> {
   match method {
+    "Next" | "Previous" | "PlayPause" | "Pause" | "Stop" | "Play" => {
+      transport(held, method, services)
+    }
+    "OpenAlbum" | "OpenTracks" | "OpenUri" | "SetPosition" | "Seek" => {
+      opening(held, method, values, services)
+    }
+    _nothing_else_is_offered => Ok(()),
+  }
+}
+
+fn transport(
+  held: &mut PlayerState,
+  method: &str,
+  services: &mut impl PlayerServices,
+) -> Result<(), Never> {
+  match method {
     "Next" => {
       let Ok(moved) = held.list.onward();
 
@@ -870,6 +1123,17 @@ fn doing(
       held.moved(moved, services)
     }
     "PlayPause" => held.play_pause(services),
+    "Pause" | "Stop" | "Play" => wanting_play(held, method, services),
+    _ => Ok(()),
+  }
+}
+
+fn wanting_play(
+  held: &mut PlayerState,
+  method: &str,
+  services: &mut impl PlayerServices,
+) -> Result<(), Never> {
+  match method {
     "Pause" => held
       .sounding
       .wanting(Wanted::Paused)
@@ -878,18 +1142,31 @@ fn doing(
       .sounding
       .wanting(Wanted::Stopped)
       .run(services.playback()),
-    "Play" => {
-      let Ok(wanted) = held.sounding.desired();
+    "Play" => play_from(held, services),
+    "Next" | "Previous" | "PlayPause" | _ => Ok(()),
+  }
+}
 
-      match wanted {
-        Wanted::Paused => held
-          .sounding
-          .wanting(Wanted::Playing)
-          .run(services.playback()),
-        Wanted::Playing => Ok(()),
-        Wanted::Stopped => held.started(services),
-      }
-    }
+fn play_from(held: &mut PlayerState, services: &mut impl PlayerServices) -> Result<(), Never> {
+  let Ok(wanted) = held.sounding.desired();
+
+  match wanted {
+    Wanted::Paused => held
+      .sounding
+      .wanting(Wanted::Playing)
+      .run(services.playback()),
+    Wanted::Playing => Ok(()),
+    Wanted::Stopped => held.started(services),
+  }
+}
+
+fn opening(
+  held: &mut PlayerState,
+  method: &str,
+  values: &[Value],
+  services: &mut impl PlayerServices,
+) -> Result<(), Never> {
+  match method {
     "OpenAlbum" => {
       let Ok(argument) = word(values, 0);
 
@@ -906,6 +1183,18 @@ fn doing(
 
       held.opened(&at_2, services)
     }
+    "SetPosition" | "Seek" => seek_to(held, method, values, services),
+    _ => Ok(()),
+  }
+}
+
+fn seek_to(
+  held: &mut PlayerState,
+  method: &str,
+  values: &[Value],
+  services: &mut impl PlayerServices,
+) -> Result<(), Never> {
+  match method {
     "SetPosition" => {
       let Ok(micros) = long(values, 1);
       let Ok(seconds) = answers::seconds(micros);
@@ -919,7 +1208,7 @@ fn doing(
 
       held.sounding.seek(at + by.0).run(services.playback())
     }
-    _nothing_else_is_offered => Ok(()),
+    "OpenAlbum" | "OpenTracks" | "OpenUri" | _ => Ok(()),
   }
 }
 
@@ -1009,37 +1298,62 @@ fn queue_request(
   values: &[Value],
   files: &mut (impl FileSystem + Reader),
 ) -> Result<Option<queue::Request>, Never> {
-  Ok(match (method, values) {
-    (queue::ENQUEUE, [uri, Value::Truth(next)]) => {
-      let Ok(path) = queue::path(uri);
-      let placement = match next {
-        Truth::Yes => queue::Placement::Next,
-        Truth::No => queue::Placement::Last,
-      };
-
-      match path {
-        Some(location) => {
-          let Ok(available) = library::queueable(&location).run(files);
-
-          match available {
-            library::Playable::Yes => Some(queue::Request::Insert {
-              path: location,
-              placement,
-            }),
-            library::Playable::No => None,
-          }
-        }
-        None => None,
-      }
-    }
+  match (method, values) {
+    (queue::ENQUEUE, [uri, Value::Truth(next)]) => enqueue_request(uri, *next, files),
     (queue::JUMP | queue::REMOVE, [Value::Unsigned64(revision), Value::Unsigned32(position)]) => {
-      (*revision == held.queue_revision).then_some(match method {
-        queue::JUMP => queue::Request::Jump(*position),
-        _remove => queue::Request::Remove(*position),
-      })
+      jump_or_remove(held, method, *revision, *position)
     }
-    _unknown => None,
+    _unknown => Ok(None),
+  }
+}
+
+fn enqueue_request(
+  uri: &Value,
+  next: Truth,
+  files: &mut (impl FileSystem + Reader),
+) -> Result<Option<queue::Request>, Never> {
+  let Ok(path) = queue::path(uri);
+  let Ok(placement) = enqueue_placement(next);
+
+  match path {
+    Some(location) => enqueue_if_playable(location, placement, files),
+    None => Ok(None),
+  }
+}
+
+fn enqueue_placement(next: Truth) -> Result<queue::Placement, Never> {
+  Ok(match next {
+    Truth::Yes => queue::Placement::Next,
+    Truth::No => queue::Placement::Last,
   })
+}
+
+fn enqueue_if_playable(
+  location: PathBuf,
+  placement: queue::Placement,
+  files: &mut (impl FileSystem + Reader),
+) -> Result<Option<queue::Request>, Never> {
+  let Ok(available) = library::queueable(&location).run(files);
+
+  Ok(match available {
+    library::Playable::Yes => Some(queue::Request::Insert {
+      path: location,
+      placement,
+    }),
+    library::Playable::No => None,
+  })
+}
+
+fn jump_or_remove(
+  held: &PlayerState,
+  method: &str,
+  revision: u64,
+  position: u32,
+) -> Result<Option<queue::Request>, Never> {
+  Ok((revision == held.queue_revision).then_some(match method {
+    queue::JUMP => queue::Request::Jump(position),
+    _remove => queue::Request::Remove(position),
+  }))
 }
 
 fn queue_edit(
@@ -1102,129 +1416,173 @@ fn answer(
   };
 
   match (on, member) {
-    (queue::INTERFACE, queue::GET) => queue_reply(held, message),
-    (queue::INTERFACE, queue::ENQUEUE | queue::JUMP | queue::REMOVE) => {
-      queue_edit(held, message, member, services)
-    }
-    (LOOKING, "Introspect") => {
+    (queue::INTERFACE, _) => queue_member(held, message, member, services),
+    (LOOKING, "Introspect") => introspect_reply(message),
+    (SESSION, "Checkpoint") => checkpoint_reply(held, message, services),
+    (PEER, "Ping") => ping_reply(message),
+    (CHANGED, _) => properties_member(held, message, member, services),
+    (answers::ROOT, "Raise" | "Quit") => empty_answer(message),
+    (answers::PLAYER, method) => player_call(held, message, method, services),
+    (_, _) => unknown_method(message),
+  }
+}
+
+fn queue_member(
+  held: &mut PlayerState,
+  message: &Message,
+  member: &str,
+  services: &mut impl PlayerServices,
+) -> Result<Turn, Never> {
+  match member {
+    queue::GET => queue_reply(held, message),
+    queue::ENQUEUE | queue::JUMP | queue::REMOVE => queue_edit(held, message, member, services),
+    _ => unknown_method(message),
+  }
+}
+
+fn properties_member(
+  held: &mut PlayerState,
+  message: &Message,
+  member: &str,
+  services: &mut impl PlayerServices,
+) -> Result<Turn, Never> {
+  match member {
+    "Get" => get_property(held, message),
+    "GetAll" => get_all_properties(held, message),
+    "Set" => set_property(held, message, services),
+    _ => unknown_method(message),
+  }
+}
+
+fn introspect_reply(message: &Message) -> Result<Turn, Never> {
+  let Ok(answer) = message.answering();
+  let Ok(value) = Value::word(XML);
+  let Ok(answer_2) = answer.carrying("s", vec![value]);
+
+  Ok(Turn {
+    say: Some(answer_2),
+    changed: Modified::No,
+  })
+}
+
+fn checkpoint_reply(
+  held: &mut PlayerState,
+  message: &Message,
+  services: &mut impl PlayerServices,
+) -> Result<Turn, Never> {
+  let Ok(()) = held.remember(services);
+
+  empty_answer(message)
+}
+
+fn ping_reply(message: &Message) -> Result<Turn, Never> {
+  empty_answer(message)
+}
+
+fn empty_answer(message: &Message) -> Result<Turn, Never> {
+  let Ok(answer) = message.answering();
+
+  Ok(Turn {
+    say: Some(answer),
+    changed: Modified::No,
+  })
+}
+
+fn get_property(held: &PlayerState, message: &Message) -> Result<Turn, Never> {
+  let Ok(interface) = word(&message.values, 0);
+  let Ok(name) = word(&message.values, 1);
+  let said = says(
+    held,
+    &Property {
+      on: &interface,
+      name: &name,
+    },
+  )?;
+
+  Ok(match said {
+    Some(said_2) => {
       let Ok(answer) = message.answering();
-      let Ok(value) = Value::word(XML);
-      let Ok(answer_2) = answer.carrying("s", vec![value]);
+      let Ok(answer_3) = answer.carrying("v", vec![said_2]);
 
-      Ok(Turn {
-        say: Some(answer_2),
+      Turn {
+        say: Some(answer_3),
         changed: Modified::No,
-      })
-    }
-    (SESSION, "Checkpoint") => {
-      let Ok(()) = held.remember(services);
-      let Ok(answer) = message.answering();
-
-      Ok(Turn {
-        say: Some(answer),
-        changed: Modified::No,
-      })
-    }
-    (PEER, "Ping") => {
-      let Ok(answer) = message.answering();
-
-      Ok(Turn {
-        say: Some(answer),
-        changed: Modified::No,
-      })
-    }
-    (CHANGED, "Get") => {
-      let Ok(interface) = word(&message.values, 0);
-      let Ok(name) = word(&message.values, 1);
-      let said = says(
-        held,
-        &Property {
-          on: &interface,
-          name: &name,
-        },
-      )?;
-
-      Ok(match said {
-        Some(said_2) => {
-          let Ok(answer) = message.answering();
-          let Ok(answer_3) = answer.carrying("v", vec![said_2]);
-
-          Turn {
-            say: Some(answer_3),
-            changed: Modified::No,
-          }
-        }
-        None => {
-          let Ok(complaint) = message.complaining(
-            ValidationError::InvalidArgs,
-            "this player has no such property",
-          );
-
-          Turn {
-            say: Some(complaint),
-            changed: Modified::No,
-          }
-        }
-      })
-    }
-    (CHANGED, "GetAll") => {
-      let Ok(interface) = word(&message.values, 0);
-      let said = says_all(held, &interface)?;
-      let Ok(answer) = message.answering();
-      let Ok(answer_4) = answer.carrying("a{sv}", vec![said]);
-
-      Ok(Turn {
-        say: Some(answer_4),
-        changed: Modified::No,
-      })
-    }
-    (CHANGED, "Set") => {
-      let Ok(name) = word(&message.values, 1);
-
-      match message.values.get(2) {
-        Some(value) => {
-          let Ok(()) = player_told(held, &name, value, services);
-        }
-        None => {}
       }
-
-      let Ok(answer) = message.answering();
-
-      Ok(Turn {
-        say: Some(answer),
-        changed: Modified::Yes,
-      })
     }
-    (answers::ROOT, "Raise" | "Quit") => {
-      let Ok(answer) = message.answering();
-
-      Ok(Turn {
-        say: Some(answer),
-        changed: Modified::No,
-      })
-    }
-    (answers::PLAYER, method) => {
-      let Ok(()) = doing(held, method, &message.values, services);
-      let Ok(()) = held.remember(services);
-      let Ok(answer) = message.answering();
-
-      Ok(Turn {
-        say: Some(answer),
-        changed: Modified::Yes,
-      })
-    }
-    (_on, _member) => {
+    None => {
       let Ok(complaint) = message.complaining(
-        ValidationError::UnknownMethod,
-        "nothing here answers to that",
+        ValidationError::InvalidArgs,
+        "this player has no such property",
       );
 
-      Ok(Turn {
+      Turn {
         say: Some(complaint),
         changed: Modified::No,
-      })
+      }
     }
+  })
+}
+
+fn get_all_properties(held: &PlayerState, message: &Message) -> Result<Turn, Never> {
+  let Ok(interface) = word(&message.values, 0);
+  let said = says_all(held, &interface)?;
+  let Ok(answer) = message.answering();
+  let Ok(answer_4) = answer.carrying("a{sv}", vec![said]);
+
+  Ok(Turn {
+    say: Some(answer_4),
+    changed: Modified::No,
+  })
+}
+
+fn set_property(
+  held: &mut PlayerState,
+  message: &Message,
+  services: &mut impl PlayerServices,
+) -> Result<Turn, Never> {
+  let Ok(name) = word(&message.values, 1);
+
+  match message.values.get(2) {
+    Some(value) => {
+      let Ok(()) = player_told(held, &name, value, services);
+    }
+    None => {}
   }
+
+  let Ok(answer) = message.answering();
+
+  Ok(Turn {
+    say: Some(answer),
+    changed: Modified::Yes,
+  })
+}
+
+fn player_call(
+  held: &mut PlayerState,
+  message: &Message,
+  method: &str,
+  services: &mut impl PlayerServices,
+) -> Result<Turn, Never> {
+  let Ok(()) = doing(held, method, &message.values, services);
+  let Ok(()) = held.remember(services);
+  let Ok(answer) = message.answering();
+
+  Ok(Turn {
+    say: Some(answer),
+    changed: Modified::Yes,
+  })
+}
+
+fn unknown_method(message: &Message) -> Result<Turn, Never> {
+  let Ok(complaint) = message.complaining(
+    ValidationError::UnknownMethod,
+    "nothing here answers to that",
+  );
+
+  Ok(Turn {
+    say: Some(complaint),
+    changed: Modified::No,
+  })
 }
 
 pub fn changing(held: &PlayerState) -> Result<Message, Never> {

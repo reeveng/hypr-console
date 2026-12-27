@@ -1,5 +1,7 @@
 //! Shared shape registry from Mermaid 12 rendering-elements/shapes.ts.
 
+use console_core_iteration::reject::*;
+
 const PINNED_MERMAID_SHAPES: &[&str] = &[
     "anchor",
     "bang",
@@ -199,7 +201,7 @@ pub fn public_pinned_shape_names() -> impl Iterator<Item = &'static str> {
     PINNED_MERMAID_SHAPES
         .iter()
         .copied()
-        .filter(|shape| is_public_shape_name(shape))
+        .reject(|shape| !is_public_shape_name(shape))
 }
 
 #[must_use]
@@ -214,6 +216,7 @@ fn is_public_shape_name(shape: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[test]
@@ -224,7 +227,7 @@ mod tests {
                 .all(|pair| pair[0] < pair[1])
         );
         let names: Vec<_> = public_pinned_shape_names()
-            .filter(|name| name.starts_with("bpmn-"))
+            .reject(|name| !name.starts_with("bpmn-"))
             .collect();
         assert_eq!(
             names,

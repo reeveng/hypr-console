@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -96,7 +98,7 @@ impl ClassTextPaint {
     ) -> ClassTextTerminalFacts {
         facts.with_paint(
             style
-                .filter(|style_2| !style_2.is_empty())
+                .reject(|style_2| style_2.is_empty())
                 .map(|_| (self.rule_index, self.css.as_str())),
             style.unwrap_or(""),
         )
@@ -229,7 +231,7 @@ impl ClassTextThemePlan {
         let config_owns_font_size = typed_font_size_requested
             && effective_config.config_path_overrides_typed_default("themeVariables.fontSize");
         let typed_font_size_active = typed_font_size_requested && !config_owns_font_size;
-        let typed_font_size = theme.filter(|_| typed_font_size_active).map(|theme_6| {
+        let typed_font_size = theme.reject(|_| !typed_font_size_active).map(|theme_6| {
             crate::number_format::canonicalize_number(f64::from(theme_6.typography().font_size_px()))
                 .max(1.0)
         });
@@ -281,7 +283,7 @@ impl ClassTextThemePlan {
             text_rules,
             fully_shadowed_text_rules: shadowed
                 .into_iter()
-                .filter_map(|(index, shadowed_2)| shadowed_2.then_some(index))
+                .flat_map(|(index, shadowed_2)| shadowed_2.then_some(index))
                 .collect(),
             edge_paint,
             note_paint,
@@ -343,7 +345,7 @@ impl ClassTextThemePlan {
         let generic = |rule| self.text_rules.contains_key(&rule).then_some(rule);
         receipt
             .node_paints
-            .extend(nodes.into_iter().filter_map(|(id, rule)| {
+            .extend(nodes.into_iter().flat_map(|(id, rule)| {
                 rule.and_then(generic)
                     .map(|rule_2| (<::std::boxed::Box<::core::primitive::str> as ::core::convert::From<&::core::primitive::str>>::from(id.as_ref()), rule_2))
             }));
@@ -625,50 +627,50 @@ impl ClassNodeLabelStyleFacts {
         font_size_ownership_unverified: bool,
     ) {
         if !facts.parse_valid() {
-            self.visible_runs = self.visible_runs.saturating_add(1);
+            self.visible_runs = self.visible_runs.within_limits_add(1);
             self.color_ownership_unverified |= !parent_owns_color;
 
             if font_ownership_unverified || !layout_parent_owns_font || !writer_parent_owns_font {
-                self.unverified_font_runs = self.unverified_font_runs.saturating_add(1);
+                self.unverified_font_runs = self.unverified_font_runs.within_limits_add(1);
             }
 
             if font_size_ownership_unverified
                 || !layout_parent_owns_font_size
                 || !writer_parent_owns_font_size
             {
-                self.unverified_font_size_runs = self.unverified_font_size_runs.saturating_add(1);
+                self.unverified_font_size_runs = self.unverified_font_size_runs.within_limits_add(1);
             }
 
             return;
         }
 
         let visible_runs = facts.visible_run_count();
-        self.visible_runs = self.visible_runs.saturating_add(visible_runs);
+        self.visible_runs = self.visible_runs.within_limits_add(visible_runs);
         self.color_ownership_unverified |= color_ownership_unverified;
 
         if !parent_owns_color {
             self.inherited_color_runs = self
                 .inherited_color_runs
-                .saturating_add(facts.inherited_color_run_count());
+                .within_limits_add(facts.inherited_color_run_count());
         }
 
         if font_ownership_unverified {
-            self.unverified_font_runs = self.unverified_font_runs.saturating_add(visible_runs);
+            self.unverified_font_runs = self.unverified_font_runs.within_limits_add(visible_runs);
         } else {
             self.unverified_font_runs = self
                 .unverified_font_runs
-                .saturating_add(facts.unverified_font_family_run_count());
+                .within_limits_add(facts.unverified_font_family_run_count());
 
             if !layout_parent_owns_font {
                 self.layout_inherited_font_runs = self
                     .layout_inherited_font_runs
-                    .saturating_add(facts.inherited_font_family_run_count());
+                    .within_limits_add(facts.inherited_font_family_run_count());
             }
 
             if !writer_parent_owns_font {
                 self.writer_inherited_font_runs = self
                     .writer_inherited_font_runs
-                    .saturating_add(facts.inherited_font_family_run_count());
+                    .within_limits_add(facts.inherited_font_family_run_count());
             }
         }
 
@@ -676,59 +678,59 @@ impl ClassNodeLabelStyleFacts {
             || layout_parent_owns_font_size != writer_parent_owns_font_size
         {
             self.unverified_font_size_runs =
-                self.unverified_font_size_runs.saturating_add(visible_runs);
+                self.unverified_font_size_runs.within_limits_add(visible_runs);
         } else {
             self.unverified_font_size_runs = self
                 .unverified_font_size_runs
-                .saturating_add(facts.unverified_font_size_run_count());
+                .within_limits_add(facts.unverified_font_size_run_count());
 
             if !layout_parent_owns_font_size {
                 self.layout_inherited_font_size_runs = self
                     .layout_inherited_font_size_runs
-                    .saturating_add(facts.inherited_font_size_run_count());
+                    .within_limits_add(facts.inherited_font_size_run_count());
             }
 
             if !writer_parent_owns_font_size {
                 self.writer_inherited_font_size_runs = self
                     .writer_inherited_font_size_runs
-                    .saturating_add(facts.inherited_font_size_run_count());
+                    .within_limits_add(facts.inherited_font_size_run_count());
             }
 
             if !layout_parent_owns_font_size && !writer_parent_owns_font_size {
                 self.fully_inherited_font_size_runs = self
                     .fully_inherited_font_size_runs
-                    .saturating_add(facts.inherited_font_size_run_count());
+                    .within_limits_add(facts.inherited_font_size_run_count());
             }
         }
     }
 
     pub(crate) fn merge(&mut self, other: Self) {
-        self.visible_runs = self.visible_runs.saturating_add(other.visible_runs);
+        self.visible_runs = self.visible_runs.within_limits_add(other.visible_runs);
         self.inherited_color_runs = self
             .inherited_color_runs
-            .saturating_add(other.inherited_color_runs);
+            .within_limits_add(other.inherited_color_runs);
         self.color_ownership_unverified |= other.color_ownership_unverified;
         self.layout_inherited_font_runs = self
             .layout_inherited_font_runs
-            .saturating_add(other.layout_inherited_font_runs);
+            .within_limits_add(other.layout_inherited_font_runs);
         self.writer_inherited_font_runs = self
             .writer_inherited_font_runs
-            .saturating_add(other.writer_inherited_font_runs);
+            .within_limits_add(other.writer_inherited_font_runs);
         self.unverified_font_runs = self
             .unverified_font_runs
-            .saturating_add(other.unverified_font_runs);
+            .within_limits_add(other.unverified_font_runs);
         self.layout_inherited_font_size_runs = self
             .layout_inherited_font_size_runs
-            .saturating_add(other.layout_inherited_font_size_runs);
+            .within_limits_add(other.layout_inherited_font_size_runs);
         self.writer_inherited_font_size_runs = self
             .writer_inherited_font_size_runs
-            .saturating_add(other.writer_inherited_font_size_runs);
+            .within_limits_add(other.writer_inherited_font_size_runs);
         self.fully_inherited_font_size_runs = self
             .fully_inherited_font_size_runs
-            .saturating_add(other.fully_inherited_font_size_runs);
+            .within_limits_add(other.fully_inherited_font_size_runs);
         self.unverified_font_size_runs = self
             .unverified_font_size_runs
-            .saturating_add(other.unverified_font_size_runs);
+            .within_limits_add(other.unverified_font_size_runs);
     }
 
     #[must_use]
@@ -919,30 +921,30 @@ impl ClassTextTerminalFacts {
     }
 
     fn merge(&mut self, other: Self) {
-        self.visible_runs = self.visible_runs.saturating_add(other.visible_runs);
+        self.visible_runs = self.visible_runs.within_limits_add(other.visible_runs);
         self.inherited_color_runs = self
             .inherited_color_runs
-            .saturating_add(other.inherited_color_runs);
+            .within_limits_add(other.inherited_color_runs);
         self.color_ownership_unverified |= other.color_ownership_unverified;
         self.layout_inherited_runs = self
             .layout_inherited_runs
-            .saturating_add(other.layout_inherited_runs);
+            .within_limits_add(other.layout_inherited_runs);
         self.writer_inherited_runs = self
             .writer_inherited_runs
-            .saturating_add(other.writer_inherited_runs);
-        self.unverified_runs = self.unverified_runs.saturating_add(other.unverified_runs);
+            .within_limits_add(other.writer_inherited_runs);
+        self.unverified_runs = self.unverified_runs.within_limits_add(other.unverified_runs);
         self.layout_inherited_size_runs = self
             .layout_inherited_size_runs
-            .saturating_add(other.layout_inherited_size_runs);
+            .within_limits_add(other.layout_inherited_size_runs);
         self.writer_inherited_size_runs = self
             .writer_inherited_size_runs
-            .saturating_add(other.writer_inherited_size_runs);
+            .within_limits_add(other.writer_inherited_size_runs);
         self.fully_inherited_size_runs = self
             .fully_inherited_size_runs
-            .saturating_add(other.fully_inherited_size_runs);
+            .within_limits_add(other.fully_inherited_size_runs);
         self.unverified_size_runs = self
             .unverified_size_runs
-            .saturating_add(other.unverified_size_runs);
+            .within_limits_add(other.unverified_size_runs);
     }
 }
 

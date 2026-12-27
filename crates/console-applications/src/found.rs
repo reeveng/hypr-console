@@ -56,7 +56,12 @@ pub struct LocalDiscovery {
 
 impl LocalDiscovery {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -169,7 +174,7 @@ fn icons_changed_at(
       Err(_unreadable) => continue,
     };
 
-    'over_child_2: for child in reading.filter_map(Result::ok) {
+    'over_child_2: for child in reading.flat_map(Result::ok) {
       match filesystem::link_metadata(&child.path()).run(files) {
         Ok(about_2) => {
           newest = newest.max(match about_2.modified() {
@@ -244,7 +249,7 @@ fn steam_icon(
     };
 
     let mut paths: Vec<PathBuf> = reading
-      .filter_map(Result::ok)
+      .flat_map(Result::ok)
       .map(|entry| entry.path())
       .collect();
     paths.sort();
@@ -355,86 +360,60 @@ pub fn machine<Dependency: DiscoveryServices>() -> impl Effect<Found, Never, Dep
 fn discover_machine(services: &mut impl DiscoveryServices) -> Result<Found, Never> {
   let Ok(index) = index(services);
 
-  let mut applications: BTreeMap<String, Application> = BTreeMap::new();
-  let mut icon: BTreeMap<String, String> = BTreeMap::new();
+  let Ok(found) = discover_applications(services, |name, provider| {
+    let Ok(picture) = icon_at(name, &index, provider);
 
-  let Ok(roots) = console_core_places::applications().run(services.places());
+    icon_or_default(picture, &index)
+  });
+  let Ok(()) = keep(&found.applications, &found.icon, services);
 
-  let Ok(files) = entry::files(&roots).run(services.entries());
-
-  for path in files {
-    let said = match filesystem::read_text(&path).run(services.files()) {
-      Ok(said) => said,
-      Err(_unreadable) => continue,
-    };
-
-    let Ok(application) = entry::read_with(&said, services.programs(), |programs, word| {
-      installed(word).run(programs)
-    });
-
-    let application_3 = match application {
-      Some(application_2) => application_2,
-      None => continue,
-    };
-
-    let slot = match applications.entry(application_3.name.clone()) {
-      Entry::Vacant(slot) => slot,
-      Entry::Occupied(_) => continue,
-    };
-
-    let Ok(found) = icon_at(&application_3.icon, &index, services);
-    let found_2 = icon_or_default(found, &index)?;
-
-    match found_2 {
-      Some(found_3) => {
-        icon.insert(application_3.name.clone(), found_3);
-      }
-      None => {}
-    }
-
-    slot.insert(application_3);
-  }
-
-  let Ok(()) = keep(&applications, &icon, services);
-
-  Ok(Found { applications, icon })
+  Ok(found)
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn quickly<Dependency: DiscoveryServices>() -> impl Effect<Found, Never, Dependency> {
-  |services: &mut Dependency| discover_quickly(services)
+  |services: &mut Dependency| discover_applications(services, |_, _| Ok(None))
 }
 
-fn discover_quickly(services: &mut impl DiscoveryServices) -> Result<Found, Never> {
-  let mut applications: BTreeMap<String, Application> = BTreeMap::new();
-
+fn discover_applications<Dependency: DiscoveryServices>(
+  services: &mut Dependency,
+  picture: impl Fn(&str, &mut Dependency) -> Result<Option<String>, Never>,
+) -> Result<Found, Never> {
+  let mut applications = BTreeMap::new();
+  let mut icon = BTreeMap::new();
   let Ok(roots) = console_core_places::applications().run(services.places());
-
   let Ok(files) = entry::files(&roots).run(services.entries());
 
   for path in files {
-    let said = match filesystem::read_text(&path).run(services.files()) {
-      Ok(said) => said,
-      Err(_unreadable) => continue,
-    };
-
-    let Ok(application) = entry::read_with(&said, services.programs(), |programs, word| {
-      installed(word).run(programs)
-    });
-
-    let application_3 = match application {
-      Some(application_2) => application_2,
+    let Ok(parsed) = read_application(&path, services);
+    let application = match parsed {
+      Some(application) => application,
       None => continue,
     };
+    let slot = match applications.entry(application.name.clone()) {
+      Entry::Vacant(slot) => slot,
+      Entry::Occupied(_) => continue,
+    };
 
-    applications
-      .entry(application_3.name.clone())
-      .or_insert(application_3);
+    let Ok(resolved) = picture(&application.icon, services);
+    icon.extend(resolved.map(|file| (application.name.clone(), file)));
+    slot.insert(application);
   }
 
-  Ok(Found {
-    applications,
-    icon: BTreeMap::new(),
+  Ok(Found { applications, icon })
+}
+
+fn read_application(
+  path: &Path,
+  services: &mut impl DiscoveryServices,
+) -> Result<Option<Application>, Never> {
+  let said = match filesystem::read_text(path).run(services.files()) {
+    Ok(said) => said,
+    Err(_unreadable) => return Ok(None),
+  };
+
+  entry::read_with(&said, services.programs(), |programs, word| {
+    installed(word).run(programs)
   })
 }
 

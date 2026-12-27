@@ -66,23 +66,38 @@ impl<T: Record> SingleEffectMachine for Writer<T> {
     saved: Self::State,
     request: Request<T>,
   ) -> Result<SingleTransition<Self::State, Write<T>>, Never> {
-    let (state, effect) = match request {
-      Request::Offer(candidate) => {
-        let Ok(coverage) = match &saved {
-          Some(record) => record.covers(&candidate),
-          None => Ok(Coverage::Different),
-        };
+    match request {
+      Request::Offer(candidate) => offer(saved, candidate),
+      Request::Saved(record) => Ok(SingleTransition {
+        state: Some(record),
+        effect: None,
+      }),
+      Request::Failed => Ok(SingleTransition {
+        state: saved,
+        effect: None,
+      }),
+    }
+  }
+}
 
-        match coverage {
-          Coverage::Current => (saved, None),
-          Coverage::Different => (saved, Some(Write(candidate))),
-        }
-      }
-      Request::Saved(record) => (Some(record), None),
-      Request::Failed => (saved, None),
-    };
+fn offer<T: Record>(
+  saved: Option<T>,
+  candidate: T,
+) -> Result<SingleTransition<Option<T>, Write<T>>, Never> {
+  let Ok(coverage) = match &saved {
+    Some(record) => record.covers(&candidate),
+    None => Ok(Coverage::Different),
+  };
 
-    Ok(SingleTransition { state, effect })
+  match coverage {
+    Coverage::Current => Ok(SingleTransition {
+      state: saved,
+      effect: None,
+    }),
+    Coverage::Different => Ok(SingleTransition {
+      state: saved,
+      effect: Some(Write(candidate)),
+    }),
   }
 }
 
@@ -122,6 +137,7 @@ impl<T: Record> Checkpoint<T> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   struct Position(u32);
@@ -139,7 +155,7 @@ mod tests {
     let Ok(mut checkpoint) = Checkpoint::empty();
     let mut attempts = 0_u32;
     let write = |_: &Position, count: &mut u32| {
-      *count = count.saturating_add(1);
+      *count = count.within_limits_add(1);
 
       match *count {
         1 | 3 => Err("offline"),

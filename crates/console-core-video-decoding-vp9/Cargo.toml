@@ -16,6 +16,8 @@ default = ["threads"]
 threads = ["dep:console-concurrency"]
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-application-programming-interface-compatibility.workspace = true
 console-core-geometry.workspace = true

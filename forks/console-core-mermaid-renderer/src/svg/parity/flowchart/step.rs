@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use super::*;
 use kurbo::{ParamCurve, ParamCurveArclen};
 use merman_markup::theme_color::{ColorChannel, ThemeColor};
@@ -24,7 +26,7 @@ impl FlowchartSteps {
             duration: match flowchart
                 .and_then(|value| value.get("stepDuration"))
                 .and_then(serde_json::Value::as_f64)
-                .filter(|value| value.is_finite() && *value > 0.0) {
+                .reject(|value| !value.is_finite() || !(*value > 0.0)) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 1.0,
             },
@@ -104,7 +106,7 @@ pub(super) fn write_edge_marks(
 ) -> crate::Result<()> {
     let Some(step) = edge
         .step
-        .filter(|step| crate::flowchart::FlowEdge::is_valid_step(*step))
+        .reject(|step| !crate::flowchart::FlowEdge::is_valid_step(*step))
     else {
         return Ok(());
     };
@@ -114,7 +116,7 @@ pub(super) fn write_edge_marks(
     }
 
     ctx.work_meter
-        .charge(path.len().saturating_mul(2).saturating_add(1))?;
+        .charge(path.len().within_limits_multiply(2).within_limits_add(1))?;
     let (begin, duration, gap) = ctx.steps.timing(step)?;
     let edge_id = ctx
         .document_ids()
@@ -222,7 +224,7 @@ impl PathSampler {
                     .map(|segment| (segment, segment.arclen(1e-6)))
                     .collect::<Vec<_>>()
             })
-            .filter(|segments| segments.iter().any(|(_, length)| *length > 0.0))
+            .reject(|segments| !segments.iter().any(|(_, length)| *length > 0.0))
             .unwrap_or_else(|| {
                 points
                     .windows(2)
@@ -268,7 +270,7 @@ fn choose_position(
     obstacles: &[Obstacle],
     work: &crate::resources::OperationWorkMeter,
 ) -> crate::Result<Option<kurbo::Point>> {
-    work.charge(sampler.segments.len().saturating_mul(63))?;
+    work.charge(sampler.segments.len().within_limits_multiply(63))?;
     let mut candidates = Vec::with_capacity(27);
     let centers = BADGE_FRACTIONS.map(|fraction| sampler.sample(fraction));
 
@@ -297,7 +299,7 @@ fn choose_position(
 
     for point in candidates
         .into_iter()
-        .filter(|point| point.x.is_finite() && point.y.is_finite())
+        .reject(|point| !point.x.is_finite() || !point.y.is_finite())
     {
         work.charge(obstacles.len().max(1))?;
         let room = obstacles
@@ -469,7 +471,7 @@ impl StepBadges {
             let Some(step) = edge
                 .edge
                 .step
-                .filter(|step| crate::flowchart::FlowEdge::is_valid_step(*step))
+                .reject(|step| !crate::flowchart::FlowEdge::is_valid_step(*step))
             else {
                 continue;
             };
@@ -485,7 +487,7 @@ impl StepBadges {
 
             let geom = &entry.geom;
             ctx.work_meter
-                .charge(geom.d.len().saturating_add(geom.data_points.len()))?;
+                .charge(geom.d.len().within_limits_add(geom.data_points.len()))?;
             let sampler = PathSampler::new(
                 geom.emitted_d_for_label.as_deref().unwrap_or(&geom.d),
                 &geom.data_points,

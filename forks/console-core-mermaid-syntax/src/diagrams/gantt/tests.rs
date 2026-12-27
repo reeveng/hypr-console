@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 #[cfg(feature = "editor-facts")]
 use crate::{EditorExpectedSyntaxKind, EditorSemanticCompleteness, EditorSemanticRole};
@@ -696,7 +697,7 @@ fn gantt_forward_dependency_is_a_reference_before_its_task_definition() {
     let later: Vec<_> = facts
         .symbols
         .iter()
-        .filter(|symbol| symbol.name == "later")
+        .reject(|symbol| symbol.name != "later")
         .collect();
 
     assert_eq!(later.len(), 2);

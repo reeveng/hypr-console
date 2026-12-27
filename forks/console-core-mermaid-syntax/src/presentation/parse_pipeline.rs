@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::{PresentationMetadata, SourcePresentationMetadata};
 #[cfg(all(feature = "compat-json", feature = "editor-facts"))]
 use crate::EditorSemanticFacts;
@@ -193,7 +194,7 @@ impl OperationConfigBuilder {
             .initialization_inputs
             .as_value()
             .get("themeVariables")
-            .filter(|value| theme::is_js_truthy(value))
+            .reject(|value| !theme::is_js_truthy(value))
             .map(crate::json_value::clone_value_nonrecursive)
             .unwrap_or_else(|| serde_json::json!({}));
         raw_config.set_value_preserving_theme_compatibility("themeVariables", initial_variables);
@@ -1338,7 +1339,7 @@ struct ParseTimingSuccess<'a> {
 fn sanitized_title(title: Option<&str>, effective_config: &MermaidConfig) -> Option<String> {
     title
         .map(|title_2| sanitize::sanitize_text(title_2, effective_config))
-        .filter(|title_3| !title_3.is_empty())
+        .reject(|title_3| title_3.is_empty())
 }
 
 #[cfg(test)]

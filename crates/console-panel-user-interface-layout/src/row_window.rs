@@ -1,6 +1,7 @@
 //! The first row of a panel can include a taller stage. The viewport reports
 //! only rows intersecting its visible bounds, including that stage.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 use core::ops::Range;
 
@@ -23,17 +24,17 @@ pub fn visible_rows(viewport: RowViewport) -> Result<Range<u64>, Never> {
   }
 
   let start = i64::from(viewport.scroll);
-  let end = start.saturating_add(i64::from(viewport.height));
+  let end = start.within_limits_add(i64::from(viewport.height));
   let stage = i64::from(viewport.stage.max(0));
   let row = i64::from(viewport.row);
-  let regular_start = start.saturating_sub(stage).div_euclid(row).max(1);
+  let regular_start = start.within_limits_subtract(stage).div_euclid(row).max(1);
   let regular_end = end
-    .saturating_sub(stage)
-    .saturating_sub(1)
+    .within_limits_subtract(stage)
+    .within_limits_subtract(1)
     .div_euclid(row)
-    .saturating_add(1)
+    .within_limits_add(1)
     .max(1);
-  let first = match (end, start.cmp(&stage.saturating_add(row))) {
+  let first = match (end, start.cmp(&stage.within_limits_add(row))) {
     (1.., Ordering::Less) => 0,
     _ => regular_start,
   };

@@ -49,7 +49,7 @@ impl Context {
 
     let Ok(items_mut) = sockets.items_mut();
 
-    for tcp_socket in items_mut.filter_map(|i| Socket::downcast_mut(&mut i.socket)) {
+    for tcp_socket in items_mut.flat_map(|i| Socket::downcast_mut(&mut i.socket)) {
       {
         let Ok(accepts) = tcp_socket.accepts(self, &ip_repr, &tcp_repr);
 

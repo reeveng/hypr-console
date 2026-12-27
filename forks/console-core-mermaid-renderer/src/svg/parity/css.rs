@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 
 
@@ -1094,11 +1095,11 @@ where
     let emission = PieCssEmission {
         slice_stroke: paint_plan
             .slice_stroke_css()
-            .filter(|_| slices_present)
+            .reject(|_| !slices_present)
             .map(|_| values.slice_stroke.css(true)),
         outer_stroke: paint_plan
             .outer_stroke_css()
-            .filter(|_| slices_present)
+            .reject(|_| !slices_present)
             .map(|_| values.outer_stroke.css(true)),
         text: PieTextRole::ALL.map(|role| crate::pie::PieTextCssEmission {
             selector: role.selector(),

@@ -1,21 +1,24 @@
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch,
+};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
-use console_compositor::lock_notify::{hyprland_lock_notification_v1, hyprland_lock_notifier_v1};
+use console_operating_system::wayland::lock_notify::{hyprland_lock_notification_v1, hyprland_lock_notifier_v1};
 use console_compositor::native::{self, Protection, WorkspaceUpdate};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_lock_screen::idle::policy::{Request, Session, Timer};
-use console_operating_system_linux::unix_stream::LocalSocket;
-use console_wayland::client::globals::GlobalListContents;
-use console_wayland::client::protocol::{wl_registry, wl_seat};
-use console_wayland::client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
-use console_wayland::protocols::ext::idle_notify::v1::client::{
+use console_operating_system::unix_stream::LocalSocket;
+use console_operating_system::wayland::client::globals::GlobalListContents;
+use console_operating_system::wayland::client::protocol::{wl_registry, wl_seat};
+use console_operating_system::wayland::client::{Connection, EventQueue, QueueHandle, delegate_noop};
+use console_operating_system::wayland::protocols::ext::idle_notify::v1::client::{
   ext_idle_notification_v1, ext_idle_notifier_v1,
 };
-use console_wayland::{Connections, Effect, registry, waiting};
+use console_operating_system::wayland::{Connections, Effect, registry, waiting};
 
 use super::{Failure, Result};
 
@@ -47,7 +50,7 @@ impl Seat {
   }
 
   fn connect_with(connections: &mut impl Connections, control: Option<PathBuf>) -> Result<Self> {
-    let connection = console_wayland::connect().run(connections)?;
+    let connection = console_operating_system::wayland::connect().run(connections)?;
     let (globals, mut queue) = registry::queue::<Events>(&connection)?;
     let handle = queue.handle();
     let seat = registry::seat(&globals, &handle, 1..=1)?;
@@ -113,7 +116,7 @@ impl Seat {
         },
       )
     }));
-    let _registered = console_wayland::run_shared(waiting::flush(), &self.connection)?;
+    let _registered = console_operating_system::wayland::run_shared(waiting::flush(), &self.connection)?;
 
     Ok(())
   }
@@ -126,7 +129,7 @@ impl Seat {
       LockEvents::Hyprland => {}
     }
 
-    let worked = console_wayland::Effect::run(
+    let worked = console_operating_system::wayland::Effect::run(
       waiting::wait(&descriptors, None),
       &mut waiting::EventDispatch {
         connection: &self.connection,
@@ -187,15 +190,16 @@ struct Events {
   requests: Vec<Request>,
 }
 
-impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, TimerData> for Events {
+delegate_dispatch!(Events: [ext_idle_notification_v1::ExtIdleNotificationV1: TimerData] => QueueEvents);
+
+impl HandleEvent<ext_idle_notification_v1::ExtIdleNotificationV1, TimerData> for Events {
   fn event(
     state: &mut Self,
     _: &ext_idle_notification_v1::ExtIdleNotificationV1,
     event: ext_idle_notification_v1::Event,
     data: &TimerData,
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match (state.generation == data.generation, event.opcode()) {
       (true, ext_idle_notification_v1::EVT_IDLED_OPCODE) => {
         state.requests.push(Request::Idled(data.timer))
@@ -205,18 +209,21 @@ impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, TimerData> for Ev
       }
       (false, _) | (true, _) => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<hyprland_lock_notification_v1::HyprlandLockNotificationV1, ()> for Events {
+delegate_dispatch!(Events: [hyprland_lock_notification_v1::HyprlandLockNotificationV1: ()] => QueueEvents);
+
+impl HandleEvent<hyprland_lock_notification_v1::HyprlandLockNotificationV1, ()> for Events {
   fn event(
     state: &mut Self,
     _: &hyprland_lock_notification_v1::HyprlandLockNotificationV1,
     event: hyprland_lock_notification_v1::Event,
     _: &(),
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     match event.opcode() {
       hyprland_lock_notification_v1::EVT_LOCKED_OPCODE => {
         state.requests.push(Request::Session(Session::Locked))
@@ -226,20 +233,12 @@ impl Dispatch<hyprland_lock_notification_v1::HyprlandLockNotificationV1, ()> for
       }
       _unknown => {}
     }
+
+    Ok(())
   }
 }
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Events {
-  fn event(
-    _: &mut Self,
-    _: &wl_registry::WlRegistry,
-    _: wl_registry::Event,
-    _: &GlobalListContents,
-    _: &Connection,
-    _: &QueueHandle<Self>,
-  ) {
-  }
-}
+delegate_dispatch!(Events: [wl_registry::WlRegistry: GlobalListContents] => RegistryEvents);
 
 delegate_noop!(Events: ignore wl_seat::WlSeat);
 delegate_noop!(Events: ignore ext_idle_notifier_v1::ExtIdleNotifierV1);

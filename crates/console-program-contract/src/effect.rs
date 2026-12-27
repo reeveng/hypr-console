@@ -50,9 +50,10 @@
 //! that decides anything.
 
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
+use crate::message_storage::{self, Owned, Words};
 
 use console_core_bytes::Bytes;
+use console_core_state_machine::portable;
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
@@ -115,27 +116,83 @@ pub struct Fork {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Command {
+pub struct Command<Arguments = Words> {
   pub program: Executable,
-  pub arguments: Vec<String>,
+  pub arguments: Arguments,
 }
 
 impl<F> Effect<F> {
   pub const fn kind(&self) -> Result<EffectKind, Never> {
+    match self.running_kind() {
+      Ok(Some(kind)) => Ok(kind),
+      Ok(None) => match self.asked_kind() {
+        Ok(Some(kind)) => Ok(kind),
+        Ok(None) => self.shown_kind(),
+      },
+    }
+  }
+
+  const fn running_kind(&self) -> Result<Option<EffectKind>, Never> {
     Ok(match self {
-      Effect::Run(_) => EffectKind::Run,
-      Effect::Stream(_) => EffectKind::Stream,
-      Effect::Fork(_) => EffectKind::Fork,
-      Effect::Interrupt(_) => EffectKind::Interrupt,
-      Effect::Prompt(_) => EffectKind::Prompt,
-      Effect::Spawn(_) => EffectKind::Spawn,
-      Effect::Subscribe(_) => EffectKind::Subscribe,
-      Effect::Unsubscribe(_) => EffectKind::Unsubscribe,
-      Effect::Write(_) => EffectKind::Write,
-      Effect::Notify(_) => EffectKind::Notify,
-      Effect::Print(_) => EffectKind::Print,
-      Effect::Stop(_) => EffectKind::Stop,
-      Effect::Custom(_) => EffectKind::Custom,
+      Effect::Run(_) => Some(EffectKind::Run),
+      Effect::Stream(_) => Some(EffectKind::Stream),
+      Effect::Fork(_) => Some(EffectKind::Fork),
+      Effect::Interrupt(_) => Some(EffectKind::Interrupt),
+      Effect::Prompt(_)
+      | Effect::Spawn(_)
+      | Effect::Subscribe(_)
+      | Effect::Unsubscribe(_)
+      | Effect::Write(_)
+      | Effect::Notify(_)
+      | Effect::Print(_)
+      | Effect::Stop(_)
+      | Effect::Custom(_) => None,
+    })
+  }
+
+  const fn asked_kind(&self) -> Result<Option<EffectKind>, Never> {
+    Ok(match self {
+      Effect::Prompt(_) => Some(EffectKind::Prompt),
+      Effect::Spawn(_) => Some(EffectKind::Spawn),
+      Effect::Subscribe(_) => Some(EffectKind::Subscribe),
+      Effect::Unsubscribe(_) => Some(EffectKind::Unsubscribe),
+      Effect::Run(_)
+      | Effect::Stream(_)
+      | Effect::Fork(_)
+      | Effect::Interrupt(_)
+      | Effect::Write(_)
+      | Effect::Notify(_)
+      | Effect::Print(_)
+      | Effect::Stop(_)
+      | Effect::Custom(_) => None,
+    })
+  }
+
+  const fn shown_kind(&self) -> Result<EffectKind, Never> {
+    match self {
+      Effect::Write(_) => Ok(EffectKind::Write),
+      Effect::Notify(_) => Ok(EffectKind::Notify),
+      Effect::Print(_) => Ok(EffectKind::Print),
+      Effect::Stop(_) => Ok(EffectKind::Stop),
+      Effect::Custom(_)
+      | Effect::Run(_)
+      | Effect::Stream(_)
+      | Effect::Fork(_)
+      | Effect::Interrupt(_)
+      | Effect::Prompt(_)
+      | Effect::Spawn(_)
+      | Effect::Subscribe(_)
+      | Effect::Unsubscribe(_) => self.known_kind(),
+    }
+  }
+
+  const fn known_kind(&self) -> Result<EffectKind, Never> {
+    Ok(match self.running_kind() {
+      Ok(Some(kind)) => kind,
+      Ok(None) => match self.asked_kind() {
+        Ok(Some(kind)) => kind,
+        Ok(None) => EffectKind::Custom,
+      },
     })
   }
 
@@ -176,42 +233,98 @@ impl<F> Effect<F> {
   }
 }
 
+impl<F: EffectDependencies> Effect<F> {
+  fn process_services(&self) -> Result<Option<&'static [Service]>, Never> {
+    Ok(match self {
+      Self::Run(_) | Self::Fork(_) | Self::Interrupt(_) | Self::Spawn(_) => Some(&[Service::Process]),
+      Self::Stream(_) => Some(&[Service::Process, Service::Console]),
+      Self::Prompt(_)
+      | Self::Subscribe(_)
+      | Self::Unsubscribe(_)
+      | Self::Write(_)
+      | Self::Notify(_)
+      | Self::Print(_)
+      | Self::Stop(_)
+      | Self::Custom(_) => None,
+    })
+  }
+
+  fn other_services(&self) -> Result<&'static [Service], Never> {
+    match self.desk_services() {
+      Ok(Some(services)) => Ok(services),
+      Ok(None) => self.io_services(),
+    }
+  }
+
+  fn desk_services(&self) -> Result<Option<&'static [Service]>, Never> {
+    Ok(match self {
+      Self::Prompt(_) => Some(&[Service::Terminal]),
+      Self::Subscribe(Subscription::Timer(_) | Subscription::Once(_))
+      | Self::Unsubscribe(Subscription::Timer(_) | Subscription::Once(_)) => {
+        Some(&[Service::Clock])
+      }
+      Self::Subscribe(Subscription::EventGroup(_))
+      | Self::Unsubscribe(Subscription::EventGroup(_)) => Some(&[Service::Events]),
+      Self::Write(_) => Some(&[Service::FileSystem]),
+      Self::Run(_)
+      | Self::Stream(_)
+      | Self::Fork(_)
+      | Self::Interrupt(_)
+      | Self::Spawn(_)
+      | Self::Notify(_)
+      | Self::Print(_)
+      | Self::Stop(_)
+      | Self::Custom(_) => None,
+    })
+  }
+
+  fn io_services(&self) -> Result<&'static [Service], Never> {
+    match self {
+      Self::Notify(_) => Ok(&[Service::Notifications]),
+      Self::Print(_) => Ok(&[Service::Console]),
+      Self::Stop(_) => Ok(&[]),
+      Self::Custom(effect) => effect.services(),
+      Self::Run(_)
+      | Self::Stream(_)
+      | Self::Fork(_)
+      | Self::Interrupt(_)
+      | Self::Spawn(_)
+      | Self::Prompt(_)
+      | Self::Subscribe(_)
+      | Self::Unsubscribe(_)
+      | Self::Write(_) => self.delegated_services(),
+    }
+  }
+
+  fn delegated_services(&self) -> Result<&'static [Service], Never> {
+    match self.desk_services() {
+      Ok(Some(services)) => Ok(services),
+      Ok(None) => match self.process_services() {
+        Ok(Some(services)) => Ok(services),
+        Ok(None) => Ok(&[]),
+      },
+    }
+  }
+}
+
 impl<F: EffectDependencies> EffectDependencies for Effect<F> {
   fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(match self {
-      Self::Run(_) | Self::Fork(_) | Self::Interrupt(_) | Self::Spawn(_) => &[Service::Process],
-      Self::Stream(_) => &[Service::Process, Service::Console],
-      Self::Prompt(_) => &[Service::Terminal],
-      Self::Subscribe(Subscription::Timer(_) | Subscription::Once(_))
-      | Self::Unsubscribe(Subscription::Timer(_) | Subscription::Once(_)) => &[Service::Clock],
-      Self::Subscribe(Subscription::EventGroup(_))
-      | Self::Unsubscribe(Subscription::EventGroup(_)) => &[Service::Events],
-      Self::Write(_) => &[Service::FileSystem],
-      Self::Notify(_) => &[Service::Notifications],
-      Self::Print(_) => &[Service::Console],
-      Self::Stop(_) => &[],
-      Self::Custom(effect) => return effect.services(),
-    })
+    match self.process_services() {
+      Ok(Some(services)) => Ok(services),
+      Ok(None) => self.other_services(),
+    }
   }
 }
 
 impl Command {
   pub fn external(program: Program, arguments: &[&str]) -> Result<Self, Never> {
-    let Ok(arguments_2) = to_strings(arguments);
-
-    Ok(Command {
-      program: Executable::External(program),
-      arguments: arguments_2,
-    })
+    let request = message_storage::command(Executable::External(program), arguments);
+    portable::Effect::run(request, &mut Owned)
   }
 
   pub fn internal(program: InternalProgram, arguments: &[&str]) -> Result<Self, Never> {
-    let Ok(arguments_2) = to_strings(arguments);
-
-    Ok(Command {
-      program: Executable::Internal(program),
-      arguments: arguments_2,
-    })
+    let request = message_storage::command(Executable::Internal(program), arguments);
+    portable::Effect::run(request, &mut Owned)
   }
 }
 
@@ -270,10 +383,6 @@ impl Notification {
 pub enum Exit {
   Success,
   Failure(String),
-}
-
-fn to_strings(arguments: &[&str]) -> Result<Vec<String>, Never> {
-  Ok(arguments.iter().map(|word| (*word).to_string()).collect())
 }
 
 #[cfg(test)]

@@ -21,7 +21,6 @@ console-session-contract.workspace = true
 console-session-plasma = { workspace = true, optional = true }
 console-core-state-machine.workspace = true
 console-waiting.workspace = true
-console-operating-system-process-supervision-local.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-bluetooth-client.workspace = true
 console-bus.workspace = true
@@ -29,12 +28,14 @@ console-compositor.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-external-programs.workspace = true
 console-core-places.workspace = true
+console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-internal-programs.workspace = true
 console-core-temporary-directories.workspace = true
 console-core-time.workspace = true
 console-core-words.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
+console-operating-system-palette.workspace = true
 console-program-lifetime.workspace = true
 console-response-times.workspace = true
 console-signals = { path = "../console-signals" }

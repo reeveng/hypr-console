@@ -107,6 +107,8 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -119,7 +121,7 @@ use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index};
 use console_operating_system_battery::{PowerSource, charge, power_source};
-use console_operating_system_battery_linux::{LocalBattery, first_system_battery};
+use console_operating_system_linux_battery::{LocalBattery, first_system_battery};
 use console_response_times::{LocalTiming, TimingSources, measuring};
 
 pub use console_resource_usage::Sample;
@@ -225,7 +227,7 @@ impl LocalResources {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -285,7 +287,7 @@ fn kernel_device(at: &Path) -> Result<Option<PathBuf>, Never> {
     Err(_unavailable) => None,
   };
 
-  Ok(resolved.filter(|path| path.starts_with("/sys/devices")))
+  Ok(resolved.reject(|path| !path.starts_with("/sys/devices")))
 }
 
 fn kernel_word(at: &Path) -> Result<Option<String>, Never> {
@@ -418,7 +420,7 @@ fn parse_spent(text: &str) -> Result<Option<Spent>, Never> {
 
   Ok(match (mine, system) {
     (Some(Ok(mine_2)), Some(Ok(system_2))) => {
-      let Ok(ticks) = mine_2.saturating_add(system_2).float();
+      let Ok(ticks) = mine_2.within_limits_add(system_2).float();
 
       Some(Spent {
         named,
@@ -697,7 +699,10 @@ fn power_reading(
   let Ok(awake) = LocalTiming.monotonic();
   let Ok(boot_elapsed) = LocalTiming.since_boot();
   let Ok(sleep) = match (awake, boot_elapsed) {
-    (Some(monotonic), Some(boottime)) => Ok(boottime.saturating_sub(monotonic).as_secs_f64()),
+    (Some(monotonic), Some(boottime)) => Ok(match boottime.checked_sub(monotonic) {
+      Some(elapsed) => elapsed.as_secs_f64(),
+      None => 0.0,
+    }),
     _ => slept(),
   };
   let Ok(gpu) = gpu();
@@ -765,6 +770,14 @@ fn power_reading(
     restarts: Vec::new(),
     crashes: Vec::new(),
   })
+}
+
+#[must_use = "sample and append with one resource service"]
+pub fn record<P: Service>(at: &Path, now: u64) -> impl Effect<(), Unsaid, P> {
+  move |resources: &mut P| {
+    let Ok(moment) = sample(now).run(resources);
+    append(at, &moment).run(resources)
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]

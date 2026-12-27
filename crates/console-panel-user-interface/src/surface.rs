@@ -46,6 +46,11 @@
 //! `console-core-shapes`. Drawing is a match, and 016 makes a shape added later
 //! announce itself everywhere it matters.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +63,9 @@ use console_concurrency::{Worker, Workers};
 use console_core_atomic_writes::LocalFiles;
 use console_core_color::Oklch;
 use console_core_color::palette::{ThemeSettings, Wearing};
-use console_core_controls::{Choice, Lettering, Picker, Press, Slider, Switch};
+use console_core_controls::{
+  Adjustment, Asked, Choice, Lettering, Picker, Press, Range, Slider, Switch, Way,
+};
 use console_core_fonts::{EM, TextStyle};
 use console_core_geometry::{Bounds, Containment, Point, Rectangle, Size};
 use console_core_highlight::Activation;
@@ -74,8 +81,8 @@ use console_draw_painting::{Frame, Run};
 pub use console_draw_surface::Drawing;
 use console_draw_surface::standing::{AnimationFrame, DmaBufSupport, DrawingStatus};
 pub use console_draw_surface::standing::{DrawingSender, drawing_notifications};
-use console_events::again::Worth;
-use console_events::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
+use console_events_client::again::Worth;
+use console_events_client::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
 use console_input_text::{InputDeletion, TextField, Typed};
 use console_panel_user_interface_theme::theme::{self, LocalPalette, current_settings};
 use console_program_contract::EventGroup;
@@ -525,7 +532,7 @@ fn text_input_state(state: &State, card: &Card) -> Result<Option<TextInputState>
       let Ok(wide) = asked_wide(card);
       let at_2 = Point {
         x: at.x,
-        y: at.y.saturating_add(fitting::ROW),
+        y: at.y.within_limits_add(fitting::ROW),
       };
       (
         &prompt.typed,
@@ -790,10 +797,10 @@ fn glyphs() -> Result<Font, Never> {
 }
 
 fn widest_tab(tabs: &[MeasuredTab]) -> Result<strip::Cell, Never> {
-  let Ok(pad) = fitted::<i32, u32>(strip::PAD.saturating_mul(2));
+  let Ok(pad) = fitted::<i32, u32>(strip::PAD.within_limits_multiply(2));
   let widest = match tabs
     .iter()
-    .map(|tab| tab.chosen.width.saturating_add(pad))
+    .map(|tab| tab.chosen.width.within_limits_add(pad))
     .max()
   {
     Some(widest) => widest,
@@ -811,25 +818,25 @@ fn strip_room(card: &Card) -> Result<u32, Never> {
   let Ok(pad) = fitted::<i32, i32>(strip::PAD);
 
   let inner = card_wide_u
-    .saturating_sub(edge.saturating_mul(2).unsigned_abs())
-    .saturating_sub(margin.saturating_mul(2).unsigned_abs())
-    .saturating_sub(pad.saturating_mul(2).unsigned_abs());
+    .within_limits_subtract(edge.within_limits_multiply(2).unsigned_abs())
+    .within_limits_subtract(margin.within_limits_multiply(2).unsigned_abs())
+    .within_limits_subtract(pad.within_limits_multiply(2).unsigned_abs());
 
   let Ok(spent) = spent();
 
-  Ok(inner.saturating_sub(spent.unsigned_abs()))
+  Ok(inner.within_limits_subtract(spent.unsigned_abs()))
 }
 
 pub(crate) fn spent() -> Result<i32, Never> {
-  Ok(FINGER.saturating_add(strip::GAP).saturating_mul(3))
+  Ok(FINGER.within_limits_add(strip::GAP).within_limits_multiply(3))
 }
 
 fn inside_left(card: &Card) -> Result<i32, Never> {
   Ok(
     card
       .x
-      .saturating_add(strip::EDGE)
-      .saturating_add(strip::MARGIN),
+      .within_limits_add(strip::EDGE)
+      .within_limits_add(strip::MARGIN),
   )
 }
 
@@ -838,8 +845,8 @@ fn inside_right(card: &Card) -> Result<i32, Never> {
   Ok(
     bounds
       .x1
-      .saturating_sub(strip::EDGE)
-      .saturating_sub(strip::MARGIN),
+      .within_limits_subtract(strip::EDGE)
+      .within_limits_subtract(strip::MARGIN),
   )
 }
 
@@ -847,7 +854,7 @@ fn header_top(card: &Card) -> Result<i32, Never> {
   Ok(
     card
       .y
-      .saturating_add(fitting::STRIP.saturating_sub(FINGER).saturating_div(2)),
+      .within_limits_add(fitting::STRIP.within_limits_subtract(FINGER).within_limits_divide(2)),
   )
 }
 
@@ -863,7 +870,7 @@ fn middle(band: Band, said: Size<u32>) -> Result<i32, Never> {
   Ok(
     band
       .top
-      .saturating_add(band.height.saturating_sub(said_tall).saturating_div(2)),
+      .within_limits_add(band.height.within_limits_subtract(said_tall).within_limits_divide(2)),
   )
 }
 
@@ -950,7 +957,7 @@ fn arrow_shapes(
       Lands::More(-1),
     ),
     (
-      here.saturating_add(1) < many,
+      here.within_limits_add(1) < many,
       ends.to,
       marks::AFTER,
       measured.marks.after,
@@ -1013,7 +1020,7 @@ fn header(
     width: finger,
     height: finger,
   };
-  let shut_x = right.saturating_sub(FINGER);
+  let shut_x = right.within_limits_subtract(FINGER);
 
   let (drawn, reached) = button(
     Button {
@@ -1046,11 +1053,11 @@ fn header(
   ) {
     ::core::cmp::Ordering::Greater => {}
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-      let x = left.saturating_add(INSIDE_A_ROW);
+      let x = left.within_limits_add(INSIDE_A_ROW);
       let area = crate::canvas::Area {
         origin: Point { x, y: top },
         size: Size {
-          width: shut_x.saturating_sub(strip::GAP).saturating_sub(x),
+          width: shut_x.within_limits_subtract(strip::GAP).within_limits_subtract(x),
           height: FINGER,
         },
       };
@@ -1064,7 +1071,7 @@ fn header(
 
   let ends = Span {
     from: left,
-    to: shut_x.saturating_sub(strip::GAP).saturating_sub(FINGER),
+    to: shut_x.within_limits_subtract(strip::GAP).within_limits_subtract(FINGER),
   };
   let Ok((arrows, reached_2)) = arrow_shapes(
     state,
@@ -1105,15 +1112,15 @@ fn tab_shapes(
   let mut shapes = Vec::new();
   let mut touching = Vec::new();
   let Ok(many) = fitted::<_, u32>(state.pages.len());
-  let showing = window.fits.min(many.saturating_sub(window.from));
+  let showing = window.fits.min(many.within_limits_subtract(window.from));
   let Ok(finger) = fitted::<i32, u32>(FINGER);
   let Point { x: left, y: top } = origin;
   let Ok(strip_wide) = strip_room(card);
   let run_left = left
-    .saturating_add(FINGER)
-    .saturating_add(strip::GAP)
-    .saturating_add(strip::PAD);
-  let tab_wide = strip_wide.saturating_div(showing.max(1));
+    .within_limits_add(FINGER)
+    .within_limits_add(strip::GAP)
+    .within_limits_add(strip::PAD);
+  let tab_wide = strip_wide.within_limits_divide(showing.max(1));
   let Ok(tab_wide_i) = fitted::<u32, i32>(tab_wide);
   let Ok(from) = index(window.from);
   let Ok(showing_many) = index(showing);
@@ -1132,7 +1139,7 @@ fn tab_shapes(
     let here = tab == state.here;
     let cell = console_core_shapes::Panel {
       at: Point {
-        x: run_left.saturating_add(step.saturating_mul(tab_wide_i)),
+        x: run_left.within_limits_add(step.within_limits_multiply(tab_wide_i)),
         y: top,
       },
       size: Size {
@@ -1215,7 +1222,7 @@ impl From<bool> for Selected {
 }
 
 fn beside_the_words(picture: &Picture) -> Result<i32, Never> {
-  let room = strip::PICTURE.saturating_add(strip::GAP.saturating_mul(2));
+  let room = strip::PICTURE.within_limits_add(strip::GAP.within_limits_multiply(2));
 
   Ok(match picture {
     Picture::Space | Picture::Named(_) | Picture::At(_) | Picture::Sleeve(Some(_)) => room,
@@ -1310,8 +1317,8 @@ fn zoomed_in(
 
   let Ok(picture) = console_core_shapes::Picture::rectangular(
     Point {
-      x: moving.at.x.saturating_add(across),
-      y: moving.at.y.saturating_add(down),
+      x: moving.at.x.within_limits_add(across),
+      y: moving.at.y.within_limits_add(down),
     },
     Size {
       width: wide,
@@ -1342,13 +1349,13 @@ fn place_picture<P: std::borrow::Borrow<Pixels>>(
 
 fn picture_part(moving: &Moving, source: Size<u32>) -> Result<Part, Never> {
   let Ok(size) = console_pictures::fit_within(source, moving.room);
-  let Ok(spare_wide) = fitted::<u32, i32>(moving.room.width.saturating_sub(size.width));
-  let Ok(spare_tall) = fitted::<u32, i32>(moving.room.height.saturating_sub(size.height));
+  let Ok(spare_wide) = fitted::<u32, i32>(moving.room.width.within_limits_subtract(size.width));
+  let Ok(spare_tall) = fitted::<u32, i32>(moving.room.height.within_limits_subtract(size.height));
 
   Ok(Part {
     at: Point {
-      x: moving.at.x.saturating_add(spare_wide.saturating_div(2)),
-      y: moving.at.y.saturating_add(spare_tall.saturating_div(2)),
+      x: moving.at.x.within_limits_add(spare_wide.within_limits_divide(2)),
+      y: moving.at.y.within_limits_add(spare_tall.within_limits_divide(2)),
     },
     size,
   })
@@ -1367,7 +1374,7 @@ fn said_over<P>(
   let said_2 = said.join("\n");
   let Ok(face) = font(TextStyle::Body);
   let Ok(size) = picture.pixel_size();
-  let wrap = size.width.saturating_mul(9).saturating_div(10);
+  let wrap = size.width.within_limits_multiply(9).within_limits_divide(10);
   let Ok(measured) = console_draw_painting::measure_text(
     Run {
       said: &said_2,
@@ -1377,24 +1384,24 @@ fn said_over<P>(
     &face,
   );
   let Ok(at) = picture.bottom_centered(measured, INSIDE_A_ROW);
-  let pad = INSIDE_A_ROW.saturating_div(3);
-  let Ok(padding) = fitted::<i32, u32>(pad.saturating_mul(2));
+  let pad = INSIDE_A_ROW.within_limits_divide(3);
+  let Ok(padding) = fitted::<i32, u32>(pad.within_limits_multiply(2));
   let backing = console_core_shapes::Panel {
     at: Point {
-      x: at.x.saturating_sub(pad),
-      y: at.y.saturating_sub(pad),
+      x: at.x.within_limits_subtract(pad),
+      y: at.y.within_limits_subtract(pad),
     },
     size: Size {
-      width: measured.width.saturating_add(padding),
-      height: measured.height.saturating_add(padding),
+      width: measured.width.within_limits_add(padding),
+      height: measured.height.within_limits_add(padding),
     },
-    round: Round(ROW_ROUND.saturating_div(2)),
+    round: Round(ROW_ROUND.within_limits_divide(2)),
     fill: moving.inks.ground,
     edge: Edge::None,
   };
   let words = Text {
     at,
-    width: measured.width.saturating_add(2),
+    width: measured.width.within_limits_add(2),
     said: said_2,
     weight: Weight::Plain,
     font: face,
@@ -1614,7 +1621,7 @@ fn stage(rows: &[Row], room: i32, layout: &RowLayout) -> Result<i32, Never> {
 
   let Ok(many) = fitted::<_, u64>(rows.len());
   let Ok(height) = layout.height(many);
-  let left_over = room.saturating_sub(height).max(0);
+  let left_over = room.within_limits_subtract(height).max(0);
 
   match first.headline.as_ref().map(|_| left_over) {
     Some(headline_room) => return Ok(headline_room),
@@ -1688,7 +1695,7 @@ fn row_shapes(
   let box_wide = size.width;
   let box_tall = size.height;
 
-  let mut far = right.saturating_sub(INSIDE_A_ROW);
+  let mut far = right.within_limits_subtract(INSIDE_A_ROW);
   let Ok(wears) = crate::page::wears(row);
 
   match wears {
@@ -1696,7 +1703,7 @@ fn row_shapes(
       let (drawn, reached) = button(
         Button {
           at: Point {
-            x: right.saturating_sub(FINGER),
+            x: right.within_limits_subtract(FINGER),
             y: top,
           },
           size: Size {
@@ -1718,8 +1725,8 @@ fn row_shapes(
       touching.push(reached);
 
       far = right
-        .saturating_sub(FINGER)
-        .saturating_sub(strip::GAP.saturating_mul(3));
+        .within_limits_subtract(FINGER)
+        .within_limits_subtract(strip::GAP.within_limits_multiply(3));
     }
     Wears::None => {}
   }
@@ -1733,10 +1740,10 @@ fn row_shapes(
 
       shapes.push(Shape::Text(Text {
         at: Point {
-          x: far.saturating_sub(into_wide),
+          x: far.within_limits_subtract(into_wide),
           y: down,
         },
-        width: arrow.width.saturating_add(2),
+        width: arrow.width.within_limits_add(2),
         said: marks::INTO.to_string(),
         weight: Weight::Plain,
         font: face_body,
@@ -1744,8 +1751,8 @@ fn row_shapes(
       }));
 
       far = far
-        .saturating_sub(into_wide)
-        .saturating_sub(strip::GAP.saturating_mul(3));
+        .within_limits_subtract(into_wide)
+        .within_limits_subtract(strip::GAP.within_limits_multiply(3));
     }
     None => {}
   }
@@ -1792,7 +1799,7 @@ fn row_shapes(
         band: Band { top, height: tall },
         span: Span {
           from: left,
-          to: far_2.saturating_add(INSIDE_A_ROW),
+          to: far_2.within_limits_add(INSIDE_A_ROW),
         },
         standing,
         lit,
@@ -1894,13 +1901,13 @@ fn row_surface(
       (
         left,
         right,
-        band.top.saturating_add(BETWEEN_ROWS.saturating_div(2)),
-        band.height.saturating_sub(BETWEEN_ROWS),
+        band.top.within_limits_add(BETWEEN_ROWS.within_limits_divide(2)),
+        band.height.within_limits_subtract(BETWEEN_ROWS),
       )
     }
   };
   let Ok(box_tall) = fitted::<i32, u32>(tall);
-  let Ok(box_wide) = width(right.saturating_sub(left));
+  let Ok(box_wide) = width(right.within_limits_subtract(left));
   let frame = RowFrame {
     top,
     tall,
@@ -1966,7 +1973,7 @@ fn row_surface(
   };
 
   let Ok(taken) = beside_the_words(&row.picture);
-  let words_x = left.saturating_add(INSIDE_A_ROW).saturating_add(taken);
+  let words_x = left.within_limits_add(INSIDE_A_ROW).within_limits_add(taken);
   let Ok(shown) = shown(&row.picture);
 
   match shown {
@@ -1975,8 +1982,8 @@ fn row_surface(
 
       let Ok(picture) = console_core_shapes::Picture::rectangular(
         Point {
-          x: left.saturating_add(INSIDE_A_ROW).saturating_sub(strip::GAP),
-          y: top.saturating_add(tall.saturating_sub(strip::PICTURE).saturating_div(2)),
+          x: left.within_limits_add(INSIDE_A_ROW).within_limits_subtract(strip::GAP),
+          y: top.within_limits_add(tall.within_limits_subtract(strip::PICTURE).within_limits_divide(2)),
         },
         Size {
           width: square,
@@ -2023,7 +2030,7 @@ fn row_moving(
     Some(path) => {
       let edges = match bleeds {
         Bleeds::Yes => 0,
-        Bleeds::No => CARD_EDGE.saturating_mul(4),
+        Bleeds::No => CARD_EDGE.within_limits_multiply(4),
       };
       let Ok(inset) = fitted::<u32, i32>(edges);
       let moving = Moving {
@@ -2033,12 +2040,12 @@ fn row_moving(
           words: wearing.text,
         },
         at: Point {
-          x: left.saturating_add(inset),
-          y: top.saturating_add(inset),
+          x: left.within_limits_add(inset),
+          y: top.within_limits_add(inset),
         },
         room: Size {
-          width: box_wide.saturating_sub(edges.saturating_mul(2)),
-          height: box_tall.saturating_sub(edges.saturating_mul(2)),
+          width: box_wide.within_limits_subtract(edges.within_limits_multiply(2)),
+          height: box_tall.within_limits_subtract(edges.within_limits_multiply(2)),
         },
       };
       let Ok(now) = crate::frames::snapshot(path, moving.room);
@@ -2121,8 +2128,8 @@ fn row_words(
     )?,
     Holds::Choices => picker_shapes(row, measured_row_2, (line, words_x), wearing)?,
     Holds::None => {
-      let Ok(available) = width(line.far.saturating_sub(words_x));
-      let wide = box_wide.saturating_div(2).min(available);
+      let Ok(available) = width(line.far.within_limits_subtract(words_x));
+      let wide = box_wide.within_limits_divide(2).min(available);
 
       aside_shapes(row, measured_row_2, Line { ink: quiet, ..line }, wide)?
     }
@@ -2166,7 +2173,7 @@ fn row_words(
 
   let Ok(down) = middle(Band { top, height: tall }, measured_row_2.says);
 
-  let Ok(wide_2) = width(far_3.saturating_sub(words_x));
+  let Ok(wide_2) = width(far_3.within_limits_subtract(words_x));
   let Ok(face) = font(TextStyle::Body);
 
   drawing.shapes.push(Shape::Text(Text {
@@ -2205,8 +2212,8 @@ fn bar_after_the_words(
   let Ok(says_wide) = fitted::<u32, i32>(measured_row.says.width);
   let mut track = Span {
     from: words_x
-      .saturating_add(says_wide)
-      .saturating_add(strip::GAP.saturating_mul(3)),
+      .within_limits_add(says_wide)
+      .within_limits_add(strip::GAP.within_limits_multiply(3)),
     to: line.far,
   };
   let Ok(bars) = bars(row);
@@ -2229,8 +2236,8 @@ fn bar_after_the_words(
 
       track.from = track
         .from
-        .saturating_add(FINGER)
-        .saturating_add(strip::GAP.saturating_mul(2));
+        .within_limits_add(FINGER)
+        .within_limits_add(strip::GAP.within_limits_multiply(2));
     }
     (Bars::Yes, Holds::Level, true)
     | (Bars::Yes, Holds::Control(_) | Holds::Choices | Holds::None, _)
@@ -2260,16 +2267,16 @@ fn selected_mark(
   let Ok(side) = fitted::<i32, u32>(SELECTED_MARK);
   let mark = Shape::Panel(console_core_shapes::Panel {
     at: Point {
-      x: far.saturating_sub(SELECTED_MARK),
+      x: far.within_limits_subtract(SELECTED_MARK),
       y: band
         .top
-        .saturating_add(band.height.saturating_sub(SELECTED_MARK).saturating_div(2)),
+        .within_limits_add(band.height.within_limits_subtract(SELECTED_MARK).within_limits_divide(2)),
     },
     size: Size {
       width: side,
       height: side,
     },
-    round: Round(side.saturating_div(2)),
+    round: Round(side.within_limits_divide(2)),
     fill: match lit {
       Lit::Row => wearing.night,
       Lit::Beside | Lit::No => wearing.pink,
@@ -2281,8 +2288,8 @@ fn selected_mark(
 
   Ok(
     far
-      .saturating_sub(SELECTED_MARK)
-      .saturating_sub(strip::GAP.saturating_mul(3)),
+      .within_limits_subtract(SELECTED_MARK)
+      .within_limits_subtract(strip::GAP.within_limits_multiply(3)),
   )
 }
 
@@ -2307,10 +2314,10 @@ fn named_shapes(
   let Ok(square) = fitted::<i32, u32>(strip::PICTURE);
   let within = console_core_shapes::Panel {
     at: Point {
-      x: left.saturating_add(INSIDE_A_ROW).saturating_sub(strip::GAP),
+      x: left.within_limits_add(INSIDE_A_ROW).within_limits_subtract(strip::GAP),
       y: band
         .top
-        .saturating_add(band.height.saturating_sub(strip::PICTURE).saturating_div(2)),
+        .within_limits_add(band.height.within_limits_subtract(strip::PICTURE).within_limits_divide(2)),
     },
     size: Size {
       width: square,
@@ -2358,7 +2365,7 @@ fn text_shape(
   Ok((
     Shape::Text(Text {
       at,
-      width: measured.width.saturating_add(2),
+      width: measured.width.within_limits_add(2),
       said: said.to_string(),
       weight,
       font: face,
@@ -2395,12 +2402,12 @@ fn headline_shapes(
   let Ok(looked) = looked_at(&row.picture);
   let Ok(left) = inside_left(card);
   let Ok(right) = inside_right(card);
-  let Ok(wide) = width(right.saturating_sub(left));
-  let Ok(tall) = width(band.height.saturating_sub(BETWEEN_ROWS));
+  let Ok(wide) = width(right.within_limits_subtract(left));
+  let Ok(tall) = width(band.height.within_limits_subtract(BETWEEN_ROWS));
   let within = console_core_shapes::Panel {
     at: Point {
       x: left,
-      y: band.top.saturating_add(BETWEEN_ROWS.saturating_div(2)),
+      y: band.top.within_limits_add(BETWEEN_ROWS.within_limits_divide(2)),
     },
     size: Size {
       width: wide,
@@ -2414,9 +2421,9 @@ fn headline_shapes(
   let Ok(box_wide) = fitted::<u32, i32>(within.size.width);
   let Ok(box_tall) = fitted::<u32, i32>(within.size.height);
   let Ok(bounds) = within.bounds();
-  let left_2 = bounds.x0.saturating_add(INSIDE_A_ROW);
-  let top = bounds.y0.saturating_add(INSIDE_A_ROW);
-  let bottom = bounds.y1.saturating_sub(INSIDE_A_ROW);
+  let left_2 = bounds.x0.within_limits_add(INSIDE_A_ROW);
+  let top = bounds.y0.within_limits_add(INSIDE_A_ROW);
+  let bottom = bounds.y1.within_limits_subtract(INSIDE_A_ROW);
 
   let Ok(()) = headline_titles(headline, Point { x: left_2, y: top }, wearing, &mut shapes);
   let Ok(()) = headline_summary(
@@ -2431,10 +2438,10 @@ fn headline_shapes(
 
   let moving = match looked {
     Some(path) => {
-      let Ok(inset) = fitted::<u32, i32>(CARD_EDGE.saturating_mul(4));
-      let wide_2 = box_wide.saturating_mul(9).saturating_div(20);
-      let Ok(room_wide) = width(wide_2.saturating_sub(inset));
-      let Ok(room_tall) = width(box_tall.saturating_sub(inset.saturating_mul(2)));
+      let Ok(inset) = fitted::<u32, i32>(CARD_EDGE.within_limits_multiply(4));
+      let wide_2 = box_wide.within_limits_multiply(9).within_limits_divide(20);
+      let Ok(room_wide) = width(wide_2.within_limits_subtract(inset));
+      let Ok(room_tall) = width(box_tall.within_limits_subtract(inset.within_limits_multiply(2)));
       let moving = Moving {
         of: path.to_path_buf(),
         inks: Inks {
@@ -2442,8 +2449,8 @@ fn headline_shapes(
           words: wearing.text,
         },
         at: Point {
-          x: bounds.x1.saturating_sub(wide_2),
-          y: bounds.y0.saturating_add(inset),
+          x: bounds.x1.within_limits_subtract(wide_2),
+          y: bounds.y0.within_limits_add(inset),
         },
         room: Size {
           width: room_wide,
@@ -2497,7 +2504,7 @@ fn headline_titles(
     &headline.subtitle,
     Point {
       x: left_2,
-      y: top.saturating_add(title_tall),
+      y: top.within_limits_add(title_tall),
     },
     Weight::Plain,
     subtitle_face,
@@ -2527,7 +2534,7 @@ fn headline_summary(
   let Ok(big_said) = measured_in(&headline.big, Weight::Plain, &big_face);
   let Ok(big_tall) = fitted::<u32, i32>(big_said.height);
   let Ok(big_wide) = fitted::<u32, i32>(big_said.width);
-  let big_top = bottom.saturating_sub(big_tall);
+  let big_top = bottom.within_limits_subtract(big_tall);
   let Ok((big, _)) = text_shape(
     &headline.big,
     Point {
@@ -2542,8 +2549,8 @@ fn headline_summary(
   shapes.push(big);
 
   let beside = left_2
-    .saturating_add(big_wide)
-    .saturating_add(INSIDE_A_ROW.saturating_mul(2));
+    .within_limits_add(big_wide)
+    .within_limits_add(INSIDE_A_ROW.within_limits_multiply(2));
   headline_details(
     headline,
     beside,
@@ -2582,12 +2589,12 @@ fn headline_details(
   let Ok(aside_said) = measured_in(&headline.aside, Weight::Plain, &aside_face);
   let Ok(line_tall) = fitted::<u32, i32>(glyph_said.height.max(says_said.height));
   let Ok(aside_tall) = fitted::<u32, i32>(aside_said.height);
-  let block = line_tall.saturating_add(aside_tall);
-  let block_top = big_top.saturating_add(big_tall.saturating_sub(block).saturating_div(2));
+  let block = line_tall.within_limits_add(aside_tall);
+  let block_top = big_top.within_limits_add(big_tall.within_limits_subtract(block).within_limits_divide(2));
   let Ok(glyph_wide) = fitted::<u32, i32>(BIG_GLYPH);
   let words = beside
-    .saturating_add(glyph_wide)
-    .saturating_add(strip::GAP.saturating_mul(3));
+    .within_limits_add(glyph_wide)
+    .within_limits_add(strip::GAP.within_limits_multiply(3));
   let line = Band {
     top: block_top,
     height: line_tall,
@@ -2618,7 +2625,7 @@ fn headline_details(
     &headline.aside,
     Point {
       x: words,
-      y: block_top.saturating_add(line_tall),
+      y: block_top.within_limits_add(line_tall),
     },
     Weight::Plain,
     aside_face,
@@ -2640,12 +2647,12 @@ fn trailing_headline_shapes(
 ) -> Result<Panelled, Never> {
   let Ok(left) = inside_left(card);
   let Ok(right) = inside_right(card);
-  let Ok(wide) = width(right.saturating_sub(left));
+  let Ok(wide) = width(right.within_limits_subtract(left));
   let thin = CARD_EDGE.max(1);
   let rule_at = band
     .top
-    .saturating_add(band.height)
-    .saturating_sub(INSIDE_A_ROW);
+    .within_limits_add(band.height)
+    .within_limits_subtract(INSIDE_A_ROW);
   let rule = console_core_shapes::Panel {
     at: Point {
       x: left,
@@ -2659,40 +2666,40 @@ fn trailing_headline_shapes(
     fill: wearing.edge,
     edge: Edge::None,
   };
-  let end = right.saturating_sub(strip::GAP);
+  let end = right.within_limits_subtract(strip::GAP);
 
   let Ok(title_face) = font(TextStyle::Title);
   let Ok(title_said) = measured_in(&headline.title, Weight::Plain, &title_face);
   let Ok(title_tall) = fitted::<u32, i32>(title_said.height);
   let room = rule_at
-    .saturating_sub(band.top)
-    .saturating_sub(INSIDE_A_ROW);
+    .within_limits_subtract(band.top)
+    .within_limits_subtract(INSIDE_A_ROW);
   let Ok(room_2) = width(room);
   let big_face = Font {
     family: console_core_fonts::LETTERS.to_string(),
-    height: BIG.saturating_mul(3).min(room_2).max(1),
+    height: BIG.within_limits_multiply(3).min(room_2).max(1),
   };
   let Ok(big_said) = measured_in(&headline.big, Weight::Plain, &big_face);
   let Ok(big_tall) = fitted::<u32, i32>(big_said.height);
   let Ok(big_wide) = fitted::<u32, i32>(big_said.width);
   let big_top = rule_at
-    .saturating_sub(INSIDE_A_ROW)
-    .saturating_sub(big_tall);
+    .within_limits_subtract(INSIDE_A_ROW)
+    .within_limits_subtract(big_tall);
   let Ok((big, _)) = text_shape(
     &headline.big,
     Point {
-      x: end.saturating_sub(big_wide),
+      x: end.within_limits_subtract(big_wide),
       y: big_top,
     },
     Weight::Plain,
     big_face,
     wearing.text,
   );
-  let title_top = big_top.saturating_add(big_tall).saturating_sub(title_tall);
+  let title_top = big_top.within_limits_add(big_tall).within_limits_subtract(title_tall);
   let Ok((title, _)) = text_shape(
     &headline.title,
     Point {
-      x: left.saturating_add(strip::GAP),
+      x: left.within_limits_add(strip::GAP),
       y: title_top,
     },
     Weight::Plain,
@@ -2734,16 +2741,16 @@ fn press_shapes(
     strip_of
       .presses
       .iter()
-      .filter(|press| press.placed == crate::page::Placed::Among)
+      .reject(|press| press.placed != crate::page::Placed::Among)
       .count(),
   );
-  let gap = strip::GAP.saturating_mul(2);
-  let room = strip.span.to.saturating_sub(strip.span.from);
+  let gap = strip::GAP.within_limits_multiply(2);
+  let room = strip.span.to.within_limits_subtract(strip.span.from);
   let each = match strip_of.presses.first().map(|press| press.face) {
     Some(crate::page::Face::Swatch(_)) => FINGER,
     Some(crate::page::Face::Glyph(_)) | None => PRESS_WIDE,
     Some(crate::page::Face::Written(_)) => match room
-      .saturating_sub(many.saturating_sub(1).max(0).saturating_mul(gap))
+      .within_limits_subtract(many.within_limits_subtract(1).max(0).within_limits_multiply(gap))
       .checked_div(many)
     {
       Some(shared) => shared.max(PRESS_WIDE),
@@ -2751,27 +2758,27 @@ fn press_shapes(
     },
   };
   let whole = many
-    .saturating_mul(each)
-    .saturating_add(many.saturating_sub(1).max(0).saturating_mul(gap));
+    .within_limits_multiply(each)
+    .within_limits_add(many.within_limits_subtract(1).max(0).within_limits_multiply(gap));
   let first = strip
     .span
     .from
-    .saturating_add(room.saturating_sub(whole).max(0).saturating_div(2));
+    .within_limits_add(room.within_limits_subtract(whole).max(0).within_limits_divide(2));
   let Ok(wide) = width(each);
-  let Ok(tall) = width(strip.band.height.saturating_sub(gap));
-  let down = strip.band.top.saturating_add(strip::GAP);
+  let Ok(tall) = width(strip.band.height.within_limits_subtract(gap));
+  let down = strip.band.top.within_limits_add(strip::GAP);
   let Ok(face) = glyphs();
 
-  let corner = strip.span.to.saturating_sub(each);
+  let corner = strip.span.to.within_limits_subtract(each);
   let mut step: i32 = 0;
 
   for (at, press) in strip_of.presses.iter().enumerate() {
     let Ok(which) = fitted::<_, u32>(at);
     let across = match press.placed {
       crate::page::Placed::Among => {
-        let across = first.saturating_add(step.saturating_mul(each.saturating_add(gap)));
+        let across = first.within_limits_add(step.within_limits_multiply(each.within_limits_add(gap)));
 
-        step = step.saturating_add(1);
+        step = step.within_limits_add(1);
 
         across
       }
@@ -2797,7 +2804,7 @@ fn press_shapes(
       crate::page::Face::Swatch(color) => {
         let edge = match (stood, press.now) {
           (Highlight::Yes, _) => Edge::Of {
-            wide: SWATCH_EDGE.saturating_mul(2),
+            wide: SWATCH_EDGE.within_limits_multiply(2),
             color: wearing.pink,
           },
           (Highlight::No, crate::page::Active::Yes) => Edge::Of {
@@ -2910,7 +2917,7 @@ fn bar_shapes(
     | Picture::Written(_) => return Ok((Vec::new(), Vec::new())),
   };
 
-  let wide = track.to.saturating_sub(track.from);
+  let wide = track.to.within_limits_subtract(track.from);
 
   match ::core::cmp::Ord::cmp(
     &::core::convert::identity(wide),
@@ -2981,7 +2988,7 @@ fn cell_shapes(
   let Ok(many) = fitted::<_, i32>(row.cells.len());
   let each = match many {
     0 => return Ok(shapes),
-    many_2 => span.to.saturating_sub(span.from).saturating_div(many_2),
+    many_2 => span.to.within_limits_subtract(span.from).within_limits_divide(many_2),
   };
   let Ok(wide) = width(each);
   let Ok(tall) = width(band.height);
@@ -2991,7 +2998,7 @@ fn cell_shapes(
 
   for (at, cell) in row.cells.iter().enumerate() {
     let Ok(step) = fitted::<_, i32>(at);
-    let from = span.from.saturating_add(step.saturating_mul(each));
+    let from = span.from.within_limits_add(step.within_limits_multiply(each));
     let said = match measured_row.cells.get(at) {
       Some(said) => *said,
       None => NO_ROOM,
@@ -3004,9 +3011,9 @@ fn cell_shapes(
         let Ok(glyph_said) = measured_in(glyph, Weight::Plain, &glyph_face);
         let Ok(glyph_wide) = fitted::<u32, i32>(glyph_face.height);
         let Ok(said_wide) = fitted::<u32, i32>(said.width);
-        let gap = strip::GAP.saturating_mul(2);
-        let whole = glyph_wide.saturating_add(gap).saturating_add(said_wide);
-        let start = from.saturating_add(each.saturating_sub(whole).max(0).saturating_div(2));
+        let gap = strip::GAP.within_limits_multiply(2);
+        let whole = glyph_wide.within_limits_add(gap).within_limits_add(said_wide);
+        let start = from.within_limits_add(each.within_limits_subtract(whole).max(0).within_limits_divide(2));
         let Ok(glyph_down) = middle(band, glyph_said);
         let Ok(said_down) = middle(band, said);
         let Ok((drawn_glyph, _)) = text_shape(
@@ -3022,7 +3029,7 @@ fn cell_shapes(
         let Ok((drawn_said, _)) = text_shape(
           &cell.says,
           Point {
-            x: start.saturating_add(glyph_wide).saturating_add(gap),
+            x: start.within_limits_add(glyph_wide).within_limits_add(gap),
             y: said_down,
           },
           inked.weight,
@@ -3040,14 +3047,14 @@ fn cell_shapes(
 
     let within = console_core_shapes::Panel {
       at: Point {
-        x: from.saturating_add(each.saturating_sub(lit_wide_i).saturating_div(2)),
+        x: from.within_limits_add(each.within_limits_subtract(lit_wide_i).within_limits_divide(2)),
         y: band.top,
       },
       size: Size {
         width: lit_wide,
         height: tall,
       },
-      round: Round(lit_wide.saturating_div(2)),
+      round: Round(lit_wide.within_limits_divide(2)),
       fill: inked.wearing.pink,
       edge: Edge::None,
     };
@@ -3150,10 +3157,10 @@ fn level_said_shapes(
 
   shapes.push(Shape::Text(Text {
     at: Point {
-      x: line.far.saturating_sub(aside_wide),
+      x: line.far.within_limits_subtract(aside_wide),
       y: down,
     },
-    width: measured_row.aside.width.saturating_add(2),
+    width: measured_row.aside.width.within_limits_add(2),
     said: row.aside.clone(),
     weight: Weight::Plain,
     font: face_callout,
@@ -3163,8 +3170,8 @@ fn level_said_shapes(
   Ok(
     line
       .far
-      .saturating_sub(kept)
-      .saturating_sub(strip::GAP.saturating_mul(2)),
+      .within_limits_subtract(kept)
+      .within_limits_subtract(strip::GAP.within_limits_multiply(2)),
   )
 }
 
@@ -3199,13 +3206,13 @@ fn level_shapes(
       let Ok(()) = nudge_shapes(
         (&mut shapes, &mut touching),
         more_2,
-        (line, far.saturating_sub(FINGER)),
+        (line, far.within_limits_subtract(FINGER)),
         wearing,
       );
 
       far = far
-        .saturating_sub(FINGER)
-        .saturating_sub(strip::GAP.saturating_mul(2));
+        .within_limits_subtract(FINGER)
+        .within_limits_subtract(strip::GAP.within_limits_multiply(2));
     }
     0 => {}
   }
@@ -3230,13 +3237,13 @@ fn level_shapes(
       let Ok(()) = nudge_shapes(
         (&mut shapes, &mut touching),
         less_2,
-        (line, far.saturating_sub(FINGER)),
+        (line, far.within_limits_subtract(FINGER)),
         wearing,
       );
 
       far = far
-        .saturating_sub(FINGER)
-        .saturating_sub(strip::GAP.saturating_mul(3));
+        .within_limits_subtract(FINGER)
+        .within_limits_subtract(strip::GAP.within_limits_multiply(3));
     }
     0 => {}
   }
@@ -3247,11 +3254,11 @@ fn level_shapes(
 fn control_frame(line: Line, wide: i32) -> Result<Rectangle<i32>, Never> {
   let top = line
     .top
-    .saturating_add(line.height.saturating_sub(CONTROL_TALL).saturating_div(2));
+    .within_limits_add(line.height.within_limits_subtract(CONTROL_TALL).within_limits_divide(2));
 
   Ok(Rectangle {
     origin: Point {
-      x: line.far.saturating_sub(wide),
+      x: line.far.within_limits_subtract(wide),
       y: top,
     },
     size: Size {
@@ -3276,7 +3283,7 @@ fn switch_shapes(
   Ok((
     shapes,
     Vec::new(),
-    frame.origin.x.saturating_sub(strip::GAP.saturating_mul(4)),
+    frame.origin.x.within_limits_subtract(strip::GAP.within_limits_multiply(4)),
   ))
 }
 
@@ -3290,9 +3297,9 @@ fn slider_shapes(
   let Ok(far) = level_said_shapes(&mut shapes, row, measured_row, line);
   let Ok(says_wide) = fitted::<u32, i32>(measured_row.says.width);
   let from = words_x
-    .saturating_add(says_wide)
-    .saturating_add(strip::GAP.saturating_mul(3));
-  let wide = far.saturating_sub(from).clamp(0, SLIDER_MOST);
+    .within_limits_add(says_wide)
+    .within_limits_add(strip::GAP.within_limits_multiply(3));
+  let wide = far.within_limits_subtract(from).clamp(0, SLIDER_MOST);
   let Ok(frame) = control_frame(Line { far, ..line }, wide);
   let Ok(worn) = console_core_controls::Inks::worn(wearing);
 
@@ -3332,7 +3339,7 @@ fn slider_shapes(
   Ok((
     shapes,
     vec![reached],
-    frame.origin.x.saturating_sub(strip::GAP.saturating_mul(3)),
+    frame.origin.x.within_limits_subtract(strip::GAP.within_limits_multiply(3)),
   ))
 }
 
@@ -3359,7 +3366,7 @@ fn picker_frame(picker: &Picker<'_>, (line, from): (Line, i32)) -> Result<Rectan
   let Ok(tall) = width(CONTROL_TALL);
   let Ok(wanted) = picker.segmented_wide(tall);
   let Ok(wanted_2) = fitted::<u32, i32>(wanted);
-  let room = line.far.saturating_sub(from).max(0);
+  let room = line.far.within_limits_subtract(from).max(0);
 
   let wide = match ::core::cmp::Ord::cmp(
     &::core::convert::identity(wanted_2),
@@ -3390,8 +3397,8 @@ fn picker_shapes(
   };
   let Ok(says_wide) = fitted::<u32, i32>(measured_row.says.width);
   let from = words_x
-    .saturating_add(says_wide)
-    .saturating_add(strip::GAP.saturating_mul(3));
+    .within_limits_add(says_wide)
+    .within_limits_add(strip::GAP.within_limits_multiply(3));
   let Ok(frame) = picker_frame(&picker, (line, from));
   let Ok(face) = font(TextStyle::Body);
   let lettering = Lettering {
@@ -3426,7 +3433,7 @@ fn picker_shapes(
   Ok((
     shapes,
     vec![reached],
-    frame.origin.x.saturating_sub(strip::GAP.saturating_mul(3)),
+    frame.origin.x.within_limits_subtract(strip::GAP.within_limits_multiply(3)),
   ))
 }
 
@@ -3470,10 +3477,10 @@ fn aside_shapes(
 
   let text = Shape::Text(Text {
     at: Point {
-      x: line.far.saturating_sub(wide_i),
+      x: line.far.within_limits_subtract(wide_i),
       y: down,
     },
-    width: measured.width.saturating_add(2),
+    width: measured.width.within_limits_add(2),
     said,
     weight: Weight::Plain,
     font: face_callout,
@@ -3485,8 +3492,8 @@ fn aside_shapes(
     Vec::new(),
     line
       .far
-      .saturating_sub(wide_i)
-      .saturating_sub(strip::GAP.saturating_mul(4)),
+      .within_limits_subtract(wide_i)
+      .within_limits_subtract(strip::GAP.within_limits_multiply(4)),
   ))
 }
 
@@ -3587,19 +3594,19 @@ fn line_area(at: Point<i32>, wide: u32) -> Result<crate::canvas::Area, Never> {
 fn search_line(card: &Card, opened: Opened) -> Result<(Point<i32>, u32), Never> {
   let Ok(left) = inside_left(card);
   let Ok(right) = inside_right(card);
-  let Ok(wide) = width(right.saturating_sub(left));
+  let Ok(wide) = width(right.within_limits_subtract(left));
   let top = match opened {
-    Opened::Expanded => card.y.saturating_sub(fitting::ROW),
+    Opened::Expanded => card.y.within_limits_subtract(fitting::ROW),
     Opened::No => card
       .y
-      .saturating_add(fitting::STRIP)
-      .saturating_add(OVER_ROWS),
+      .within_limits_add(fitting::STRIP)
+      .within_limits_add(OVER_ROWS),
   };
 
   Ok((
     Point {
       x: left,
-      y: top.saturating_add(BETWEEN_ROWS.saturating_div(2)),
+      y: top.within_limits_add(BETWEEN_ROWS.within_limits_divide(2)),
     },
     wide,
   ))
@@ -3803,6 +3810,7 @@ pub(crate) struct CardModel {
   framing: Framing,
   tasks: Actor<Tasks>,
   after_close: Option<AfterClose>,
+  adjustment: Option<HeldLevel>,
 }
 
 enum AfterClose {
@@ -3957,7 +3965,7 @@ fn pressed(state: &CardModel, at: u32, row: &Row) -> Result<u32, Never> {
     Some(across) => across,
     None => return Ok(0),
   };
-  let Ok(last) = fitted::<_, u32>(across.presses.len().saturating_sub(1));
+  let Ok(last) = fitted::<_, u32>(across.presses.len().within_limits_subtract(1));
 
   Ok(match state.pressing {
     Some((on, which)) => match ::core::cmp::Ord::cmp(
@@ -3988,7 +3996,7 @@ fn drawn_in(panelled: &Panelled, at: u32) -> Result<Vec<String>, Never> {
     panelled
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         Shape::Text(text) => Some(text),
         Shape::Panel(_)
         | Shape::Picture(_)
@@ -3996,7 +4004,7 @@ fn drawn_in(panelled: &Panelled, at: u32) -> Result<Vec<String>, Never> {
         | Shape::Line(_)
         | Shape::Clip(_) => None,
       })
-      .filter(|text| text.at.y >= bounds.y0 && text.at.y < bounds.y1)
+      .reject(|text| !(text.at.y >= bounds.y0) || !(text.at.y < bounds.y1))
       .map(|text| text.said.clone())
       .collect(),
   )
@@ -4111,7 +4119,7 @@ pub(crate) fn shapes(
   let Ok(card_tall_u) = fitted::<i32, u32>(card.height);
   let Ok(left) = inside_left(card);
   let Ok(right) = inside_right(card);
-  let Ok(inside_wide) = width(right.saturating_sub(left));
+  let Ok(inside_wide) = width(right.within_limits_subtract(left));
 
   let (round, fill, edge) = match (state.opened, state.framing) {
     (Opened::Expanded, _) => (Round(0), wearing.night, Edge::None),
@@ -4205,9 +4213,9 @@ pub(crate) fn shapes(
         Opened::Expanded => card.y,
         Opened::No => card
           .y
-          .saturating_add(strip_tall)
-          .saturating_add(OVER_ROWS)
-          .saturating_add(sought_tall),
+          .within_limits_add(strip_tall)
+          .within_limits_add(OVER_ROWS)
+          .within_limits_add(sought_tall),
       };
 
       let search = page_2.sought.as_ref().map(|_| {
@@ -4245,9 +4253,9 @@ pub(crate) fn shapes(
       };
       let Ok(card_bounds) = card.bounds();
       let card_bottom = card_bounds.y1;
-      let bottom = card_bottom.saturating_sub(breath);
-      let Ok(stage) = stage(rows, bottom.saturating_sub(rows_start), layout);
-      let Ok(list_tall) = fitted::<i32, u32>(card_bottom.saturating_sub(rows_start));
+      let bottom = card_bottom.within_limits_subtract(breath);
+      let Ok(stage) = stage(rows, bottom.within_limits_subtract(rows_start), layout);
+      let Ok(list_tall) = fitted::<i32, u32>(card_bottom.within_limits_subtract(rows_start));
 
       shapes.push(Shape::Clip(Clip::To {
         at: Point {
@@ -4266,7 +4274,7 @@ pub(crate) fn shapes(
           shapes.push(Shape::Text(Text {
             at: Point {
               x: left,
-              y: rows_start.saturating_add(INSIDE_A_ROW),
+              y: rows_start.within_limits_add(INSIDE_A_ROW),
             },
             width: inside_wide,
             said: "Loading…".to_owned(),
@@ -4281,7 +4289,7 @@ pub(crate) fn shapes(
       let Ok(count) = fitted::<_, u64>(rows.len());
       let Ok(window_2) = layout.visible(crate::row_window::RowViewport {
         count,
-        height: card_bottom.saturating_sub(rows_start),
+        height: card_bottom.within_limits_subtract(rows_start),
         scroll: state.scroll,
         stage,
         row: fitting::ROW,
@@ -4296,7 +4304,7 @@ pub(crate) fn shapes(
         .iter()
         .enumerate()
         .map(|(offset, row)| {
-          let Ok(position) = fitted::<_, u64>(first.saturating_add(offset));
+          let Ok(position) = fitted::<_, u64>(first.within_limits_add(offset));
           let Ok(identity) = RowIdentity::of(row, position);
           identity
         })
@@ -4308,19 +4316,19 @@ pub(crate) fn shapes(
 
       for (offset, row) in visible.iter().enumerate() {
         let ::core::result::Result::Ok(index) =
-          ::console_core_number_conversion::fixed_index(first.saturating_add(offset));
+          ::console_core_number_conversion::fixed_index(first.within_limits_add(offset));
         let Ok(index_2) = fitted::<u64, u32>(index);
         let Ok((row_band, stacked)) = layout.row(index);
         let (below, this_tall) = match index_2 {
-          0 => (0, row_band.height.saturating_add(stage)),
+          0 => (0, row_band.height.within_limits_add(stage)),
           _ => (stage, row_band.height),
         };
         let at_y = rows_start
-          .saturating_add(row_band.top)
-          .saturating_add(below)
-          .saturating_sub(state.scroll);
+          .within_limits_add(row_band.top)
+          .within_limits_add(below)
+          .within_limits_subtract(state.scroll);
 
-        let row_bottom = at_y.saturating_add(this_tall);
+        let row_bottom = at_y.within_limits_add(this_tall);
 
         let Ok(focus) = row_highlight(state, row, index_2);
         let highlight = match state.leaving {
@@ -4359,7 +4367,7 @@ pub(crate) fn shapes(
           (false, None) => continue,
         };
 
-        let Ok(tall) = width(visible_bottom.saturating_sub(visible_top));
+        let Ok(tall) = width(visible_bottom.within_limits_subtract(visible_top));
 
         touching.push(HitRegion {
           lands: Lands::Row(index_2),
@@ -4409,7 +4417,7 @@ fn list_scrollbar(
   let area = crate::canvas::Area {
     origin: Point {
       x: card.x,
-      y: card.y.saturating_add(card.height).saturating_sub(room),
+      y: card.y.within_limits_add(card.height).within_limits_subtract(room),
     },
     size: Size {
       width: card.width,
@@ -4442,8 +4450,8 @@ fn asked_at(card: &Card) -> Result<Point<i32>, Never> {
   let Ok(strip_tall) = fitted::<i32, i32>(fitting::STRIP);
 
   Ok(Point {
-    x: card.x.saturating_add(edge).saturating_add(margin),
-    y: card.y.saturating_add(strip_tall).saturating_add(OVER_ROWS),
+    x: card.x.within_limits_add(edge).within_limits_add(margin),
+    y: card.y.within_limits_add(strip_tall).within_limits_add(OVER_ROWS),
   })
 }
 
@@ -4454,8 +4462,8 @@ fn asked_wide(card: &Card) -> Result<u32, Never> {
   fitted::<i32, u32>(
     card
       .width
-      .saturating_sub(edge.saturating_mul(2))
-      .saturating_sub(margin.saturating_mul(2)),
+      .within_limits_subtract(edge.within_limits_multiply(2))
+      .within_limits_subtract(margin.within_limits_multiply(2)),
   )
 }
 
@@ -4484,7 +4492,7 @@ fn question_shapes(
 
   let line_at = Point {
     x: at.x,
-    y: at.y.saturating_add(fitting::ROW),
+    y: at.y.within_limits_add(fitting::ROW),
   };
 
   let Ok(line) = line_shapes(state, measured.typed, line_at, wide, wearing);
@@ -4500,7 +4508,7 @@ fn question_shapes(
         Button {
           at: Point {
             x: at.x,
-            y: at.y.saturating_add(fitting::ROW.saturating_mul(3)),
+            y: at.y.within_limits_add(fitting::ROW.within_limits_multiply(3)),
           },
           size: Size {
             width: wide,
@@ -4547,7 +4555,7 @@ fn sure_shapes(
   shapes.push(Shape::Text(Text {
     at: Point {
       x: at.x,
-      y: at.y.saturating_add(fitting::ROW),
+      y: at.y.within_limits_add(fitting::ROW),
     },
     width: wide,
     said: sure.about.clone(),
@@ -4563,13 +4571,13 @@ fn sure_shapes(
     _ => {}
   }
 
-  let Ok(gap) = fitted::<i32, u32>(strip::GAP.saturating_mul(2));
+  let Ok(gap) = fitted::<i32, u32>(strip::GAP.within_limits_multiply(2));
   let answer_wide = wide
-    .saturating_sub(gap.saturating_mul(many_across.saturating_sub(1)))
-    .saturating_div(many_across);
+    .within_limits_subtract(gap.within_limits_multiply(many_across.within_limits_subtract(1)))
+    .within_limits_divide(many_across);
   let Ok(answer_wide_i) = fitted::<u32, i32>(answer_wide);
   let Ok(gap_i) = fitted::<u32, i32>(gap);
-  let answers_y = at.y.saturating_add(fitting::ROW.saturating_mul(3));
+  let answers_y = at.y.within_limits_add(fitting::ROW.within_limits_multiply(3));
   let Ok(finger) = fitted::<i32, u32>(FINGER);
 
   for (which, says) in sure.answers.iter().enumerate() {
@@ -4585,7 +4593,7 @@ fn sure_shapes(
         at: Point {
           x: at
             .x
-            .saturating_add(step.saturating_mul(answer_wide_i.saturating_add(gap_i))),
+            .within_limits_add(step.within_limits_multiply(answer_wide_i.within_limits_add(gap_i))),
           y: answers_y,
         },
         size: Size {
@@ -4759,7 +4767,7 @@ pub(crate) fn stepped_onto(
   before: Option<u32>,
   state: &State,
 ) -> Result<Option<u32>, Never> {
-  let moved = state.at.filter(|at| Some(*at) != before);
+  let moved = state.at.reject(|at| Some(*at) == before);
 
   Ok(match meaning {
     Meaning::Step(_) => moved,
@@ -4792,6 +4800,13 @@ pub(crate) fn apply_meaning(
   Ok(match meaning {
     Meaning::None => Outcome::None,
     Meaning::Close | Meaning::Abandon => {
+      let Ok(restored) = restore_running(&mut state.adjustment, rows);
+
+      match restored {
+        Restored::Yes => return Ok(Outcome::Redrawn),
+        Restored::No => {}
+      }
+
       let Ok(mode) = selecting(state, rows);
 
       match (mode, state.opened) {
@@ -4815,6 +4830,7 @@ pub(crate) fn apply_meaning(
       }
     }
     Meaning::Step(step) => {
+      state.adjustment = None;
       let from = match state.at {
         Some(at) => {
           let Ok(from) = fitted::<u32, i32>(at);
@@ -4837,6 +4853,7 @@ pub(crate) fn apply_meaning(
       Outcome::Redrawn
     }
     Meaning::Tab(step) => {
+      state.adjustment = None;
       let from = match state.leaving {
         Leaving::Standing => strip::Stop::Outside,
         Leaving::No => strip::Stop::Tab(state.here),
@@ -4874,13 +4891,13 @@ pub(crate) fn apply_meaning(
       match &row_3.buttons {
         Some(across) => {
           let Ok(from) = pressed(state, at, row_3);
-          let Ok(last) = fitted::<_, u32>(across.presses.len().saturating_sub(1));
+          let Ok(last) = fitted::<_, u32>(across.presses.len().within_limits_subtract(1));
           let going = match ::core::cmp::Ord::cmp(
             &::core::convert::identity(step),
             &::core::convert::identity(0),
           ) {
-            ::core::cmp::Ordering::Greater => from.saturating_add(1).min(last),
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => from.saturating_sub(1),
+            ::core::cmp::Ordering::Greater => from.within_limits_add(1).min(last),
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => from.within_limits_subtract(1),
           };
 
           state.pressing = Some((at, going));
@@ -4915,7 +4932,7 @@ pub(crate) fn apply_meaning(
         }
         Nudged::None => Outcome::None,
         Nudged::Level => {
-          let Ok(moved) = nudge_level(rows, at, step);
+          let Ok(moved) = nudge_level(rows, at, step, &mut state.adjustment);
 
           moved
         }
@@ -4955,8 +4972,8 @@ fn scrolled(at: Option<u32>, viewport: Viewport, layout: &RowLayout) -> Result<i
 
   let Ok((band, stacked)) = layout.row(u64::from(selected));
   let Band { top, height } = band;
-  let under = top.saturating_add(height);
-  let end = viewport.y.saturating_add(viewport.room);
+  let under = top.within_limits_add(height);
+  let end = viewport.y.within_limits_add(viewport.room);
 
   match (stacked, (height > viewport.room).then_some(())) {
     (Some(_), Some(())) => {
@@ -4972,7 +4989,7 @@ fn scrolled(at: Option<u32>, viewport: Viewport, layout: &RowLayout) -> Result<i
 
   Ok(match (top < viewport.y, under > end) {
     (true, _) => top,
-    (false, true) => under.saturating_sub(viewport.room),
+    (false, true) => under.within_limits_subtract(viewport.room),
     (false, false) => viewport.y,
   })
 }
@@ -5178,7 +5195,7 @@ fn column_kept(state: &mut CardModel, rows: &[Row], landed: u32) -> Result<(), N
 
   match (state.pressing, across) {
     (Some((_, which)), Some(across_2)) => {
-      let Ok(last) = fitted::<_, u32>(across_2.presses.len().saturating_sub(1));
+      let Ok(last) = fitted::<_, u32>(across_2.presses.len().within_limits_subtract(1));
 
       state.pressing = Some((landed, which.min(last)));
     }
@@ -5346,7 +5363,7 @@ fn extend_tabs(state: &mut CardModel, shown: Option<u32>) -> Result<TabGrowth, N
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }
 
-  let Ok(last) = fitted::<_, u32>(state.pages.len().saturating_sub(1));
+  let Ok(last) = fitted::<_, u32>(state.pages.len().within_limits_subtract(1));
   let edge = match (selected == 0, selected == last) {
     (true, _) => Neighbor::Before,
     (false, true) => Neighbor::After,
@@ -5363,7 +5380,7 @@ fn extend_tabs(state: &mut CardModel, shown: Option<u32>) -> Result<TabGrowth, N
     (Neighbor::Before, Some(page)) => {
       state.pages.insert(0, page);
       state.page_viewports.insert(0, PageViewport::default());
-      state.here = selected.saturating_add(1);
+      state.here = selected.within_limits_add(1);
       TabGrowth::Grew
     }
     (Neighbor::After, Some(page)) => {
@@ -5375,12 +5392,137 @@ fn extend_tabs(state: &mut CardModel, shown: Option<u32>) -> Result<TabGrowth, N
   })
 }
 
-fn nudge_level(rows: &[Row], at: u32, step: i32) -> Result<Outcome, Never> {
+struct HeldLevel {
+  row: u32,
+  adjustment: Adjustment,
+  refused: Option<&'static str>,
+}
+
+struct SliderLevel<'a> {
+  slider: Slider,
+  most: std::num::NonZeroU32,
+  level: &'a crate::page::Level,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restored {
+  Yes,
+  No,
+}
+
+fn continuing(held: &Option<HeldLevel>, row: u32) -> Result<Option<Adjustment>, Never> {
+  Ok(match held {
+    Some(level) => match level.row.cmp(&row) {
+      std::cmp::Ordering::Equal => Some(level.adjustment),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => None,
+    },
+    None => None,
+  })
+}
+
+fn resumed(
+  held: &Option<HeldLevel>,
+  row: u32,
+  slider: Slider,
+) -> Result<Adjustment, Never> {
+  let Ok(previous) = continuing(held, row);
+
+  match previous {
+    Some(adjustment) => Ok(adjustment),
+    None => {
+      let Ok(current) = slider.at();
+
+      Adjustment::kept(current)
+    }
+  }
+}
+
+fn drag_from(adjustment: Adjustment) -> Result<Adjustment, Never> {
+  match adjustment {
+    Adjustment::Running { .. } => Ok(adjustment),
+    Adjustment::Kept { at } => Adjustment::running(at),
+  }
+}
+
+fn way_of(step: i32) -> Result<Option<Way>, Never> {
+  Ok(match step.cmp(&0) {
+    std::cmp::Ordering::Greater => Some(Way::More),
+    std::cmp::Ordering::Less => Some(Way::Less),
+    std::cmp::Ordering::Equal => None,
+  })
+}
+
+fn carry_out(level: &crate::page::Level, asked: Asked) -> Result<(), Never> {
+  match asked {
+    Asked::For(arguments) => level(arguments.step),
+    Asked::Refused(_) | Asked::Unmoved => {}
+  }
+
+  Ok(())
+}
+
+fn remember(
+  held: &mut Option<HeldLevel>,
+  row: u32,
+  adjustment: Adjustment,
+  asked: Asked,
+) -> Result<(), Never> {
+  *held = Some(HeldLevel {
+    row,
+    adjustment,
+    refused: match asked {
+      Asked::Refused(why) => Some(why),
+      Asked::For(_) | Asked::Unmoved => None,
+    },
+  });
+
+  Ok(())
+}
+
+fn outcome_of(asked: Asked) -> Result<Outcome, Never> {
+  Ok(match asked {
+    Asked::For(_) => Outcome::Redrawn,
+    Asked::Refused(_) | Asked::Unmoved => Outcome::None,
+  })
+}
+
+fn nudge_slider(
+  held: &mut Option<HeldLevel>,
+  at: u32,
+  step: i32,
+  slider: Slider,
+  level: &crate::page::Level,
+) -> Result<Outcome, Never> {
+  let Ok(way) = way_of(step);
+  let way_3 = match way {
+    Some(way_2) => way_2,
+    None => return Ok(Outcome::None),
+  };
+  let Ok(most) = slider.most();
+  let Ok(range) = Range::through(most);
+  let Ok(base) = resumed(held, at, slider);
+  let Ok((adjustment, asked)) = base.step(range, way_3);
+  let Ok(()) = carry_out(level, asked);
+  let Ok(()) = remember(held, at, adjustment, asked);
+
+  outcome_of(asked)
+}
+
+fn nudge_level(
+  rows: &[Row],
+  at: u32,
+  step: i32,
+  held: &mut Option<HeldLevel>,
+) -> Result<Outcome, Never> {
   let Ok(found) = nth(rows, at);
 
   let row = match found {
     Some(row) => row,
-    None => return Ok(Outcome::None),
+    None => {
+      *held = None;
+
+      return Ok(Outcome::None);
+    }
   };
 
   let toward = match ::core::cmp::Ord::cmp(
@@ -5397,6 +5539,7 @@ fn nudge_level(rows: &[Row], at: u32, step: i32) -> Result<Outcome, Never> {
 
   Ok(match holds {
     Holds::Control(Control::Switch(switch)) => {
+      *held = None;
       let Ok(answer) = switch.moved(toward);
 
       match answer {
@@ -5406,22 +5549,16 @@ fn nudge_level(rows: &[Row], at: u32, step: i32) -> Result<Outcome, Never> {
         }
       }
     }
-    Holds::Control(Control::Slider(slider)) => {
-      let Ok(answer) = slider.moved(toward);
+    Holds::Control(Control::Slider(slider)) => match row.level.as_ref() {
+      Some(level) => nudge_slider(held, at, step, slider, level)?,
+      None => {
+        *held = None;
 
-      match (answer, row.level.as_ref()) {
-        (console_core_controls::Answer::Now(_), Some(level)) => {
-          level(step);
-
-          Outcome::Redrawn
-        }
-        (console_core_controls::Answer::Now(_), None)
-        | (console_core_controls::Answer::Same | console_core_controls::Answer::Passes, _) => {
-          Outcome::None
-        }
+        Outcome::None
       }
-    }
+    },
     Holds::Choices => {
+      *held = None;
       let Ok(answer) = chosen_toward(row, toward);
 
       match answer {
@@ -5431,15 +5568,23 @@ fn nudge_level(rows: &[Row], at: u32, step: i32) -> Result<Outcome, Never> {
         }
       }
     }
-    Holds::Level => match row.level.as_ref() {
-      Some(level) => {
-        level(step);
+    Holds::Level => {
+      *held = None;
 
-        Outcome::Redrawn
+      match row.level.as_ref() {
+        Some(level) => {
+          level(step);
+
+          Outcome::Redrawn
+        }
+        None => Outcome::None,
       }
-      None => Outcome::None,
-    },
-    Holds::None => Outcome::None,
+    }
+    Holds::None => {
+      *held = None;
+
+      Outcome::None
+    }
   })
 }
 
@@ -5529,43 +5674,123 @@ struct PickedArguments {
   which: u32,
 }
 
-fn slid(
-  rows: &[Row],
-  at: u32,
-  (press, frame): (Press, Rectangle<i32>),
-  held: Option<u32>,
-) -> Result<Option<u32>, Never> {
+fn slider_and_level(rows: &[Row], at: u32) -> Result<Option<SliderLevel<'_>>, Never> {
   let Ok(row) = nth(rows, at);
   let carried = row.map(|row_2| (row_2.control, row_2.level.as_ref()));
 
-  let (slider, level) = match carried {
-    Some((Some(Control::Slider(slider)), Some(level))) => (slider, level),
-    Some((Some(Control::Slider(_)), None) | (Some(Control::Switch(_)) | None, _)) | None => {
+  Ok(match carried {
+    Some((Some(Control::Slider(slider)), Some(level))) => {
+      let Ok(most) = slider.most();
+
+      Some(SliderLevel { slider, most, level })
+    }
+    Some((Some(Control::Slider(_)), None) | (Some(Control::Switch(_)) | None, _)) | None => None,
+  })
+}
+
+fn slide(
+  rows: &[Row],
+  at: u32,
+  (press, frame): (Press, Rectangle<i32>),
+  held: &mut Option<HeldLevel>,
+) -> Result<Option<u32>, Never> {
+  let Ok(found) = slider_and_level(rows, at);
+  let found_3 = match found {
+    Some(found_2) => found_2,
+    None => return Ok(None),
+  };
+  let Ok(previous) = resumed(held, at, found_3.slider);
+  let Ok(current) = previous.at();
+  let Ok(standing) = Slider::new(current, found_3.most);
+  let Ok(answer) = standing.pressed(press, frame);
+  let landed = match answer {
+    console_core_controls::Answer::Now(now) => {
+      let Ok(landed) = now.at();
+
+      landed
+    }
+    console_core_controls::Answer::Same | console_core_controls::Answer::Passes => {
       return Ok(None);
     }
   };
+  let Ok(base) = drag_from(previous);
+  let Ok(range) = Range::through(found_3.most);
+  let Ok((adjustment, asked)) = base.place(range, landed);
+  let Ok(()) = carry_out(found_3.level, asked);
+  let Ok(()) = remember(held, at, adjustment, asked);
 
-  let Ok(most) = slider.most();
+  Ok(match asked {
+    Asked::For(arguments) => Some(arguments.at),
+    Asked::Refused(_) | Asked::Unmoved => None,
+  })
+}
 
-  let Ok(standing) = match held {
-    Some(step) => Slider::new(step, most),
-    None => Ok(slider),
+#[cfg(test)]
+fn slid(
+  rows: &[Row],
+  at: u32,
+  press: (Press, Rectangle<i32>),
+  held: Option<u32>,
+) -> Result<Option<u32>, Never> {
+  let mut remembered = match held {
+    Some(step) => {
+      let Ok(adjustment) = Adjustment::running(step);
+
+      Some(HeldLevel {
+        row: at,
+        adjustment,
+        refused: None,
+      })
+    }
+    None => None,
   };
 
-  let Ok(answer) = standing.pressed(press, frame);
+  slide(rows, at, press, &mut remembered)
+}
 
-  Ok(match answer {
-    console_core_controls::Answer::Now(now) => {
-      let Ok(was) = standing.at();
-      let Ok(is) = now.at();
-      let Ok(from) = fitted::<u32, i32>(was);
-      let Ok(to) = fitted::<u32, i32>(is);
+fn keep_adjustment(held: &mut Option<HeldLevel>) -> Result<(), Never> {
+  match held.as_mut() {
+    Some(level) => {
+      let Ok(kept) = level.adjustment.keep();
 
-      level(to.saturating_sub(from));
-
-      Some(is)
+      level.adjustment = kept;
+      level.refused = None;
     }
-    console_core_controls::Answer::Same | console_core_controls::Answer::Passes => None,
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn restore_running(held: &mut Option<HeldLevel>, rows: &[Row]) -> Result<Restored, Never> {
+  let running = match held.as_ref() {
+    Some(level) => level.adjustment,
+    None => return Ok(Restored::No),
+  };
+  let Ok(restored) = running.restore();
+
+  Ok(match restored {
+    Some((adjustment, arguments)) => {
+      let row = match held.as_ref() {
+        Some(level) => level.row,
+        None => return Ok(Restored::No),
+      };
+      let Ok(found) = nth(rows, row);
+
+      match found.and_then(|row_2| row_2.level.as_ref()) {
+        Some(level) => level(arguments.step),
+        None => {}
+      }
+
+      *held = Some(HeldLevel {
+        row,
+        adjustment,
+        refused: None,
+      });
+
+      Restored::Yes
+    }
+    None => Restored::No,
   })
 }
 
@@ -5637,9 +5862,9 @@ fn leaned(state: &mut CardModel, step: i32) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  let Ok(last) = fitted::<_, i32>(sure.answers.len().saturating_sub(1));
+  let Ok(last) = fitted::<_, i32>(sure.answers.len().within_limits_subtract(1));
   let Ok(at) = fitted::<u32, i32>(sure.at);
-  let Ok(landed) = fitted::<i32, u32>(at.saturating_add(step).clamp(0, last));
+  let Ok(landed) = fitted::<i32, u32>(at.within_limits_add(step).clamp(0, last));
 
   sure.at = landed;
 
@@ -5807,13 +6032,13 @@ fn selected_of(state: &CardModel, row: &Row) -> Result<Selected, Never> {
 
 fn still_selected(state: &CardModel, rows: &[Row]) -> Result<Vec<String>, Never> {
   let there: std::collections::BTreeSet<&String> =
-    rows.iter().filter_map(|row| row.key.as_ref()).collect();
+    rows.iter().flat_map(|row| row.key.as_ref()).collect();
 
   Ok(
     state
       .selected
       .iter()
-      .filter(|key| there.contains(key))
+      .reject(|key| !there.contains(key))
       .cloned()
       .collect(),
   )
@@ -5843,7 +6068,7 @@ fn asked_what_to_do(state: &mut CardModel, rows: &[Row]) -> Result<(), Never> {
     None => return Ok(()),
   };
   let Ok(keys) = still_selected(state, rows);
-  let every: Vec<String> = rows.iter().filter_map(|row| row.key.clone()).collect();
+  let every: Vec<String> = rows.iter().flat_map(|row| row.key.clone()).collect();
   let answers = std::iter::once(marks::CANCEL.to_string())
     .chain(acts.iter().map(|act| act.says.clone()))
     .chain([SELECT_ALL.to_string(), DESELECT_ALL.to_string()])
@@ -5980,16 +6205,16 @@ impl Connected {
   }
 
   pub fn run<Value, Failure>(
-    effect: impl console_draw_surface::Effect<Value, Failure, console_draw_surface::LocalWayland>,
+    effect: impl console_draw_surface::Effect<Value, Failure, console_draw_surface::LocalSurfaces>,
   ) -> Result<Value, Failure> {
     Surface::run(effect)
   }
 
   #[must_use = "this effect does nothing until it is run"]
-  pub fn open<Dependency: console_draw_surface::Connections>()
+  pub fn open<Dependency: console_draw_surface::SurfaceProvider>()
   -> impl console_draw_surface::Effect<Self, console_draw_surface::SurfaceError, Dependency> {
-    move |wayland: &mut Dependency| {
-      let mut surface = console_draw_surface::Effect::run(Surface::connect(), wayland)?;
+    move |provider: &mut Dependency| {
+      let mut surface = console_draw_surface::Effect::run(Surface::connect(), provider)?;
       surface.perform(Surface::prepare_input())?;
       Ok(Self(surface))
     }
@@ -6205,6 +6430,7 @@ fn opened_on(
       framing,
       tasks,
       after_close: None,
+      adjustment: None,
     },
   })
 }
@@ -6247,8 +6473,8 @@ fn card_on(surface: &Size<i32>, opened: Opened, framing: Framing) -> Result<Card
     Framing::Card | Framing::Window => (standard_wide, standard_tall),
   };
 
-  let Ok(x) = fitted::<i32, i32>(surface.width.saturating_sub(wide).saturating_div(2));
-  let Ok(y) = fitted::<i32, i32>(surface.height.saturating_sub(tall).saturating_div(2));
+  let Ok(x) = fitted::<i32, i32>(surface.width.within_limits_subtract(wide).within_limits_divide(2));
+  let Ok(y) = fitted::<i32, i32>(surface.height.within_limits_subtract(tall).within_limits_divide(2));
 
   Ok(Card {
     x,
@@ -6311,9 +6537,9 @@ fn scroll_room(state: &State, card: &Card) -> Result<i32, Never> {
   Ok(
     card
       .height
-      .saturating_sub(strip_tall)
-      .saturating_sub(OVER_ROWS)
-      .saturating_sub(sought_tall),
+      .within_limits_subtract(strip_tall)
+      .within_limits_subtract(OVER_ROWS)
+      .within_limits_subtract(sought_tall),
   )
 }
 
@@ -6340,7 +6566,7 @@ fn hover_region(
   Ok(pointer.and_then(|point| {
     let Ok(hit) = hit_region(&view.touching, point);
 
-    hit.filter(|region| match region.lands {
+    hit.reject(|region| !match region.lands {
       Lands::Row(index) => {
         let Ok(selectable) = selectable_row(rows, index);
 
@@ -6492,7 +6718,7 @@ impl InFront {
     let mut changed = Worth::Ignoring;
 
     for event in self.events.try_iter().take(batch) {
-      count = count.saturating_add(1);
+      count = count.within_limits_add(1);
       let Ok(wanted) = match page {
         Some(current) => worth(&event, current),
         None => Ok(Worth::Ignoring),
@@ -6520,7 +6746,7 @@ fn worth(event: &Received, page: &Page) -> Result<Worth, Never> {
       None => Worth::Querying,
     }),
     Received::Event(change) => match page.listens.get(&change.event_group) {
-      Some(filter) => filter(&change.text),
+      Some(interest) => interest(&change.text),
       None => Ok(Worth::Ignoring),
     },
   }
@@ -6695,7 +6921,6 @@ struct Touch {
   scroll: i32,
   dragged: Dragged,
   lands: Option<Lands>,
-  slid: Option<u32>,
   picker_drag: Option<Point<i32>>,
   pans: Option<(std::path::PathBuf, crate::zoom::Zoom, Size<u32>)>,
 }
@@ -6737,7 +6962,6 @@ fn finger_down(state: &State, panelled: &Panelled, at: (f64, f64)) -> Result<Dow
     scroll: state.scroll,
     dragged: Dragged::No,
     lands,
-    slid: None,
     picker_drag: None,
     pans,
   }))
@@ -6773,8 +6997,8 @@ fn scrolled_to(state: &mut State, viewport: Viewport) -> Result<Dirty, Never> {
   });
 
   let wanted = match (at < first, at > last) {
-    (true, _) => walked(&state.rows, first.saturating_sub(1), Step(1)),
-    (false, true) => walked(&state.rows, last.saturating_add(1), Step(-1)),
+    (true, _) => walked(&state.rows, first.within_limits_subtract(1), Step(1)),
+    (false, true) => walked(&state.rows, last.within_limits_add(1), Step(-1)),
     (false, false) => return Ok(Dirty::Yes),
   };
   let Ok(wanted_2) = wanted;
@@ -6804,7 +7028,7 @@ fn clamped_scroll(layout: &RowLayout, viewport: Viewport, count: u64) -> Result<
 fn scroll_limit(layout: &RowLayout, room: i32, count: u64) -> Result<i32, Never> {
   let Ok(height) = layout.height(count);
 
-  Ok(height.saturating_sub(room).max(0))
+  Ok(height.within_limits_subtract(room).max(0))
 }
 
 fn scroll_focus(layout: &RowLayout, viewport: Viewport, count: u64) -> Result<(i32, i32), Never> {
@@ -6812,12 +7036,12 @@ fn scroll_focus(layout: &RowLayout, viewport: Viewport, count: u64) -> Result<(i
 
   Ok(match layout {
     RowLayout::Uniform => (
-      y.saturating_add(fitting::ROW)
-        .saturating_sub(1)
-        .saturating_div(fitting::ROW),
-      y.saturating_add(room)
-        .saturating_div(fitting::ROW)
-        .saturating_sub(1),
+      y.within_limits_add(fitting::ROW)
+        .within_limits_subtract(1)
+        .within_limits_divide(fitting::ROW),
+      y.within_limits_add(room)
+        .within_limits_divide(fitting::ROW)
+        .within_limits_subtract(1),
     ),
     RowLayout::Wrapped(_) => {
       let Ok(visible) = layout.visible(crate::row_window::RowViewport {
@@ -6829,7 +7053,7 @@ fn scroll_focus(layout: &RowLayout, viewport: Viewport, count: u64) -> Result<(i
       });
       let Ok(first) = fitted::<u64, i32>(visible.start);
       let Ok(end) = fitted::<u64, i32>(visible.end);
-      (first, end.saturating_sub(1))
+      (first, end.within_limits_subtract(1))
     }
   })
 }
@@ -6866,7 +7090,7 @@ fn tapped(
       model.at = Some(row);
       model.beside = Beside::No;
 
-      let Ok(moved) = nudge_level(rows, row, step);
+      let Ok(moved) = nudge_level(rows, row, step, &mut model.adjustment);
       let Ok(outcome) = carried_out(model, rows, moved);
 
       outcome
@@ -6912,7 +7136,13 @@ fn tapped(
         x: hit.x,
         y: frame.origin.y,
       };
-      let Ok(_moved) = slid(rows, row, (Press::Tap(on_the_track), frame), None);
+      let Ok(_moved) = slide(
+        rows,
+        row,
+        (Press::Tap(on_the_track), frame),
+        &mut model.adjustment,
+      );
+      let Ok(()) = keep_adjustment(&mut model.adjustment);
 
       ActionOutcome::Stay
     }
@@ -7334,7 +7564,7 @@ fn dispatch_opening(
     let Ok(stop) = shut.stop();
     let Ok(drawing) = drawing_surface.drawing_status();
     let Ok(elapsed) = clock.elapsed();
-    let remaining = FEEDBACK_BUDGET.saturating_sub(elapsed);
+    let remaining = FEEDBACK_BUDGET.within_limits_subtract(elapsed);
 
     match (stop, drawing, remaining.is_zero().then_some(())) {
       (StopRequest::Requested, _, _)
@@ -7858,7 +8088,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
         frame_target::Frame::handle(*frame, frame_target::Request::Display(target, scene));
       let already_drawn = drawing.effect.is_none();
       let Ok(drawn_count) = console_core_number_conversion::fixed_index(drawn.shapes.len());
-      let marker_2 = marker.filter(|_| drawn_count == marker_end);
+      let marker_2 = marker.reject(|_| drawn_count != marker_end);
 
       let scene_update = match (
         FeedbackSubmissionStatus::from(drawing.effect.is_some()),
@@ -7886,9 +8116,9 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
         panelled
           .moving
           .as_ref()
-          .filter(|_| surface.dma_buf_support() == Ok(DmaBufSupport::Available))
-          .filter(|moving| {
-            !state.zoom.as_ref().is_some_and(|(path, zoom)| {
+          .reject(|_| surface.dma_buf_support() != Ok(DmaBufSupport::Available))
+          .reject(|moving| {
+            state.zoom.as_ref().is_some_and(|(path, zoom)| {
               path == &moving.of && zoom.zoomed() == Ok(crate::zoom::Zoomed::ZoomedIn)
             })
           })
@@ -8521,6 +8751,11 @@ fn apply_rows(state: &mut State, read: Vec<Row>) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{
+    WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+  };
+  use console_core_time::DurationArithmetic;
   use console_core_atomic_writes::LocalFiles;
   use console_core_color::palette::{self, Wearing};
   use console_core_geometry::Size;
@@ -8659,12 +8894,12 @@ mod tests {
     use criterion::BenchmarkId;
     use std::hint::black_box;
 
-    let Ok(device) = points.map(|side| side.saturating_mul(numerator).div_ceil(denominator));
+    let Ok(device) = points.map(|side| side.within_limits_multiply(numerator).div_ceil(denominator));
     let frame = Frame { device, points };
     let Ok(bytes) = index(
       u64::from(device.width)
-        .saturating_mul(u64::from(device.height))
-        .saturating_mul(4),
+        .within_limits_multiply(u64::from(device.height))
+        .within_limits_multiply(4),
     );
     let mut pixels = vec![0; bytes.min(16_384_000)];
     let mut backdrop = super::feedback::Backdrop::default();
@@ -9011,8 +9246,8 @@ mod tests {
     Ok(
       card
         .y
-        .saturating_add(crate::fitting::STRIP)
-        .saturating_add(super::OVER_ROWS),
+        .within_limits_add(crate::fitting::STRIP)
+        .within_limits_add(super::OVER_ROWS),
     )
   }
 
@@ -9027,7 +9262,7 @@ mod tests {
       panelled
         .shapes
         .iter()
-        .filter_map(|shape| match shape {
+        .flat_map(|shape| match shape {
           console_core_shapes::Shape::Panel(panel) => Some(panel),
           console_core_shapes::Shape::Text(_)
           | console_core_shapes::Shape::Picture(_)
@@ -9035,8 +9270,8 @@ mod tests {
           | console_core_shapes::Shape::Line(_)
           | console_core_shapes::Shape::Clip(_) => None,
         })
-        .filter(|panel| panel.fill == wearing.pink)
-        .filter(|panel| panel.at.y >= start)
+        .reject(|panel| panel.fill != wearing.pink)
+        .reject(|panel| !(panel.at.y >= start))
         .map(|panel| panel.at.y)
         .collect(),
     )
@@ -9232,7 +9467,7 @@ mod tests {
       let measurements = super::RefCell::new(super::BTreeMap::new());
       let middle = ::core::primitive::u32::wrapping_div(count, 2);
       let Ok(scroll) = console_core_number_conversion::fitted::<u32, i32>(middle);
-      state.scroll = scroll.saturating_mul(crate::fitting::ROW);
+      state.scroll = scroll.within_limits_multiply(crate::fitting::ROW);
       let mut samples = Vec::new();
       let mut visible = 0u32;
 
@@ -9273,7 +9508,7 @@ mod tests {
       panel
         .touching
         .iter()
-        .filter(|hit| matches!(hit.lands, Lands::Row(_)))
+        .reject(|hit| !matches!(hit.lands, Lands::Row(_)))
         .count(),
     );
     let ids = std::hash::RandomState::new();
@@ -9281,7 +9516,7 @@ mod tests {
     let Ok(snapshot) = super::accessibility::Snapshot::from_panel(&ids, "Files", state, panel);
     let Ok(tree) = snapshot.changes(&empty, super::accessibility::TreeChange::InitialTree);
     let Ok(nodes) = fitted::<_, u32>(tree.nodes.len());
-    assert!(nodes <= visible.saturating_add(4));
+    assert!(nodes <= visible.within_limits_add(4));
     Ok(visible)
   }
 
@@ -9335,7 +9570,7 @@ mod tests {
         &mut state,
         super::Viewport {
           room,
-          y: step.saturating_mul(4),
+          y: step.within_limits_multiply(4),
         },
       );
       let Ok(_theme) = std::hint::black_box(super::LocalPalette::run(super::current_settings()));
@@ -9354,7 +9589,7 @@ mod tests {
           for (set, time) in
             samples
               .iter_mut()
-              .zip([laid_out, elapsed.saturating_sub(laid_out), elapsed])
+              .zip([laid_out, elapsed.within_limits_subtract(laid_out), elapsed])
           {
             set.push(time);
           }
@@ -9631,6 +9866,7 @@ mod tests {
         framing: super::Framing::Card,
         tasks: booted.actor,
         after_close: None,
+        adjustment: None,
       },
     };
     let Ok(()) = state.install_rows(rows);
@@ -9838,13 +10074,13 @@ mod tests {
     let Ok(card) = card();
     let mut state = state_of(vec![test])?;
 
-    state.scroll = crate::fitting::ROW.saturating_div(2);
+    state.scroll = crate::fitting::ROW.within_limits_divide(2);
 
     let Ok(panelled) = drawn(&state, &card, &wearing);
     let drawn: Vec<&str> = panelled
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         Shape::Text(words) => Some(words.said.as_str()),
         Shape::Panel(_)
         | Shape::Picture(_)
@@ -9862,7 +10098,7 @@ mod tests {
     let clips: Vec<&Clip> = panelled
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         Shape::Clip(clip) => Some(clip),
         Shape::Panel(_)
         | Shape::Text(_)
@@ -9906,14 +10142,14 @@ mod tests {
     let Ok(rows_drawn) = fitted::<_, u32>(
       drawn
         .iter()
-        .filter(|said_2| said_2.starts_with("row "))
+        .reject(|said_2| !said_2.starts_with("row "))
         .count(),
     );
     let Ok(rows_touched) = fitted::<_, u32>(rows.len());
 
     assert_eq!(
       rows_drawn,
-      rows_touched.saturating_add(2),
+      rows_touched.within_limits_add(2),
       "the rows cut at the top and at the bottom are both drawn: {drawn:?}"
     );
 
@@ -9927,8 +10163,8 @@ mod tests {
     let Ok(card) = card();
     let rows_start = card
       .y
-      .saturating_add(crate::fitting::STRIP)
-      .saturating_add(10);
+      .within_limits_add(crate::fitting::STRIP)
+      .within_limits_add(10);
     let row_tall = crate::fitting::ROW;
     let state = state_of(vec![test])?;
     let Ok(panelled) = drawn(&state, &card, &wearing);
@@ -9936,7 +10172,7 @@ mod tests {
 
     for (index, touching) in rows.iter().enumerate() {
       let Ok(step) = console_core_number_conversion::fitted::<_, i32>(index);
-      let expected_y = rows_start.saturating_add(step.saturating_mul(row_tall));
+      let expected_y = rows_start.within_limits_add(step.within_limits_multiply(row_tall));
 
       assert_eq!(
         touching.panel.at.y, expected_y,
@@ -9977,8 +10213,8 @@ mod tests {
     assert_eq!(
       *under_the_second_row,
       start
-        .saturating_add(crate::fitting::ROW)
-        .saturating_add(super::BETWEEN_ROWS.saturating_div(2)),
+        .within_limits_add(crate::fitting::ROW)
+        .within_limits_add(super::BETWEEN_ROWS.within_limits_divide(2)),
       "the highlight is behind the row the pad is standing on"
     );
 
@@ -10246,8 +10482,8 @@ mod tests {
   ) -> Result<(), Failure> {
     let Ok(mut launch) = console_core_external_programs::Program::Sh.command();
     launch.args(["-c", ": > \"$1\"", "sh"]).arg(&door.path);
-    let opening = console_operating_system_linux::Effect::run(
-      console_operating_system_process_supervision_local::alongside(),
+    let opening = console_operating_system::Effect::run(
+      console_operating_system::program_lifetime::alongside(),
       &mut launch,
     )?;
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
@@ -10663,7 +10899,7 @@ mod tests {
 
   #[test]
   fn a_highlight_under_the_card_brings_the_list_up_to_it() {
-    let room = crate::fitting::ROW.saturating_mul(4);
+    let room = crate::fitting::ROW.within_limits_multiply(4);
     let layout = &super::RowLayout::Uniform;
 
     let top = Viewport { room, y: 0 };
@@ -10676,7 +10912,7 @@ mod tests {
     );
     assert_eq!(
       scrolled(Some(5), top, layout),
-      Ok(crate::fitting::ROW.saturating_mul(2)),
+      Ok(crate::fitting::ROW.within_limits_multiply(2)),
       "the sixth row of four is two rows down"
     );
     assert_eq!(
@@ -10684,7 +10920,7 @@ mod tests {
         Some(1),
         Viewport {
           room,
-          y: crate::fitting::ROW.saturating_mul(3)
+          y: crate::fitting::ROW.within_limits_multiply(3)
         },
         layout,
       ),
@@ -10695,7 +10931,7 @@ mod tests {
 
   #[test]
   fn a_long_window_title_wraps_above_the_next_row() -> Result<(), Failure> {
-    let title = "Workspace 2 · A window with a long document title that needs several lines \
+    let title = "Workspace 2 — A window with a long document title that needs several lines \
       to show its name, location, and the rest of its text on the handheld screen";
     let Ok(row) = Row::stacked(Picture::None, "Writer", Aside(title));
     let Ok(handler) = Handler::and_stay(|_| {});
@@ -10750,7 +10986,7 @@ mod tests {
     assert!(lines.len() > 2);
     assert_eq!(name.at.x, detail.at.x);
     assert!(name.at.y < detail.at.y);
-    assert!(detail.at.y.saturating_add(height) < next_text.at.y);
+    assert!(detail.at.y.within_limits_add(height) < next_text.at.y);
     assert!(second.top > crate::fitting::ROW);
     assert_eq!(
       scrolled(
@@ -10896,14 +11132,14 @@ mod tests {
     let Ok(row_tall) = fitted::<i32, u32>(crate::fitting::ROW);
 
     assert!(
-      drawn_picture.height > row_tall.saturating_mul(3),
+      drawn_picture.height > row_tall.within_limits_multiply(3),
       "a picture looked at is drawn the size of a row: {looked_at:?}"
     );
     assert!(
       drawn_picture
         .width
-        .saturating_mul(3)
-        .abs_diff(drawn_picture.height.saturating_mul(4))
+        .within_limits_multiply(3)
+        .abs_diff(drawn_picture.height.within_limits_multiply(4))
         <= 4,
       "the picture is stretched: {looked_at:?}"
     );
@@ -10948,7 +11184,7 @@ mod tests {
     let Ok(row_tall) = fitted::<i32, u32>(crate::fitting::ROW);
 
     assert!(
-      moving.room.height > row_tall.saturating_mul(3),
+      moving.room.height > row_tall.within_limits_multiply(3),
       "{moving:?}"
     );
 
@@ -10979,8 +11215,8 @@ mod tests {
       );
       assert!(
         u64::from(size.width)
-          .saturating_mul(u64::from(tall))
-          .abs_diff(u64::from(size.height).saturating_mul(u64::from(wide)))
+          .within_limits_multiply(u64::from(tall))
+          .abs_diff(u64::from(size.height).within_limits_multiply(u64::from(wide)))
           <= u64::from(wide.max(tall)),
         "{wide}x{tall} drawn {size:?}"
       );
@@ -10995,16 +11231,16 @@ mod tests {
     let Ok(playing) = Row::picture(Picture::Playing(None));
     let Ok(a) = said_row("a");
     let Ok(b) = said_row("b");
-    let room = crate::fitting::ROW.saturating_mul(10);
+    let room = crate::fitting::ROW.within_limits_multiply(10);
     let layout = &super::RowLayout::Uniform;
 
     assert_eq!(
       stage(&[looked, a.clone(), b.clone()], room, layout),
-      Ok(crate::fitting::ROW.saturating_mul(7))
+      Ok(crate::fitting::ROW.within_limits_multiply(7))
     );
     assert_eq!(
       stage(&[playing], room, layout),
-      Ok(crate::fitting::ROW.saturating_mul(9))
+      Ok(crate::fitting::ROW.within_limits_multiply(9))
     );
     assert_eq!(stage(&[a, b], room, layout), Ok(0));
     assert_eq!(stage(&[], room, layout), Ok(0));
@@ -11185,7 +11421,7 @@ mod tests {
 
     assert_eq!(
       first.panel.at.y,
-      start.saturating_add(crate::fitting::ROW),
+      start.within_limits_add(crate::fitting::ROW),
       "the rows begin a line below where they would without one to type in"
     );
 
@@ -11206,7 +11442,7 @@ mod tests {
     let said: Vec<&super::Text> = panelled
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         super::Shape::Text(text) => Some(text),
         super::Shape::Panel(_)
         | super::Shape::Picture(_)
@@ -11300,7 +11536,7 @@ mod tests {
     let presses: Vec<&HitRegion> = panelled
       .touching
       .iter()
-      .filter(|touching| matches!(touching.lands, Lands::ButtonPress { .. }))
+      .reject(|touching| !matches!(touching.lands, Lands::ButtonPress { .. }))
       .collect();
 
     assert_eq!(
@@ -11339,8 +11575,8 @@ mod tests {
       2,
     ));
     let at = super::Point {
-      x: next.panel.at.x.saturating_add(half_width),
-      y: next.panel.at.y.saturating_add(half_height),
+      x: next.panel.at.x.within_limits_add(half_width),
+      y: next.panel.at.y.within_limits_add(half_height),
     };
     let Ok(target) = super::hit_test(&panelled.touching, at);
     assert_eq!(target, Some(next.lands));
@@ -11375,7 +11611,7 @@ mod tests {
     let behind: Vec<&console_core_shapes::Panel> = panelled
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         super::Shape::Panel(panel) => Some(panel),
         super::Shape::Text(_)
         | super::Shape::Picture(_)
@@ -11383,8 +11619,8 @@ mod tests {
         | super::Shape::Line(_)
         | super::Shape::Clip(_) => None,
       })
-      .filter(|panel| panel.fill == wearing.ground || panel.fill == wearing.pink)
-      .filter(|panel| panel.size.width > button_wide)
+      .reject(|panel| panel.fill != wearing.ground && panel.fill != wearing.pink)
+      .reject(|panel| !(panel.size.width > button_wide))
       .collect();
 
     assert!(
@@ -11439,7 +11675,7 @@ mod tests {
     let keys: Vec<&console_core_shapes::Panel> = panelled
       .touching
       .iter()
-      .filter(|region| matches!(region.lands, super::Lands::ButtonPress { row: 1, which: _ }))
+      .reject(|region| !matches!(region.lands, super::Lands::ButtonPress { row: 1, which: _ }))
       .map(|region| &region.panel)
       .collect();
     let Ok(left) = super::inside_left(&card);
@@ -11449,16 +11685,16 @@ mod tests {
       .zip(keys.last())
       .ok_or("the keypad drew no keys")?;
     let Ok(last_wide) = fitted::<u32, i32>(last.size.width);
-    let reaches = last.at.x.saturating_add(last_wide);
+    let reaches = last.at.x.within_limits_add(last_wide);
 
     assert_eq!(keys.len(), 4);
     assert!(
-      first.at.x.saturating_sub(left).abs() <= 4,
+      first.at.x.within_limits_subtract(left).abs() <= 4,
       "the first key stands at {}, off the edge at {left}",
       first.at.x
     );
     assert!(
-      right.saturating_sub(reaches).abs() <= 4,
+      right.within_limits_subtract(reaches).abs() <= 4,
       "the last key ends at {reaches}, short of the edge at {right}"
     );
 
@@ -11496,20 +11732,20 @@ mod tests {
     let Ok(big_tall) = fitted::<u32, i32>(big);
 
     assert!(
-      number.at.x > right.saturating_div(2),
+      number.at.x > right.within_limits_divide(2),
       "the number stands at {} rather than at the right",
       number.at.x
     );
     assert!(
-      number.at.x.saturating_add(number_wide) <= right.saturating_add(4),
+      number.at.x.within_limits_add(number_wide) <= right.within_limits_add(4),
       "the number runs past the edge"
     );
     assert!(
-      number.at.y.saturating_add(big_tall) <= key.panel.at.y,
+      number.at.y.within_limits_add(big_tall) <= key.panel.at.y,
       "the number runs into the keys"
     );
     assert!(
-      number.at.y >= card.y.saturating_add(super::strip::EDGE),
+      number.at.y >= card.y.within_limits_add(super::strip::EDGE),
       "the number rises out of the card"
     );
     assert!(
@@ -11832,7 +12068,7 @@ mod tests {
       panelled
         .shapes
         .iter()
-        .filter(|shape| match shape {
+        .reject(|shape| !match shape {
           super::Shape::Panel(panel) => {
             panel.size
               == console_core_geometry::Size {
@@ -12150,7 +12386,7 @@ mod tests {
       super::Shape::Panel(panel) => {
         panel.fill == fill
           && panel.at.x == rail.at.x
-          && panel.size.width == rail.size.width.saturating_div(4)
+          && panel.size.width == rail.size.width.within_limits_divide(4)
       }
       super::Shape::Text(_)
       | super::Shape::Picture(_)
@@ -12165,7 +12401,7 @@ mod tests {
     );
 
     let Ok(quarter) =
-      console_core_number_conversion::fitted::<u32, i32>(rail.size.width.saturating_div(4));
+      console_core_number_conversion::fitted::<u32, i32>(rail.size.width.within_limits_divide(4));
     let Ok(marker) = knob_of(&panelled, wearing.text);
     let knob = marker.ok_or("the bar has no knob")?;
     let knob_wide = panelled
@@ -12184,19 +12420,19 @@ mod tests {
       })
       .ok_or("the knob has no size")?;
     let Ok(half_a_knob) =
-      console_core_number_conversion::fitted::<u32, i32>(knob_wide.saturating_div(2));
+      console_core_number_conversion::fitted::<u32, i32>(knob_wide.within_limits_divide(2));
 
     assert_eq!(
-      knob.saturating_add(half_a_knob),
-      rail.at.x.saturating_add(quarter),
+      knob.within_limits_add(half_a_knob),
+      rail.at.x.within_limits_add(quarter),
       "the knob is not where the lit part ends"
     );
 
     let Ok(along) = console_core_number_conversion::fitted::<u32, i32>(
-      rail.size.width.saturating_mul(3).saturating_div(4),
+      rail.size.width.within_limits_multiply(3).within_limits_divide(4),
     );
     let hit = super::Point {
-      x: rail.at.x.saturating_add(along),
+      x: rail.at.x.within_limits_add(along),
       y: seek.panel.at.y,
     };
     let Ok(_gone) = super::tapped(&mut state, Some(seek.lands), hit, &card);
@@ -12229,7 +12465,7 @@ mod tests {
       let _test_collects_level_steps = hearing.try_send(step);
     });
     let Ok(slider) =
-      console_core_controls::Slider::new(at, std::num::NonZeroU32::MIN.saturating_add(9));
+      console_core_controls::Slider::new(at, std::num::NonZeroU32::MIN.within_limits_add(9));
 
     row_2.sliding(slider)
   }
@@ -12264,7 +12500,7 @@ mod tests {
     let words: Vec<&str> = drawn_on
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         Shape::Text(words) => Some(words.said.as_str()),
         Shape::Panel(_)
         | Shape::Picture(_)
@@ -12350,13 +12586,13 @@ mod tests {
       | Lands::Search
       | Lands::Reveal => return Err(Failure::from("the slider landed somewhere else")),
     };
-    let knob = frame.size.height.saturating_mul(2).saturating_div(3);
-    let span = frame.size.width.saturating_sub(knob);
+    let knob = frame.size.height.within_limits_multiply(2).within_limits_divide(3);
+    let span = frame.size.width.within_limits_subtract(knob);
     let along = frame
       .origin
       .x
-      .saturating_add(knob.saturating_div(2))
-      .saturating_add(span.saturating_mul(7).saturating_div(10));
+      .within_limits_add(knob.within_limits_divide(2))
+      .within_limits_add(span.within_limits_multiply(7).within_limits_divide(10));
     let hit = super::Point {
       x: along,
       y: slider.panel.at.y,
@@ -12413,6 +12649,50 @@ mod tests {
       vec![3, 5],
       "the second step was counted from the knob the panel last read rather than the finger"
     );
+
+    Ok(())
+  }
+
+  #[test]
+  fn cancelling_a_drag_asks_for_the_step_the_gesture_opened_on() -> Result<(), Failure> {
+    let (record, heard) = mpsc::sync_channel(8);
+    let Ok(row) = slid(2, &record);
+    let rows = vec![row];
+    let frame = console_core_geometry::Rectangle {
+      origin: super::Point { x: 0, y: 0 },
+      size: console_core_geometry::Size {
+        width: 230,
+        height: 60,
+      },
+    };
+    let mut held = None;
+    let Ok(first) = super::slide(
+      &rows,
+      0,
+      (
+        console_core_controls::Press::Drag(super::Point { x: 120, y: 30 }),
+        frame,
+      ),
+      &mut held,
+    );
+    let Ok(second) = super::slide(
+      &rows,
+      0,
+      (
+        console_core_controls::Press::Drag(super::Point { x: 9000, y: 30 }),
+        frame,
+      ),
+      &mut held,
+    );
+    let Ok(restored) = super::restore_running(&mut held, &rows);
+    let Ok(()) = super::keep_adjustment(&mut held);
+    let Ok(left) = super::restore_running(&mut held, &rows);
+    let Ok(stepped) = collected(&heard);
+
+    assert_eq!((first, second), (Some(5), Some(10)));
+    assert_eq!(restored, super::Restored::Yes);
+    assert_eq!(left, super::Restored::No);
+    assert_eq!(stepped, vec![3, 5, -8]);
 
     Ok(())
   }
@@ -12519,9 +12799,9 @@ mod tests {
       .iter()
       .find(|touching| matches!(touching.lands, Lands::Picker { .. }))
       .ok_or("the choices have nowhere to be pressed")?;
-    let Ok(sixth) = fitted::<u32, i32>(picker.panel.size.width.saturating_div(6));
+    let Ok(sixth) = fitted::<u32, i32>(picker.panel.size.width.within_limits_divide(6));
     let hit = super::Point {
-      x: picker.panel.at.x.saturating_add(sixth),
+      x: picker.panel.at.x.within_limits_add(sixth),
       y: picker.panel.at.y,
     };
     let Ok(_gone) = super::tapped(&mut state, Some(picker.lands), hit, &card);
@@ -12554,13 +12834,13 @@ mod tests {
       dirty: &mut dirty,
       stale: &mut stale,
     };
-    let y = f64::from(hit.y.saturating_add(10));
+    let y = f64::from(hit.y.within_limits_add(10));
     let start = f64::from(picker.panel.at.x);
     let Ok(_) = input.pointer(console_draw_surface::PointerEvent::Down {
       at: (f64::from(hit.x), y),
     });
     let Ok(_) = input.pointer(console_draw_surface::PointerEvent::Moved {
-      at: (start + f64::from(sixth.saturating_mul(5)), y),
+      at: (start + f64::from(sixth.within_limits_multiply(5)), y),
     });
     assert_eq!(heard.try_recv(), Err(mpsc::TryRecvError::Empty));
     let Ok(_) = input.pointer(console_draw_surface::PointerEvent::Up);
@@ -12680,6 +12960,7 @@ mod tests {
     state.at = Some(0);
 
     let Ok(at_the_most) = apply_meaning(&mut state, Meaning::Nudge(1), &rows);
+    let refused = state.adjustment.as_ref().and_then(|held| held.refused);
 
     state.at = Some(1);
 
@@ -12687,6 +12968,7 @@ mod tests {
     let Ok(stepped) = collected(&heard);
 
     assert_eq!(at_the_most, Outcome::None);
+    assert_eq!(refused, Some(console_core_controls::AS_FAR_AS_IT_GOES));
     assert_eq!(in_the_middle, Outcome::Redrawn);
     assert_eq!(stepped, vec![1]);
 
@@ -12781,7 +13063,7 @@ mod tests {
       | super::Shape::Clip(_) => None,
     });
     let Ok(bar_wide) = console_core_number_conversion::fitted::<u32, i32>(seek.size.width);
-    let bar_ends = seek.at.x.saturating_add(bar_wide);
+    let bar_ends = seek.at.x.within_limits_add(bar_wide);
 
     assert!(
       less.at.x < seek.at.x,
@@ -12830,7 +13112,7 @@ mod tests {
       super::Shape::Panel(panel) => {
         panel.fill == fill
           && panel.at.x == rail.at.x
-          && panel.size.width == rail.size.width.saturating_div(4)
+          && panel.size.width == rail.size.width.within_limits_divide(4)
       }
       super::Shape::Text(_)
       | super::Shape::Picture(_)
@@ -12906,7 +13188,7 @@ mod tests {
       panelled
         .touching
         .iter()
-        .filter(|touching| matches!(touching.lands, Lands::Row(_)))
+        .reject(|touching| !matches!(touching.lands, Lands::Row(_)))
         .collect(),
     )
   }
@@ -13299,7 +13581,7 @@ mod tests {
     let said: Vec<String> = panelled
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         console_core_shapes::Shape::Text(text) => Some(text.said.clone()),
         console_core_shapes::Shape::Panel(_)
         | console_core_shapes::Shape::Picture(_)
@@ -13329,7 +13611,7 @@ mod tests {
       panelled
         .touching
         .iter()
-        .filter(|touching| matches!(touching.lands, Lands::Answer(_)))
+        .reject(|touching| !matches!(touching.lands, Lands::Answer(_)))
         .count(),
       2,
       "both answers can be pressed by a thumb"
@@ -13457,7 +13739,7 @@ mod tests {
       .touching
       .iter()
       .map(|touching| touching.lands)
-      .filter(|lands| matches!(lands, Lands::Nudge { row: _, step: _ }))
+      .reject(|lands| !matches!(lands, Lands::Nudge { row: _, step: _ }))
       .collect();
 
     assert_eq!(
@@ -13472,7 +13754,7 @@ mod tests {
     let said: Vec<String> = panelled
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         console_core_shapes::Shape::Text(text) => Some(text.said.clone()),
         console_core_shapes::Shape::Panel(_)
         | console_core_shapes::Shape::Picture(_)
@@ -13551,9 +13833,9 @@ mod tests {
 
   fn with_watched_pool(
     folder: &str,
-    worth: console_events::again::Worthwhile,
+    worth: console_events_client::again::Worthwhile,
   ) -> Result<crate::frames::FrameReceived, Failure> {
-    use console_operating_system_linux::latch;
+    use console_operating_system::latch;
     use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
     use std::os::fd::AsFd;
 
@@ -13570,12 +13852,12 @@ mod tests {
     let relay = LocalThreads::run(Fiber::start(stop.saying, move || {
       let Ok(clock) = console_waiting::clock::LiveClock::started();
 
-      match console_events::serving::LocalRelay::run(console_events::serving::serve_until(
+      match console_events_service::serving::LocalRelay::run(console_events_service::serving::serve_until(
         &serving,
         |group, say| {
-          console_events::sources::LocalSources::run(console_events::sources::hold(group, say))
+          console_events_service::sources::LocalSources::run(console_events_service::sources::hold(group, say))
         },
-        console_events::ipc::Trace::Disabled,
+        console_events_client::ipc::Trace::Disabled,
         &clock,
         stop.waiting.as_fd(),
       )) {
@@ -13619,20 +13901,20 @@ mod tests {
 
   fn poll_wakes(
     waking: &crate::frames::WakeReceiver,
-    within: rustix::event::Timespec,
+    within: console_core_time::Duration,
   ) -> std::io::Result<u32> {
     let Ok(descriptor) = waking.descriptor();
-    let mut watch = [rustix::event::PollFd::from_borrowed_fd(
+    let mut watch = [console_operating_system_descriptors::WatchSource::borrowed(
       descriptor,
-      rustix::event::PollFlags::IN,
+      console_operating_system_descriptors::Conditions::READABLE,
     )];
-    let count = rustix::event::poll(&mut watch, Some(&within)).map(u32::try_from)?;
+    let count = console_operating_system_descriptors::wait_sources(&mut watch, Some(&within)).map(u32::try_from)?;
     count.map_err(std::io::Error::other)
   }
 
   fn woke_within(
     waking: &crate::frames::WakeReceiver,
-    within: rustix::event::Timespec,
+    within: console_core_time::Duration,
   ) -> Result<crate::frames::WakeState, Failure> {
     let _ready = poll_wakes(waking, within)?;
     let Ok(woken) = waking.state();
@@ -13642,7 +13924,7 @@ mod tests {
 
   fn woke_at_all(
     waking: &crate::frames::WakeReceiver,
-    within: rustix::event::Timespec,
+    within: console_core_time::Duration,
   ) -> Result<crate::frames::FrameReceived, Never> {
     let woke = match poll_wakes(waking, within) {
       Ok(0) => crate::frames::FrameReceived::No,
@@ -13657,9 +13939,9 @@ mod tests {
   fn told_after_writing(
     at: &std::path::Path,
     into: &std::path::Path,
-    worth: console_events::again::Worthwhile,
+    worth: console_events_client::again::Worthwhile,
   ) -> Result<crate::frames::FrameReceived, Failure> {
-    let Ok(mut front) = super::InFront::on(console_events::subscription::Endpoint::Path(at));
+    let Ok(mut front) = super::InFront::on(console_events_client::subscription::Endpoint::Path(at));
     let event_group = console_program_contract::EventGroup::Path(into.to_path_buf());
     let Ok(looking) = page("Sound", &["Speakers"]);
     let Ok(looking_2) = looking.with_subscription(event_group, worth);
@@ -13670,25 +13952,19 @@ mod tests {
     let Ok(()) = front.listen(Some(&looking_3));
     let Ok(joined) = woke_at_all(
       &waking,
-      rustix::event::Timespec {
-        tv_sec: 2,
-        tv_nsec: 0,
-      },
+      console_core_time::Duration::new(2, 0),
     );
 
     assert_eq!(joined, crate::frames::FrameReceived::Yes);
     assert_eq!(
       front.changed(Some(&looking_3)),
-      Ok(console_events::again::Worth::Querying),
+      Ok(console_events_client::again::Worth::Querying),
       "getting into the pool did not wake the loop to read the tab again"
     );
 
     let _replayed = woke_within(
       &waking,
-      rustix::event::Timespec {
-        tv_sec: 0,
-        tv_nsec: 100_000_000,
-      },
+      console_core_time::Duration::new(0, 100_000_000),
     )?;
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(2));
     let Ok(told) =
@@ -13698,16 +13974,13 @@ mod tests {
         );
         let woke = woke_within(
           &waking,
-          rustix::event::Timespec {
-            tv_sec: 0,
-            tv_nsec: 50_000_000,
-          },
+          console_core_time::Duration::new(0, 50_000_000),
         );
 
         Ok(match (written, woke) {
           (Ok(()), Ok(_woken)) => match front.changed(Some(&looking_3)) {
-            Ok(console_events::again::Worth::Querying) => Some(crate::frames::FrameReceived::Yes),
-            Ok(console_events::again::Worth::Ignoring) => None,
+            Ok(console_events_client::again::Worth::Querying) => Some(crate::frames::FrameReceived::Yes),
+            Ok(console_events_client::again::Worth::Ignoring) => None,
           },
           (Err(_unwritten), _) => None,
           (Ok(()), Err(_unwaited)) => None,
@@ -13724,7 +13997,7 @@ mod tests {
   fn a_tab_in_front_is_read_again_when_the_pool_says_its_event_group_changed()
   -> Result<(), Failure> {
     let Ok(_turn) = crate::frames::serial_fixture();
-    let told = with_watched_pool("listening", console_events::again::always)?;
+    let told = with_watched_pool("listening", console_events_client::again::always)?;
 
     assert_eq!(
       told,
@@ -13737,8 +14010,8 @@ mod tests {
 
   #[test]
   fn a_change_the_tab_does_not_care_about_does_not_read_it_again() -> Result<(), Failure> {
-    fn ignore_all(_line: &str) -> Result<console_events::again::Worth, Never> {
-      Ok(console_events::again::Worth::Ignoring)
+    fn ignore_all(_line: &str) -> Result<console_events_client::again::Worth, Never> {
+      Ok(console_events_client::again::Worth::Ignoring)
     }
 
     let Ok(_turn) = crate::frames::serial_fixture();
@@ -13761,10 +14034,7 @@ mod tests {
     let Ok(()) = close.shut();
     let Ok(woke) = woke_at_all(
       &waking,
-      rustix::event::Timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-      },
+      console_core_time::Duration::new(0, 0),
     );
 
     assert!(
@@ -13789,10 +14059,7 @@ mod tests {
     let Ok(reading) = reader.read(&now);
     let Ok(woke) = woke_at_all(
       &waking,
-      rustix::event::Timespec {
-        tv_sec: 5,
-        tv_nsec: 0,
-      },
+      console_core_time::Duration::new(5, 0),
     );
 
     assert_eq!(
@@ -13849,7 +14116,7 @@ mod tests {
       panelled
         .shapes
         .into_iter()
-        .filter_map(|shape| match shape {
+        .flat_map(|shape| match shape {
           console_core_shapes::Shape::Text(text) => Some(text),
           console_core_shapes::Shape::Panel(_)
           | console_core_shapes::Shape::Picture(_)
@@ -13888,7 +14155,7 @@ mod tests {
 
     assert_eq!(lines.len(), 1);
     assert!(credit.said.ends_with(console_draw_painting::CUT));
-    assert_eq!(short.at.y.saturating_sub(credit.at.y), crate::fitting::ROW);
+    assert_eq!(short.at.y.within_limits_subtract(credit.at.y), crate::fitting::ROW);
 
     Ok(())
   }
@@ -13968,7 +14235,7 @@ mod tests {
     ))?;
 
     assert!(
-      temperature.font.height > below.font.height.saturating_mul(3),
+      temperature.font.height > below.font.height.within_limits_multiply(3),
       "the temperature is not large"
     );
 

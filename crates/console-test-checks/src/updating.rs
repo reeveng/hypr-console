@@ -28,9 +28,9 @@
 
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_notifications::updating::Progress;
+use console_notifications_client::updating::Progress;
 use console_status_bar::showing::Fitting;
-use console_test_stages::checking::{Body, Check, CheckResult, expect_ready};
+use console_test_stages::checking::{Body, Check, CheckResult, Why, expect_ready};
 use console_test_stages::desktop::Desktop;
 use console_test_stages::device::Ready;
 use console_test_stages::palette::palette;
@@ -93,46 +93,24 @@ fn spent(name: &str) -> Result<String, Unchecked> {
 }
 
 fn fills(stage: &mut Desktop) -> CheckResult {
-  stage.filling(&Progress {
+  let () = stage.filling(&Progress {
     permille: HOW_FAR,
     label: DOING.to_string(),
   })?;
-
   let fill = spent("fill")?;
   let ground = spent("ground")?;
   let room = stage.logical()?;
   let Ok(fitting) = fitting();
   let Ok(down) = rows(fitting);
-  let across = |part: f64| f64::from(room.width) * part;
-
-  let mut saw = Vec::new();
-  let mut filled = Ready::NotYet;
-
-  for row in down {
-    let mut read: Vec<String> = Vec::new();
-
-    for part in [LEFT, NEARLY, PAST, RIGHT] {
-      let said = stage.color(Point {
-        x: across(part),
-        y: row,
-      })?;
-
-      read.push(said);
-    }
-
-    let said = match read.as_slice() {
-      [left, nearly, past, right] => {
-        let painted = *left == fill && *nearly == fill && *past == ground && *right == ground;
-
-        filled = Ready::from(painted || filled == Ready::Yes);
-
-        format!("{row}: {left} {nearly} {past} {right}")
-      }
-      _fewer_than_four => format!("{row}: nothing was read"),
-    };
-
-    saw.push(said);
-  }
+  let (saw, filled) = scanned(
+    stage,
+    &Strip {
+      fill: &fill,
+      ground: &ground,
+      width: room.width,
+    },
+    down,
+  )?;
 
   expect_ready(filled, || {
     format!(
@@ -145,8 +123,77 @@ fn fills(stage: &mut Desktop) -> CheckResult {
   })
 }
 
+struct Strip<'a> {
+  fill: &'a str,
+  ground: &'a str,
+  width: u32,
+}
+
+fn scanned(
+  stage: &mut Desktop,
+  strip: &Strip<'_>,
+  down: Vec<f64>,
+) -> Result<(Vec<String>, Ready), Why> {
+  let mut saw = Vec::new();
+  let mut filled = Ready::NotYet;
+
+  for row in down {
+    let samples = [LEFT, NEARLY, PAST, RIGHT].map(|part| Point {
+      x: f64::from(strip.width) * part,
+      y: row,
+    });
+    let (said, next) = one_row(stage, strip, samples, filled)?;
+
+    filled = next;
+    saw.push(said);
+  }
+
+  Ok((saw, filled))
+}
+
+fn one_row(
+  stage: &mut Desktop,
+  strip: &Strip<'_>,
+  samples: [Point<f64>; 4],
+  filled: Ready,
+) -> Result<(String, Ready), Why> {
+  let mut read: Vec<String> = Vec::new();
+
+  let [first, ..] = &samples;
+  let row = first.y;
+
+  for point in samples {
+    let said = stage.color(point)?;
+
+    read.push(said);
+  }
+
+  Ok(match read.as_slice() {
+    [left, nearly, past, right] => {
+      let Ok(next) = painted_row((left, nearly, past, right), strip, filled);
+
+      (format!("{row}: {left} {nearly} {past} {right}"), next)
+    }
+    _fewer_than_four => (format!("{row}: nothing was read"), filled),
+  })
+}
+
+fn painted_row(
+  colors: (&str, &str, &str, &str),
+  strip: &Strip<'_>,
+  filled: Ready,
+) -> Result<Ready, Never> {
+  let painted = colors.0 == strip.fill
+    && colors.1 == strip.fill
+    && colors.2 == strip.ground
+    && colors.3 == strip.ground;
+
+  Ok(Ready::from(painted || filled == Ready::Yes))
+}
+
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -173,7 +220,7 @@ mod tests {
     let Ok(tall) = fitting.height();
 
     assert_eq!(
-      fitting.deep.saturating_add(fitting.thin),
+      fitting.deep.within_limits_add(fitting.thin),
       tall,
       "the strip is drawn in rows the bar does not reserve"
     );

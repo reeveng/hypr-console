@@ -1188,6 +1188,7 @@ impl<T: AsRef<[u8]>> PrettyPrint for InternetProtocolVersion4Packet<T> {
 
 #[cfg(test)]
 pub(crate) mod test {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   static PACKET_BYTES: [u8; 30] = [
@@ -1420,7 +1421,7 @@ pub(crate) mod test {
             let Ok(explicit_value) = repr.buffer_len();
             explicit_value
           }
-          .saturating_add({
+          .within_limits_add({
             let Ok(size) =
               console_core_number_conversion::fitted::<_, u32>(REPR_PAYLOAD_BYTES.len());
             size

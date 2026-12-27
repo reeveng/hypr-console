@@ -1,5 +1,6 @@
 //! Static label typography shared by layout, source resolution, and terminal writers.
 
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 
 use crate::diagram_theme::{
@@ -317,7 +318,7 @@ impl FlowchartLabelTypography {
                 .font_weight
                 .as_deref()
                 .and_then(|s| match s.parse::<u16>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None })
-                .filter(|weight| (1..=1000).contains(weight))
+                .reject(|weight| !(1..=1000).contains(weight))
         {
             let _ = write!(style, ";font-weight:{weight} !important;");
         }

@@ -91,7 +91,7 @@ impl HardwareSettings {
       self
         .mirrors
         .iter()
-        .filter_map(|(target, source)| {
+        .flat_map(|(target, source)| {
           let sink = connected.get(target)?;
           let origin = connected.get(source)?;
 

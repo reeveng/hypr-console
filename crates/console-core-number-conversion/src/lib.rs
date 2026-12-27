@@ -20,14 +20,9 @@
 //!
 //! # What these do with a value that does not fit
 //!
-//! The float-to-integer conversions saturate: a value past the top of the range comes back as the top of
-//! it, one past the bottom as the bottom, and NaN as zero.
-//!
-//! That is not a softening of the rule, it is what was already happening.
-//! Rust's own `as` from a float to an integer has saturated since 1.45 and
-//! maps NaN to zero, so both families below get that behavior from the same
-//! place the call sites got it. The difference is that it now has a name and
-//! this paragraph.
+//! When a floating-point number is too large or too small for the target
+//! integer, both conversions return the nearest limit. They return zero for
+//! NaN. This matches Rust's `as` conversion since Rust 1.45.
 //!
 //! [`FromBytes`] reads decimal or hexadecimal ASCII digits with checked
 //! arithmetic. Lexers strip signs and prefixes before calling it, so symbol
@@ -82,6 +77,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(test)]
 extern crate std;
 
@@ -128,12 +124,12 @@ impl From<bool> for Sign {
   }
 }
 
-enum Saturation {
+enum RangeLimit {
   Upper,
   Lower,
 }
 
-impl From<bool> for Saturation {
+impl From<bool> for RangeLimit {
   fn from(above_zero: bool) -> Self {
     match above_zero {
       true => Self::Upper,
@@ -188,7 +184,7 @@ fn apart(value: f64, rounding: Rounding) -> Result<Split, Never> {
     _whole_exponent => {}
   }
 
-  let Ok(shift) = fitted::<u64, u32>(raw.saturating_sub(BIAS));
+  let Ok(shift) = fitted::<u64, u32>(raw.within_limits_subtract(BIAS));
 
   match shift {
     64.. => return Ok(Split::Beyond { sign }),
@@ -197,16 +193,16 @@ fn apart(value: f64, rounding: Rounding) -> Result<Split, Never> {
 
   let significand = IMPLIED | mantissa;
   let magnitude = match shift {
-    52.. => significand.wrapping_shl(shift.saturating_sub(52)),
+    52.. => significand.wrapping_shl(shift.within_limits_subtract(52)),
     0..=51 => {
-      let fractional_bits = 52u32.saturating_sub(shift);
+      let fractional_bits = 52u32.within_limits_subtract(shift);
       let carry = match rounding {
         Rounding::TowardZero => 0,
-        Rounding::Nearest => 1u64.wrapping_shl(fractional_bits.saturating_sub(1)),
+        Rounding::Nearest => 1u64.wrapping_shl(fractional_bits.within_limits_subtract(1)),
       };
 
       significand
-        .saturating_add(carry)
+        .within_limits_add(carry)
         .wrapping_shr(fractional_bits)
     }
   };
@@ -265,7 +261,7 @@ fn with_sign<T: TryFrom<i128> + Ends>(taken: Split) -> Result<T, Never> {
 macro_rules! both {
     ($whole:ident, $toward:ident, $kind:ty, $ends:literal, $held:ident) => {
         #[doc = concat!("The nearest `", stringify!($kind), "` to `value`, half away from zero.")]
-        #[doc = concat!("Saturating at ", $ends, ", and zero for NaN.")]
+        #[doc = concat!("Stops at ", $ends, ", and zero for NaN.")]
         #[doc = concat!("and [`", stringify!($toward), "`] is the right one.")]
         #[cfg_attr(dylint_lib = "explicit067_no_unit_less_quantity", expect(explicit067_no_unit_less_quantity, reason = "this is a numeric rounding and width-conversion boundary shared by quantities of different units; the caller owns the unit"))]
         pub fn $whole(value: f64) -> Result<$kind, Never> {
@@ -275,7 +271,7 @@ macro_rules! both {
         }
 
         #[doc = concat!("`value` as a `", stringify!($kind), "`, rounded toward zero.")]
-        #[doc = concat!("Saturating at ", $ends, ", and zero for NaN.")]
+        #[doc = concat!("Stops at ", $ends, ", and zero for NaN.")]
         #[cfg_attr(dylint_lib = "explicit067_no_unit_less_quantity", expect(explicit067_no_unit_less_quantity, reason = "this is a numeric rounding and width-conversion boundary shared by quantities of different units; the caller owns the unit"))]
         pub fn $toward(value: f64) -> Result<$kind, Never> {
             let Ok(taken) = apart(value, Rounding::TowardZero);
@@ -413,9 +409,9 @@ where
 {
   Ok(match T::try_from(value) {
     Ok(converted) => converted,
-    Err(_out_of_range) => match Saturation::from(value > F::ZERO) {
-      Saturation::Upper => T::HIGH,
-      Saturation::Lower => T::LOW,
+    Err(_out_of_range) => match RangeLimit::from(value > F::ZERO) {
+      RangeLimit::Upper => T::HIGH,
+      RangeLimit::Lower => T::LOW,
     },
   })
 }
@@ -504,6 +500,7 @@ impl Float for isize {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
   use std::{vec, vec::Vec};
 
@@ -532,7 +529,7 @@ mod tests {
   }
 
   #[test]
-  fn both_families_saturate_and_answer_nan_the_same_way() {
+  fn rounding_toward_zero_respects_the_limits_and_returns_zero_for_nan() {
     assert_eq!(toward_zero_u8(300.0), Ok(255));
     assert_eq!(toward_zero_u8(-4.0), Ok(0));
     assert_eq!(toward_zero_u32(f64::NAN), Ok(0));
@@ -585,7 +582,7 @@ mod tests {
   #[test]
   fn a_count_past_two_to_the_fifty_third_is_the_nearest_float_and_not_the_count() {
     let edge = 9_007_199_254_740_992_u64;
-    let past = edge.saturating_add(1);
+    let past = edge.within_limits_add(1);
 
     assert_eq!(
       past.float().map(f64::to_bits),
@@ -787,12 +784,12 @@ mod tests {
       255,
       256,
       u64::from(u32::MAX),
-      EXACT_FLOAT_LIMIT.saturating_sub(1),
+      EXACT_FLOAT_LIMIT.within_limits_subtract(1),
       EXACT_FLOAT_LIMIT,
-      EXACT_FLOAT_LIMIT.saturating_add(1),
+      EXACT_FLOAT_LIMIT.within_limits_add(1),
       i64::MIN.unsigned_abs(),
       u64::MAX,
-      u64::MAX.saturating_sub(1),
+      u64::MAX.within_limits_subtract(1),
     ];
 
     for _ in 0..200_000 {

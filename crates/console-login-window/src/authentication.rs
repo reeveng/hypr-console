@@ -4,9 +4,8 @@ use std::path::{Path, PathBuf};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_operating_system_files::transactions;
-use console_operating_system_linux::Effect;
-use rustix::fs::FileType;
-use rustix::io::Errno;
+use console_operating_system::Effect;
+use console_operating_system_files::transactions::{EntryKind, entry_kind};
 
 use crate::system::LoginResources;
 
@@ -33,14 +32,14 @@ pub(crate) enum PamService {
 }
 
 pub trait AuthenticationFiles {
-  fn configured_type(&mut self, name: &str) -> rustix::io::Result<FileType>;
+  fn configured_type(&mut self, name: &str) -> io::Result<EntryKind>;
 }
 
 pub struct LocalAuthenticationFiles;
 
 impl LocalAuthenticationFiles {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -60,8 +59,9 @@ impl PamService {
     move |files: &mut Dependency| {
       let Ok(name) = self.name();
       Ok(match files.configured_type(name) {
-        Ok(FileType::RegularFile) => Availability::Available,
-        Ok(_) | Err(Errno::NOENT) => Availability::Unavailable,
+        Ok(EntryKind::Regular) => Availability::Available,
+        Ok(EntryKind::Other) => Availability::Unavailable,
+        Err(fault) if fault.kind() == io::ErrorKind::NotFound => Availability::Unavailable,
         Err(fault) => {
           console_core_logging::warn!("cannot open PAM service {name}: {fault}");
           Availability::Unavailable
@@ -72,11 +72,11 @@ impl PamService {
 }
 
 impl AuthenticationFiles for LocalAuthenticationFiles {
-  fn configured_type(&mut self, name: &str) -> rustix::io::Result<FileType> {
+  fn configured_type(&mut self, name: &str) -> io::Result<EntryKind> {
     let rules = transactions::open_path_directory(Path::new(PAM_DIRECTORY))?;
     let file = transactions::open_path_child(&rules, Path::new(name))?;
     let metadata = transactions::descriptor_metadata(&file)?;
-    Ok(FileType::from_raw_mode(metadata.st_mode))
+    Ok(entry_kind(metadata.st_mode))
   }
 }
 

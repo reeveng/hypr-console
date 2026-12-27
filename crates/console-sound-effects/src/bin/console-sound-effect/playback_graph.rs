@@ -8,6 +8,7 @@
 //! uses first-order sections for sustained overload and a true-peak stage
 //! after the equalizer.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
@@ -210,8 +211,8 @@ impl Graph {
       }
 
       let Ok(()) = self.link(signal.as_str(), format!("{current}:In {port}"));
-      port = port.saturating_add(1);
-      next_index = next_index.saturating_add(1);
+      port = port.within_limits_add(1);
+      next_index = next_index.within_limits_add(1);
     }
 
     Ok(match previous {
@@ -616,7 +617,7 @@ impl TemplateServices for LocalTemplates {
   }
 
   fn cores(&mut self) -> Result<Cores, Never> {
-    use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+    use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 
     SystemProcessorBudget::run(cores())
   }

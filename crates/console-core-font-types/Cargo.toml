@@ -11,6 +11,7 @@ bytemuck = ["dep:bytemuck"]
 serde = ["dep:serde"]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-geometry.workspace = true
 console-core-bytes.workspace = true
 console-core-never.workspace = true

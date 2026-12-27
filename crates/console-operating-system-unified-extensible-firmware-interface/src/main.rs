@@ -62,6 +62,11 @@ mod timer;
 mod userspace;
 #[cfg(all(target_os = "uefi", feature = "virtio-block-smoke"))]
 mod virtio_block;
+#[cfg(all(target_os = "uefi", feature = "virtio-block-smoke"))]
+#[path = "virtio_block/io.rs"]
+mod virtio;
+#[cfg(all(target_os = "uefi", feature = "native-network"))]
+mod virtio_network;
 #[cfg(target_os = "uefi")]
 mod xhci;
 

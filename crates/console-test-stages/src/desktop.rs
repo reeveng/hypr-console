@@ -73,9 +73,9 @@ use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
-use console_notifications::serving;
-use console_notifications::updating::{self, Progress};
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_notifications_client::requests;
+use console_notifications_client::updating::{self, Progress};
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_waiting::{Outcome, Ready, Schedule, until};
 
 use crate::picture::{Capture, Picture, where_};
@@ -86,6 +86,34 @@ const NESTING: &str = "console-desktop";
 const POINTER: &str = "console-point";
 
 pub const PATIENCE: u64 = 180;
+
+fn run_nesting(nesting: &mut std::process::Command) -> Result<std::process::Output, Error> {
+  console_program_lifetime::Effect::run(console_program_lifetime::capture_output(), nesting)
+    .map_err(Error::Machine)
+}
+
+fn write_press_argv(
+  nesting: &mut std::process::Command,
+  arguments: &[String],
+  here: &Path,
+) -> Result<(), Error> {
+  missing_is_removed(console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(here.join(TIMINGS)),
+  ))
+  .map_err(Error::Machine)?;
+  let encoded = serde_json::to_string(arguments)
+    .map_err(|fault| Error::Machine(std::io::Error::other(fault)))?;
+  nesting.args(["--press-argv", &encoded]);
+
+  Ok(())
+}
+
+fn press_failed(stderr: &[u8]) -> Result<(), Error> {
+  let message = String::from_utf8(stderr.to_vec())
+    .map_err(|fault| Error::Machine(std::io::Error::other(fault)))?;
+
+  Err(Error::Machine(std::io::Error::other(message)))
+}
 
 fn pressing_hand() -> Result<(), Error> {
   let Ok(at) =
@@ -171,6 +199,11 @@ impl Default for Desktop {
   }
 }
 
+enum Listen {
+  Ready,
+  Running,
+}
+
 impl Desktop {
   pub fn new() -> Result<Self, Never> {
     let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
@@ -202,26 +235,42 @@ impl Desktop {
   }
 
   pub fn notifications(&self) -> Result<PathBuf, Never> {
-    Ok(self.here.join(serving::KEPT))
+    Ok(self.here.join(requests::KEPT))
   }
 
   pub fn notifying(&mut self) -> Result<(), Error> {
+    let state = self.listen_state()?;
+
+    match state {
+      Listen::Running => Ok(()),
+      Listen::Ready => self.start_bus(),
+    }
+  }
+
+  fn listen_state(&self) -> Result<Listen, Error> {
     match self.capture {
-      Capture::Success(_) => return Err(Error::AlreadyTaken("start the bus")),
-      Capture::Pending => {}
+      Capture::Success(_) => Err(Error::AlreadyTaken("start the bus")),
+      Capture::Pending => match self.talking {
+        NotificationBus::Running { .. } => Ok(Listen::Running),
+        NotificationBus::Stopped => Ok(Listen::Ready),
+      },
     }
+  }
 
-    match self.talking {
-      NotificationBus::Running { .. } => return Ok(()),
-      NotificationBus::Stopped => {}
-    }
+  fn start_bus(&mut self) -> Result<(), Error> {
+    let socket = self.prepared_socket()?;
+    let talking = self.started_daemon()?;
 
+    self.heard_bus(socket, talking)
+  }
+
+  fn prepared_socket(&self) -> Result<PathBuf, Error> {
     LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
       &self.here,
     ))
     .map_err(Error::Machine)?;
-
     let socket = self.here.join(BUS);
+
     missing_is_removed(console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_file(&socket),
     ))
@@ -235,6 +284,11 @@ impl Desktop {
     ))
     .map_err(Error::Unwritten)?;
 
+    Ok(socket)
+  }
+
+  fn started_daemon(&self) -> Result<BoundToParent, Error> {
+    let at = self.here.join(SESSION);
     let Ok(mut asking) = Program::DbusDaemon.command();
 
     asking
@@ -242,8 +296,10 @@ impl Desktop {
       .arg("--nofork");
     asking.stdout(Stdio::null()).stderr(Stdio::null());
 
-    let talking = console_operating_system_linux::Effect::run(alongside(), &mut asking)
-      .map_err(Error::Machine)?;
+    console_operating_system::Effect::run(alongside(), &mut asking).map_err(Error::Machine)
+  }
+
+  fn heard_bus(&mut self, socket: PathBuf, talking: BoundToParent) -> Result<(), Error> {
     let Ok(patience) = Schedule::of(LISTENING);
     let Ok(listening) = console_waiting::clock::LiveClock::run(until(patience, || {
       let listening = console_core_atomic_writes::LocalFiles::run(
@@ -350,7 +406,7 @@ impl Desktop {
     Ok(
       said
         .lines()
-        .filter_map(|line| match console_response_times::line::read(line) {
+        .flat_map(|line| match console_response_times::line::read(line) {
           Ok(entry) => entry,
           Err(never) => match never {},
         })
@@ -435,104 +491,7 @@ impl Desktop {
   fn picture(&mut self) -> Result<&Picture, Error> {
     match self.capture {
       Capture::Pending => {
-        LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-          &self.here,
-        ))
-        .map_err(Error::Machine)?;
-        missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::remove_file(self.here.join(SEEN)),
-        ))
-        .map_err(Error::Machine)?;
-        missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::remove_file(self.here.join(SCREEN)),
-        ))
-        .map_err(Error::Machine)?;
-        let shot = self.here.join("screen.png");
-        let Ok(program) = LocalInternalPrograms::run(
-          console_core_internal_programs::beside_this_program(NESTING),
-        );
-        let Ok(mut nesting) = console_core_external_programs::command_for(program);
-        nesting.arg("shot").arg(&shot);
-        nesting.arg("--clients").arg(self.here.join(SEEN));
-        nesting.arg("--monitors").arg(self.here.join(SCREEN));
-
-        match &self.filling {
-          Some(far) => {
-            let at = self.here.join(FILLING);
-            let Ok(written) = updating::serialize(far);
-
-            LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes()))
-              .map_err(Error::Unwritten)?;
-            nesting.env(updating::WHERE, &at);
-          }
-          None => {}
-        }
-
-        match self.talking {
-          NotificationBus::Running { .. } => {
-            nesting.env(
-              ADDRESS,
-              format!("unix:path={}", self.here.join(BUS).display()),
-            );
-            nesting.env(serving::WHERE, self.here.join(serving::KEPT));
-          }
-          NotificationBus::Stopped => {}
-        }
-
-        match &self.not_before {
-          Some(at) => {
-            nesting.arg("--until").arg(at);
-          }
-          None => {}
-        }
-
-        for command in &self.open_these {
-          nesting.args(["--open", command]);
-        }
-
-        let Ok(pressing) = self.pressing();
-
-        match pressing {
-          Some(script) => {
-            pressing_hand()?;
-
-            nesting.args(["--press", &script]);
-          }
-          None => {}
-        }
-
-        match &self.press_argv {
-          Some(arguments) => {
-            missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-              console_core_atomic_writes::filesystem::remove_file(self.here.join(TIMINGS)),
-            ))
-            .map_err(Error::Machine)?;
-            let encoded = serde_json::to_string(arguments)
-              .map_err(|fault| Error::Machine(std::io::Error::other(fault)))?;
-            nesting.args(["--press-argv", &encoded]);
-          }
-          None => {}
-        }
-
-        let said = console_program_lifetime::Effect::run(
-          console_program_lifetime::capture_output(),
-          &mut nesting,
-        )
-        .map_err(Error::Machine)?;
-
-        match (self.press_argv.is_some(), said.status.success()) {
-          (true, false) => {
-            let message = String::from_utf8(said.stderr)
-              .map_err(|fault| Error::Machine(std::io::Error::other(fault)))?;
-
-            return Err(Error::Machine(std::io::Error::other(message)));
-          }
-          _ => {}
-        }
-
-        let picture = read_photo(&shot, &said.stderr)?;
-
-        self.capture = Capture::Success(picture);
+        self.take_picture()?;
       }
       Capture::Success(_) => {}
     }
@@ -540,6 +499,146 @@ impl Desktop {
     match &self.capture {
       Capture::Success(picture) => Ok(picture),
       Capture::Pending => Err(Error::NestedPictureGone),
+    }
+  }
+
+  fn take_picture(&mut self) -> Result<(), Error> {
+    self.prepare_shot()?;
+    let shot = self.here.join("screen.png");
+    let mut nesting = self.shot_command(&shot)?;
+    self.decorate_nesting(&mut nesting)?;
+    let said = run_nesting(&mut nesting)?;
+
+    self.store_shot(&shot, said)
+  }
+
+  fn prepare_shot(&self) -> Result<(), Error> {
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      &self.here,
+    ))
+    .map_err(Error::Machine)?;
+    missing_is_removed(console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(self.here.join(SEEN)),
+    ))
+    .map_err(Error::Machine)?;
+    missing_is_removed(console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(self.here.join(SCREEN)),
+    ))
+    .map_err(Error::Machine)?;
+
+    Ok(())
+  }
+
+  fn shot_command(&self, shot: &Path) -> Result<std::process::Command, Error> {
+    let Ok(program) = LocalInternalPrograms::run(
+      console_core_internal_programs::beside_this_program(NESTING),
+    );
+    let Ok(mut nesting) = console_core_external_programs::command_for(program);
+    nesting.arg("shot").arg(shot);
+    nesting.arg("--clients").arg(self.here.join(SEEN));
+    nesting.arg("--monitors").arg(self.here.join(SCREEN));
+
+    Ok(nesting)
+  }
+
+  fn decorate_nesting(&mut self, nesting: &mut std::process::Command) -> Result<(), Error> {
+    self.write_filling(nesting)?;
+    let Ok(()) = self.attach_bus(nesting);
+    let Ok(()) = self.attach_until(nesting);
+    let Ok(()) = self.open_commands(nesting);
+    self.attach_press(nesting)?;
+
+    self.attach_press_argv(nesting)
+  }
+
+  fn write_filling(&self, nesting: &mut std::process::Command) -> Result<(), Error> {
+    match &self.filling {
+      Some(far) => self.write_far(nesting, far),
+      None => Ok(()),
+    }
+  }
+
+  fn write_far(&self, nesting: &mut std::process::Command, far: &Progress) -> Result<(), Error> {
+    let at = self.here.join(FILLING);
+    let Ok(written) = updating::serialize(far);
+
+    LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes()))
+      .map_err(Error::Unwritten)?;
+    nesting.env(updating::WHERE, &at);
+
+    Ok(())
+  }
+
+  fn attach_bus(&self, nesting: &mut std::process::Command) -> Result<(), Never> {
+    match self.talking {
+      NotificationBus::Running { .. } => {
+        nesting.env(
+          ADDRESS,
+          format!("unix:path={}", self.here.join(BUS).display()),
+        );
+        nesting.env(requests::WHERE, self.here.join(requests::KEPT));
+      }
+      NotificationBus::Stopped => {}
+    }
+
+    Ok(())
+  }
+
+  fn attach_until(&self, nesting: &mut std::process::Command) -> Result<(), Never> {
+    match &self.not_before {
+      Some(at) => {
+        nesting.arg("--until").arg(at);
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn open_commands(&self, nesting: &mut std::process::Command) -> Result<(), Never> {
+    for command in &self.open_these {
+      nesting.args(["--open", command]);
+    }
+
+    Ok(())
+  }
+
+  fn attach_press(&mut self, nesting: &mut std::process::Command) -> Result<(), Error> {
+    let Ok(pressing) = self.pressing();
+
+    match pressing {
+      Some(script) => {
+        pressing_hand()?;
+        nesting.args(["--press", &script]);
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn attach_press_argv(&mut self, nesting: &mut std::process::Command) -> Result<(), Error> {
+    let arguments = self.press_argv.clone();
+
+    match arguments {
+      Some(arguments_2) => write_press_argv(nesting, &arguments_2, &self.here),
+      None => Ok(()),
+    }
+  }
+
+  fn store_shot(&mut self, shot: &Path, said: std::process::Output) -> Result<(), Error> {
+    self.refuse_press(&said)?;
+    let picture = read_photo(shot, &said.stderr)?;
+
+    self.capture = Capture::Success(picture);
+
+    Ok(())
+  }
+
+  fn refuse_press(&self, said: &std::process::Output) -> Result<(), Error> {
+    match (self.press_argv.is_some(), said.status.success()) {
+      (true, false) => press_failed(&said.stderr),
+      (true, true) | (false, _) => Ok(()),
     }
   }
 

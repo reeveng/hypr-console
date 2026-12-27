@@ -17,6 +17,8 @@
 //! The folder command works on the selected directory. Music Library walks
 //! album subfolders as well and converts regular audio files.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::LocalFiles;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt;
@@ -34,9 +36,9 @@ use console_application_downloads::store::{self, Kind};
 use console_applications::service;
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
-use console_music_service::selection::Selection;
-use console_notifications::saying::Content;
-use console_operating_system_linux::gio::Gio;
+use console_music_library::selection::Selection;
+use console_notifications_client::saying::Content;
+use console_operating_system::gio::Gio;
 use console_program_lifetime::{Effect, wait_for_exit};
 
 #[path = "downloads-format/music.rs"]
@@ -93,7 +95,7 @@ const COMMAND: console_core_arguments::Command = console_core_arguments::Command
 
 fn main() -> ExitCode {
   let native: Vec<OsString> = std::env::args_os().skip(1).collect();
-  use console_operating_system_linux::program_runtime::background_job::queue::WORKER;
+  use console_operating_system::program_runtime::background_job::queue::WORKER;
 
   match (
     native.first().and_then(|mode| mode.to_str()),
@@ -259,7 +261,7 @@ fn music_candidate(path: &Path) -> std::io::Result<Option<Kind>> {
 
   let kind = what(path, wanted)?;
 
-  Ok(kind.filter(|media| *media == Kind::Sound))
+  Ok(kind.reject(|media| *media != Kind::Sound))
 }
 
 fn wanting(folder: &Path) -> Result<Vec<PathBuf>, Never> {
@@ -272,7 +274,7 @@ fn wanting(folder: &Path) -> Result<Vec<PathBuf>, Never> {
 
   let mut found: Vec<PathBuf> = reading
     .flatten()
-    .filter_map(|entry| {
+    .flat_map(|entry| {
       let path = entry.path();
       let metadata = match console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::metadata(&path),
@@ -326,7 +328,7 @@ fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Nev
 
   let parent = match path
     .parent()
-    .filter(|parent| !parent.as_os_str().is_empty())
+    .reject(|parent| parent.as_os_str().is_empty())
   {
     Some(parent) => parent,
     None => Path::new("."),
@@ -607,8 +609,8 @@ struct Converted {
 impl Converted {
   fn record(&mut self, result: Made) -> Result<(), Never> {
     match result {
-      Made::It => self.made = self.made.saturating_add(1),
-      Made::None => self.left = self.left.saturating_add(1),
+      Made::It => self.made = self.made.within_limits_add(1),
+      Made::None => self.left = self.left.within_limits_add(1),
     }
 
     Ok(())
@@ -637,7 +639,7 @@ fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
       made = made_3
     ),
   };
-  let options = console_notifications::delivery::Options {
+  let options = console_notifications_client::delivery::Options {
     app_name: Some("Downloads"),
     icon: Some("folder-music"),
     ..Default::default()
@@ -656,8 +658,8 @@ fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
   match (left, made) {
     (1.., 0) => {
       let Ok(()) =
-        console_notifications::LocalNotifications::run(console_notifications::saying::report(
-          console_notifications::Application("Downloads"),
+        console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+          console_notifications_client::Application("Downloads"),
           KIND,
           Content {
             summary: &format!("Couldn't convert {}", folders.join(" and ")),

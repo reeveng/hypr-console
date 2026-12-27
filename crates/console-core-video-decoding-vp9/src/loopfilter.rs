@@ -1,5 +1,7 @@
 //! Loop filter process (8.8).
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, wrapped};
 
@@ -441,7 +443,7 @@ fn filter_group(destination: &mut [u16], group: Group) -> Result<(), Never> {
     _ => 4,
   };
 
-  for lane in (0u32..8).filter(|&lane| group.lanes & 1u8.wrapping_shl(lane) != 0) {
+  for lane in (0u32..8).reject(|&lane| group.lanes & 1u8.wrapping_shl(lane) == 0) {
     let center = group
       .location
       .position
@@ -527,7 +529,7 @@ fn filter_strength(samples: [i32; 16], group: &Group) -> Result<FilterStrength, 
     b2,
     b3,
   ] = samples;
-  let shift = u32::from(group.bit_depth.saturating_sub(8));
+  let shift = u32::from(group.bit_depth.within_limits_subtract(8));
   let limit = group.limits.limit.wrapping_shl(shift);
   let edge_limit = group.limits.boundary_limit.wrapping_shl(shift);
   let threshold = group.limits.threshold.wrapping_shl(shift);
@@ -591,7 +593,7 @@ fn narrow_filter(
   strength: FilterStrength,
 ) -> Result<[i32; 16], Never> {
   let [_, _, _, _, _, _, p1, p0, q0, q1, ..] = &mut input;
-  let midpoint = 1i32.wrapping_shl(u32::from(bit_depth.saturating_sub(1)));
+  let midpoint = 1i32.wrapping_shl(u32::from(bit_depth.within_limits_subtract(1)));
   let signed = |sample: i32| sample.clamp(midpoint.wrapping_neg(), midpoint.wrapping_sub(1));
   let ps1 = p1.wrapping_sub(midpoint);
   let ps0 = p0.wrapping_sub(midpoint);

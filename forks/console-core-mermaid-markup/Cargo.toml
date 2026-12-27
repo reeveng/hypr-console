@@ -22,6 +22,8 @@ url = ["dep:url", "dep:console-core-percent-decoding"]
 color = ["dep:ryu-js"]
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 merman-model = { package = "console-core-mermaid-model", path = "../console-core-mermaid-model", version = "=0.10.0-alpha.2", default-features = false }
 serde_json = "1.0.154"
 html5ever = { version = "0.40.1", optional = true }

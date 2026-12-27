@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::diagrams::scan::{LineCursor, leading_whitespace_len};
@@ -296,14 +297,14 @@ impl RequirementDb {
         let requirements = self
             .requirement_order
             .iter()
-            .filter_map(|k| self.requirements.get(k))
+            .flat_map(|k| self.requirements.get(k))
             .cloned()
             .collect::<Vec<_>>();
 
         let elements = self
             .element_order
             .iter()
-            .filter_map(|k| self.elements.get(k))
+            .flat_map(|k| self.elements.get(k))
             .cloned()
             .collect::<Vec<_>>();
 
@@ -469,7 +470,7 @@ fn trim_spanned_value(raw: &str, raw_start: usize) -> Option<SpannedValue<'_>> {
     let leading = raw.len().wrapping_sub(raw.trim_start().len());
     let without_leading = &raw[leading..];
     let trailing = without_leading.len().wrapping_sub(without_leading.trim_end().len());
-    let end = raw.len().saturating_sub(trailing);
+    let end = raw.len().within_limits_subtract(trailing);
 
     if leading >= end {
         return None;
@@ -2579,6 +2580,7 @@ fn parse_id_list_all_spanned(input: &str, input_start: usize) -> Result<ParsedRe
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::EditorSemanticCompleteness;
@@ -2649,10 +2651,10 @@ mod tests {
         let mut selections = facts
             .symbols
             .iter()
-            .filter(|symbol| {
-                symbol.detail.as_deref() == Some(detail)
-                    && symbol.selection.start >= statement_span.start
-                    && symbol.selection.end <= statement_span.end
+            .reject(|symbol| {
+                symbol.detail.as_deref() != Some(detail)
+                    || !(symbol.selection.start >= statement_span.start)
+                    || !(symbol.selection.end <= statement_span.end)
             })
             .map(|symbol| symbol.selection)
             .collect::<Vec<_>>();
@@ -2784,7 +2786,7 @@ mod tests {
             facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == name)
+                .reject(|symbol| symbol.name != name)
                 .collect::<Vec<_>>()
         };
 
@@ -3371,6 +3373,7 @@ classDef class2 color:blue
 
 #[cfg(test)]
 mod semantic_tests {
+    use console_core_iteration::reject::*;
     use super::*;
 
     #[test]
@@ -3408,7 +3411,7 @@ mod semantic_tests {
                 let symbols = facts
                     .symbols
                     .iter()
-                    .filter(|symbol| symbol.name == name)
+                    .reject(|symbol| symbol.name != name)
                     .collect::<Vec<_>>();
                 assert_eq!(symbols.len(), count);
                 assert!(symbols.iter().all(|symbol| symbol.kind == kind));

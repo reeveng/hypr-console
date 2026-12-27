@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 mod common;
 
 use std::num::TryFromIntError;
@@ -125,7 +126,7 @@ fn format_body(fmt: &Fmt<'_>) -> Result<Vec<u8>, Never> {
   body.extend(fmt.format.to_le_bytes());
   body.extend(fmt.channels.to_le_bytes());
   body.extend(RATE.to_le_bytes());
-  body.extend(RATE.saturating_mul(u32::from(fmt.align)).to_le_bytes());
+  body.extend(RATE.within_limits_multiply(u32::from(fmt.align)).to_le_bytes());
   body.extend(fmt.align.to_le_bytes());
   body.extend(fmt.bits.to_le_bytes());
   body.extend(fmt.extra);
@@ -206,7 +207,7 @@ fn file_bytes(case: &Case) -> Result<Vec<u8>, TryFromIntError> {
   }
 
   let body_len = length(&body)?;
-  let declared = body_len.saturating_add(4);
+  let declared = body_len.within_limits_add(4);
   let mut file = b"RIFF".to_vec();
 
   file.extend(declared.to_le_bytes());

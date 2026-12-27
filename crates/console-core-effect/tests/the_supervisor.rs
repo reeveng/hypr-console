@@ -1,11 +1,12 @@
 #![cfg(feature = "host")]
 
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::cell::Cell;
 
 use console_core_effect::{
   Audience, Cause, Classification, Classified, Exit, Recovery, Schedule, StopReason, Supervisor,
-  Wait, WorkerEvent,
+  Wait, Worker, WorkerEvent,
 };
 use console_core_never::Never;
 
@@ -49,6 +50,62 @@ enum Observed {
   Stopped(StopReason, u64),
 }
 
+impl From<WorkerEvent<'_, SupervisorError>> for Observed {
+  fn from(event: WorkerEvent<'_, SupervisorError>) -> Self {
+    match event {
+      WorkerEvent::Retrying {
+        cause: Cause::Fail(fault),
+        delay,
+        next_restart,
+      } => Self::Retrying(*fault, delay, next_restart),
+      WorkerEvent::Retrying { .. } => Self::UnexpectedRetry,
+      WorkerEvent::Recovered { restarts, at, outage } => Self::Recovered(restarts, at, outage),
+      WorkerEvent::Stopped { reason, restarts, .. } => Self::Stopped(reason, restarts),
+    }
+  }
+}
+
+struct Script<'a> {
+  attempts: std::slice::Iter<'a, Attempt>,
+  clock: &'a Cell<Duration>,
+  interruption: Option<Interruption>,
+}
+
+impl Worker<SupervisorError> for Script<'_> {
+  fn attempt(&mut self, ready: &dyn Fn() -> Result<(), Never>) -> Exit<(), SupervisorError> {
+    match self.attempts.next() {
+      Some(Attempt::Fail(fault)) => Exit::Failure(Cause::Fail(*fault)),
+      Some(Attempt::ConnectThenLose(uptime)) => {
+        let Ok(()) = ready();
+        let Ok(()) = ready();
+        self.clock.set(self.clock.get().within_limits_add(*uptime));
+
+        Exit::Failure(Cause::Fail(SupervisorError::Disconnected))
+      }
+      Some(Attempt::Stop) => Exit::Failure(Cause::Interrupt),
+      None => Exit::Success(()),
+    }
+  }
+
+  fn wait(&mut self, gap: Duration) -> Result<Wait, SupervisorError> {
+    let wakes = self.clock.get().within_limits_add(gap);
+    let until_interrupt = match self.interruption {
+      Some(Interruption::DuringBackoff(at)) => Some(at),
+      Some(Interruption::BeforeAttempt(at)) => gap.is_zero().then_some(at),
+      None => None,
+    };
+    let reached = until_interrupt.map(|at| at.cmp(&wakes));
+
+    Ok(match reached {
+      Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Wait::Interrupted,
+      Some(std::cmp::Ordering::Greater) | None => {
+        self.clock.set(wakes);
+        Wait::Elapsed
+      }
+    })
+  }
+}
+
 fn run(
   max_restarts: u32,
   attempts: &[Attempt],
@@ -62,58 +119,13 @@ fn run(
   };
   let clock = Cell::new(Duration::ZERO);
   let events = Cell::new(Vec::new());
+  let mut script = Script { attempts: attempts.iter(), clock: &clock, interruption };
   let ended = supervisor.run(
-    &mut attempts.iter(),
+    &mut script,
     || Ok(clock.get()),
-    |script, ready| match script.next() {
-      Some(Attempt::Fail(fault)) => Exit::Failure(Cause::Fail(*fault)),
-      Some(Attempt::ConnectThenLose(uptime)) => {
-        let Ok(()) = ready();
-        let Ok(()) = ready();
-        clock.set(clock.get().saturating_add(*uptime));
-
-        Exit::Failure(Cause::Fail(SupervisorError::Disconnected))
-      }
-      Some(Attempt::Stop) => Exit::Failure(Cause::Interrupt),
-      None => Exit::Success(()),
-    },
-    |_, gap| {
-      let wakes = clock.get().saturating_add(gap);
-      let until_interrupt = match interruption {
-        Some(Interruption::DuringBackoff(at)) => Some(at),
-        Some(Interruption::BeforeAttempt(at)) => gap.is_zero().then_some(at),
-        None => None,
-      };
-      let reached = until_interrupt.map(|at| at.cmp(&wakes));
-
-      Ok(match reached {
-        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Wait::Interrupted,
-        Some(std::cmp::Ordering::Greater) | None => {
-          clock.set(wakes);
-
-          Wait::Elapsed
-        }
-      })
-    },
     |event| {
-      let observed = match event {
-        WorkerEvent::Retrying {
-          cause: Cause::Fail(fault),
-          delay,
-          next_restart,
-        } => Observed::Retrying(*fault, delay, next_restart),
-        WorkerEvent::Retrying { .. } => Observed::UnexpectedRetry,
-        WorkerEvent::Recovered {
-          restarts,
-          at,
-          outage,
-        } => Observed::Recovered(restarts, at, outage),
-        WorkerEvent::Stopped {
-          reason, restarts, ..
-        } => Observed::Stopped(reason, restarts),
-      };
       let mut recorded = events.take();
-      recorded.push(observed);
+      recorded.push(Observed::from(event));
       events.set(recorded);
 
       Ok(())
@@ -163,7 +175,7 @@ fn a_connection_that_keeps_falling_over_spends_its_budget() {
     [
       Observed::Retrying(SupervisorError::Disconnected, FIRST, 1),
       Observed::Recovered(1, FIRST, FIRST),
-      Observed::Retrying(SupervisorError::Disconnected, FIRST.saturating_mul(2), 2),
+      Observed::Retrying(SupervisorError::Disconnected, FIRST.within_limits_multiply(2), 2),
       Observed::Stopped(StopReason::BudgetExhausted, 2),
     ]
   );

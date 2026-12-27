@@ -1,5 +1,6 @@
 //! Prepared source and theme facets shared by node terminals.
 
+use console_core_iteration::reject::*;
 use super::*;
 use crate::flowchart::{
     FlowchartFacetPrecedence, FlowchartNodeThemeStyle, FlowchartShape, FlowchartSourceFacetStatus,
@@ -530,7 +531,7 @@ impl PreparedNodeTerminal {
         let source =
             flowchart_compile_node_styles(class_defs, source_styles.0, source_styles.1, &[]);
         let terminal_sources = FlowchartNodeTerminalSourceOwnership::prepare(
-            terminal_shape.filter(|_| theme.is_some()),
+            terminal_shape.reject(|_| theme.is_none()),
             class_defs,
             inputs.classdef_html_labels,
             structural,
@@ -618,6 +619,7 @@ mod rough_group_style_tests {
 
 #[cfg(all(test, feature = "diagram-flowchart"))]
 mod structural_font_residual_tests {
+    use console_core_iteration::reject::*;
     use crate::LayoutOptions;
     use crate::diagram_theme::{
         DiagramTheme, DiagramThemeCompiler, DiagramThemeSpec, FontStack, Specified,
@@ -755,15 +757,15 @@ mod structural_font_residual_tests {
                         let raw = format!("{property}:{content_value}");
                         let generated = residuals
                             .iter()
-                            .filter(|residual| {
-                                residual.origin() == FamilyStyleOrigin::GeneratedClassCss
-                                    && residual.channel() == FamilyStyleChannel::Stylesheet
-                                    && residual.owner_id() == class
-                                    && residual.class_id() == Some(class)
-                                    && residual.property() == Some(property)
-                                    && residual.raw() == raw
-                                    && residual.assignment_ordinal().is_none()
-                                    && residual.declaration_ordinal() == 0
+                            .reject(|residual| {
+                                residual.origin() != FamilyStyleOrigin::GeneratedClassCss
+                                    || residual.channel() != FamilyStyleChannel::Stylesheet
+                                    || residual.owner_id() != class
+                                    || residual.class_id() != Some(class)
+                                    || residual.property() != Some(property)
+                                    || residual.raw() != raw
+                                    || residual.assignment_ordinal().is_some()
+                                    || residual.declaration_ordinal() != 0
                             })
                             .count();
                         assert_eq!(

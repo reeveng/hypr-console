@@ -189,7 +189,7 @@ pub(crate) fn requires_math(
                 .iter()
                 .map(|note| (note.label.as_str(), note.label_type)),
         )
-        .chain(model.relationships.iter().filter_map(|edge| {
+        .chain(model.relationships.iter().flat_map(|edge| {
             edge.label
                 .as_deref()
                 .map(|text| (text, edge.label_type.unwrap_or_default()))
@@ -222,7 +222,7 @@ pub(crate) fn requires_math(
                 if has_math((&path, UsecaseLabelType::Text))
                     || values
                         .iter()
-                        .filter_map(Value::as_str)
+                        .flat_map(Value::as_str)
                         .any(display_has_math)
                 {
                     return true;
@@ -237,7 +237,7 @@ pub(crate) fn requires_math(
                 );
             }
             Value::Object(values) if !values.is_empty() => {
-                pending.extend(values.iter().filter_map(|(key, value_4)| {
+                pending.extend(values.iter().flat_map(|(key, value_4)| {
                     let key_2 = node.display_string(key).ok()?;
                     let path_2 = if path.is_empty() {
                         key_2.into_owned()

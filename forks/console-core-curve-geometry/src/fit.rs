@@ -4,6 +4,7 @@
 //! Copyright 2022 the Kurbo Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_iteration::reject::*;
 use core::ops::Range;
 
 use alloc::vec::Vec;
@@ -67,7 +68,7 @@ impl CurveFitSample {
         let c3 = p3.dot(self.tangent);
         solve_cubic(c0, c1, c2, c3)
             .into_iter()
-            .filter(|t| (0.0..=1.0).contains(t))
+            .reject(|t| !(0.0..=1.0).contains(t))
             .collect()
     }
 }
@@ -475,7 +476,7 @@ fn cubic_fit(CubicFitArguments { th0, th1, area, mx }: CubicFitArguments) -> Fix
     let s01 = s0 * c1 + s1 * c0;
     roots
         .iter()
-        .filter_map(|&d0| {
+        .flat_map(|&d0| {
             let (d0_2, d1) = if d0 > 0.0 {
                 let d1 = (d0 * s0 - area * (10. / 3.)) / (0.5 * d0 * s01 - s1);
 

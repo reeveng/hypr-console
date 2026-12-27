@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "editor-facts")]
 use crate::diagrams::langium_common::push_langium_common_editor_fact;
 use crate::diagrams::langium_common::{LangiumCommonField, parse_langium_common};
@@ -612,7 +614,7 @@ fn parse_treemap_outcome_controlled(
 
         let (indent, rest_with_trailing) = split_ascii_indent(visible);
         let rest = rest_with_trailing.trim_end();
-        let statement_start = offset.wrapping_add(visible.len().saturating_sub(rest_with_trailing.len()));
+        let statement_start = offset.wrapping_add(visible.len().within_limits_subtract(rest_with_trailing.len()));
         let statement_span = SourceSpan::new(statement_start, statement_start.wrapping_add(rest.len()));
 
         match parse_class_def(rest, statement_start) {
@@ -691,7 +693,7 @@ fn treemap_body_start_controlled(
             continue;
         }
 
-        let leading = visible.len().saturating_sub(visible.trim_start().len());
+        let leading = visible.len().within_limits_subtract(visible.trim_start().len());
         let span = SourceSpan::new(offset.wrapping_add(leading), offset.wrapping_add(leading).wrapping_add(trimmed.len()));
 
         if !is_treemap_header(trimmed) {
@@ -1021,7 +1023,7 @@ fn parse_class_def(
     }
 
     let class_input = after_keyword.trim_start();
-    let class_start = line.len().saturating_sub(class_input.len());
+    let class_start = line.len().within_limits_subtract(class_input.len());
     let (class_name, tail) =
         parse_id2(class_input).ok_or_else(|| "expected class name".to_string())?;
     let class_name_span = SourceSpan::new(
@@ -1030,7 +1032,7 @@ fn parse_class_def(
     );
 
     let style_input = tail.trim_start();
-    let style_input_start = line.len().saturating_sub(style_input.len());
+    let style_input_start = line.len().within_limits_subtract(style_input.len());
     let semicolon = style_input.find(';');
     let (style_raw, trailing) = match semicolon {
         Some(semi) => (&style_input[..semi], &style_input[::core::primitive::usize::wrapping_add(semi, 1)..]),
@@ -1086,7 +1088,7 @@ fn parse_item_row(
         text: name_text,
         span: SourceSpan::new(
             ::core::primitive::usize::wrapping_add((::core::num::Wrapping(line_start) + ::core::num::Wrapping(name_token_start)).0, quote_len),
-            (::core::num::Wrapping(line_start) + ::core::num::Wrapping(name_token_end.saturating_sub(quote_len))).0,
+            (::core::num::Wrapping(line_start) + ::core::num::Wrapping(name_token_end.within_limits_subtract(quote_len))).0,
         ),
     };
     p.skip_ws();
@@ -1229,7 +1231,7 @@ fn parse_id2(input: &str) -> Option<(String, &str)> {
 
 #[must_use]
 fn parse_number2_value(token: &str) -> Option<Value> {
-    let no_commas: String = token.chars().filter(|c| *c != ',').collect();
+    let no_commas: String = token.chars().reject(|c| *c == ',').collect();
     let mut saw_dot = false;
     let mut cut = 0usize;
 
@@ -1412,6 +1414,7 @@ mod presentation_data_tests {
 
 #[cfg(all(test, feature = "compat-json"))]
 pub(crate) mod tests {
+    use console_core_arithmetic::WithinLimitsSubtract;
     use super::*;
     use crate::{
         ManagedSemanticJson, MermaidConfig, MermaidEngine, ParseOptions, RenderSemanticModel,
@@ -1694,7 +1697,7 @@ classDef important stroke:#333
         node_count: usize,
         style_bytes: usize,
     ) -> (TreemapDiagramRenderModel, String) {
-        let style = format!("fill:{}", "a".repeat(style_bytes.saturating_sub(5)));
+        let style = format!("fill:{}", "a".repeat(style_bytes.within_limits_subtract(5)));
         let nodes = (0..node_count)
             .map(|index| TreemapNode {
                 name: format!("node-{index}"),
@@ -1762,7 +1765,7 @@ classDef important stroke:#333
     fn treemap_compatibility_projection_rejects_large_nodes_before_value_build() {
         const NODE_COUNT: usize = 64_000;
         const NAME_BYTES: usize = 128;
-        let name_suffix = "x".repeat(NAME_BYTES.saturating_sub(12));
+        let name_suffix = "x".repeat(NAME_BYTES.within_limits_subtract(12));
         let nodes = (0..NODE_COUNT)
             .map(|index| TreemapNode {
                 name: format!("node-{index:06}-{name_suffix}"),
@@ -1832,7 +1835,7 @@ classDef important stroke:#333
     fn treemap_combined_compatibility_budget_error_preserves_editor_facts() {
         const NODE_COUNT: usize = 2_048;
         const STYLE_BYTES: usize = 4_096;
-        let style = format!("fill:{}", "a".repeat(STYLE_BYTES.saturating_sub(5)));
+        let style = format!("fill:{}", "a".repeat(STYLE_BYTES.within_limits_subtract(5)));
         let mut text = String::from("treemap\n");
         for index in 0..NODE_COUNT {
             text.push_str(&format!("\"node-{index}\": 1:::shared\n"));

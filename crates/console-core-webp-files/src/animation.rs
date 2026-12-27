@@ -1,6 +1,9 @@
 //! Incremental WebP playback on an opaque, application-provided background.
 //! The decoder keeps one canvas and reads only the frame that is due.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -60,8 +63,8 @@ impl Playback {
     };
     let size = container::measured(&file)?;
     affordable((size, size))?;
-    let pixels = u64::from(size.width).saturating_mul(u64::from(size.height));
-    let bytes = filled(pixels.saturating_mul(4), 0)?;
+    let pixels = u64::from(size.width).within_limits_multiply(u64::from(size.height));
+    let bytes = filled(pixels.within_limits_multiply(4), 0)?;
     let mut animation = Animation {
       file,
       canvas: Picture { size, bytes },
@@ -70,7 +73,7 @@ impl Playback {
       next: first,
       remaining: match loops {
         0 => Repeats::Forever,
-        total => Repeats::Finite(total.saturating_sub(1)),
+        total => Repeats::Finite(total.within_limits_subtract(1)),
       },
       dispose: None,
     };
@@ -201,7 +204,7 @@ impl Animation {
     match cycle {
       Cycle::Restarts => {
         match &mut self.remaining {
-          Repeats::Finite(left) => *left = left.saturating_sub(1),
+          Repeats::Finite(left) => *left = left.within_limits_subtract(1),
           Repeats::Forever => {}
         }
 
@@ -236,8 +239,8 @@ enum Cycle {
 
 fn check_region(region: Rectangle<u32>, canvas: Size<u32>) -> Result<(), WebpError> {
   match (
-    region.origin.x.saturating_add(region.size.width) <= canvas.width,
-    region.origin.y.saturating_add(region.size.height) <= canvas.height,
+    region.origin.x.within_limits_add(region.size.width) <= canvas.width,
+    region.origin.y.within_limits_add(region.size.height) <= canvas.height,
   ) {
     (true, true) => Ok(()),
     _ => Err(WebpError::Corrupt),
@@ -261,7 +264,7 @@ fn rows(
       .chunks_exact_mut(stride.max(1))
       .skip(top)
       .take(height)
-      .filter_map(move |row| row.get_mut(left..left.saturating_add(width))),
+      .flat_map(move |row| row.get_mut(left..left.within_limits_add(width))),
   )
 }
 
@@ -320,13 +323,13 @@ fn over(layers: ([u8; 4], [u8; 4])) -> Result<[u8; 4], Never> {
   }
 
   let weight = u32::from(alpha);
-  let behind = 255u32.saturating_sub(weight);
+  let behind = 255u32.within_limits_subtract(weight);
   let mix = |foreground: u8, background: u8| {
-    let above = u32::from(foreground).saturating_mul(weight);
-    let below = u32::from(background).saturating_mul(behind);
-    let weighted = above.saturating_add(below).saturating_add(127);
+    let above = u32::from(foreground).within_limits_multiply(weight);
+    let below = u32::from(background).within_limits_multiply(behind);
+    let weighted = above.within_limits_add(below).within_limits_add(127);
     let Ok(channel) =
-      console_core_number_conversion::fitted::<_, u8>(weighted.saturating_div(255));
+      console_core_number_conversion::fitted::<_, u8>(weighted.within_limits_divide(255));
     channel
   };
   let [under_red, under_green, under_blue, _] = under;

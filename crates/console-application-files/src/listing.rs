@@ -100,39 +100,57 @@ fn read_entry(
   files: &mut impl filesystem::FileSystem,
 ) -> Result<Option<Entry>, Never> {
   let at = child.path();
+  let Ok(name) = shown_name(&child);
+
+  match name {
+    Some(name_2) => {
+      let Ok(location) = located(&at, &name_2, kinds, files);
+
+      Ok(Some(Entry { name: name_2, location }))
+    }
+    None => Ok(None),
+  }
+}
+
+fn shown_name(child: &filesystem::DirectoryEntry) -> Result<Option<String>, Never> {
   let name = match child.file_name().into_string() {
     Ok(name) => name,
     Err(_nontext) => {
-      console_core_logging::warn!("{} cannot be shown as a file name", at.display());
+      console_core_logging::warn!("{} cannot be shown as a file name", child.path().display());
 
       return Ok(None);
     }
   };
-
   let Ok(shown) = visibility(&name);
 
   match shown {
-    Shown::No => return Ok(None),
-    Shown::Yes => {}
+    Shown::No => Ok(None),
+    Shown::Yes => Ok(Some(name)),
   }
+}
 
-  let (path_kind, size) = match filesystem::metadata(&at).run(files) {
+fn located(
+  at: &Path,
+  name: &str,
+  kinds: &Table,
+  files: &mut impl filesystem::FileSystem,
+) -> Result<Location, Never> {
+  let (path_kind, size) = match filesystem::metadata(at).run(files) {
     Ok(metadata) => (Is::from(metadata.is_dir()), metadata.len()),
     Err(_unreadable) => (Is::AFile, 0),
   };
-  let location = match path_kind {
+
+  Ok(match path_kind {
     Is::AFolder => Location::Directory,
     Is::AFile => {
-      let Ok(detected) = kinds.mime(&name);
+      let Ok(detected) = kinds.mime(name);
 
       Location::File {
         mime: detected.cloned(),
         size,
       }
     }
-  };
-
-  Ok(Some(Entry { name, location }))
+  })
 }
 
 impl Entry {
@@ -254,9 +272,11 @@ pub fn wants_room(things: &[Entry]) -> Result<Room, Never> {
 }
 
 pub fn visibility(name: &str) -> Result<Shown, Never> {
-  Ok(match name.as_bytes() {
-    [b'.', ..] => Shown::No,
-    _visible => Shown::Yes,
+  use console_core_file_names::privacy::Visibility;
+  let Ok(visible) = Visibility::of(name.as_bytes());
+  Ok(match visible {
+    Visibility::Hidden => Shown::No,
+    Visibility::Visible => Shown::Yes,
   })
 }
 

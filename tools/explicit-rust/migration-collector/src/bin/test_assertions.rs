@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::{collections::BTreeMap, env, fs, path::{Path,PathBuf}};
 use proc_macro2::{Group,TokenStream,TokenTree,Span};
 use syn::{visit::{self,Visit}, spanned::Spanned, parse::Parser, Expr};
@@ -103,11 +104,11 @@ impl<T, E> Extract for Result<T, E> {
 }
 "#;
 fn migrate(source:&str)->(String,bool){
- let tree=syn::parse_file(source).unwrap();let mut lines=vec![0];lines.extend(source.bytes().enumerate().filter_map(|(i,b)|(b==b'\n').then_some(i+1)));let mut w=Walker{source,lines,edits:BTreeMap::new(),tests:0,closures:0,changed:false};w.visit_file(&tree);
+ let tree=syn::parse_file(source).unwrap();let mut lines=vec![0];lines.extend(source.bytes().enumerate().flat_map(|(i,b)|(b==b'\n').then_some(i+1)));let mut w=Walker{source,lines,edits:BTreeMap::new(),tests:0,closures:0,changed:false};w.visit_file(&tree);
  // Render nested edits from the inside out, carrying transformed children into parents.
  let mut pending=w.edits.into_iter().collect::<Vec<_>>();pending.sort_by_key(|(r,_)|(r.1-r.0,r.0));let mut applied:Vec<(Range,String)>=vec![];
  for (r,mut replacement) in pending{
-  let old=&source[r.0..r.1];let children=applied.iter().filter(|(child,_)|r.0<=child.0&&r.1>=child.1&&*child!=r).cloned().collect::<Vec<_>>();
+  let old=&source[r.0..r.1];let children=applied.iter().reject(|(child,_)|!(r.0<=child.0)||!(r.1>=child.1)||*child==r).cloned().collect::<Vec<_>>();
   for (child,value) in &children{let child_old=&source[child.0..child.1];if replacement.contains(child_old){replacement=replacement.replacen(child_old,value,1)}}
   if !children.is_empty(){applied.retain(|(child,_)|!(r.0<=child.0&&r.1>=child.1&&*child!=r));}
   if replacement!=old{applied.push((r,replacement));}
@@ -116,7 +117,7 @@ fn migrate(source:&str)->(String,bool){
 }
 fn files(path:&Path,out:&mut Vec<PathBuf>){if path.is_dir(){for e in fs::read_dir(path).unwrap(){files(&e.unwrap().path(),out)}}else if path.extension().is_some_and(|s|s=="rs"){out.push(path.to_owned())}}
 fn main(){let args=env::args().skip(1).collect::<Vec<_>>();let apply=args.iter().any(|s|s=="--apply");let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();let backup=PathBuf::from(env::var_os("TMPDIR").unwrap_or_else(||"/var/tmp".into())).join("builds/test-assertion-repair").join(stamp.to_string());let save=|path:&Path|{if path.exists(){let relative=path.strip_prefix(env::current_dir().unwrap()).unwrap_or(path);let saved=backup.join(relative);fs::create_dir_all(saved.parent().unwrap()).unwrap();fs::copy(path,saved).unwrap();}};
-for root in args.into_iter().filter(|s|s!="--apply"){let root=PathBuf::from(root);let src=root.join("src");let mut sources=vec![];files(&src,&mut sources);let mut needed=false;for path in sources{if path.ends_with("test_support.rs"){continue}let source=fs::read_to_string(&path).unwrap();let (output,changed)=migrate(&source);if output!=source{if apply{save(&path);fs::write(&path,output).unwrap();}println!("{}",path.display());}needed|=changed;}if needed{let support=src.join("test_support.rs");if apply && !support.exists(){fs::write(&support,SUPPORT).unwrap();}let lib=src.join("lib.rs");let mut s=fs::read_to_string(&lib).unwrap();if !s.contains("mod test_support;"){s.push_str("\n#[cfg(test)]\nmod test_support;\n");if apply{save(&lib);fs::write(lib,s).unwrap();}}}}
+for root in args.into_iter().reject(|s|s=="--apply"){let root=PathBuf::from(root);let src=root.join("src");let mut sources=vec![];files(&src,&mut sources);let mut needed=false;for path in sources{if path.ends_with("test_support.rs"){continue}let source=fs::read_to_string(&path).unwrap();let (output,changed)=migrate(&source);if output!=source{if apply{save(&path);fs::write(&path,output).unwrap();}println!("{}",path.display());}needed|=changed;}if needed{let support=src.join("test_support.rs");if apply && !support.exists(){fs::write(&support,SUPPORT).unwrap();}let lib=src.join("lib.rs");let mut s=fs::read_to_string(&lib).unwrap();if !s.contains("mod test_support;"){s.push_str("\n#[cfg(test)]\nmod test_support;\n");if apply{save(&lib);fs::write(lib,s).unwrap();}}}}
 if apply{println!("backup: {}",backup.display());}}
 #[cfg(test)]mod tests{use super::*;
  #[test]fn assertion_order(){let (s,changed)=migrate("#[test] fn test(){assert_eq!(left(), right());}");assert!(changed);assert!(s.contains("let left = &(left()); let right = &(right());"));assert!(syn::parse_file(&s).is_ok());}

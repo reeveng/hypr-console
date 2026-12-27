@@ -125,6 +125,8 @@ path = "benches/rect_expand.rs"
 harness = false
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 console-core-geometry = { path = "../../crates/console-core-geometry" }
 
 [dependencies.console-core-fixed-capacity-vectors]

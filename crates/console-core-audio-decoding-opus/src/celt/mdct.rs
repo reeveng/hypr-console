@@ -14,6 +14,7 @@
 //! before; only the walk to them changed. The sizes are fixed and every one of them factors
 //! completely, so the factoring loop is bounded by the bits in a size.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::num::NonZeroU32;
 
 use console_core_never::Never;
@@ -296,7 +297,7 @@ impl Imdct {
   fn rotated(&self, spectrum: Spectrum<'_>, z: &mut Vec<Cpx>) -> Result<(), Never> {
     let Ok(quarter) = index(self.size.wrapping_shr(2));
     let Ok(stride) = index(spectrum.stride);
-    let Ok(pair) = index(spectrum.stride.saturating_mul(2));
+    let Ok(pair) = index(spectrum.stride.within_limits_multiply(2));
     let evens = spectrum.bins.iter().step_by(pair.max(1)).take(quarter);
     let odds = spectrum
       .bins
@@ -343,7 +344,7 @@ impl Imdct {
         low
           .iter()
           .rev()
-          .zip(high.iter().take(half.saturating_sub(quarter)).rev()),
+          .zip(high.iter().take(half.within_limits_subtract(quarter)).rev()),
       )
       .zip(back.as_chunks_mut::<2>().0.iter_mut().rev());
 
@@ -377,7 +378,7 @@ impl Imdct {
     let Ok(base) = index(lapping.overlap.wrapping_shr(1));
     let Ok(half) = index(self.size.wrapping_shr(1));
 
-    match out.get_mut(base..base.saturating_add(half)) {
+    match out.get_mut(base..base.within_limits_add(half)) {
       Some(y) => {
         let Ok(()) = self.unrotated(&work.z, y);
       }
@@ -401,7 +402,7 @@ impl Imdct {
     let windows = window_front.iter().zip(
       window_back
         .iter()
-        .take(overlap.saturating_sub(folded))
+        .take(overlap.within_limits_subtract(folded))
         .rev(),
     );
 

@@ -14,6 +14,7 @@ clippy_utils = { workspace = true }
 dylint_linting = { workspace = true }
 
 [dev-dependencies]
+console-core-iteration = { path = "../../../crates/console-core-iteration" }
 dylint_testing = { workspace = true }
 
 [[example]]

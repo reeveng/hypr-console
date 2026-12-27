@@ -1,3 +1,5 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
 use crate::common_db::LangiumCommonDbFields;
 use crate::diagrams::langium_common::{
     LangiumCommonFacts, LangiumCommonParse, parse_langium_common, parse_langium_string,
@@ -253,7 +255,7 @@ fn construct_pie_semantic_source_controlled(
     if let (Some(facts), Some(span)) = (
         editor_facts
             .as_mut()
-            .filter(|_| editor_demand.captures_rich()),
+            .reject(|_| !editor_demand.captures_rich()),
         body.show_data_span,
     ) {
         push_show_data_editor_fact(facts, span);
@@ -285,7 +287,7 @@ fn construct_pie_semantic_source_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_langium_common_editor_fact(facts, &parsed.fact, "pie");
                 }
@@ -300,7 +302,7 @@ fn construct_pie_semantic_source_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_pie_section_editor_fact(facts, &section);
                 }

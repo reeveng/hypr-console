@@ -110,11 +110,15 @@ impl File for Calculator {
       bytes.as_ptr(),
     );
 
-    match status {
-      SUCCESS => Ok(()),
-      OUT_OF_RESOURCES => Err(Error::Full),
-      DEVICE_ERROR => Err(Error::DurabilityUnknown),
-      _ => Err(Error::Unavailable),
-    }
+    check_response(status)
+  }
+}
+
+fn check_response(status: u64) -> Result<(), Error> {
+  match status {
+    SUCCESS => Ok(()),
+    OUT_OF_RESOURCES => Err(Error::Full),
+    DEVICE_ERROR => Err(Error::DurabilityUnknown),
+    _ => Err(Error::Unavailable),
   }
 }

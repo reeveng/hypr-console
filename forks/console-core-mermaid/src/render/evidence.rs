@@ -1,3 +1,5 @@
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsAdd;
 pub use merman_render::family::ThemeDiagnostic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,7 +73,10 @@ pub(crate) struct ThemeEvidenceScopeProjection {
 impl ThemeEvidenceScopeProjection {
     #[must_use]
     pub(crate) const fn incomplete_count(self) -> usize {
-        self.required_count.saturating_sub(self.accounted_count)
+        {
+            let Ok(value) = WithinLimits(self.required_count).subtract(self.accounted_count);
+            value
+        }
     }
 
     #[must_use]
@@ -467,11 +472,11 @@ fn summarize_theme_evidence(
     mermaid_compatibility_residual_count: usize,
 ) -> ThemeEvidenceSummary {
     let extra_residual_count =
-        source_residual_count.saturating_add(mermaid_compatibility_residual_count);
+        source_residual_count.within_limits_add(mermaid_compatibility_residual_count);
     let residual_count = root
         .residual_count
-        .saturating_add(family.residual_count)
-        .saturating_add(extra_residual_count);
+        .within_limits_add(family.residual_count)
+        .within_limits_add(extra_residual_count);
     let output_mutated = root.output_mutated || family.output_mutated;
     let status = if root.status == ThemeEvidenceStatus::NotApplicable
         && family.status == ThemeEvidenceStatus::NotApplicable

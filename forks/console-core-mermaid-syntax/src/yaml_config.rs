@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(feature = "editor-facts")]
 use crate::preprocess::SourceConfigPath;
 use crate::{OperationControl, OperationControlResult};
@@ -26,7 +27,7 @@ pub(crate) fn parse_yaml_value_controlled(
 ) -> OperationControlResult<Result<Value, String>> {
     let materialization_budget = input
         .len()
-        .saturating_mul(YAML_MATERIALIZATION_INPUT_MULTIPLIER)
+        .within_limits_multiply(YAML_MATERIALIZATION_INPUT_MULTIPLIER)
         .max(YAML_MATERIALIZATION_MIN_BYTES);
     parse_yaml_value_with_limits_controlled(
         input,
@@ -61,7 +62,7 @@ pub(crate) fn parse_yaml_value_capture_controlled(
 ) -> OperationControlResult<YamlValueCapture> {
     let materialization_budget = input
         .len()
-        .saturating_mul(YAML_MATERIALIZATION_INPUT_MULTIPLIER)
+        .within_limits_multiply(YAML_MATERIALIZATION_INPUT_MULTIPLIER)
         .max(YAML_MATERIALIZATION_MIN_BYTES);
     parse_yaml_value_with_limits_capture_controlled(
         input,
@@ -238,8 +239,8 @@ fn yaml_key_span(input: &str, span: Span, style: ScalarStyle) -> Option<std::ops
         if !source.starts_with(quote) || !source.ends_with(quote) || source.len() < 2 {
             return None;
         }
-        range.start = range.start.saturating_add(quote.len_utf8());
-        range.end = range.end.saturating_sub(quote.len_utf8());
+        range.start = range.start.within_limits_add(quote.len_utf8());
+        range.end = range.end.within_limits_subtract(quote.len_utf8());
     }
     input.get(range.clone()).map(|_| range)
 }
@@ -772,7 +773,7 @@ fn materialize_yaml_controlled(
             return Err(cancelled);
         }
 
-        visited = visited.saturating_add(1);
+        visited = visited.within_limits_add(1);
 
         match task {
             MaterializeTask::Visit { node, depth } => {
@@ -785,7 +786,7 @@ fn materialize_yaml_controlled(
 
                 let yaml_node = &arena[node.0];
                 materialized_bytes =
-                    materialized_bytes.saturating_add(yaml_node_materialized_cost(yaml_node));
+                    materialized_bytes.within_limits_add(yaml_node_materialized_cost(yaml_node));
 
                 match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(materialized_bytes), &::core::convert::identity(materialization_budget)); _explicit_ordering } {
                     ::core::cmp::Ordering::Greater => {
@@ -814,7 +815,7 @@ fn materialize_yaml_controlled(
 
                             tasks.push(MaterializeTask::Visit {
                                 node: *child,
-                                depth: depth.saturating_add(1),
+                                depth: depth.within_limits_add(1),
                             });
                         }
                     }
@@ -834,19 +835,19 @@ fn materialize_yaml_controlled(
 
                             tasks.push(MaterializeTask::Visit {
                                 node: *child,
-                                depth: depth.saturating_add(1),
+                                depth: depth.within_limits_add(1),
                             });
                         }
                     }
                 }
             }
             MaterializeTask::CompleteSequence { len } => {
-                let start = values.len().saturating_sub(len);
+                let start = values.len().within_limits_subtract(len);
                 let items = values.split_off(start);
                 values.push(Value::Array(items));
             }
             MaterializeTask::CompleteMapping { node, len } => {
-                let start = values.len().saturating_sub(len);
+                let start = values.len().within_limits_subtract(len);
                 let children = values.split_off(start);
 
                 let YamlNode::Mapping(entries) = &arena[node.0] else {
@@ -908,26 +909,26 @@ fn yaml_node_materialized_cost(node: &YamlNode) -> usize {
         YamlNode::Scalar {
             value: Value::String(value),
             ..
-        } => size_of::<Value>().saturating_add(value.len()),
+        } => size_of::<Value>().within_limits_add(value.len()),
         YamlNode::Scalar {
             value:
                 Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_),
             ..
         } => size_of::<Value>(),
         YamlNode::Sequence(items) => size_of::<Value>()
-            .saturating_add(size_of::<Vec<Value>>())
-            .saturating_add(items.len().saturating_mul(size_of::<Value>())),
+            .within_limits_add(size_of::<Vec<Value>>())
+            .within_limits_add(items.len().within_limits_multiply(size_of::<Value>())),
         YamlNode::Mapping(entries) => entries.iter().fold(
             size_of::<Value>()
-                .saturating_add(size_of::<Map<String, Value>>())
-                .saturating_add(
-                    entries.len().saturating_mul(
+                .within_limits_add(size_of::<Map<String, Value>>())
+                .within_limits_add(
+                    entries.len().within_limits_multiply(
                         size_of::<String>()
-                            .saturating_add(size_of::<Value>())
-                            .saturating_add(size_of::<usize>().saturating_mul(4)),
+                            .within_limits_add(size_of::<Value>())
+                            .within_limits_add(size_of::<usize>().within_limits_multiply(4)),
                     ),
                 ),
-            |total, (key, _)| total.saturating_add(key.len()),
+            |total, (key, _)| total.within_limits_add(key.len()),
         ),
     }
 }

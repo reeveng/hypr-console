@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::presentation::SourcePresentationConfig;
 use crate::{
     DetectorRegistry, Error, MermaidConfig, MermaidThemeId, OperationControl,
@@ -106,7 +107,7 @@ fn merge_site_config_override(
     let explicit_secure_policy = site_config
         .as_value()
         .get("secure")
-        .filter(|value| value.is_array())
+        .reject(|value| !value.is_array())
         .map(crate::json_value::clone_value_nonrecursive);
     target.deep_merge_explicit(site_config.as_value());
 

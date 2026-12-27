@@ -12,6 +12,10 @@
 //! land where the numbers said. `CONSOLE_BAR_PICTURE` names a file to write the
 //! frame into when someone wants to look at one.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_atomic_writes::LocalFiles;
 use console_core_computer_concepts::Equality;
 use std::error::Error;
@@ -33,7 +37,7 @@ use console_status_bar::preferences::{
   BatteryDisplay, Item, Placement, Preferences, Resource, Thickness,
 };
 use console_status_bar::reading::{Reading, StatusItem, Tone};
-use console_status_bar::settings::SettingsTab;
+use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::showing::{
   self, Bar, BarAction, Face, Filling, Fitting, Lit, Measured, Slot, Span, Wearing,
 };
@@ -75,7 +79,7 @@ fn pointer_feedback_marks_the_click_target_and_leaves_the_progress_strip_plain()
     _ => return Err(Box::<dyn Error>::from("expected the hover edge and accent")),
   }
 
-  let Ok(last_row) = fitted::<_, i32>(plain.room.height.saturating_sub(1));
+  let Ok(last_row) = fitted::<_, i32>(plain.room.height.within_limits_subtract(1));
   let progress = Point { x: 1, y: last_row };
   let mut cleared = plain.clone();
   assert_eq!(cleared.show_hover(Some(progress), wearing), Ok(None));
@@ -97,13 +101,13 @@ fn retained_hover_matches_full_redraw_when_moving_between_targets_and_leaving()
   let Ok(drawn) = showing::along(&bar, &wearing, SCREEN);
   let Ok(device) = drawn
     .room
-    .map(|points| points.saturating_mul(5).div_euclid(2));
+    .map(|points| points.within_limits_multiply(5).div_euclid(2));
   let frame = HoverFrame::new(&drawn, device)?;
   let mut retained = Retained::default();
   let mut revision = BufferRevision::default();
   let bytes = u64::from(device.width)
-    .saturating_mul(u64::from(device.height))
-    .saturating_mul(4);
+    .within_limits_multiply(u64::from(device.height))
+    .within_limits_multiply(4);
   let buffer = LocalSharedMemory::run(Shared::of(bytes))?;
   let position = |action| {
     drawn
@@ -153,12 +157,12 @@ fn bottom_bar_keeps_the_horizontal_layout_with_progress_on_the_inner_edge()
   for (above, below) in top.touching.iter().zip(&bottom.touching) {
     assert_eq!(above.action, below.action);
     assert_eq!(above.panel.at.x, below.panel.at.x);
-    assert_eq!(above.panel.at.y.saturating_add(strip), below.panel.at.y);
+    assert_eq!(above.panel.at.y.within_limits_add(strip), below.panel.at.y);
     let Ok(width) = fitted::<_, i32>(below.panel.size.width);
     let Ok(height) = fitted::<_, i32>(below.panel.size.height);
     let center = Point {
-      x: below.panel.at.x.saturating_add(width.saturating_div(2)),
-      y: below.panel.at.y.saturating_add(height.saturating_div(2)),
+      x: below.panel.at.x.within_limits_add(width.within_limits_divide(2)),
+      y: below.panel.at.y.within_limits_add(height.within_limits_divide(2)),
     };
     assert_eq!(bottom.on(center), Ok(Some(below.action)));
   }
@@ -222,7 +226,7 @@ fn configured_scene_places_readings_and_battery_percentage_on_a_compact_sidebar(
     drawn
       .shapes
       .iter()
-      .filter_map(|shape| match shape {
+      .flat_map(|shape| match shape {
         Shape::Text(text) => Some(text),
         Shape::Panel(_)
         | Shape::Picture(_)
@@ -285,7 +289,7 @@ fn sidebar_items_fit_and_use_their_drawn_hit_regions_on_both_edges() -> Result<(
     assert_eq!(drawn.room, room);
     assert_eq!(room.width, 40);
 
-    let mut clock_rows = drawn.shapes.iter().filter_map(|shape| match shape {
+    let mut clock_rows = drawn.shapes.iter().flat_map(|shape| match shape {
       Shape::Text(text) => match text.said.as_str() {
         "12" | "59" | "pm" => Some(text),
         _ => None,
@@ -336,7 +340,7 @@ fn sidebar_items_fit_and_use_their_drawn_hit_regions_on_both_edges() -> Result<(
     };
 
     let inner_edge = match Equality::from(placement == Placement::Left) {
-      Equality::Equal => room.width.saturating_sub(fitting.thin),
+      Equality::Equal => room.width.within_limits_subtract(fitting.thin),
       Equality::Unequal => 0,
     };
     let Ok(progress_x) = fitted::<_, u32>(progress.at.x);
@@ -466,10 +470,10 @@ fn hit_regions_agree(drawn: &showing::Rendered) -> Result<(), Never> {
     let Ok(height) = fitted::<_, i32>(hit.panel.size.height);
     let Ok(width) = fitted::<_, i32>(hit.panel.size.width);
     assert!(hit.panel.at.y >= previous_bottom);
-    previous_bottom = hit.panel.at.y.saturating_add(height);
+    previous_bottom = hit.panel.at.y.within_limits_add(height);
     let center = Point {
-      x: hit.panel.at.x.saturating_add(width.saturating_div(2)),
-      y: hit.panel.at.y.saturating_add(height.saturating_div(2)),
+      x: hit.panel.at.x.within_limits_add(width.within_limits_divide(2)),
+      y: hit.panel.at.y.within_limits_add(height.within_limits_divide(2)),
     };
     assert_eq!(drawn.on(center), Ok(Some(hit.action)));
   }
@@ -485,7 +489,7 @@ fn nothing_measured_into_this_bar_makes_it_wider_than_the_screen() {
   let Ok(right) = showing::group(&bar.right, fitting);
 
   assert!(
-    left.saturating_add(middle).saturating_add(right) < SCREEN.width,
+    left.within_limits_add(middle).within_limits_add(right) < SCREEN.width,
     "the three groups measure {left} + {middle} + {right} across a screen of {}",
     SCREEN.width
   );
@@ -497,15 +501,15 @@ fn the_middle_clears_both_groups_beside_it() {
   let Ok(left) = showing::group(&bar.left, fitting);
   let Ok(middle) = showing::group(&bar.middle, fitting);
   let Ok(right) = showing::group(&bar.right, fitting);
-  let from = SCREEN.width.saturating_sub(middle).div_ceil(2);
-  let ends = from.saturating_add(middle);
+  let from = SCREEN.width.within_limits_subtract(middle).div_ceil(2);
+  let ends = from.within_limits_add(middle);
 
   assert!(
     from > left,
     "the clock starts at {from}, inside a left group {left} wide"
   );
   assert!(
-    ends < SCREEN.width.saturating_sub(right),
+    ends < SCREEN.width.within_limits_subtract(right),
     "the clock ends at {ends}, inside a right group {right} wide"
   );
 }
@@ -558,7 +562,7 @@ fn slab() -> Result<(Vec<u8>, Size<u32>), Never> {
     width: SCREEN.width,
     height: tall,
   };
-  let long = device.width.saturating_mul(device.height).saturating_mul(4);
+  let long = device.width.within_limits_multiply(device.height).within_limits_multiply(4);
   let Ok(long_2) = index(long);
 
   Ok((vec![0; long_2.min(4_194_304)], device))
@@ -583,7 +587,7 @@ fn painted(filling: Filling) -> Result<(Vec<u8>, Size<u32>), Box<dyn Error>> {
 }
 
 fn at(pixels: &[u8], device: Size<u32>, on: Point<u32>) -> Result<[u8; 3], Never> {
-  let Ok(position) = index(on.y.saturating_mul(device.width).saturating_add(on.x));
+  let Ok(position) = index(on.y.within_limits_multiply(device.width).within_limits_add(on.x));
 
   Ok(match pixels.as_chunks::<4>().0.get(position) {
     Some([blue, green, red, _alpha]) => [*red, *green, *blue],
@@ -596,7 +600,7 @@ fn the_surface_is_painted_over_the_strip_rows_as_well_as_the_bar() -> Result<(),
   let (pixels, device) = painted(Filling::None)?;
   let Ok(fitting) = Fitting::of_em();
   let Ok(ground) = at(&pixels, device, Point { x: 0, y: 0 });
-  let last = device.height.saturating_sub(1);
+  let last = device.height.within_limits_subtract(1);
   let Ok(strip) = at(
     &pixels,
     device,
@@ -609,7 +613,7 @@ fn the_surface_is_painted_over_the_strip_rows_as_well_as_the_bar() -> Result<(),
     &pixels,
     device,
     Point {
-      x: device.width.saturating_sub(1),
+      x: device.width.within_limits_subtract(1),
       y: last,
     },
   );
@@ -646,15 +650,15 @@ fn a_running_apply_fills_the_strip_from_the_left_and_stops_where_it_has_got_to()
     "the strip is empty at the left with an apply half done"
   );
   assert!(
-    filled(half.saturating_sub(2)),
+    filled(half.within_limits_subtract(2)),
     "the strip stops short of half at half way"
   );
   assert!(
-    !filled(half.saturating_add(2)),
+    !filled(half.within_limits_add(2)),
     "the strip runs past half at half way"
   );
   assert!(
-    !filled(device.width.saturating_sub(1)),
+    !filled(device.width.within_limits_subtract(1)),
     "the strip is full at half way"
   );
 
@@ -717,7 +721,7 @@ fn a_row_hangs_under_the_bar_inside_the_screen_and_a_thumb_on_each_choice_lands_
     let row: Vec<_> = drawn
       .touching
       .iter()
-      .filter(|region| matches!(region.action, BarAction::Power(_) | BarAction::Volume(_)))
+      .reject(|region| !matches!(region.action, BarAction::Power(_) | BarAction::Volume(_)))
       .collect();
 
     assert_eq!(
@@ -730,8 +734,8 @@ fn a_row_hangs_under_the_bar_inside_the_screen_and_a_thumb_on_each_choice_lands_
       let Ok(wide) = fitted::<u32, i32>(region.panel.size.width);
       let Ok(high) = fitted::<u32, i32>(region.panel.size.height);
       let middle = Point {
-        x: region.panel.at.x.saturating_add(wide.div_euclid(2)),
-        y: region.panel.at.y.saturating_add(high.div_euclid(2)),
+        x: region.panel.at.x.within_limits_add(wide.div_euclid(2)),
+        y: region.panel.at.y.within_limits_add(high.div_euclid(2)),
       };
       let Ok(landed) = drawn.on(middle);
 
@@ -741,7 +745,7 @@ fn a_row_hangs_under_the_bar_inside_the_screen_and_a_thumb_on_each_choice_lands_
         region.action
       );
       assert!(
-        region.panel.at.x.saturating_add(wide) <= across,
+        region.panel.at.x.within_limits_add(wide) <= across,
         "{:?} runs off the right of the screen",
         region.action
       );
@@ -780,8 +784,8 @@ fn the_volume_tiles_match_full_paints_after_reusing_a_buffer() -> Result<(), Box
   };
   let Ok(rendered) = scene.render();
   let device = Size {
-    width: rendered.room.width.saturating_mul(5).div_ceil(2),
-    height: rendered.room.height.saturating_mul(5).div_ceil(2),
+    width: rendered.room.width.within_limits_multiply(5).div_ceil(2),
+    height: rendered.room.height.within_limits_multiply(5).div_ceil(2),
   };
   let frame = Frame {
     points: rendered.room,
@@ -854,8 +858,8 @@ impl PackedTileCapture {
     let (_, sample) = tile.ok_or("fixture needs a packed tile")?;
     let Ok(size) = sample.tile_size();
     let length = u64::from(size.width)
-      .saturating_mul(u64::from(size.height))
-      .saturating_mul(4);
+      .within_limits_multiply(u64::from(size.height))
+      .within_limits_multiply(4);
     let buffer = console_draw_surface::memory::LocalSharedMemory::run(Shared::of(length))?;
     let Ok(bytes) = index(length);
 
@@ -892,11 +896,11 @@ fn tile_bytes_at(
   width: u32,
   part: console_draw_surface::Damage,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
-  let Ok(row_bytes) = index(u64::from(width).saturating_mul(4));
+  let Ok(row_bytes) = index(u64::from(width).within_limits_multiply(4));
   let Ok(x) = fitted::<_, u64>(part.at.x);
-  let Ok(right) = fitted::<_, u64>(part.at.x.saturating_add(part.size.width));
-  let Ok(first) = index(x.saturating_mul(4));
-  let Ok(last) = index(right.saturating_mul(4));
+  let Ok(right) = fitted::<_, u64>(part.at.x.within_limits_add(part.size.width));
+  let Ok(first) = index(x.within_limits_multiply(4));
+  let Ok(last) = index(right.within_limits_multiply(4));
   let Ok(top) = fitted::<_, u32>(part.at.y);
   let Ok(height) = fitted::<_, u32>(part.size.height);
   let Ok(start) = index(top);

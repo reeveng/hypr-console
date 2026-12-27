@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use crate::gitgraph::GITGRAPH_PALETTE_SLOT_COUNT;
 use std::borrow::Cow;
@@ -211,7 +212,7 @@ fn gitgraph_css(
                             let primary_border = terminal
                                 .gradient
                                 .as_ref()
-                                .filter(|gradient| gradient.primary_border_source)
+                                .reject(|gradient| !gradient.primary_border_source)
                                 .map(|gradient| gradient.start.as_str());
 
                             for label_i in 0..theme_color_limit {
@@ -625,12 +626,12 @@ pub(crate) fn render_gitgraph_diagram_svg_model(
         .acc_title
         .as_deref()
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty());
+        .reject(|s| s.is_empty());
     let acc_descr = model
         .acc_descr
         .as_deref()
         .map(|s| s.trim_end_matches('\n'))
-        .filter(|s| !s.is_empty());
+        .reject(|s| s.is_empty());
 
     render_gitgraph_diagram_svg_with_accessibility(
         layout,
@@ -764,7 +765,7 @@ fn render_gitgraph_diagram_svg_with_accessibility(
     let use_dark_theme = binding.sources.use_dark_theme;
     let title = diagram_title
         .map(str::trim)
-        .filter(|title| !title.is_empty());
+        .reject(|title| title.is_empty());
     let css = gitgraph_css(
         diagram_id.semantic_str(),
         binding,

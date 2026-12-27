@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::{ConsonantClass, GlyphChange, Requirements};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
@@ -279,7 +280,7 @@ fn initial_reordering_consonant_syllable_checked(
   let mut base = start;
   let mut limit = start;
 
-  match Requirements::from(start.saturating_add(3) <= end) {
+  match Requirements::from(start.within_limits_add(3) <= end) {
     Requirements::Met => {
       let first = buffer.info.glyph_record(start)?;
       let second = buffer.info.glyph_record(start.wrapping_add(1))?;

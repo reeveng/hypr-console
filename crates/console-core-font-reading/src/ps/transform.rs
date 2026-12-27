@@ -1,5 +1,6 @@
 //! Font transform types.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::num;
 use crate::Cursor;
 use console_core_font_types::Fixed;
@@ -64,7 +65,7 @@ pub(crate) fn matrix_condition(
 
   let Ok(bits) = console_core_number_conversion::wrapped::<_, i32>(magnitude);
   let highest_bit = 31u32.wrapping_sub(bits.leading_zeros());
-  let shift = highest_bit.saturating_sub(12);
+  let shift = highest_bit.within_limits_subtract(12);
   let [xx_bits, yx_bits, xy_bits, yy_bits] =
     [xx, yx, xy, yy].map(|value| value.wrapping_shr(shift));
   let determinant = xx_bits
@@ -234,9 +235,9 @@ impl ScaledFontMatrix {
       let half_divisor = divisor.wrapping_shr(1);
       let Ok(bits) = value.to_bits();
       let biased = match bits.cmp(&0) {
-        core::cmp::Ordering::Less => bits.saturating_sub(half_divisor),
+        core::cmp::Ordering::Less => bits.within_limits_subtract(half_divisor),
         core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-          bits.saturating_add(half_divisor)
+          bits.within_limits_add(half_divisor)
         }
       };
       let scaled = match biased.checked_div(divisor) {

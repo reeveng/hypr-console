@@ -73,14 +73,14 @@ impl<'a> TupleVariationHeader<'a> {
 
     pub fn variation_data_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn tuple_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.variation_data_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(TupleIndex::RAW_BYTE_LEN);
+        let end = start.within_limits_add(TupleIndex::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -92,8 +92,8 @@ impl<'a> TupleVariationHeader<'a> {
         let Ok(value_10) = console_core_number_conversion::fitted::<_, u64>(0_u64);
 
         let Ok(tuple_len) = TupleIndex::tuple_len(tuple_index, axis_count, value_10);
-        let end = start.saturating_add(tuple_len
-                .saturating_mul(F2Dot14::RAW_BYTE_LEN));
+        let end = start.within_limits_add(tuple_len
+                .within_limits_multiply(F2Dot14::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -105,8 +105,8 @@ impl<'a> TupleVariationHeader<'a> {
         let Ok(value_11) = console_core_number_conversion::fitted::<_, u64>(1_u64);
 
         let Ok(tuple_len) = TupleIndex::tuple_len(tuple_index, axis_count, value_11);
-        let end = start.saturating_add(tuple_len
-                .saturating_mul(F2Dot14::RAW_BYTE_LEN));
+        let end = start.within_limits_add(tuple_len
+                .within_limits_multiply(F2Dot14::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -118,8 +118,8 @@ impl<'a> TupleVariationHeader<'a> {
         let Ok(value_33) = console_core_number_conversion::fitted::<_, u64>(1_u64);
 
         let Ok(tuple_len) = TupleIndex::tuple_len(tuple_index, axis_count, value_33);
-        let end = start.saturating_add(tuple_len
-                .saturating_mul(F2Dot14::RAW_BYTE_LEN));
+        let end = start.within_limits_add(tuple_len
+                .within_limits_multiply(F2Dot14::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -187,7 +187,7 @@ impl ComputeSize for Tuple<'_> {
         let axis_count = *args;
         let Ok(value_3) = transforms::to_u64(axis_count);
 
-        Ok(value_3.saturating_mul(F2Dot14::RAW_BYTE_LEN))
+        Ok(value_3.within_limits_multiply(F2Dot14::RAW_BYTE_LEN))
     }
 }
 
@@ -302,21 +302,21 @@ impl<'a> DeltaSetIndexMapFormat0<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(EntryFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(EntryFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn map_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -326,7 +326,7 @@ impl<'a> DeltaSetIndexMapFormat0<'a> {
         let Ok(previous) = self.map_count_byte_range();
         let start = previous.end;
         let Ok(map_size) = EntryFormat::map_size(entry_format, map_count);
-        let end = start.saturating_add(map_size.saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(map_size.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -440,21 +440,21 @@ impl<'a> DeltaSetIndexMapFormat1<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(EntryFormat::RAW_BYTE_LEN);
+        let end = start.within_limits_add(EntryFormat::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn map_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -464,7 +464,7 @@ impl<'a> DeltaSetIndexMapFormat1<'a> {
         let Ok(previous) = self.map_count_byte_range();
         let start = previous.end;
         let Ok(map_size) = EntryFormat::map_size(entry_format, map_count);
-        let end = start.saturating_add(map_size.saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(map_size.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -949,14 +949,14 @@ impl<'a> VariationRegionList<'a> {
 
     pub fn axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn region_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -968,7 +968,7 @@ impl<'a> VariationRegionList<'a> {
 
         let Ok(axis_count) = self.axis_count();
         let Ok(size_or_zero) = transforms::size_or_zero(<VariationRegion as ComputeSize>::compute_size(&axis_count));
-        let end = start.saturating_add(value_16.saturating_mul(
+        let end = start.within_limits_add(value_16.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -1043,7 +1043,7 @@ impl ComputeSize for VariationRegion<'_> {
         let axis_count = *args;
         let Ok(value_19) = transforms::to_u64(axis_count);
 
-        Ok(value_19.saturating_mul(RegionAxisCoordinates::RAW_BYTE_LEN))
+        Ok(value_19.within_limits_multiply(RegionAxisCoordinates::RAW_BYTE_LEN))
     }
 }
 
@@ -1224,21 +1224,21 @@ impl<'a> ItemVariationStore<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn variation_region_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn item_variation_data_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.variation_region_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1248,8 +1248,8 @@ impl<'a> ItemVariationStore<'a> {
         let start = previous.end;
         let Ok(value_26) = transforms::to_u64(item_variation_data_count);
 
-        let end = start.saturating_add(value_26
-                .saturating_mul(Offset32::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_26
+                .within_limits_multiply(Offset32::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1368,21 +1368,21 @@ impl<'a> ItemVariationData<'a> {
 
     pub fn item_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn word_delta_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.item_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn region_index_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.word_delta_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1393,7 +1393,7 @@ impl<'a> ItemVariationData<'a> {
         let Ok(value_29) = transforms::to_u64(region_index_count);
 
         let end =
-            start.saturating_add(value_29.saturating_mul(u16::RAW_BYTE_LEN));
+            start.within_limits_add(value_29.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -1403,8 +1403,8 @@ impl<'a> ItemVariationData<'a> {
         let Ok(region_index_count) = self.region_index_count();
         let Ok(previous) = self.region_indexes_byte_range();
         let start = previous.end;
-        let end = start.saturating_add((ItemVariationData::delta_sets_len(item_count, word_delta_count, region_index_count))
-                .saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add((ItemVariationData::delta_sets_len(item_count, word_delta_count, region_index_count))
+                .within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

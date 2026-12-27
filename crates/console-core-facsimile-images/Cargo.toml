@@ -10,6 +10,7 @@ name = "console_core_facsimile_images"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }

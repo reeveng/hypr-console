@@ -50,6 +50,7 @@
 //! asked about, which is what that rule was for, and a stream that is not a
 //! screen still gets a plain line per finished item and no redrawing at all.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u16};
 
@@ -166,20 +167,20 @@ pub fn room(many: u32) -> Result<u32, Never> {
 
   Ok(
     ROOM
-      .saturating_sub(widest_2)
-      .saturating_sub(CELLS)
-      .saturating_sub(AROUND),
+      .within_limits_subtract(widest_2)
+      .within_limits_subtract(CELLS)
+      .within_limits_subtract(AROUND),
   )
 }
 
 pub fn truncate(said: &str, room: u32) -> Result<String, Never> {
   let Ok(long) = fitted::<_, u32>(said.chars().count());
-  let over = long.saturating_sub(room);
+  let over = long.within_limits_subtract(room);
 
   Ok(match over {
     0 => said.to_string(),
     over_2 => {
-      let Ok(past) = index(over_2.saturating_add(1));
+      let Ok(past) = index(over_2.within_limits_add(1));
       let tail: String = said.chars().skip(past).collect();
 
       format!("…{tail}")
@@ -192,10 +193,10 @@ pub fn line(far: Progress, said: &str, into: u16) -> Result<String, Never> {
   let Ok(caption_width) = room(far.many);
   let Ok(caption) = truncate(said, caption_width);
   let full = match std::num::NonZeroU32::new(u32::from(WHOLE)) {
-    Some(whole) => u32::from(into.min(WHOLE)).saturating_mul(CELLS) / whole,
+    Some(whole) => u32::from(into.min(WHOLE)).within_limits_multiply(CELLS) / whole,
     None => NONE_OF_IT,
   };
-  let empty = CELLS.saturating_sub(full);
+  let empty = CELLS.within_limits_subtract(full);
   let Ok(padding) = index(caption_width);
   let Ok(filled_cells) = index(full);
   let Ok(empty_cells) = index(empty);
@@ -267,7 +268,7 @@ impl Bar {
   }
 
   pub fn on(&mut self, doing: &str) -> Result<(), Never> {
-    self.at = self.at.saturating_add(1);
+    self.at = self.at.within_limits_add(1);
     self.into = 0;
     self.doing = doing.to_string();
     self.now = String::new();
@@ -276,7 +277,7 @@ impl Bar {
   }
 
   pub fn onto(&mut self, doing: &str, into: u16) -> Result<(), Never> {
-    self.at = self.at.saturating_add(1);
+    self.at = self.at.within_limits_add(1);
     self.into = into.min(WHOLE);
     self.doing = doing.to_string();
     self.now = String::new();

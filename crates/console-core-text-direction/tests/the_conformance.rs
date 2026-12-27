@@ -14,6 +14,7 @@
 //! `reorder_visual` over the line's levels, and the two have to agree on every character, the
 //! removed ones as well.
 
+use console_core_iteration::reject::*;
 use std::num::ParseIntError;
 
 use console_core_never::Never;
@@ -400,7 +401,7 @@ fn by_class_at(line: u32, said: &str, wanted: &Shown) -> Result<Vec<Case>, Readi
   Ok(
     ASKED
       .iter()
-      .filter(|asked| bitset & asked.bit != 0)
+      .reject(|asked| bitset & asked.bit == 0)
       .map(|asked| Case {
         line,
         text: text.clone(),
@@ -508,7 +509,7 @@ fn seen(case: &Case) -> Result<Seen, Error> {
     .collect();
   let each: Vec<Level> = characters
     .iter()
-    .filter_map(|character| match level_at(&levels, character.start) {
+    .flat_map(|character| match level_at(&levels, character.start) {
       Ok(level) => level,
     })
     .collect();
@@ -538,7 +539,7 @@ fn walked(
   for run in runs {
     let inside = characters
       .iter()
-      .filter(|character| run.contains(&character.start))
+      .reject(|character| !run.contains(&character.start))
       .map(|character| character.number);
     let Ok(first) = level_at(levels, run.start);
 
@@ -565,7 +566,7 @@ fn shown(wanted: &Shown, each: &[Level], reordered: &[u32]) -> Result<Shown, Nev
   let order = reordered
     .iter()
     .copied()
-    .filter(|&number| match index(number) {
+    .reject(|&number| !match index(number) {
       Ok(at) => matches!(wanted.levels.get(at), Some(Some(_))),
     })
     .collect();
@@ -630,7 +631,7 @@ fn every_case_named_by_its_characters_comes_out_as_unicode_says() -> Result<(), 
 fn every_character_standing_for_a_class_has_that_class() -> Result<(), Error> {
   let misread: Vec<&'static str> = SAMPLES
     .iter()
-    .filter(|sample| match bidi_class(sample.character) {
+    .reject(|sample| !match bidi_class(sample.character) {
       Ok(class) => class != sample.class,
     })
     .map(|sample| sample.name)

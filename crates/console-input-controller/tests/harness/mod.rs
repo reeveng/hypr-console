@@ -4,6 +4,8 @@
 //! machine's either. Nothing inside the daemon is stood in for: what it
 //! decides, it decides.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeMap;
 use std::error::Error;
 
@@ -63,7 +65,7 @@ impl Plugged for Plug<'_> {
 
     plugged
       .into_iter()
-      .filter_map(|path| {
+      .flat_map(|path| {
         let Ok(found) = self.descriptor(&path);
         let descriptor = found?;
 
@@ -148,7 +150,7 @@ impl Did {
       self
         .commands
         .iter()
-        .filter_map(|arguments| arguments.first())
+        .flat_map(|arguments| arguments.first())
         .map(|program| {
           program
             .rsplit_once('/')
@@ -164,7 +166,7 @@ impl Did {
       self
         .written
         .iter()
-        .filter(|out| out.kind == kind && out.code == code)
+        .reject(|out| out.kind != kind || out.code != code)
         .map(|out| out.value)
         .collect(),
     )
@@ -176,7 +178,7 @@ impl Did {
     Ok(
       every
         .iter()
-        .fold(0, |sum, value| sum.saturating_add(*value)),
+        .fold(0, |sum, value| sum.within_limits_add(*value)),
     )
   }
 }
@@ -245,14 +247,7 @@ impl Daemon {
     let Ok(turned) = self.turning.turn(&mut plug, self.now);
 
     for what in turned {
-      match what {
-        Effect::Run(arguments) => self.did.commands.push(arguments),
-        Effect::Dispatch(action) => self.did.dispatches.push(action),
-        Effect::Frame(frame) => self.did.written.extend(frame),
-        Effect::Tell(said) => self.did.told.push(said),
-        Effect::Using(on) => self.did.using.push(on),
-        Effect::Reconnected(back) => self.did.reconnected.push(back),
-      }
+      let Ok(()) = self.record(what);
     }
 
     let Ok(wake) = self.turning.wake();
@@ -261,6 +256,19 @@ impl Daemon {
       Wake::Within(seconds) => seconds.min(POLL),
       Wake::OnInput => POLL,
     };
+
+    Ok(())
+  }
+
+  fn record(&mut self, what: Effect) -> Result<(), Never> {
+    match what {
+      Effect::Run(arguments) => self.did.commands.push(arguments),
+      Effect::Dispatch(action) => self.did.dispatches.push(action),
+      Effect::Frame(frame) => self.did.written.extend(frame),
+      Effect::Tell(said) => self.did.told.push(said),
+      Effect::Using(on) => self.did.using.push(on),
+      Effect::Reconnected(back) => self.did.reconnected.push(back),
+    }
 
     Ok(())
   }

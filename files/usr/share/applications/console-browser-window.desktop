@@ -12,4 +12,4 @@ Actions=new-private-window;
 
 [Desktop Action new-private-window]
 Name=Open a New Private Window
-Exec=/usr/local/bin/console-application-browser
+Exec=/usr/local/bin/console-application-browser --private

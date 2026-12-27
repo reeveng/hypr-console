@@ -1,6 +1,6 @@
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32, wrapped};
-use console_core_paths::SaturateCast;
+use console_core_paths::WithinLimitsConvert;
 
 pub type FDot6 = i32;
 pub type FDot8 = i32;
@@ -86,7 +86,7 @@ pub mod fdot16 {
   pub const ONE: FDot16 = 1 << 16;
 
   pub fn from_f32(PixelCoordinate(position): PixelCoordinate) -> Result<FDot16, Never> {
-    Ok(i32::saturate_from(position * 65_536.0))
+    Ok(i32::within_limits_from(position * 65_536.0))
   }
 
   pub fn floor_to_i32(x: FDot16) -> Result<i32, Never> {

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::super::*;
 use crate::flowchart::{
     FLOWCHART_FIXED_LABEL_WRAP_WIDTH, FlowchartClusterThemeEmission,
@@ -294,10 +296,10 @@ pub(in crate::svg::parity::flowchart) fn render_swimlane_cluster(
             ctx.model
                 .subgraphs
                 .iter()
-                .filter(|subgraph_4| ctx.model.collapsed_replacement(&subgraph_4.id).is_none())
-                .filter_map(|subgraph_5| ctx.model.subgraph_color_ordinal(&subgraph_5.id))
+                .reject(|subgraph_4| ctx.model.collapsed_replacement(&subgraph_4.id).is_some())
+                .flat_map(|subgraph_5| ctx.model.subgraph_color_ordinal(&subgraph_5.id))
                 .max()
-                .map_or(0, |ordinal| ordinal.saturating_add(1))
+                .map_or(0, |ordinal| ordinal.within_limits_add(1))
                 % palette_len
         })
     });

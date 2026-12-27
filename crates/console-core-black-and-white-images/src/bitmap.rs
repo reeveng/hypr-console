@@ -1,5 +1,6 @@
 //! Pixels held one to a byte, with every question about a place outside them answered white.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
@@ -122,8 +123,8 @@ impl Bitmap {
     Ok(match within {
       (true, true) => Some(
         u64::from(at.y)
-          .saturating_mul(u64::from(self.size.width))
-          .saturating_add(u64::from(at.x)),
+          .within_limits_multiply(u64::from(self.size.width))
+          .within_limits_add(u64::from(at.x)),
       ),
       (false, _) | (_, false) => None,
     })
@@ -173,11 +174,11 @@ impl Bitmap {
   pub(crate) fn repeat_above(&mut self, y: u32) -> Result<(), Never> {
     match y.checked_sub(1) {
       Some(above) => {
-        let Ok(from) = index(u64::from(above).saturating_mul(u64::from(self.size.width)));
+        let Ok(from) = index(u64::from(above).within_limits_multiply(u64::from(self.size.width)));
         let Ok(width) = index(self.size.width);
         let copied = self
           .pixels
-          .get(from..from.saturating_add(width))
+          .get(from..from.within_limits_add(width))
           .map(<[u8]>::to_vec);
         let Ok(row) = self.row_mut(y);
 
@@ -212,7 +213,7 @@ impl Bitmap {
 
     for (source, source_y) in other.pixels.chunks_exact(width.max(1)).zip(0u32..) {
       let Ok(taken) = fitted::<_, i32>(source_y);
-      let target = match u32::try_from(at.y.saturating_add(taken)) {
+      let target = match u32::try_from(at.y.within_limits_add(taken)) {
         Ok(row) => row,
         Err(_above) => continue,
       };
@@ -228,10 +229,10 @@ impl Bitmap {
   }
 
   fn row_mut(&mut self, y: u32) -> Result<Option<&mut [u8]>, Never> {
-    let Ok(from) = index(u64::from(y).saturating_mul(u64::from(self.size.width)));
+    let Ok(from) = index(u64::from(y).within_limits_multiply(u64::from(self.size.width)));
     let Ok(width) = index(self.size.width);
 
-    Ok(self.pixels.get_mut(from..from.saturating_add(width)))
+    Ok(self.pixels.get_mut(from..from.within_limits_add(width)))
   }
 
   pub(crate) fn emit(&self, decoder: &mut impl Decoder) -> Result<(), Never> {
@@ -282,7 +283,7 @@ fn emit_chunk(
       let Ok(this) = color_of(*first);
 
       match Equality::from(this == color) {
-        Equality::Equal => Ok(Some((color, count.saturating_add(1)))),
+        Equality::Equal => Ok(Some((color, count.within_limits_add(1)))),
         Equality::Unequal => {
           decoder.push_pixel_chunk(color, count)?;
 
@@ -334,9 +335,9 @@ struct Span {
 impl Span {
   fn between(widths: Widths, at: i32) -> Result<Span, Never> {
     let start = i64::from(at).max(0);
-    let from = start.saturating_sub(i64::from(at));
-    let room = i64::from(widths.destination).saturating_sub(start);
-    let left = i64::from(widths.source).saturating_sub(from);
+    let from = start.within_limits_subtract(i64::from(at));
+    let room = i64::from(widths.destination).within_limits_subtract(start);
+    let left = i64::from(widths.source).within_limits_subtract(from);
     let Ok(destination) = fitted::<_, u32>(start);
     let Ok(source) = fitted::<_, u32>(from);
     let Ok(length) = fitted::<_, u32>(room.min(left).max(0));

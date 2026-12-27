@@ -62,6 +62,7 @@
 //! and the pairing says it wanted a PIN rather than going ahead with a guessable
 //! one.
 
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::process::ExitCode;
 
@@ -71,7 +72,7 @@ use console_bluetooth_client::objects::{self, Objects};
 use console_bluetooth_pairing_agent::agent::{self, Pins};
 use console_bluetooth_pairing_agent::calls::{self, Calls};
 use console_bluetooth_pairing_agent::cards;
-use console_bluetooth_pairing_agent::command::{self, Action, Once};
+use console_bluetooth_client::command::{self, Action, Once};
 use console_bluetooth_pairing_agent::errors::Error;
 use console_bluetooth_pairing_agent::introduction::{
   self, Effect, Input, Introduction, Method, Outcome, Request, State,
@@ -84,7 +85,7 @@ use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 use console_core_randomness::{Randomness, SystemRandomness};
 use console_core_state_machine::{Machine, Transition};
-use console_notifications::saying::journal;
+use console_notifications_client::saying::journal;
 use console_waiting::{Ready, Schedule, until_handed};
 
 const AGENT: &str = "/console/bluetooth/agent";
@@ -339,7 +340,7 @@ fn search(mut bus: Bus) -> Result<Outcome, Never> {
   let radios: Vec<String> = objects
     .adapters
     .iter()
-    .filter(|radio| radio.power == Power::On)
+    .reject(|radio| radio.power != Power::On)
     .map(|radio| radio.path.clone())
     .collect();
 
@@ -379,11 +380,11 @@ fn search(mut bus: Bus) -> Result<Outcome, Never> {
 
 fn said_wrong(error: &Error) -> Result<ExitCode, Never> {
   let card = cards::card(error)?;
-  let Ok(written) = cards::written(&card);
+  let Ok(written) = console_bluetooth_client::cards::written(&card);
 
   eprintln!("{written}");
 
-  let Ok(()) = console_notifications::LocalNotifications::run(journal(&error.to_string()));
+  let Ok(()) = console_notifications_client::LocalNotifications::run(journal(&error.to_string()));
 
   Ok(ExitCode::from(1))
 }

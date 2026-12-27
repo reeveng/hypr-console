@@ -114,6 +114,7 @@ impl Iterator for Lexer<'_> {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::{HALF_ARROW_TYPES, Lexer, Tok};
 
     #[test]
@@ -127,7 +128,7 @@ mod tests {
                     .map(|event| event.expect("comment or statement token").1)
                     .collect();
                 assert_eq!(
-                    tokens.iter().filter(|t| matches!(t, Tok::Newline)).count(),
+                    tokens.iter().reject(|t| !matches!(t, Tok::Newline)).count(),
                     3,
                     "{input:?}"
                 );
@@ -223,7 +224,7 @@ mod tests {
             ] {
                 let signal_types: Vec<_> = Lexer::new(&input)
                     .map(|event| event.expect("sequence token").1)
-                    .filter_map(|token| match token {
+                    .flat_map(|token| match token {
                         Tok::SignalType(signal_type) => Some(signal_type),
                         _ => None,
                     })

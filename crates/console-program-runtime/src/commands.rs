@@ -9,7 +9,7 @@
 //! before reporting a successful launch, without needing a later command.
 
 use alloc::string::String;
-use alloc::vec::Vec;
+use console_program_contract::message_storage::Words;
 
 use console_core_never::Never;
 use console_program_contract::{Answer, Command, Executable, ExitStatus};
@@ -17,9 +17,9 @@ use console_program_contract::{Answer, Command, Executable, ExitStatus};
 use crate::Effect;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Invocation<Executable> {
+pub struct Invocation<Executable, Arguments = Words> {
   pub program: Executable,
-  pub arguments: Vec<String>,
+  pub arguments: Arguments,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub trait Reporter {
 
 pub type Report<'a> = &'a mut dyn Reporter;
 
-pub trait Platform {
+pub trait Platform<Arguments = Words> {
   type Executable;
   type Error;
 
@@ -82,24 +82,27 @@ pub trait Platform {
 
   fn run(
     &mut self,
-    invocation: &Invocation<Self::Executable>,
+    invocation: &Invocation<Self::Executable, Arguments>,
     streams: Streams,
     report: Option<Report<'_>>,
   ) -> Result<Completion, Self::Error>;
 
   fn spawn(
     &mut self,
-    invocation: &Invocation<Self::Executable>,
+    invocation: &Invocation<Self::Executable, Arguments>,
     streams: Streams,
     launch: Launch,
   ) -> Result<(), Self::Error>;
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn resolve<CommandPlatform: Platform>(
-  command: &Command,
-) -> impl Effect<Invocation<CommandPlatform::Executable>, CommandPlatform::Error, CommandPlatform>
-{
+pub fn resolve<Arguments: Clone, CommandPlatform: Platform<Arguments>>(
+  command: &Command<Arguments>,
+) -> impl Effect<
+  Invocation<CommandPlatform::Executable, Arguments>,
+  CommandPlatform::Error,
+  CommandPlatform,
+> {
   move |platform: &mut CommandPlatform| {
     let program = platform.resolve(command.program)?;
 
@@ -111,19 +114,19 @@ pub fn resolve<CommandPlatform: Platform>(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn run<CommandPlatform: Platform>(
-  command: &Command,
+pub fn run<Arguments: Clone, CommandPlatform: Platform<Arguments>>(
+  command: &Command<Arguments>,
   streams: Streams,
-) -> impl Effect<Answer, CommandPlatform::Error, CommandPlatform> {
+) -> impl Effect<Answer<Arguments>, CommandPlatform::Error, CommandPlatform> {
   run_reporting(command, streams, None)
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn run_reporting<CommandPlatform: Platform>(
-  command: &Command,
+pub fn run_reporting<Arguments: Clone, CommandPlatform: Platform<Arguments>>(
+  command: &Command<Arguments>,
   streams: Streams,
   report: Option<Report<'_>>,
-) -> impl Effect<Answer, CommandPlatform::Error, CommandPlatform> {
+) -> impl Effect<Answer<Arguments>, CommandPlatform::Error, CommandPlatform> {
   move |platform: &mut CommandPlatform| {
     let invocation = resolve(command).run(platform)?;
     let completion = run_invocation(&invocation, streams, report).run(platform)?;
@@ -139,8 +142,8 @@ pub fn run_reporting<CommandPlatform: Platform>(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn run_invocation<CommandPlatform: Platform>(
-  invocation: &Invocation<CommandPlatform::Executable>,
+pub fn run_invocation<Arguments, CommandPlatform: Platform<Arguments>>(
+  invocation: &Invocation<CommandPlatform::Executable, Arguments>,
   streams: Streams,
   report: Option<Report<'_>>,
 ) -> impl Effect<Completion, CommandPlatform::Error, CommandPlatform> {
@@ -148,8 +151,8 @@ pub fn run_invocation<CommandPlatform: Platform>(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn spawn<CommandPlatform: Platform>(
-  command: &Command,
+pub fn spawn<Arguments: Clone, CommandPlatform: Platform<Arguments>>(
+  command: &Command<Arguments>,
   streams: Streams,
   launch: Launch,
 ) -> impl Effect<(), CommandPlatform::Error, CommandPlatform> {
@@ -161,10 +164,22 @@ pub fn spawn<CommandPlatform: Platform>(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn spawn_invocation<CommandPlatform: Platform>(
-  invocation: &Invocation<CommandPlatform::Executable>,
+pub fn spawn_invocation<Arguments, CommandPlatform: Platform<Arguments>>(
+  invocation: &Invocation<CommandPlatform::Executable, Arguments>,
   streams: Streams,
   launch: Launch,
 ) -> impl Effect<(), CommandPlatform::Error, CommandPlatform> {
   move |platform: &mut CommandPlatform| platform.spawn(invocation, streams, launch)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn run_command_output<CommandPlatform: Platform>(
+  command: &Command,
+) -> impl Effect<String, Never, CommandPlatform> {
+  move |platform: &mut CommandPlatform| {
+    Ok(match run(command, Streams::COLLECT).run(platform) {
+      Ok(answer) => String::from(answer.output.trim()),
+      Err(_would_not_start) => String::new(),
+    })
+  }
 }

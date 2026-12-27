@@ -16,11 +16,12 @@ mod option_presence;
 mod pattern_cases;
 mod type_sources;
 
-use clippy_utils::diagnostics::{span_lint_and_help, span_lint_and_then};
+use clippy_utils::diagnostics::{span_lint_and_help, span_lint_and_then, span_lint_hir_and_then};
 use clippy_utils::source::{indent_of, reindent_multiline};
 use clippy_utils::{is_in_const_context, sym};
 use rustc_hir::attrs::AttributeKind;
-use rustc_hir::def::Res;
+use rustc_hir::def_id::LocalDefId;
+use rustc_hir::def::{CtorKind, CtorOf, DefKind, Res};
 use rustc_hir::{
     Arm, Attribute, BinOpKind, Expr, ExprKind, HirId, ItemKind, LetExpr, MatchSource, Node, UnOp,
 };
@@ -55,11 +56,13 @@ dylint_linting::impl_late_lint! {
     "use an enum match for a binary decision",
     Explicit019NoIf {
         replacements: HashMap::new(),
+        conversions: HashMap::new(),
     }
 }
 
 pub struct Explicit019NoIf {
     replacements: HashMap<HirId, Vec<Span>>,
+    conversions: HashMap<LocalDefId, Option<(HirId, Span)>>,
 }
 
 const OK: &str = "::core::result::Result::Ok(_)";
@@ -571,8 +574,80 @@ impl Explicit019NoIf {
     }
 }
 
+// A direct conversion followed by a second set of names hides the decision.
+// Leave public boundary types, payloads, and arms that do work alone.
+fn private_conversion(cx: &LateContext<'_>, input: &Expr<'_>) -> Option<LocalDefId> {
+    let ExprKind::Call(callee, [argument]) = input.kind else {
+        return None;
+    };
+    let types = cx.typeck_results();
+    let rustc_middle::ty::FnDef(method, _) = *types.expr_ty(callee).kind() else {
+        return None;
+    };
+    if !types.expr_ty(argument).is_bool()
+        || cx.tcx.trait_of_assoc(method) != Some(cx.tcx.get_diagnostic_item(sym::From)?)
+    {
+        return None;
+    }
+    let source = types.expr_ty(input).ty_adt_def()?;
+    let id = source.did().as_local()?;
+    (source.is_enum()
+        && !cx.tcx.visibility(source.did()).is_public()
+        && source.variants().len() == 2
+        && source.variants().iter().all(|variant| variant.fields.is_empty()))
+    .then_some(id)
+}
+
+fn renaming(cx: &LateContext<'_>, input: &Expr<'_>) -> Option<(HirId, Span)> {
+    let Node::Expr(parent) = cx.tcx.parent_hir_node(input.hir_id) else {
+        return None;
+    };
+    let ExprKind::Match(scrutinee, [first, second], MatchSource::Normal) = parent.kind else {
+        return None;
+    };
+    let types = cx.typeck_results();
+    if input.hir_id != scrutinee.hir_id
+        || parent.span.from_expansion()
+        || types.expr_ty(input) == types.expr_ty(parent)
+    {
+        return None;
+    }
+    [first, second].iter().all(|arm| {
+        let ExprKind::Path(ref path) = arm.body.kind else {
+            return false;
+        };
+        arm.guard.is_none()
+            && matches!(
+                cx.qpath_res(path, arm.body.hir_id),
+                Res::Def(DefKind::Ctor(CtorOf::Variant, CtorKind::Const), _)
+            )
+    }).then_some((parent.hir_id, parent.span))
+}
+
 impl<'tcx> LateLintPass<'tcx> for Explicit019NoIf {
+    fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
+        for (id, span) in self.conversions.values().flatten() {
+            span_lint_hir_and_then(
+                cx,
+                EXPLICIT019_NO_IF,
+                *id,
+                *span,
+                "this match only renames the outcomes of a boolean conversion",
+                |diagnostic| {
+                    diagnostic.help("return the domain outcome directly where the decision is made");
+                },
+            );
+        }
+    }
+
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        // A conversion used in multiple places may be a shared domain decision.
+        if let Some(id) = private_conversion(cx, expr) {
+            self.conversions
+                .entry(id)
+                .and_modify(|candidate| *candidate = None)
+                .or_insert_with(|| renaming(cx, expr));
+        }
         // A `while` desugars to an `if` no one wrote, and a macro's `if` is
         // the macro author's; what is linted is what someone typed here.
         if expr.span.from_expansion() {

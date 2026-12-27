@@ -18,20 +18,18 @@ name = "books-catalog"
 path = "src/bin/books-catalog.rs"
 
 [dependencies]
-console-operating-system-process-supervision-local.workspace = true
-console-operating-system-processor-budget-local.workspace = true
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-application-books-annotations = { path = "../console-application-books-annotations" }
 console-application-books-library = { path = "../console-application-books-library" }
 console-application-books-reading = { path = "../console-application-books-reading" }
 console-core-time.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-file-names.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-color.workspace = true
 console-core-fonts.workspace = true
-console-core-words.workspace = true
-console-defaults.workspace = true
 console-core-external-programs.workspace = true
 console-core-geometry = { workspace = true, features = ["std"] }
 console-core-logging = { workspace = true, features = ["std"] }
@@ -39,7 +37,7 @@ console-core-arguments.workspace = true
 console-core-never.workspace = true
 console-core-electronic-publication-files.workspace = true
 console-core-markup-tokens.workspace = true
-console-events.workspace = true
+console-events-client.workspace = true
 console-program-contract.workspace = true
 console-core-number-conversion.workspace = true
 console-core-internal-programs.workspace = true
@@ -49,7 +47,7 @@ console-core-portable-document-rasterizer.workspace = true
 console-core-portable-document-text.workspace = true
 console-core-state-machine.workspace = true
 console-core-zip-files.workspace = true
-console-input-keyboard = { path = "../console-input-keyboard", default-features = false }
+console-input-keyboard-client.workspace = true
 console-input-text.workspace = true
 console-panel-user-interface.workspace = true
 console-pictures.workspace = true

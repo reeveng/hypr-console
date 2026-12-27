@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::config::{config_bool, config_f64_css_px as config_f64};
 use crate::model::{
     XyChartDiagramLayout, XyChartDrawableElem, XyChartPathData, XyChartRectData, XyChartTextData,
@@ -390,7 +392,7 @@ fn calculate_legend_space(
 
     let titles = plots
         .iter()
-        .filter_map(|(_, plot)| plot.title.clone())
+        .flat_map(|(_, plot)| plot.title.clone())
         .collect::<Vec<_>>();
     let text_dimension = max_text_dimension(
         &titles,
@@ -406,7 +408,7 @@ fn calculate_legend_space(
         chart_config.legend_padding * 2.0 + marker_size + marker_spacing + text_dimension.width;
     let height = chart_config.legend_padding * 2.0
         + plots.len() as f64 * chart_config.legend_font_size
-        + plots.len().saturating_sub(1) as f64 * item_spacing;
+        + plots.len().within_limits_subtract(1) as f64 * item_spacing;
 
     if width <= available_space.width && height <= available_space.height {
         Dimension { width, height }
@@ -1359,7 +1361,7 @@ enum AxisLabelDimensionRef {
 #[must_use]
 fn line_path(points: &[(f64, f64)]) -> Option<String> {
     let (first, rest) = points.split_first()?;
-    let mut out = String::with_capacity(points.len().saturating_mul(24).max(24));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(24).max(24));
     let _ = write!(&mut out, "M{},{}", first.0, first.1);
 
     match rest {
@@ -1439,11 +1441,11 @@ pub(crate) fn layout_xychart_diagram_typed(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         }) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => "",
@@ -1467,7 +1469,7 @@ pub(crate) fn layout_xychart_diagram_typed(
         chart_cfg.show_title && !title.is_empty() && title_height <= available_height;
 
     let mut drawables: Vec<XyChartDrawableElem> =
-        Vec::with_capacity(model.plots.len().saturating_mul(2).saturating_add(4));
+        Vec::with_capacity(model.plots.len().within_limits_multiply(2).within_limits_add(4));
 
     let (x_axis_kind, x_axis_title) = match &model.x_axis {
         XyChartAxisModel::Band { title: title_2, categories } => (
@@ -1541,7 +1543,7 @@ pub(crate) fn layout_xychart_diagram_typed(
             .plots
             .iter()
             .enumerate()
-            .filter(|(_, plot)| plot.title.as_deref().is_some_and(|title_6| !title_6.is_empty()))
+            .reject(|(_, plot)| !plot.title.as_deref().is_some_and(|title_6| !title_6.is_empty()))
             .collect::<Vec<_>>()
     } else {
         Vec::new()
@@ -1836,7 +1838,7 @@ pub(crate) fn layout_xychart_diagram_typed(
                                 let labels = points
                                     .iter()
                                     .enumerate()
-                                    .filter_map(|(idx, (px, py))| {
+                                    .flat_map(|(idx, (px, py))| {
                                         let label = plot.point_labels.get(idx)?;
 
                                         if label.is_empty() {
@@ -1967,7 +1969,7 @@ pub(crate) fn rect_data_labels<'a>(
     let items = data
         .iter()
         .enumerate()
-        .filter_map(|(item, rect)| {
+        .flat_map(|(item, rect)| {
             let label = labels.get(item)?;
             (rect.width > 0.0 && rect.height > 0.0).then_some(XyChartRectDataLabel {
                 rect,

@@ -16,6 +16,7 @@
 //! every pixel's red, green and blue are the same. A screenshot of a page is
 //! often both, and is a third of the bytes before anything is deflated.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 
@@ -96,7 +97,7 @@ pub(crate) fn painted(
 
   for pass in passes {
     let Ok(length) = filters::row_length(&read.header, pass.size.width);
-    let Ok(taken) = index(u64::from(pass.size.height).saturating_mul(length.saturating_add(1)));
+    let Ok(taken) = index(u64::from(pass.size.height).within_limits_multiply(length.within_limits_add(1)));
 
     let (rows, after) = match core::mem::take(&mut rest).split_at_mut_checked(taken) {
       Some(split) => split,
@@ -127,21 +128,21 @@ fn drawn(
     height,
   };
   let encoded_stride =
-    i64::try_from(encoded_width.saturating_add(1)).map_err(|_| PngError::Corrupt)?;
+    i64::try_from(encoded_width.within_limits_add(1)).map_err(|_| PngError::Corrupt)?;
   let encoded = RowLayout::new(encoded_size, 1, encoded_stride)
     .and_then(|layout| layout.rows(rows))
     .map_err(|_| PngError::Truncated)?;
 
-  let line = u64::from(read.header.size.width).saturating_mul(RGBA);
+  let line = u64::from(read.header.size.width).within_limits_multiply(RGBA);
   let output_size = Size {
     width: line,
     height,
   };
-  let output_stride = i64::try_from(line.saturating_mul(u64::from(pass.step.height)))
+  let output_stride = i64::try_from(line.within_limits_multiply(u64::from(pass.step.height)))
     .map_err(|_| PngError::Corrupt)?;
   let layout = match RowLayout::new(
     output_size,
-    line.saturating_mul(u64::from(pass.from.y)),
+    line.within_limits_multiply(u64::from(pass.from.y)),
     output_stride,
   ) {
     Ok(layout) => layout,
@@ -339,7 +340,7 @@ fn scaled(sample: u16, depth: u32) -> Result<u8, Never> {
     4 => sample.wrapping_mul(0x11),
     16 => {
       let Ok(rounded) =
-        fitted::<u32, u16>(u32::from(sample).saturating_add(128).wrapping_div(257));
+        fitted::<u32, u16>(u32::from(sample).within_limits_add(128).wrapping_div(257));
 
       rounded
     }

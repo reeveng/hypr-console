@@ -1,5 +1,7 @@
 //! Pointer constraint lifetime and movement through the intersection of input regions.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::super::Axis;
 use alloc::vec::Vec;
 use console_core_geometry::{Bounds, Containment, LineSegment, Point, Rectangle};
@@ -214,7 +216,7 @@ impl Area<'_> {
         self.bounds.y1,
       ),
     };
-    let target = end.clamp(lower, upper.saturating_sub(1));
+    let target = end.clamp(lower, upper.within_limits_subtract(1));
     let direction = target.cmp(&start);
     let adjust = match direction {
       Ordering::Equal => return Ok(start),
@@ -236,8 +238,8 @@ impl Area<'_> {
         Axis::Vertical => (edges.x0..edges.x1, [edges.y0, edges.y1]),
       };
 
-      'boundary: for boundary in boundaries.into_iter().filter(|_| span.contains(&across)) {
-        let edge = boundary.saturating_sub(adjust);
+      'boundary: for boundary in boundaries.into_iter().reject(|_| !span.contains(&across)) {
+        let edge = boundary.within_limits_subtract(adjust);
         let crossing = match direction {
           Ordering::Greater => (start < edge && edge <= limit).then_some(edge),
           Ordering::Less => (limit <= edge && edge < start).then_some(edge),
@@ -251,8 +253,8 @@ impl Area<'_> {
         let Ok(containment) = self.contains(candidate);
 
         match (direction, containment) {
-          (Ordering::Greater, Containment::Outside) => limit = edge.saturating_sub(1),
-          (Ordering::Less, Containment::Outside) => limit = edge.saturating_add(1),
+          (Ordering::Greater, Containment::Outside) => limit = edge.within_limits_subtract(1),
+          (Ordering::Less, Containment::Outside) => limit = edge.within_limits_add(1),
           (Ordering::Equal, Containment::Outside) | (_, Containment::Inside) => {}
         }
       }

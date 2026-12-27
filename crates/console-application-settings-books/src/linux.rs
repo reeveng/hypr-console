@@ -1,5 +1,5 @@
 use crate::Books;
-use console_application_books::appearance::{Appearance, ColorRole, Paint, Typeface};
+use console_panel_user_interface::reading::appearance::{Appearance, ColorRole, Paint, Typeface};
 use console_application_settings_controls::Linux;
 use console_core_never::Never;
 

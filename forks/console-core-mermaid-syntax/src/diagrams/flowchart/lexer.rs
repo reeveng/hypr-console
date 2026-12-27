@@ -2353,7 +2353,7 @@ mod tests {
                 .expect("repeated slanted labels must tokenize");
             let labels = tokens
                 .iter()
-                .filter_map(|(start, token, end)| match token {
+                .flat_map(|(start, token, end)| match token {
                     Tok::NodeLabel(label) => Some((*start, label, *end)),
                     _ => None,
                 })
@@ -2451,7 +2451,7 @@ mod tests {
                     .expect("multiline labels must tokenize");
                 let labels = tokens
                     .iter()
-                    .filter_map(|(start, token, end)| match token {
+                    .flat_map(|(start, token, end)| match token {
                         Tok::NodeLabel(label) => Some((*start, label, *end)),
                         _ => None,
                     })

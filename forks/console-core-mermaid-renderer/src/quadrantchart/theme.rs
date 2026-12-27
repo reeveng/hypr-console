@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -168,7 +170,7 @@ impl QuadrantChartPointThemePlan {
             .collect::<Vec<_>>();
         let unowned_point_count = radius_has_higher_priority_owner
             .iter()
-            .filter(|owned| !**owned)
+            .reject(|owned| **owned)
             .count();
 
         let mut has_ordinal_series_rules = false;
@@ -824,21 +826,21 @@ impl QuadrantChartPointThemeReceipt {
     fn record_text(&mut self, role: QuadrantChartTextRole, text: &str) {
         match role {
             QuadrantChartTextRole::Quadrant => {
-                self.emitted_text.quadrants = self.emitted_text.quadrants.saturating_add(1);
+                self.emitted_text.quadrants = self.emitted_text.quadrants.within_limits_add(1);
             }
             QuadrantChartTextRole::Point => {
-                self.emitted_text.points = self.emitted_text.points.saturating_add(1);
+                self.emitted_text.points = self.emitted_text.points.within_limits_add(1);
             }
             QuadrantChartTextRole::AxisLabel => {
-                self.emitted_text.axis_labels = self.emitted_text.axis_labels.saturating_add(1);
+                self.emitted_text.axis_labels = self.emitted_text.axis_labels.within_limits_add(1);
             }
             QuadrantChartTextRole::Title => {
-                self.emitted_text.titles = self.emitted_text.titles.saturating_add(1);
+                self.emitted_text.titles = self.emitted_text.titles.within_limits_add(1);
             }
         }
 
         if !text.trim().is_empty() {
-            self.visible_text_count = self.visible_text_count.saturating_add(1);
+            self.visible_text_count = self.visible_text_count.within_limits_add(1);
         }
     }
 
@@ -869,7 +871,7 @@ impl QuadrantChartPointThemeReceipt {
             return;
         }
 
-        self.next_point_index = self.next_point_index.saturating_add(1);
+        self.next_point_index = self.next_point_index.within_limits_add(1);
 
         let Some(expected) = self.expectations.get(point_index) else {
             self.attributes_match = false;

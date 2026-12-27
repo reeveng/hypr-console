@@ -29,6 +29,17 @@ pub fn capture_output() -> impl Effect<Output, io::Error, Command> {
   }
 }
 
+/// An interrupted probe gives no exit status. The enclosing wait still owns
+/// its original deadline and decides whether there is time for another probe.
+pub fn exit_observation(
+  observation: io::Result<Option<ExitStatus>>,
+) -> io::Result<Option<ExitStatus>> {
+  match observation {
+    Err(fault) if fault.kind() == io::ErrorKind::Interrupted => Ok(None),
+    result => result,
+  }
+}
+
 pub fn wait_child(child: &mut Child) -> io::Result<ExitStatus> {
   cfg_select! {
     unix => {

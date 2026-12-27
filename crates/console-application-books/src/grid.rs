@@ -11,6 +11,9 @@
 //! library scrolls a row at a time so the selected cover is always all
 //! there, which is the only promise a scrolled grid has to keep.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_geometry::{Point, Size};
 use std::num::NonZeroU32;
 
@@ -56,13 +59,13 @@ fn at_least_one(many: u32) -> Result<NonZeroU32, Never> {
 }
 
 pub fn layout(room: Size<u32>) -> Result<Grid, Never> {
-  let usable = room.width.saturating_sub(MARGIN.saturating_mul(2));
-  let Ok(columns) = at_least_one(usable.saturating_add(GAP) / ACROSS);
-  let gaps = GAP.saturating_mul(columns.get().saturating_sub(1));
-  let wide = usable.saturating_sub(gaps) / columns;
-  let tall = wide.saturating_mul(3).saturating_div(2);
-  let Ok(row) = at_least_one(tall.saturating_add(GAP));
-  let under = room.height.saturating_sub(HEADER).saturating_sub(MARGIN);
+  let usable = room.width.within_limits_subtract(MARGIN.within_limits_multiply(2));
+  let Ok(columns) = at_least_one(usable.within_limits_add(GAP) / ACROSS);
+  let gaps = GAP.within_limits_multiply(columns.get().within_limits_subtract(1));
+  let wide = usable.within_limits_subtract(gaps) / columns;
+  let tall = wide.within_limits_multiply(3).within_limits_divide(2);
+  let Ok(row) = at_least_one(tall.within_limits_add(GAP));
+  let under = room.height.within_limits_subtract(HEADER).within_limits_subtract(MARGIN);
   let Ok(rows_seen) = at_least_one(under / row);
 
   Ok(Grid {
@@ -82,11 +85,11 @@ pub struct ScrollOffset(pub u32);
 pub fn position(grid: Grid, at: u32, scroll_offset: ScrollOffset) -> Result<Point<i32>, Never> {
   let ScrollOffset(scroll_offset_2) = scroll_offset;
   let column = at % grid.columns;
-  let row = (at / grid.columns).saturating_sub(scroll_offset_2);
+  let row = (at / grid.columns).within_limits_subtract(scroll_offset_2);
   let across = grid
     .left
-    .saturating_add(column.saturating_mul(grid.cover.width.saturating_add(GAP)));
-  let down = HEADER.saturating_add(row.saturating_mul(grid.cover.height.saturating_add(GAP)));
+    .within_limits_add(column.within_limits_multiply(grid.cover.width.within_limits_add(GAP)));
+  let down = HEADER.within_limits_add(row.within_limits_multiply(grid.cover.height.within_limits_add(GAP)));
   let Ok(across_2) = fitted::<u32, i32>(across);
   let Ok(down_2) = fitted::<u32, i32>(down);
 
@@ -111,18 +114,18 @@ pub fn step_selection(
     index: at,
     count: many,
   } = selection;
-  let last = many.saturating_sub(1);
+  let last = many.within_limits_subtract(1);
   let columns_2 = columns.get();
 
   Ok(match direction {
-    Direction::Left => at.saturating_sub(1),
-    Direction::Right => at.saturating_add(1).min(last),
+    Direction::Left => at.within_limits_subtract(1),
+    Direction::Right => at.within_limits_add(1).min(last),
     Direction::Up => match at.checked_sub(columns_2) {
       Some(above) => above,
       None => at,
     },
-    Direction::Down => match at.saturating_add(columns_2).cmp(&last) {
-      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => at.saturating_add(columns_2),
+    Direction::Down => match at.within_limits_add(columns_2).cmp(&last) {
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => at.within_limits_add(columns_2),
       core::cmp::Ordering::Greater => at,
     },
   })
@@ -132,17 +135,18 @@ pub fn scroll_offset(grid: Grid, at: u32, was: ScrollOffset) -> Result<ScrollOff
   let ScrollOffset(was_2) = was;
   let row = at / grid.columns;
   let seen = grid.rows_seen.get();
-  let last_seen = was_2.saturating_add(seen).saturating_sub(1);
+  let last_seen = was_2.within_limits_add(seen).within_limits_subtract(1);
 
   Ok(match (row < was_2, row > last_seen) {
     (true, _) => ScrollOffset(row),
-    (false, true) => ScrollOffset(row.saturating_sub(seen.saturating_sub(1))),
+    (false, true) => ScrollOffset(row.within_limits_subtract(seen.within_limits_subtract(1))),
     (false, false) => ScrollOffset(was_2),
   })
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
   use super::*;
 
   const DEVICE: Size<u32> = Size {
@@ -161,14 +165,14 @@ mod tests {
     );
     assert_eq!(
       grid.cover.height,
-      grid.cover.width.saturating_mul(3).saturating_div(2)
+      grid.cover.width.within_limits_multiply(3).within_limits_divide(2)
     );
     assert_eq!(grid.rows_seen.get(), 2);
   }
 
   #[test]
   fn the_dpad_reads_the_library_the_way_the_eye_does() {
-    let seven = NonZeroU32::MIN.saturating_add(6);
+    let seven = NonZeroU32::MIN.within_limits_add(6);
 
     assert_eq!(
       step_selection(

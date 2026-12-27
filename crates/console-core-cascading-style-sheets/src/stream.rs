@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
@@ -73,7 +74,7 @@ impl<'a> Stream<'a> {
   pub(crate) fn since(&self, earlier: Stream<'a>) -> Result<&'a str, Error> {
     match earlier
       .rest
-      .split_at_checked(earlier.rest.len().saturating_sub(self.rest.len()))
+      .split_at_checked(earlier.rest.len().within_limits_subtract(self.rest.len()))
     {
       Some((walked, _rest)) => Ok(walked),
       None => Err(Error::Misaligned),
@@ -163,13 +164,13 @@ impl<'a> Stream<'a> {
 
     let _closing = chars.by_ref().find(move |c| match c {
       '{' => {
-        depth = depth.saturating_add(1);
+        depth = depth.within_limits_add(1);
         false
       }
       '}' => match depth {
         0 => true,
         _nested => {
-          depth = depth.saturating_sub(1);
+          depth = depth.within_limits_subtract(1);
           false
         }
       },

@@ -5,6 +5,7 @@
 //! These use archmage tokens to safely invoke NEON intrinsics.
 //! The extern "C" wrappers are used for FFI compatibility with rav1d's dispatch system.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(target_arch = "aarch64")]
 use core::arch::aarch64::*;
 
@@ -639,7 +640,7 @@ fn w_mask_8bpc_inner(
         38 + ::core::primitive::u32::cast_signed(
           (t1
             .abs_diff(t2)
-            .saturating_add(
+            .within_limits_add(
               <u32 as ::core::convert::From<::core::primitive::u16>>::from(MASK_RND),
             )
             >> MASK_SH),
@@ -2183,7 +2184,7 @@ pub(crate) fn mc_put_dispatch_inner<BD: BitDepth>(
         let src_stride_u16 = src_stride_raw.cast_unsigned().wrapping_div(2);
         let dst_start = dst_offset;
 
-        let dst_byte_len = (h_u.saturating_sub(1) * dst_stride_u16 + w_u) * 2;
+        let dst_byte_len = (h_u.within_limits_subtract(1) * dst_stride_u16 + w_u) * 2;
         let dst_u16: &mut [u16] =
           FromBytes::mut_from_bytes(&mut dst_bytes[dst_start..dst_start + dst_byte_len]).unwrap();
 
@@ -2383,6 +2384,7 @@ pub fn mct_prep_dispatch<BD: BitDepth>(
 
 #[cfg(all(test, target_arch = "aarch64"))]
 mod compound_parity {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::include::common::bitdepth::{BitDepth, BitDepth8, BitDepth16};
   use std::cmp;
@@ -2585,7 +2587,7 @@ wedge blocks."###]
     let mask_rnd = 1u16 << (mask_sh - 5);
 
     match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(cmp::min(
-      38 + (t1.abs_diff(t2).saturating_add(mask_rnd) >> mask_sh),
+      38 + (t1.abs_diff(t2).within_limits_add(mask_rnd) >> mask_sh),
       64,
     )) {
       ::core::result::Result::Ok(converted_position) => converted_position,

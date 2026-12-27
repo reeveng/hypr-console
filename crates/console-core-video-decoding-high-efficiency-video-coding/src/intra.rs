@@ -78,7 +78,7 @@ pub fn substitute(refs: &mut Refs, available: Available<'_>, block: Block) -> Re
   Ok(())
 }
 
-pub fn filter(
+pub fn smooth_references(
   refs: &mut Refs,
   mode: u32,
   block: Block,

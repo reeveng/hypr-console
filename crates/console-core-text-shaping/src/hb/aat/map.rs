@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::Feature;
 use crate::explicit_answers::Flag;
 use crate::hb::common::{HB_FEATURE_GLOBAL_END, HB_FEATURE_GLOBAL_START};
@@ -149,9 +150,9 @@ impl AatMapBuilder {
       migrated_value
     });
 
-    feature_name = feature_name.filter(|feature_record| {
+    feature_name = feature_name.reject(|feature_record| {
       let Ok(count) = feature_record.n_settings();
-      count != 0
+      count == 0
     });
 
     match feature_name {
@@ -173,9 +174,9 @@ impl AatMapBuilder {
       }
     }
 
-    match feature_name.filter(|record| {
+    match feature_name.reject(|record| {
       let Ok(count) = record.n_settings();
-      count != 0
+      count == 0
     }) {
       Some(feature_name_2) => {
         let Ok(setting) = console_core_number_conversion::wrapped::<_, u16>(

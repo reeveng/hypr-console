@@ -1,5 +1,10 @@
 //! Draw an activity dashboard and its pointer targets from the same layout.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 mod browsing;
 mod data;
 mod theme;
@@ -31,9 +36,15 @@ pub use theme::Theme;
 
 const PROBLEM_HEIGHT: i32 = 36;
 const ROW: i32 = strip::HEIGHT;
-const FILTER_WIDTH: i32 = 86;
-const FILTER_STRIDE: i32 = FILTER_WIDTH.saturating_add(strip::GAP);
-const SCOPE_WIDTH: i32 = FILTER_STRIDE.saturating_mul(3);
+const TAB_WIDTH: i32 = 86;
+const TAB_STRIDE: i32 = {
+  let Ok(value) = WithinLimits(TAB_WIDTH).add(strip::GAP);
+  value
+};
+const SCOPE_WIDTH: i32 = {
+  let Ok(value) = WithinLimits(TAB_STRIDE).multiply(3);
+  value
+};
 const TABS: [&str; 3] = ["Overview", "Timeline", "History"];
 
 pub const WINDOW_SIZE: Size<u32> = Size {
@@ -51,9 +62,9 @@ pub fn press(frame: &Frame, at: Point<f64>) -> std::result::Result<Press, Never>
   let Ok(action) = frame.targets.action(at);
   Ok(match action {
     Some(requested) => Press::Activate(requested),
-    None => match RangeMembership::from((0.0..f64::from(strip::CONTENT_TOP)).contains(&at.y)) {
-      RangeMembership::Within => Press::MoveWindow,
-      RangeMembership::Outside => Press::Ignore,
+    None => match console_core_arithmetic::checked_in(at.y, 0.0..f64::from(strip::CONTENT_TOP)) {
+      Ok(_) => Press::MoveWindow,
+      Err(_outside_strip) => Press::Ignore,
     },
   })
 }
@@ -163,12 +174,12 @@ impl<'a> Scene<'a> {
   ) -> Result<std::ops::Range<u32>, Never> {
     let Ok(bottom) = self.viewport.bottom();
     let top = self.viewport.origin.y;
-    let before = top.saturating_sub(origin.y).max(0).saturating_div(stride);
+    let before = top.within_limits_subtract(origin.y).max(0).within_limits_divide(stride);
     let after = bottom
-      .saturating_sub(origin.y)
+      .within_limits_subtract(origin.y)
       .max(0)
-      .saturating_div(stride)
-      .saturating_add(1);
+      .within_limits_divide(stride)
+      .within_limits_add(1);
 
     Ok(before.unsigned_abs()..after.unsigned_abs())
   }
@@ -199,7 +210,7 @@ pub fn draw(
         },
         size: Size {
           width,
-          height: height.saturating_sub(strip::CONTENT_TOP),
+          height: height.within_limits_subtract(strip::CONTENT_TOP),
         },
       };
       let Ok(()) = scene.text(
@@ -260,7 +271,7 @@ pub fn draw(
         Area {
           origin: Point {
             x,
-            y: height.saturating_sub(problem_height),
+            y: height.within_limits_subtract(problem_height),
           },
           size: Size {
             width: content,
@@ -312,8 +323,8 @@ fn draw_page(scene: &mut Scene<'_>, page: Area, window: Area) -> std::result::Re
 
 fn header(scene: &mut Scene<'_>, area: Area) -> std::result::Result<(), Never> {
   let Ok(selected) = scene.app.page.tab();
-  let Ok(previous) = Page::at_tab(selected.saturating_sub(1));
-  let Ok(next) = Page::at_tab(selected.saturating_add(1));
+  let Ok(previous) = Page::at_tab(selected.within_limits_subtract(1));
+  let Ok(next) = Page::at_tab(selected.within_limits_add(1));
 
   strip::header(
     &mut scene.canvas,
@@ -353,7 +364,7 @@ impl Page {
 }
 
 fn kind_buttons(scene: &mut Scene<'_>, anchor: Point<i32>) -> Result<(), Never> {
-  filters(
+  tabs(
     scene,
     anchor,
     Kind::CHOICES
@@ -363,7 +374,7 @@ fn kind_buttons(scene: &mut Scene<'_>, anchor: Point<i32>) -> Result<(), Never> 
   )
 }
 
-fn filters(
+fn tabs(
   scene: &mut Scene<'_>,
   anchor: Point<i32>,
   choices: impl DoubleEndedIterator<Item = (Action, &'static str)>,
@@ -374,12 +385,12 @@ fn filters(
       origin: Point {
         x: anchor
           .x
-          .saturating_add(strip::GAP)
-          .saturating_sub(position.saturating_mul(FILTER_STRIDE)),
+          .within_limits_add(strip::GAP)
+          .within_limits_subtract(position.within_limits_multiply(TAB_STRIDE)),
         y: anchor.y,
       },
       size: Size {
-        width: FILTER_WIDTH,
+        width: TAB_WIDTH,
         height: strip::HEIGHT,
       },
     };
@@ -467,7 +478,7 @@ fn bars(
 
   Ok(
     (start..=app.current_day)
-      .filter_map(|day_number| {
+      .flat_map(|day_number| {
         let Ok(available) = app.source.day(day_number);
         let day = available?;
         let label = match app.scope {
@@ -499,7 +510,7 @@ fn overview(
 ) -> core::result::Result<i32, console_core_never::Never> {
   let app = scene.app;
   let Ok(day_count) = app.scope.days();
-  let start = app.current_day.wrapping_add(1).saturating_sub(day_count);
+  let start = app.current_day.wrapping_add(1).within_limits_subtract(day_count);
   let Ok(earliest) = app.source.day(start);
   let Ok(latest) = app.source.day(app.current_day);
   let (first_day, today_day) = match (earliest, latest) {
@@ -544,7 +555,7 @@ fn overview_summary(
       ..column.origin
     },
     size: Size {
-      height: column.size.height.saturating_div(3).clamp(55, 140),
+      height: column.size.height.within_limits_divide(3).clamp(55, 140),
       ..column.size
     },
   };
@@ -558,7 +569,7 @@ fn overview_summary(
 
   Ok(Area {
     origin: Point {
-      y: bottom.saturating_add(36),
+      y: bottom.within_limits_add(36),
       ..column.origin
     },
     ..column
@@ -571,13 +582,13 @@ fn overview_heading(
   days: &OverviewPeriod<'_>,
 ) -> Result<i32, Never> {
   let Ok(right) = column.right();
-  let (title_width, filters_top) =
+  let (title_width, tabs_top) =
     match ::core::cmp::PartialOrd::partial_cmp(&(column.size.width), &(470)) {
       Some(::core::cmp::Ordering::Less) => {
-        (column.size.width, column.origin.y.saturating_add(54))
+        (column.size.width, column.origin.y.within_limits_add(54))
       }
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => (
-        column.size.width.saturating_sub(SCOPE_WIDTH),
+        column.size.width.within_limits_subtract(SCOPE_WIDTH),
         column.origin.y,
       ),
     };
@@ -585,7 +596,7 @@ fn overview_heading(
     scene,
     Point {
       x: right,
-      y: filters_top,
+      y: tabs_top,
     },
   );
   let Ok(seconds) = scene.app.source.total(days.range);
@@ -613,7 +624,7 @@ fn overview_heading(
   let Ok(()) = scene.text(
     Area {
       origin: Point {
-        y: column.origin.y.saturating_add(28),
+        y: column.origin.y.within_limits_add(28),
         ..column.origin
       },
       size: Size {
@@ -627,11 +638,11 @@ fn overview_heading(
     Align::Left,
   );
 
-  Ok(filters_top.saturating_add(strip::HEIGHT).saturating_add(32))
+  Ok(tabs_top.within_limits_add(strip::HEIGHT).within_limits_add(32))
 }
 
 fn scope_choices(scene: &mut Scene<'_>, anchor: Point<i32>) -> Result<(), Never> {
-  filters(
+  tabs(
     scene,
     anchor,
     Scope::CHOICES
@@ -676,35 +687,35 @@ fn rank_summary(
 
   let Ok(visible) = scene.rows_on_screen(Point { x: left, y: first }, ROW);
   let Ok(skip) = index(visible.start);
-  let Ok(take) = index(visible.end.saturating_sub(visible.start));
+  let Ok(take) = index(visible.end.within_limits_subtract(visible.start));
 
   for (position, lane) in ranked.iter().enumerate().skip(skip).take(take) {
     let Ok(row) = fitted::<_, i32>(position);
-    let y = first.saturating_add(row.saturating_mul(ROW));
+    let y = first.within_limits_add(row.within_limits_multiply(ROW));
     let strip = Area {
       origin: Point { x: left, y },
       size: Size {
         width: area.size.width,
-        height: ROW.saturating_sub(strip::GAP),
+        height: ROW.within_limits_subtract(strip::GAP),
       },
     };
     let Ok(()) = ranked_lane(scene, strip, lane, RankScale { high, density });
   }
 
   let Ok(count) = fitted::<_, i32>(ranked.len());
-  Ok(first.saturating_add(count.saturating_mul(ROW)))
+  Ok(first.within_limits_add(count.within_limits_multiply(ROW)))
 }
 
 fn rank_heading(scene: &mut Scene<'_>, area: Area) -> Result<i32, Never> {
   let Ok(right) = area.right();
-  let (title_width, filters_top) =
+  let (title_width, tabs_top) =
     match ::core::cmp::PartialOrd::partial_cmp(&(area.size.width), &(375)) {
-      Some(::core::cmp::Ordering::Less) => (area.size.width, area.origin.y.saturating_add(32)),
+      Some(::core::cmp::Ordering::Less) => (area.size.width, area.origin.y.within_limits_add(32)),
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => (
         area
           .size
           .width
-          .saturating_sub(FILTER_STRIDE.saturating_mul(2)),
+          .within_limits_subtract(TAB_STRIDE.within_limits_multiply(2)),
         area.origin.y,
       ),
     };
@@ -729,14 +740,14 @@ fn rank_heading(scene: &mut Scene<'_>, area: Area) -> Result<i32, Never> {
     scene,
     Point {
       x: right,
-      y: filters_top,
+      y: tabs_top,
     },
   );
 
   Ok(
-    filters_top
-      .saturating_add(strip::HEIGHT)
-      .saturating_add(strip::GAP),
+    tabs_top
+      .within_limits_add(strip::HEIGHT)
+      .within_limits_add(strip::GAP),
   )
 }
 
@@ -754,11 +765,11 @@ fn ranked_lane(
   let colors = scene.palette;
   let Ok(row_colors) = RowTone::Normal.colors(&colors.chrome);
   let Ok(()) = scene.canvas.panel(strip, row_colors.fill, ROW_RADIUS, None);
-  let inset = strip::PAD.saturating_mul(2);
-  let left = strip.origin.x.saturating_add(inset);
+  let inset = strip::PAD.within_limits_multiply(2);
+  let left = strip.origin.x.within_limits_add(inset);
   let y = strip.origin.y;
   let Ok(edge) = strip.right();
-  let right = edge.saturating_sub(inset);
+  let right = edge.within_limits_subtract(inset);
   let RankScale { high, density } = scale;
   let label_width = i32::wrapping_div(
     i32::wrapping_mul(
@@ -773,7 +784,7 @@ fn ranked_lane(
   let track = Area {
     origin: Point {
       x: i32::wrapping_add(i32::wrapping_add(left, label_width), 10),
-      y: y.saturating_add(strip.size.height.saturating_sub(4).saturating_div(2)),
+      y: y.within_limits_add(strip.size.height.within_limits_subtract(4).within_limits_divide(2)),
     },
     size: Size {
       width: i32::wrapping_sub(
@@ -1007,7 +1018,7 @@ fn trend_bar(
   match (hover, focus, width) {
     (true, _, 510..) | (_, Equality::Equal, 510..) => {
       let Ok(time_spent) = duration(bar.seconds);
-      let detail = format!("{}  ·  {time_spent}", bar.title);
+      let detail = format!("{}, {time_spent}", bar.title);
       let Ok(()) = scene.text(
         Area {
           origin: Point {
@@ -1064,7 +1075,7 @@ fn trend_bar_label(
   let (x, w, align) = match chart.counts.get().cmp(&8) {
     Ordering::Greater => {
       let Ok(right) = chart.area.right();
-      let width = 43.min(right.saturating_sub(column.origin.x));
+      let width = 43.min(right.within_limits_subtract(column.origin.x));
 
       (i32::wrapping_add(column.origin.x, 3), width, Align::Left)
     }
@@ -1199,7 +1210,7 @@ fn timeline_heading(
       width: heading
         .size
         .width
-        .saturating_sub(strip::HEIGHT.saturating_mul(2).saturating_add(strip::GAP)),
+        .within_limits_subtract(strip::HEIGHT.within_limits_multiply(2).within_limits_add(strip::GAP)),
       height: heading.size.height,
     },
   };
@@ -1238,8 +1249,8 @@ fn timeline_day_buttons(scene: &mut Scene<'_>, heading: Area, y: i32) -> Result<
     &mut scene.canvas,
     Point {
       x: right
-        .saturating_sub(strip::HEIGHT.saturating_mul(2))
-        .saturating_sub(strip::GAP),
+        .within_limits_subtract(strip::HEIGHT.within_limits_multiply(2))
+        .within_limits_subtract(strip::GAP),
       y,
     },
     marks::BEFORE,
@@ -1250,7 +1261,7 @@ fn timeline_day_buttons(scene: &mut Scene<'_>, heading: Area, y: i32) -> Result<
   strip::header_control(
     &mut scene.canvas,
     Point {
-      x: right.saturating_sub(strip::HEIGHT),
+      x: right.within_limits_subtract(strip::HEIGHT),
       y,
     },
     marks::AFTER,
@@ -1309,8 +1320,8 @@ fn timeline_panel(
     },
   );
 
-  match Emptiness::from(lanes.is_empty()) {
-    Emptiness::Empty => {
+  match lanes.as_slice() {
+    [] => {
       let Ok(()) = empty(
         scene,
         Area {
@@ -1328,7 +1339,7 @@ fn timeline_panel(
       );
       return Ok(end);
     }
-    Emptiness::Nonempty => {}
+    [_, ..] => {}
   }
 
   let Ok(()) = timeline_tracks(
@@ -1446,7 +1457,7 @@ struct TimelineGrid {
 impl TimelineGrid {
   fn x(&self, time: u64) -> std::result::Result<i32, Never> {
     let amount = Proportion {
-      value: time.saturating_sub(self.range.start),
+      value: time.within_limits_subtract(self.range.start),
       maximum: self.range_seconds,
     };
     let Ok(offset) = scaled(amount, self.plot.size.width);
@@ -1553,11 +1564,11 @@ fn timeline_lane(
       period: *item,
     };
     let hot = app.hover == Some(action) || app.focus == Some(action);
-    let selected = app.details.filter(|(period, _)| period == item);
+    let selected = app.details.reject(|(period, _)| period != item);
 
     match selected {
       Some((_, hours)) => {
-        detail = Some(format!("{}  ·  {hours}", lane.label));
+        detail = Some(format!("{}, {hours}", lane.label));
       }
       None => {}
     }
@@ -1643,34 +1654,6 @@ fn lane_color(name: &str, colors: Theme) -> std::result::Result<Oklch, Never> {
     Some(color) => *color,
     None => colors.accent,
   })
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }
 
 #[cfg(test)]

@@ -74,6 +74,10 @@ fn read(key: &str, connector: &mut impl Connector) -> Result<Value, ConnectionEr
   );
   let reply = Bus::call_within(&request, READ_BUDGET).run(&mut bus)?;
 
+  read_reply(reply)
+}
+
+fn read_reply(reply: Message) -> Result<Value, ConnectionError> {
   let mut values = reply.values.into_iter();
 
   match (reply.kind, values.next(), values.next()) {
@@ -82,14 +86,20 @@ fn read(key: &str, connector: &mut impl Connector) -> Result<Value, ConnectionEr
       "invalid Settings.Read reply".to_owned(),
     )),
     (Kind::ErrorReply | Kind::Call | Kind::Signal, _, _) => {
-      let fault = match reply.fault {
-        Some(name) => name,
-        None => "the XDG Settings portal did not answer the read".to_owned(),
-      };
+      let Ok(rejected) = rejected(reply.fault);
 
-      Err(ConnectionError::Rejected(fault))
+      Err(rejected)
     }
   }
+}
+
+fn rejected(fault: Option<String>) -> Result<ConnectionError, Never> {
+  let name = match fault {
+    Some(name) => name,
+    None => "the XDG Settings portal did not answer the read".to_owned(),
+  };
+
+  Ok(ConnectionError::Rejected(name))
 }
 
 fn color_scheme(reply: &Value) -> Result<ColorScheme, Never> {

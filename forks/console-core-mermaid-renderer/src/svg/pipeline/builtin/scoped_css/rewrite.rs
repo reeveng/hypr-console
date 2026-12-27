@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::svg::pipeline::SvgPostprocessExecution;
 use crate::{Error, Result};
 use cssparser::{
@@ -251,7 +252,7 @@ fn consume_css_component_values<'i>(
 fn descend_scoped_css(depth: u8) -> std::result::Result<u8, ParseError<Error>> {
     depth
         .checked_add(1)
-        .filter(|depth_2| *depth_2 <= SCOPED_CSS_NESTING_HARD_LIMIT)
+        .reject(|depth_2| !(*depth_2 <= SCOPED_CSS_NESTING_HARD_LIMIT))
         .ok_or_else(|| {
             ParseError::custom(Error::svg_postprocess(
                 "scoped-css",

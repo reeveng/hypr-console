@@ -843,7 +843,7 @@ mod tests {
     })?;
     let subtables = kern
       .subtables()
-      .filter_map(|t| match t {
+      .flat_map(|t| match t {
         ::core::result::Result::Ok(value___) => ::core::option::Option::Some(value___),
         ::core::result::Result::Err(_unreadable_font_data_) => ::core::option::Option::None,
       })

@@ -1,8 +1,7 @@
 //! Requests for work with a lifetime independent of the program that starts it.
 
-use alloc::string::String;
-pub use console_core_effect::Pausable;
-pub use console_core_effect::pausable::{Activity, Control, Key};
+use crate::message_storage::{OwnedBatch, OwnedText, Words};
+pub use crate::pausable::{Activity, Control, Intent, Key, Pausable};
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Service};
 
@@ -10,6 +9,8 @@ use crate::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Name(pub &'static str);
+
+pub const MUSIC: Name = Name("music-library-conversion");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Id(pub u128);
@@ -30,42 +31,42 @@ pub enum Status {
 
 #[doc = "Only operations with a safe restart strategy can be scheduled across sessions."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Work {
+pub enum Work<Text = OwnedText> {
   Download {
     media: Media,
-    url: String,
-    title: String,
+    url: Text,
+    title: Text,
   },
   ConvertMusic,
   AnalyzeMusic,
   Artwork {
-    album: String,
-    lookup: String,
+    album: Text,
+    lookup: Text,
   },
   File {
-    path: String,
-    operation: FileOperation,
+    path: Text,
+    operation: FileOperation<Text>,
   },
   DictationModel,
   DictationEngine,
   BrowserDownload {
-    id: String,
-    address: String,
-    filename: String,
+    id: Text,
+    address: Text,
+    filename: Text,
   },
   Install {
-    package: String,
-    title: String,
+    package: Text,
+    title: Text,
   },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum FileOperation {
+pub enum FileOperation<Text = OwnedText> {
   ConvertFolder,
   RenderWallpaper,
-  Extract { folder: String },
-  Copy { into: String },
-  Move { into: String },
+  Extract { folder: Text },
+  Copy { into: Text },
+  Move { into: Text },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,15 +77,21 @@ pub enum Media {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Action {
-  Pausable(Pausable<Work>),
-  Batch(alloc::vec::Vec<Work>),
-  Start { job: Name, command: Command },
+pub enum Action<Text = OwnedText, Batch = OwnedBatch<Text>, Arguments = Words> {
+  Pausable(Pausable<Work<Text>>),
+  Batch(Batch),
+  Start {
+    job: Name,
+    command: Command<Arguments>,
+  },
   Stop(Name),
-  StopRun { job: Name, id: Id },
+  StopRun {
+    job: Name,
+    id: Id,
+  },
 }
 
-impl EffectDependencies for Action {
+impl<Text, Batch, Arguments> EffectDependencies for Action<Text, Batch, Arguments> {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(&[Service::FileSystem, Service::Process])
   }

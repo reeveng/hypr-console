@@ -1,5 +1,7 @@
 //! Reapply a Dwindle split from the rectangles the compositor reported.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -24,6 +26,17 @@ struct Split<'a> {
   gap: i64,
 }
 
+fn ordered<'a>(
+  one: &'a Window,
+  other: &'a Window,
+  order: Ordering,
+) -> Result<(&'a Window, &'a Window), Never> {
+  Ok(match order {
+    Ordering::Less => (one, other),
+    Ordering::Equal | Ordering::Greater => (other, one),
+  })
+}
+
 fn split<'a>(one: &'a Window, other: &'a Window) -> Result<Option<Split<'a>>, Never> {
   let across = (one.at.1, one.size.1).cmp(&(other.at.1, other.size.1));
   let down = (one.at.0, one.size.0).cmp(&(other.at.0, other.size.0));
@@ -36,10 +49,7 @@ fn split<'a>(one: &'a Window, other: &'a Window) -> Result<Option<Split<'a>>, Ne
       one.at.1.cmp(&other.at.1),
     ) {
       (Ordering::Equal, _, order @ (Ordering::Less | Ordering::Greater), _) => {
-        let (first, second) = match order {
-          Ordering::Less => (one, other),
-          Ordering::Equal | Ordering::Greater => (other, one),
-        };
+        let Ok((first, second)) = ordered(one, other, order);
         Some(Split {
           axis: Axis::Horizontal,
           first,
@@ -48,14 +58,11 @@ fn split<'a>(one: &'a Window, other: &'a Window) -> Result<Option<Split<'a>>, Ne
           gap: second
             .at
             .0
-            .saturating_sub(first.at.0.saturating_add(first.size.0)),
+            .within_limits_subtract(first.at.0.within_limits_add(first.size.0)),
         })
       }
       (_, Ordering::Equal, _, order @ (Ordering::Less | Ordering::Greater)) => {
-        let (first, second) = match order {
-          Ordering::Less => (one, other),
-          Ordering::Equal | Ordering::Greater => (other, one),
-        };
+        let Ok((first, second)) = ordered(one, other, order);
         Some(Split {
           axis: Axis::Vertical,
           first,
@@ -64,7 +71,7 @@ fn split<'a>(one: &'a Window, other: &'a Window) -> Result<Option<Split<'a>>, Ne
           gap: second
             .at
             .1
-            .saturating_sub(first.at.1.saturating_add(first.size.1)),
+            .within_limits_subtract(first.at.1.within_limits_add(first.size.1)),
         })
       }
       _ => None,
@@ -107,7 +114,7 @@ struct Pair<'a> {
 }
 
 fn pair<'a>(windows: impl Iterator<Item = &'a Window>) -> Result<Option<Pair<'a>>, Never> {
-  let mut tiles = windows.filter(|window| placement(window) == Ok(Placement::Tiled));
+  let mut tiles = windows.reject(|window| placement(window) != Ok(Placement::Tiled));
   let (first, second) = match (tiles.next(), tiles.next(), tiles.next()) {
     (Some(first), Some(second), None) => (first, second),
     _ => return Ok(None),
@@ -149,16 +156,33 @@ pub(super) fn restore(
     bound,
   };
 
-  for location in locations {
-    match location.layout.as_deref() {
-      Some("dwindle") => {
-        let Ok(()) = restore_workspace(&location, &windows, compositor);
-      }
-      Some(_) | None => {}
-    }
+  for location in locations
+    .iter()
+    .reject(|location| location.layout.as_deref() != Some("dwindle"))
+  {
+    let Ok(()) = restore_workspace(location, &windows, compositor);
   }
 
   Ok(())
+}
+
+fn matching_focus<'a>(
+  wanted: &Pair<'_>,
+  current: &Pair<'_>,
+  bound: &'a BTreeMap<String, String>,
+) -> Result<Option<&'a str>, Never> {
+  let [one, other] = wanted.windows;
+  let [first, second] = current.windows;
+  let addresses = bound.get(&one.address).zip(bound.get(&other.address));
+  let real = (&first.address, &second.address);
+  let reversed = (&second.address, &first.address);
+
+  Ok(
+    addresses
+      .reject(|pair| *pair != real && *pair != reversed)
+      .and_then(|_| bound.get(&wanted.split.first.address))
+      .map(String::as_str),
+  )
 }
 
 fn restore_workspace(
@@ -170,40 +194,22 @@ fn restore_workspace(
     location.workspace.id,
     &location.workspace.named,
   );
-  let Ok(saved) = pair(windows.saved.iter().filter(|window| {
+  let Ok(saved) = pair(windows.saved.iter().reject(|window| {
     let Ok(workspace) = super::workspace_selector(window);
-    workspace == selector
+    workspace != selector
   }));
   let Ok(live) = pair(
     windows
       .open
       .iter()
-      .filter(|window| window.workspace == location.workspace.id),
+      .reject(|window| window.workspace != location.workspace.id),
   );
   let (wanted, current) = match (saved, live) {
     (Some(wanted), Some(current)) => (wanted, current),
     (None, _) | (_, None) => return Ok(()),
   };
-  let [one, other] = wanted.windows;
-  let [first, second] = current.windows;
-
-  match (
-    windows.bound.get(&one.address),
-    windows.bound.get(&other.address),
-  ) {
-    (Some(address), Some(neighbor)) => {
-      match (
-        (address, neighbor).cmp(&(&first.address, &second.address)),
-        (address, neighbor).cmp(&(&second.address, &first.address)),
-      ) {
-        (Ordering::Equal, _) | (_, Ordering::Equal) => {}
-        (Ordering::Less | Ordering::Greater, Ordering::Less | Ordering::Greater) => return Ok(()),
-      }
-    }
-    (None, _) | (_, None) => return Ok(()),
-  }
-
-  let focus = match windows.bound.get(&wanted.split.first.address) {
+  let Ok(matched) = matching_focus(&wanted, &current, windows.bound);
+  let focus = match matched {
     Some(address) => address,
     None => return Ok(()),
   };
@@ -244,18 +250,8 @@ fn change_split(
     action: WindowAction::Focus,
   }];
 
-  match (&wanted.axis, &current.axis) {
-    (Axis::Horizontal, Axis::Vertical) | (Axis::Vertical, Axis::Horizontal) => {
-      operations.push(Operation::Layout("togglesplit"));
-    }
-    (Axis::Horizontal, Axis::Horizontal) | (Axis::Vertical, Axis::Vertical) => {}
-  }
-
-  match focus.cmp(current.first.address.as_str()) {
-    Ordering::Less | Ordering::Greater => operations.push(Operation::Layout("swapsplit")),
-    Ordering::Equal => {}
-  }
-
+  operations.extend((wanted.axis != current.axis).then_some(Operation::Layout("togglesplit")));
+  operations.extend((focus != current.first.address).then_some(Operation::Layout("swapsplit")));
   operations.push(Operation::Layout(&ratio_command));
 
   apply(&operations, compositor)

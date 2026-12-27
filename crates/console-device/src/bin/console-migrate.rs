@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use console_core_arguments::read;
 use console_device::migrating::{COMMAND, Migrate, Migration};
 use console_device_name::{LocalDeviceName, device};
-use console_operating_system_linux::program_runtime::Pure;
+use console_operating_system::program_runtime::Pure;
 
 #[cfg_attr(
   dylint_lib = "explicit044_no_ambient_value",
@@ -29,6 +29,12 @@ fn main() -> ExitCode {
       return ExitCode::FAILURE;
     }
   };
+  let Ok(answer) = main_continued(host);
+
+  answer
+}
+
+fn main_continued(host: String) -> Result<ExitCode, console_core_never::Never> {
   let words: Vec<String> = std::env::args().skip(1).collect();
 
   let line = match read(&COMMAND, &words) {
@@ -36,10 +42,19 @@ fn main() -> ExitCode {
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return ExitCode::from(code);
+      return Ok(ExitCode::from(code));
     }
   };
   let Ok(migration) = Migration::of(&host, &line);
+
+  main_continued_continued(host, migration)
+}
+
+fn main_continued_continued(
+  host: String,
+  migration: Migration,
+) -> Result<ExitCode, console_core_never::Never> {
+  let _ = &host;
 
   match console_repository::LocalFiles::run(console_repository::root()) {
     Ok(root) => {
@@ -48,24 +63,24 @@ fn main() -> ExitCode {
         Err(fault) => {
           eprintln!("console-migrate: {}: {fault}", root.display());
 
-          return ExitCode::FAILURE;
+          return Ok(ExitCode::FAILURE);
         }
       }
     }
     Err(fault) => {
       eprintln!("console-migrate: {fault}");
 
-      return ExitCode::FAILURE;
+      return Ok(ExitCode::FAILURE);
     }
   }
 
-  let Ok(how) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::program_runtime::run::<Migrate, Pure>(
+  let Ok(how) = console_operating_system::Effect::run(
+    console_operating_system::program_runtime::run::<Migrate, Pure>(
       "console-migrate",
       &migration,
     ),
     &mut Pure,
   );
 
-  how
+  Ok(how)
 }

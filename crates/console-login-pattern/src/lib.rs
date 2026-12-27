@@ -40,6 +40,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 extern crate alloc;
 
 #[cfg(test)]
@@ -321,10 +325,7 @@ impl Pattern {
 fn join_dot(pattern: &Pattern, on: u32) -> Result<Pattern, Never> {
   let mut path = pattern.path.clone();
 
-  match Membership::from(pattern.path.contains(&on)) {
-    Membership::Included => {}
-    Membership::Excluded => path.push(on),
-  }
+  path.extend((!pattern.path.contains(&on)).then_some(on));
 
   Ok(Pattern {
     at: pattern.at,
@@ -335,13 +336,13 @@ fn join_dot(pattern: &Pattern, on: u32) -> Result<Pattern, Never> {
 
 fn on_login(at: Point<i32>) -> Result<Option<Target>, Never> {
   let across = i64::from(at.x)
-    .saturating_sub(i64::from(LOGIN.x))
-    .saturating_abs();
+    .within_limits_subtract(i64::from(LOGIN.x))
+    .within_limits_absolute_value();
   let down = i64::from(at.y)
-    .saturating_sub(i64::from(LOGIN.y))
-    .saturating_abs();
-  let half_wide = i64::from(LOGIN_SIZE.width.saturating_div(2));
-  let half_tall = i64::from(LOGIN_SIZE.height.saturating_div(2));
+    .within_limits_subtract(i64::from(LOGIN.y))
+    .within_limits_absolute_value();
+  let half_wide = i64::from(LOGIN_SIZE.width.within_limits_divide(2));
+  let half_tall = i64::from(LOGIN_SIZE.height.within_limits_divide(2));
 
   Ok(match (across <= half_wide, down <= half_tall) {
     (true, true) => Some(Target::Login),
@@ -362,8 +363,8 @@ fn passed_over(path: &[u32], from: Point<i32>, to: Point<i32>) -> Result<Vec<u32
   let joined: BTreeSet<u32> = path.iter().copied().collect();
   let mut met: Vec<(f64, u32)> = (0_u32..)
     .zip(DOTS)
-    .filter(|(at, _)| !joined.contains(at))
-    .filter_map(|(at, dot)| {
+    .reject(|(at, _)| joined.contains(at))
+    .flat_map(|(at, dot)| {
       let there = Point {
         x: f64::from(dot.centre.x) - start.x,
         y: f64::from(dot.centre.y) - start.y,
@@ -395,7 +396,7 @@ fn passed_over(path: &[u32], from: Point<i32>, to: Point<i32>) -> Result<Vec<u32
 }
 
 fn secret_from(path: &[u32]) -> Result<Secret, Never> {
-  let keys = path.iter().filter_map(|at| {
+  let keys = path.iter().flat_map(|at| {
     let Ok(dot) = dot(*at);
 
     dot
@@ -432,8 +433,8 @@ pub fn toward(from: Target, direction: Direction) -> Result<Target, Never> {
     .map(|(at, _dot)| Target::Dot(at))
     .chain([Target::Login]);
   let best = every
-    .filter(|target| *target != from)
-    .filter_map(|target| {
+    .reject(|target| *target == from)
+    .flat_map(|target| {
       let Ok(there) = centre(target);
       let cost = match there {
         Some(there_2) => {
@@ -455,39 +456,27 @@ pub fn toward(from: Target, direction: Direction) -> Result<Target, Never> {
 }
 
 fn cost(here: Point<i32>, there: Point<i32>, direction: Direction) -> Result<Option<i64>, Never> {
-  let across = i64::from(there.x).saturating_sub(i64::from(here.x));
-  let down = i64::from(there.y).saturating_sub(i64::from(here.y));
+  let across = i64::from(there.x).within_limits_subtract(i64::from(here.x));
+  let down = i64::from(there.y).within_limits_subtract(i64::from(here.y));
   let (along, off) = match direction {
-    Direction::Up => (down.saturating_neg(), across),
+    Direction::Up => (down.within_limits_reverse_sign(), across),
     Direction::Down => (down, across),
-    Direction::Left => (across.saturating_neg(), down),
+    Direction::Left => (across.within_limits_reverse_sign(), down),
     Direction::Right => (across, down),
   };
 
   Ok(match ::core::cmp::PartialOrd::partial_cmp(&(along), &(0)) {
     Some(::core::cmp::Ordering::Greater) => {
-      Some(along.saturating_add(off.saturating_abs().saturating_mul(2)))
+      Some(along.within_limits_add(off.within_limits_absolute_value().within_limits_multiply(2)))
     }
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => None,
   })
 }
 
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
   use alloc::boxed::Box;
   use alloc::format;
   use alloc::string::ToString;
@@ -620,7 +609,7 @@ mod tests {
   #[test]
   fn a_line_from_any_dot_to_any_other_crosses_no_third() {
     for (one, from) in (0_u32..).zip(DOTS) {
-      for (other, to) in (0_u32..).zip(DOTS).filter(|(other, _)| *other != one) {
+      for (other, to) in (0_u32..).zip(DOTS).reject(|(other, _)| *other == one) {
         let Ok(met) = passed_over(&[one], from.centre, to.centre);
 
         assert_eq!(
@@ -637,10 +626,10 @@ mod tests {
   #[test]
   fn a_hand_that_wanders_off_the_line_still_crosses_no_third() {
     for (one, from) in (0_u32..).zip(DOTS) {
-      for (other, to) in (0_u32..).zip(DOTS).filter(|(other, _)| *other != one) {
+      for (other, to) in (0_u32..).zip(DOTS).reject(|(other, _)| *other == one) {
         let run = (
-          f64::from(to.centre.x.saturating_sub(from.centre.x)),
-          f64::from(to.centre.y.saturating_sub(from.centre.y)),
+          f64::from(to.centre.x.within_limits_subtract(from.centre.x)),
+          f64::from(to.centre.y.within_limits_subtract(from.centre.y)),
         );
         let long = run.0.hypot(run.1);
         let aside = |point: Point<i32>, side: f64| {
@@ -648,8 +637,8 @@ mod tests {
           let Ok(down) = toward_zero_i32((side * WOBBLE * run.0 / long).round());
 
           Point {
-            x: point.x.saturating_add(across),
-            y: point.y.saturating_sub(down),
+            x: point.x.within_limits_add(across),
+            y: point.y.within_limits_subtract(down),
           }
         };
 
@@ -702,7 +691,7 @@ mod tests {
       }
     }
 
-    assert_eq!(reached.len(), DOTS.len().saturating_add(1));
+    assert_eq!(reached.len(), DOTS.len().within_limits_add(1));
   }
 
   #[test]
@@ -887,10 +876,10 @@ mod tests {
     let beyond = Point {
       x: b
         .x
-        .saturating_add(b.x.saturating_sub(a.x).saturating_div(2)),
+        .within_limits_add(b.x.within_limits_subtract(a.x).within_limits_divide(2)),
       y: b
         .y
-        .saturating_add(b.y.saturating_sub(a.y).saturating_div(2)),
+        .within_limits_add(b.y.within_limits_subtract(a.y).within_limits_divide(2)),
     };
     let clicked = touch_all(&fresh, &[Touch::Down(a), Touch::Moved(beyond)])?;
     let path = path_of(&clicked)?;

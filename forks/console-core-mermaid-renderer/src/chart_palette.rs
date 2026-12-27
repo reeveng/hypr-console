@@ -5,6 +5,8 @@
 //! background. Keeping that contract here prevents renderer-local palette heuristics from
 //! diverging from theme resolution.
 
+use console_core_iteration::reject::*;
+
 const DEFAULT_PALETTE: &str =
     "#ECECFF,#8493A6,#FFC3A0,#DCDDE1,#B8E994,#D1A36F,#C3CDE6,#FFB6C1,#496078,#F8F3E3";
 const BASE_PALETTE: &str =
@@ -20,7 +22,7 @@ const NEUTRAL_PALETTE: &str =
 fn parse_palette(raw: &str) -> Vec<String> {
     raw.split(',')
         .map(str::trim)
-        .filter(|color| !color.is_empty())
+        .reject(|color| color.is_empty())
         .map(str::to_string)
         .collect()
 }

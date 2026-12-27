@@ -1,3 +1,6 @@
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsPower, WithinLimitsSubtract,
+};
 use core::cmp::Ordering;
 
 use console_core_font_types::{F2Dot14, F4Dot12, F6Dot10, F26Dot6, F48Dot16, Fixed};
@@ -78,14 +81,14 @@ fn check_shortest(written: Written<'_>, read: &impl Fn(f64) -> Option<i64>) -> R
   match places_2 {
     0 => {}
     _fewer_would_do => {
-      let pow = 10i128.saturating_pow(places_2.saturating_sub(1));
+      let pow = 10i128.within_limits_raise_to_power(places_2.within_limits_subtract(1));
       let floor = i128::from(raw)
-        .saturating_mul(pow)
+        .within_limits_multiply(pow)
         .checked_div_euclid(1i128.wrapping_shl(fract_bits));
 
       for shorter in floor
         .into_iter()
-        .flat_map(|below| [below, below.saturating_add(1)])
+        .flat_map(|below| [below, below.within_limits_add(1)])
       {
         let Ok(shorter_2) = fitted::<_, i64>(shorter).and_then(|whole| whole.float());
         let Ok(pow_2) = fitted::<_, i64>(pow).and_then(|whole| whole.float());

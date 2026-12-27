@@ -9,6 +9,8 @@
 //! UTF-16 is not a character, and a terminated text that is empty is empty
 //! whatever its encoding says it should have begun with.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -66,7 +68,7 @@ pub(crate) fn utf16(bytes: &[u8], order: ByteOrder) -> Result<String, Malformed>
 
   let units: Vec<u16> = pairs
     .iter()
-    .filter(|pair| !matches!(pair, [0xFF, 0xFE] | [0xFE, 0xFF]))
+    .reject(|pair| matches!(pair, [0xFF, 0xFE] | [0xFE, 0xFF]))
     .map(|pair| match order {
       ByteOrder::Big => u16::from_be_bytes(*pair),
       ByteOrder::Little => u16::from_le_bytes(*pair),
@@ -99,7 +101,7 @@ pub(crate) fn terminated<'a>(
       let Ok(pairs_2) =
         fitted::<_, u64>(pairs.iter().take_while(|pair| **pair != [0, 0]).count());
 
-      Ok(pairs_2.saturating_mul(2))
+      Ok(pairs_2.within_limits_multiply(2))
     }
   };
 
@@ -111,7 +113,7 @@ pub(crate) fn terminated<'a>(
   };
 
   let Ok(left) = reader.left();
-  let consumed = text_length_2.saturating_add(terminator).min(left);
+  let consumed = text_length_2.within_limits_add(terminator).min(left);
   let Ok(taken) = reader.upto(consumed);
 
   let Ok(end) = index(text_length_2);

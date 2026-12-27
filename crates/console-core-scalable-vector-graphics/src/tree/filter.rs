@@ -83,26 +83,24 @@ impl Kind {
     &self,
     input: &Input,
   ) -> core::result::Result<crate::HasInputAnswer, console_core_never::Never> {
-    Ok(crate::HasInputAnswer::from({
-      match self {
-        Kind::Blend(fe) => fe.input1 == *input || fe.input2 == *input,
-        Kind::ColorMatrix(fe) => fe.input == *input,
-        Kind::ComponentTransfer(fe) => fe.input == *input,
-        Kind::Composite(fe) => fe.input1 == *input || fe.input2 == *input,
-        Kind::ConvolveMatrix(fe) => fe.input == *input,
-        Kind::DiffuseLighting(fe) => fe.input == *input,
-        Kind::DisplacementMap(fe) => fe.input1 == *input || fe.input2 == *input,
-        Kind::DropShadow(fe) => fe.input == *input,
-        Kind::Flood(_) => false,
-        Kind::GaussianBlur(fe) => fe.input == *input,
-        Kind::Image(_) => false,
-        Kind::Merge(fe) => fe.inputs.iter().any(|i| i == input),
-        Kind::Morphology(fe) => fe.input == *input,
-        Kind::Offset(fe) => fe.input == *input,
-        Kind::SpecularLighting(fe) => fe.input == *input,
-        Kind::Tile(fe) => fe.input == *input,
-        Kind::Turbulence(_) => false,
+    Ok(crate::HasInputAnswer::from(match self {
+      Self::Blend(Blend { input1, input2, .. })
+      | Self::Composite(Composite { input1, input2, .. })
+      | Self::DisplacementMap(DisplacementMap { input1, input2, .. }) => {
+        input1 == input || input2 == input
       }
+      Self::Merge(merge) => merge.inputs.contains(input),
+      Self::Flood(_) | Self::Image(_) | Self::Turbulence(_) => false,
+      Self::ColorMatrix(ColorMatrix { input: source, .. })
+      | Self::ComponentTransfer(ComponentTransfer { input: source, .. })
+      | Self::ConvolveMatrix(ConvolveMatrix { input: source, .. })
+      | Self::DiffuseLighting(DiffuseLighting { input: source, .. })
+      | Self::DropShadow(DropShadow { input: source, .. })
+      | Self::GaussianBlur(GaussianBlur { input: source, .. })
+      | Self::Morphology(Morphology { input: source, .. })
+      | Self::Offset(Offset { input: source, .. })
+      | Self::SpecularLighting(SpecularLighting { input: source, .. })
+      | Self::Tile(Tile { input: source, .. }) => source == input,
     }))
   }
 }
@@ -404,7 +402,49 @@ impl ConvolveMatrixData {
 
 #[cfg(test)]
 mod tests {
-  use super::{ConvolveMatrixData, KernelDimensions, KernelLocation};
+  use super::{
+    Blend, BlendMode, ConvolveMatrixData, Input, KernelDimensions, KernelLocation, Kind, Merge,
+    Tile,
+  };
+  use crate::HasInputAnswer::{No, Yes};
+
+  #[test]
+  fn filter_inputs_include_both_blend_sources_and_all_merge_references() -> std::io::Result<()> {
+    let named = Input::Reference("mask".to_string());
+    let blend = Kind::Blend(Blend {
+      input1: Input::SourceAlpha,
+      input2: Input::SourceGraphic,
+      mode: BlendMode::Normal,
+    });
+    let merge = Kind::Merge(Merge {
+      inputs: vec![Input::SourceAlpha, named.clone()],
+    });
+    let tile = Kind::Tile(Tile {
+      input: named.clone(),
+    });
+    let empty = Kind::Merge(Merge { inputs: Vec::new() });
+    [
+      (&blend, &Input::SourceAlpha, Yes),
+      (&blend, &Input::SourceGraphic, Yes),
+      (&blend, &named, No),
+      (&merge, &named, Yes),
+      (&merge, &Input::SourceGraphic, No),
+      (&tile, &named, Yes),
+      (&tile, &Input::SourceAlpha, No),
+      (&empty, &named, No),
+    ]
+    .into_iter()
+    .try_for_each(|(kind, input, expected)| {
+      let Ok(actual) = kind.has_input(input);
+
+      match crate::Presence::from(actual == expected) {
+        crate::Presence::Present => Ok(()),
+        crate::Presence::Absent => Err(std::io::Error::other(format!(
+          "{kind:?} for {input:?} returned {actual:?}, expected {expected:?}"
+        ))),
+      }
+    })
+  }
 
   #[test]
   fn convolution_dimensions_cannot_wrap_to_an_empty_kernel() -> std::io::Result<()> {

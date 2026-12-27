@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 
 pub mod header;
@@ -60,7 +61,7 @@ pub fn frame_timing(
   };
 
   Ok(Some(FrameTiming {
-    bytes: header.frame_size.saturating_add(header::MPEG_HEADER_LEN),
+    bytes: header.frame_size.within_limits_add(header::MPEG_HEADER_LEN),
     sample_rate: header.sample_rate,
     samples: header.duration,
     bitrate: header.bitrate,

@@ -80,3 +80,7 @@ features = [
     "cargo_bench_support",
 ]
 default-features = false
+
+[dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }

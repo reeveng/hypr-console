@@ -1,6 +1,8 @@
 # Console after host frame pacing
 
-16 December 2026 · [Original comparison](compositor-comparison.md) · [Per-run results](compositor-optimization.csv)
+16 December 2026
+
+[Original comparison](compositor-comparison.md), [Per-run results](compositor-optimization.csv)
 
 The [next comparison](compositor-buffer-pacing.md) measures buffer coalescing
 and cached Vulkan readback against this build and Hyprland.
@@ -59,7 +61,7 @@ Treat small differences and tail rankings as provisional.
 
 ## What changed
 
-The [nested renderer](../crates/console-compositor-service-wayland/src/presentation/nested_scene.rs)
+The [nested renderer](../crates/console-compositor-wayland-service/src/presentation/nested_scene.rs)
 requests a host frame callback with the buffer commit. While waiting it keeps
 the latest scene and pending client callbacks. Input, control requests and
 screen captures can continue. A resize or the initial lock frame can draw
@@ -74,7 +76,7 @@ on unscaled axes. Transparent rows still blend against each destination.
 
 Wayland clients now have primary selection for middle-click paste. Offer
 delivery follows keyboard focus, with separate state from clipboard history.
-The [wire test](../crates/console-compositor-service-wayland/tests/support/primary_selection.rs)
+The [wire test](../crates/console-compositor-wayland-service/tests/support/primary_selection.rs)
 checks actual data transfer, invalid requests, replacement and teardown.
 The virtual seat also gains pointer capability while virtual pointers exist.
 On the original binary the pointer probe failed with “pointer is unavailable”
@@ -93,7 +95,7 @@ The updated `--features vulkan` build reuses the existing hardware importer
 in nested mode. The Wayland trace showed successful creation and release
 of 800 × 480 linear buffers. Console still stages the image and composes
 the nested output in software. The default build still lacks that importer.
-Use the [Vulkan test command](../crates/console-compositor-service-wayland/README.md#comparing-with-hyprland-and-other-compositors)
+Use the [Vulkan test command](../crates/console-compositor-wayland-service/README.md#comparing-with-hyprland-and-other-compositors)
 to exercise this path. The tested release SHA-256 was
 `5310fd3fb56f6cd5909d602ed5833a997af323fd881dbb79b7749bc5e44e46c8`.
 
@@ -141,7 +143,7 @@ physical scanout, game rendering and display latency.
 ## How to reproduce
 
 Use the [original host setup and two supplemental probes](compositor-comparison.md#how-to-repeat-the-measurements)
-and the [benchmark modes](../crates/console-compositor-service-wayland/README.md#comparing-with-hyprland-and-other-compositors).
+and the [benchmark modes](../crates/console-compositor-wayland-service/README.md#comparing-with-hyprland-and-other-compositors).
 The hardware was a Ryzen 7 PRO 8840U with Radeon 780M. KWin 6.8.1 hosted
 each server separately on a verified 800 × 480 virtual display at 60 Hz
 and scale 1. Console used its nested software path. Hyprland 0.56.2 used
@@ -164,7 +166,7 @@ motion through receiving a pointer event on the same connection. The loaded
 case queues 32 commits ahead of each motion. It excludes device polling,
 application rendering and display latency.
 
-The [partial workload](../crates/console-compositor-service-wayland/tests/support/interaction.rs)
+The [partial workload](../crates/console-compositor-wayland-service/tests/support/interaction.rs)
 alternates two 800 × 480 buffers that differ in a 64 × 64 corner.
 The regular paced workload scales a 64 × 64 image across the window.
 Both measure 224 callback intervals after 16 warm-up iterations. Process CPU

@@ -1,5 +1,7 @@
 //! Offers the shared Documents and Pictures to the devices paired with Syncthing.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::collections::HashSet;
@@ -167,7 +169,7 @@ fn offer_folder(
         match apply(&mut share, services) {
           Err(fault) => {
             eprintln!("Could not offer {label} to {device}: {fault}");
-            failures = failures.saturating_add(1);
+            failures = failures.within_limits_add(1);
           }
           Ok(()) => {}
         }
@@ -238,7 +240,7 @@ fn run(shared: &Path, services: &mut impl SyncthingServices) -> Result<(), Failu
 fn main() -> Result<(), Failure> {
   let Ok(configured) = LocalPlaces::run(console_core_places::home());
   let home = configured
-    .filter(|path| !path.as_os_str().is_empty())
+    .reject(|path| path.as_os_str().is_empty())
     .ok_or("HOME is required for the shared folders")?;
-  configure(&home.join("Shared")).run(&mut LocalSyncthing)
+  configure(&home.join("Shared")).provide_service(LocalSyncthing).run(&mut ())
 }

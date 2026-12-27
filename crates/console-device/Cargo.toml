@@ -26,16 +26,17 @@ name = "console-update"
 path = "src/bin/console-update.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-processes.workspace = true
-console-operating-system-process-supervision-local.workspace = true
-console-operating-system-processor-budget-local.workspace = true
 console-operating-system-wall-clock.workspace = true
-console-operating-system-wall-clock-local.workspace = true
+console-operating-system-battery.workspace = true
 console-core-computer-concepts.workspace = true
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-core-arguments.workspace = true
 console-concurrency.workspace = true
 console-awake.workspace = true
+console-boot-entries.workspace = true
 console-core-external-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-atomic-writes.workspace = true
@@ -48,7 +49,7 @@ console-core-internal-programs.workspace = true
 console-core-places.workspace = true
 console-program-contract.workspace = true
 console-program-lifetime.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-package-manager = { workspace = true, features = ["system"] }
 console-panel-user-interface.workspace = true
 console-repository.workspace = true
@@ -56,7 +57,6 @@ console-session.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-waiting.workspace = true
-rustix.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -28,6 +28,7 @@ use console_core_atomic_writes::{Effect, Writer};
 use console_core_never::Never;
 use console_core_places::Locations;
 
+use crate::FileFailure;
 use crate::{LocalName, Unresumed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,12 +53,14 @@ fn mark_with(places: &mut impl Locations) -> Result<Option<PathBuf>, Never> {
 
   let Ok(named) = console_compositor::instance().run(places);
 
-  let instance = match named {
-    Some(instance) => instance,
-    None => return Ok(None),
-  };
+  match named {
+    Some(instance) => marker_at(runtime, &instance),
+    None => Ok(None),
+  }
+}
 
-  let component = match LocalName::read(&instance) {
+fn marker_at(runtime: PathBuf, instance: &str) -> Result<Option<PathBuf>, Never> {
+  let component = match LocalName::read(instance) {
     Ok(component) => component,
     Err(_invalid_compositor_signature) => return Ok(None),
   };
@@ -84,12 +87,12 @@ pub fn mark_resumed<Files: FileSystem + Writer>(at: &Path) -> impl Effect<(), Un
     match at.parent() {
       Some(above) => filesystem::create_folders(above)
         .run(files)
-        .map_err(|fault| Unresumed::Making(above.to_path_buf(), fault))?,
+        .map_err(|fault| Unresumed::File(FileFailure::Making(above.to_path_buf(), fault)))?,
       None => {}
     }
 
     console_core_atomic_writes::whole(at, b"")
       .run(files)
-      .map_err(Unresumed::Unwritten)
+      .map_err(|fault| Unresumed::File(FileFailure::Unwritten(fault)))
   }
 }

@@ -31,8 +31,9 @@
 //! at all. It is counted beside the frames so that whether it happens can be
 //! read rather than argued about.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use console_core_time::Duration;
+use console_core_time::{Duration, DurationArithmetic};
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -95,8 +96,8 @@ impl EndToEndFeedback {
     Ok(
       self
         .delivery
-        .saturating_add(self.client)
-        .saturating_add(self.compositing),
+        .within_limits_add(self.client)
+        .within_limits_add(self.compositing),
     )
   }
 
@@ -170,6 +171,10 @@ pub struct Frames {
   input: Option<Duration>,
   feedback: Feedback,
   responses: u64,
+  response_time: Duration,
+  handling_time: Duration,
+  painting_time: Duration,
+  compositing_time: Duration,
   over_budget: u64,
   without_frame: u64,
   discarded_responses: u64,
@@ -190,11 +195,11 @@ struct Feedback {
 
 impl Feedback {
   fn committed(&mut self, elapsed: Duration) -> Result<(), Never> {
-    self.commits = self.commits.saturating_add(1);
+    self.commits = self.commits.within_limits_add(1);
     self.slowest = self.slowest.max(elapsed);
 
     match elapsed.cmp(&INPUT_FEEDBACK_BUDGET) {
-      std::cmp::Ordering::Greater => self.over_budget = self.over_budget.saturating_add(1),
+      std::cmp::Ordering::Greater => self.over_budget = self.over_budget.within_limits_add(1),
       std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
     }
 
@@ -225,6 +230,10 @@ impl Frames {
       input: None,
       feedback: Feedback::default(),
       responses: 0,
+      response_time: Duration::ZERO,
+      handling_time: Duration::ZERO,
+      painting_time: Duration::ZERO,
+      compositing_time: Duration::ZERO,
       over_budget: 0,
       without_frame: 0,
       discarded_responses: 0,
@@ -292,7 +301,7 @@ impl Frames {
 
   pub fn end_input_turn(&mut self) -> Result<(), Never> {
     let unanswered = u64::from(self.input.take().is_some());
-    self.without_frame = self.without_frame.saturating_add(unanswered);
+    self.without_frame = self.without_frame.within_limits_add(unanswered);
 
     Ok(())
   }
@@ -332,7 +341,7 @@ impl Frames {
 
     match input {
       Some(dispatch) => {
-        let Ok(()) = self.feedback.committed(at.saturating_sub(dispatch));
+        let Ok(()) = self.feedback.committed(at.within_limits_subtract(dispatch));
       }
       None => {}
     }
@@ -359,16 +368,16 @@ impl Frames {
     buffer: Buffer,
     now: Option<Duration>,
   ) -> Result<Option<Committed>, Never> {
-    self.frames = self.frames.saturating_add(1);
+    self.frames = self.frames.within_limits_add(1);
 
     match buffer {
-      Buffer::Acquired => self.held = self.held.saturating_add(1),
+      Buffer::Acquired => self.held = self.held.within_limits_add(1),
       Buffer::Released => {}
     }
 
     Ok(match (painting.0, now) {
       (Some(began), Some(at)) => {
-        let painted = at.saturating_sub(began);
+        let painted = at.within_limits_subtract(began);
 
         self.slowest_paint = self.slowest_paint.max(painted);
         let Ok(input) = self.feedback_at(at);
@@ -380,9 +389,9 @@ impl Frames {
   }
 
   pub fn discarded(&mut self, committed: Committed) -> Result<(), Never> {
-    self.discarded = self.discarded.saturating_add(1);
+    self.discarded = self.discarded.within_limits_add(1);
     let responses = u64::from(committed.input.is_some());
-    self.discarded_responses = self.discarded_responses.saturating_add(responses);
+    self.discarded_responses = self.discarded_responses.within_limits_add(responses);
 
     Ok(())
   }
@@ -402,7 +411,7 @@ impl Frames {
     presented: Presented,
     services: &mut (impl TimingSources + Journal),
   ) -> Result<(), Never> {
-    self.presented = self.presented.saturating_add(1);
+    self.presented = self.presented.within_limits_add(1);
 
     match Equality::from(presented.clock == MONOTONIC) {
       Equality::Equal => {}
@@ -411,10 +420,10 @@ impl Frames {
 
     let timed = Timed {
       painted: committed.painted,
-      composited: presented.at.saturating_sub(committed.at),
+      composited: presented.at.within_limits_subtract(committed.at),
       refresh: presented.refresh,
     };
-    let took = timed.painted.saturating_add(timed.composited);
+    let took = timed.painted.within_limits_add(timed.composited);
 
     match (self.presented, self.since) {
       (1, Some(since)) => {
@@ -433,24 +442,28 @@ impl Frames {
 
     match committed.input {
       Some(input) => {
-        let response = presented.at.saturating_sub(input);
-        self.responses = self.responses.saturating_add(1);
+        let response = presented.at.within_limits_subtract(input);
+        let handling = committed
+          .at
+          .within_limits_subtract(input)
+          .within_limits_subtract(timed.painted);
+        self.responses = self.responses.within_limits_add(1);
+        self.response_time = self.response_time.within_limits_add(response);
+        self.handling_time = self.handling_time.within_limits_add(handling);
+        self.painting_time = self.painting_time.within_limits_add(timed.painted);
+        self.compositing_time = self.compositing_time.within_limits_add(timed.composited);
         self.slowest_response = self.slowest_response.max(response);
         let comparison = response.cmp(&RESPONSE_BUDGET);
 
         match comparison {
           std::cmp::Ordering::Greater => {
-            self.over_budget = self.over_budget.saturating_add(1);
+            self.over_budget = self.over_budget.within_limits_add(1);
           }
           std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
         }
 
         match (comparison, self.who.as_str()) {
           (std::cmp::Ordering::Greater, _) | (_, "files") => {
-            let handling = committed
-              .at
-              .saturating_sub(input)
-              .saturating_sub(timed.painted);
             let Ok(context) = crate::observation::at_time(Some(presented.at)).run(services);
             let Ok(input_at) = fitted::<_, u64>(input.as_nanos());
             let Ok(committed_at) = fitted::<_, u64>(committed.at.as_nanos());
@@ -485,7 +498,7 @@ impl Frames {
     match missed {
       0 => Ok(()),
       _ => {
-        self.late = self.late.saturating_add(1);
+        self.late = self.late.within_limits_add(1);
 
         late(&self.who, timed, missed, services)
       }
@@ -502,12 +515,16 @@ impl Frames {
     let Ok(now) = services.monotonic();
 
     let up = match (self.since, now) {
-      (Some(since), Some(now_2)) => now_2.saturating_sub(since),
+      (Some(since), Some(now_2)) => now_2.within_limits_subtract(since),
       (None, _) | (_, None) => Duration::ZERO,
     };
     let Ok(slowest_paint) = microseconds(self.slowest_paint);
     let Ok(slowest) = microseconds(self.slowest);
     let Ok(slowest_response) = microseconds(self.slowest_response);
+    let Ok(response) = microseconds(self.response_time);
+    let Ok(handling) = microseconds(self.handling_time);
+    let Ok(painting) = microseconds(self.painting_time);
+    let Ok(compositing) = microseconds(self.compositing_time);
     let Ok(slowest_feedback) = fitted::<_, u64>(self.feedback.slowest.as_nanos());
 
     written_down(Record {
@@ -533,6 +550,10 @@ impl Frames {
           Value::Count(slowest_feedback),
         ),
         ("responses".to_string(), Value::Count(self.responses)),
+        ("total_response_us".to_string(), Value::Count(response)),
+        ("total_handling_us".to_string(), Value::Count(handling)),
+        ("total_painting_us".to_string(), Value::Count(painting)),
+        ("total_compositing_us".to_string(), Value::Count(compositing)),
         ("over_50_ms".to_string(), Value::Count(self.over_budget)),
         (
           "input_without_frame".to_string(),
@@ -567,9 +588,9 @@ fn first_presentation(
   let Ok(arrived) = services.monotonic();
   let Ok(refresh) = microseconds(timed.refresh);
   let preparing = committed
-    .saturating_sub(started)
-    .saturating_sub(timed.painted);
-  let feedback = arrived.map_or(Duration::ZERO, |now| now.saturating_sub(presented));
+    .within_limits_subtract(started)
+    .within_limits_subtract(timed.painted);
+  let feedback = arrived.map_or(Duration::ZERO, |now| now.within_limits_subtract(presented));
   let Ok(context) = crate::observation::at_time(Some(presented)).run(services);
   let mut notes = context.notes;
   let Ok(started_ns) = fitted::<_, u64>(started.as_nanos());
@@ -581,7 +602,7 @@ fn first_presentation(
   written_down(Record {
     who: who.to_string(),
     what: FIRST_PRESENTATION.to_owned(),
-    waited: presented.saturating_sub(started),
+    waited: presented.within_limits_subtract(started),
     marks: vec![
       ("preparing".to_owned(), preparing),
       ("painting".to_owned(), timed.painted),
@@ -604,7 +625,7 @@ fn late(
   written_down(Record {
     who: who.to_string(),
     what: "frame".to_string(),
-    waited: timed.painted.saturating_add(timed.composited),
+    waited: timed.painted.within_limits_add(timed.composited),
     marks: vec![
       ("painting".to_string(), timed.painted),
       ("compositing".to_string(), timed.composited),
@@ -626,14 +647,14 @@ pub fn missed(timed: Timed) -> Result<u64, Never> {
     Duration::ZERO => FELT,
     measured => measured,
   };
-  let took = timed.painted.saturating_add(timed.composited);
+  let took = timed.painted.within_limits_add(timed.composited);
 
   let refreshes = match took.as_nanos().checked_div(refresh.as_nanos()) {
     Some(refreshes) => refreshes,
     None => 0,
   };
 
-  fitted::<u128, u64>(refreshes.saturating_sub(1))
+  fitted::<u128, u64>(refreshes.within_limits_subtract(1))
 }
 
 #[cfg(kani)]
@@ -648,17 +669,10 @@ mod tests {
   const AT_144: Duration = Duration::from_nanos(6_944_444);
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit011_no_as_cast",
-    allow(
-      explicit011_no_as_cast,
-      reason = "the kernel's number for the clock is the enum's discriminant, and `as` is the only way rustix lets it be read"
-    )
-  )]
   fn the_monotonic_clock_is_the_number_the_kernel_gives_it() {
     assert_eq!(
       i64::from(MONOTONIC),
-      rustix::time::ClockId::Monotonic as i64
+      console_operating_system_wall_clock_local::measurements::MONOTONIC_ID
     );
   }
 
@@ -753,6 +767,10 @@ mod tests {
     };
     let Ok(()) = LocalTiming::run(frames.presented(committed, late));
     assert_eq!((frames.responses, frames.over_budget), (2, 1));
+    assert_eq!(frames.response_time, Duration::from_millis(113));
+    assert_eq!(frames.handling_time, Duration::from_millis(60));
+    assert_eq!(frames.painting_time, Duration::from_millis(20));
+    assert_eq!(frames.compositing_time, Duration::from_millis(33));
     assert_eq!(frames.slowest_response, Duration::from_millis(63));
   }
 
@@ -760,7 +778,7 @@ mod tests {
   fn feedback_budget_counts_the_first_commit_even_without_presentation() {
     let Ok(mut frames) = Frames::shown_at("test-panel", None);
     let painting = Painting(Some(Duration::from_micros(500)));
-    let late = INPUT_FEEDBACK_BUDGET.saturating_add(Duration::from_nanos(1));
+    let late = INPUT_FEEDBACK_BUDGET.within_limits_add(Duration::from_nanos(1));
 
     for at in [INPUT_FEEDBACK_BUDGET, late] {
       frames.input = Some(Duration::ZERO);

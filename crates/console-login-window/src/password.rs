@@ -4,6 +4,9 @@
 //! The user manager starts `passwd --status` and PAM verification separately
 //! so the confined lock screen never needs access to the shadow file.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
@@ -28,10 +31,9 @@ use console_core_text_boundaries::previous_word_start;
 use console_core_time::{Effect, MonotonicClock};
 use console_login_session::{BorrowedSecret, Request, Rules, authenticate};
 use console_operating_system_files::transactions;
-use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
-use console_operating_system_linux::shared_memory::LocalMemory;
-use rustix::fs::FileType;
-use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
+use console_operating_system::shared_memory::LocalMemory;
+use console_operating_system_files::transactions::{EntryKind, entry_kind};
 
 use crate::authentication::{AuthenticationFiles, PAM_DIRECTORY, PamService, worker_path};
 use crate::fingerprint::{Worker, session_account};
@@ -39,7 +41,10 @@ use crate::{Availability, Verification};
 
 pub const WORKER: &str = "--password-worker";
 const LIMIT: u16 = 16_384;
-const MAX_READ: u16 = LIMIT.saturating_add(1);
+const MAX_READ: u16 = {
+  let Ok(value) = WithinLimits(LIMIT).add(1);
+  value
+};
 
 const UNIX_LIMIT: u32 = 511;
 const MASK_CHARACTERS: u32 = 24;
@@ -93,13 +98,13 @@ impl Password {
     let Ok(incoming) = fitted::<_, u32>(text.len());
     let Ok(entered) = fitted::<_, u32>(self.bytes.len());
 
-    match Length::from(self.overflow == 0 && incoming <= u32::from(LIMIT).saturating_sub(entered))
+    match Length::from(self.overflow == 0 && incoming <= u32::from(LIMIT).within_limits_subtract(entered))
     {
       Length::Accepted => {
         self.bytes.extend_from_slice(text.as_bytes());
       }
       Length::OutsideLimit => {
-        self.overflow = self.overflow.saturating_add(1);
+        self.overflow = self.overflow.within_limits_add(1);
       }
     }
 
@@ -111,7 +116,7 @@ impl Password {
     match self.overflow {
       0 => {}
       _ => {
-        self.overflow = self.overflow.saturating_sub(1);
+        self.overflow = self.overflow.within_limits_subtract(1);
         return Ok(());
       }
     }
@@ -126,7 +131,7 @@ impl Password {
     };
     let Ok(length) = fitted::<_, u32>(self.bytes.len());
     let Ok(width) = fitted::<_, u32>(character.len_utf8());
-    self.erase_from(u64::from(length.saturating_sub(width)))
+    self.erase_from(u64::from(length.within_limits_subtract(width)))
   }
 
   pub fn erase_previous_word(&mut self) -> Result<(), Never> {
@@ -332,7 +337,7 @@ fn launcher() -> io::Result<Command> {
 
     match found {
       Ok(metadata) => {
-        match Equality::from(FileType::from_raw_mode(metadata.st_mode) == FileType::RegularFile) {
+        match Equality::from(matches!(entry_kind(metadata.st_mode), EntryKind::Regular)) {
           Equality::Equal => {
             let Ok(command) = Program::SystemdRun.command_from(Path::new(directory));
             return Ok(command);
@@ -440,7 +445,7 @@ fn account_password_status() -> io::Result<Availability> {
     .arg(passwd.get_program())
     .arg("--status")
     .stdin(Stdio::null());
-  let output = console_operating_system_linux::Effect::run(
+  let output = console_operating_system::Effect::run(
     capture_command(PASSWORD_STATUS_BUDGET),
     &mut command,
   )?;
@@ -464,7 +469,7 @@ fn account_password_status() -> io::Result<Availability> {
 fn password_status(output: &[u8]) -> Result<Availability, Never> {
   let field = output
     .split(|byte| byte.is_ascii_whitespace())
-    .filter(|part| !part.is_empty())
+    .reject(|part| part.is_empty())
     .nth(1);
 
   Ok(match field {
@@ -500,7 +505,7 @@ enum Protection {
 }
 
 fn protect_process() -> Result<Protection, Never> {
-  Ok(match set_dumpable_behavior(DumpableBehavior::NotDumpable) {
+  Ok(match console_operating_system_descriptors::restrict_process_dumps() {
     Ok(()) => Protection::Protected,
     Err(fault) => {
       console_core_logging::warn!("cannot protect password memory: {fault}");
@@ -593,7 +598,7 @@ pub fn work<
       }
     };
 
-    match rustix::stdio::dup2_stdin(null) {
+    match crate::system::replace_input(null) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::debug!("could not replace password input: {fault}");
@@ -650,9 +655,9 @@ mod tests {
   struct MissingRules(Vec<String>);
 
   impl AuthenticationFiles for MissingRules {
-    fn configured_type(&mut self, name: &str) -> rustix::io::Result<FileType> {
+    fn configured_type(&mut self, name: &str) -> io::Result<EntryKind> {
       self.0.push(name.to_owned());
-      Err(rustix::io::Errno::NOENT)
+      Err(io::ErrorKind::NotFound.into())
     }
   }
 

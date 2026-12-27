@@ -316,7 +316,7 @@ mod tests {
     let Ok(rows) = page.rows.read();
     let on_the_card: Vec<_> = rows
       .iter()
-      .filter_map(|row| row.buttons.as_ref())
+      .flat_map(|row| row.buttons.as_ref())
       .map(|across| across.presses.len())
       .collect();
     let on_the_keypad: Vec<_> = KEYPAD.iter().map(|row| row.len()).collect();

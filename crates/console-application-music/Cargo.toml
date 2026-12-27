@@ -38,13 +38,12 @@ name = "music-cover"
 path = "src/bin/music-cover.rs"
 
 [dependencies]
-console-operating-system-processor-budget-local.workspace = true
+console-core-arithmetic.workspace = true
 console-operating-system-wall-clock.workspace = true
-console-operating-system-wall-clock-local.workspace = true
 console-core-time.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-core-geometry.workspace = true
-console-notifications.workspace = true
+console-notifications-client.workspace = true
 console-bus.workspace = true
 console-core-file-uniform-resource-locators.workspace = true
 console-core-external-programs.workspace = true
@@ -58,18 +57,18 @@ console-core-arguments.workspace = true
 console-core-never.workspace = true
 console-core-localization.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
-console-core-walking.workspace = true
 console-core-places.workspace = true
 console-core-randomness.workspace = true
-console-core-words.workspace = true
 console-waiting.workspace = true
 console-program-contract.workspace = true
 console-core-number-conversion.workspace = true
 console-pictures.workspace = true
 console-compositor.workspace = true
 console-panel-user-interface.workspace = true
-console-music-service.workspace = true
-console-events.workspace = true
+console-music-client.workspace = true
+console-music-library.workspace = true
+console-music-playback.workspace = true
+console-events-client.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 console-core-state-machine.workspace = true

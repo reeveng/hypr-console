@@ -1,3 +1,6 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
+
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::diagrams::scan::{LineCursor, leading_whitespace_len, starts_with_case_insensitive};
@@ -941,7 +944,7 @@ fn parse_timeline_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("title");
                 }
@@ -965,7 +968,7 @@ fn parse_timeline_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accTitle");
                 }
@@ -989,7 +992,7 @@ fn parse_timeline_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accDescr");
                 }
@@ -1015,7 +1018,7 @@ fn parse_timeline_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accDescr");
                 }

@@ -18,6 +18,7 @@
 //! come back from the compositor rather than from this file. A size is only
 //! worth naming when what is being pressed is a particular surface's shape.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_time::Duration;
 use std::process::ExitCode;
 
@@ -257,7 +258,7 @@ fn paint(pixels: &mut [u8], device: Size<u32>, _scale: Scale) -> Result<(), Neve
     width: wide,
     height: tall,
   } = device;
-  let Ok(stride) = index(wide.saturating_mul(4));
+  let Ok(stride) = index(wide.within_limits_multiply(4));
 
   match stride {
     0 => return Ok(()),
@@ -327,13 +328,13 @@ fn ink(at: At) -> Result<Color, Never> {
   let region = PixelRegion::from(
     across == 0
       || down == 0
-      || across.saturating_add(1) == wide
-      || down.saturating_add(1) == tall,
+      || across.within_limits_add(1) == wide
+      || down.within_limits_add(1) == tall,
   );
 
   Ok(match region {
     PixelRegion::Edge => Color::Edge,
-    PixelRegion::Interior => match across.saturating_add(down).checked_rem(2) {
+    PixelRegion::Interior => match across.within_limits_add(down).checked_rem(2) {
       Some(0) => Color::Check,
       Some(_) | None => Color::Ground,
     },

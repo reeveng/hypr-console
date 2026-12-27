@@ -55,6 +55,7 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_arithmetic::WithinLimitsAdd;
 extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_abi;
@@ -217,7 +218,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit024NoSwappableParams {
                 continue;
             }
 
-            let at = match decl.inputs.get(later.saturating_add(first)) {
+            let at = match decl.inputs.get(later.within_limits_add(first)) {
                 Some(at) => at.span,
                 None => span,
             };

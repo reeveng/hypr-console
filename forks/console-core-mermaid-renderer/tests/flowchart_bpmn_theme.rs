@@ -2,6 +2,7 @@
 
 //! Typed BPMN paints must reach real terminals without rewriting Mermaid source styles.
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::diagram_theme::{
@@ -95,8 +96,8 @@ fn terminals<'a, 'input>(
 ) -> Vec<roxmltree::Node<'a, 'input>> {
     let terminals = node(document, id)
         .descendants()
-        .filter(|node| {
-            has_class(*node, "bpmn-event-ring") || has_class(*node, "bpmn-annotation-bracket")
+        .reject(|node| {
+            !has_class(*node, "bpmn-event-ring") && !has_class(*node, "bpmn-annotation-bracket")
         })
         .collect::<Vec<_>>();
     assert!(!terminals.is_empty(), "missing BPMN terminal for {id}");

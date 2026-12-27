@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagram_theme::{
@@ -205,7 +207,7 @@ impl ArchitectureSurfaceRenderState {
 
         for service in services {
             debug_assert_eq!(service.index, service_styles.len());
-            let ordinal = service.index.saturating_add(1);
+            let ordinal = service.index.within_limits_add(1);
             let (background_fill, background_stroke) = if service.has_background {
                 let style = theme.style_with_work_meter(
                     ThemeTarget::Node,
@@ -340,7 +342,7 @@ impl ArchitectureSurfaceRenderState {
                         return Ok(None);
                     }
 
-                    marker_ordinal = marker_ordinal.saturating_add(1);
+                    marker_ordinal = marker_ordinal.within_limits_add(1);
                     let style = theme.style_with_work_meter(
                         ThemeTarget::Marker,
                         ThemeVariant::Default,
@@ -626,8 +628,8 @@ impl ArchitectureTerminalMechanisms {
         self.winner_properties.extend(
             style
                 .winner_rule_properties()
-                .filter(|(property, _)| {
-                    !source_owned
+                .reject(|(property, _)| {
+                    source_owned
                         .iter()
                         .any(|(candidate, owned)| candidate == property && *owned)
                 })
@@ -783,7 +785,7 @@ fn resolve_text_fill(
         return Ok(None);
     }
 
-    *resolution.ordinal = resolution.ordinal.saturating_add(1);
+    *resolution.ordinal = resolution.ordinal.within_limits_add(1);
     let style = resolution.theme.style_with_work_meter(
         ThemeTarget::Text,
         ThemeVariant::Default,

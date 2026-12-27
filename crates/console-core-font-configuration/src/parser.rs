@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::*;
 use console_core_extensible_markup::Node;
 
@@ -18,7 +19,7 @@ pub fn parse_config<'a>(
       let Ok(explicit_value) = fontconfig.children();
       explicit_value
     })
-    .filter_map(|c| parse_config_part(c).transpose()),
+    .flat_map(|c| parse_config_part(c).transpose()),
   )
 }
 
@@ -58,7 +59,7 @@ fn parse_config_part(child: Node) -> Result<Option<ConfigPart>> {
           let Ok(explicit_value) = alias_member.children();
           explicit_value
         })
-        .filter_map(|family| {
+        .flat_map(|family| {
           let Ok(family_tag) = family.tag_name();
           let Ok(family_name) = family_tag.name();
 
@@ -278,7 +279,7 @@ fn parsed_config(node: Node) -> Result<Configuration> {
 
 fn pattern_match(node: Node) -> core::result::Result<FontMatch, console_core_never::Never> {
   let Ok(children) = node.children();
-  let properties = children.filter_map(|element| {
+  let properties = children.flat_map(|element| {
     let Ok(tag) = element.tag_name();
     let Ok(name) = tag.name();
 
@@ -313,7 +314,7 @@ fn select_fonts(node: Node) -> core::result::Result<SelectFont, console_core_nev
 
   for list in lists {
     let Ok(children) = list.children();
-    let matches = children.filter_map(|element| {
+    let matches = children.flat_map(|element| {
       let Ok(tag) = element.tag_name();
       let Ok(name) = tag.name();
 
@@ -377,20 +378,20 @@ fn parse_int_or_range(node: Node) -> Result<IntOrRange> {
 
 fn parse_expr(node: Node) -> Result<Expression> {
   let Ok(descendants) = node.descendants();
-  let nodes = descendants.filter(|node_2| {
+  let nodes = descendants.reject(|node_2| {
     let Ok(element) = node_2.is_element();
 
-    matches!(element, console_core_extensible_markup::NodeMatch::Matches)
+    !matches!(element, console_core_extensible_markup::NodeMatch::Matches)
   });
   let mut computed = std::collections::HashMap::new();
 
   for current in nodes.rev() {
     let Ok(children) = current.children();
     let (remaining, expressions) = children
-      .filter(|child| {
+      .reject(|child| {
         let Ok(element) = child.is_element();
 
-        matches!(element, console_core_extensible_markup::NodeMatch::Matches)
+        !matches!(element, console_core_extensible_markup::NodeMatch::Matches)
       })
       .fold(
         (computed, Vec::new()),
@@ -477,7 +478,7 @@ fn parse_one_expr(
         let Ok(explicit_value) = node.children();
         explicit_value
       })
-      .filter_map(|child| match parse_int_or_range(child) {
+      .flat_map(|child| match parse_int_or_range(child) {
         Ok(range) => Some(range),
         Err(_invalid_range) => None,
       })
@@ -558,7 +559,7 @@ fn get_texts<'a>(
       let Ok(explicit_value) = node.children();
       explicit_value
     })
-    .filter_map(|n| {
+    .flat_map(|n| {
       let Ok(element) = n.is_element();
 
       match element {

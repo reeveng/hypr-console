@@ -4,6 +4,7 @@
 //! re-inserts them via dummy `"selfedge"` nodes during BK positioning. This keeps the ranker
 //! constraints valid and makes self-loops deterministic.
 
+use console_core_iteration::reject::*;
 use console_core_perfect_hash::collections::FixedSet;
 
 use crate::graphlib::Graph;
@@ -20,7 +21,7 @@ pub fn remove_self_edges(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
 pub(crate) fn remove_self_edges_with_count(
     g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>,
 ) -> usize {
-    let self_loop_keys: Vec<_> = g.edges().filter(|ek| ek.v == ek.w).cloned().collect();
+    let self_loop_keys: Vec<_> = g.edges().reject(|ek| ek.v != ek.w).cloned().collect();
     let mut removed = 0usize;
 
     for ek in self_loop_keys {
@@ -602,7 +603,7 @@ mod tests {
             .map(|layer| {
                 layer
                     .iter()
-                    .filter_map(|&graph_ix| graph.node_id_by_ix(graph_ix).map(str::to_owned))
+                    .flat_map(|&graph_ix| graph.node_id_by_ix(graph_ix).map(str::to_owned))
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
@@ -689,7 +690,7 @@ mod tests {
     fn rank_members(graph: &Graph<NodeLabel, EdgeLabel, GraphLabel>, rank: i32) -> Vec<String> {
         let mut members = graph
             .nodes()
-            .filter_map(|id| {
+            .flat_map(|id| {
                 let node = graph.node(id)?;
                 (node.rank == Some(rank)).then(|| (node.order.unwrap_or(0), id.to_string()))
             })

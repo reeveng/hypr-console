@@ -4,7 +4,7 @@
 //! releases it. Accept passes the charge to the socket owner. Release withdraws
 //! a pending connection and tells the caller how much buffer space to free.
 
-use console_core_computer_concepts::Equality;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_operation_slots::{InsertError, OperationSlot, SlotEntry};
@@ -130,7 +130,7 @@ impl<const SLOTS: usize> Admission<SLOTS> {
       Phase::HalfOpen => self.limits.half_open.bytes_per_connection,
       Phase::WaitingToAccept => self.limits.waiting_to_accept.bytes_per_connection,
     };
-    self.reserved = ByteCount(self.reserved.0.saturating_sub(charge.0));
+    self.reserved = ByteCount(self.reserved.0.within_limits_subtract(charge.0));
 
     Ok(charge)
   }
@@ -165,24 +165,36 @@ impl<const SLOTS: usize> Admission<SLOTS> {
         SlotEntry::Vacant(_) => continue,
       };
 
-      match Equality::from(candidate.phase == request.phase) {
-        Equality::Equal => total = total.saturating_add(1),
-        Equality::Unequal => continue,
-      }
-
-      match Equality::from(candidate.listener == request.listener) {
-        Equality::Equal => {
-          listener = listener.saturating_add(1);
-        }
-        Equality::Unequal => {}
-      }
+      let same_phase = candidate.phase == request.phase;
+      total = total.within_limits_add(u64::from(same_phase));
+      listener = listener.within_limits_add(u64::from(
+        same_phase && candidate.listener == request.listener,
+      ));
     }
 
+    self.check_limit(request, refund, (total, listener))
+  }
+
+  fn check_limit(
+    &self,
+    request: Pending,
+    refund: ByteCount,
+    (total, listener): (u64, u64),
+  ) -> Result<ByteCount, Rejection> {
     let limit = match request.phase {
       Phase::HalfOpen => self.limits.half_open,
       Phase::WaitingToAccept => self.limits.waiting_to_accept,
     };
-    let bytes = self.reserved.0.saturating_sub(refund.0);
+    let bytes = self.reserved.0.within_limits_subtract(refund.0);
+    self.reserve_bytes((total, listener), limit, bytes)
+  }
+
+  fn reserve_bytes(
+    &self,
+    (total, listener): (u64, u64),
+    limit: Limit,
+    bytes: u64,
+  ) -> Result<ByteCount, Rejection> {
     let proposed = bytes
       .checked_add(limit.bytes_per_connection.0)
       .ok_or(Rejection::Memory)?;
@@ -240,6 +252,15 @@ mod tests {
     assert_eq!(admission.accept(repeat), Err(Rejection::WrongPhase));
     assert_eq!(admission.reserved(), Ok(ByteCount(20)));
     assert_eq!(admission.accept(other), Ok(ByteCount(8)));
+    check_listener_progress(admission, third, waiting, repeat)
+  }
+
+  fn check_listener_progress(
+    mut admission: Admission<4>,
+    third: Listener,
+    waiting: Permit,
+    repeat: Permit,
+  ) -> Result<(), Rejection> {
     let third_pending = admission.begin(third)?;
     admission.handshake_complete(third_pending)?;
     assert_eq!(admission.accept(waiting), Ok(ByteCount(8)));

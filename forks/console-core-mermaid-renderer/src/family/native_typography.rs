@@ -15,6 +15,7 @@ use merman_model::{OperationControl, OperationControlResult, OperationPhase};
     feature = "diagram-treemap",
 ))]
 mod declaration_scan {
+    use console_core_arithmetic::WithinLimitsAdd;
     use super::{OperationControl, OperationControlResult};
 
     pub(super) const UNSUPPORTED_NATIVE_TEXT_STYLES: &[&str] = &[
@@ -55,7 +56,7 @@ mod declaration_scan {
         for (index, ch) in raw.char_indices() {
             if index >= next_checkpoint {
                 control.checkpoint()?;
-                next_checkpoint = index.saturating_add(1024);
+                next_checkpoint = index.within_limits_add(1024);
             }
 
             if ch == ';' {

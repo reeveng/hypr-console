@@ -19,9 +19,7 @@ fn the_scope_admits_a_bridge_requester_and_leaves_aliases_alone() -> Result<(), 
     aliased.as_slice(),
   ]
   .concat();
-  let ivrs = Ivrs::new(&table)?;
-  let unit = ivrs.unit()?;
-  let selected = unit.ok_or(Error::Length)?;
+  let selected = selected_unit(&table)?;
   let bridged = selected.covers(Requester(0x108))?;
   let alias = selected.covers(Requester(0x201))?;
   let unlisted = selected.covers(Requester(0x208))?;
@@ -31,6 +29,13 @@ fn the_scope_admits_a_bridge_requester_and_leaves_aliases_alone() -> Result<(), 
   assert!(unlisted == Coverage::Skipped);
 
   Ok(())
+}
+
+fn selected_unit(table: &[u8]) -> Result<ivrs::Unit<'_>, Error> {
+  let ivrs = Ivrs::new(table)?;
+  let unit = ivrs.unit()?;
+
+  unit.ok_or(Error::Length)
 }
 
 #[test]

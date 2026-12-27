@@ -7,6 +7,7 @@
 //! of its remaining identity-mapped, writable pages. A reservation keeps its
 //! pages exclusively owned and mapped for the kernel's lifetime.
 
+use console_core_arithmetic::WithinLimits;
 use console_core_computer_concepts::Equality;
 use core::arch::{asm, x86_64::__cpuid};
 use core::fmt;
@@ -18,10 +19,10 @@ use console_kernel::frame_mappings::{
   FrameAccess, InvalidFrame, NewBranch, UserBranchError, UserPage, clear_frame, supervisor_entry,
   user_branch, user_leaf, with_frame_mapping,
 };
+use console_kernel::handles::{HandleError, HandleValue, Kernel, MappingAccess, ProcessId};
 use console_kernel::interrupts::Address;
 use console_kernel::interrupts::scheduled::configure_extended_features;
 use console_kernel::memory::{Frames, MemoryError, PAGE};
-use console_kernel::handles::{HandleError, HandleValue, Kernel, MappingAccess, ProcessId};
 
 use super::document::wire::{DOCUMENT_ADDRESS, Document};
 use super::{BootstrapProcessor, Trap, UserExecution};
@@ -135,8 +136,7 @@ impl<'space> Task<'space> {
   pub(super) fn enter_mapped<Processor: UserExecution>(
     &mut self,
     kernel: &mut Kernel,
-    frame: HandleValue,
-    access: MappingAccess,
+    (frame, access): (HandleValue, MappingAccess),
     program: &[u8],
     argument: u64,
   ) -> impl Effect<Trap, super::Error, Processor> {
@@ -162,7 +162,7 @@ impl<'space> Task<'space> {
         argument,
       };
       let outcome = with_frame_mapping(authority, &mut leaves.0.frame, move || {
-        run_program(root, code, stack, program, call, None, processor)
+        run_program((root, code, stack), program, call, None, processor)
       })
       .map_err(PagingError::from)?;
       let trap = outcome?;
@@ -182,7 +182,10 @@ const RESERVED_PAGES: u64 = 36;
 #[cfg(feature = "native-ipc-benchmark")]
 const RESERVED_PAGES: u64 = 37;
 const _: () = assert!(
-  u64::from_le_bytes(size_of::<Reserved>().to_le_bytes()) == RESERVED_PAGES.saturating_mul(PAGE)
+  u64::from_le_bytes(size_of::<Reserved>().to_le_bytes()) == {
+    let Ok(value) = WithinLimits(RESERVED_PAGES).multiply(PAGE);
+    value
+  }
 );
 
 pub(crate) struct IdentityMappedFrames<'cursor, 'map> {
@@ -452,6 +455,7 @@ impl AddressSpace {
     let Ok(pointer_at) = self.directory_pointer.physical();
     let Ok(directory_at) = self.directory.physical();
     let Ok(leaves_at) = self.leaves.physical();
+    let (planned_code, planned_stack) = self.plan_user_pages()?;
     let root = self
       .root
       .0
@@ -472,10 +476,6 @@ impl AddressSpace {
       previous: *directory_entry,
       table: leaves_at,
     })?;
-    let Ok(code) = self.code.physical();
-    let Ok(stack) = self.stack.physical();
-    let planned_code = user_leaf(code, UserPage::Code)?;
-    let planned_stack = user_leaf(stack, UserPage::Data(FrameAccess::Write))?;
 
     *root = planned_root;
     *pointer = planned_pointer;
@@ -486,6 +486,14 @@ impl AddressSpace {
     Ok(())
   }
 
+  fn plan_user_pages(&mut self) -> Result<(u64, u64), PagingError> {
+    let Ok(code) = self.code.physical();
+    let Ok(stack) = self.stack.physical();
+    let planned_code = user_leaf(code, UserPage::Code)?;
+    let planned_stack = user_leaf(stack, UserPage::Data(FrameAccess::Write))?;
+    Ok((planned_code, planned_stack))
+  }
+
   pub(super) fn enter<Processor: UserExecution>(
     &mut self,
     program: &[u8],
@@ -493,9 +501,7 @@ impl AddressSpace {
   ) -> impl Effect<Trap, PagingError, Processor> {
     move |processor: &mut Processor| {
       run_program(
-        &mut self.root,
-        &mut self.code,
-        &mut self.stack,
+        (&mut self.root, &mut self.code, &mut self.stack),
         program,
         call,
         None,
@@ -512,9 +518,7 @@ impl AddressSpace {
   ) -> impl Effect<Trap, PagingError, Processor> {
     move |processor: &mut Processor| {
       run_program(
-        &mut self.root,
-        &mut self.code,
-        &mut self.stack,
+        (&mut self.root, &mut self.code, &mut self.stack),
         program,
         call,
         Some(observed),
@@ -525,9 +529,7 @@ impl AddressSpace {
 }
 
 fn run_program(
-  root: &mut Table,
-  code: &mut Page<[u8; 4096]>,
-  stack: &mut Page<[u8; 4096]>,
+  (root, code, stack): (&mut Table, &mut Page<[u8; 4096]>, &mut Page<[u8; 4096]>),
   program: &[u8],
   call: UserCall,
   observed: Option<&mut [u64; 3]>,
@@ -573,6 +575,11 @@ fn enable_nx() -> Result<(), PagingError> {
   // SAFETY: the BSP is already in long mode with a readable CR4.
   unsafe { asm!("mov {}, cr4", out(reg) controls, options(nomem, nostack, preserves_flags)) };
 
+  validate_controls(controls)?;
+  configure_nx()
+}
+
+fn validate_controls(controls: u64) -> Result<(), PagingError> {
   match __cpuid(0x8000_0000).eax {
     0x8000_0001.. => {}
     _without_extended_features => return Err(PagingError::Unsupported),
@@ -585,6 +592,17 @@ fn enable_nx() -> Result<(), PagingError> {
     (0, _) | (_, 1..) => return Err(PagingError::Unsupported),
   }
 
+  Ok(())
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "the paging adapter reads CR4 and sets EFER.NXE after checking CPU support"
+  )
+)]
+fn configure_nx() -> Result<(), PagingError> {
   let low: u32;
   let high: u32;
 

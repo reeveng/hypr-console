@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diagram_theme::{
@@ -47,7 +48,7 @@ impl StaticSurfacePaint {
                 Some(index.wrapping_add(1)),
                 work,
             )?;
-            winner_properties.extend(occurrence.winner_rule_properties().filter_map(
+            winner_properties.extend(occurrence.winner_rule_properties().flat_map(
                 |(property, origin)| {
                     let source_owned = match property {
                         ResolvedStyleProperty::Fill => fill_owned,
@@ -122,7 +123,7 @@ impl StaticSurfacePaint {
                 ResolvedStyleProperty::Stroke => stroke.as_ref(),
                 ResolvedStyleProperty::StrokeWidth | ResolvedStyleProperty::StrokeDasharray | ResolvedStyleProperty::StrokeLinecap | ResolvedStyleProperty::StrokeLinejoin | ResolvedStyleProperty::Opacity | ResolvedStyleProperty::FillOpacity | ResolvedStyleProperty::StrokeOpacity | ResolvedStyleProperty::Radius | ResolvedStyleProperty::Padding | ResolvedStyleProperty::Typography(_) | ResolvedStyleProperty::Effect => None,
             }
-            .filter(|paint| paint.rule_index() == rule_index);
+            .reject(|paint| paint.rule_index() != rule_index);
 
             match paint {
                 Some(paint_2) => {

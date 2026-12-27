@@ -1,3 +1,6 @@
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::error::Error;
 
 use console_core_geometry::{Point, Rectangle, Size};
@@ -59,8 +62,8 @@ fn every_kind_of_lossless_picture_comes_back_as_libwebp_draws_it() -> Result<(),
   for (name, webp, rgba) in EVERY_KIND {
     let picture = decoded(webp)?;
     let area = u64::from(picture.size.width)
-      .saturating_mul(u64::from(picture.size.height))
-      .saturating_mul(4);
+      .within_limits_multiply(u64::from(picture.size.height))
+      .within_limits_multiply(4);
 
     assert_eq!(u64::try_from(rgba.len()), Ok(area), "{name}");
     assert!(picture.bytes == rgba, "{name} is not what libwebp draws");
@@ -131,8 +134,8 @@ fn every_kind_of_lossy_picture_comes_back_as_libwebp_draws_it() -> Result<(), Bo
   for (name, webp, rgba) in EVERY_LOSSY_KIND {
     let picture = decoded(webp)?;
     let area = u64::from(picture.size.width)
-      .saturating_mul(u64::from(picture.size.height))
-      .saturating_mul(4);
+      .within_limits_multiply(u64::from(picture.size.height))
+      .within_limits_multiply(4);
 
     assert_eq!(u64::try_from(rgba.len()), Ok(area), "{name}");
     assert!(picture.bytes == rgba, "{name} is not what libwebp draws");
@@ -174,8 +177,8 @@ fn parts(size: Size<u32>) -> Result<[Rectangle<u32>; 7], Never> {
     },
     Rectangle {
       origin: Point {
-        x: width.saturating_sub(side).saturating_div(2),
-        y: height.saturating_sub(side).saturating_div(2),
+        x: width.within_limits_subtract(side).within_limits_divide(2),
+        y: height.within_limits_subtract(side).within_limits_divide(2),
       },
       size: Size {
         width: side,
@@ -205,15 +208,15 @@ fn parts(size: Size<u32>) -> Result<[Rectangle<u32>; 7], Never> {
     },
     Rectangle {
       origin: Point {
-        x: width.saturating_sub(third.width),
-        y: height.saturating_sub(third.height),
+        x: width.within_limits_subtract(third.width),
+        y: height.within_limits_subtract(third.height),
       },
       size: third,
     },
     Rectangle {
       origin: Point {
-        x: width.saturating_div(2),
-        y: height.saturating_div(2),
+        x: width.within_limits_divide(2),
+        y: height.within_limits_divide(2),
       },
       size,
     },
@@ -225,11 +228,11 @@ fn cut(rgba: &[u8], from: (Size<u32>, Rectangle<u32>)) -> Result<Vec<u8>, Box<dy
   let right = part
     .origin
     .x
-    .saturating_add(part.size.width)
+    .within_limits_add(part.size.width)
     .min(size.width);
-  let Ok(line) = index(size.width.saturating_mul(4));
-  let Ok(left) = index(part.origin.x.min(size.width).saturating_mul(4));
-  let Ok(right_2) = index(right.saturating_mul(4));
+  let Ok(line) = index(size.width.within_limits_multiply(4));
+  let Ok(left) = index(part.origin.x.min(size.width).within_limits_multiply(4));
+  let Ok(right_2) = index(right.within_limits_multiply(4));
   let Ok(top) = index(part.origin.y);
   let Ok(tall) = index(part.size.height);
   let mut kept = Vec::new();
@@ -291,8 +294,8 @@ fn a_lossy_bitstream_that_ends_before_its_pixels_do_is_refused() -> Result<(), B
   for cut in (40..webp.len()).step_by(97) {
     let short = webp.get(..cut).ok_or("cut is outside the fixture")?;
     let mut short_2 = short.to_vec();
-    let riff = u32::try_from(cut.saturating_sub(8))?;
-    let chunk = u32::try_from(cut.saturating_sub(20))?;
+    let riff = u32::try_from(cut.within_limits_subtract(8))?;
+    let chunk = u32::try_from(cut.within_limits_subtract(20))?;
 
     for (at, byte) in (4..8)
       .zip(riff.to_le_bytes())
@@ -333,8 +336,8 @@ fn a_file_cut_short_is_refused_rather_than_drawn_in_part() -> Result<(), &'stati
     20,
     24,
     200,
-    webp.len().saturating_div(2),
-    webp.len().saturating_sub(1),
+    webp.len().within_limits_divide(2),
+    webp.len().within_limits_subtract(1),
   ] {
     let short = webp.get(..cut).ok_or("cut is outside the fixture")?;
 
@@ -355,8 +358,8 @@ fn a_bitstream_that_ends_before_its_pixels_do_is_refused() -> Result<(), Box<dyn
   for cut in (30..webp.len()).step_by(997) {
     let short = webp.get(..cut).ok_or("cut is outside the fixture")?;
     let mut short_2 = short.to_vec();
-    let riff = u32::try_from(cut.saturating_sub(8))?;
-    let chunk = u32::try_from(cut.saturating_sub(20))?;
+    let riff = u32::try_from(cut.within_limits_subtract(8))?;
+    let chunk = u32::try_from(cut.within_limits_subtract(20))?;
 
     for (at, byte) in (4..8)
       .zip(riff.to_le_bytes())

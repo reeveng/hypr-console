@@ -24,6 +24,7 @@
 //! On a machine that has never applied, historical sweeps are remembered and
 //! setup migrations wait for the first installation to finish.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::{Effect, LocalFiles};
 use std::path::{Path, PathBuf};
 
@@ -99,10 +100,10 @@ pub fn run(user: User<'_>, timing: Timing) -> Result<(), Unapplied> {
   let outstanding = match pending {
     Outstanding::Run(migrations) => migrations
       .into_iter()
-      .filter(|migration| {
+      .reject(|migration| {
         let Ok(when) = migration.timing();
 
-        when == timing
+        when != timing
       })
       .collect::<Vec<_>>(),
     Outstanding::Remember(migrations) => return remember_sweeps(Path::new(KEPT), &migrations),
@@ -324,6 +325,10 @@ fn rewritten(rewrite: &Rewrite) -> Result<(), Unapplied> {
 
   let Ok(becomes) = sweeping::rewrite(&said, rewrite);
 
+  rewritten_continued(rewrite, becomes, at)
+}
+
+fn rewritten_continued(rewrite: &Rewrite, becomes: Option<String>, at: &std::path::Path) -> Result<(), Unapplied> {
   match becomes {
     Some(updated) => {
       LocalFiles::run(console_core_atomic_writes::whole(at, updated.as_bytes()))?;
@@ -400,6 +405,7 @@ fn remember_sweeps(directory: &Path, migrations: &[Migration]) -> Result<(), Una
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::pruning::tests::{Failure, a_machine, place_file};
 
@@ -412,7 +418,7 @@ mod tests {
     let setup: Vec<Migration> = EVERY
       .iter()
       .copied()
-      .filter(|migration| migration.steps.contains(&Step::SetupNixDaemon))
+      .reject(|migration| !migration.steps.contains(&Step::SetupNixDaemon))
       .collect();
 
     assert_eq!(pending, Outstanding::Run(setup));

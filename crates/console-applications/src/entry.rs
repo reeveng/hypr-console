@@ -1,5 +1,6 @@
 //! What a .desktop file says about an application.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -99,14 +100,14 @@ impl<'a> DesktopEntry<'a> {
   }
 
   pub fn says(&self) -> Result<Option<&'a str>, Never> {
-    Ok(self.name.filter(|name| !name.is_empty()))
+    Ok(self.name.reject(|name| name.is_empty()))
   }
 
   pub fn opens(&self) -> Result<Vec<MimeType>, Never> {
     Ok(match self.mime {
       Some(mime) => mime
         .split(';')
-        .filter_map(|written| {
+        .flat_map(|written| {
           let Ok(parsed) = MimeType::parse(written);
 
           parsed
@@ -152,7 +153,7 @@ pub(crate) fn read_with<Environment>(
 
   let says = entry.says()?;
 
-  let (name, command) = match (says, entry.command.filter(|command| !command.is_empty())) {
+  let (name, command) = match (says, entry.command.reject(|command| command.is_empty())) {
     (Some(name), Some(command)) => (name, command),
     (None, _) | (_, None) => return Ok(None),
   };
@@ -173,7 +174,7 @@ pub(crate) fn read_with<Environment>(
 
 pub fn serialize(application: &Application) -> Result<String, Never> {
   let one_line =
-    |said: &str| -> String { said.chars().filter(|letter| !letter.is_control()).collect() };
+    |said: &str| -> String { said.chars().reject(|letter| letter.is_control()).collect() };
 
   let icon = match application.icon.len() {
     0 => String::new(),
@@ -226,8 +227,8 @@ fn list_under(root: &Path, desktop_files: &mut impl DesktopFiles) -> Result<Vec<
   let mut found = Vec::new();
 
   let entries = listing
-    .filter_map(Result::ok)
-    .filter(|path| path.extension() == Some(std::ffi::OsStr::new("desktop")));
+    .flat_map(Result::ok)
+    .reject(|path| path.extension() != Some(std::ffi::OsStr::new("desktop")));
 
   for path in entries {
     match filesystem::metadata(&path).run(files) {

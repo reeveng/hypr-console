@@ -2,6 +2,7 @@
 //! to a null of its own width, or to the end of what is left when the writer
 //! forgot the null, which a good many files did.
 
+use console_core_iteration::reject::*;
 use std::io;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error};
@@ -56,7 +57,7 @@ fn decode_text(encoding: Encoding, data: &[u8]) -> Result<String, Never> {
   Ok(match encoding {
     Encoding::Iso8859_1 => data
       .iter()
-      .filter(|byte| **byte > 0x1f)
+      .reject(|byte| **byte <= 0x1f)
       .map(|byte| char::from(*byte))
       .collect(),
     Encoding::Utf8 => {

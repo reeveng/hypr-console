@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-usecase")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -28,12 +29,12 @@ fn label_geometry(svg: &str) -> Vec<(String, f64, f64, usize)> {
     let document = roxmltree::Document::parse(svg).expect("valid Usecase XHTML");
     document
         .descendants()
-        .filter(|node| node.has_tag_name("foreignObject"))
-        .filter_map(|node| {
+        .reject(|node| !node.has_tag_name("foreignObject"))
+        .flat_map(|node| {
             let text: String = node
                 .descendants()
-                .filter(|child| child.is_text())
-                .filter_map(|child| child.text())
+                .reject(|child| !child.is_text())
+                .flat_map(|child| child.text())
                 .collect();
             text.contains("MMMM").then(|| {
                 (
@@ -41,7 +42,7 @@ fn label_geometry(svg: &str) -> Vec<(String, f64, f64, usize)> {
                     node.attribute("width").unwrap().parse().unwrap(),
                     node.attribute("height").unwrap().parse().unwrap(),
                     node.descendants()
-                        .filter(|child| child.has_tag_name("br"))
+                        .reject(|child| !child.has_tag_name("br"))
                         .count(),
                 )
             })

@@ -117,87 +117,177 @@ impl Machine for Setup {
 
 type Effects = Queue<Effect<MappingEffect>>;
 
-fn decide(
+type Decision = Transition<Setting, Effect<MappingEffect>>;
+
+fn decide(state: &Setting, event: &Event<MappingEvent>) -> Result<Decision, Never> {
+  match state {
+    Setting::Initial { at, empty } => decide_initial(at, empty, state, event),
+    Setting::Set { at } => decide_set(at, state, event),
+    Setting::NamingSpecialWorkspace { at } => decide_naming(at, state, event),
+    Setting::Nowhere => decide_nowhere(state, event),
+  }
+}
+
+fn unchanged(state: &Setting) -> Result<Decision, Never> {
+  Transition::without_effects(state.clone())
+}
+
+fn decide_initial(
+  at: &FilePath,
+  empty: &Empty,
   state: &Setting,
   event: &Event<MappingEvent>,
-) -> Result<Transition<Setting, Effect<MappingEffect>>, Never> {
-  let Ok(turn) = match (state, event) {
-    (Setting::Initial { at, empty }, Event::Opened) => {
-      let Ok(nothing) = emptied(at);
+) -> Result<Decision, Never> {
+  match event {
+    Event::Opened => opened_initial(at, empty),
+    Event::Modified(_)
+    | Event::Tick(_, _)
+    | Event::Replied(_)
+    | Event::Written(_)
+    | Event::Chosen(_)
+    | Event::Stopping
+    | Event::Custom(_) => unchanged(state),
+  }
+}
 
-      let effects = match empty {
-        Empty::Write => vec![Effect::Write(nothing)],
-        Empty::Leave => Vec::new(),
-      };
+fn opened_initial(at: &FilePath, empty: &Empty) -> Result<Decision, Never> {
+  let Ok(nothing) = emptied(at);
 
-      Transition::new(Setting::Set { at: at.clone() }, effects)
-    }
+  let effects = match empty {
+    Empty::Write => vec![Effect::Write(nothing)],
+    Empty::Leave => Vec::new(),
+  };
 
-    (Setting::Set { .. }, Event::Custom(MappingEvent::Requested(part))) => {
-      let Ok(asked) = question(part);
-      let Ok(word) = part.on.word();
-      let Ok(prompt) = Command::internal(INPUT_BINDING_PROMPT, &[&part.slug, word]);
+  Transition::new(Setting::Set { at: at.clone() }, effects)
+}
 
-      Transition::new(
-        state.clone(),
-        vec![
-          Effect::Custom(MappingEffect::Notify(asked)),
-          Effect::Run(prompt),
-        ],
-      )
-    }
+fn decide_set(
+  at: &FilePath,
+  state: &Setting,
+  event: &Event<MappingEvent>,
+) -> Result<Decision, Never> {
+  match event {
+    Event::Custom(heard) => decide_set_custom(at, state, heard),
+    Event::Opened
+    | Event::Modified(_)
+    | Event::Tick(_, _)
+    | Event::Replied(_)
+    | Event::Written(_)
+    | Event::Chosen(_)
+    | Event::Stopping => unchanged(state),
+  }
+}
 
-    (Setting::Set { .. }, Event::Custom(MappingEvent::Restore)) => {
-      Transition::new(state.clone(), vec![Effect::Custom(MappingEffect::Sure)])
-    }
-
-    (Setting::Set { at }, Event::Custom(MappingEvent::Sure)) => {
-      let Ok(nothing) = emptied(at);
-
-      Transition::new(state.clone(), vec![Effect::Write(nothing)])
-    }
-
-    (Setting::Set { at }, Event::Custom(MappingEvent::AddSpecialWorkspace)) => Transition::new(
+fn decide_set_custom(
+  at: &FilePath,
+  state: &Setting,
+  heard: &MappingEvent,
+) -> Result<Decision, Never> {
+  match heard {
+    MappingEvent::Requested(part) => requested(state, part),
+    MappingEvent::Restore => Transition::new(
+      state.clone(),
+      vec![Effect::Custom(MappingEffect::Sure)],
+    ),
+    MappingEvent::Sure => sure_write(at, state),
+    MappingEvent::AddSpecialWorkspace => Transition::new(
       Setting::NamingSpecialWorkspace { at: at.clone() },
       vec![Effect::Custom(MappingEffect::AskForWorkspaceName)],
     ),
+    MappingEvent::SpecialWorkspaceNamed(_) => unchanged(state),
+  }
+}
 
-    (
-      Setting::NamingSpecialWorkspace { at },
-      Event::Custom(MappingEvent::SpecialWorkspaceNamed(name)),
-    ) => {
-      let Ok(workspace) = special_workspace_job(name);
-      let effect = match workspace {
-        Some(_job) => {
-          let Ok(register) = Command::internal(
-            INPUT_BINDING_PROMPT,
-            &[REGISTER_SPECIAL_WORKSPACE.spelling, name],
-          );
+fn requested(state: &Setting, part: &Part) -> Result<Decision, Never> {
+  let Ok(asked) = question(part);
+  let Ok(word) = part.on.word();
+  let Ok(prompt) = Command::internal(INPUT_BINDING_PROMPT, &[&part.slug, word]);
 
-          MappingEffect::RegisterSpecialWorkspace(register)
-        }
-        None => MappingEffect::Notify(
-          "Enter a separate special workspace name. Quick Workspace has its own shortcut row."
-            .to_owned(),
-        ),
-      };
+  Transition::new(
+    state.clone(),
+    vec![
+      Effect::Custom(MappingEffect::Notify(asked)),
+      Effect::Run(prompt),
+    ],
+  )
+}
 
-      Transition::new(
-        Setting::Set { at: at.clone() },
-        vec![Effect::Custom(effect)],
-      )
+fn sure_write(at: &FilePath, state: &Setting) -> Result<Decision, Never> {
+  let Ok(nothing) = emptied(at);
+
+  Transition::new(state.clone(), vec![Effect::Write(nothing)])
+}
+
+fn decide_naming(
+  at: &FilePath,
+  state: &Setting,
+  event: &Event<MappingEvent>,
+) -> Result<Decision, Never> {
+  match event {
+    Event::Custom(heard) => named_event(at, state, heard),
+    Event::Opened
+    | Event::Modified(_)
+    | Event::Tick(_, _)
+    | Event::Replied(_)
+    | Event::Written(_)
+    | Event::Chosen(_)
+    | Event::Stopping => unchanged(state),
+  }
+}
+
+fn named_event(
+  at: &FilePath,
+  state: &Setting,
+  heard: &MappingEvent,
+) -> Result<Decision, Never> {
+  match heard {
+    MappingEvent::SpecialWorkspaceNamed(name) => named_workspace(at, name),
+    MappingEvent::Requested(_)
+    | MappingEvent::Restore
+    | MappingEvent::Sure
+    | MappingEvent::AddSpecialWorkspace => unchanged(state),
+  }
+}
+
+fn named_workspace(at: &FilePath, name: &str) -> Result<Decision, Never> {
+  let Ok(workspace) = special_workspace_job(name);
+
+  let effect = match workspace {
+    Some(_job) => {
+      let Ok(register) = Command::internal(
+        INPUT_BINDING_PROMPT,
+        &[REGISTER_SPECIAL_WORKSPACE.spelling, name],
+      );
+
+      MappingEffect::RegisterSpecialWorkspace(register)
     }
+    None => MappingEffect::Notify(
+      "Enter a separate special workspace name. Quick Workspace has its own shortcut row."
+        .to_owned(),
+    ),
+  };
 
-    (Setting::Nowhere, Event::Custom(_)) => {
+  Transition::new(
+    Setting::Set { at: at.clone() },
+    vec![Effect::Custom(effect)],
+  )
+}
+
+fn decide_nowhere(state: &Setting, event: &Event<MappingEvent>) -> Result<Decision, Never> {
+  match event {
+    Event::Custom(_) => {
       let Ok(notice) = Notification::of(NOWHERE);
 
       Transition::new(state.clone(), vec![Effect::Notify(notice)])
     }
-
-    (_, _) => Transition::without_effects(state.clone()),
-  };
-
-  Ok(turn)
+    Event::Opened
+    | Event::Modified(_)
+    | Event::Tick(_, _)
+    | Event::Replied(_)
+    | Event::Written(_)
+    | Event::Chosen(_)
+    | Event::Stopping => unchanged(state),
+  }
 }
 
 fn emptied(at: &FilePath) -> Result<FileWrite, Never> {

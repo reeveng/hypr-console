@@ -28,6 +28,8 @@
 //! call is held to two things at every step: the fault is one the call is
 //! documented to give, and nothing the caller can see has changed.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 
@@ -274,14 +276,14 @@ fn books(
 fn plus(budget: Budget, more: u64) -> Result<Budget, Never> {
   Ok(Budget {
     share: budget.share,
-    charged: ByteCount(budget.charged.0.saturating_add(more)),
+    charged: ByteCount(budget.charged.0.within_limits_add(more)),
   })
 }
 
 fn minus(budget: Budget, less: u64) -> Result<Budget, Never> {
   Ok(Budget {
     share: budget.share,
-    charged: ByteCount(budget.charged.0.saturating_sub(less)),
+    charged: ByteCount(budget.charged.0.within_limits_subtract(less)),
   })
 }
 
@@ -414,7 +416,7 @@ fn sorted(
     Equality::Unequal => BTreeSet::new(),
   };
 
-  for handle in held.into_iter().filter(|handle| !kept.contains(handle)) {
+  for handle in held.into_iter().reject(|handle| kept.contains(handle)) {
     let granted = world.kernel.handle_rights(by, handle)?;
     let Ok(found) = kind(granted);
 
@@ -451,7 +453,7 @@ fn carried(
       .free
       .iter()
       .copied()
-      .filter(|handle| !world.pinned.contains(&(sorted.by, *handle)))
+      .reject(|handle| world.pinned.contains(&(sorted.by, *handle)))
       .collect(),
     (Ends::ThroughBootstrap, Some(false) | None) => {
       sorted.copies.iter().map(|(handle, _)| *handle).collect()
@@ -460,7 +462,7 @@ fn carried(
       .free
       .iter()
       .copied()
-      .filter(|handle| Some(*handle) != through)
+      .reject(|handle| Some(*handle) == through)
       .collect(),
   };
   let mut moving = Vec::new();
@@ -713,7 +715,7 @@ fn within(world: &mut World, by: ProcessId) -> Result<u64, HandleError> {
         );
       }
       Err(HandleError::WrongType(_not_a_job)) => {
-        to_something_else = to_something_else.saturating_add(1)
+        to_something_else = to_something_else.within_limits_add(1)
       }
       Err(fault) => return Err(fault),
     }
@@ -730,7 +732,7 @@ fn audited(world: &mut World) -> Result<(), HandleError> {
   for top in world.tops.clone() {
     let budget = world.kernel.budget(world.root, top)?;
 
-    shared = shared.saturating_add(budget.share.0);
+    shared = shared.within_limits_add(budget.share.0);
   }
 
   assert!(
@@ -757,7 +759,7 @@ fn settled(world: &mut World) -> Result<(), HandleError> {
 
   assert_eq!(
     world.kernel.object_count(),
-    Ok(with.saturating_sub(1)),
+    Ok(with.within_limits_subtract(1)),
     "seed {}: a copy of what was lent outlived its revoke",
     world.seed
   );
@@ -780,13 +782,8 @@ fn settled(world: &mut World) -> Result<(), HandleError> {
 
   let held = world.kernel.handles(world.root)?;
 
-  for handle in held {
-    match Membership::from(world.home.contains(&handle)) {
-      Membership::Included => {}
-      Membership::Excluded => {
-        world.kernel.close(world.root, handle)?;
-      }
-    }
+  for handle in held.into_iter().reject(|handle| world.home.contains(handle)) {
+    world.kernel.close(world.root, handle)?;
   }
 
   let after = books(&mut world.kernel, world.root, world.root_job)?;
@@ -901,7 +898,7 @@ fn a_revoke_reaches_every_copy_however_it_travelled_and_wherever_it_is_waiting()
   );
   assert_eq!(kernel.object_count(), Ok(with));
   kernel.close(root, lent)?;
-  assert_eq!(kernel.object_count(), Ok(with.saturating_sub(1)));
+  assert_eq!(kernel.object_count(), Ok(with.within_limits_subtract(1)));
   let carrier = received(&mut kernel, root, outer_far)?;
   assert_eq!(
     kernel.read(root, carrier),
@@ -1042,19 +1039,19 @@ fn a_reader_that_never_reads_costs_its_writer_one_window_and_no_more() -> Result
 
   for _attempt in 0..256_u16 {
     match kernel.write(writer.id, out, &longest, &[]) {
-      Ok(()) => accepted = accepted.saturating_add(1),
-      Err(HandleError::ChannelFull) => full = full.saturating_add(1),
+      Ok(()) => accepted = accepted.within_limits_add(1),
+      Err(HandleError::ChannelFull) => full = full.within_limits_add(1),
       Err(fault) => return Err(fault),
     }
   }
 
   let Ok(most) = plus(
     quiet,
-    WINDOW.saturating_add(u64::from(WAITING_MESSAGES_LIMIT).saturating_mul(MESSAGE_COST.0)),
+    WINDOW.within_limits_add(u64::from(WAITING_MESSAGES_LIMIT).within_limits_multiply(MESSAGE_COST.0)),
   );
 
   assert_eq!(
-    u64::from(WAITING_MESSAGES_LIMIT).saturating_mul(u64::from(MESSAGE_BYTES_LIMIT)),
+    u64::from(WAITING_MESSAGES_LIMIT).within_limits_multiply(u64::from(MESSAGE_BYTES_LIMIT)),
     WINDOW
   );
   assert_eq!(accepted, u64::from(WAITING_MESSAGES_LIMIT));
@@ -1086,9 +1083,9 @@ fn a_writer_in_a_small_job_is_stopped_by_its_budget_or_the_window_and_keeps_ever
     let paid = kernel.budget(root, writers)?;
 
     match kernel.write(writer.id, out, &longest, &[memory]) {
-      Ok(()) => accepted = accepted.saturating_add(1),
+      Ok(()) => accepted = accepted.within_limits_add(1),
       Err(HandleError::OverBudget) => {
-        over_budget = over_budget.saturating_add(1);
+        over_budget = over_budget.within_limits_add(1);
 
         assert_eq!(kernel.handles(writer.id), Ok(held));
         assert_eq!(kernel.budget(root, writers), Ok(paid));
@@ -1124,8 +1121,8 @@ fn a_reader_that_never_reads_holds_no_more_than_one_window_of_a_dead_writers_par
   kernel.close(root, writer.process)?;
 
   let held = kernel.budget(root, root_job)?;
-  let reading = OBJECT_COST.0.saturating_add(HANDLE_COST.0);
-  let Ok(most) = plus(quiet, WINDOW.saturating_add(reading));
+  let reading = OBJECT_COST.0.within_limits_add(HANDLE_COST.0);
+  let Ok(most) = plus(quiet, WINDOW.within_limits_add(reading));
 
   assert!(
     held.charged <= most.charged,
@@ -1351,16 +1348,16 @@ fn a_job_killed_with_messages_in_flight_both_ways_leaves_what_it_sent_and_nothin
     quiet,
     HANDLE_COST
       .0
-      .saturating_add(OBJECT_COST.0)
-      .saturating_add(PAGE.0),
+      .within_limits_add(OBJECT_COST.0)
+      .within_limits_add(PAGE.0),
   );
   assert_eq!(kernel.budget(root, beside), Ok(lighter));
   let owed = OBJECT_COST
     .0
-    .saturating_add(PAGE.0)
-    .saturating_add(HANDLE_COST.0)
-    .saturating_add(3)
-    .saturating_add(MESSAGE_COST.0);
+    .within_limits_add(PAGE.0)
+    .within_limits_add(HANDLE_COST.0)
+    .within_limits_add(3)
+    .within_limits_add(MESSAGE_COST.0);
   assert_shared_charge(&mut kernel, root, killed, ByteCount(owed))?;
 
   let survived = received(&mut kernel, outside.id, ours)?;
@@ -1369,7 +1366,7 @@ fn a_job_killed_with_messages_in_flight_both_ways_leaves_what_it_sent_and_nothin
     &mut kernel,
     root,
     killed,
-    ByteCount(OBJECT_COST.0.saturating_add(PAGE.0)),
+    ByteCount(OBJECT_COST.0.within_limits_add(PAGE.0)),
   )?;
   kernel.close(outside.id, survived)?;
   assert_shared_charge(&mut kernel, root, killed, ByteCount(0))?;
@@ -1534,15 +1531,15 @@ fn a_child_can_be_given_everything_its_parent_has_left_and_not_a_byte_more()
     ..
   } = Kernel::boot(MACHINE)?;
   let before = kernel.budget(root, root_job)?;
-  let making = OBJECT_COST.0.saturating_add(HANDLE_COST.0);
+  let making = OBJECT_COST.0.within_limits_add(HANDLE_COST.0);
   let left = before
     .share
     .0
-    .saturating_sub(before.charged.0)
-    .saturating_sub(making);
+    .within_limits_subtract(before.charged.0)
+    .within_limits_subtract(making);
 
   assert_eq!(
-    kernel.create_job(root, root_job, ByteCount(left.saturating_add(1))),
+    kernel.create_job(root, root_job, ByteCount(left.within_limits_add(1))),
     Err(HandleError::OverBudget)
   );
   assert_eq!(kernel.budget(root, root_job), Ok(before));
@@ -1668,13 +1665,13 @@ fn a_reader_that_cannot_afford_what_a_message_carries_leaves_it_whole_and_its_wr
 
   let each = HANDLE_COST
     .0
-    .saturating_add(OBJECT_COST.0)
-    .saturating_add(PAGE.0);
+    .within_limits_add(OBJECT_COST.0)
+    .within_limits_add(PAGE.0);
   let dropped = each
-    .saturating_mul(2)
-    .saturating_add(OBJECT_COST.0)
-    .saturating_add(8)
-    .saturating_add(MESSAGE_COST.0);
+    .within_limits_multiply(2)
+    .within_limits_add(OBJECT_COST.0)
+    .within_limits_add(8)
+    .within_limits_add(MESSAGE_COST.0);
   let Ok(lighter) = minus(paying, dropped);
 
   assert_eq!(kernel.budget(root, writers), Ok(lighter));
@@ -1711,7 +1708,7 @@ fn a_dead_job_is_kept_for_as_long_as_another_job_holds_memory_it_paid_for()
   kernel.close(root, maker.process)?;
   kernel.close(root, maker.channel)?;
 
-  let owed = OBJECT_COST.0.saturating_add(PAGE.0);
+  let owed = OBJECT_COST.0.within_limits_add(PAGE.0);
 
   assert_eq!(
     kernel.budget(root, under),
@@ -1722,25 +1719,11 @@ fn a_dead_job_is_kept_for_as_long_as_another_job_holds_memory_it_paid_for()
   );
   kernel.close(root, under)?;
   kernel.close(root, above)?;
-  assert_eq!(kernel.object_count(), Ok(before.objects.saturating_add(3)));
+  assert_eq!(kernel.object_count(), Ok(before.objects.within_limits_add(3)));
   kernel.handle_rights(root, ours)?;
   kernel.close(root, ours)?;
 
   assert_eq!(books(&mut kernel, root, root_job), Ok(before));
 
   Ok(())
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

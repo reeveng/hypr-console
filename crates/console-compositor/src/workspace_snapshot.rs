@@ -1,5 +1,8 @@
 //! The compositor observations shared by the bar and overview.
 
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use std::path::Path;
 use std::time::Instant;
@@ -99,52 +102,77 @@ pub fn capture_at_with_clock<CompositorConnection: socket::Connection>(
     let Ok(native) = connection.native_control();
 
     match native {
-      Some(endpoint) => {
-        let error = |why| Error::Question(crate::HyprctlError::Console(Query::Clients, why));
-        let mut clock_2 = clock;
-        let Ok(start) = console_core_time::Effect::run(monotonic_time(), &mut clock_2);
-        let (shell, text) = crate::native::snapshot(&endpoint).map_err(error)?;
-        let snapshot = shell.overview().map_err(error)?;
-        let Ok(bytes) = fixed_index(text.len());
-        let Ok(end) = console_core_time::Effect::run(monotonic_time(), &mut clock_2);
-        return Ok((
-          snapshot,
-          Timing {
-            requests: 1,
-            bytes,
-            socket: end.saturating_duration_since(start),
-            ..Timing::default()
-          },
-        ));
-      }
-      None => {}
+      Some(endpoint) => native_capture(clock, &endpoint),
+      None => hyprland_capture(at, plan, clock, connection),
     }
-
-    let mut timing = Timing::default();
-    let snapshot = match plan {
-      QueryPlan::Batch => timed_reply(
-        clock,
-        &mut timing,
-        |service: &mut CompositorConnection| batch::read_at(at, &QUESTIONS, service),
-        decode_batch,
-        connection,
-      )?,
-      QueryPlan::Separate => {
-        let front = separate(at, ActiveWorkspace, clock, &mut timing, connection)?;
-        let workspaces = separate(at, Workspaces, clock, &mut timing, connection)?;
-        let clients = separate(at, Clients, clock, &mut timing, connection)?;
-        let monitors = separate(at, Monitors, clock, &mut timing, connection)?;
-        Snapshot {
-          front,
-          workspaces,
-          clients,
-          monitors,
-        }
-      }
-    };
-
-    Ok((snapshot, timing))
   }
+}
+
+fn native_capture(
+  clock: &impl MonotonicClock<Instant = Instant>,
+  endpoint: &Path,
+) -> Result<(Snapshot, Timing), Error> {
+  let error = |why| Error::Question(crate::HyprctlError::Console(Query::Clients, why));
+  let mut clock_2 = clock;
+  let Ok(start) = console_core_time::Effect::run(monotonic_time(), &mut clock_2);
+  let (shell, text) = crate::native::snapshot(endpoint).map_err(error)?;
+  let snapshot = shell.overview().map_err(error)?;
+  let Ok(bytes) = fixed_index(text.len());
+  let Ok(end) = console_core_time::Effect::run(monotonic_time(), &mut clock_2);
+
+  Ok((
+    snapshot,
+    Timing {
+      requests: 1,
+      bytes,
+      socket: end.time_since_or_zero(start),
+      ..Timing::default()
+    },
+  ))
+}
+
+fn hyprland_capture<CompositorConnection: socket::Connection>(
+  at: &Path,
+  plan: QueryPlan,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  connection: &mut CompositorConnection,
+) -> Result<(Snapshot, Timing), Error> {
+  let mut timing = Timing::default();
+  let snapshot = match plan {
+    QueryPlan::Batch => timed_reply(
+      clock,
+      &mut timing,
+      |service: &mut CompositorConnection| batch::read_at(at, &QUESTIONS, service),
+      decode_batch,
+      connection,
+    )?,
+    QueryPlan::Separate => {
+      let separated = separate_snapshot(at, clock, &mut timing, connection)?;
+
+      separated
+    }
+  };
+
+  Ok((snapshot, timing))
+}
+
+fn separate_snapshot<CompositorConnection: socket::Connection>(
+  at: &Path,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  timing: &mut Timing,
+  connection: &mut CompositorConnection,
+) -> Result<Snapshot, Error> {
+  let front = separate(at, ActiveWorkspace, clock, timing, connection)?;
+  let workspaces = separate(at, Workspaces, clock, timing, connection)?;
+  let clients = separate(at, Clients, clock, timing, connection)?;
+  let monitors = separate(at, Monitors, clock, timing, connection)?;
+
+  Ok(Snapshot {
+    front,
+    workspaces,
+    clients,
+    monitors,
+  })
 }
 
 fn separate<Q: Question, C: socket::Connection>(
@@ -190,12 +218,12 @@ fn timed_reply<T, C: socket::Connection>(
 
   timing.socket = timing
     .socket
-    .saturating_add(received.saturating_duration_since(began));
+    .within_limits_add(received.time_since_or_zero(began));
   timing.decode = timing
     .decode
-    .saturating_add(decoded.saturating_duration_since(decoding));
-  timing.requests = timing.requests.saturating_add(1);
-  timing.bytes = timing.bytes.saturating_add(reply_bytes);
+    .within_limits_add(decoded.time_since_or_zero(decoding));
+  timing.requests = timing.requests.within_limits_add(1);
+  timing.bytes = timing.bytes.within_limits_add(reply_bytes);
 
   Ok(reply)
 }

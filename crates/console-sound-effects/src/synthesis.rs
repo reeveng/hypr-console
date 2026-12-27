@@ -16,7 +16,8 @@
 //! repeat wants each tick gone before the next, so there is no reverb and the
 //! decay is short enough that a cue fits in a pipe's buffer.
 
-use console_core_time::Duration;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_time::{Duration, DurationArithmetic};
 use std::f64::consts::{FRAC_2_PI, TAU};
 
 use console_core_never::Never;
@@ -149,7 +150,7 @@ pub fn semitones(degree: Degree) -> Result<i32, Never> {
     None => 0,
   };
 
-  Ok(step.saturating_add(octave.saturating_mul(12)))
+  Ok(step.within_limits_add(octave.within_limits_multiply(12)))
 }
 
 #[must_use]
@@ -230,7 +231,7 @@ pub fn render(cue: &Cue, root: Degree) -> Result<Vec<u8>, RenderError> {
     .iter()
     .map(|played| played.at)
     .fold(Duration::ZERO, Duration::max);
-  let Ok(length) = samples(last.saturating_add(sound.decay));
+  let Ok(length) = samples(last.within_limits_add(sound.decay));
 
   match length {
     0..=MAX_CUE_SAMPLES => {}
@@ -248,7 +249,7 @@ pub fn render(cue: &Cue, root: Degree) -> Result<Vec<u8>, RenderError> {
   let mut mixed = vec![0.0; sample_count];
 
   for played in cue.notes {
-    let Ok(pitch) = hertz(Degree(root.0.saturating_add(played.degree.0)));
+    let Ok(pitch) = hertz(Degree(root.0.within_limits_add(played.degree.0)));
     let Ok(from) = samples(played.at);
     let Ok(from_2) = index(from);
     let Ok(sounded) = note(sound, pitch);
@@ -273,6 +274,8 @@ pub fn render(cue: &Cue, root: Degree) -> Result<Vec<u8>, RenderError> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use crate::Note;
   use crate::catalogue::Sound;
@@ -291,7 +294,7 @@ mod tests {
       levels
         .iter()
         .zip(levels.iter().skip(1))
-        .filter(|(before, after)| **before < 0 && **after >= 0)
+        .reject(|(before, after)| **before >= 0 || **after < 0)
         .count(),
     )
   }
@@ -332,11 +335,11 @@ mod tests {
     };
     let bytes = render(&cue, Degree(0))?;
     let Ok(sound) = voice_envelope(Voice::Tap);
-    let Ok(expected) = samples(Duration::from_millis(100).saturating_add(sound.decay));
+    let Ok(expected) = samples(Duration::from_millis(100).within_limits_add(sound.decay));
 
     assert_eq!(
       fitted::<_, u32>(bytes.len()),
-      Ok(expected.saturating_mul(2))
+      Ok(expected.within_limits_multiply(2))
     );
 
     Ok(())
@@ -371,7 +374,7 @@ mod tests {
     let Ok(high) = crossings(&high_sound);
 
     assert!(
-      high > low.saturating_add(low.div_euclid(2)),
+      high > low.within_limits_add(low.div_euclid(2)),
       "{low} crossings against {high}"
     );
 

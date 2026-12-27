@@ -126,14 +126,22 @@ fn resolve(sources: &mut impl Sources) -> Result<BTreeMap<String, String>, Never
 
 mod installed;
 
-#[doc(hidden)]
+pub fn bundled_colors() -> Result<BTreeMap<String, String>, Never> {
+  palette::read(BUNDLED)
+}
+
+pub fn bundled_with(settings: &ThemeSettings) -> Result<BTreeMap<String, String>, WearingError> {
+  palette::with_theme(BUNDLED, settings)
+}
+
 pub fn bundled() -> Result<Wearing, PaletteError> {
-  let Ok(colors) = palette::read(BUNDLED);
+  let Ok(colors) = bundled_colors();
   Wearing::out_of(&colors)
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_core_color::palette::{ColorScheme, Theme, ThemeSettings};
   use console_core_color::{Ansi, Clears, Floor, Ground, Rgba};
@@ -164,7 +172,7 @@ mod tests {
     }
 
     fn desktop(&mut self) -> Result<Appearance, Never> {
-      self.desktop_reads = self.desktop_reads.saturating_add(1);
+      self.desktop_reads = self.desktop_reads.within_limits_add(1);
       Ok(self.appearance)
     }
   }

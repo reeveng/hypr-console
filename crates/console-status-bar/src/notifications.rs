@@ -1,7 +1,7 @@
 //! What the desktop has said and no one has cleared.
 //!
 //! `console-notify` holds a notification until it times out or someone takes
-//! it down, and `console_notifications::reading` is what it is holding. That is
+//! it down, and `console_notifications_client::reading` is what it is holding. That is
 //! the whole of the reading: how many there are, and whether one of them is a
 //! fault.
 //!
@@ -17,7 +17,7 @@
 //! programs that agree until the day one of them is wrong.
 
 use console_core_never::Never;
-use console_notifications::reading::{DoNotDisturb, Error, Notification};
+use console_notifications_client::reading::{DoNotDisturb, Error, Notification};
 
 use crate::reading::{Reading, Tone};
 
@@ -63,7 +63,7 @@ const OFF: &str = "\u{f009b}";
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_notifications::reading::read;
+  use console_notifications_client::reading::read;
 
   const THREE: &str = r#"[
   {"id":4,"app_name":"Console","summary":"Three: a summary with: colons",

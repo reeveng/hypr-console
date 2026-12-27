@@ -8,6 +8,7 @@
 //! nobody decodes costs one walk over it and a string that will not decode
 //! says so only when its bytes are wanted.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use console_core_number_conversion::fitted;
 
@@ -71,11 +72,11 @@ fn literal(after_open: &[u8]) -> Result<(&[u8], &[u8]), ScanError> {
       [] | [b'\\'] => return Err(ScanError::SyntaxError),
       [b'\\', _escaped, after @ ..] => rest = after,
       [b'(', after @ ..] => {
-        depth = depth.saturating_add(1);
+        depth = depth.within_limits_add(1);
         rest = after;
       }
       [b')', after @ ..] => {
-        depth = depth.saturating_sub(1);
+        depth = depth.within_limits_subtract(1);
 
         match depth {
           0 => {

@@ -1,6 +1,7 @@
 //! Dash phase follows the entire polyline. Endpoint decorations always use
 //! solid ink. Limit subdivision on adversarial or extremely long paths.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::{Path, outline::rounded};
 use console_core_geometry::Point;
 use console_core_number_conversion::{fitted, index, whole_u32};
@@ -117,16 +118,16 @@ impl Path {
         .decorations
         .iter()
         .enumerate()
-        .filter_map(|(side, decoration)| {
+        .flat_map(|(side, decoration)| {
           let count = match decoration {
             Decoration::Filled(count) => *count,
             Decoration::None | Decoration::Open(_) => return None,
           };
-          let Ok(length) = index(count.saturating_add(1));
+          let Ok(length) = index(count.within_limits_add(1));
 
           match side {
             0 => self.points.get(..length),
-            _ => self.points.get(self.points.len().saturating_sub(length)..),
+            _ => self.points.get(self.points.len().within_limits_subtract(length)..),
           }
         }),
     )
@@ -136,8 +137,8 @@ impl Path {
     let [start, end] = self.decorations;
     let Ok(prefix) = start.length();
     let Ok(suffix) = end.length();
-    let Ok(total) = fitted::<_, u32>(self.points.len().saturating_sub(1));
-    let shaft = prefix..total.saturating_sub(suffix);
+    let Ok(total) = fitted::<_, u32>(self.points.len().within_limits_subtract(1));
+    let shaft = prefix..total.within_limits_subtract(suffix);
     let mut budget = 8192_u32;
     let mut offset = 0.0_f64;
 
@@ -164,7 +165,7 @@ impl Path {
 
           match count.cmp(&budget) {
             Ordering::Greater => return Some([a, b]).into_iter().chain(Vec::new()),
-            Ordering::Less | Ordering::Equal => budget = budget.saturating_sub(count),
+            Ordering::Less | Ordering::Equal => budget = budget.within_limits_subtract(count),
           }
 
           let at = |distance: f64| {

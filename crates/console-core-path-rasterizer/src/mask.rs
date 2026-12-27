@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsMultiply;
 use crate::CoverageMode;
 #[cfg(feature = "png-format")]
 use console_core_atomic_writes::{Effect, Writer, filesystem};
@@ -403,7 +404,7 @@ impl Mask {
 fn mask_area(size: IntSize) -> Result<u64, Never> {
   let Ok((width, height)) = size.dimensions();
 
-  Ok(u64::from(width).saturating_mul(u64::from(height)))
+  Ok(u64::from(width).within_limits_multiply(u64::from(height)))
 }
 
 fn fill_mask(

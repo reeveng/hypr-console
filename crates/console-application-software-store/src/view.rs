@@ -1,5 +1,6 @@
 //! Software Store data and actions for the shared catalogue and dialogs.
 
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::convert::Infallible;
 
@@ -83,8 +84,8 @@ fn draw_catalogue(
       };
 
       match item.version.as_str() {
-        "" => format!("{source} · {description}"),
-        version => format!("{source} · {version} · {description}"),
+        "" => format!("{source}, {description}"),
+        version => format!("{source}, {version}, {description}"),
       }
     })
     .collect();
@@ -164,7 +165,7 @@ fn search_notice(
     shop
       .search_problem
       .as_ref()
-      .filter(|_| page == PageView::Search)
+      .reject(|_| page != PageView::Search)
       .map(|notice| storefront::Notice {
         message: Message {
           title: &notice.title,
@@ -325,8 +326,8 @@ pub fn draw_details(
       let Ok(source) = item.source.label();
       let Ok(name) = item.source.name();
       text = match item.version.as_str() {
-        "" => format!("{source} · {name}"),
-        version => format!("{source} · {name} · {version}"),
+        "" => format!("{source}, {name}"),
+        version => format!("{source}, {name} {version}"),
       };
       let Ok((actions, feedback)) = package_actions(shop, item);
       let Ok(footprint) = shop.footprint.text();
@@ -384,7 +385,7 @@ fn package_actions<'a>(
   item: &Package,
 ) -> Result<(DetailActions<'a, Action>, Option<Message<'a>>), Infallible> {
   let Ok(pending) = shop.maintenance.pending();
-  let current = pending.filter(|change| change.package.source == item.source);
+  let current = pending.reject(|change| change.package.source != item.source);
 
   match current {
     Some(change) => {
@@ -400,7 +401,7 @@ fn package_actions<'a>(
   let feedback = shop
     .change_feedback
     .as_ref()
-    .filter(|feedback| feedback.source == item.source);
+    .reject(|feedback| feedback.source != item.source);
   let message = match feedback.map(|entry| &entry.status) {
     Some(ChangeStatus::Synchronizing(operation)) => {
       let message = match operation {
@@ -430,7 +431,7 @@ fn available_actions(
     (Some(local), permission) => {
       let Ok(launch) = crate::packages::LocalPrograms::run(local.launch_label());
       let primary = launch
-        .filter(|_| shop.launching == LaunchStatus::Idle)
+        .reject(|_| shop.launching != LaunchStatus::Idle)
         .map(|label| Link {
           label,
           action: Action::Open,
@@ -438,7 +439,7 @@ fn available_actions(
       let Ok(removable) = local.removable();
       let secondary = matches!(permission, Availability::Ready)
         .then_some(removable)
-        .filter(|removal| *removal == crate::packages::Removal::Optional)
+        .reject(|removal| *removal != crate::packages::Removal::Optional)
         .map(|_| Link {
           label: "Remove",
           action: Action::Remove,
@@ -447,7 +448,7 @@ fn available_actions(
         primary,
         status: match removable {
           crate::packages::Removal::Optional => "Installed",
-          crate::packages::Removal::Required => "Installed · Required by Console",
+          crate::packages::Removal::Required => "Installed (required by Console)",
         },
         secondary,
       }

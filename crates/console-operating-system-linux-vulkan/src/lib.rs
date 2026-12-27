@@ -2,6 +2,7 @@
 
 #![cfg(target_os = "linux")]
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use ash::vk;
 use console_core_geometry::Bounds;
 use console_core_never::Never;
@@ -121,7 +122,7 @@ impl Vulkan {
     resources.render(
       scene,
       &mut self.words,
-      count.saturating_mul(4),
+      count.within_limits_multiply(4),
       pixels,
       Buffer::read,
     )
@@ -158,8 +159,8 @@ impl QueueResources {
     self.commands.ready()?;
     let target = scene.write(words)?;
     let [width, height, _, _, _] = target;
-    let required = u64::from(width).saturating_mul(u64::from(height));
-    (required.saturating_mul(4) == supplied)
+    let required = u64::from(width).within_limits_multiply(u64::from(height));
+    (required.within_limits_multiply(4) == supplied)
       .then_some(())
       .ok_or_else(|| io::Error::other("Vulkan output slice does not match the damage region"))?;
 
@@ -177,13 +178,13 @@ impl QueueResources {
     let input = buffer(
       &self.device,
       &mut self.upload,
-      word_count.saturating_mul(4),
+      word_count.within_limits_multiply(4),
       usage,
     )?;
     let output = buffer(
       &self.device,
       &mut self.download,
-      required.saturating_mul(4),
+      required.within_limits_multiply(4),
       usage | vk::BufferUsageFlags::TRANSFER_DST,
     )?;
     input.write(words)?;

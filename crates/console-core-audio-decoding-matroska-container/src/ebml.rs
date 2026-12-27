@@ -9,6 +9,7 @@
 //! `console-core-extensible-binary-meta-language`, so the walker here only
 //! knows where a header is, how much follows it, and how to move past it.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 use std::io::{Seek, SeekFrom};
 
@@ -77,7 +78,7 @@ impl Walker {
 
   pub(crate) fn skip(&mut self, header: &ElementHeader) -> Result<(), DecodeError> {
     self.reader.ignore_bytes(header.data_len)?;
-    self.next_pos = header.data_pos.saturating_add(header.data_len);
+    self.next_pos = header.data_pos.within_limits_add(header.data_len);
 
     Ok(())
   }
@@ -88,7 +89,7 @@ impl Walker {
   ) -> Result<Box<[u8]>, DecodeError> {
     let limit = self
       .end
-      .map(|end| header.data_pos.saturating_add(header.data_len).cmp(&end));
+      .map(|end| header.data_pos.within_limits_add(header.data_len).cmp(&end));
 
     match limit {
       Some(Ordering::Less | Ordering::Equal) | None => {}
@@ -113,7 +114,7 @@ impl Walker {
         return Err(DecodeError::Seek(SeekErrorKind::ForwardOnly));
       }
       (Seeking::ForwardOnly, Ordering::Equal | Ordering::Greater) => {
-        self.reader.ignore_bytes(to.saturating_sub(at))?;
+        self.reader.ignore_bytes(to.within_limits_subtract(at))?;
       }
     }
 
@@ -128,7 +129,7 @@ impl Walker {
     match at.cmp(&self.next_pos) {
       Ordering::Less => self
         .reader
-        .ignore_bytes(self.next_pos.saturating_sub(at))
+        .ignore_bytes(self.next_pos.within_limits_subtract(at))
         .map_err(DecodeError::from),
       Ordering::Equal => Ok(()),
       Ordering::Greater => Err(DecodeError::Invalid(Invalid::Position)),
@@ -145,7 +146,7 @@ impl Walker {
     };
     let end = match data_len {
       0 => None,
-      len => Some(data_pos.saturating_add(len)),
+      len => Some(data_pos.within_limits_add(len)),
     };
 
     self.next_pos = data_pos;
@@ -174,7 +175,7 @@ impl Walker {
   fn read_size(&mut self) -> Result<Size, DecodeError> {
     let first = self.reader.read_byte()?;
     let bytes = self.read_variable_integer_bytes(first)?;
-    let Ok(width) = index(first.leading_zeros().saturating_add(1));
+    let Ok(width) = index(first.leading_zeros().within_limits_add(1));
 
     match bytes.get(..width).map(read_size) {
       Some(Ok(Some((size, _width)))) => Ok(size),
@@ -188,7 +189,7 @@ impl Walker {
     match first.leading_zeros() {
       0..=3 => {
         let bytes = self.read_variable_integer_bytes(first)?;
-        let Ok(width) = index(first.leading_zeros().saturating_add(1));
+        let Ok(width) = index(first.leading_zeros().within_limits_add(1));
 
         match bytes.get(..width).map(read_id) {
           Some(Ok(Some((id, _width)))) => Ok(id),

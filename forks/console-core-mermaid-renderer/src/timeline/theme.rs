@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -159,7 +161,7 @@ impl TimelineEventTheme {
         let title = layout
             .title
             .as_deref()
-            .filter(|title| !title.trim().is_empty());
+            .reject(|title| title.trim().is_empty());
         let title_owned =
             effective_config.config_paint_overrides_typed_default("themeVariables.textColor");
         let mut title_fill = None;
@@ -279,7 +281,7 @@ impl TimelineEventTheme {
                 work_meter.charge(1)?;
 
                 if let Some(slot) = timeline_section_slot(&node.section_class)
-                    .filter(|slot| *slot < active_palette_slot_limit)
+                    .reject(|slot| !(*slot < active_palette_slot_limit))
                 {
                     used_slots[slot] = true;
                 } else {
@@ -462,7 +464,7 @@ impl TimelineEventTheme {
                                 == Some(
                                     events
                                         .iter()
-                                        .filter(|event| event.radius_rule_index == Some(rule_index))
+                                        .reject(|event| event.radius_rule_index != Some(rule_index))
                                         .count(),
                                 )
                             {
@@ -478,8 +480,8 @@ impl TimelineEventTheme {
                                 == Some(
                                     events
                                         .iter()
-                                        .filter(|event| {
-                                            event.opacity_rule_index == Some(rule_index)
+                                        .reject(|event| {
+                                            event.opacity_rule_index != Some(rule_index)
                                         })
                                         .count(),
                                 )
@@ -494,9 +496,9 @@ impl TimelineEventTheme {
                             let wins = winner_counts.get(&(rule_index, property_4)).copied();
                             let typed_count = events
                                 .iter()
-                                .filter(|event| {
+                                .reject(|event| {
                                     event.fill.as_ref().map(|fill| fill.rule_index)
-                                        == Some(rule_index)
+                                        != Some(rule_index)
                                 })
                                 .count();
                             let source_owned_count = match source_owned_fill_rule_occurrences
@@ -506,7 +508,7 @@ impl TimelineEventTheme {
                                 ::core::option::Option::None => 0,
                             };
 
-                            if wins == Some(typed_count.saturating_add(source_owned_count)) {
+                            if wins == Some(typed_count.within_limits_add(source_owned_count)) {
                                 match typed_count {
                                     0 => {},
                                     _ => {
@@ -610,11 +612,11 @@ impl TimelineEventTheme {
                 }
 
                 if observation.fill_pending {
-                    capabilities.extend(events.iter().filter_map(|event| {
+                    capabilities.extend(events.iter().flat_map(|event| {
                         event
                             .fill
                             .as_ref()
-                            .filter(|fill| fill.rule_index == rule_index)
+                            .reject(|fill| fill.rule_index != rule_index)
                             .map(|fill| fill.capability)
                     }));
                 }
@@ -739,7 +741,7 @@ impl TimelineEventTheme {
     pub(crate) fn shape_stroke_for_redux(&self) -> Option<&str> {
         self.stroke
             .as_ref()
-            .filter(|stroke| stroke.shape_stroke)
+            .reject(|stroke| !stroke.shape_stroke)
             .map(|stroke| stroke.paint.css.as_ref())
     }
 
@@ -893,7 +895,7 @@ fn timeline_section_slot(section_class: &str) -> Option<usize> {
     let section = match suffix.parse::<i64>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }?;
     let slot = section.checked_add(1)?;
     match usize::try_from(slot) { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }
-        .filter(|slot_2| *slot_2 < TIMELINE_PALETTE_SLOT_COUNT)
+        .reject(|slot_2| !(*slot_2 < TIMELINE_PALETTE_SLOT_COUNT))
 }
 
 #[must_use]

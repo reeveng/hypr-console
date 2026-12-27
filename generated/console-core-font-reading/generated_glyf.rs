@@ -153,35 +153,35 @@ impl<'a> SimpleGlyph<'a> {
 
     pub fn number_of_contours_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_min_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.number_of_contours_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_min_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_min_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_max_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_min_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_max_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_max_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -192,14 +192,14 @@ impl<'a> SimpleGlyph<'a> {
         let Ok(value_4) = transforms::to_u64(number_of_contours);
 
         let end =
-            start.saturating_add(value_4.saturating_mul(u16::RAW_BYTE_LEN));
+            start.within_limits_add(value_4.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn instruction_length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.end_pts_of_contours_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -210,7 +210,7 @@ impl<'a> SimpleGlyph<'a> {
         let Ok(value_5) = transforms::to_u64(instruction_length);
 
         let end =
-            start.saturating_add(value_5.saturating_mul(u8::RAW_BYTE_LEN));
+            start.within_limits_add(value_5.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -220,7 +220,7 @@ impl<'a> SimpleGlyph<'a> {
         let Ok(value_15) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_15.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_15.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -647,35 +647,35 @@ impl<'a> CompositeGlyph<'a> {
 
     pub fn number_of_contours_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_min_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.number_of_contours_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_min_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_min_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn x_max_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.y_min_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn y_max_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.x_max_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -685,7 +685,7 @@ impl<'a> CompositeGlyph<'a> {
         let Ok(value_16) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_16.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_16.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }

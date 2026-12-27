@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::presentation::SourcePresentationConfig;
 use crate::*;
 use futures::executor::block_on;
@@ -1568,8 +1569,8 @@ fn theme_parse_evidence_keeps_unconsumed_variables_after_theme_and_dark_mode_rec
 
     let consumptions = evidence
         .mermaid_fields()
-        .filter(|field| {
-            matches!(
+        .reject(|field| {
+            !matches!(
                 field.kind(),
                 ThemeCompatibilityFieldKind::Theme | ThemeCompatibilityFieldKind::DarkMode
             )

@@ -5,6 +5,7 @@
 //! Quantizing a coordinate folds a weight of 256 into the next pixel with
 //! weight zero. Packed weighted sums cannot carry into neighbouring channels.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::{vec, vec::Vec};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -185,7 +186,7 @@ fn coordinates(
       .wrapping_mul(2)
       .wrapping_add(1)
       .wrapping_mul(u128::from(source))
-      .saturating_sub(half)
+      .within_limits_subtract(half)
       .min(last.wrapping_mul(unit));
     let quantized = center
       .wrapping_mul(u128::from(ONE))

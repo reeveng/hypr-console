@@ -9,6 +9,8 @@
 //! asks a person to pick a format anyway, and which file is fetched is decided
 //! in `getting` by a rule that never changes.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsDivide;
 use console_core_time::Duration;
 
 use console_core_external_programs::Program;
@@ -24,7 +26,7 @@ pub const MANY: u32 = 10;
 
 pub const WIDE: u64 = 200;
 
-pub const BETWEEN: &str = " \u{00b7} ";
+pub const BETWEEN: &str = ", ";
 
 pub const HAVE_IT: &str = "downloaded";
 
@@ -117,7 +119,7 @@ fn found_videos(held: &Value) -> Result<Vec<Found>, Never> {
   Ok(match held.get("entries").and_then(Value::as_array) {
     Some(entries) => entries
       .iter()
-      .filter_map(|entry| {
+      .flat_map(|entry| {
         let Ok(found) = one(entry);
 
         found
@@ -230,7 +232,7 @@ pub fn picture_in(entry: &Value) -> Result<String, Never> {
 
     wide
   };
-  let big_enough = many.iter().filter(|one| wide(one) >= WIDE).min_by_key(wide);
+  let big_enough = many.iter().reject(|one| wide(one) < WIDE).min_by_key(wide);
 
   Ok(match big_enough {
     Some(one) => url(one),
@@ -310,7 +312,7 @@ pub fn counted(views: u64) -> Result<String, Never> {
   Ok(match views {
     0 => String::new(),
     1..1_000 => format!("{views} views"),
-    1_000..1_000_000 => format!("{}K views", views.saturating_div(1_000)),
+    1_000..1_000_000 => format!("{}K views", views.within_limits_divide(1_000)),
     1_000_000..1_000_000_000 => said(many / 1e6, "M"),
     1_000_000_000.. => said(many / 1e9, "B"),
   })
@@ -385,13 +387,14 @@ fn joined(words: &[&str]) -> Result<String, Never> {
   let said: Vec<&str> = words
     .iter()
     .copied()
-    .filter(|word| !word.is_empty())
+    .reject(|word| word.is_empty())
     .collect();
   Ok(said.join(BETWEEN))
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_core_number_conversion::fitted;
 
@@ -531,11 +534,11 @@ mod tests {
 
     assert_eq!(
       aside(Kind::Sound, &found, Have::Not),
-      Ok("TOTO \u{00b7} 4:32".to_string())
+      Ok("TOTO, 4:32".to_string())
     );
     assert_eq!(
       aside(Kind::Film, &found, Have::Not),
-      Ok("4:32 \u{00b7} 1.3B views".to_string())
+      Ok("4:32, 1.3B views".to_string())
     );
 
     Ok(())
@@ -576,6 +579,6 @@ mod tests {
       Ok("Unable to download webpage: timed out".to_string())
     );
     assert_eq!(complaint("   "), Ok(WENT_WRONG.to_string()));
-    assert!(letters <= SHORT.saturating_add(1));
+    assert!(letters <= SHORT.within_limits_add(1));
   }
 }

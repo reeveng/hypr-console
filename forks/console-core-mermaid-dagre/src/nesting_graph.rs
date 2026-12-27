@@ -3,6 +3,7 @@
 //! This mirrors Dagre's `nesting-graph.js`: it creates a synthetic root, adds border nodes for
 //! clusters, and injects nesting edges so the ranker sees a connected graph.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::graphlib::{EdgeKey, Graph};
 use crate::work::{checked_add, checked_mul, checked_unparented_leaf_parent_batch_work};
 use crate::{EdgeLabel, GraphLabel, NodeLabel};
@@ -193,7 +194,7 @@ fn add_child_nesting_edges(
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 1,
             };
-            checked_add(ctx.height.saturating_sub(dv), 1)?
+            checked_add(ctx.height.within_limits_subtract(dv), 1)?
         },
     };
 
@@ -477,7 +478,7 @@ pub(crate) fn run_controlled(
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 1,
     }
-        .saturating_sub(1);
+        .within_limits_subtract(1);
     let node_sep = checked_add(checked_mul(2, height)?, 1)?;
 
     let (scaled_minlen, weight) = checked_scaled_minlen_and_weight_plan(g, node_sep)?;

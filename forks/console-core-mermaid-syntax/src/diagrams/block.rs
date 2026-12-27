@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(all(test, feature = "compat-json"))]
 use crate::ManagedSemanticJson;
 #[cfg(feature = "presentation")]
@@ -166,7 +168,7 @@ impl BlockDb {
         let parts: Vec<String> = styles
             .split(',')
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+            .reject(|s| s.is_empty())
             .collect();
 
         match self.block_ids.get(id) {
@@ -398,7 +400,7 @@ impl PopulateFrame {
     fn new(parent: Option<usize>, blocks: Vec<usize>, records: &[Option<Block>]) -> Self {
         let col = match blocks
             .iter()
-            .filter_map(|&index| records[index].as_ref())
+            .flat_map(|&index| records[index].as_ref())
             .find(|block| block.block_type == "column-setting")
             .and_then(|block| block.columns) {
             ::core::option::Option::Some(option_value) => option_value,
@@ -820,7 +822,7 @@ fn is_valid_solid_link(rest: &str) -> bool {
         return false;
     }
 
-    let dash_count = body.chars().filter(|c| *c == '-').count();
+    let dash_count = body.chars().reject(|c| *c != '-').count();
     dash_count >= 2 && body.chars().all(|c| c == '-')
 }
 
@@ -844,7 +846,7 @@ fn is_valid_thick_link(rest: &str) -> bool {
         return false;
     }
 
-    let eq_count = body.chars().filter(|c| *c == '=').count();
+    let eq_count = body.chars().reject(|c| *c != '=').count();
     eq_count >= 2 && body.chars().all(|c| c == '=')
 }
 
@@ -1050,7 +1052,7 @@ fn push_block_id_list(
             .map(|offset| cursor + offset)
             .unwrap_or(ids.text.len());
         let raw = &ids.text[cursor..next_comma];
-        let leading = raw.len().saturating_sub(raw.trim_start().len());
+        let leading = raw.len().within_limits_subtract(raw.trim_start().len());
         let trailing = raw.trim_end().len();
         if leading < trailing {
             push_block_reference(
@@ -1428,7 +1430,7 @@ impl<'input, 'control> Parser<'input, 'control> {
             while self.peek_char().is_some_and(|c| c.is_whitespace()) {
                 self.bump();
 
-                if self.pos.saturating_sub(last_checkpoint) >= 4096 {
+                if self.pos.within_limits_subtract(last_checkpoint) >= 4096 {
                     if self.control.is_cancelled() {
                         return;
                     }
@@ -1441,7 +1443,7 @@ impl<'input, 'control> Parser<'input, 'control> {
                 let mut last_checkpoint_2 = self.pos;
 
                 'inner_while_2: while let Some(c) = self.bump() {
-                    if self.pos.saturating_sub(last_checkpoint_2) >= 4096 {
+                    if self.pos.within_limits_subtract(last_checkpoint_2) >= 4096 {
                         if self.control.is_cancelled() {
                             return;
                         }
@@ -2064,7 +2066,7 @@ impl<'input, 'control> Parser<'input, 'control> {
         }
 
         let raw = &self.input[start..self.pos];
-        let leading = raw.len().saturating_sub(raw.trim_start().len());
+        let leading = raw.len().within_limits_subtract(raw.trim_start().len());
         let trailing = raw.trim_end().len();
         BlockSpannedText {
             text: raw[leading.min(trailing)..trailing].to_string(),
@@ -2939,6 +2941,7 @@ mod presentation_data_tests {
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::EditorSemanticCompleteness;
@@ -3315,7 +3318,7 @@ C<["Route"]>(left,down)
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|block| block["id"].as_str())
+            .flat_map(|block| block["id"].as_str())
             .collect::<Vec<_>>();
         let typed_ids = typed
             .blocks_flat
@@ -3470,7 +3473,7 @@ C<["Route"]>(left,down)
         let future: Vec<_> = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "Future")
+            .reject(|symbol| symbol.name != "Future")
             .collect();
         assert_eq!(future.len(), 2);
         assert_eq!(future[0].role, crate::EditorSemanticRole::Reference);
@@ -3490,7 +3493,7 @@ C<["Route"]>(left,down)
         let a_roles: Vec<_> = facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "A")
+            .reject(|symbol| symbol.name != "A")
             .map(|symbol| symbol.role)
             .collect();
         assert_eq!(
@@ -3515,7 +3518,7 @@ C<["Route"]>(left,down)
         let explicit_a_roles: Vec<_> = explicit_facts
             .symbols
             .iter()
-            .filter(|symbol| symbol.name == "A")
+            .reject(|symbol| symbol.name != "A")
             .map(|symbol| symbol.role)
             .collect();
         assert_eq!(
@@ -3871,7 +3874,7 @@ C<["Route"]>(left,down)
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|v| v.as_str())
+            .flat_map(|v| v.as_str())
             .collect();
         assert!(dirs.contains(&"up"));
         assert!(dirs.contains(&"down"));
@@ -3903,8 +3906,8 @@ C<["Route"]>(left,down)
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|block| block["id"].as_str())
-                .filter(|id| id.starts_with("id-"))
+                .flat_map(|block| block["id"].as_str())
+                .reject(|id| !id.starts_with("id-"))
                 .map(ToString::to_string)
                 .collect()
         }
@@ -3964,7 +3967,7 @@ C<["Route"]>(left,down)
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|v| v.as_str())
+            .flat_map(|v| v.as_str())
             .collect();
         assert!(styles.contains(&"fill:#f9F"));
     }
@@ -3980,7 +3983,7 @@ C<["Route"]>(left,down)
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|v| v.get("message").and_then(|message| message.as_str()))
+            .flat_map(|v| v.get("message").and_then(|message| message.as_str()))
             .collect();
         assert!(warnings.contains(&"Block B width 2 exceeds configured column width 1"));
         assert_eq!(model["warnings"], json!(warnings));

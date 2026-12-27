@@ -1,12 +1,13 @@
 #![cfg(feature = "diagram-flowchart")]
 
+use console_core_iteration::reject::*;
 use merman_core::SemanticParser;
 use merman_model::semantic::SemanticDiagramModel;
 
 #[test]
 fn bpmn_shapes_use_the_existing_flowchart_language_and_shared_registry() {
     let shapes: Vec<_> = merman_model::families::flowchart::shapes::public_pinned_shape_names()
-        .filter(|shape| shape.starts_with("bpmn-"))
+        .reject(|shape| !shape.starts_with("bpmn-"))
         .collect();
     assert_eq!(shapes.len(), 9);
     for shape in &shapes {
@@ -56,7 +57,7 @@ fn bpmn_source_fixtures_use_only_the_shared_public_shape_syntax() {
 fn bpmn_editor_names_are_exported_from_the_shared_shape_registry() {
     let names: Vec<_> = merman_core::editor::flowchart_shape_names().collect();
     for shape in merman_model::families::flowchart::shapes::public_pinned_shape_names()
-        .filter(|shape| shape.starts_with("bpmn-"))
+        .reject(|shape| !shape.starts_with("bpmn-"))
     {
         assert!(names.contains(&shape));
     }

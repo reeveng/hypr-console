@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::sync::OnceLock;
 
 use merman_model::presentation::PresentationConfig;
@@ -103,7 +104,7 @@ impl CynefinTypographyThemePlan {
                     .family_mechanism_routes()
                     .iter()
                     .copied()
-                    .filter_map(|route| match route.mechanism() {
+                    .flat_map(|route| match route.mechanism() {
                         FamilyThemeMechanism::RuleFacet {
                             rule_index,
                             target: ThemeTarget::Text,
@@ -161,7 +162,7 @@ impl CynefinTypographyThemePlan {
             for residual in fallbacks
                 .residuals()
                 .iter()
-                .filter(|item| item.key() == &palette_key)
+                .reject(|item| item.key() != &palette_key)
             {
                 unsupported_routes.push(CynefinUnsupportedRoute {
                     key: residual.key().clone(),
@@ -339,7 +340,7 @@ fn cynefin_unsupported_routes(
         .family_mechanism_routes()
         .iter()
         .copied()
-        .filter_map(|route| {
+        .flat_map(|route| {
             if matches!(route.mechanism(),
                 FamilyThemeMechanism::RuleFacet { target, .. }
                 | FamilyThemeMechanism::OrdinalPalette { target }

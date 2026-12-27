@@ -24,8 +24,8 @@ use super::{
 };
 
 const BATCH_SIZE: u32 = 32;
-const APPLICATION: console_notifications::Application =
-  console_notifications::Application("Music Library");
+const APPLICATION: console_notifications_client::Application =
+  console_notifications_client::Application("Music Library");
 
 pub(super) fn format(folder: &Path) -> Result<ExitCode, Never> {
   let Ok(lock) = acquire_release(claim, release);
@@ -35,7 +35,7 @@ pub(super) fn format(folder: &Path) -> Result<ExitCode, Never> {
       Err(fault) => Exit::Failure(Cause::Fail(fault)),
     },
     Claim::Busy => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
         APPLICATION,
         "Music Library conversion is already running",
         None,
@@ -49,7 +49,7 @@ pub(super) fn format(folder: &Path) -> Result<ExitCode, Never> {
     Exit::Success(()) => ExitCode::SUCCESS,
     Exit::Failure(fault) => {
       console_core_logging::warn!("Music Library conversion could not finish: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
         APPLICATION,
         "Music Library conversion could not finish",
         None,

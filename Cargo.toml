@@ -9,10 +9,14 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+console-core-arithmetic = { path = "crates/console-core-arithmetic" }
 console-compositor-commands = { path = "crates/console-compositor-commands" }
 console-monitor = { path = "crates/console-monitor" }
+console-music-client = { path = "crates/console-music-client" }
+console-music-library = { path = "crates/console-music-library" }
+console-music-playback = { path = "crates/console-music-playback" }
 console-core-randomness = { path = "crates/console-core-randomness" }
-console-core-tracing = { path = "crates/console-core-tracing" }
+console-core-tracing = { path = "crates/console-core-tracing", default-features = false }
 console-core-interprocess-communication = { path = "crates/console-core-interprocess-communication" }
 console-core-failures = { path = "crates/console-core-failures" }
 console-core-effect = { path = "crates/console-core-effect", default-features = false }
@@ -105,6 +109,8 @@ console-core-webp-files = { path = "crates/console-core-webp-files" }
 console-core-color = { path = "crates/console-core-color" }
 console-core-international-color-consortium-profiles = { path = "crates/console-core-international-color-consortium-profiles" }
 console-compositor = { path = "crates/console-compositor" }
+console-compositor-events = { path = "crates/console-compositor-events" }
+console-compositor-buffers = { path = "crates/console-compositor-buffers" }
 console-compositor-core = { path = "crates/console-compositor-core" }
 console-compositor-layout = { path = "crates/console-compositor-layout" }
 console-concurrency = { path = "crates/console-concurrency" }
@@ -113,6 +119,7 @@ console-control-center = { path = "crates/console-control-center" }
 console-overview = { path = "crates/console-overview" }
 console-application-task-manager = { path = "crates/console-application-task-manager" }
 console-application-clipboard = { path = "crates/console-application-clipboard" }
+console-clipboard-client = { path = "crates/console-clipboard-client" }
 console-input-controller = { path = "crates/console-input-controller" }
 console-central-processing-unit-boost = { path = "crates/console-central-processing-unit-boost" }
 console-battery = { path = "crates/console-battery" }
@@ -126,7 +133,9 @@ console-input-bindings = { path = "crates/console-input-bindings" }
 console-input-dictation = { path = "crates/console-input-dictation" }
 console-input-event-devices = { path = "crates/console-input-event-devices" }
 console-application-downloads = { path = "crates/console-application-downloads" }
-console-events = { path = "crates/console-events" }
+console-events-client = { path = "crates/console-events-client" }
+console-events-service = { path = "crates/console-events-service" }
+console-events-transport = { path = "crates/console-events-transport" }
 console-events-wire = { path = "crates/console-events-wire" }
 console-core-external-programs = { path = "crates/console-core-external-programs" }
 console-core-shells = { path = "crates/console-core-shells" }
@@ -146,7 +155,7 @@ console-terminal-progress = { path = "crates/console-terminal-progress" }
 console-input-focus = { path = "crates/console-input-focus" }
 console-input-text = { path = "crates/console-input-text" }
 console-input-language = { path = "crates/console-input-language" }
-console-input-keyboard = { path = "crates/console-input-keyboard" }
+console-input-keyboard-client = { path = "crates/console-input-keyboard-client" }
 console-input-keymaps = { path = "crates/console-input-keymaps" }
 console-input-keymaps-derive = { path = "crates/console-input-keymaps-derive" }
 console-launcher = { path = "crates/console-launcher" }
@@ -155,6 +164,7 @@ console-login-greeter = { path = "crates/console-login-greeter" }
 console-login-pattern = { path = "crates/console-login-pattern" }
 console-login-session = { path = "crates/console-login-session" }
 console-login-window = { path = "crates/console-login-window" }
+console-logind-client = { path = "crates/console-logind-client" }
 console-manifest-engine = { path = "crates/console-manifest-engine" }
 console-manifest-migrations = { path = "crates/console-manifest-migrations" }
 console-package-manager = { path = "crates/console-package-manager" }
@@ -163,7 +173,6 @@ console-package-manager-mise = { path = "crates/console-package-manager-mise" }
 console-package-manager-nix = { path = "crates/console-package-manager-nix" }
 console-package-manager-pacman = { path = "crates/console-package-manager-pacman" }
 console-application-music = { path = "crates/console-application-music" }
-console-music-service = { path = "crates/console-music-service" }
 console-test-desktop = { path = "crates/console-test-desktop" }
 console-core-geometry = { path = "crates/console-core-geometry" }
 console-core-pointer = { path = "crates/console-core-pointer" }
@@ -199,7 +208,7 @@ console-core-never = { path = "crates/console-core-never" }
 console-core-logging = { path = "crates/console-core-logging", default-features = false }
 console-core-vertical-orientation = { path = "crates/console-core-vertical-orientation" }
 console-core-internal-programs = { path = "crates/console-core-internal-programs" }
-console-notifications = { path = "crates/console-notifications" }
+console-notifications-client = { path = "crates/console-notifications-client" }
 console-core-initialization-files = { path = "crates/console-core-initialization-files" }
 console-core-number-conversion = { path = "crates/console-core-number-conversion" }
 console-core-finite-numbers = { path = "crates/console-core-finite-numbers" }
@@ -216,40 +225,57 @@ console-program-runtime = { path = "crates/console-program-runtime" }
 console-operating-system-audio = { path = "crates/console-operating-system-audio" }
 console-operating-system-calculator = { path = "crates/console-operating-system-calculator" }
 console-operating-system-calendar = { path = "crates/console-operating-system-calendar" }
-console-operating-system-calendar-linux = { path = "crates/console-operating-system-calendar-linux" }
+console-operating-system-linux-calendar = { path = "crates/console-operating-system-linux-calendar" }
 console-operating-system-calendar-local = { path = "crates/console-operating-system-calendar-local" }
 console-operating-system-compute = { path = "crates/console-operating-system-compute" }
 console-operating-system-resource-usage = { path = "crates/console-operating-system-resource-usage" }
 console-operating-system-file-watching = { path = "crates/console-operating-system-file-watching" }
-console-operating-system-file-watching-linux = { path = "crates/console-operating-system-file-watching-linux" }
-console-operating-system-file-watching-local = { path = "crates/console-operating-system-file-watching-local" }
-console-operating-system-process-supervision-linux = { path = "crates/console-operating-system-process-supervision-linux" }
+console-operating-system-linux-file-watching = { path = "crates/console-operating-system-linux-file-watching" }
+console-operating-system-linux-process-supervision = { path = "crates/console-operating-system-linux-process-supervision" }
 console-operating-system-process-supervision-local = { path = "crates/console-operating-system-process-supervision-local" }
 console-operating-system-wall-clock = { path = "crates/console-operating-system-wall-clock" }
-console-operating-system-wall-clock-linux = { path = "crates/console-operating-system-wall-clock-linux" }
+console-operating-system-linux-wall-clock = { path = "crates/console-operating-system-linux-wall-clock" }
 console-operating-system-wall-clock-local = { path = "crates/console-operating-system-wall-clock-local" }
-console-operating-system-wall-clock-standard-library = { path = "crates/console-operating-system-wall-clock-standard-library" }
+console-operating-system-standard-library-wall-clock = { path = "crates/console-operating-system-standard-library-wall-clock" }
 console-operating-system-processor-budget = { path = "crates/console-operating-system-processor-budget" }
-console-operating-system-processor-budget-linux = { path = "crates/console-operating-system-processor-budget-linux" }
+console-operating-system-linux-processor-budget = { path = "crates/console-operating-system-linux-processor-budget" }
 console-operating-system-processor-budget-local = { path = "crates/console-operating-system-processor-budget-local" }
-console-operating-system-processor-budget-standard-library = { path = "crates/console-operating-system-processor-budget-standard-library" }
+console-operating-system-standard-library-processor-budget = { path = "crates/console-operating-system-standard-library-processor-budget" }
 console-operating-system-dependency-check = { path = "crates/console-operating-system-dependency-check" }
 console-operating-system-error-numbers = { path = "crates/console-operating-system-error-numbers" }
 console-operating-system-error-reporting = { path = "crates/console-operating-system-error-reporting" }
 console-operating-system-error-upload = { path = "crates/console-operating-system-error-upload" }
+console-operating-system-descriptors = { path = "crates/console-operating-system-descriptors" }
 console-operating-system-files = { path = "crates/console-operating-system-files" }
 console-operating-system-fonts = { path = "crates/console-operating-system-fonts" }
+console-operating-system = { path = "crates/console-operating-system" }
 console-operating-system-linux = { path = "crates/console-operating-system-linux" }
 console-operating-system-linux-resource-usage = { path = "crates/console-operating-system-linux-resource-usage" }
 console-operating-system-sleep = { path = "crates/console-operating-system-sleep" }
 console-operating-system-battery = { path = "crates/console-operating-system-battery" }
-console-operating-system-battery-linux = { path = "crates/console-operating-system-battery-linux" }
-console-operating-system-battery-local = { path = "crates/console-operating-system-battery-local" }
+console-operating-system-linux-battery = { path = "crates/console-operating-system-linux-battery" }
 console-operating-system-linux-descriptor-polling = { path = "crates/console-operating-system-linux-descriptor-polling" }
 console-operating-system-linux-display = { path = "crates/console-operating-system-linux-display" }
 console-operating-system-linux-vulkan = { path = "crates/console-operating-system-linux-vulkan" }
+console-operating-system-linux-login = { path = "crates/console-operating-system-linux-login" }
 console-operating-system-linux-input = { path = "crates/console-operating-system-linux-input" }
 console-operating-system-linux-interprocess-communication = { path = "crates/console-operating-system-linux-interprocess-communication" }
+console-operating-system-linux-background-job = { path = "crates/console-operating-system-linux-background-job" }
+console-operating-system-linux-camera = { path = "crates/console-operating-system-linux-camera" }
+console-operating-system-linux-compute = { path = "crates/console-operating-system-linux-compute" }
+console-operating-system-linux-events = { path = "crates/console-operating-system-linux-events" }
+console-operating-system-linux-files = { path = "crates/console-operating-system-linux-files" }
+console-operating-system-linux-gio = { path = "crates/console-operating-system-linux-gio" }
+console-operating-system-linux-hypertext-transfer = { path = "crates/console-operating-system-linux-hypertext-transfer" }
+console-operating-system-linux-mounts = { path = "crates/console-operating-system-linux-mounts" }
+console-operating-system-linux-notifications = { path = "crates/console-operating-system-linux-notifications" }
+console-operating-system-linux-processes = { path = "crates/console-operating-system-linux-processes" }
+console-operating-system-linux-program-runtime = { path = "crates/console-operating-system-linux-program-runtime" }
+console-operating-system-linux-screen-capture = { path = "crates/console-operating-system-linux-screen-capture" }
+console-operating-system-linux-systemd = { path = "crates/console-operating-system-linux-systemd" }
+console-operating-system-linux-timers = { path = "crates/console-operating-system-linux-timers" }
+console-operating-system-configuration = { path = "crates/console-operating-system-configuration" }
+console-operating-system-screen-capture = { path = "crates/console-operating-system-screen-capture" }
 console-operating-system-macos = { path = "crates/console-operating-system-macos" }
 console-operating-system-palette = { path = "crates/console-operating-system-palette" }
 console-operating-system-processes = { path = "crates/console-operating-system-processes" }
@@ -271,7 +297,7 @@ console-session = { path = "crates/console-session" }
 console-session-contract = { path = "crates/console-session-contract" }
 console-session-plasma = { path = "crates/console-session-plasma" }
 console-application-settings = { path = "crates/console-application-settings" }
-console-night-light = { path = "crates/console-night-light" }
+console-night-light-client = { path = "crates/console-night-light-client" }
 console-status-bar = { path = "crates/console-status-bar" }
 console-resource-usage = { path = "crates/console-resource-usage" }
 console-test-stages = { path = "crates/console-test-stages" }
@@ -281,8 +307,9 @@ console-input-pointer = { path = "crates/console-input-pointer" }
 console-input-touchscreen = { path = "crates/console-input-touchscreen" }
 console-response-times = { path = "crates/console-response-times" }
 console-resume = { path = "crates/console-resume" }
-console-paper = { path = "crates/console-paper" }
+console-paper-client = { path = "crates/console-paper-client" }
 console-wallpaper = { path = "crates/console-wallpaper" }
+console-wallpaper-sky = { path = "crates/console-wallpaper-sky" }
 console-weather-client = { path = "crates/console-weather-client" }
 console-core-bitmap-font = { path = "forks/console-core-bitmap-font", default-features = false }
 console-kernel-handles = { path = "crates/console-kernel-handles" }
@@ -290,6 +317,7 @@ console-kernel-paravirtual-devices = { path = "crates/console-kernel-paravirtual
 console-kernel-scheduling = { path = "crates/console-kernel-scheduling" }
 console-kernel-files = { path = "crates/console-kernel-files" }
 console-kernel-software = { path = "crates/console-kernel-software" }
+console-kernel-programs = { path = "crates/console-kernel-programs" }
 console-kernel-site-isolation = { path = "crates/console-kernel-site-isolation" }
 console-waiting = { path = "crates/console-waiting" }
 console-sound-effects = { path = "crates/console-sound-effects" }

@@ -16,8 +16,14 @@ that a checkpoint is committed. Only the boot path consumes it.
 The packaged lid policy asks logind to suspend, then hibernate on battery
 when supported. It falls back to suspend if that operation is unavailable.
 The default delay is one minute. **Adaptive Sleep** offers longer delays
-and a suspend-only setting. A saved preference takes precedence. The
-countdown waits for battery power. Docked behavior follows the host's policy.
+and a suspend-only setting. The countdown waits for battery power. Docked
+behavior follows the host's policy.
+
+Battery Settings and `console-power adaptive-sleep` read the saved preset
+first. They use the packaged default only when the saved preset is missing.
+If the selected file is unreadable or has no recognised directive, the
+command prints `unknown` and Settings hides the delay picker. Availability
+of **Hibernate Now** depends separately on logind's direct hibernation check.
 See [logind](https://man7.org/linux/man-pages/man5/logind.conf.5.html)
 and [systemd sleep settings](https://man7.org/linux/man-pages/man5/systemd-sleep.conf.5.html).
 

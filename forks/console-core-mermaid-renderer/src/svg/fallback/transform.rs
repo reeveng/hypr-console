@@ -1,5 +1,6 @@
 //! SVG coordinate mappings used to validate readable label geometry.
 
+use console_core_iteration::reject::*;
 use super::context::attribute;
 use crate::svg::pipeline::checkpoint_loop;
 use svgtypes::{
@@ -158,8 +159,8 @@ fn view_box<E>(
 ) -> Result<Option<ViewBox>, E> {
     Ok(attribute(tag, "viewBox", checkpoint)?
         .and_then(|raw| raw.parse::<ViewBox>().ok())
-        .filter(|view_box| {
-            [view_box.x, view_box.y, view_box.w, view_box.h]
+        .reject(|view_box| {
+            ![view_box.x, view_box.y, view_box.w, view_box.h]
                 .into_iter()
                 .all(f64::is_finite)
         }))
@@ -236,7 +237,7 @@ pub(super) fn nested_viewport<E>(
 
     let Some((width_3, height_3)) = width
         .zip(height)
-        .filter(|(width_2, height_2)| *width_2 >= 0.0 && *height_2 >= 0.0)
+        .reject(|(width_2, height_2)| !(*width_2 >= 0.0) || !(*height_2 >= 0.0))
     else {
         return Ok(None);
     };

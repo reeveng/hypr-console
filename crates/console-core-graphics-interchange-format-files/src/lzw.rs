@@ -1,5 +1,6 @@
 //! Decode the palette indices required for a GIF frame.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use alloc::vec::Vec;
 
 use console_core_geometry::Size;
@@ -10,7 +11,7 @@ use crate::{GifError, MOST_BYTES, RGBA};
 const MAX_INDICES: u64 = MOST_BYTES / RGBA;
 
 pub(crate) fn unpacked(packed: &[u8], least: u32, frame: Size<u32>) -> Result<Vec<u8>, GifError> {
-  let pixels = u64::from(frame.width).saturating_mul(u64::from(frame.height));
+  let pixels = u64::from(frame.width).within_limits_multiply(u64::from(frame.height));
 
   let budget = pixels.min(MAX_INDICES);
   (budget == pixels).then_some(()).ok_or(GifError::TooLarge)?;

@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 mod error;
 
 use crate::xkb::clone_with_delta::CloneWithDelta;
@@ -176,11 +177,11 @@ fn attempts_at_most(value: &Value) -> Result<u64, Never> {
   let lexable = value.lexers.iter().fold(0_u64, |total, lexer| {
     let Ok(code) = lexer.code();
     let Ok(length) = fitted::<_, u64>(code.len());
-    total.saturating_add(length).saturating_add(1)
+    total.within_limits_add(length).within_limits_add(1)
   });
   let Ok(seen) = fitted::<_, u64>(value.maps.len());
 
-  Ok(lexable.saturating_add(seen).saturating_add(1))
+  Ok(lexable.within_limits_add(seen).within_limits_add(1))
 }
 
 fn attempt(
@@ -198,7 +199,7 @@ fn attempt(
     }
   };
   let Ok(new_span) = tables.map.repeat(entry.span, include_span);
-  let delta = new_span.lo.saturating_sub(entry.span.lo);
+  let delta = new_span.lo.within_limits_subtract(entry.span.lo);
 
   Ok(match &entry.tokens_or_item {
     TokensOrItem::Invalid => None,

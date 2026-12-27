@@ -8,8 +8,13 @@ mod deferred;
 mod layer;
 mod scope;
 mod supervision;
+mod tracing;
+mod testing;
 
-use console_core_time::Duration;
+pub use tracing::TraceContext;
+pub use testing::{DriveError, TestDriver};
+
+use console_core_time::{Duration, DurationArithmetic};
 use core::future::{Future, poll_fn};
 use core::num::NonZeroU32;
 use core::ops::ControlFlow;
@@ -26,7 +31,7 @@ use std::vec::Vec;
 
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_schedules::{Decision, Elapsed};
+use console_core_schedules::{Decision, Driver, Elapsed};
 use console_core_synchronization::nonpoison::Mutex;
 
 use crate::{Cause, Classified, Defect, Exit, Recovery, Schedule};
@@ -64,30 +69,25 @@ enum ScheduledRun {
   Finish,
 }
 
+impl ScheduledRun {
+  fn next(self, driver: &mut Driver, elapsed: impl FnOnce() -> Elapsed) -> Result<Decision, Never> {
+    match self {
+      Self::Continue => driver.next(elapsed()),
+      Self::Finish => Ok(Decision::Finished),
+    }
+  }
+}
+
 impl<E, R> ScopedDriver<E, R>
 where
   E: Send + 'static,
   R: Send + Sync + 'static,
 {
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "an effect's typed Exit carries success and failure"
-    )
-  )]
   pub async fn run<A: Send + 'static>(&self, effect: Effect<A, E, R>) -> Exit<A, E> {
     effect.run(self.0.clone()).await
   }
 
   #[doc = "Collect all replies currently available, retaining pending fibers."]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the typed Exit carries replies or the cause of the failed join"
-    )
-  )]
   pub async fn join_ready<A: Send + 'static>(
     &self,
     fibers: &mut Vec<Fiber<A, E>>,
@@ -105,13 +105,6 @@ where
       reason = "the fiber poll returns pending or the replies and their typed cause"
     )
   )]
-  #[cfg_attr(
-    dylint_lib = "explicit047_no_captured_permission",
-    expect(
-      explicit047_no_captured_permission,
-      reason = "retain moves completed replies directly into the current poll's local result"
-    )
-  )]
   fn poll_ready<A: Send + 'static>(
     &self,
     pending: &mut Vec<Fiber<A, E>>,
@@ -123,6 +116,28 @@ where
       Poll::Pending => {}
     }
 
+    let Ok((progress, answers)) = Self::collect_ready(pending, cx);
+
+    match (progress, mode, answers.as_slice(), pending.as_slice()) {
+      (JoinProgress::Failed(fault), _, _, _) => {
+        Poll::Ready(combine_failure(fault, discard(answers)))
+      }
+      (JoinProgress::Polling, JoinMode::Wait, [], [_, ..]) => Poll::Pending,
+      (JoinProgress::Polling, _, _, _) => Poll::Ready(Exit::Success(answers)),
+    }
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit047_no_captured_permission",
+    expect(
+      explicit047_no_captured_permission,
+      reason = "retain moves completed replies directly into the current poll's local result"
+    )
+  )]
+  fn collect_ready<A: Send + 'static>(
+    pending: &mut Vec<Fiber<A, E>>,
+    cx: &Context<'_>,
+  ) -> Result<(JoinProgress<E>, Vec<A>), Never> {
     let mut progress = JoinProgress::Polling;
     let mut answers = Vec::new();
     pending.retain(|fiber| {
@@ -144,13 +159,7 @@ where
       }
     });
 
-    match (progress, mode, answers.as_slice(), pending.as_slice()) {
-      (JoinProgress::Failed(fault), _, _, _) => {
-        Poll::Ready(combine_failure(fault, discard(answers)))
-      }
-      (JoinProgress::Polling, JoinMode::Wait, [], [_, ..]) => Poll::Pending,
-      (JoinProgress::Polling, _, _, _) => Poll::Ready(Exit::Success(answers)),
-    }
+    Ok((progress, answers))
   }
 }
 
@@ -163,6 +172,7 @@ where
 )]
 struct ContextOf<E, R> {
   services: Arc<R>,
+  trace: TraceContext,
   clock: clock::Clock,
   concurrency: NonZeroU32,
   cancel: Arc<Cancel>,
@@ -195,6 +205,7 @@ impl<E, R> ContextOf<E, R> {
   fn with_services<S>(&self, services: Arc<S>) -> Result<ContextOf<E, S>, Never> {
     Ok(ContextOf {
       services,
+      trace: self.trace.clone(),
       clock: self.clock.clone(),
       concurrency: self.concurrency,
       cancel: Arc::clone(&self.cancel),
@@ -361,20 +372,7 @@ fn poll_guarded<A, E>(
   cancel: Option<&Cancel>,
   cx: &mut Context<'_>,
 ) -> Poll<Exit<A, E>> {
-  let polled_task = pending.as_mut();
-  let polled = catch_unwind(AssertUnwindSafe(move || {
-    match cancel.map(|token| token.watch(cx.waker())) {
-      Some(Poll::Ready(())) => return Poll::Ready(Exit::Failure(Cause::Interrupt)),
-      Some(Poll::Pending) | None => {}
-    }
-
-    match polled_task {
-      Some(future) => future.as_mut().poll(cx),
-      None => Poll::Ready(Exit::Failure(Cause::Die(Defect::ClosedScope))),
-    }
-  }));
-
-  let exit = match polled {
+  let exit = match try_poll(pending.as_mut(), cancel, cx) {
     Ok(Poll::Pending) => return Poll::Pending,
     Ok(Poll::Ready(done)) => done,
     Err(payload) => Exit::Failure(Cause::Die(Defect::Panic(payload))),
@@ -385,14 +383,25 @@ fn poll_guarded<A, E>(
   Poll::Ready(combine(exit, cleanup))
 }
 
+fn try_poll<A, E>(
+  task: Option<&mut Task<A, E>>,
+  cancel: Option<&Cancel>,
+  cx: &mut Context<'_>,
+) -> thread::Result<Poll<Exit<A, E>>> {
+  catch_unwind(AssertUnwindSafe(move || {
+    match cancel.map(|token| token.watch(cx.waker())) {
+      Some(Poll::Ready(())) => return Poll::Ready(Exit::Failure(Cause::Interrupt)),
+      Some(Poll::Pending) | None => {}
+    }
+
+    match task {
+      Some(future) => future.as_mut().poll(cx),
+      None => Poll::Ready(Exit::Failure(Cause::Die(Defect::ClosedScope))),
+    }
+  }))
+}
+
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit carries both work and finalizer causes"
-  )
-)]
 fn combine<A, E>(exit: Exit<A, E>, finalizer: Exit<(), E>) -> Exit<A, E> {
   match (exit, finalizer) {
     (work_exit, Exit::Success(())) => work_exit,
@@ -404,13 +413,6 @@ fn combine<A, E>(exit: Exit<A, E>, finalizer: Exit<(), E>) -> Exit<A, E> {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit carries the original and finalizer causes"
-  )
-)]
 fn combine_failure<A, E>(work: Cause<E>, finalizer: Exit<(), E>) -> Exit<A, E> {
   Exit::Failure(match finalizer {
     Exit::Success(()) => work,
@@ -419,13 +421,6 @@ fn combine_failure<A, E>(work: Cause<E>, finalizer: Exit<(), E>) -> Exit<A, E> {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit reports a destructor panic as Defect"
-  )
-)]
 fn discard<A, E>(value: A) -> Exit<(), E> {
   match catch_unwind(AssertUnwindSafe(|| drop(value))) {
     Ok(()) => Exit::Success(()),
@@ -434,13 +429,6 @@ fn discard<A, E>(value: A) -> Exit<(), E> {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit preserves the original result and identifies typed failure"
-  )
-)]
 fn from_result<A, E>(result: Result<A, E>) -> Exit<A, E> {
   match result {
     Ok(value) => Exit::Success(value),
@@ -644,10 +632,10 @@ where
     schedule: Schedule,
     decide: impl Fn(&Exit<A, E>) -> ScheduledRun + Send + Sync + 'static,
   ) -> Self {
-    let decision = Arc::new(decide);
+    let policy = Arc::new(decide);
     Self::recipe(move |context| {
       let attempt = self.clone();
-      let next_step = Arc::clone(&decision);
+      let next_step = Arc::clone(&policy);
       async move {
         let Ok(mut driver) = schedule.driver();
         let Ok(began) = context.clock.elapsed();
@@ -663,36 +651,46 @@ where
           let Ok(trying) = context.clock.elapsed();
           let exit = scoped(attempt.clone(), context.clone()).await;
 
-          match next_step(&exit) {
-            ScheduledRun::Finish => return exit,
-            ScheduledRun::Continue => {}
-          }
-
-          let Ok(now) = context.clock.elapsed();
-          let elapsed = Elapsed {
-            total: now.saturating_sub(began),
-            this_try: now.saturating_sub(trying),
+          let Ok(decision) = next_step(&exit).next(&mut driver, || {
+            let Ok(now) = context.clock.elapsed();
+            Elapsed {
+              total: now.within_limits_subtract(began),
+              this_try: now.within_limits_subtract(trying),
+            }
+          });
+          let gap = match decision {
+            Decision::Finished => return exit,
+            Decision::Continue(gap) => gap,
           };
 
-          match driver.next(elapsed) {
-            Ok(Decision::Finished) => return exit,
-            Ok(Decision::Continue(gap)) => {
-              match discard(exit) {
-                Exit::Success(()) => {}
-                Exit::Failure(cause) => return Exit::Failure(cause),
-              }
-
-              match Effect::sleep(gap).run(context.clone()).await {
-                Exit::Success(()) => {}
-                Exit::Failure(cause) => return Exit::Failure(cause),
-              }
-
-              let Ok(()) = yield_once().await;
-            }
+          match Self::between_attempts(exit, gap, &context).await {
+            Ok(()) => {}
+            Err(cause) => return Exit::Failure(cause),
           }
         }
       }
     })
+  }
+
+  async fn between_attempts(
+    exit: Exit<A, E>,
+    gap: Duration,
+    context: &ContextOf<E, R>,
+  ) -> Result<(), Cause<E>> {
+    match discard(exit) {
+      Exit::Success(()) => {}
+      Exit::Failure(cause) => return Err(cause),
+    }
+
+    let wait = Effect::sleep(gap).with_span("schedule.wait");
+
+    match wait.run(context.clone()).await {
+      Exit::Success(()) => {}
+      Exit::Failure(cause) => return Err(cause),
+    }
+
+    let Ok(()) = yield_once().await;
+    Ok(())
   }
 
   pub fn fork_scoped(self) -> Effect<Fiber<A, E>, E, R> {
@@ -857,13 +855,6 @@ impl<A, E> Running<A, E> {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the synchronous driver returns the typed exit after cleanup"
-    )
-  )]
   pub fn wait(self) -> Exit<A, E> {
     drive(self, DriverWait::Reply)
   }
@@ -908,13 +899,13 @@ impl Wake for DriverWake {
 #[doc = "Runs all fibers of each root on one driver thread. A test clock uses the same driver."]
 #[doc = "A started root drives its own cleanup even when both the runtime and result handle are dropped."]
 #[derive(Clone)]
-pub struct Runtime(clock::Clock);
+pub struct Runtime(clock::Clock, TraceContext);
 
 impl Default for Runtime {
   fn default() -> Self {
     let Ok(clock) = clock::Clock::live();
 
-    Self(clock)
+    Self(clock, TraceContext::default())
   }
 }
 
@@ -928,17 +919,10 @@ impl Runtime {
     )
   )]
   pub fn with_test_clock(clock: TestClock) -> Self {
-    Self(clock::Clock::Test(clock))
+    Self(clock::Clock::Test(clock), TraceContext::default())
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the calling thread drives the root to its typed Exit, including cleanup"
-    )
-  )]
   pub fn run<A, E, R>(&self, effect: Effect<A, E, R>, services: R) -> Exit<A, E>
   where
     A: Send + 'static,
@@ -963,6 +947,7 @@ impl Runtime {
 
     Ok(ContextOf {
       services: Arc::new(services),
+      trace: self.1.clone(),
       clock: root_clock,
       concurrency: NonZeroU32::MIN,
       cancel: Arc::new(Cancel::default()),
@@ -1004,14 +989,19 @@ enum DriverWait<'a> {
   Timers(&'a clock::Clock),
 }
 
+impl DriverWait<'_> {
+  fn park(&self) -> Result<(), Never> {
+    match self {
+      Self::Reply => {
+        thread::park();
+        Ok(())
+      }
+      Self::Timers(clock) => clock.park(),
+    }
+  }
+}
+
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the executor returns the typed exit after cleanup"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
@@ -1028,13 +1018,7 @@ fn drive<A, E>(work: impl Future<Output = Exit<A, E>>, waiting: DriverWait<'_>) 
     match task.as_mut().poll(&mut cx) {
       Poll::Ready(exit) => Ok(Step::Halt(exit)),
       Poll::Pending => {
-        match waiting {
-          DriverWait::Reply => thread::park(),
-          DriverWait::Timers(clock) => {
-            let Ok(()) = clock.park();
-          }
-        }
-
+        let Ok(()) = waiting.park();
         Ok(Step::Again(task))
       }
     }

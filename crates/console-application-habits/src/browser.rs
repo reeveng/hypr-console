@@ -1,9 +1,12 @@
 //! A WebExtension reports a hostname over the browser's native messaging API.
 //! The recorder accepts it only for the compositor window owned by that browser.
 
+#[path = "../../../generated/console-browser-scripts/companion.rs"]
+mod companion;
+
 use console_core_computer_concepts::Equality;
-use console_operating_system_linux::{Effect, run_shared, unix_datagram};
-use console_operating_system_wall_clock_local::SystemWallClock;
+use console_operating_system::{Effect, run_shared, unix_datagram};
+use console_operating_system::wall_clock::SystemWallClock;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,8 +22,7 @@ use console_core_atomic_writes::{whole_with_folders, whole_with_folders_and_perm
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -32,10 +34,7 @@ const GECKO_ID: &str = "habits@console.local";
 const CHROMIUM_KEY: &str = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzqv6PZMz39KHvYj3+ZwDtR5NU1VpE4IXudo2LKGO6zA7poYMsbuK1e73wash8ah+STPm+NyJGsM2hejlxyFW+bA7b1xdlT1dWRyrTeulEGSaqthMHSzvuhpOgMqNQxuFL0mCWkWbZW7TtF9RDYKDwAQouEWW0apS6pzID/WhNR/IVmaWIhIfK4hq4YEi/fRb8Sf36Zd4FBufzOk7mUMwa62Z0xgOO/a+LrHLmZBB/fTXHUMf+s3cJReSaw4Fm981FCOG0zcO++okro43v5vU6kcOv9WGGR1l9YZVcAX1tzZVYDOYO1EvJIvGD5paIDvkagS+3rbSlvhne3pL/mVcOQIDAQAB";
 const CHROMIUM_ID: &str = "dccdhemodoiaklmgogdccnlkneclehfb";
 const FRESH_SECONDS: u64 = 40;
-const CHECK_INPUT: Timespec = Timespec {
-  tv_sec: 1,
-  tv_nsec: 0,
-};
+const CHECK_INPUT: console_core_time::Duration = console_core_time::Duration::new(1, 0);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,15 +76,15 @@ pub struct Sites {
 }
 
 pub trait InputWait {
-  fn readable(&mut self, input: BorrowedFd<'_>) -> rustix::io::Result<()>;
+  fn readable(&mut self, input: BorrowedFd<'_>) -> io::Result<()>;
 }
 
 pub struct LocalInputWait;
 
 impl InputWait for LocalInputWait {
-  fn readable(&mut self, input: BorrowedFd<'_>) -> rustix::io::Result<()> {
-    let mut watched = [PollFd::new(&input, PollFlags::IN)];
-    poll(&mut watched, Some(&CHECK_INPUT)).map(|_events| ())
+  fn readable(&mut self, input: BorrowedFd<'_>) -> io::Result<()> {
+    let mut watched = [WatchSource::new(&input, Conditions::READABLE)];
+    wait_sources(&mut watched, Some(&CHECK_INPUT)).map(|_events| ())
   }
 }
 
@@ -127,8 +126,10 @@ impl Sites {
   ) -> impl Effect<(), Failure, Dependency> {
     move |wait: &mut Dependency| match wait.readable(self.socket.as_fd()) {
       Ok(()) => self.receive(),
-      Err(rustix::io::Errno::INTR) => Ok(()),
-      Err(fault) => Err(Failure::from(fault)),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::Interrupted) {
+        Ordering::Equal => Ok(()),
+        Ordering::Less | Ordering::Greater => Err(Failure::from(fault)),
+      },
     }
   }
 
@@ -365,13 +366,12 @@ pub fn host<Input: AsFd, Sockets: unix_datagram::Datagrams>(
 ) -> impl Effect<(), Failure, (Input, Sockets)> {
   move |(input, sockets): &mut (Input, Sockets)| {
     let parent =
-      match rustix::process::getppid().map(|process| i32::cast_unsigned(process.as_raw_pid())) {
+      match console_operating_system::processes::parent_number().map(|process| i32::cast_unsigned(process)) {
         Some(present) => present,
         None => 0,
       };
     let fd = input.as_fd();
-    let flags = fcntl_getfl(fd)?;
-    fcntl_setfl(fd, flags | OFlags::NONBLOCK)?;
+    console_operating_system_descriptors::nonblocking(fd)?;
 
     iterate(sockets, |transport| {
       Ok(match next_message(fd) {
@@ -429,14 +429,26 @@ enum NativeRead {
   Closed,
 }
 
+fn retry_read(fd: BorrowedFd<'_>, fault: io::Error) -> Result<()> {
+  let ready = match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+    Ordering::Equal => LocalInputWait.readable(fd),
+    Ordering::Less | Ordering::Greater => Err(fault),
+  };
+
+  ready.or_else(|failure| match failure.kind().cmp(&io::ErrorKind::Interrupted) {
+    Ordering::Equal => Ok(()),
+    Ordering::Less | Ordering::Greater => Err(Box::from(failure)),
+  })
+}
+
 fn read_native(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> Result<NativeRead> {
   iterate(bytes, |remaining| {
-    match Emptiness::from(remaining.is_empty()) {
-      Emptiness::Empty => return Ok(Step::Halt(Ok(NativeRead::Complete))),
-      Emptiness::Nonempty => {}
+    match remaining {
+      [] => return Ok(Step::Halt(Ok(NativeRead::Complete))),
+      [_, ..] => {}
     }
 
-    let received = rustix::io::read(fd, &mut *remaining).map(|length| {
+    let received = console_operating_system_descriptors::read_available(fd, &mut *remaining).map(|length| {
       let Ok(count) = fixed_index(length);
       count
     });
@@ -451,16 +463,10 @@ fn read_native(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> Result<NativeRead> {
           None => Step::Halt(Err(Box::from("invalid companion read length"))),
         }
       }
-      Err(rustix::io::Errno::INTR) => Step::Again(remaining),
-      Err(rustix::io::Errno::AGAIN) => {
-        let mut watched = [PollFd::new(&fd, PollFlags::IN)];
-
-        match poll(&mut watched, Some(&CHECK_INPUT)) {
-          Ok(_) | Err(rustix::io::Errno::INTR) => Step::Again(remaining),
-          Err(fault) => Step::Halt(Err(Box::from(fault))),
-        }
-      }
-      Err(fault) => Step::Halt(Err(Box::from(fault))),
+      Err(fault) => match retry_read(fd, fault) {
+        Ok(()) => Step::Again(remaining),
+        Err(failure) => Step::Halt(Err(failure)),
+      },
     })
   })?
 }
@@ -626,7 +632,7 @@ pub fn setup(paths: &Paths, name: &str) -> Result<()> {
   ))?;
   LocalFiles::run(whole_with_folders(
     &extension.join("companion.js"),
-    include_bytes!("../web/companion.js"),
+    companion::SCRIPT.as_bytes(),
   ))?;
 
   for directory in manifest_directories {
@@ -653,20 +659,6 @@ pub fn setup(paths: &Paths, name: &str) -> Result<()> {
   }
 
   Ok(())
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }
 
 #[cfg(test)]

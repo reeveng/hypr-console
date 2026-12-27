@@ -56,3 +56,7 @@ console-core-places.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true

@@ -44,6 +44,7 @@
 //! that has a pad and a bus that never came still fails, which is the whole
 //! reason the two are told apart rather than both forgiven.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 
 use console_core_never::Never;
@@ -274,26 +275,41 @@ fn decide(
 
     (_, _, Event::Replied(answer)) => on_exit(state, &answer.status, &answer.output),
 
-    (_, _, Event::Tick(AGAIN, _)) => match state.step {
+    (
+      _,
+      _,
+      Event::Tick(_, _)
+      | Event::Modified(_)
+      | Event::Written(_)
+      | Event::Chosen(_)
+      | Event::Stopping
+      | Event::Custom(_),
+    ) => decide_rest(state, event),
+  };
+
+  Ok(turn)
+}
+
+fn decide_rest(
+  state: &Attempt,
+  event: &Event<console_core_never::Never>,
+) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+  match event {
+    Event::Tick(AGAIN, _) => match state.step {
       Step::RetryScheduled => tried(state),
       Step::Initial | Step::Waiting | Step::Loading | Step::Sender => {
         Transition::without_effects(state.clone())
       }
     },
-
-    (
-      _,
-      _,
-      Event::Modified(_)
-      | Event::Written(_)
-      | Event::Chosen(_)
-      | Event::Tick(_, _)
-      | Event::Stopping
-      | Event::Custom(_),
-    ) => Transition::without_effects(state.clone()),
-  };
-
-  Ok(turn)
+    Event::Modified(_)
+    | Event::Written(_)
+    | Event::Chosen(_)
+    | Event::Tick(_, _)
+    | Event::Stopping
+    | Event::Custom(_)
+    | Event::Opened
+    | Event::Replied(_) => Transition::without_effects(state.clone()),
+  }
 }
 
 fn on_exit(
@@ -301,81 +317,116 @@ fn on_exit(
   went: &ExitStatus,
   said: &str,
 ) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
-  match (state.step, went) {
-    (Step::Waiting, ExitStatus::Failure(_) | ExitStatus::Interrupt) => Transition::new(
+  match state.step {
+    Step::Waiting => waiting_exit(state, went),
+    Step::Loading => loading_exit(state, went),
+    Step::Sender => sender_exit(state, went, said),
+    Step::Initial | Step::RetryScheduled => Transition::without_effects(state.clone()),
+  }
+}
+
+fn waiting_exit(
+  state: &Attempt,
+  went: &ExitStatus,
+) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+  match went {
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => Transition::new(
       Attempt {
         step: Step::RetryScheduled,
         ..state.clone()
       },
       vec![Effect::Subscribe(Subscription::Once(AGAIN))],
     ),
+    ExitStatus::Success => waiting_loaded(state),
+  }
+}
 
-    (Step::Waiting, ExitStatus::Success) => {
-      let Ok(file) = state.subscriptions.file();
+fn waiting_loaded(
+  state: &Attempt,
+) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+  let Ok(file) = state.subscriptions.file();
 
-      match file {
-        Some(file_2) => {
-          let Ok(loading) = loading(&file_2);
+  match file {
+    Some(file_2) => {
+      let Ok(loading) = loading(&file_2);
 
-          Transition::new(
-            Attempt {
-              step: Step::Loading,
-              ..state.clone()
-            },
-            vec![Effect::Run(loading)],
-          )
-        }
-        None => Transition::new(state.clone(), vec![Effect::Stop(Exit::Success)]),
-      }
+      Transition::new(
+        Attempt {
+          step: Step::Loading,
+          ..state.clone()
+        },
+        vec![Effect::Run(loading)],
+      )
     }
+    None => Transition::new(state.clone(), vec![Effect::Stop(Exit::Success)]),
+  }
+}
 
-    (Step::Loading, ExitStatus::Success) => {
+fn loading_exit(
+  state: &Attempt,
+  went: &ExitStatus,
+) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+  match went {
+    ExitStatus::Success => {
       Transition::new(state.clone(), vec![Effect::Stop(Exit::Success)])
     }
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => loading_failed(state),
+  }
+}
 
-    (Step::Loading, ExitStatus::Failure(_) | ExitStatus::Interrupt) => {
-      let Ok(file) = state.subscriptions.file();
-      let named = match file {
-        Some(named) => named,
-        None => THE_PROFILE.to_string(),
-      };
+fn loading_failed(
+  state: &Attempt,
+) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+  let Ok(file) = state.subscriptions.file();
+  let named = match file {
+    Some(named) => named,
+    None => THE_PROFILE.to_string(),
+  };
 
-      Transition::new(
-        state.clone(),
-        vec![Effect::Stop(Exit::Failure(format!(
-          "{named} would not load"
-        )))],
-      )
-    }
+  Transition::new(
+    state.clone(),
+    vec![Effect::Stop(Exit::Failure(format!(
+      "{named} would not load"
+    )))],
+  )
+}
 
-    (Step::Sender, ExitStatus::Success) => {
-      let Ok(named) = parse_profile_name(said);
-
-      Transition::new(
-        state.clone(),
-        vec![
-          Effect::Print(match named {
-            Some(named_2) => named_2,
-            None => String::new(),
-          }),
-          Effect::Stop(Exit::Success),
-        ],
-      )
-    }
-
-    (Step::Sender, ExitStatus::Failure(_) | ExitStatus::Interrupt) => Transition::new(
+fn sender_exit(
+  state: &Attempt,
+  went: &ExitStatus,
+  said: &str,
+) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+  match went {
+    ExitStatus::Success => sender_named(state, said),
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => Transition::new(
       state.clone(),
       vec![Effect::Stop(Exit::Failure(
         "InputPlumber is not on the bus, so nothing can say which profile is on".to_string(),
       ))],
     ),
-
-    (Step::Initial | Step::RetryScheduled, _) => Transition::without_effects(state.clone()),
   }
 }
 
+fn sender_named(
+  state: &Attempt,
+  said: &str,
+) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+  let Ok(named) = parse_profile_name(said);
+
+  Transition::new(
+    state.clone(),
+    vec![
+      Effect::Print(match named {
+        Some(named_2) => named_2,
+        None => String::new(),
+      }),
+      Effect::Stop(Exit::Success),
+    ],
+  )
+}
+
 fn tried(state: &Attempt) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
-  let tried = state.tried.saturating_add(1);
+  let tried = state.tried.within_limits_add(1);
 
   match ::core::cmp::PartialOrd::partial_cmp(&(tried), &(MOST)) {
     Some(::core::cmp::Ordering::Less) => {

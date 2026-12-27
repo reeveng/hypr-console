@@ -1,6 +1,7 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{Error, ImageRefMut};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -63,7 +64,7 @@ impl Random {
   fn new(seed: i32) -> Result<Self, Never> {
     let present = match ::core::cmp::PartialOrd::partial_cmp(&(seed), &(0)) {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
-        let initial = (seed.unsigned_abs().wrapping_rem(INITIAL_RANDOM_MAX)).saturating_add(1);
+        let initial = (seed.unsigned_abs().wrapping_rem(INITIAL_RANDOM_MAX)).within_limits_add(1);
         let Ok(signed) = fitted::<u32, i32>(initial);
         signed
       }
@@ -74,12 +75,12 @@ impl Random {
   }
 
   fn next(&mut self) -> Result<i32, Never> {
-    let low = RANDOM_MULTIPLIER.saturating_mul(self.0.wrapping_rem(RANDOM_QUOTIENT));
-    let high = RANDOM_REMAINDER.saturating_mul(self.0.wrapping_div(RANDOM_QUOTIENT));
-    let next = low.saturating_sub(high);
+    let low = RANDOM_MULTIPLIER.within_limits_multiply(self.0.wrapping_rem(RANDOM_QUOTIENT));
+    let high = RANDOM_REMAINDER.within_limits_multiply(self.0.wrapping_div(RANDOM_QUOTIENT));
+    let next = low.within_limits_subtract(high);
     self.0 = match ::core::cmp::PartialOrd::partial_cmp(&(next), &(0)) {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
-        next.saturating_add(RANDOM_MAX)
+        next.within_limits_add(RANDOM_MAX)
       }
       Some(::core::cmp::Ordering::Greater) | None => next,
     };
@@ -215,7 +216,7 @@ fn gradient_field(random: &mut Random) -> Result<Gradient, Never> {
   for vector in &mut field {
     for component in &mut *vector {
       let Ok(word) = random.next();
-      *component = f64::from(word.wrapping_rem(512).saturating_sub(256)) / 256.0;
+      *component = f64::from(word.wrapping_rem(512).within_limits_subtract(256)) / 256.0;
     }
 
     let [x, y] = vector;
@@ -380,11 +381,11 @@ impl AxisSample {
 
     match self.period.as_mut() {
       Some(period) => {
-        period.width = period.width.saturating_mul(2);
+        period.width = period.width.within_limits_multiply(2);
         period.wrap = period
           .wrap
-          .saturating_mul(2)
-          .saturating_sub(i64::from(LATTICE_ORIGIN));
+          .within_limits_multiply(2)
+          .within_limits_subtract(i64::from(LATTICE_ORIGIN));
       }
       None => {}
     }
@@ -396,7 +397,7 @@ impl AxisSample {
     let shifted = self.position.0 + f64::from(LATTICE_ORIGIN);
     let Ok(first_cell) = toward_zero_i32(shifted);
     let first = i64::from(first_cell);
-    let second = first.saturating_add(1);
+    let second = first.within_limits_add(1);
     let (left, right) = match self.period {
       Some(period) => {
         let Ok(wrapped_left) = period.wrap_cell(first);
@@ -422,7 +423,7 @@ impl Period {
     Ok(
       match ::core::cmp::PartialOrd::partial_cmp(&(cell), &(self.wrap)) {
         Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-          cell.saturating_sub(self.width)
+          cell.within_limits_subtract(self.width)
         }
         Some(::core::cmp::Ordering::Less) | None => cell,
       },

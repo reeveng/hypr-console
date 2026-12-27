@@ -1,5 +1,6 @@
 //! Render the operating-system overview and its source-derived Mermaid maps.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cargo_metadata::{DependencyKind, Metadata, Package};
@@ -13,10 +14,16 @@ pub const PATH: &str = "docs/architecture/operating-system-transitions.md";
 const TEMPLATE: &str = include_str!("operating_system.md");
 const SHARED: &[&str] = &[
   "console-core-state-machine",
+  "console-core-networking",
+  "console-network-service",
   "console-kernel",
+  "console-kernel-files",
   "console-kernel-handles",
+  "console-kernel-programs",
+  "console-kernel-software",
   "console-kernel-paravirtual-devices",
   "console-kernel-site-isolation",
+  "console-real-time-communication",
   "console-program-contract",
   "console-program-lifetime",
   "console-program-runtime",
@@ -31,9 +38,7 @@ const SHARED: &[&str] = &[
   "console-palette",
 ];
 const TARGET_ROUTERS: &[&str] = &[
-  "console-operating-system-battery-local",
   "console-operating-system-calendar-local",
-  "console-operating-system-file-watching-local",
   "console-operating-system-palette",
   "console-operating-system-process-supervision-local",
   "console-operating-system-processor-budget-local",
@@ -72,64 +77,126 @@ fn dependencies(workspace: &Metadata) -> Result<String, MissingCrate> {
     .into_iter()
     .map(|package| (package.name.as_str(), package))
     .collect();
-  let shared: Vec<_> = SHARED
+  let shared = shared_packages(&packages)?;
+  let Ok(platforms) = platform_packages(&packages);
+  let platform_nodes: Vec<_> = platforms
+    .iter()
+    .reject(|(name, _)| TARGET_ROUTERS.contains(name))
+    .map(|(&name, &package)| (name, package))
+    .collect();
+  let routers: Vec<_> = platforms
+    .iter()
+    .reject(|(name, _)| !TARGET_ROUTERS.contains(name))
+    .map(|(&name, &package)| (name, package))
+    .collect();
+  let mut graph = String::from("```mermaid\nflowchart LR\n");
+  let Ok(()) = draw_groups(&mut graph, &shared, &routers, &platform_nodes);
+  let drawn = Drawn {
+    shared: &shared,
+    routers: &routers,
+    platform_nodes: &platform_nodes,
+    platforms: &platforms,
+  };
+  let Ok(()) = draw_edges(&mut graph, &drawn);
+
+  graph.push_str("```");
+  Ok(graph)
+}
+
+fn shared_packages<'workspace>(
+  packages: &BTreeMap<&'workspace str, &'workspace Package>,
+) -> Result<Vec<(&'workspace str, &'workspace Package)>, MissingCrate> {
+  SHARED
     .iter()
     .map(|&name| {
       let &package = packages.get(name).ok_or(MissingCrate(name))?;
       Ok((name, package))
     })
-    .collect::<Result<_, MissingCrate>>()?;
-  let Ok(platforms) = platform_packages(&packages);
-  let platform_nodes: Vec<_> = platforms
-    .iter()
-    .filter(|(name, _)| !TARGET_ROUTERS.contains(name))
-    .map(|(&name, &package)| (name, package))
-    .collect();
-  let routers: Vec<_> = platforms
-    .iter()
-    .filter(|(name, _)| TARGET_ROUTERS.contains(name))
-    .map(|(&name, &package)| (name, package))
-    .collect();
-  let mut graph = String::from("```mermaid\nflowchart LR\n");
+    .collect()
+}
 
+fn draw_groups(
+  graph: &mut String,
+  shared: &[(&str, &Package)],
+  routers: &[(&str, &Package)],
+  platform_nodes: &[(&str, &Package)],
+) -> Result<(), Never> {
   for (group, label, crates) in [
-    ("shared", "Shared crates", shared.as_slice()),
-    ("routers", "Target selection", routers.as_slice()),
-    (
-      "platforms",
-      "Platform implementations",
-      platform_nodes.as_slice(),
-    ),
+    ("shared", "Shared crates", shared),
+    ("routers", "Target selection", routers),
+    ("platforms", "Platform implementations", platform_nodes),
   ] {
-    graph.push_str(&format!("    subgraph {group}[\"{label}\"]\n"));
-
-    for &(package, _) in crates {
-      let node_label = match package {
-        "console-operating-system-unified-extensible-firmware-interface" => "UEFI platform crate",
-        name => name,
-      };
-      let id = package.replace('-', "_");
-      graph.push_str(&format!("        {id}[\"{node_label}\"]\n"));
-    }
-
-    graph.push_str("    end\n");
+    let Ok(()) = draw_group(graph, (group, label), crates);
   }
 
-  for &(source, package) in shared.iter().chain(&routers).chain(&platform_nodes) {
-    let Ok(package_dependencies) = normal_dependencies(package);
-    let targets: BTreeSet<_> = package_dependencies
-      .filter(|name| SHARED.contains(name) || platforms.contains_key(name))
-      .collect();
+  Ok(())
+}
 
-    for target in targets {
-      let from = source.replace('-', "_");
-      let to = target.replace('-', "_");
-      graph.push_str(&format!("    {from} --> {to}\n"));
-    }
+fn draw_group(
+  graph: &mut String,
+  (group, label): (&str, &str),
+  crates: &[(&str, &Package)],
+) -> Result<(), Never> {
+  graph.push_str(&format!("    subgraph {group}[\"{label}\"]\n"));
+
+  for &(package, _) in crates {
+    let Ok(()) = draw_crate(graph, package);
   }
 
-  graph.push_str("```");
-  Ok(graph)
+  graph.push_str("    end\n");
+
+  Ok(())
+}
+
+fn draw_crate(graph: &mut String, package: &str) -> Result<(), Never> {
+  let node_label = match package {
+    "console-operating-system-unified-extensible-firmware-interface" => "UEFI platform crate",
+    name => name,
+  };
+  let id = package.replace('-', "_");
+  graph.push_str(&format!("        {id}[\"{node_label}\"]\n"));
+
+  Ok(())
+}
+
+struct Drawn<'a> {
+  shared: &'a [(&'a str, &'a Package)],
+  routers: &'a [(&'a str, &'a Package)],
+  platform_nodes: &'a [(&'a str, &'a Package)],
+  platforms: &'a BTreeMap<&'a str, &'a Package>,
+}
+
+fn draw_edges(graph: &mut String, drawn: &Drawn<'_>) -> Result<(), Never> {
+  for &(source, package) in drawn
+    .shared
+    .iter()
+    .chain(drawn.routers)
+    .chain(drawn.platform_nodes)
+  {
+    let Ok(()) = draw_package_edges(graph, drawn.platforms, source, package);
+  }
+
+  Ok(())
+}
+
+fn draw_package_edges(
+  graph: &mut String,
+  platforms: &BTreeMap<&str, &Package>,
+  source: &str,
+  package: &Package,
+) -> Result<(), Never> {
+  let Ok(package_dependencies) = normal_dependencies(package);
+  let targets: BTreeSet<_> = package_dependencies
+    .reject(|name| !SHARED.contains(name) && !platforms.contains_key(*name))
+    .collect();
+
+  for target in targets {
+    let from = source.replace('-', "_");
+    let to = target.replace('-', "_");
+    graph.push_str(&format!("    {from} --> {to}\n"));
+  }
+
+  Ok(())
 }
 
 fn platform_packages<'workspace>(
@@ -137,11 +204,11 @@ fn platform_packages<'workspace>(
 ) -> Result<BTreeMap<&'workspace str, &'workspace Package>, Never> {
   let providers: Vec<_> = packages
     .iter()
-    .filter(|(name, package)| {
+    .reject(|(name, package)| {
       let Ok(mut dependencies) = normal_dependencies(package);
-      name.starts_with(PLATFORM_PREFIX)
-        && !SHARED.contains(name)
-        && (TARGET_ROUTERS.contains(name)
+      !name.starts_with(PLATFORM_PREFIX)
+        || SHARED.contains(name)
+        || !(TARGET_ROUTERS.contains(name)
           || dependencies.any(|dependency| SHARED.contains(&dependency)))
     })
     .map(|(&name, &package)| (name, package))
@@ -158,8 +225,8 @@ fn platform_packages<'workspace>(
             let Ok(dependencies) = normal_dependencies(package);
             dependencies
           })
-          .filter(|name| name.starts_with(PLATFORM_PREFIX) && !SHARED.contains(name))
-          .filter_map(|name| packages.get(name).map(|&package| (name, package))),
+          .reject(|name| !name.starts_with(PLATFORM_PREFIX) || SHARED.contains(name))
+          .flat_map(|name| packages.get(name).map(|&package| (name, package))),
       )
       .collect(),
   )
@@ -170,7 +237,7 @@ fn normal_dependencies(package: &Package) -> Result<impl Iterator<Item = &str>, 
     package
       .dependencies
       .iter()
-      .filter(|dependency| dependency.kind == DependencyKind::Normal)
+      .reject(|dependency| dependency.kind != DependencyKind::Normal)
       .map(|dependency| dependency.name.as_str()),
   )
 }
@@ -193,13 +260,13 @@ fn ipc_transitions() -> Result<String, Never> {
   let Ok(received) = Call::handle(queued.state, receipt);
   let Ok(settled) = Call::handle(received.state, reply);
   let requests = [
-    submission,
-    receipt,
-    reply,
-    Event::Cancel(identifier),
-    Event::ServerExit,
-    Event::ClientExit,
-    Event::Take(identifier),
+    (submission, "submit"),
+    (receipt, "receive"),
+    (reply, "reply"),
+    (Event::Cancel(identifier), "cancel"),
+    (Event::ServerExit, "server exits"),
+    (Event::ClientExit, "client exits"),
+    (Event::Take(identifier), "take receipt"),
   ];
   let mut edges = BTreeMap::<_, Vec<_>>::new();
 
@@ -207,7 +274,7 @@ fn ipc_transitions() -> Result<String, Never> {
     let Ok(slot) = state.slot();
     let Ok(from) = slot_name(slot);
 
-    for request in requests {
+    for (request, label) in requests {
       let Ok(next) = Call::handle(state, request);
       let Ok(destination) = next.state.slot();
       let Ok(to) = slot_name(destination);
@@ -215,7 +282,6 @@ fn ipc_transitions() -> Result<String, Never> {
       match Equality::from(from == to) {
         Equality::Equal => {}
         Equality::Unequal => {
-          let Ok(label) = event_name(request);
           edges.entry((from, to)).or_default().push(label);
         }
       }
@@ -240,17 +306,5 @@ fn slot_name(slot: Slot) -> Result<&'static str, Never> {
     Slot::Queued(_) => "Queued",
     Slot::Received(_) => "Received",
     Slot::Ready(_) => "Settled",
-  })
-}
-
-fn event_name(event: Event) -> Result<&'static str, Never> {
-  Ok(match event {
-    Event::Submit(_) => "submit",
-    Event::Receive(_) => "receive",
-    Event::Reply { .. } => "reply",
-    Event::Cancel(_) => "cancel",
-    Event::ServerExit => "server exits",
-    Event::ClientExit => "client exits",
-    Event::Take(_) => "take receipt",
   })
 }

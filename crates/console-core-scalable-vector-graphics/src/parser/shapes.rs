@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_paths::{Path, PathBuilder, Point};
 use console_core_scalable_vector_graphics_values::Length;
@@ -14,10 +15,39 @@ pub(crate) fn convert(node: SvgNode, state: &converter::State) -> Result<Option<
     Some(EId::Circle) => convert_circle(node, state),
     Some(EId::Ellipse) => convert_ellipse(node, state),
     Some(EId::Line) => convert_line(node, state),
+    Some(EId::Polyline) | Some(EId::Polygon) | Some(EId::Path) | Some(_) | None => {
+      convert_drawn_shape(node, state, tag)
+    }
+  }
+}
+
+fn convert_drawn_shape(
+  node: SvgNode,
+  state: &converter::State,
+  tag: Option<EId>,
+) -> Result<Option<Path>, Never> {
+  match tag {
     Some(EId::Polyline) => convert_polyline(node),
     Some(EId::Polygon) => convert_polygon(node),
     Some(EId::Path) => convert_path(node),
+    Some(EId::Rectangle) | Some(EId::Circle) | Some(EId::Ellipse) | Some(EId::Line) => {
+      convert_basic_shape(node, state, tag)
+    }
     Some(_) | None => Ok(None),
+  }
+}
+
+fn convert_basic_shape(
+  node: SvgNode,
+  state: &converter::State,
+  tag: Option<EId>,
+) -> Result<Option<Path>, Never> {
+  match tag {
+    Some(EId::Rectangle) => convert_rect(node, state),
+    Some(EId::Circle) => convert_circle(node, state),
+    Some(EId::Ellipse) => convert_ellipse(node, state),
+    Some(EId::Line) => convert_line(node, state),
+    Some(EId::Polyline) | Some(EId::Polygon) | Some(EId::Path) | Some(_) | None => Ok(None),
   }
 }
 
@@ -31,7 +61,7 @@ pub(crate) fn convert_path(
   };
   let Ok(mut builder) = console_core_paths::PathBuilder::new();
 
-  use console_core_scalable_vector_graphics_values::{SimplePathSegment, SimplifyingPathParser};
+  use console_core_scalable_vector_graphics_values::SimplifyingPathParser;
 
   for command in SimplifyingPathParser::from(value) {
     let segment = match command {
@@ -42,40 +72,47 @@ pub(crate) fn convert_path(
       }
     };
 
-    match segment {
-      SimplePathSegment::MoveTo { x, y } => {
-        let Ok(point) = path_point(kurbo::Point::new(x, y));
-        let Ok(()) = builder.move_to_pt(point);
-      }
-      SimplePathSegment::LineTo { x, y } => {
-        let Ok(point) = path_point(kurbo::Point::new(x, y));
-        let Ok(()) = builder.line_to_pt(point);
-      }
-      SimplePathSegment::Quadratic { x1, y1, x, y } => {
-        let Ok(control) = path_point(kurbo::Point::new(x1, y1));
-        let Ok(end) = path_point(kurbo::Point::new(x, y));
-        let Ok(()) = builder.quad_to_pt(control, end);
-      }
-      SimplePathSegment::CurveTo {
-        x1,
-        y1,
-        x2,
-        y2,
-        x,
-        y,
-      } => {
-        let Ok(first) = path_point(kurbo::Point::new(x1, y1));
-        let Ok(second) = path_point(kurbo::Point::new(x2, y2));
-        let Ok(end) = path_point(kurbo::Point::new(x, y));
-        let Ok(()) = builder.cubic_to_pt(first, second, end);
-      }
-      SimplePathSegment::ClosePath => {
-        let Ok(()) = builder.close();
-      }
-    }
+    let Ok(()) = apply_path_segment(&mut builder, segment);
   }
 
   builder.finish()
+}
+
+fn apply_path_segment(
+  builder: &mut console_core_paths::PathBuilder,
+  segment: console_core_scalable_vector_graphics_values::SimplePathSegment,
+) -> Result<(), Never> {
+  use console_core_scalable_vector_graphics_values::SimplePathSegment;
+
+  match segment {
+    SimplePathSegment::MoveTo { x, y } => {
+      let Ok(point) = path_point(kurbo::Point::new(x, y));
+      builder.move_to_pt(point)
+    }
+    SimplePathSegment::LineTo { x, y } => {
+      let Ok(point) = path_point(kurbo::Point::new(x, y));
+      builder.line_to_pt(point)
+    }
+    SimplePathSegment::Quadratic { x1, y1, x, y } => {
+      let Ok(control) = path_point(kurbo::Point::new(x1, y1));
+      let Ok(end) = path_point(kurbo::Point::new(x, y));
+      builder.quad_to_pt(control, end)
+    }
+    SimplePathSegment::CurveTo {
+      x1,
+      y1,
+      x2,
+      y2,
+      x,
+      y,
+    } => {
+      let Ok(first) = path_point(kurbo::Point::new(x1, y1));
+      let Ok(second) = path_point(kurbo::Point::new(x2, y2));
+      let Ok(end) = path_point(kurbo::Point::new(x, y));
+      builder.cubic_to_pt(first, second, end)
+    }
+    SimplePathSegment::ClosePath => builder.close(),
+  }
 }
 
 fn path_point(point: kurbo::Point) -> Result<Point, Never> {
@@ -85,41 +122,44 @@ fn path_point(point: kurbo::Point) -> Result<Point, Never> {
   Ok(Point { x, y })
 }
 
+struct RectSides {
+  x: crate::UserLength,
+  y: crate::UserLength,
+  width: crate::UserLength,
+  height: crate::UserLength,
+  rx: crate::UserLength,
+  ry: crate::UserLength,
+}
+
 fn convert_rect(
   node: SvgNode,
   state: &converter::State,
 ) -> core::result::Result<Option<Path>, console_core_never::Never> {
+  let sides = match rect_sides(node, state) {
+    Ok(None) => return Ok(None),
+    Ok(Some(sides)) => sides,
+  };
+
+  rect_outline(sides)
+}
+
+fn rect_sides(
+  node: SvgNode,
+  state: &converter::State,
+) -> core::result::Result<Option<RectSides>, console_core_never::Never> {
   let Ok(zero) = Length::zero();
   let Ok(width) = node.convert_user_length(AId::Width, state, zero);
   let Ok(length_zero) = Length::zero();
   let Ok(height) = node.convert_user_length(AId::Height, state, length_zero);
 
-  match width.length_validity() {
-    crate::LengthValidity::Invalid => {
-      console_core_logging::warn!(
-        "Rect '{}' has an invalid 'width' value. Skipped.",
-        ({
-          let Ok(explicit_value) = node.element_id();
-          explicit_value
-        })
-      );
-      return Ok(None);
-    }
-    crate::LengthValidity::Valid => {}
+  match positive_length(node, crate::UserLength(width), "width") {
+    Ok(crate::LengthValidity::Invalid) => return Ok(None),
+    Ok(crate::LengthValidity::Valid) => {}
   }
 
-  match height.length_validity() {
-    crate::LengthValidity::Invalid => {
-      console_core_logging::warn!(
-        "Rect '{}' has an invalid 'height' value. Skipped.",
-        ({
-          let Ok(explicit_value) = node.element_id();
-          explicit_value
-        })
-      );
-      return Ok(None);
-    }
-    crate::LengthValidity::Valid => {}
+  match positive_length(node, crate::UserLength(height), "height") {
+    Ok(crate::LengthValidity::Invalid) => return Ok(None),
+    Ok(crate::LengthValidity::Valid) => {}
   }
 
   let Ok(x) = node.convert_user_length(AId::X, state, {
@@ -130,93 +170,133 @@ fn convert_rect(
     let Ok(explicit_value) = Length::zero();
     explicit_value
   });
+  let Ok((rx, ry)) = clamped_radii(
+    node,
+    state,
+    crate::UserLength(width),
+    crate::UserLength(height),
+  );
 
-  let Ok((mut rx, mut ry)) = resolve_rx_ry(node, state);
+  Ok(Some(RectSides {
+    x: crate::UserLength(x),
+    y: crate::UserLength(y),
+    width: crate::UserLength(width),
+    height: crate::UserLength(height),
+    rx,
+    ry,
+  }))
+}
 
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(rx),
-    &::core::convert::identity(width / 2.0),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
-      rx = width / 2.0;
+fn positive_length(
+  node: SvgNode,
+  crate::UserLength(length): crate::UserLength,
+  axis: &str,
+) -> core::result::Result<crate::LengthValidity, console_core_never::Never> {
+  Ok(match length.length_validity() {
+    crate::LengthValidity::Invalid => {
+      console_core_logging::warn!(
+        "Rect '{}' has an invalid '{axis}' value. Skipped.",
+        ({
+          let Ok(explicit_value) = node.element_id();
+          explicit_value
+        })
+      );
+      crate::LengthValidity::Invalid
     }
-    ::core::option::Option::Some(::core::cmp::Ordering::Less)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    | ::core::option::Option::None => {}
+    crate::LengthValidity::Valid => crate::LengthValidity::Valid,
+  })
+}
+
+fn clamped_radii(
+  node: SvgNode,
+  state: &converter::State,
+  width: crate::UserLength,
+  height: crate::UserLength,
+) -> Result<(crate::UserLength, crate::UserLength), Never> {
+  let Ok((rx, ry)) = resolve_rx_ry(node, state);
+  let Ok(horizontal) = limited_radius(crate::UserLength(rx), width);
+  let Ok(vertical) = limited_radius(crate::UserLength(ry), height);
+
+  Ok((horizontal, vertical))
+}
+
+fn limited_radius(
+  radius: crate::UserLength,
+  extent: crate::UserLength,
+) -> Result<crate::UserLength, Never> {
+  let half = extent.0 / 2.0;
+
+  Ok(match radius.0.partial_cmp(&half) {
+    Some(core::cmp::Ordering::Greater) => crate::UserLength(half),
+    Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal) | None => radius,
+  })
+}
+
+fn rect_outline(sides: RectSides) -> core::result::Result<Option<Path>, console_core_never::Never> {
+  match sides.rx.0.zero_proximity(4) {
+    ZeroProximity::NearZero => straight_rect(sides),
+    ZeroProximity::Nonzero => rounded_rect(sides),
   }
+}
 
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(ry),
-    &::core::convert::identity(height / 2.0),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
-      ry = height / 2.0;
-    }
-    ::core::option::Option::Some(::core::cmp::Ordering::Less)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    | ::core::option::Option::None => {}
-  }
-
-  let path = match rx.zero_proximity(4) {
-    ZeroProximity::NearZero => {
-      let Ok(rect) = FloatRectangle::from_xywh(x, y, width, height);
-      let Ok(path_builder) = console_core_paths::PathBuilder::from_rect(match rect {
-        Some(value) => value,
-        None => return Ok(None),
-      });
-
-      path_builder
-    }
-    ZeroProximity::Nonzero => {
-      let Ok(mut builder) = console_core_paths::PathBuilder::new();
-      let Ok(()) = builder.move_to(x + rx, y);
-
-      let Ok(()) = builder.line_to(x + width - rx, y);
-      let Ok(()) = append_quarter_arc(
-        &mut builder,
-        Radii { x: rx, y: ry },
-        Point {
-          x: x + width,
-          y: y + ry,
-        },
-      );
-
-      let Ok(()) = builder.line_to(x + width, y + height - ry);
-      let Ok(()) = append_quarter_arc(
-        &mut builder,
-        Radii { x: rx, y: ry },
-        Point {
-          x: x + width - rx,
-          y: y + height,
-        },
-      );
-
-      let Ok(()) = builder.line_to(x + rx, y + height);
-      let Ok(()) = append_quarter_arc(
-        &mut builder,
-        Radii { x: rx, y: ry },
-        Point {
-          x,
-          y: y + height - ry,
-        },
-      );
-
-      let Ok(()) = builder.line_to(x, y + ry);
-      let Ok(()) =
-        append_quarter_arc(&mut builder, Radii { x: rx, y: ry }, Point { x: x + rx, y });
-
-      let Ok(()) = builder.close();
-
-      let Ok(finish) = builder.finish();
-
-      match finish {
-        Some(value) => value,
-        None => return Ok(None),
-      }
-    }
+fn straight_rect(
+  sides: RectSides,
+) -> core::result::Result<Option<Path>, console_core_never::Never> {
+  let Ok(rect) = FloatRectangle::from_xywh(sides.x.0, sides.y.0, sides.width.0, sides.height.0);
+  let rect_2 = match rect {
+    Some(value) => value,
+    None => return Ok(None),
   };
+  let Ok(path) = console_core_paths::PathBuilder::from_rect(rect_2);
 
   Ok(Some(path))
+}
+
+fn rounded_rect(sides: RectSides) -> core::result::Result<Option<Path>, console_core_never::Never> {
+  let x = sides.x.0;
+  let y = sides.y.0;
+  let width = sides.width.0;
+  let height = sides.height.0;
+  let rx = sides.rx.0;
+  let ry = sides.ry.0;
+  let Ok(mut builder) = console_core_paths::PathBuilder::new();
+  let Ok(()) = builder.move_to(x + rx, y);
+  let Ok(()) = builder.line_to(x + width - rx, y);
+  let Ok(()) = append_quarter_arc(
+    &mut builder,
+    Radii { x: rx, y: ry },
+    Point {
+      x: x + width,
+      y: y + ry,
+    },
+  );
+  let Ok(()) = builder.line_to(x + width, y + height - ry);
+  let Ok(()) = append_quarter_arc(
+    &mut builder,
+    Radii { x: rx, y: ry },
+    Point {
+      x: x + width - rx,
+      y: y + height,
+    },
+  );
+  let Ok(()) = builder.line_to(x + rx, y + height);
+  let Ok(()) = append_quarter_arc(
+    &mut builder,
+    Radii { x: rx, y: ry },
+    Point {
+      x,
+      y: y + height - ry,
+    },
+  );
+  let Ok(()) = builder.line_to(x, y + ry);
+  let Ok(()) = append_quarter_arc(&mut builder, Radii { x: rx, y: ry }, Point { x: x + rx, y });
+  let Ok(()) = builder.close();
+  let Ok(finish) = builder.finish();
+
+  Ok(match finish {
+    Some(value) => Some(value),
+    None => None,
+  })
 }
 
 fn resolve_rx_ry(
@@ -225,8 +305,8 @@ fn resolve_rx_ry(
 ) -> core::result::Result<(f32, f32), console_core_never::Never> {
   let Ok(horizontal) = node.attribute::<Length>(AId::Rx);
   let Ok(vertical) = node.attribute::<Length>(AId::Ry);
-  let rx_opt = horizontal.filter(|length| length.number.is_sign_positive());
-  let ry_opt = vertical.filter(|length| length.number.is_sign_positive());
+  let rx_opt = horizontal.reject(|length| !length.number.is_sign_positive());
+  let ry_opt = vertical.reject(|length| !length.number.is_sign_positive());
 
   Ok(match (rx_opt, ry_opt) {
     (None, None) => (0.0, 0.0),
@@ -336,27 +416,35 @@ fn points_to_path(node: SvgNode, shape: &str) -> Result<Option<PathBuilder>, Nev
   let Ok(mut builder) = PathBuilder::new();
   let Ok(point) = path_point(first);
   let Ok(()) = builder.move_to_pt(point);
+  let Ok(()) = extend_points(&mut builder, points);
 
+  path_with_two_points(builder, node, shape)
+}
+
+fn extend_points(
+  builder: &mut PathBuilder,
+  points: impl Iterator<Item = (f64, f64)>,
+) -> Result<(), Never> {
   for (x, y) in points {
-    let Ok(point_2) = path_point(kurbo::Point::new(x, y));
-    let Ok(()) = builder.line_to_pt(point_2);
+    let Ok(point) = path_point(kurbo::Point::new(x, y));
+    let Ok(()) = builder.line_to_pt(point);
   }
 
-  let Ok(length) = ::console_core_number_conversion::fixed_index(match builder.len() {
-    ::core::result::Result::Ok(length) => length,
-  });
+  Ok(())
+}
 
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(match ::console_core_number_conversion::index(length) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    }),
-    &::core::convert::identity(2),
-  ) {
-    ::core::cmp::Ordering::Less => {
+fn path_with_two_points(
+  builder: PathBuilder,
+  node: SvgNode,
+  shape: &str,
+) -> Result<Option<PathBuilder>, Never> {
+  match builder.len() {
+    Ok(0 | 1) => {
+      let Ok(id) = node.element_id();
       console_core_logging::warn!("{shape} {id:?} has fewer than 2 points");
       Ok(None)
     }
-    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => Ok(Some(builder)),
+    Ok(2..) => Ok(Some(builder)),
   }
 }
 

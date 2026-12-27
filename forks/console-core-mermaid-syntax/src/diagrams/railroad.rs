@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 #[cfg(feature = "editor-facts")]
@@ -959,9 +961,9 @@ impl<'a> RailroadParser<'a> {
         checkpoint: usize,
         control: &OperationControl,
     ) -> OperationControlResult<()> {
-        let start = checkpoint.saturating_add(1).min(self.tokens.len());
+        let start = checkpoint.within_limits_add(1).min(self.tokens.len());
 
-        for index in start..self.tokens.len().saturating_sub(1) {
+        for index in start..self.tokens.len().within_limits_subtract(1) {
             if index.wrapping_sub(start).is_multiple_of(128) {
                 control.checkpoint()?;
             }
@@ -1104,7 +1106,7 @@ impl<'a> RailroadParser<'a> {
 
             let expression_depth = match frames
                 .last()
-                .map(|frame: &RailroadIrExpressionFrame| frame.nesting_depth.saturating_add(1)) {
+                .map(|frame: &RailroadIrExpressionFrame| frame.nesting_depth.within_limits_add(1)) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => nesting_depth,
             };
@@ -2088,7 +2090,7 @@ impl<'a> RailroadParser<'a> {
     }
 
     fn next_nesting_depth(&self, nesting_depth: usize) -> Result<usize> {
-        let next = nesting_depth.saturating_add(1);
+        let next = nesting_depth.within_limits_add(1);
         self.ensure_nesting_depth(next)?;
         Ok(next)
     }
@@ -2097,7 +2099,7 @@ impl<'a> RailroadParser<'a> {
         let next = match depths.into_iter().max() {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
-        }.saturating_add(1);
+        }.within_limits_add(1);
         self.ensure_nesting_depth(next)?;
         Ok(next)
     }
@@ -2542,7 +2544,7 @@ impl<'a> Lexer<'a> {
             while self.current_char().is_some_and(char::is_whitespace) {
                 self.advance_char();
 
-                if self.pos.saturating_sub(last_checkpoint) >= 4096 {
+                if self.pos.within_limits_subtract(last_checkpoint) >= 4096 {
                     if control.is_cancelled() {
                         return Ok(false);
                     }
@@ -3281,7 +3283,7 @@ fn normalize_multiline_common(value: &str) -> String {
     for line in value
         .split(['\r', '\n'])
         .map(str::trim)
-        .filter(|line| !line.is_empty())
+        .reject(|line| line.is_empty())
     {
         if !normalized.is_empty() {
             normalized.push('\n');
@@ -3319,7 +3321,7 @@ fn decode_escaped_quoted_string(value: &str) -> Option<SpannedText> {
     take_quoted_string_in(value, &mut pos, 0, RailroadDialect::Ir)
         .ok()
         .flatten()
-        .filter(|_| pos == value.len())
+        .reject(|_| pos != value.len())
 }
 
 fn take_quoted_string_in(
@@ -3863,6 +3865,7 @@ mod semantic_tests {
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::{EditorSemanticCompleteness, EditorSemanticRole};
@@ -4378,7 +4381,7 @@ mod tests {
             let later: Vec<_> = facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == "later")
+                .reject(|symbol| symbol.name != "later")
                 .collect();
 
             assert_eq!(later.len(), 2, "{}", dialect.diagram_type());

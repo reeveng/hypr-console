@@ -8,7 +8,7 @@ use console_program_lifetime::LocalChildren;
 
 #[cfg(target_os = "linux")]
 pub fn reap_cue_background(child: Detached) -> Result<(), Never> {
-  console_operating_system_linux::program_runtime::commands::reap_in_background(child)
+  console_operating_system::program_runtime::commands::reap_in_background(child)
 }
 
 #[cfg(not(target_os = "linux"))]

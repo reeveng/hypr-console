@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
   Alternatives, Application, DefaultHandling, Flag, GlyphChange, Presence, Requirements,
   StchClass, UpperBound, WordCategoryClass,
@@ -885,7 +886,7 @@ fn reorder_marks_arabic(
       Some(glyphs) => glyphs,
       None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
     };
-    let Ok(i_index) = console_core_number_conversion::index(j.saturating_sub(i));
+    let Ok(i_index) = console_core_number_conversion::index(j.within_limits_subtract(i));
     cluster.rotate_right(i_index);
 
     let new_start = start.wrapping_add(j).wrapping_sub(i);

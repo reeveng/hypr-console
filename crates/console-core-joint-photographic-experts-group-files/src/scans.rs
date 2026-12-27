@@ -20,6 +20,7 @@
 //! component in a scan of its own holds every plane whole, because the first
 //! component is finished before the last one starts.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -204,7 +205,7 @@ pub(crate) fn image(
 
   for layout in &geometry.layouts {
     let Ok(blocks) =
-      index(u64::from(layout.grid.width).saturating_mul(u64::from(layout.grid.height)));
+      index(u64::from(layout.grid.width).within_limits_multiply(u64::from(layout.grid.height)));
 
     match frame.process {
       Process::Sequential => {}
@@ -252,12 +253,12 @@ fn planes(image: &mut Image, holding: Holding) -> Result<(), Never> {
     let rows = match holding {
       Holding::Whole => plane.height,
       Holding::Rolling => ROUND
-        .saturating_add(1)
-        .saturating_mul(strip)
+        .within_limits_add(1)
+        .within_limits_multiply(strip)
         .min(plane.height),
     };
 
-    let Ok(area) = index(u64::from(plane.width).saturating_mul(u64::from(rows)));
+    let Ok(area) = index(u64::from(plane.width).within_limits_multiply(u64::from(rows)));
 
     #[cfg_attr(
       dylint_lib = "explicit088_no_arriving_length",
@@ -280,7 +281,7 @@ fn planes(image: &mut Image, holding: Holding) -> Result<(), Never> {
 }
 
 fn strip_rows(layout: Layout) -> Result<u32, Never> {
-  Ok(layout.sampling.height.saturating_mul(layout.drawn.height))
+  Ok(layout.sampling.height.within_limits_multiply(layout.drawn.height))
 }
 
 fn drawn_rows(image: &Image, units: u32) -> Result<Vec<u32>, Never> {
@@ -293,7 +294,7 @@ fn drawn_rows(image: &Image, units: u32) -> Result<Vec<u32>, Never> {
         let Ok(strip) = strip_rows(*layout);
         let Ok(plane) = frame::plane(*layout);
 
-        units.saturating_mul(strip).min(plane.height)
+        units.within_limits_multiply(strip).min(plane.height)
       })
       .collect(),
   )
@@ -319,14 +320,14 @@ fn slid(image: &mut Image, ready: &[u32]) -> Result<(), JpegError> {
     };
 
     let Ok(from) =
-      index(u64::from(keep.saturating_sub(plane.top)).saturating_mul(u64::from(size.width)));
+      index(u64::from(keep.within_limits_subtract(plane.top)).within_limits_multiply(u64::from(size.width)));
     let Ok(to) =
-      index(u64::from(ready_2.saturating_sub(plane.top)).saturating_mul(u64::from(size.width)));
+      index(u64::from(ready_2.within_limits_subtract(plane.top)).within_limits_multiply(u64::from(size.width)));
     let rows = ready_2
-      .saturating_sub(keep)
-      .saturating_add(ROUND.saturating_mul(strip))
+      .within_limits_subtract(keep)
+      .within_limits_add(ROUND.within_limits_multiply(strip))
       .min(size.height);
-    let Ok(room) = index(u64::from(rows).saturating_mul(u64::from(size.width)));
+    let Ok(room) = index(u64::from(rows).within_limits_multiply(u64::from(size.width)));
 
     let _retained = plane.samples.get(from..to).ok_or(JpegError::Corrupt)?;
     plane.samples.copy_within(from..to, 0);
@@ -358,7 +359,7 @@ pub(crate) fn scan(payload: &[u8], frame: &Frame) -> Result<Scan, JpegError> {
     None => return Err(JpegError::Truncated),
   };
 
-  let Ok(listed) = index(u32::from(count).saturating_mul(2));
+  let Ok(listed) = index(u32::from(count).within_limits_multiply(2));
 
   let (pairs, tail) = match (count, rest.split_at_checked(listed)) {
     (1..=4, Some(split)) => split,
@@ -619,7 +620,7 @@ fn spread_out<'d>(
 
       unit(&mut walk, scanning, image, Point { x: across, y: down })?;
 
-      counted = counted.saturating_add(1);
+      counted = counted.within_limits_add(1);
     }
   }
 
@@ -653,7 +654,7 @@ fn straight<'d>(
 
   for _round in (0..units.height).step_by(round.max(1)) {
     let drawn = match rows.last() {
-      Some(row) => row.y.saturating_add(1),
+      Some(row) => row.y.within_limits_add(1),
       None => return Err(JpegError::Corrupt),
     };
 
@@ -754,8 +755,8 @@ fn cuts(image: &Image, drawings: &[Drawing], first: u32) -> Result<Vec<Option<u3
       Some(cut) => {
         *cut = Some(
           first
-            .saturating_mul(drawing.each.height)
-            .saturating_mul(drawing.layout.drawn.height),
+            .within_limits_multiply(drawing.each.height)
+            .within_limits_multiply(drawing.layout.drawn.height),
         )
       }
       None => {}
@@ -767,7 +768,7 @@ fn cuts(image: &Image, drawings: &[Drawing], first: u32) -> Result<Vec<Option<u3
 
 fn walked(walking: &mut Walking<'_, '_, '_>, rows: &mut Vec<Row>) -> Result<(), JpegError> {
   let from = walking.reached;
-  let until = from.saturating_add(ROUND).min(walking.units.height);
+  let until = from.within_limits_add(ROUND).min(walking.units.height);
   let mut spare = core::mem::take(rows);
 
   for down in from..until {
@@ -786,8 +787,8 @@ fn walked(walking: &mut Walking<'_, '_, '_>, rows: &mut Vec<Row>) -> Result<(), 
         walking
           .units
           .width
-          .saturating_mul(drawing.each.width)
-          .saturating_mul(drawing.each.height),
+          .within_limits_multiply(drawing.each.width)
+          .within_limits_multiply(drawing.each.height),
       );
       let Ok(count) = index(drawing.prepared.kept.count);
 
@@ -800,7 +801,7 @@ fn walked(walking: &mut Walking<'_, '_, '_>, rows: &mut Vec<Row>) -> Result<(), 
           reason = "one MCU row has a width derived from the validated 16-bit frame dimensions and sampling factors; count is limited to the 64 coefficients in a block"
         )
       )]
-      read.values.resize(blocks.saturating_mul(count), 0);
+      read.values.resize(blocks.within_limits_multiply(count), 0);
     }
 
     for _across in 0..walking.units.width {
@@ -808,7 +809,7 @@ fn walked(walking: &mut Walking<'_, '_, '_>, rows: &mut Vec<Row>) -> Result<(), 
 
       straight_unit(&mut walking.walk, walking.members, &mut row)?;
 
-      walking.counted = walking.counted.saturating_add(1);
+      walking.counted = walking.counted.within_limits_add(1);
     }
 
     rows.push(row);
@@ -836,7 +837,7 @@ fn straight_unit(
       | Tools::AcRefine { .. } => return Err(JpegError::Corrupt),
     };
 
-    for _block in 0..each.width.saturating_mul(each.height) {
+    for _block in 0..each.width.within_limits_multiply(each.height) {
       sequential(walk, (codes, prepared), ready.member.component, read)?;
     }
   }
@@ -858,7 +859,7 @@ fn drawings(members: &[Ready<'_>]) -> Result<Vec<Drawing>, Never> {
   Ok(
     members
       .iter()
-      .filter_map(|ready| match &ready.tools {
+      .flat_map(|ready| match &ready.tools {
         Tools::Sequential { prepared, .. } => {
           let Ok(each) = each(members, ready);
 
@@ -914,8 +915,8 @@ fn unit(
     for down in 0..each.height {
       for across in 0..each.width {
         let block = Point {
-          x: at.x.saturating_mul(each.width).saturating_add(across),
-          y: at.y.saturating_mul(each.height).saturating_add(down),
+          x: at.x.within_limits_multiply(each.width).within_limits_add(across),
+          y: at.y.within_limits_multiply(each.height).within_limits_add(down),
         };
 
         one_block(walk, scanning, image, (ready, block))?;
@@ -970,8 +971,8 @@ fn gathered<'i>(
   let Ok(slot) = index(ready.member.component);
   let at = block
     .y
-    .saturating_mul(ready.layout.grid.width)
-    .saturating_add(block.x);
+    .within_limits_multiply(ready.layout.grid.width)
+    .within_limits_add(block.x);
   let Ok(at_2) = index(at);
 
   let blocks = match &mut image.store {
@@ -996,9 +997,9 @@ fn sequential(
   let Ok(slot) = index(component);
   let Ok(count) = index(kept.count);
   let Ok(done) = fitted::<_, u32>(read.marks.len());
-  let Ok(from) = index(done.saturating_mul(kept.count));
+  let Ok(from) = index(done.within_limits_multiply(kept.count));
 
-  let values = match read.values.get_mut(from..from.saturating_add(count)) {
+  let values = match read.values.get_mut(from..from.within_limits_add(count)) {
     Some(values) => values,
     None => return Err(JpegError::Corrupt),
   };
@@ -1035,9 +1036,9 @@ fn sequential(
     }
 
     let Step { advance, value } = codes.ac.ac(&mut bits)?;
-    let landed = zigzag.saturating_add(advance).saturating_sub(1);
+    let landed = zigzag.within_limits_add(advance).within_limits_subtract(1);
 
-    zigzag = zigzag.saturating_add(advance);
+    zigzag = zigzag.within_limits_add(advance);
 
     match value {
       0 => {}
@@ -1091,9 +1092,9 @@ fn passed(walk: &mut Walk<'_>, ac: &Huffman, from: u32) -> Result<(), JpegError>
 
     let Step { advance, value } = ac.ac(&mut bits)?;
 
-    zigzag = zigzag.saturating_add(advance);
+    zigzag = zigzag.within_limits_add(advance);
 
-    match (value, zigzag.saturating_sub(1).cmp(&LAST)) {
+    match (value, zigzag.within_limits_subtract(1).cmp(&LAST)) {
       (0, _) | (_, Ordering::Less | Ordering::Equal) => {}
       (_, Ordering::Greater) => return Err(JpegError::Corrupt),
     }
@@ -1154,7 +1155,7 @@ fn ac_first(
   match walk.empty_bands {
     0 => {}
     _ => {
-      walk.empty_bands = walk.empty_bands.saturating_sub(1);
+      walk.empty_bands = walk.empty_bands.within_limits_subtract(1);
 
       return Ok(());
     }
@@ -1173,19 +1174,19 @@ fn ac_first(
     let size = u32::from(symbol & 0x0F);
 
     match (run, size) {
-      (ZERO_RUN, 0) => zigzag = zigzag.saturating_add(16),
+      (ZERO_RUN, 0) => zigzag = zigzag.within_limits_add(16),
       (_, 0) => {
         let Ok(extra) = walk.bits.take(run);
 
         walk.empty_bands = 1u32
           .wrapping_shl(run)
-          .saturating_add(extra)
-          .saturating_sub(1);
+          .within_limits_add(extra)
+          .within_limits_subtract(1);
 
         break;
       }
       (_, _) => {
-        zigzag = zigzag.saturating_add(run);
+        zigzag = zigzag.within_limits_add(run);
 
         let Ok(value) = walk.bits.extended(size);
         let Ok(value_2) = fitted::<i32, i16>(value.wrapping_shl(spectral.low));
@@ -1196,7 +1197,7 @@ fn ac_first(
           None => return Err(JpegError::Corrupt),
         }
 
-        zigzag = zigzag.saturating_add(1);
+        zigzag = zigzag.within_limits_add(1);
       }
     }
   }
@@ -1220,7 +1221,7 @@ fn ac_refine(
     _ => {
       let Ok(()) = corrected_after(walk, coefficients, (spectral, reached));
 
-      walk.empty_bands = walk.empty_bands.saturating_sub(1);
+      walk.empty_bands = walk.empty_bands.within_limits_subtract(1);
     }
   }
 
@@ -1250,7 +1251,7 @@ fn refined(
       (_, 0) => {
         let Ok(extra) = walk.bits.take(run);
 
-        walk.empty_bands = 1u32.wrapping_shl(run).saturating_add(extra);
+        walk.empty_bands = 1u32.wrapping_shl(run).within_limits_add(extra);
 
         break;
       }
@@ -1281,7 +1282,7 @@ fn refined(
       None => {}
     }
 
-    zigzag = zigzag.saturating_add(1);
+    zigzag = zigzag.within_limits_add(1);
   }
 
   Ok(zigzag)
@@ -1306,7 +1307,7 @@ fn advanced(
     match coefficients.get_mut(at) {
       Some(0) => match zeros {
         0 => break,
-        _ => zeros = zeros.saturating_sub(1),
+        _ => zeros = zeros.within_limits_subtract(1),
       },
       Some(coefficient) => {
         let Ok(()) = corrected(&mut walk.bits, coefficient, positive);
@@ -1314,7 +1315,7 @@ fn advanced(
       None => break,
     }
 
-    zigzag = zigzag.saturating_add(1);
+    zigzag = zigzag.within_limits_add(1);
   }
 
   Ok(zigzag)
@@ -1349,7 +1350,7 @@ fn corrected_after(
   let (spectral, reached) = from;
   let positive = 1i32.wrapping_shl(spectral.low);
   let Ok(start) = index(reached);
-  let Ok(past) = index(spectral.band.end.saturating_add(1));
+  let Ok(past) = index(spectral.band.end.within_limits_add(1));
 
   match coefficients.get_mut(start..past) {
     Some(rest) => {
@@ -1405,7 +1406,7 @@ pub(crate) fn finished(
     .map(|(plane, layout)| {
       let Ok(size) = frame::plane(*layout);
 
-      plane.top.saturating_add(plane.rows).min(size.height)
+      plane.top.within_limits_add(plane.rows).min(size.height)
     })
     .collect();
 
@@ -1452,7 +1453,7 @@ fn drawn_gathered(
   let Ok(round) = index(ROUND);
 
   for first in (0..units).step_by(round.max(1)) {
-    let last = first.saturating_add(ROUND).min(units);
+    let last = first.within_limits_add(ROUND).min(units);
     let mut tasks = Vec::new();
 
     for ((drawing, plane), blocks) in drawings.iter().zip(image.planes.iter_mut()).zip(gathered) {

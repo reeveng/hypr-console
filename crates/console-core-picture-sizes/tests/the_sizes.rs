@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_picture_sizes::{PictureFormat, SizeError, format, size};
@@ -65,7 +66,7 @@ fn a_jpeg_says_so_after_whatever_else_it_carries() {
 
 #[test]
 fn every_marker_that_starts_a_frame_is_read_and_a_table_is_not() {
-  let frames = (0xC0..=0xCF).filter(|marker| !matches!(marker, 0xC4 | 0xC8 | 0xCC));
+  let frames = (0xC0..=0xCF).reject(|marker| matches!(marker, 0xC4 | 0xC8 | 0xCC));
 
   for marker in frames {
     let Ok(tall) = a_jpeg(marker);

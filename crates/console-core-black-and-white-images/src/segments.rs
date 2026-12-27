@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 
 use console_core_facsimile_images::Color;
@@ -88,7 +89,7 @@ fn referred_count(reader: &mut Reader<'_>, byte: u8) -> Result<u32, DecodeError>
         _ => return Err(DecodeError::EndOfData),
       };
 
-      reader.skip(count.saturating_add(1).div_ceil(8))?;
+      reader.skip(count.within_limits_add(1).div_ceil(8))?;
 
       Ok(count)
     }
@@ -168,7 +169,7 @@ fn unknown_length(reader: &Reader<'_>) -> Result<u32, DecodeError> {
     .find(|(window, _at)| window.starts_with(&marker));
   let (_window, at) = found.ok_or(DecodeError::MissingEndMarker)?;
 
-  Ok(at.saturating_add(18).saturating_add(6))
+  Ok(at.within_limits_add(18).within_limits_add(6))
 }
 
 pub(crate) fn parse_all<'a>(

@@ -2,6 +2,7 @@
 
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::diagram_theme::{DiagramThemeCompiler, ThemePreset, ThemeRecipeV1};
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer};
 
@@ -116,7 +117,7 @@ fn all_render_families_preserve_logical_font_css_after_xml_decoding() {
     let fixtures = theme_family_corpus::FIXTURES;
     let expected_families: BTreeSet<_> = diagram_family_capabilities()
         .iter()
-        .filter(|capability| capability.has_render_parser)
+        .reject(|capability| !capability.has_render_parser)
         .map(|capability| capability.family_id)
         .collect();
     let mut represented_families = BTreeSet::new();
@@ -166,8 +167,8 @@ fn all_render_families_preserve_logical_font_css_after_xml_decoding() {
                     .unwrap_or_else(|error| panic!("{name}/{font}/{pipeline}: {error}"));
                 let css = document
                     .descendants()
-                    .filter(|node| node.has_tag_name("style"))
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.has_tag_name("style"))
+                    .flat_map(|node| node.text())
                     .collect::<String>();
                 match name {
                     "wardley_medium" => {
@@ -178,9 +179,9 @@ fn all_render_families_preserve_logical_font_css_after_xml_decoding() {
                     "usecase_basic" => {
                         let labels: Vec<_> = document
                             .descendants()
-                            .filter(|node| {
-                                (node.has_tag_name("text") || node.has_tag_name("p"))
-                                    && node.descendants().any(|child| {
+                            .reject(|node| {
+                                !(node.has_tag_name("text") || node.has_tag_name("p"))
+                                    || !node.descendants().any(|child| {
                                         child.is_text()
                                             && child
                                                 .text()

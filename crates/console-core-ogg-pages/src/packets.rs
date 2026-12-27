@@ -12,6 +12,7 @@
 //! A stream numbers its pages in thirty-two bits, so that is as many pages as
 //! a read walks.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::io::{Read, Seek, Write};
 
 use console_core_never::Never;
@@ -111,7 +112,7 @@ impl Packets {
       };
 
       'segments: for segment in header.segments {
-        assembly.unread = assembly.unread.saturating_add(u64::from(segment));
+        assembly.unread = assembly.unread.within_limits_add(u64::from(segment));
 
         match segment {
           LACING_CONTINUES => continue 'segments,

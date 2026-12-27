@@ -31,6 +31,7 @@
 //! photograph held some other way up, into a band that is then set down where
 //! the orientation puts it. So the picture is never made twice.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -190,8 +191,8 @@ pub(crate) fn painting(
   let Ok(upright) = orientation.upright(geometry.output);
   let Ok(channels) = packing.channels();
   let bytes = u64::from(upright.width)
-    .saturating_mul(u64::from(upright.height))
-    .saturating_mul(channels);
+    .within_limits_multiply(u64::from(upright.height))
+    .within_limits_multiply(channels);
   let Ok(output_bytes) = index(bytes);
   let mut columns = Vec::new();
 
@@ -287,7 +288,7 @@ pub(crate) fn coloring<'a>(
 
   let stored = geometry.output;
   let Ok(channels) = packing.channels();
-  let Ok(line) = index(u64::from(stored.width).saturating_mul(channels));
+  let Ok(line) = index(u64::from(stored.width).within_limits_multiply(channels));
   let Ok(start) = index(from);
   let Ok(end) = index(through);
   let coloring = Coloring {
@@ -303,13 +304,13 @@ pub(crate) fn coloring<'a>(
   let Ok(placing) = orientation.placing();
 
   let rows = match placing {
-    Placing::Straight => match rgba.get_mut(start.saturating_mul(line)..end.saturating_mul(line))
+    Placing::Straight => match rgba.get_mut(start.within_limits_multiply(line)..end.within_limits_multiply(line))
     {
       Some(rows) => rows,
       None => return Err(JpegError::Corrupt),
     },
     Placing::Turned => {
-      let Ok(length) = index(end.saturating_sub(start).saturating_mul(line));
+      let Ok(length) = index(end.within_limits_subtract(start).within_limits_multiply(line));
       let window = rgba.get(..length).ok_or(JpegError::Corrupt)?;
 
       band.clear();
@@ -366,7 +367,7 @@ pub(crate) fn through(geometry: &Geometry, ready: &[u32], from: u32) -> Result<u
       }));
 
     match readiness {
-      RowReadiness::Ready => through = down.saturating_add(1),
+      RowReadiness::Ready => through = down.within_limits_add(1),
       RowReadiness::Pending => break,
     }
   }
@@ -401,7 +402,7 @@ fn colored_rows<'a>(
   let Ok(band_2) = index(band);
 
   for (at, strip) in (0u32..).zip(rows.chunks_mut(band_2.max(1))) {
-    let first = coloring.first.saturating_add(at.saturating_mul(BAND_ROWS));
+    let first = coloring.first.within_limits_add(at.within_limits_multiply(BAND_ROWS));
     let Ok(one) = strips::task(strip, Work::Colored(Coloring { first, ..coloring }));
 
     tasks.push(one);
@@ -428,7 +429,7 @@ fn turned(
   let (rows, columns) = match orientation {
     Orientation::AsStored | Orientation::Mirrored => ((from, through), (0, upright.width)),
     Orientation::HalfTurn | Orientation::Flipped => (
-      (height.saturating_sub(through), height.saturating_sub(from)),
+      (height.within_limits_subtract(through), height.within_limits_subtract(from)),
       (0, upright.width),
     ),
     Orientation::Transposed | Orientation::QuarterTurnCounterclockwise => {
@@ -436,17 +437,17 @@ fn turned(
     }
     Orientation::QuarterTurnClockwise | Orientation::Transversed => (
       (0, upright.height),
-      (height.saturating_sub(through), height.saturating_sub(from)),
+      (height.within_limits_subtract(through), height.within_limits_subtract(from)),
     ),
   };
 
-  let Ok(line) = index(u64::from(upright.width).saturating_mul(RGBA));
+  let Ok(line) = index(u64::from(upright.width).within_limits_multiply(RGBA));
   let Ok(start) = index(rows.0);
   let Ok(end) = index(rows.1);
   let band = band(upright, RGBA)?;
   let Ok(band_2) = index(band);
 
-  let touched = match rgba.get_mut(start.saturating_mul(line)..end.saturating_mul(line)) {
+  let touched = match rgba.get_mut(start.within_limits_multiply(line)..end.within_limits_multiply(line)) {
     Some(touched) => touched,
     None => return Err(JpegError::Corrupt),
   };
@@ -454,7 +455,7 @@ fn turned(
   let mut tasks = Vec::new();
 
   for (at, strip) in (0u32..).zip(touched.chunks_mut(band_2.max(1))) {
-    let first = rows.0.saturating_add(at.saturating_mul(BAND_ROWS));
+    let first = rows.0.within_limits_add(at.within_limits_multiply(BAND_ROWS));
     let Ok(one) = strips::task(
       strip,
       Work::Turned(Turning {
@@ -472,8 +473,8 @@ fn turned(
 
 fn band(size: Size<u32>, channels: u64) -> Result<u64, JpegError> {
   match u64::from(size.width)
-    .saturating_mul(channels)
-    .saturating_mul(u64::from(BAND_ROWS))
+    .within_limits_multiply(channels)
+    .within_limits_multiply(u64::from(BAND_ROWS))
   {
     0 => Err(JpegError::Corrupt),
     band => Ok(band),
@@ -482,7 +483,7 @@ fn band(size: Size<u32>, channels: u64) -> Result<u64, JpegError> {
 
 pub(crate) fn colored(strip: &mut [u8], coloring: &Coloring<'_>) -> Result<(), JpegError> {
   let Ok(channels) = coloring.packing.channels();
-  let Ok(line) = index(u64::from(coloring.stored.width).saturating_mul(channels));
+  let Ok(line) = index(u64::from(coloring.stored.width).within_limits_multiply(channels));
 
   match line {
     0 => return Err(JpegError::Corrupt),
@@ -513,10 +514,10 @@ pub(crate) fn colored(strip: &mut [u8], coloring: &Coloring<'_>) -> Result<(), J
 
 pub(crate) fn turned_into(strip: &mut [u8], turning: &Turning<'_>) -> Result<(), JpegError> {
   let Ok(upright) = turning.orientation.upright(turning.stored);
-  let Ok(line) = index(u64::from(upright.width).saturating_mul(RGBA));
+  let Ok(line) = index(u64::from(upright.width).within_limits_multiply(RGBA));
   let (left, right) = turning.columns;
   let Ok(skipped) = index(left);
-  let Ok(taken) = index(right.saturating_sub(left));
+  let Ok(taken) = index(right.within_limits_subtract(left));
 
   match line {
     0 => return Err(JpegError::Corrupt),
@@ -545,8 +546,8 @@ pub(crate) fn turned_into(strip: &mut [u8], turning: &Turning<'_>) -> Result<(),
 
       let Ok(at) = index(
         u64::from(row)
-          .saturating_mul(u64::from(turning.stored.width))
-          .saturating_add(u64::from(from.x)),
+          .within_limits_multiply(u64::from(turning.stored.width))
+          .within_limits_add(u64::from(from.x)),
       );
 
       match stored.get(at) {
@@ -602,12 +603,12 @@ fn taps(at: u32, stretch: Stretch) -> Result<Taps, Never> {
   let factor = f64::from(1u32.wrapping_shl(shift));
   let middle = ((f64::from(at) + 0.5) / factor - 0.5).max(0.0);
   let Ok(near) = toward_zero_u32(middle);
-  let last = samples.saturating_sub(1);
+  let last = samples.within_limits_subtract(1);
   let Ok(toward) = toward_zero_u32((middle - f64::from(near)) * f64::from(WHOLE_WEIGHT) + 0.5);
 
   Ok(Taps {
     near: near.min(last),
-    far: near.saturating_add(1).min(last),
+    far: near.within_limits_add(1).min(last),
     toward,
   })
 }
@@ -662,7 +663,7 @@ fn line<'p>(
       let far_row = plane_row(plane, size, far)?;
       let near_samples = near_row.get(..samples).ok_or(JpegError::Corrupt)?;
       let far_samples = far_row.get(..samples).ok_or(JpegError::Corrupt)?;
-      let mut output = vec![0; width.min(near_samples.len().saturating_mul(2))];
+      let mut output = vec![0; width.min(near_samples.len().within_limits_multiply(2))];
 
       ChromaRounding::AlternateColumns
         .upsample_2x(near_samples, far_samples, &mut output)
@@ -689,23 +690,23 @@ fn line<'p>(
 
   let far = plane_row(plane, size, rows.far)?;
 
-  let staying = WHOLE_WEIGHT.saturating_sub(rows.toward);
+  let staying = WHOLE_WEIGHT.within_limits_subtract(rows.toward);
 
   let mixed: Vec<u32> = near
     .iter()
     .zip(far)
     .map(|(near_2, far_2)| {
       u32::from(*near_2)
-        .saturating_mul(staying)
-        .saturating_add(u32::from(*far_2).saturating_mul(rows.toward))
+        .within_limits_multiply(staying)
+        .within_limits_add(u32::from(*far_2).within_limits_multiply(rows.toward))
     })
     .collect();
 
   let mut stretched = Vec::with_capacity(columns.len());
-  let half = 1u32.wrapping_shl(WEIGHT_BITS.saturating_mul(2).saturating_sub(1));
+  let half = 1u32.wrapping_shl(WEIGHT_BITS.within_limits_multiply(2).within_limits_subtract(1));
   let biases = match (layout.stretched.width, layout.stretched.height) {
-    (1, 0) => [half.saturating_sub(1), half],
-    (0, 1) => [half.saturating_sub(u32::from(down & 1 == 0)); 2],
+    (1, 0) => [half.within_limits_subtract(1), half],
+    (0, 1) => [half.within_limits_subtract(u32::from(down & 1 == 0)); 2],
     (_, _) => [half; 2],
   };
 
@@ -714,19 +715,19 @@ fn line<'p>(
   for (tapped, bias) in columns.iter().zip(rounding) {
     let Ok(near_3) = index(tapped.near);
     let Ok(far_3) = index(tapped.far);
-    let kept = WHOLE_WEIGHT.saturating_sub(tapped.toward);
+    let kept = WHOLE_WEIGHT.within_limits_subtract(tapped.toward);
 
     let level = match (mixed.get(near_3), mixed.get(far_3)) {
       (Some(near_4), Some(far_4)) => near_4
-        .saturating_mul(kept)
-        .saturating_add(far_4.saturating_mul(tapped.toward)),
+        .within_limits_multiply(kept)
+        .within_limits_add(far_4.within_limits_multiply(tapped.toward)),
       (None, _) | (_, None) => return Err(JpegError::Corrupt),
     };
 
     let Ok(level_2) = fitted::<u32, u8>(
       level
-        .saturating_add(bias)
-        .wrapping_shr(WEIGHT_BITS.saturating_mul(2)),
+        .within_limits_add(bias)
+        .wrapping_shr(WEIGHT_BITS.within_limits_multiply(2)),
     );
 
     stretched.push(level_2);
@@ -776,7 +777,7 @@ fn row(pixels: &mut [u8], colors: ColorSpace, rows: &[Cow<'_, [u8]>]) -> Result<
         .zip(red.iter().zip(black.iter()))
         .map(|((luma_3, blue_4), (red_4, black_3))| {
           let Ok(inked) = converted([*luma_3, *blue_4, *red_4]);
-          let Ok(rgb) = under_black(inked.map(|level| u8::MAX.saturating_sub(level)), *black_3);
+          let Ok(rgb) = under_black(inked.map(|level| u8::MAX.within_limits_subtract(level)), *black_3);
 
           rgb
         }),
@@ -804,8 +805,8 @@ fn written(pixels: &mut [u8], colors: impl Iterator<Item = [u8; 3]>) -> Result<(
 fn under_black(showing: [u8; 3], black: u8) -> Result<[u8; 3], Never> {
   Ok(showing.map(|level| {
     let mixed = u32::from(level)
-      .saturating_mul(u32::from(black))
-      .saturating_mul(257)
+      .within_limits_multiply(u32::from(black))
+      .within_limits_multiply(257)
       .wrapping_shr(16);
     let Ok(mixed_2) = fitted::<u32, u8>(mixed);
 

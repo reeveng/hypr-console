@@ -4,6 +4,8 @@
 //! syntax borrows Flowchart's node and edge spelling, while the meaning of shapes, containers,
 //! metadata, and the three edge operators is domain specific.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "editor-facts")]
 use crate::family::EditorFactsDemand;
 use crate::family::SemanticConstruction;
@@ -626,7 +628,7 @@ impl<'a> Parser<'a> {
                     self.record_vertex_call(&id);
                 }
 
-                let title = declaration.label.filter(|title| !title.is_empty());
+                let title = declaration.label.reject(|title| title.is_empty());
                 let metadata = declaration.metadata;
                 self.upsert_connector(id.clone(), title.clone(), Map::new());
                 let node_index = self.upsert_node(Declaration {
@@ -708,8 +710,8 @@ impl<'a> Parser<'a> {
         let diagnostics = self
             .nodes
             .iter()
-            .filter(|node| !self.sub_graph_index.contains_key(&node.id))
-            .filter_map(shape_diagnostic)
+            .reject(|node| self.sub_graph_index.contains_key(&node.id))
+            .flat_map(shape_diagnostic)
             .collect();
         let mut model = AgentflowDiagramModel {
             authored: std::mem::take(&mut self.authored),
@@ -718,9 +720,9 @@ impl<'a> Parser<'a> {
             diagnostics,
             vertices: std::mem::take(&mut self.nodes)
                 .into_iter()
-                .filter(|node| {
-                    !self.sub_graph_index.contains_key(&node.id)
-                        && !self.connector_index.contains_key(&node.id)
+                .reject(|node| {
+                    self.sub_graph_index.contains_key(&node.id)
+                        || self.connector_index.contains_key(&node.id)
                 })
                 .collect(),
             edges: std::mem::take(&mut self.edges),
@@ -1032,7 +1034,7 @@ impl<'a> Parser<'a> {
             let count = self
                 .edges
                 .iter()
-                .filter(|existing| existing.start == edge.start && existing.end == edge.end)
+                .reject(|existing| existing.start != edge.start || existing.end != edge.end)
                 .count();
             let counter = match count {
                 0 => { 0 },
@@ -1085,14 +1087,14 @@ impl<'a> Parser<'a> {
         let metadata_label = metadata
             .get("label")
             .and_then(Value::as_str)
-            .filter(|label_2| !label_2.is_empty());
+            .reject(|label_2| label_2.is_empty());
 
         match metadata_label {
             ::core::option::Option::Some(_) => {
                 let label_type_2 = metadata
                     .get("labelType")
                     .and_then(Value::as_str)
-                    .filter(|kind| matches!(*kind, "text" | "string" | "markdown"))
+                    .reject(|kind| !matches!(*kind, "text" | "string" | "markdown"))
                     .unwrap_or("markdown");
                 presentation.label_type = Some(label_type_2.to_string());
             },
@@ -1103,7 +1105,7 @@ impl<'a> Parser<'a> {
         let shape = metadata
             .get("shape")
             .and_then(Value::as_str)
-            .filter(|shape| !shape.is_empty())
+            .reject(|shape| shape.is_empty())
             .map(resolve_shape)
             .or(syntax_shape);
         let kind = vertex_kind(shape.as_deref());
@@ -1145,7 +1147,7 @@ impl<'a> Parser<'a> {
             Some(&connector) => {
                 self.nodes[index].vertex_kind = AgentflowVertexKind::Connector;
                 self.connectors[connector].title =
-                    self.nodes[index].label.clone().filter(|label_4| label_4 != &id);
+                    self.nodes[index].label.clone().reject(|label_4| label_4 == &id);
             },
             ::core::option::Option::None => {},
         }
@@ -1196,11 +1198,11 @@ impl<'a> Parser<'a> {
         let nodes: Vec<_> = context
             .nodes
             .into_iter()
-            .filter(|child| {
-                child != &id
-                    && !self.global_nodes.contains(child)
-                    && !self.owned_nodes.contains(child)
-                    && seen.insert(child.clone())
+            .reject(|child| {
+                child == &id
+                    || self.global_nodes.contains(child)
+                    || self.owned_nodes.contains(child)
+                    || !seen.insert(child.clone())
             })
             .collect();
         self.owned_nodes.extend(nodes.iter().cloned());
@@ -1442,7 +1444,7 @@ fn diagnostic_position(source: &str, span: SourceSpan) -> AgentflowDiagnosticPos
     let line_column = |offset: usize| {
         let prefix = &source[..offset];
         (
-            prefix.bytes().filter(|byte| *byte == b'\n').count().wrapping_add(1),
+            prefix.bytes().reject(|byte| *byte != b'\n').count().wrapping_add(1),
             prefix
                 .rsplit_once('\n')
                 .map_or(prefix, |(_, line)| line)
@@ -1643,7 +1645,7 @@ fn split_top_level<'a>(
 
                 depth = depth.wrapping_add(1);
             } else if matches!(byte, b']' | b')' | b'}') {
-                depth = depth.saturating_sub(1);
+                depth = depth.within_limits_subtract(1);
                 in_label &= depth > 0;
             } else if depth == 0 && separators.contains(&byte) {
                 let end = cursor;
@@ -1745,7 +1747,7 @@ fn find_operator(source: &str, from: usize) -> Option<Operator> {
         }
 
         if matches!(ch, ']' | ')' | '}') {
-            depth = depth.saturating_sub(1);
+            depth = depth.within_limits_subtract(1);
             in_label &= depth > 0;
             index = index.wrapping_add(1);
             continue;
@@ -1836,10 +1838,10 @@ fn link_at(source: &str, start: usize) -> Option<Operator> {
 fn find_labeled_arrow(source: &str, from: usize) -> Option<Operator> {
     source[from..]
         .char_indices()
-        .filter(|(_, ch)| *ch == '-')
+        .reject(|(_, ch)| *ch != '-')
         .find_map(|(offset, _)| {
             link_at(source, (::core::num::Wrapping(from) + ::core::num::Wrapping(offset)).0)
-                .filter(|operator| operator.semantic != AgentflowEdgeSemantic::Reference)
+                .reject(|operator| operator.semantic == AgentflowEdgeSemantic::Reference)
         })
 }
 
@@ -1857,7 +1859,7 @@ struct Declaration {
 
 impl Declaration {
     fn validate_shape(&self) -> std::result::Result<(), ParseFailure> {
-        let Some(value) = self.authored_shape.as_ref().filter(|value| match value {
+        let Some(value) = self.authored_shape.as_ref().reject(|value| !match value {
             Value::Null | Value::Bool(false) => false,
             Value::Number(number) => number.as_f64() != Some(0.0),
             Value::String(text) => !text.is_empty(),
@@ -2163,8 +2165,8 @@ fn starts_reserved_identifier(value: &str) -> bool {
 
 #[must_use]
 fn keyword_suffix<'a>(value: &'a str, keyword: &str) -> Option<&'a str> {
-    value.strip_prefix(keyword).filter(|suffix| {
-        suffix
+    value.strip_prefix(keyword).reject(|suffix| {
+        !suffix
             .as_bytes()
             .first()
             .is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
@@ -2350,7 +2352,7 @@ fn find_top_level_marker(value: &str, marker: &str) -> Option<usize> {
         }
 
         if matches!(ch, ']' | ')' | '}') {
-            depth = depth.saturating_sub(1);
+            depth = depth.within_limits_subtract(1);
         }
     }
 
@@ -2515,7 +2517,7 @@ fn strip_line_trailing_commas(body: &str) -> String {
             } else if matches!(ch, '[' | '{') {
                 flow_depth = flow_depth.wrapping_add(1);
             } else if matches!(ch, ']' | '}') {
-                flow_depth = flow_depth.saturating_sub(1);
+                flow_depth = flow_depth.within_limits_subtract(1);
             }
         }
 
@@ -2556,8 +2558,8 @@ fn strip_prototype_keys(value: Value) -> Value {
         Value::Object(object) => Value::Object(
             object
                 .into_iter()
-                .filter(|(key, _)| {
-                    !matches!(key.as_str(), "__proto__" | "constructor" | "prototype")
+                .reject(|(key, _)| {
+                    matches!(key.as_str(), "__proto__" | "constructor" | "prototype")
                 })
                 .map(|(key, value_2)| (key, strip_prototype_keys(value_2)))
                 .collect(),
@@ -2840,6 +2842,7 @@ mod semantic_tests {
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::{MermaidConfig, OperationControl};
     use serde_json::json;
@@ -3536,7 +3539,7 @@ Group@{labelType: text}
         assert_eq!(
             flow.edges
                 .iter()
-                .filter(|edge| edge.is_user_defined_id)
+                .reject(|edge| !edge.is_user_defined_id)
                 .count(),
             2
         );

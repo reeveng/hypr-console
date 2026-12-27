@@ -54,27 +54,27 @@ fn every_profile_the_switcher_names_is_one_of_these() -> Result<(), Box<dyn Erro
     let path = file.ok_or_else(|| format!("{word} loads no profile at all"))?;
 
     match Equality::from(path == written) {
-      Equality::Equal => continue,
-      Equality::Unequal => {}
+      Equality::Equal => {}
+      Equality::Unequal => {
+        let relative = Path::new(&path).strip_prefix("/")?;
+
+        assert!(
+          relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_))),
+          "{path}"
+        );
+        let held = root.join("files").join(relative);
+        let metadata = console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(held),
+        )?;
+
+        assert!(
+          metadata.is_file(),
+          "controller-profile loads {path}, which is not in the tree"
+        );
+      }
     }
-
-    let relative = Path::new(&path).strip_prefix("/")?;
-
-    assert!(
-      relative
-        .components()
-        .all(|part| matches!(part, Component::Normal(_))),
-      "{path}"
-    );
-    let held = root.join("files").join(relative);
-    let metadata = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(held),
-    )?;
-
-    assert!(
-      metadata.is_file(),
-      "controller-profile loads {path} for {word}, which is not in the tree"
-    );
   }
 
   Ok(())
@@ -84,7 +84,7 @@ fn every_profile_the_switcher_names_is_one_of_these() -> Result<(), Box<dyn Erro
 fn the_switcher_knows_the_profile_that_is_made_rather_than_kept() {
   let written = format!("{PROFILES}{}", router::FILE);
   let Ok(every) = every_word();
-  let named: Vec<String> = every.into_iter().filter_map(|(_, file)| file).collect();
+  let named: Vec<String> = every.into_iter().flat_map(|(_, file)| file).collect();
 
   assert!(
     named.contains(&written),

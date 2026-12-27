@@ -6,13 +6,8 @@
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
       console = pkgs.callPackage ./crates/console-operating-system-linux/distribution/package.nix { src = self; };
-      wpewebkit = pkgs.callPackage ./nix/wpewebkit.nix {
-        webkitBubblewrapPatch =
-          nixpkgs + "/pkgs/by-name/we/webkitgtk_6_0/fix-bubblewrap-paths.patch";
-      };
-      webkitWorker = pkgs.callPackage ./nix/browser-webkit-worker.nix { inherit wpewebkit; src = self; };
-      chromiumWorker = pkgs.callPackage ./nix/browser-chromium-worker.nix { src = self; };
-      browser = pkgs.callPackage ./nix/browser.nix { inherit chromiumWorker webkitWorker; src = self; };
+      browser = import ./nix/browser.nix { inherit pkgs; src = self; };
+      inherit (browser) chromiumWorker servoWorker webkitWorker wpewebkit;
       manifest = import ./nix/manifest.nix ./desktop.conf;
       nativeGeneration = import ./crates/console-operating-system-unified-extensible-firmware-interface/distribution/generation.nix {
         inherit pkgs;
@@ -27,6 +22,8 @@
         native-generation = nativeGeneration;
         inherit browser wpewebkit;
         console-browser-renderer-chromium = chromiumWorker;
+        console-browser-renderer-servo = servoWorker;
+        console-browser-renderer-webkit = webkitWorker;
       };
       checks.${system} = import ./nix/test-checks.nix {
         inherit nixpkgs pkgs;

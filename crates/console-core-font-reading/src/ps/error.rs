@@ -36,9 +36,7 @@ impl From<ReadError> for Error {
 impl fmt::Display for Error {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      Self::InvalidFontFormat => {
-        write!(f, "invalid font format")
-      }
+      Self::InvalidFontFormat => write!(f, "invalid font format"),
       Self::InvalidIndexOffsetSize(size) => {
         write!(f, "invalid offset size of {size} for INDEX (expected 1-4)")
       }
@@ -51,24 +49,16 @@ impl fmt::Display for Error {
           "variation store index {index} referenced an invalid variation region"
         )
       }
-      Self::StackOverflow => {
-        write!(f, "attempted to push a value to a full stack")
-      }
-      Self::StackUnderflow => {
-        write!(f, "attempted to pop a value from an empty stack")
-      }
-      Self::InvalidStackAccess(index) => {
-        write!(f, "invalid stack access for index {index}")
-      }
+      Self::StackOverflow => write!(f, "attempted to push a value to a full stack"),
+      Self::StackUnderflow => write!(f, "attempted to pop a value from an empty stack"),
+      Self::InvalidStackAccess(index) => write!(f, "invalid stack access for index {index}"),
       Self::ExpectedI32StackEntry(index) => {
         write!(
           f,
           "attempted to read an integer at stack index {index}, but found a fixed point value"
         )
       }
-      Self::InvalidNumber => {
-        write!(f, "number is in an invalid format")
-      }
+      Self::InvalidNumber => write!(f, "number is in an invalid format"),
       Self::InvalidDictOperator(operator) => {
         write!(f, "dictionary operator {operator} is invalid")
       }
@@ -106,9 +96,7 @@ impl fmt::Display for Error {
       Self::MissingCharset => {
         write!(f, "CFF table does not contain a valid charset")
       }
-      Self::InvalidSeacCode(code) => {
-        write!(f, "seac code {code} is not valid")
-      }
+      Self::InvalidSeacCode(code) => write!(f, "seac code {code} is not valid"),
       Self::Read(err) => write!(f, "{err}"),
     }
   }

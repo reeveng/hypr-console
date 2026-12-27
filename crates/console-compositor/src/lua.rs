@@ -1,5 +1,7 @@
 //! Lua values and commands sent to Hyprland.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 mod monitor;
 
@@ -9,24 +11,39 @@ pub use monitor::{MonitorRule, ScreenDeclaration, Undeclared, disable_monitor};
 const EXEC: &str = "exec_cmd";
 
 pub fn quote(text: &str) -> Result<String, Never> {
-  let mut quoted = String::with_capacity(text.len().saturating_add(2));
+  let mut quoted = String::with_capacity(text.len().within_limits_add(2));
   quoted.push('"');
 
   for character in text.chars() {
-    match character {
-      '"' => quoted.push_str("\\\""),
-      '\\' => quoted.push_str("\\\\"),
-      '\n' => quoted.push_str("\\n"),
-      '\r' => quoted.push_str("\\r"),
-      '\t' => quoted.push_str("\\t"),
-      control @ '\0'..='\u{1f}' => quoted.push_str(&format!("\\{:03}", u32::from(control))),
-      plain => quoted.push(plain),
-    }
+    let Ok(()) = quote_character(&mut quoted, character);
   }
 
   quoted.push('"');
 
   Ok(quoted)
+}
+
+fn quote_character(quoted: &mut String, character: char) -> Result<(), Never> {
+  match character {
+    '"' => quoted.push_str("\\\""),
+    '\\' => quoted.push_str("\\\\"),
+    '\n' => quoted.push_str("\\n"),
+    '\r' | '\t' | '\0'..='\u{1f}' => {
+      let Ok(()) = quote_control(quoted, character);
+    }
+    plain => quoted.push(plain),
+  }
+
+  Ok(())
+}
+
+fn quote_control(quoted: &mut String, character: char) -> Result<(), Never> {
+  match character {
+    '\t' => quoted.push_str("\\t"),
+    control => quoted.push_str(&format!("\\{:03}", u32::from(control))),
+  }
+
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +65,7 @@ impl LaunchRules {
     let rules = prefix
       .split(';')
       .map(str::trim)
-      .filter(|rule| !rule.is_empty())
+      .reject(|rule| rule.is_empty())
       .map(|rule| match rule.split_once(' ') {
         Some((key, value)) => (key.to_owned(), Some(value.to_owned())),
         None => (rule.to_owned(), None),
@@ -62,26 +79,47 @@ impl LaunchRules {
       .0
       .iter()
       .map(|(key, value)| {
-        let Ok(rendered_value) = match value {
-          Some(text) => quote(text),
-          None => Ok("true".to_owned()),
-        };
-        let name = match key.as_str() {
-          "fullscreenstate" => "fullscreen_state",
-          "noinitialfocus" => "no_initial_focus",
-          "keepaspectratio" => "keep_aspect_ratio",
-          "maxsize" => "max_size",
-          "minsize" => "min_size",
-          name => name,
-        };
-        let Ok(quoted_name) = quote(name);
+        let Ok(rendered_rule) = render_rule(key, value);
 
-        format!("[{quoted_name}] = {rendered_value}")
+        rendered_rule
       })
       .collect();
 
     Ok(rendered.join(", "))
   }
+}
+
+fn render_rule(key: &str, value: &Option<String>) -> Result<String, Never> {
+  let Ok(rendered_value) = match value {
+    Some(text) => quote(text),
+    None => Ok("true".to_owned()),
+  };
+  let Ok(name) = rule_name(key);
+  let Ok(quoted_name) = quote(name);
+
+  Ok(format!("[{quoted_name}] = {rendered_value}"))
+}
+
+fn rule_name(key: &str) -> Result<&str, Never> {
+  Ok(match key {
+    "fullscreenstate" => "fullscreen_state",
+    "noinitialfocus" => "no_initial_focus",
+    "keepaspectratio" => "keep_aspect_ratio",
+    "maxsize" | "minsize" => {
+      let Ok(name) = size_rule_name(key);
+
+      name
+    }
+    name => name,
+  })
+}
+
+fn size_rule_name(key: &str) -> Result<&str, Never> {
+  Ok(match key {
+    "maxsize" => "max_size",
+    "minsize" => "min_size",
+    name => name,
+  })
 }
 
 pub fn exec(command: &str, form: Exec<'_>) -> Result<String, Never> {
@@ -210,44 +248,58 @@ impl WindowChange<'_> {
   pub(crate) fn dispatcher(self, address: &str) -> Result<String, Never> {
     let Ok(window) = window(address);
 
-    Ok(match self {
+    match self {
       Self::MoveToWorkspace(workspace) => {
-        let Ok(workspace_2) = quote(workspace);
+        let Ok(quoted) = quote(workspace);
 
-        format!(
-          "hl.dsp.window.move({{ window = {window}, workspace = {workspace}, follow = false }})",
-          workspace = workspace_2
-        )
+        Ok(format!(
+          "hl.dsp.window.move({{ window = {window}, workspace = {quoted}, follow = false }})"
+        ))
       }
-      Self::MoveTo(x, y) => {
-        format!("hl.dsp.window.move({{ window = {window}, x = {x}, y = {y}, relative = false }})")
-      }
+      Self::MoveTo(x, y) => Ok(format!(
+        "hl.dsp.window.move({{ window = {window}, x = {x}, y = {y}, relative = false }})"
+      )),
       Self::Resize { x, y, coordinates } => {
-        let relative = coordinates == Coordinates::Relative;
-
-        format!(
-          "hl.dsp.window.resize({{ window = {window}, x = {x}, y = {y}, relative = {relative} }})"
-        )
+        resize_window(&window, ResizeWindowArguments { x, y }, coordinates)
       }
-      Self::ToggleFloating => {
-        format!("hl.dsp.window.float({{ window = {window}, action = \"toggle\" }})")
-      }
-      Self::TogglePinned => {
-        format!("hl.dsp.window.pin({{ window = {window}, action = \"toggle\" }})")
-      }
-      Self::ToggleFullscreen(mode) => {
-        let mode_2 = match mode {
-          FullscreenMode::Maximized => "maximized",
-          FullscreenMode::Fullscreen => "fullscreen",
-        };
-
-        format!(
-          "hl.dsp.window.fullscreen({{ window = {window}, mode = \"{mode}\", action = \"toggle\" }})",
-          mode = mode_2
-        )
-      }
-    })
+      Self::ToggleFloating => Ok(format!(
+        "hl.dsp.window.float({{ window = {window}, action = \"toggle\" }})"
+      )),
+      Self::TogglePinned => Ok(format!(
+        "hl.dsp.window.pin({{ window = {window}, action = \"toggle\" }})"
+      )),
+      Self::ToggleFullscreen(mode) => toggle_fullscreen(&window, mode),
+    }
   }
+}
+
+fn resize_window(
+  window: &str,
+  ResizeWindowArguments { x, y }: ResizeWindowArguments,
+  coordinates: Coordinates,
+) -> Result<String, Never> {
+  let relative = coordinates == Coordinates::Relative;
+
+  Ok(format!(
+    "hl.dsp.window.resize({{ window = {window}, x = {x}, y = {y}, relative = {relative} }})"
+  ))
+}
+
+struct ResizeWindowArguments {
+  x: i64,
+  y: i64,
+}
+
+fn toggle_fullscreen(window: &str, mode: FullscreenMode) -> Result<String, Never> {
+  let mode_2 = match mode {
+    FullscreenMode::Maximized => "maximized",
+    FullscreenMode::Fullscreen => "fullscreen",
+  };
+
+  Ok(format!(
+    "hl.dsp.window.fullscreen({{ window = {window}, mode = \"{mode}\", action = \"toggle\" }})",
+    mode = mode_2
+  ))
 }
 
 pub(crate) struct WorkspaceMove<'a> {

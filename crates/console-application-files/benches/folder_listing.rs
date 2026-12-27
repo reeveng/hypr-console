@@ -9,7 +9,7 @@ fn folder_listing(criterion: &mut Criterion) -> Result<(), Never> {
 
   for count in [128_u64, 4096] {
     let entries: Vec<_> = (0..count)
-      .filter_map(|index| {
+      .flat_map(|index| {
         let number = index.wrapping_mul(53).checked_rem(count)?;
 
         match console_application_files::places::Is::from(number.is_multiple_of(8)) {

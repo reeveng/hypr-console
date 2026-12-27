@@ -8,6 +8,7 @@
 //! eighteen are kept for the next. A short block does that as three transforms
 //! of twelve, one for each window, and a long one as one of thirty-six.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -275,16 +276,16 @@ pub fn imdct12_win(
   let mut tmp = [0f32; 36];
 
   for (w, lane) in (0u32..3).zip(lanes) {
-    let base = 6u32.saturating_add(w.saturating_mul(6));
+    let base = 6u32.within_limits_add(w.within_limits_multiply(6));
 
     for ((i, (left, right)), (a, b, c, d)) in (0u32..3).zip(rows).zip(picks) {
       let Ok(yl) = dot(lane, left);
       let Ok(yr) = dot(lane, right);
 
-      accumulate(&mut tmp, base.saturating_add(2).saturating_sub(i), -yl * a)?;
-      accumulate(&mut tmp, base.saturating_add(3).saturating_add(i), yl * b)?;
-      accumulate(&mut tmp, base.saturating_add(6).saturating_add(i), yr * c)?;
-      accumulate(&mut tmp, base.saturating_add(11).saturating_sub(i), yr * d)?;
+      accumulate(&mut tmp, base.within_limits_add(2).within_limits_subtract(i), -yl * a)?;
+      accumulate(&mut tmp, base.within_limits_add(3).within_limits_add(i), yl * b)?;
+      accumulate(&mut tmp, base.within_limits_add(6).within_limits_add(i), yr * c)?;
+      accumulate(&mut tmp, base.within_limits_add(11).within_limits_subtract(i), yr * d)?;
     }
   }
 

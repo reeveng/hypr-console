@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-kanban")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::OperationControl;
 use merman_model::presentation::PresentationDiagram;
@@ -111,7 +112,7 @@ fn narrow_then_wide_preserves_columns_content_links_and_default_svg_bytes() {
     let links = |document: &roxmltree::Document<'_>| {
         document
             .descendants()
-            .filter(|node| node.has_tag_name("a"))
+            .reject(|node| !node.has_tag_name("a"))
             .map(|node| node.attribute("href").unwrap_or_default().to_owned())
             .collect::<Vec<_>>()
     };
@@ -119,8 +120,8 @@ fn narrow_then_wide_preserves_columns_content_links_and_default_svg_bytes() {
     assert_eq!(links(&before), links(&after));
     let clusters = after
         .descendants()
-        .filter(|node| {
-            node.attribute("class")
+        .reject(|node| {
+            !node.attribute("class")
                 .is_some_and(|class| class.starts_with("cluster undefined section-"))
         })
         .collect::<Vec<_>>();
@@ -151,12 +152,12 @@ fn narrow_then_wide_preserves_columns_content_links_and_default_svg_bytes() {
     assert_eq!(
         before
             .descendants()
-            .filter(|n| n.has_tag_name("style"))
+            .reject(|n| !n.has_tag_name("style"))
             .map(|n| n.text())
             .collect::<Vec<_>>(),
         after
             .descendants()
-            .filter(|n| n.has_tag_name("style"))
+            .reject(|n| !n.has_tag_name("style"))
             .map(|n| n.text())
             .collect::<Vec<_>>()
     );

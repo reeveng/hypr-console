@@ -76,7 +76,7 @@ impl Cache {
       }) => {
         match crate::explicit_answers::Flag::from(source_hardware_addr == *hardware_address) {
           crate::explicit_answers::Flag::Set => {
-            let Ok(deadline) = timestamp.saturating_add(Self::ENTRY_LIFETIME);
+            let Ok(deadline) = timestamp.within_limits_add(Self::ENTRY_LIFETIME);
             *expires_at = deadline;
           }
           crate::explicit_answers::Flag::Clear => {}
@@ -96,7 +96,7 @@ impl Cache {
   ) -> core::result::Result<(), console_core_never::Never> {
     {
       let expires_at = {
-        let Ok(deadline) = timestamp.saturating_add(Self::ENTRY_LIFETIME);
+        let Ok(deadline) = timestamp.within_limits_add(Self::ENTRY_LIFETIME);
         deadline
       };
       let Ok(()) = self.fill_with_expiration(protocol_addr, hardware_address, expires_at);
@@ -191,7 +191,7 @@ impl Cache {
   ) -> core::result::Result<(), console_core_never::Never> {
     {
       self.silent_until = {
-        let Ok(deadline) = timestamp.saturating_add(Self::SILENT_TIME);
+        let Ok(deadline) = timestamp.within_limits_add(Self::SILENT_TIME);
         deadline
       };
     };
@@ -225,7 +225,7 @@ mod test {
     let Ok(mut cache) = Cache::new();
     let first = InternetAddress::from(MOCK_IP_ADDR_1);
     let second = InternetAddress::from(MOCK_IP_ADDR_2);
-    let Ok(expired) = Instant::ZERO.saturating_add(Cache::ENTRY_LIFETIME * 2);
+    let Ok(expired) = Instant::ZERO.within_limits_add(Cache::ENTRY_LIFETIME * 2);
     assert_eq!(cache.lookup(&first, Instant::ZERO), Ok(Answer::NotFound));
     assert_eq!(cache.lookup(&second, Instant::ZERO), Ok(Answer::NotFound));
     let Ok(()) = cache.fill(first, HADDR_A, Instant::ZERO);
@@ -262,7 +262,7 @@ mod test {
     let Ok(cache_lookup) = cache.lookup(
       &Into::<crate::wire::InternetAddress>::into(MOCK_IP_ADDR_1),
       {
-        let Ok(deadline) = Instant::ZERO.saturating_add(Cache::ENTRY_LIFETIME * 2);
+        let Ok(deadline) = Instant::ZERO.within_limits_add(Cache::ENTRY_LIFETIME * 2);
         deadline
       },
     );

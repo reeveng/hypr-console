@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-processes.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
@@ -24,11 +25,10 @@ console-core-state-machine.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true
 console-input-text.workspace = true
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 console-panel-user-interface-canvas = { path = "../console-panel-user-interface-canvas" }
 console-panel-user-interface-strip = { path = "../console-panel-user-interface-strip" }
 console-program-lifetime.workspace = true
-rustix = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true

@@ -1,5 +1,6 @@
 #![cfg(feature = "native-fonts")]
 
+use console_core_iteration::reject::*;
 use merman_export::{NativeFontContext, NativeFontError, NativeFontLimits, NativeFontOptions};
 use merman_model::{OperationControl, OperationLedgerError, OperationPhase};
 use merman_render::environment::{
@@ -454,7 +455,7 @@ fn native_html_fallback_routes_literal_markup_preserved_spaces_and_soft_hyphens(
         ] {
             let rows = calls
                 .iter()
-                .filter(|(_, actual, _)| *actual == operation)
+                .reject(|(_, actual, _)| *actual != operation)
                 .map(|(_, _, text)| text.as_str())
                 .collect::<Vec<_>>();
             assert_eq!(

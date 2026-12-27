@@ -91,21 +91,21 @@ impl<'a> Avar<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -113,7 +113,7 @@ impl<'a> Avar<'a> {
         let Ok(axis_count) = self.axis_count();
         let Ok(previous) = self.axis_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add({ let Ok(explicit_value) = transforms::total_len_for_count::<SegmentMaps, _>(self.data, start, axis_count); explicit_value });
+        let end = start.within_limits_add({ let Ok(explicit_value) = transforms::total_len_for_count::<SegmentMaps, _>(self.data, start, axis_count); explicit_value });
         Ok(start..end)
     }
 
@@ -125,7 +125,7 @@ impl<'a> Avar<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -140,7 +140,7 @@ impl<'a> Avar<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };

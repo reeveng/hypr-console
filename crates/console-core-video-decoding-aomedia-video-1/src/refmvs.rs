@@ -1,5 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::include::common::intops::apply_sign;
 use crate::include::common::intops::iclip;
 use crate::include::dav1d::headers::Rav1dFrameHeader;
@@ -532,17 +534,17 @@ fn scan_spatial_edge(
         _ => 2.max(
           scan
             .available_perpendicular
-            .saturating_mul(2)
+            .within_limits_multiply(2)
             .min(perpendicular),
         ),
       };
-      search.consider(first, initial_span.saturating_mul(weight))?;
+      search.consider(first, initial_span.within_limits_multiply(weight))?;
       return Ok(::core::primitive::u32::wrapping_shr(weight, 1_u32));
     }
     cmp::Ordering::Greater => {}
   }
 
-  search.consider(first, initial_span.saturating_mul(2))?;
+  search.consider(first, initial_span.within_limits_multiply(2))?;
   let mut distance = initial_span;
 
   for _ in 0..visible_span {
@@ -560,7 +562,7 @@ fn scan_spatial_edge(
     }
 
     let advance = scan.step.max(span);
-    search.consider(neighbor, advance.saturating_mul(2))?;
+    search.consider(neighbor, advance.within_limits_multiply(2))?;
     let checked_value = distance.checked_add(advance).ok_or(EINVAL)?;
     distance = checked_value;
   }
@@ -741,7 +743,7 @@ fn scan_temporal_candidates(
         .checked_mul(stride)
         .and_then(|offset| offset.checked_add(fixed_column))
         .and_then(|offset| grid_base.checked_add(offset))
-        .filter(|index| *index < grid_length)
+        .reject(|index| *index >= grid_length)
         .ok_or(EINVAL)?;
       let Ok(native_index) = console_core_number_conversion::index(index);
       let block = *frame.rp_proj.index(native_index);
@@ -1433,7 +1435,7 @@ pub(crate) fn rav1d_refmvs_find(
   for n in 2..=3 {
     match scanned_rows
       .as_mut()
-      .filter(|scanned| n > **scanned && n <= max_rows)
+      .reject(|scanned| n <= **scanned || n > max_rows)
     {
       Some(scanned) => {
         let Ok(ordinal) = console_core_number_conversion::wrapped::<_, i32>(n);
@@ -1476,7 +1478,7 @@ pub(crate) fn rav1d_refmvs_find(
 
     match scanned_columns
       .as_mut()
-      .filter(|scanned| n > **scanned && n <= max_cols)
+      .reject(|scanned| n <= **scanned || n > max_cols)
     {
       Some(scanned) => {
         let Ok(row_index) =
@@ -1793,7 +1795,7 @@ pub(crate) fn rav1d_refmvs_tile_sbrow_init(
       (true, _, Some(previous @ (0 | 2 | 4))) => previous,
       _ => slot,
     };
-    let active_row = logical_slot.checked_sub(5).filter(|row_2| *row_2 < depth);
+    let active_row = logical_slot.checked_sub(5).reject(|row_2| *row_2 >= depth);
     let buffer_row = match (logical_slot, active_row) {
       (0, _) => depth,
       (2, _) => depth.wrapping_add(1),
@@ -1901,7 +1903,7 @@ fn load_tmvs_rust(
   let tile_base = tile_rows.checked_mul(stride).ok_or(EINVAL)?;
   let Ok(length) = console_core_number_conversion::fixed_index(frame.rp_proj.len());
   let scan_columns =
-    columns.start.saturating_sub(8).max(0)..columns.end.saturating_add(8).min(frame.iw8);
+    columns.start.within_limits_subtract(8).max(0)..columns.end.within_limits_add(8).min(frame.iw8);
   let plane = ProjectedMotion {
     cells: &frame.rp_proj,
     region: TemporalMvRegion {
@@ -1914,9 +1916,9 @@ fn load_tmvs_rust(
   };
   plane.clear()?;
 
-  match Emptiness::from(scan_columns.is_empty()) {
-    Emptiness::Empty => return Ok(()),
-    Emptiness::Nonempty => {}
+  match scan_columns.start.cmp(&scan_columns.end) {
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => return Ok(()),
+    core::cmp::Ordering::Less => {}
   }
 
   for candidate in frame.temporal_references.iter().flatten() {
@@ -1953,7 +1955,7 @@ fn project_temporal_rows(
     let addresses = checked_motion_range(row_start..row_end, reference_len)?;
     let row_band = y & !7;
     let allowed_rows = row_band.max(plane.region.rows.start)
-      ..row_band.saturating_add(8).min(plane.region.rows.end);
+      ..row_band.within_limits_add(8).min(plane.region.rows.end);
     let mut cached_block = RefMvsTemporalBlock::default();
     let mut cached_projection = None;
 
@@ -1983,9 +1985,9 @@ fn project_temporal_rows(
       };
       let column_band = x & !7;
       let allowed_columns = column_band
-        .saturating_sub(8)
+        .within_limits_subtract(8)
         .max(plane.region.columns.start)
-        ..column_band.saturating_add(16).min(plane.region.columns.end);
+        ..column_band.within_limits_add(16).min(plane.region.columns.end);
 
       match (allowed_rows.contains(&position_2.y) && allowed_columns.contains(&position_2.x))
         .then_some(position_2)
@@ -2396,20 +2398,6 @@ impl Default for Rav1dRefmvsDSPContext {
     let Ok(rav1d_refmvs_dsp_context) = Self::default();
 
     rav1d_refmvs_dsp_context
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }
 

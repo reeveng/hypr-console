@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::*;
 use futures::executor::block_on;
 use serde_json::json;
@@ -31,7 +32,7 @@ fn sequence_fragment_carriers_preserve_nested_control_and_activation_order() {
     );
     let signal_text: Vec<_> = messages
         .iter()
-        .filter(|message| matches!(message["type"].as_i64(), Some(0 | 1)))
+        .reject(|message| !matches!(message["type"].as_i64(), Some(0 | 1)))
         .map(|message| message["message"].as_str().unwrap())
         .collect();
     assert_eq!(
@@ -501,9 +502,9 @@ fn parse_sequence_editor_facts_preserve_every_repeated_unicode_occurrence() {
         let occurrences = facts
             .symbols
             .iter()
-            .filter(|symbol| {
-                symbol.name == name
-                    && matches!(
+            .reject(|symbol| {
+                symbol.name != name
+                    || !matches!(
                         symbol.role,
                         EditorSemanticRole::Entity | EditorSemanticRole::Reference
                     )
@@ -1368,7 +1369,7 @@ end"#;
     assert_eq!(
         messages
             .iter()
-            .filter(|message| message["type"] == json!(0))
+            .reject(|message| message["type"] != json!(0))
             .count(),
         2
     );

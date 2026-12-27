@@ -118,12 +118,12 @@ impl<'a> FlowchartRenderModelRef<'a> {
     pub(crate) fn requires_math(&self) -> bool {
         self.nodes
             .iter()
-            .filter_map(|node| self.node_label_for_render(node))
+            .flat_map(|node| self.node_label_for_render(node))
             .chain(
                 self.edges
                     .iter()
                     .enumerate()
-                    .filter_map(|(index, edge)| self.edge_label_for_render(index, edge)),
+                    .flat_map(|(index, edge)| self.edge_label_for_render(index, edge)),
             )
             .chain(
                 self.subgraphs

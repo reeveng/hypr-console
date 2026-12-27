@@ -1,6 +1,8 @@
 //! Platform fonts and their caches. `with_prepared_platform_fonts` gives a
 //! drawing thread the same discovered faces and prepared matches.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::{Attrs, Font, FontMatchAttrs, HashMap, ShapeBuffer};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -37,9 +39,16 @@ impl fmt::Debug for LocalFontEnvironment {
 
 impl LocalFontEnvironment {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self(
-      console_core_font_database::LocalFontSources::default(),
-    ))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| {
+      Ok(Self(
+        console_core_font_database::LocalFontSources::default(),
+      ))
+    }
   }
 }
 
@@ -142,7 +151,7 @@ fn match_candidates(
   };
   let Ok(default) = db.query(&query);
 
-  match default.filter(|id| !candidates.iter().any(|key| key.id == *id)) {
+  match default.reject(|id| candidates.iter().any(|key| key.id == *id)) {
     Some(id) => {
       let Ok(face) = db.face(id);
 
@@ -193,13 +202,13 @@ impl FontCachedCodepointSupportInfo {
     }
 
     Ok(
-      match Membership::from(font_codepoints.contains(&codepoint)) {
-        Membership::Included => {
+      match crate::Presence::from(font_codepoints.contains(&codepoint)) {
+        crate::Presence::Present => {
           let Ok(()) =
             remember_codepoint::<{ Self::SUPPORTED_MAX_SZ }>(&mut self.supported, codepoint);
           crate::Presence::Present
         }
-        Membership::Excluded => {
+        crate::Presence::Absent => {
           let Ok(()) = remember_codepoint::<{ Self::NOT_SUPPORTED_MAX_SZ }>(
             &mut self.not_supported,
             codepoint,
@@ -342,26 +351,7 @@ impl FontSystem {
       HashMap::default();
 
     for &id in monospace_font_ids {
-      let face_scripts = {
-        let Ok(adapted) = db.with_face_data(id, |font_data, face_index| {
-          let face = console_core_font_metrics::FontRef::from_index(font_data, face_index)?;
-
-          super::font_scripts(&face)
-        });
-        adapted
-      };
-
-      match face_scripts {
-        Some(Ok(scripts)) => {
-          for script in scripts {
-            by_script.entry(script).or_default().insert(id);
-          }
-        }
-        Some(Err(error)) => {
-          console_core_logging::debug!("Font has no usable monospace script tables: {error:?}")
-        }
-        None => console_core_logging::warn!("Monospace font {id:?} is unavailable"),
-      }
+      let Ok(()) = record_monospace_scripts(db, id, &mut by_script);
     }
 
     let sorted = by_script
@@ -370,7 +360,52 @@ impl FontSystem {
       .collect();
     Ok(sorted)
   }
+}
 
+#[cfg(feature = "monospace_fallback")]
+fn record_monospace_scripts(
+  db: &console_core_font_database::Database,
+  id: console_core_font_database::ID,
+  by_script: &mut HashMap<[u8; 4], BTreeSet<console_core_font_database::ID>>,
+) -> Result<(), console_core_never::Never> {
+  let face_scripts = {
+    let Ok(adapted) = db.with_face_data(id, |font_data, face_index| {
+      let face = console_core_font_metrics::FontRef::from_index(font_data, face_index)?;
+
+      super::font_scripts(&face)
+    });
+    adapted
+  };
+
+  match face_scripts {
+    Some(Ok(scripts)) => insert_monospace_scripts(by_script, id, scripts),
+    Some(Err(error)) => {
+      console_core_logging::debug!("Font has no usable monospace script tables: {error:?}");
+
+      Ok(())
+    }
+    None => {
+      console_core_logging::warn!("Monospace font {id:?} is unavailable");
+
+      Ok(())
+    }
+  }
+}
+
+#[cfg(feature = "monospace_fallback")]
+fn insert_monospace_scripts(
+  by_script: &mut HashMap<[u8; 4], BTreeSet<console_core_font_database::ID>>,
+  id: console_core_font_database::ID,
+  scripts: Vec<[u8; 4]>,
+) -> Result<(), console_core_never::Never> {
+  for script in scripts {
+    by_script.entry(script).or_default().insert(id);
+  }
+
+  Ok(())
+}
+
+impl FontSystem {
   pub fn new_with_locale_and_db_and_fallback(
     locale: String,
     db: console_core_font_database::Database,
@@ -381,8 +416,8 @@ impl FontSystem {
         let Ok(adapted) = db.faces();
         adapted
       })
-      .filter(|face_info| {
-        face_info.pitch == Pitch::Fixed && !face_info.post_script_name.contains("Emoji")
+      .reject(|face_info| {
+        face_info.pitch != Pitch::Fixed || face_info.post_script_name.contains("Emoji")
       })
       .map(|face_info| face_info.id)
       .collect::<Vec<_>>();
@@ -504,7 +539,7 @@ impl FontSystem {
   ) -> Result<Vec<console_core_font_database::ID>, console_core_never::Never> {
     {
       let mut ret = scripts
-        .filter_map(|script| self.per_script_monospace_font_ids.get(&script))
+        .flat_map(|script| self.per_script_monospace_font_ids.get(&script))
         .flat_map(|ids| ids.iter().copied())
         .collect::<Vec<_>>();
       ret.sort();
@@ -539,7 +574,7 @@ impl FontSystem {
       let Ok(present) = cache.has_codepoint(code_points, u32::from(character));
 
       match present {
-        crate::Presence::Present => supported = supported.saturating_add(1),
+        crate::Presence::Present => supported = supported.within_limits_add(1),
         crate::Presence::Absent => {}
       }
     }
@@ -662,20 +697,6 @@ impl<T> Deref for BorrowedWithFontSystem<'_, T> {
 impl<T> DerefMut for BorrowedWithFontSystem<'_, T> {
   fn deref_mut(&mut self) -> &mut Self::Target {
     self.inner
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }
 

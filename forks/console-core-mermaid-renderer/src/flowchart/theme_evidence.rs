@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -1683,7 +1684,7 @@ impl FlowchartThemeEvidenceRecorder {
                 style
                     .radius
                     .as_ref()
-                    .filter(|outcome| matches!(outcome, FlowchartScalarOutcome::Residual { .. })),
+                    .reject(|outcome| !matches!(outcome, FlowchartScalarOutcome::Residual { .. })),
                 FlowchartThemeFacetEmission::new(precedence, false),
             ),
         };

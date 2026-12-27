@@ -1,5 +1,7 @@
 //! The [Font Variations](https://docs.microsoft.com/en-us/typography/opentype/spec/fvar) table
 
+use console_core_iteration::reject::*;
+
 include!("../../../../generated/console-core-font-reading/generated_fvar.rs");
 
 #[path = "./instance_record.rs"]
@@ -35,10 +37,10 @@ fn normalize_user_coords<T>(
 ) -> core::result::Result<(), console_core_never::Never> {
   {
     for user_coord in user_coords {
-      for (axis, coord) in axes.iter().zip(coords.iter_mut()).filter(|(axis, _)| {
+      for (axis, coord) in axes.iter().zip(coords.iter_mut()).reject(|(axis, _)| {
         let Ok(axis_tag) = axis.axis_tag();
 
-        axis_tag == user_coord.0
+        axis_tag != user_coord.0
       }) {
         *coord = convert(axis.normalize(user_coord.1));
       }
@@ -251,14 +253,14 @@ impl VariationAxisRecord {
     value = value.clamp(min_value, max_value);
     value = match value.cmp(&default_value) {
       Less => {
-        let Ok(value_4) = default_value.saturating_sub(value);
-        let Ok(value_5) = default_value.saturating_sub(min_value);
+        let Ok(value_4) = default_value.within_limits_subtract(value);
+        let Ok(value_5) = default_value.within_limits_subtract(min_value);
 
         -(value_4 / value_5)
       }
       Greater => {
-        let Ok(value_6) = value.saturating_sub(default_value);
-        let Ok(value_7) = max_value.saturating_sub(default_value);
+        let Ok(value_6) = value.within_limits_subtract(default_value);
+        let Ok(value_7) = max_value.within_limits_subtract(default_value);
 
         value_6 / value_7
       }

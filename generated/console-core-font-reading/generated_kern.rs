@@ -61,14 +61,14 @@ impl<'a> OtKern<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_tables_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -78,7 +78,7 @@ impl<'a> OtKern<'a> {
         let Ok(value_22) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_22.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_22.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -179,14 +179,14 @@ impl<'a> AatKern<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_tables_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -196,7 +196,7 @@ impl<'a> AatKern<'a> {
         let Ok(value_23) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_23.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_23.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -303,21 +303,21 @@ impl<'a> OtSubtable<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -327,7 +327,7 @@ impl<'a> OtSubtable<'a> {
         let Ok(value_24) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_24.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_24.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -435,21 +435,21 @@ impl<'a> AatSubtable<'a> {
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coverage_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.length_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn tuple_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coverage_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -459,7 +459,7 @@ impl<'a> AatSubtable<'a> {
         let Ok(value_25) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_25.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_25.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -574,28 +574,28 @@ impl<'a> Subtable0<'a> {
 
     pub fn n_pairs_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn search_range_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.n_pairs_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn entry_selector_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.search_range_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn range_shift_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.entry_selector_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -606,7 +606,7 @@ impl<'a> Subtable0<'a> {
         let Ok(value_10) = transforms::to_u64(n_pairs);
 
         let end =
-            start.saturating_add(value_10.saturating_mul(Subtable0Pair::RAW_BYTE_LEN));
+            start.within_limits_add(value_10.within_limits_multiply(Subtable0Pair::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -717,14 +717,14 @@ impl<'a> Subtable2ClassTable<'a> {
 
     pub fn first_glyph_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(GlyphId16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(GlyphId16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_glyphs_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.first_glyph_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -734,7 +734,7 @@ impl<'a> Subtable2ClassTable<'a> {
         let start = previous.end;
         let Ok(value_14) = transforms::to_u64(n_glyphs);
 
-        let end = start.saturating_add(value_14.saturating_mul(u16::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_14.within_limits_multiply(u16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -877,35 +877,35 @@ impl<'a> Subtable3<'a> {
 
     pub fn glyph_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn kern_value_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.glyph_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn left_class_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.kern_value_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn right_class_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.left_class_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.right_class_count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -916,7 +916,7 @@ impl<'a> Subtable3<'a> {
         let Ok(value_17) = transforms::to_u64(kern_value_count);
 
         let end =
-            start.saturating_add(value_17.saturating_mul(i16::RAW_BYTE_LEN));
+            start.within_limits_add(value_17.within_limits_multiply(i16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -926,7 +926,7 @@ impl<'a> Subtable3<'a> {
         let start = previous.end;
         let Ok(value_18) = transforms::to_u64(glyph_count);
 
-        let end = start.saturating_add(value_18.saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_18.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -936,7 +936,7 @@ impl<'a> Subtable3<'a> {
         let start = previous.end;
         let Ok(value_19) = transforms::to_u64(glyph_count);
 
-        let end = start.saturating_add(value_19.saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_19.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -947,8 +947,8 @@ impl<'a> Subtable3<'a> {
         let start = previous.end;
         let Ok(value_20) = transforms::add_multiply(left_class_count, 0_u64, right_class_count);
 
-        let end = start.saturating_add(value_20
-                .saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_20
+                .within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

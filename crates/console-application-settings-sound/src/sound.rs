@@ -1,13 +1,16 @@
 //! Inputs, outputs and applications as pactl reports them. Playback monitors
 //! and internal processing nodes stay out of the microphone controls.
+//! Relative controls skip a write at the limit. An explicit percentage
+//! still sets the level when the reported percentage matches.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_core_never::Never;
 use serde::de::{Deserialize, DeserializeOwned, Deserializer, Error};
 use serde_json::{Map, Value};
 
-use console_application_settings_controls::level::Muted;
+use console_application_settings_controls::level::{Muted, Step, apply_step};
 
 #[derive(Debug, Clone, Default)]
 pub struct Channel {
@@ -130,8 +133,8 @@ impl VolumeTarget {
   }
 }
 
-pub(crate) const AUTOMATIC_LEVELING: &str = "console.balanced-playback.automatic-leveling";
-pub(crate) const NIGHT_MODE: &str = "console.balanced-playback.night-mode";
+pub const AUTOMATIC_LEVELING: &str = "console.balanced-playback.automatic-leveling";
+pub const NIGHT_MODE: &str = "console.balanced-playback.night-mode";
 pub(crate) const APP_LEVELING: &str = "console-balanced-playback";
 
 #[must_use]
@@ -139,43 +142,97 @@ pub(crate) fn bypassed_apps(
   report: &str,
 ) -> core::result::Result<Option<BTreeSet<String>>, Never> {
   let mut lines = report.lines();
+  let header = header_of(lines.next())?;
 
-  let header = match lines.next() {
-    Some(header) => header,
+  match header {
+    Header::Missing => Ok(None),
+    Header::Present => Ok(Some(
+      lines
+        .flat_map(|line| {
+          let Ok(key) = bypassed_key(line);
+
+          key
+        })
+        .collect(),
+    )),
+  }
+}
+
+enum Header {
+  Present,
+  Missing,
+}
+
+impl From<bool> for Header {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Present,
+      false => Self::Missing,
+    }
+  }
+}
+
+fn header_of(header: Option<&str>) -> Result<Header, Never> {
+  match header {
+    Some(header_2) => Ok(Header::from(
+      header_2.starts_with("Found \"console-balanced-playback\" metadata "),
+    )),
+    None => Ok(Header::Missing),
+  }
+}
+
+fn bypassed_key(line: &str) -> Result<Option<String>, Never> {
+  let fields = match line.split_once("key:'") {
+    Some((_mark, fields)) => fields,
     None => return Ok(None),
   };
 
-  match header.strip_prefix("Found \"console-balanced-playback\" metadata ") {
-    Some(_source) => {}
-    None => return Ok(None),
+  match fields.split_once("' value:'") {
+    Some((key, value)) => Ok(match ValueFlag::from(value.starts_with("false'")) {
+      ValueFlag::False => Some(key.to_owned()),
+      ValueFlag::Other => None,
+    }),
+    None => Ok(None),
   }
+}
 
-  Ok(Some(
-    lines
-      .filter_map(|line| {
-        let split_once = line.split_once("key:'")?;
-        let fields = split_once.1;
-        let (key, fields_2) = fields.split_once("' value:'")?;
-        fields_2.starts_with("false'").then(|| key.to_owned())
-      })
-      .collect(),
-  ))
+enum ValueFlag {
+  False,
+  Other,
+}
+
+impl From<bool> for ValueFlag {
+  fn from(false_value: bool) -> Self {
+    match false_value {
+      true => Self::False,
+      false => Self::Other,
+    }
+  }
 }
 
 #[must_use]
-pub(crate) fn automatic_leveling(
+pub fn automatic_leveling(
   report: &str,
 ) -> core::result::Result<Option<console_core_controls::Switch>, Never> {
-  use console_core_controls::Switch;
+  let word = leveled_word(report)?;
 
+  match word {
+    Some(next) => switch_value(next),
+    None => Ok(None),
+  }
+}
+
+fn leveled_word(report: &str) -> Result<Option<&str>, Never> {
   let value = match report.strip_prefix("Value: ") {
     Some(value) => value,
     None => return Ok(None),
   };
-  let next = match value.split_whitespace().next() {
-    Some(next) => next,
-    None => return Ok(None),
-  };
+
+  Ok(value.split_whitespace().next())
+}
+
+fn switch_value(next: &str) -> Result<Option<console_core_controls::Switch>, Never> {
+  use console_core_controls::Switch;
 
   Ok(match next {
     "true" => Some(Switch::On),
@@ -190,7 +247,7 @@ impl Thing {
       match self
         .volume
         .values()
-        .filter_map(
+        .flat_map(
           |channel| match { channel.value_percent.strip_suffix('%')? }.parse::<i32>() {
             ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
             ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
@@ -224,7 +281,7 @@ impl Thing {
       match self
         .port
         .as_deref()
-        .filter(|port| !description.ends_with(port))
+        .reject(|port| description.ends_with(port))
       {
         Some(port) => format!("{description} ({port})"),
         None => description.to_owned(),
@@ -301,53 +358,127 @@ impl<'de> Deserialize<'de> for Channel {
 impl<'de> Deserialize<'de> for Thing {
   fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
     let mut fields = Map::deserialize(source)?;
-    let index = field(&mut fields, "index").map_err(D::Error::custom)?;
-    let name = field(&mut fields, "name").map_err(D::Error::custom)?;
-    let reported_mute: bool = field(&mut fields, "mute").map_err(D::Error::custom)?;
-    let volume = field(&mut fields, "volume").map_err(D::Error::custom)?;
-    let properties = field(&mut fields, "properties").map_err(D::Error::custom)?;
-    let description = field(&mut fields, "description").map_err(D::Error::custom)?;
-    let source_kind = match fields
+
+    heard_thing(&mut fields)
+  }
+}
+
+struct Named {
+  index: i64,
+  name: String,
+  reported_mute: bool,
+  volume: BTreeMap<String, Channel>,
+  properties: BTreeMap<String, Value>,
+}
+
+fn named_fields<E: Error>(fields: &mut Map<String, Value>) -> Result<Named, E> {
+  let index = field(fields, "index").map_err(E::custom)?;
+  let name = field(fields, "name").map_err(E::custom)?;
+  let reported_mute = field(fields, "mute").map_err(E::custom)?;
+  let volume = field(fields, "volume").map_err(E::custom)?;
+  let properties = field(fields, "properties").map_err(E::custom)?;
+
+  Ok(Named {
+    index,
+    name,
+    reported_mute,
+    volume,
+    properties,
+  })
+}
+
+fn heard_thing<E: Error>(fields: &mut Map<String, Value>) -> Result<Thing, E> {
+  let named = named_fields(fields)?;
+  let description = field(fields, "description").map_err(E::custom)?;
+  let Ok(source_kind) = source_kind_of(fields);
+  let Ok(port) = active_port(fields);
+
+  Ok(Thing {
+    index: named.index,
+    name: named.name,
+    mute: Muted::from(named.reported_mute),
+    volume: named.volume,
+    properties: named.properties,
+    description,
+    port,
+    source_kind,
+  })
+}
+
+fn source_kind_of(fields: &Map<String, Value>) -> Result<SourceKind, Never> {
+  Ok(
+    match fields
       .get("monitor_of_sink")
       .or_else(|| fields.get("monitor_source"))
     {
-      Some(Value::String(sink)) => match sink.as_str() {
-        "" | "n/a" => SourceKind::Input,
-        _sink => SourceKind::Monitor,
-      },
-      Some(Value::Number(sink)) => match sink.as_u64().filter(|id| *id < u64::from(u32::MAX)) {
-        Some(_id) => SourceKind::Monitor,
-        None => SourceKind::Input,
-      },
+      Some(Value::String(sink)) => {
+        let Ok(kind) = monitor_name(sink);
+        kind
+      }
+      Some(Value::Number(sink)) => {
+        let Ok(kind) = monitor_number(sink);
+        kind
+      }
       Some(Value::Null | Value::Array(_) | Value::Object(_) | Value::Bool(_)) | None => {
         SourceKind::Input
       }
-    };
-    let ports = fields.get("ports").and_then(Value::as_array);
-    let port = fields
-      .get("active_port")
-      .and_then(Value::as_str)
-      .and_then(|active| {
-        let ports_2 = ports?;
-        ports_2
-          .iter()
-          .find(|port| port.get("name").and_then(Value::as_str) == Some(active))
-      })
-      .and_then(|port| port.get("description").and_then(Value::as_str))
-      .filter(|description_2| !description_2.trim().is_empty())
-      .map(str::to_owned);
+    },
+  )
+}
 
-    Ok(Thing {
-      index,
-      name,
-      mute: Muted::from(reported_mute),
-      volume,
-      properties,
-      description,
-      port,
-      source_kind,
-    })
+fn monitor_name(sink: &str) -> Result<SourceKind, Never> {
+  Ok(match sink {
+    "" | "n/a" => SourceKind::Input,
+    _sink => SourceKind::Monitor,
+  })
+}
+
+fn monitor_number(sink: &serde_json::Number) -> Result<SourceKind, Never> {
+  match sink.as_u64() {
+    Some(id) => numbered_kind(id),
+    None => Ok(SourceKind::Input),
   }
+}
+
+fn numbered_kind(id: u64) -> Result<SourceKind, Never> {
+  Ok(match id.cmp(&u64::from(u32::MAX)) {
+    std::cmp::Ordering::Less => SourceKind::Monitor,
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => SourceKind::Input,
+  })
+}
+
+fn active_port(fields: &Map<String, Value>) -> Result<Option<String>, Never> {
+  let ports = fields.get("ports").and_then(Value::as_array);
+
+  match fields.get("active_port").and_then(Value::as_str) {
+    Some(active) => port_description(ports, active),
+    None => Ok(None),
+  }
+}
+
+fn port_description(ports: Option<&Vec<Value>>, active: &str) -> Result<Option<String>, Never> {
+  match ports {
+    Some(ports_2) => named_port(ports_2, active),
+    None => Ok(None),
+  }
+}
+
+fn named_port(ports: &[Value], active: &str) -> Result<Option<String>, Never> {
+  match ports
+    .iter()
+    .find(|port| port.get("name").and_then(Value::as_str) == Some(active))
+    .and_then(|port| port.get("description").and_then(Value::as_str))
+  {
+    Some(described) => kept_description(described),
+    None => Ok(None),
+  }
+}
+
+fn kept_description(described: &str) -> Result<Option<String>, Never> {
+  Ok(match described.trim() {
+    "" => None,
+    _ => Some(described.to_owned()),
+  })
 }
 
 pub(crate) fn decode(json: &str) -> std::io::Result<Vec<Thing>> {
@@ -376,30 +507,142 @@ pub fn read(json: &str) -> Result<Vec<Thing>, Never> {
 
 #[must_use = "iterators are lazy and must be consumed"]
 pub fn outputs(sinks: &[Thing]) -> Result<impl Iterator<Item = &Thing>, Never> {
-  Ok(sinks.iter().filter(|sink| {
-    !sink.name.is_empty()
-      && sink.name != "auto_null"
-      && !sink.properties.contains_key("wireplumber.is-fallback")
-      && !sink.properties.contains_key("console.balance.sink")
+  Ok(sinks.iter().reject(|sink| {
+    sink.name.is_empty()
+      || sink.name == "auto_null"
+      || sink.properties.contains_key("wireplumber.is-fallback")
+      || sink.properties.contains_key("console.balance.sink")
   }))
 }
 
 #[must_use = "iterators are lazy and must be consumed"]
 pub(crate) fn microphones(sources: &[Thing]) -> Result<impl Iterator<Item = &Thing>, Never> {
-  Ok(sources.iter().filter(|source| {
-    !source.name.trim().is_empty()
-      && !source.name.ends_with(".monitor")
-      && source.name != "auto_null"
-      && source.source_kind == SourceKind::Input
-      && source
-        .properties
-        .get("device.class")
-        .and_then(Value::as_str)
-        != Some("monitor")
-      && source.properties.get("media.class").and_then(Value::as_str) != Some("Audio/Sink")
-      && !source.properties.contains_key("wireplumber.is-fallback")
-      && !source.properties.contains_key("console.balance.sink")
-  }))
+  Ok(sources
+    .iter()
+    .reject(|source| !matches!(heard_microphone(source), Ok(Heard::Yes))))
+}
+
+enum Heard {
+  Yes,
+  No,
+}
+
+enum NameShape {
+  Keep,
+  Skip,
+}
+
+fn heard_microphone(source: &Thing) -> Result<Heard, Never> {
+  let shape = name_shape(source)?;
+
+  match shape {
+    NameShape::Skip => Ok(Heard::No),
+    NameShape::Keep => property_shape(source),
+  }
+}
+
+fn name_shape(source: &Thing) -> Result<NameShape, Never> {
+  match source.name.trim() {
+    "" => Ok(NameShape::Skip),
+    _ => suffix_shape(source),
+  }
+}
+
+enum Ends {
+  Yes,
+  No,
+}
+
+impl From<bool> for Ends {
+  fn from(ended: bool) -> Self {
+    match ended {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+fn suffix_shape(source: &Thing) -> Result<NameShape, Never> {
+  match Ends::from(source.name.ends_with(".monitor")) {
+    Ends::Yes => Ok(NameShape::Skip),
+    Ends::No => null_shape(source),
+  }
+}
+
+fn null_shape(source: &Thing) -> Result<NameShape, Never> {
+  match source.name.as_str() {
+    "auto_null" => Ok(NameShape::Skip),
+    _ => kind_shape(source),
+  }
+}
+
+fn kind_shape(source: &Thing) -> Result<NameShape, Never> {
+  Ok(match source.source_kind {
+    SourceKind::Input => NameShape::Keep,
+    SourceKind::Monitor => NameShape::Skip,
+  })
+}
+
+enum Class {
+  Monitor,
+  Other,
+}
+
+enum Media {
+  Sink,
+  Other,
+}
+
+enum Marked {
+  Yes,
+  No,
+}
+
+fn property_shape(source: &Thing) -> Result<Heard, Never> {
+  let class = device_class(source)?;
+  let media = media_class(source)?;
+  let marked = marked_source(source)?;
+
+  Ok(match (class, media, marked) {
+    (Class::Other, Media::Other, Marked::No) => Heard::Yes,
+    (Class::Monitor, _, _) | (_, Media::Sink, _) | (_, _, Marked::Yes) => Heard::No,
+  })
+}
+
+fn device_class(source: &Thing) -> Result<Class, Never> {
+  Ok(
+    match source
+      .properties
+      .get("device.class")
+      .and_then(Value::as_str)
+    {
+      Some("monitor") => Class::Monitor,
+      Some(_) | None => Class::Other,
+    },
+  )
+}
+
+fn media_class(source: &Thing) -> Result<Media, Never> {
+  Ok(
+    match source
+      .properties
+      .get("media.class")
+      .and_then(Value::as_str)
+    {
+      Some("Audio/Sink") => Media::Sink,
+      Some(_) | None => Media::Other,
+    },
+  )
+}
+
+fn marked_source(source: &Thing) -> Result<Marked, Never> {
+  Ok(match (
+    source.properties.contains_key("wireplumber.is-fallback"),
+    source.properties.contains_key("console.balance.sink"),
+  ) {
+    (false, false) => Marked::No,
+    (true, _) | (false, true) => Marked::Yes,
+  })
 }
 
 #[must_use]
@@ -411,14 +654,14 @@ pub fn selected(outputs: &[&Thing], default: &str) -> Result<u32, Never> {
 }
 
 #[must_use]
-pub(crate) fn applications(
+pub fn applications(
   playing: &[Thing],
 ) -> core::result::Result<BTreeMap<App, Vec<&Thing>>, Never> {
   let mut apps = BTreeMap::<App, Vec<&Thing>>::new();
 
   for stream in playing
     .iter()
-    .filter(|stream| stream.node() == Ok(AudioNode::Application))
+    .reject(|stream| stream.node() != Ok(AudioNode::Application))
   {
     apps
       .entry({
@@ -476,13 +719,22 @@ pub(crate) fn adjusted(stream: &Thing) -> Result<StreamVolume, Never> {
   Ok(StreamVolume::from(different))
 }
 
-pub(crate) struct VolumeStep {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VolumeStep {
   pub from: i32,
   pub to: i32,
 }
 
+impl VolumeStep {
+  pub(crate) fn adjust(from: i32, step: Step) -> Result<Option<Self>, Never> {
+    let Ok(to) = apply_step(from, step);
+
+    Ok((from != to).then_some(Self { from, to }))
+  }
+}
+
 #[must_use]
-pub(crate) fn volume_argument(step: VolumeStep) -> Result<String, Never> {
+pub fn volume_argument(step: VolumeStep) -> Result<String, Never> {
   let VolumeStep { from, to } = step;
 
   Ok(match (from, to) {
@@ -497,6 +749,7 @@ pub(crate) fn volume_argument(step: VolumeStep) -> Result<String, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
   const SAID: &str = r#"[
       {"index": 43, "name": "alsa_output.pci", "mute": false, "driver": "PipeWire",
@@ -508,6 +761,23 @@ mod tests {
     ]"#;
 
   const TWO: &str = "pactl said two things";
+
+  #[test]
+  fn relative_volume_writes_only_when_the_bounded_percentage_changes() {
+    for from in (-1..=101).chain([i32::MIN, i32::MAX]) {
+      for steps in -21..=21 {
+        let delta = i64::from(steps).within_limits_multiply(5);
+        let percent = i64::from(from).within_limits_add(delta).clamp(0, 100);
+        let expected = (percent != i64::from(from)).then_some((i64::from(from), percent));
+        let Ok(write) = VolumeStep::adjust(from, Step(steps));
+        assert_eq!(
+          write.map(|step| (i64::from(step.from), i64::from(step.to))),
+          expected,
+          "{from} {steps}"
+        );
+      }
+    }
+  }
 
   fn both() -> Result<Option<(Thing, Thing)>, Never> {
     let Ok(things) = read(SAID);

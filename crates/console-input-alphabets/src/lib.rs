@@ -45,6 +45,7 @@
 //! often as one person's, and a switch on one that moved the other would be a
 //! machine deciding they are the same hand.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::Effect;
 use console_core_never::Never;
 use console_defaults::Store;
@@ -153,7 +154,7 @@ pub fn read(said: &str) -> Result<Vec<&'static Alphabet>, Never> {
   Ok(
     EVERY
       .iter()
-      .filter(|alphabet| alphabet.key == LATIN || asked.contains(&alphabet.key))
+      .reject(|alphabet| alphabet.key != LATIN && !asked.contains(&alphabet.key))
       .collect(),
   )
 }
@@ -207,7 +208,7 @@ pub fn toggle(now: &[&'static Alphabet], key: &str) -> Result<Vec<&'static str>,
     Selection::Selected => now
       .iter()
       .map(|alphabet| alphabet.key)
-      .filter(|kept| *kept != key)
+      .reject(|kept| *kept == key)
       .collect(),
     Selection::Absent => {
       let mut keys: Vec<&str> = now.iter().map(|alphabet| alphabet.key).collect();

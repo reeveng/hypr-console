@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 pub(crate) enum Action {
     SetDirection(String),
     SetAccTitle(String),
@@ -135,7 +136,7 @@ impl ActionArena {
                 })?;
         }
 
-        self.construction_steps = self.construction_steps.saturating_add(1);
+        self.construction_steps = self.construction_steps.within_limits_add(1);
         Ok(())
     }
 

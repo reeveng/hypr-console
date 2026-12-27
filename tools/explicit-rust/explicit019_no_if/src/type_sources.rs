@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use clippy_utils::is_hir_ty_cfg_dependant;
 use clippy_utils::visitors::for_each_expr_without_closures;
 use rustc_hir::attrs::AttributeKind;
@@ -156,7 +157,7 @@ pub(super) fn cfg_can_shadow_locals(cx: &LateContext<'_>, operand: &Expr<'_>) ->
                     depth += 1
                 }
                 TokenKind::CloseBrace | TokenKind::CloseBracket | TokenKind::CloseParen => {
-                    depth = depth.saturating_sub(1);
+                    depth = depth.within_limits_subtract(1);
                 }
                 TokenKind::Pound if depth == 1 => {
                     if let Some(attribute) = source[offset..].trim_start().strip_prefix('[')

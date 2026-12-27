@@ -4,6 +4,7 @@
 //! probe or pause owns the thread until it returns. Pauses are capped by the
 //! deadline and by the configured polling interval.
 
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use core::num::NonZeroU64;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -22,13 +23,13 @@ impl Deadline {
   pub fn after(clock: &impl Clock, duration: Duration) -> Result<Self, Never> {
     let Ok(now) = clock.elapsed();
 
-    Ok(Self(now.saturating_add(duration)))
+    Ok(Self(now.within_limits_add(duration)))
   }
 
   pub fn remaining(self, clock: &impl Clock) -> Result<Duration, Never> {
     let Ok(now) = clock.elapsed();
 
-    Ok(self.0.saturating_sub(now))
+    Ok(self.0.within_limits_subtract(now))
   }
 }
 
@@ -200,6 +201,7 @@ where
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::clock::TestClock;
 
@@ -208,7 +210,7 @@ mod tests {
     let mut clock = TestClock::default();
     let cancel = Cancellation::default();
     let deadline = Deadline::after(&clock, Duration::from_millis(12))?;
-    let poll_interval_millis = NonZeroU64::MIN.saturating_add(9);
+    let poll_interval_millis = NonZeroU64::MIN.within_limits_add(9);
     let plan = Plan {
       deadline,
       poll_interval_millis,

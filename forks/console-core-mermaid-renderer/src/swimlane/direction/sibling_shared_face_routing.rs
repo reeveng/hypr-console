@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use super::super::working::{WorkingEdge, WorkingLayout, WorkingNodeKind};
 use super::LayoutWorkBudget;
 use super::geometry::{
@@ -54,7 +56,7 @@ fn crowds_face_neighbour(
     edges
         .iter()
         .enumerate()
-        .filter(|(index, _)| *index != edge_index)
+        .reject(|(index, _)| *index == edge_index)
         .any(|(_, edge)| {
             let start = (edge.from == node_id)
                 .then(|| edge.points.first())
@@ -136,7 +138,7 @@ pub(super) fn straighten_collinear_sibling_detours(
     let label_dimensions_by_id = layout
         .nodes
         .values()
-        .filter(|node| node.kind == WorkingNodeKind::EdgeLabel)
+        .reject(|node| node.kind != WorkingNodeKind::EdgeLabel)
         .map(|node| {
             (
                 node.id.as_str(),
@@ -295,7 +297,7 @@ pub(super) fn straighten_collinear_sibling_detours(
                 continue 'over_delta_2;
             }
 
-            work_budget.charge(layout.original_edges.len().saturating_mul(2))?;
+            work_budget.charge(layout.original_edges.len().within_limits_multiply(2))?;
             let crowds = crowds_face_neighbour(
                 &layout.original_edges,
                 edge_index,

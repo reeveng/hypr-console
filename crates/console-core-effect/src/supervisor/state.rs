@@ -1,6 +1,7 @@
 //! The supervised attempt state shared by the synchronous and async drivers.
 
-use console_core_time::Duration;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_time::{Duration, DurationArithmetic};
 use core::{cell::Cell, cmp::Ordering};
 
 use console_core_never::Never;
@@ -12,6 +13,18 @@ use crate::{Cause, Classified, Exit, Recovery};
 pub(crate) enum Next {
   Retry(Duration),
   Stop(StopReason),
+}
+
+fn retryable<E: Classified>(exit: &Exit<(), E>) -> Result<&Cause<E>, StopReason> {
+  match exit {
+    Exit::Success(()) => Err(StopReason::Completed),
+    Exit::Failure(Cause::Interrupt) => Err(StopReason::Interrupted),
+    Exit::Failure(Cause::Die(_) | Cause::Sequential(_, _)) => Err(StopReason::Fatal),
+    Exit::Failure(cause @ Cause::Fail(fault)) => {
+      let Ok(classification) = fault.classification();
+      (classification.recovery == Recovery::Retryable).then_some(cause).ok_or(StopReason::Fatal)
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -56,8 +69,8 @@ impl Supervision {
 
     match self.outage.get() {
       Outage::Recovering { .. } => {
-        self.budget_used = self.budget_used.saturating_add(1);
-        self.restarts = self.restarts.saturating_add(1);
+        self.budget_used = self.budget_used.within_limits_add(1);
+        self.restarts = self.restarts.within_limits_add(1);
       }
       Outage::None => {}
     };
@@ -79,7 +92,7 @@ impl Supervision {
       Outage::Recovering { since } => observe(WorkerEvent::Recovered {
         restarts: self.restarts,
         at,
-        outage: at.saturating_sub(since),
+        outage: at.within_limits_subtract(since),
       }),
       Outage::None => Ok(()),
     }
@@ -88,73 +101,69 @@ impl Supervision {
   pub(crate) fn ended<E: Classified>(
     &mut self,
     exit: &Exit<(), E>,
-    elapsed: impl FnOnce() -> Duration,
+    elapsed: impl FnOnce() -> Result<Duration, Never>,
     observe: &impl Fn(WorkerEvent<'_, E>) -> Result<(), Never>,
   ) -> Result<Next, Never> {
-    let retryable = match exit {
-      Exit::Success(()) => return Ok(Next::Stop(StopReason::Completed)),
-      Exit::Failure(Cause::Interrupt) => return Ok(Next::Stop(StopReason::Interrupted)),
-      Exit::Failure(Cause::Die(_) | Cause::Sequential(_, _)) => {
-        return Ok(Next::Stop(StopReason::Fatal));
-      }
-      Exit::Failure(cause @ Cause::Fail(fault)) => {
-        let Ok(classification) = fault.classification();
-
-        match classification.recovery {
-          Recovery::Fatal => return Ok(Next::Stop(StopReason::Fatal)),
-          Recovery::Retryable => cause,
-        }
-      }
+    let cause = match retryable(exit) {
+      Ok(cause) => cause,
+      Err(reason) => return Ok(Next::Stop(reason)),
     };
 
-    let now = elapsed();
-    let uptime = match self.attempt.get() {
-      Attempt::Starting => Duration::ZERO,
-      Attempt::Ready { since } => {
-        let uptime = now.saturating_sub(since);
-
-        match uptime.cmp(&self.policy.steady_after) {
-          Ordering::Greater | Ordering::Equal => {
-            let Ok(reset) = self.policy.schedule.driver();
-            self.driver = reset;
-            self.budget_used = 0;
-            self.began = now;
-          }
-          Ordering::Less => {}
-        };
-
-        uptime
-      }
-    };
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(self.budget_used), &(self.policy.max_restarts)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        return Ok(Next::Stop(StopReason::BudgetExhausted));
-      }
-      Some(::core::cmp::Ordering::Less) | None => {}
-    }
-
-    let Ok(decision) = self.driver.next(Elapsed {
-      total: now.saturating_sub(self.began),
-      this_try: uptime,
-    });
+    let Ok(now) = elapsed();
+    let Ok(decision) = self.next_delay(now);
     let delay = match decision {
       Decision::Continue(gap) => gap,
       Decision::Finished => return Ok(Next::Stop(StopReason::BudgetExhausted)),
     };
 
-    match self.outage.get() {
-      Outage::None => self.outage.set(Outage::Recovering { since: now }),
-      Outage::Recovering { .. } => {}
-    };
-
     let Ok(()) = observe(WorkerEvent::Retrying {
-      cause: retryable,
+      cause,
       delay,
-      next_restart: self.restarts.saturating_add(1),
+      next_restart: self.restarts.within_limits_add(1),
     });
 
     Ok(Next::Retry(delay))
+  }
+
+  fn next_delay(&mut self, now: Duration) -> Result<Decision, Never> {
+    let Ok(uptime) = self.uptime(now);
+
+    match self.budget_used.cmp(&self.policy.max_restarts) {
+      Ordering::Greater | Ordering::Equal => return Ok(Decision::Finished),
+      Ordering::Less => {}
+    }
+
+    let Ok(decision) = self.driver.next(Elapsed {
+      total: now.within_limits_subtract(self.began),
+      this_try: uptime,
+    });
+
+    match (decision, self.outage.get()) {
+      (Decision::Continue(_), Outage::None) => self.outage.set(Outage::Recovering { since: now }),
+      (Decision::Finished, _) | (_, Outage::Recovering { .. }) => {}
+    }
+
+    Ok(decision)
+  }
+
+  fn uptime(&mut self, now: Duration) -> Result<Duration, Never> {
+    let since = match self.attempt.get() {
+      Attempt::Starting => return Ok(Duration::ZERO),
+      Attempt::Ready { since } => since,
+    };
+    let uptime = now.within_limits_subtract(since);
+
+    match uptime.cmp(&self.policy.steady_after) {
+      Ordering::Greater | Ordering::Equal => {
+        let Ok(reset) = self.policy.schedule.driver();
+        self.driver = reset;
+        self.budget_used = 0;
+        self.began = now;
+      }
+      Ordering::Less => {}
+    }
+
+    Ok(uptime)
   }
 
   pub(crate) fn stopped<E>(

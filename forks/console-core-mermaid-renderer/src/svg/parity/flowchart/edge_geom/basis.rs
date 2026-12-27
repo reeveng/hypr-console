@@ -3,6 +3,7 @@
 //! Mermaid uses Dagre routes with D3 `curveBasis`; some edge/cluster cases need a simplified
 //! route to keep the emitted command sequence aligned with upstream.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 pub(in crate::svg::parity::flowchart) fn maybe_remove_redundant_cluster_run_point(
     points: &mut Vec<crate::model::LayoutPoint>,
 ) {
@@ -70,7 +71,7 @@ pub(in crate::svg::parity::flowchart) fn maybe_remove_redundant_cluster_run_poin
 
     match best_run {
         Some((start, end)) => {
-            let idx = end.saturating_sub(1);
+            let idx = end.within_limits_subtract(1);
 
             if idx > start && idx > 0 && idx.wrapping_add(1) < len {
                 points.remove(idx);

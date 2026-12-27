@@ -615,7 +615,7 @@ fn write_text_chunk(
       ("overline", &span.decoration.overline),
     ]
     .iter()
-    .filter_map(|&(key, option_value)| option_value.as_ref().map(|value| (key, value)))
+    .flat_map(|&(key, option_value)| option_value.as_ref().map(|value| (key, value)))
     .collect();
 
     for (deco_name, deco) in &decorations {
@@ -837,12 +837,12 @@ fn text_path_definitions(
 
   Ok(
     nodes
-      .filter_map(|node| match node {
+      .flat_map(|node| match node {
         Node::Text(text) => Some(text.chunks.iter()),
         Node::Group(_) | Node::Image(_) | Node::Path(_) => None,
       })
       .flatten()
-      .filter_map(|chunk| match &chunk.text_flow {
+      .flat_map(|chunk| match &chunk.text_flow {
         TextFlow::Path(path) => {
           let Ok(definition) = text_path_definition(path);
 
@@ -863,16 +863,16 @@ fn text_path_definitions(
 fn text_path_definition(text_path: &TextPath) -> Result<Option<Path>, console_core_never::Never> {
   let Ok(id) = text_path.id();
 
-  Path::new(
-    id.to_owned(),
-    Visibility::Visible,
-    None,
-    None,
-    PaintOrder::default(),
-    ShapeRendering::default(),
-    std::sync::Arc::clone(&text_path.path),
-    Transform::default(),
-  )
+  Path::new(crate::tree::PathParts {
+    id: id.to_owned(),
+    visible: Visibility::Visible,
+    fill: None,
+    stroke: None,
+    paint_order: PaintOrder::default(),
+    rendering_mode: ShapeRendering::default(),
+    data: std::sync::Arc::clone(&text_path.path),
+    abs_transform: Transform::default(),
+  })
 }
 
 #[cfg_attr(

@@ -17,6 +17,7 @@
 //!
 //! Nothing here needs the device. All three are files in this tree.
 
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_application_settings::defaults::{KINDS, Kind};
@@ -40,7 +41,7 @@ fn claimed(said: &str) -> Result<BTreeSet<&str>, Failure> {
     console_core_initialization_files::field(said, Under("Desktop Entry"), Key("MimeType"));
   let types_2 = types.ok_or("no MimeType line")?;
 
-  Ok(types_2.split(';').filter(|kind| !kind.is_empty()).collect())
+  Ok(types_2.split(';').reject(|kind| kind.is_empty()).collect())
 }
 
 #[test]

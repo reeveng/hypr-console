@@ -1,5 +1,6 @@
 //! PDF colors and color spaces.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::cache::{Cache, CacheKey, Cached};
 use crate::interpret::state::Opacity;
 use console_core_computer_concepts::Equality;
@@ -452,7 +453,7 @@ fn read_device_n(
   let mut coverage = InkCoverage::NoInk;
 
   for name in iter.take(256) {
-    count = count.saturating_add(1);
+    count = count.within_limits_add(1);
 
     match name.as_ref() {
       b"None" => {}

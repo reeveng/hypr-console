@@ -1,5 +1,7 @@
 //! Deterministic text measurement and wrapping fallback.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::heuristic::append_text_width_em;
 use super::html_wrap::{HtmlWhiteSpace, NormalizedHtmlText, plan_html_lines};
 #[cfg(test)]
@@ -79,9 +81,9 @@ impl LineWidthModel<'_> {
         match self.source {
             LineWidthSource::Heuristic => append_text_width_em(&mut width.heuristic_em, text),
             LineWidthSource::UniformAdvanceEm(_) => {
-                width.char_count = width.char_count.saturating_add(
+                width.char_count = width.char_count.within_limits_add(
                     text.chars()
-                        .filter(|ch| !self.html_text || *ch != '\u{00ad}')
+                        .reject(|ch| self.html_text && *ch == '\u{00ad}')
                         .count(),
                 );
             }
@@ -884,7 +886,7 @@ fn wrapped_text_layout<W: LineWidthProvider>(
     wrap_mode: WrapMode,
     width_model: &mut W,
 ) -> Result<WrappedTextLayout, W::Error> {
-    let max_width_2 = max_width.filter(|width| width.is_finite() && *width > 0.0);
+    let max_width_2 = max_width.reject(|width| !width.is_finite() || !(*width > 0.0));
     let break_long_words = matches!(wrap_mode, WrapMode::SvgLike | WrapMode::SvgLikeSingleRun);
     let raw_lines = DeterministicTextMeasurer::normalized_text_lines(text);
     let raw_width = if wrap_mode == WrapMode::HtmlLike || max_width_2.is_none() {
@@ -981,6 +983,8 @@ fn wrapped_text_layout<W: LineWidthProvider>(
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
+    use console_core_arithmetic::WithinLimitsSubtract;
     #[test]
     fn final_row_payloads_match_emitted_rows_without_additional_probes() {
         let style = super::TextStyle::default();
@@ -1068,7 +1072,7 @@ mod tests {
                     15.0,
                     |text, _| {
                         Ok::<_, ()>(
-                            text.chars().filter(|ch| *ch != '\u{00ad}').count() as f64 * 10.0,
+                            text.chars().reject(|ch| *ch == '\u{00ad}').count() as f64 * 10.0,
                         )
                     },
                 )
@@ -1459,7 +1463,7 @@ mod tests {
                 "f\u{00ad}fi" => 18.0,
                 "f-" => 16.0,
                 "fi" => 11.0,
-                _ => text.chars().filter(|ch| *ch != '\u{00ad}').count() as f64 * 10.0,
+                _ => text.chars().reject(|ch| *ch == '\u{00ad}').count() as f64 * 10.0,
             }
         });
         let style = TextStyle::default();
@@ -1648,7 +1652,7 @@ mod tests {
     fn non_additive_callback_fits_at_exact_natural_width() {
         let measurer = DeterministicTextMeasurer::default().with_width_callback(|text, _| {
             let count = text.chars().count();
-            count as f64 * 10.0 - count.saturating_sub(1) as f64
+            count as f64 * 10.0 - count.within_limits_subtract(1) as f64
         });
         let style = TextStyle::default();
         let text = "A V";
@@ -1716,7 +1720,7 @@ mod tests {
     fn shared_wrapping_matches_existing_modes_and_preserves_native_line_height() {
         let width = |text: &str| {
             let count = grapheme_count(text);
-            count as f64 * 10.0 - count.saturating_sub(1) as f64
+            count as f64 * 10.0 - count.within_limits_subtract(1) as f64
         };
         let measurer =
             DeterministicTextMeasurer::default().with_width_callback(move |text, _| width(text));

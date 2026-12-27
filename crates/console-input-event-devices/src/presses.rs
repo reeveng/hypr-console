@@ -35,7 +35,7 @@ pub fn decode_presses(read: &[u8]) -> Result<Vec<ButtonPress>, Never> {
   Ok(
     read_2
       .iter()
-      .filter_map(|event| {
+      .flat_map(|event| {
         let Ok(press) = to_button_press(event);
 
         press

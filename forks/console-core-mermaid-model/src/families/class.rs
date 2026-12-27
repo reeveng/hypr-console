@@ -1,5 +1,6 @@
 //! Canonical Class data, controlled topology projections, and optional full presentation data.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "compat-json")]
 pub mod compat;
 
@@ -248,7 +249,7 @@ impl ClassTopology {
                 for id in model
                     .classes
                     .keys()
-                    .chain(namespaces.keys().filter_map(|id| namespace_dom_ids.get(id)))
+                    .chain(namespaces.keys().flat_map(|id| namespace_dom_ids.get(id)))
                 {
                     Self::admit(control, admit_work, 1)?;
 
@@ -366,39 +367,39 @@ impl ClassTopology {
         let mut bytes = 0usize;
 
         for (id, dom_id) in &self.namespace_dom_ids {
-            bytes = bytes.saturating_add(id.len()).saturating_add(dom_id.len());
+            bytes = bytes.within_limits_add(id.len()).within_limits_add(dom_id.len());
         }
 
         for (id, namespace) in &self.namespaces {
             bytes = bytes
-                .saturating_add(id.len())
-                .saturating_add(namespace.id.len())
-                .saturating_add(namespace.label.len())
-                .saturating_add(namespace.parent.as_deref().map_or(0, str::len));
+                .within_limits_add(id.len())
+                .within_limits_add(namespace.id.len())
+                .within_limits_add(namespace.label.len())
+                .within_limits_add(namespace.parent.as_deref().map_or(0, str::len));
 
             for member in namespace.class_ids.iter().chain(&namespace.note_ids) {
-                bytes = bytes.saturating_add(member.len());
+                bytes = bytes.within_limits_add(member.len());
             }
         }
 
         for (id, parent) in &self.class_parents {
             bytes = bytes
-                .saturating_add(id.len())
-                .saturating_add(parent.as_deref().map_or(0, str::len));
+                .within_limits_add(id.len())
+                .within_limits_add(parent.as_deref().map_or(0, str::len));
         }
 
         for id in self.note_ids.iter().chain(&self.interface_ids) {
-            bytes = bytes.saturating_add(id.len());
+            bytes = bytes.within_limits_add(id.len());
         }
 
         for parent in self.note_parents.iter().flatten() {
-            bytes = bytes.saturating_add(parent.len());
+            bytes = bytes.within_limits_add(parent.len());
         }
 
         for (source, rendered) in &self.interface_id_remaps {
             bytes = bytes
-                .saturating_add(source.len())
-                .saturating_add(rendered.len());
+                .within_limits_add(source.len())
+                .within_limits_add(rendered.len());
         }
 
         bytes
@@ -591,7 +592,7 @@ impl ClassTopology {
                 ::core::option::Option::None => {},
             }
 
-            disambiguator = disambiguator.saturating_add(1);
+            disambiguator = disambiguator.within_limits_add(1);
         }
     }
 }
@@ -1084,7 +1085,7 @@ impl ClassPresentation {
         self.class_dom_ids
             .iter()
             .fold(self.topology.retained_bytes(), |bytes, (id, dom_id)| {
-                bytes.saturating_add(id.len()).saturating_add(dom_id.len())
+                bytes.within_limits_add(id.len()).within_limits_add(dom_id.len())
             })
     }
 }
@@ -1911,17 +1912,17 @@ impl ClassStylePrecedenceFacts {
         self.assignment_before_definition_copy
             .as_ref()
             .map_or(0, ClassStylePrecedenceWitness::retained_bytes)
-            .saturating_add(
+            .within_limits_add(
                 self.definition_before_assignment_no_backfill
                     .as_ref()
                     .map_or(0, ClassStylePrecedenceWitness::retained_bytes),
             )
-            .saturating_add(
+            .within_limits_add(
                 self.inline_paint
                     .as_ref()
                     .map_or(0, ClassStyleDeclarationWitness::retained_bytes),
             )
-            .saturating_add(
+            .within_limits_add(
                 self.classdef_typography
                     .as_ref()
                     .map_or(0, ClassStyleDeclarationWitness::retained_bytes),
@@ -1966,7 +1967,7 @@ impl ClassStyleDeclarationWitness {
     pub fn retained_bytes(&self) -> usize {
         self.target
             .len()
-            .saturating_add(self.styles.iter().map(String::len).sum::<usize>())
+            .within_limits_add(self.styles.iter().map(String::len).sum::<usize>())
     }
 }
 
@@ -2027,8 +2028,8 @@ impl ClassStylePrecedenceWitness {
     pub fn retained_bytes(&self) -> usize {
         self.class_name
             .len()
-            .saturating_add(self.target.len())
-            .saturating_add(self.styles.iter().map(String::len).sum::<usize>())
+            .within_limits_add(self.target.len())
+            .within_limits_add(self.styles.iter().map(String::len).sum::<usize>())
     }
 }
 
@@ -2336,10 +2337,10 @@ pub fn class_topology_complexity(
         crate::resources::ClassComplexity::topology_from_view(view).as_model_complexity();
     let authored = crate::resources::ModelComplexity::from_serializable(view.model());
     let topology = crate::resources::ModelComplexity::from_serializable(view.topology());
-    complexity.text_bytes = authored.text_bytes.saturating_add(view.retained_bytes());
+    complexity.text_bytes = authored.text_bytes.within_limits_add(view.retained_bytes());
     complexity.nesting_depth = complexity
         .nesting_depth
         .max(authored.nesting_depth)
-        .max(topology.nesting_depth.saturating_add(1));
+        .max(topology.nesting_depth.within_limits_add(1));
     complexity
 }

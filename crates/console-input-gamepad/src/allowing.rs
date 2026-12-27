@@ -15,9 +15,9 @@ use console_core_atomic_writes::{Unwritten, whole_with_permissions};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, sudo_invoker};
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::files::require_real_access;
-use console_operating_system_process_supervision_local::alongside;
+use console_operating_system::Effect;
+use console_operating_system::files::{RequiredAccess, require_real_access};
+use console_operating_system::program_lifetime::alongside;
 use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
 const MODULE: &str = "/etc/modules-load.d/uinput.conf";
@@ -100,8 +100,8 @@ pub struct LocalUinputInstaller;
 impl UinputInstaller for LocalUinputInstaller {
   fn invoker(&mut self) -> Result<Option<OsString>, InstallError> {
     match (
-      rustix::process::getuid().is_root(),
-      rustix::process::geteuid().is_root(),
+      console_operating_system::files::real_user_is_root(),
+      console_operating_system::files::effective_user_is_root(),
     ) {
       (true, true) => {}
       (false, _) | (true, false) => return Err(InstallError::NeedsRoot),
@@ -112,7 +112,7 @@ impl UinputInstaller for LocalUinputInstaller {
   }
 
   fn check_acl_tool(&mut self) -> Result<(), InstallError> {
-    require_real_access(Path::new("/usr/bin/setfacl"), rustix::fs::Access::EXEC_OK)
+    require_real_access(Path::new("/usr/bin/setfacl"), RequiredAccess::Execute)
       .map_err(InstallError::MissingAclTool)
   }
 
@@ -236,7 +236,7 @@ fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallErr
     .env("PATH", "/usr/bin")
     .current_dir("/")
     .stdin(Stdio::null());
-  let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)
+  let mut child = console_operating_system::Effect::run(alongside(), &mut command)
     .map_err(|fault| InstallError::Start(program, fault))?;
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::asking_every(COMMAND_TIME, Duration::from_millis(25));
@@ -253,7 +253,7 @@ fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallErr
       .success()
       .then_some(())
       .ok_or(InstallError::Command(program, status)),
-    None => match console_waiting::clock::LiveClock::run(child.terminate_within(REAP_TIME)) {
+    None => match console_waiting::clock::LiveClock::run(child.kill_and_wait(REAP_TIME)) {
       Ok(_stopped) => Err(InstallError::TimedOut(program)),
       Err(fault) => Err(InstallError::StopTimedOut(program, fault)),
     },

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 type FamilyFixture = (
     merman_model::presentation::PresentationDiagram,
     merman_render::LayoutOptions,
@@ -102,7 +104,7 @@ fn flowchart_text_measurement_matches_compiled_terminal_declarations() {
             assert!(
                 requests
                     .iter()
-                    .filter(|(text, _)| text == "MMMM")
+                    .reject(|(text, _)| text != "MMMM")
                     .all(|(_, style)| style.font_size == 16.0),
                 "{requests:?}"
             );
@@ -178,7 +180,7 @@ fn assert_svg_ids_are_unique(svg: &str) {
     let mut ids = std::collections::BTreeSet::new();
     for id in document
         .descendants()
-        .filter_map(|node| node.attribute("id"))
+        .flat_map(|node| node.attribute("id"))
     {
         assert!(ids.insert(id), "duplicate SVG id `{id}`: {svg}");
     }
@@ -212,12 +214,12 @@ fn emitted_svg_property(
                 .any(|ancestor| matches_part(ancestor, part))
         })
     }
-    for node in terminal.ancestors().filter(|node| node.is_element()) {
+    for node in terminal.ancestors().reject(|node| !node.is_element()) {
         let mut winner: Option<((bool, usize, usize), String)> = None;
         let mut order = 0;
         for sheet in document
             .descendants()
-            .filter(|node| node.has_tag_name("style"))
+            .reject(|node| !node.has_tag_name("style"))
         {
             for rule in sheet.text().unwrap_or_default().split('}') {
                 let Some((selectors, declarations)) = rule.rsplit_once('{') else {
@@ -438,7 +440,7 @@ fn flowchart_elk_svg_keeps_upstream_flat_node_order_across_subgraphs() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let actual = document
             .descendants()
-            .filter(|node| node.attribute("data-et") == Some("node"))
+            .reject(|node| node.attribute("data-et") != Some("node"))
             .map(|node| node.attribute("data-id").expect("semantic node identity"))
             .collect::<Vec<_>>();
         assert_eq!(actual, expected, "ELK paint order for {source}");
@@ -646,11 +648,11 @@ fn duplicate_subgraph_ids_render_one_cluster_with_the_first_title() {
         let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
         let clusters = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("g")
-                    && node.attribute("data-id") == Some("X")
-                    && node.attribute("data-et") == Some("cluster")
-                    && node.attribute("class").is_some_and(|class| {
+            .reject(|node| {
+                !node.has_tag_name("g")
+                    || node.attribute("data-id") != Some("X")
+                    || node.attribute("data-et") != Some("cluster")
+                    || !node.attribute("class").is_some_and(|class| {
                         class.split_ascii_whitespace().any(|part| part == "cluster")
                     })
             })
@@ -659,7 +661,7 @@ fn duplicate_subgraph_ids_render_one_cluster_with_the_first_title() {
         assert_eq!(clusters.len(), 1, "{svg}");
         let visible_text = clusters[0]
             .descendants()
-            .filter_map(|node| node.text().filter(|_| node.is_text()))
+            .flat_map(|node| node.text().reject(|_| !node.is_text()))
             .collect::<String>();
         assert!(visible_text.contains("First title"), "{svg}");
         assert!(!visible_text.contains("Second title"), "{svg}");
@@ -735,7 +737,7 @@ fn failed_flowchart_render_does_not_publish_staged_edge_trace() {
     let failing_policy = RenderResourcePolicy::unbounded_for_trusted_input()
         .with_limit(
             ResourceLimitId::MaxSvgBytes,
-            successful_svg.svg().len().saturating_sub(1),
+            successful_svg.svg().len().within_limits_subtract(1),
         )
         .expect("configure the N-1 SVG ceiling");
     let failing_session = RenderEnvironment::deterministic()
@@ -1164,15 +1166,15 @@ MarkdownLead["`&nbsp;M`"] -- "`M<br>&nbsp;`" --> MarkdownTail["`A<br>&nbsp;`"]
     let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
     let text_content = |node: roxmltree::Node<'_, '_>| {
         node.descendants()
-            .filter_map(|descendant| descendant.text().filter(|_| descendant.is_text()))
+            .flat_map(|descendant| descendant.text().reject(|_| !descendant.is_text()))
             .collect::<String>()
     };
 
     let node_labels = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("span")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("span")
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|part| part == "nodeLabel")
@@ -1182,7 +1184,7 @@ MarkdownLead["`&nbsp;M`"] -- "`M<br>&nbsp;`" --> MarkdownTail["`A<br>&nbsp;`"]
         .collect::<Vec<_>>();
     let edge_labels = document
         .descendants()
-        .filter(|node| node.has_tag_name("span") && node.attribute("class") == Some("edgeLabel"))
+        .reject(|node| !node.has_tag_name("span") || node.attribute("class") != Some("edgeLabel"))
         .map(text_content)
         .collect::<Vec<_>>();
 
@@ -1212,10 +1214,10 @@ MarkdownLead["`&nbsp;M`"] -- "`M<br>&nbsp;`" --> MarkdownTail["`A<br>&nbsp;`"]
 
     let pure_nbsp_node_labels = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("span")
-                && text_content(*node) == nbsp.to_string()
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("span")
+                || text_content(*node) != nbsp.to_string()
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|part| part == "nodeLabel")
@@ -1224,10 +1226,10 @@ MarkdownLead["`&nbsp;M`"] -- "`M<br>&nbsp;`" --> MarkdownTail["`A<br>&nbsp;`"]
         .collect::<Vec<_>>();
     let pure_nbsp_edge_labels = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("span")
-                && text_content(*node) == nbsp.to_string()
-                && node.attribute("class") == Some("edgeLabel")
+        .reject(|node| {
+            !node.has_tag_name("span")
+                || text_content(*node) != nbsp.to_string()
+                || node.attribute("class") != Some("edgeLabel")
         })
         .collect::<Vec<_>>();
     assert!(
@@ -1280,7 +1282,7 @@ end
     let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
     let text_content = |node: roxmltree::Node<'_, '_>| {
         node.descendants()
-            .filter_map(|descendant| descendant.text().filter(|_| descendant.is_text()))
+            .flat_map(|descendant| descendant.text().reject(|_| !descendant.is_text()))
             .collect::<String>()
     };
 
@@ -1288,10 +1290,10 @@ end
 
     let rendered_text = document
         .descendants()
-        .filter(|node| node.has_tag_name("text"))
+        .reject(|node| !node.has_tag_name("text"))
         .map(|node| {
             node.descendants()
-                .filter_map(|descendant| descendant.text().filter(|_| descendant.is_text()))
+                .flat_map(|descendant| descendant.text().reject(|_| !descendant.is_text()))
                 .collect::<String>()
         })
         .collect::<Vec<_>>();
@@ -1330,9 +1332,9 @@ end
         .expect("markdown edge label group");
     let markdown_rows = markdown_edge
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("tspan")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("tspan")
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|part| part == "text-outer-tspan")
@@ -1356,7 +1358,7 @@ end
             })
             .unwrap_or_else(|| panic!("missing node {id}"));
         node.descendants()
-            .filter_map(|descendant| descendant.text().filter(|_| descendant.is_text()))
+            .flat_map(|descendant| descendant.text().reject(|_| !descendant.is_text()))
             .collect::<String>()
     };
     assert_eq!(node_text("ShapeTextOnly"), "");
@@ -1579,10 +1581,10 @@ linkStyle 1 stroke:#2563eb
     let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
     let paths = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path")
-                && node.attribute("data-edge") == Some("true")
-                && node.attribute("data-id") == Some("L_A_B_0")
+        .reject(|node| {
+            !node.has_tag_name("path")
+                || node.attribute("data-edge") != Some("true")
+                || node.attribute("data-id") != Some("L_A_B_0")
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -1598,28 +1600,28 @@ linkStyle 1 stroke:#2563eb
     );
     let styles = paths
         .iter()
-        .filter_map(|path| path.attribute("style"))
+        .flat_map(|path| path.attribute("style"))
         .collect::<Vec<_>>();
     assert!(styles.iter().any(|style| style.contains("stroke:#ef4444")));
     assert!(styles.iter().any(|style| style.contains("stroke:#2563eb")));
     let marker_ends = paths
         .iter()
-        .filter_map(|path| path.attribute("marker-end"))
+        .flat_map(|path| path.attribute("marker-end"))
         .collect::<Vec<_>>();
     assert!(marker_ends.iter().any(|marker| marker.contains("__ef4444")));
     assert!(marker_ends.iter().any(|marker| marker.contains("__2563eb")));
 
     let labels = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g")
-                && node.attribute("class") == Some("label")
-                && node.attribute("data-id") == Some("L_A_B_0")
+        .reject(|node| {
+            !node.has_tag_name("g")
+                || node.attribute("class") != Some("label")
+                || node.attribute("data-id") != Some("L_A_B_0")
         })
         .map(|label| {
             label
                 .descendants()
-                .filter_map(|node| node.text().filter(|_| node.is_text()))
+                .flat_map(|node| node.text().reject(|_| !node.is_text()))
                 .collect::<String>()
         })
         .collect::<Vec<_>>();
@@ -1652,7 +1654,7 @@ linkStyle 2 stroke:#16a34a
     let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
     let paths = document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .collect::<Vec<_>>();
     assert_eq!(
         paths.len(),
@@ -1678,10 +1680,10 @@ fn duplicate_flowchart_self_loop_ids_merge_each_semantic_occurrence_independentl
     let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
     let paths = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path")
-                && node.attribute("data-edge") == Some("true")
-                && node.attribute("data-id") == Some("L_A_A_0")
+        .reject(|node| {
+            !node.has_tag_name("path")
+                || node.attribute("data-edge") != Some("true")
+                || node.attribute("data-id") != Some("L_A_A_0")
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -1726,10 +1728,10 @@ fn assert_duplicate_raw_edge_occurrences_are_isolated(svg: &str) {
     let document = roxmltree::Document::parse(svg).expect("valid Flowchart-family SVG");
     let paths = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("path")
-                && node.attribute("data-edge") == Some("true")
-                && node.attribute("data-id") == Some("L_A_B_0")
+        .reject(|node| {
+            !node.has_tag_name("path")
+                || node.attribute("data-edge") != Some("true")
+                || node.attribute("data-id") != Some("L_A_B_0")
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -1761,9 +1763,9 @@ fn assert_duplicate_raw_edge_occurrences_are_isolated(svg: &str) {
 
     let labels = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("g")
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.has_tag_name("g")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_ascii_whitespace()
                         .any(|class| class == "edgeLabel")
@@ -1772,7 +1774,7 @@ fn assert_duplicate_raw_edge_occurrences_are_isolated(svg: &str) {
         .map(|label| {
             label
                 .descendants()
-                .filter_map(|node| node.text().filter(|_| node.is_text()))
+                .flat_map(|node| node.text().reject(|_| !node.is_text()))
                 .collect::<String>()
         })
         .collect::<Vec<_>>();
@@ -2008,7 +2010,7 @@ fn svg_translate_values(transform: &str) -> [f64; 2] {
         .and_then(|value| value.strip_suffix(')'))
         .unwrap_or_else(|| panic!("expected translate(...), got {transform:?}"))
         .split([',', ' '])
-        .filter(|part| !part.is_empty())
+        .reject(|part| part.is_empty())
         .map(|part| part.parse::<f64>().expect("translate number"))
         .collect::<Vec<_>>();
     assert_eq!(
@@ -3268,8 +3270,8 @@ fn flowchart_colored_marker_whitespace_follows_security_level() {
         let document = roxmltree::Document::parse(svg).expect("valid Flowchart SVG");
         let marker_ids = document
             .descendants()
-            .filter(|node| node.is_element() && node.tag_name().name() == "marker")
-            .filter_map(|node| node.attribute("id"))
+            .reject(|node| !node.is_element() || node.tag_name().name() != "marker")
+            .flat_map(|node| node.attribute("id"))
             .collect::<Vec<_>>();
         let marker = document
             .descendants()
@@ -3349,12 +3351,12 @@ flowchart LR
     let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
     let marker_ids = document
         .descendants()
-        .filter(|node| node.has_tag_name("marker"))
-        .filter_map(|node| node.attribute("id"))
+        .reject(|node| !node.has_tag_name("marker"))
+        .flat_map(|node| node.attribute("id"))
         .collect::<std::collections::BTreeSet<_>>();
     let references = document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .flat_map(|node| [node.attribute("marker-start"), node.attribute("marker-end")])
         .flatten()
         .map(|reference| {
@@ -3406,7 +3408,7 @@ flowchart LR
     let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
     let edge_paths = document
         .descendants()
-        .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+        .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .collect::<Vec<_>>();
     assert_eq!(edge_paths.len(), 3, "expected three rendered edges: {svg}");
 
@@ -3518,9 +3520,9 @@ flowchart LR
     let document = roxmltree::Document::parse(&svg).expect("valid Flowchart SVG");
     let colored_markers = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("marker")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("marker")
+                || !node
                     .attribute("id")
                     .is_some_and(|id| id.ends_with("-pointEnd_hsl__30_100__50__"))
         })
@@ -3949,7 +3951,7 @@ fn flowchart_stadium_path_uses_html_label_font_size_for_fractional_theme_size() 
             .expect("stadium path");
         let numbers: Vec<f64> = path
             .split(|c: char| c.is_ascii_alphabetic() || c == ',' || c.is_whitespace())
-            .filter(|token| !token.is_empty())
+            .reject(|token| token.is_empty())
             .map(|token| token.parse().expect("path number"))
             .collect();
         let ys = numbers.as_chunks::<2>().0.iter().map(|pair| pair[1]);
@@ -4104,15 +4106,15 @@ C --> D@{ shape: browser, label: "browser" }
     assert_eq!(
         browser
             .descendants()
-            .filter(|child| child.has_tag_name("circle"))
+            .reject(|child| !child.has_tag_name("circle"))
             .count(),
         3
     );
 
     let edges = document
         .descendants()
-        .filter(|element| {
-            element.has_tag_name("path") && element.attribute("data-edge") == Some("true")
+        .reject(|element| {
+            !element.has_tag_name("path") || element.attribute("data-edge") != Some("true")
         })
         .count();
     assert_eq!(edges, 3, "all object-shape edges should render: {svg}");
@@ -4264,7 +4266,7 @@ style A fill:#123456,stroke:#654321
         .expect("handDrawn triangle shape group");
     let paths: Vec<_> = shape_group
         .descendants()
-        .filter(|element| element.has_tag_name("path"))
+        .reject(|element| !element.has_tag_name("path"))
         .collect();
     assert!(
         paths.iter().any(|path| {
@@ -4351,7 +4353,7 @@ style A fill:red,stroke:blue
         .expect("hex handDrawn triangle node");
     let geometry = |node: roxmltree::Node<'_, '_>| {
         node.descendants()
-            .filter(|element| element.has_tag_name("path"))
+            .reject(|element| !element.has_tag_name("path"))
             .map(|path| {
                 path.attribute("d")
                     .expect("triangle path geometry")
@@ -4457,7 +4459,7 @@ style A fill:red,stroke:blue
         .expect("hex handDrawn person node");
     let geometry = |node: roxmltree::Node<'_, '_>| {
         node.descendants()
-            .filter(|element| element.has_tag_name("path"))
+            .reject(|element| !element.has_tag_name("path"))
             .map(|path| {
                 path.attribute("d")
                     .expect("person path geometry")
@@ -4479,11 +4481,11 @@ style A fill:red,stroke:blue
     assert!(paths.iter().all(|path| !path.is_empty()));
     assert_eq!(
         node.descendants()
-            .filter(|path| {
-                path.has_tag_name("path")
-                    && path.attribute("stroke") == Some("red")
-                    && path.attribute("stroke-width") == Some("4")
-                    && path.attribute("stroke-dasharray") == Some("0 0")
+            .reject(|path| {
+                !path.has_tag_name("path")
+                    || path.attribute("stroke") != Some("red")
+                    || path.attribute("stroke-width") != Some("4")
+                    || path.attribute("stroke-dasharray") != Some("0 0")
             })
             .count(),
         2,
@@ -4491,14 +4493,14 @@ style A fill:red,stroke:blue
     );
     assert_eq!(
         node.descendants()
-            .filter(|path| {
-                path.has_tag_name("path")
-                    && path.attribute("stroke") == Some("blue")
-                    && path
+            .reject(|path| {
+                !path.has_tag_name("path")
+                    || path.attribute("stroke") != Some("blue")
+                    || !path
                         .attribute("stroke-width")
                         .and_then(|width| width.parse::<f64>().ok())
                         .is_some_and(|width| (width - 1.3).abs() < 1e-6)
-                    && path.attribute("stroke-dasharray") == Some("0 0")
+                    || path.attribute("stroke-dasharray") != Some("0 0")
             })
             .count(),
         2,
@@ -4536,7 +4538,7 @@ style A fill:#123456,stroke:#654321
         .expect("handDrawn datastore shape group");
     let paths: Vec<_> = shape_group
         .descendants()
-        .filter(|element| element.has_tag_name("path"))
+        .reject(|element| !element.has_tag_name("path"))
         .collect();
     assert!(
         paths.iter().any(|path| {
@@ -4550,11 +4552,11 @@ style A fill:#123456,stroke:#654321
     assert_eq!(
         paths
             .iter()
-            .filter(|path| {
-                path.attribute("stroke") == Some("#654321")
-                    && path.attribute("stroke-width") == Some("1.3")
-                    && path.attribute("stroke-dasharray") == Some("0 0")
-                    && !path.attribute("d").unwrap_or_default().is_empty()
+            .reject(|path| {
+                path.attribute("stroke") != Some("#654321")
+                    || path.attribute("stroke-width") != Some("1.3")
+                    || path.attribute("stroke-dasharray") != Some("0 0")
+                    || path.attribute("d").unwrap_or_default().is_empty()
             })
             .count(),
         2,
@@ -4593,7 +4595,7 @@ style A fill:red,stroke:blue
         .expect("hex handDrawn datastore node");
     let geometry = |node: roxmltree::Node<'_, '_>| {
         node.descendants()
-            .filter(|element| element.has_tag_name("path"))
+            .reject(|element| !element.has_tag_name("path"))
             .map(|path| {
                 path.attribute("d")
                     .expect("datastore path geometry")
@@ -4624,11 +4626,11 @@ style A fill:red,stroke:blue
     );
     assert_eq!(
         node.descendants()
-            .filter(|path| {
-                path.has_tag_name("path")
-                    && path.attribute("stroke") == Some("blue")
-                    && path.attribute("stroke-width") == Some("1.3")
-                    && path.attribute("stroke-dasharray") == Some("0 0")
+            .reject(|path| {
+                !path.has_tag_name("path")
+                    || path.attribute("stroke") != Some("blue")
+                    || path.attribute("stroke-width") != Some("1.3")
+                    || path.attribute("stroke-dasharray") != Some("0 0")
             })
             .count(),
         2,
@@ -4745,7 +4747,7 @@ one@{ view: collapsed }
     assert_eq!(
         collapsed
             .children()
-            .filter(|child| child.has_tag_name("circle"))
+            .reject(|child| !child.has_tag_name("circle"))
             .count(),
         3,
         "collapsed node must expose the ellipsis indicators"
@@ -4836,8 +4838,8 @@ outer@{ view: collapsed }
     let document = roxmltree::Document::parse(&svg).expect("valid nested collapsed SVG");
     let node_ids = document
         .descendants()
-        .filter(|node| node.has_tag_name("g") && node.attribute("data-et") == Some("node"))
-        .filter_map(|node| node.attribute("data-id"))
+        .reject(|node| !node.has_tag_name("g") || node.attribute("data-et") != Some("node"))
+        .flat_map(|node| node.attribute("data-id"))
         .collect::<Vec<_>>();
     assert!(node_ids.contains(&"outer"), "{svg}");
     assert!(!node_ids.contains(&"inner"), "{svg}");
@@ -5208,8 +5210,8 @@ fn flowchart_elk_markdown_group_titles_paint_at_the_final_frame_width() {
                 );
                 let text = div
                     .descendants()
-                    .filter(|node| node.is_text())
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.is_text())
+                    .flat_map(|node| node.text())
                     .collect::<String>();
                 assert_eq!(text.trim(), expected_text, "{context}: preserve title text");
                 assert!(
@@ -5229,9 +5231,9 @@ fn flowchart_elk_markdown_group_titles_paint_at_the_final_frame_width() {
                 );
                 let rows = label
                     .descendants()
-                    .filter(|node| {
-                        node.has_tag_name("tspan")
-                            && node.attribute("class").is_some_and(|value| {
+                    .reject(|node| {
+                        !node.has_tag_name("tspan")
+                            || !node.attribute("class").is_some_and(|value| {
                                 value
                                     .split_whitespace()
                                     .any(|class| class == "text-outer-tspan")
@@ -5239,8 +5241,8 @@ fn flowchart_elk_markdown_group_titles_paint_at_the_final_frame_width() {
                     })
                     .map(|row| {
                         row.descendants()
-                            .filter(|node| node.is_text())
-                            .filter_map(|node| node.text())
+                            .reject(|node| !node.is_text())
+                            .flat_map(|node| node.text())
                             .collect::<String>()
                     })
                     .collect::<Vec<_>>();
@@ -5329,7 +5331,7 @@ fn duplicate_subgraphs_share_collapsed_metadata_before_and_after_redeclaration()
             let document = roxmltree::Document::parse(&svg).unwrap();
             let groups: Vec<_> = document
                 .descendants()
-                .filter(|node| node.has_tag_name("g") && node.attribute("data-id") == Some("X"))
+                .reject(|node| !node.has_tag_name("g") || node.attribute("data-id") != Some("X"))
                 .collect();
             assert_eq!(groups.len(), 1, "{backend}, between={between}: {svg}");
             assert!(
@@ -5352,8 +5354,8 @@ fn duplicate_subgraphs_share_collapsed_metadata_before_and_after_redeclaration()
             assert_eq!(
                 document
                     .descendants()
-                    .filter(|node| node.has_tag_name("path")
-                        && node.attribute("data-edge") == Some("true"))
+                    .reject(|node| !node.has_tag_name("path")
+                        || node.attribute("data-edge") != Some("true"))
                     .count(),
                 2,
                 "{svg}"
@@ -5494,9 +5496,9 @@ A -->|alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu| B
             .expect("edge label group");
         group
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("tspan")
-                    && node
+            .reject(|node| {
+                !node.has_tag_name("tspan")
+                    || !node
                         .attribute("class")
                         .is_some_and(|class| class.split_ascii_whitespace().any(|c| c == "row"))
             })
@@ -5565,7 +5567,7 @@ fn flowchart_and_swimlane_edge_label_padding_changes_layout_and_terminal_content
             .and_then(|value| value.strip_suffix(')'))
             .expect("translate transform")
             .split([',', ' '])
-            .filter(|value| !value.is_empty())
+            .reject(|value| value.is_empty())
             .map(|value| value.parse::<f64>().expect("numeric translate component"))
             .collect::<Vec<_>>();
         assert_eq!(values.len(), 2, "{transform}");
@@ -5792,7 +5794,7 @@ fn flowchart_and_swimlane_svg_edge_label_padding_preserves_the_inner_content_box
             .and_then(|value| value.strip_suffix(')'))
             .expect("translate transform")
             .split([',', ' '])
-            .filter(|value| !value.is_empty())
+            .reject(|value| value.is_empty())
             .map(|value| value.parse::<f64>().expect("numeric translate component"))
             .collect::<Vec<_>>();
         assert_eq!(values.len(), 2, "{transform}");
@@ -6153,14 +6155,14 @@ fn flowchart_html_misnested_formatting_matches_browser_recovery() {
         .expect("recovered label retains its paragraph wrapper");
     let elements = paragraph
         .children()
-        .filter(|node| node.is_element())
+        .reject(|node| !node.is_element())
         .map(|node| node.tag_name().name())
         .collect::<Vec<_>>();
     assert_eq!(elements, ["b", "i"]);
     assert_eq!(
         paragraph
             .descendants()
-            .filter(|node| node.has_tag_name("i"))
+            .reject(|node| !node.has_tag_name("i"))
             .map(|node| node.text().unwrap_or_default())
             .collect::<Vec<_>>(),
         ["API", " tail"]
@@ -6211,7 +6213,7 @@ fn flowchart_html_image_after_many_tags_matches_case_variants() {
     let document = roxmltree::Document::parse(&mixed).expect("valid SVG with XHTML labels");
     let images = document
         .descendants()
-        .filter(|node| node.has_tag_name("img"))
+        .reject(|node| !node.has_tag_name("img"))
         .collect::<Vec<_>>();
     assert_eq!(images.len(), 1);
     assert_eq!(
@@ -6304,8 +6306,8 @@ Angle["&lt;Less&lt;"]
             })
             .unwrap_or_else(|| panic!("missing node {id}: {svg}"));
         node.descendants()
-            .filter(|node| {
-                node.has_tag_name("tspan") && node.attribute("class") == Some("text-inner-tspan")
+            .reject(|node| {
+                !node.has_tag_name("tspan") || node.attribute("class") != Some("text-inner-tspan")
             })
             .map(|node| node.text().unwrap_or_default().to_string())
             .collect::<Vec<_>>()
@@ -6352,9 +6354,9 @@ flowchart LR
         .expect("edge label group");
     let rows = label
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("tspan")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("tspan")
+                || !node
                     .attribute("class")
                     .is_some_and(|class| class.split_ascii_whitespace().any(|part| part == "row"))
         })
@@ -6908,8 +6910,8 @@ class A hot
     let document = roxmltree::Document::parse(&svg).unwrap();
     let css = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect::<String>();
 
     assert!(
@@ -6937,8 +6939,8 @@ class A hot
     let document = roxmltree::Document::parse(&svg).unwrap();
     let css = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect::<String>();
 
     assert!(
@@ -6982,9 +6984,9 @@ end
             .expect("empty subgraph node");
         let rows = node
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("tspan")
-                    && node.attribute("class").is_some_and(|class| {
+            .reject(|node| {
+                !node.has_tag_name("tspan")
+                    || !node.attribute("class").is_some_and(|class| {
                         class
                             .split_ascii_whitespace()
                             .any(|part| part == "text-outer-tspan")
@@ -6993,15 +6995,15 @@ end
             .count();
         let text = node
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("tspan")
-                    && node.attribute("class").is_some_and(|class| {
+            .reject(|node| {
+                !node.has_tag_name("tspan")
+                    || !node.attribute("class").is_some_and(|class| {
                         class
                             .split_ascii_whitespace()
                             .any(|part| part == "text-inner-tspan")
                     })
             })
-            .filter_map(|node| node.text())
+            .flat_map(|node| node.text())
             .map(str::trim)
             .collect::<Vec<_>>()
             .join(" ");
@@ -7056,9 +7058,9 @@ end
             .expect("ELK cluster label");
         let rows = label
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("tspan")
-                    && node.attribute("class").is_some_and(|class| {
+            .reject(|node| {
+                !node.has_tag_name("tspan")
+                    || !node.attribute("class").is_some_and(|class| {
                         class
                             .split_ascii_whitespace()
                             .any(|part| part == "text-outer-tspan")
@@ -7067,7 +7069,7 @@ end
             .count();
         let text = label
             .descendants()
-            .filter_map(|node| node.text().filter(|_| node.is_text()))
+            .flat_map(|node| node.text().reject(|_| !node.is_text()))
             .collect::<String>();
         (rows, text)
     }
@@ -7225,10 +7227,10 @@ A e2@-->|second owner sentinel| B
     ] {
         let labels = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("g")
-                    && node.attribute("data-id") == Some(edge_id)
-                    && node.attribute("class").is_some_and(|class| {
+            .reject(|node| {
+                !node.has_tag_name("g")
+                    || node.attribute("data-id") != Some(edge_id)
+                    || !node.attribute("class").is_some_and(|class| {
                         class.split_ascii_whitespace().any(|part| part == "label")
                     })
             })
@@ -7236,7 +7238,7 @@ A e2@-->|second owner sentinel| B
         assert_eq!(labels.len(), 1, "edge={edge_id}: {svg}");
         let text = labels[0]
             .descendants()
-            .filter_map(|node| node.text().filter(|_| node.is_text()))
+            .flat_map(|node| node.text().reject(|_| !node.is_text()))
             .collect::<String>();
         assert_eq!(text, expected, "edge={edge_id}: {svg}");
     }
@@ -7270,7 +7272,7 @@ linkStyle 0 font-size:12px,font-style:italic
         .unwrap_or_else(|| panic!("Swimlane edge label group: {svg}"));
     let styles = std::iter::once(label)
         .chain(label.descendants())
-        .filter_map(|node| node.attribute("style"))
+        .flat_map(|node| node.attribute("style"))
         .collect::<Vec<_>>();
 
     assert!(
@@ -7601,12 +7603,12 @@ fn flowchart_docs_math_fixture_renders_supported_ratex_formulas() {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let inline_formula_count = document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("svg")
-                && node
+        .reject(|node| {
+            !node.has_tag_name("svg")
+                || !node
                     .attribute("width")
                     .is_some_and(|value| value.ends_with("em"))
-                && !node
+                || node
                     .ancestors()
                     .any(|ancestor| ancestor.has_tag_name("template"))
         })
@@ -7912,14 +7914,14 @@ fn flowchart_and_swimlane_generic_text_fill_has_typed_terminal_evidence() {
                                     || node.has_tag_name("span"))
                                     && node
                                         .descendants()
-                                        .filter(|child| child.is_text())
-                                        .filter_map(|child| child.text())
+                                        .reject(|child| !child.is_text())
+                                        .flat_map(|child| child.text())
                                         .collect::<String>()
                                         == label
                             })
                             .unwrap_or_else(|| panic!("missing {label}: {}", rendered.svg()));
-                        for terminal in element.descendants().filter(|node| {
-                            node.is_text() && !node.text().unwrap().trim().is_empty()
+                        for terminal in element.descendants().reject(|node| {
+                            !node.is_text() || node.text().unwrap().trim().is_empty()
                         }) {
                             let property = if terminal
                                 .ancestors()
@@ -8557,7 +8559,7 @@ fn flowchart_handdrawn_rounded_rect_honors_radius_and_square_fallback() {
             .expect("hand-drawn shape");
         let paths: Vec<String> = shape
             .descendants()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .map(|node| node.attribute("d").unwrap().to_owned())
             .collect();
         assert!(!paths.is_empty());
@@ -8758,7 +8760,7 @@ fn flowchart_stadium_preserves_measured_nontext_html_label_height() {
                 .expect("stadium path");
             let numbers: Vec<f64> = path
                 .split(|ch: char| ch.is_ascii_alphabetic() || ch == ',' || ch.is_whitespace())
-                .filter(|token| !token.is_empty())
+                .reject(|token| token.is_empty())
                 .map(|token| token.parse().expect("path number"))
                 .collect();
             let ys = numbers.as_chunks::<2>().0.iter().map(|pair| pair[1]);
@@ -8797,7 +8799,7 @@ fn flowchart_elk_line_hops_rewrite_original_dashed_and_authored_masks() {
         let svg = render_flowchart_svg_from_text_with_engine(engine, &source);
         let doc = roxmltree::Document::parse(&svg).unwrap();
         doc.descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .map(|node| PaintedEdge {
                 id: node.attribute("data-id").unwrap().to_owned(),
                 d: node.attribute("d").unwrap().to_owned(),
@@ -8810,7 +8812,7 @@ fn flowchart_elk_line_hops_rewrite_original_dashed_and_authored_masks() {
     let masks = |style: &str| {
         style
             .split(';')
-            .filter_map(|declaration| declaration.trim().strip_prefix("stroke-dasharray:"))
+            .flat_map(|declaration| declaration.trim().strip_prefix("stroke-dasharray:"))
             .map(|value| {
                 value
                     .split_whitespace()
@@ -8917,13 +8919,13 @@ fn flowchart_collapsed_hidden_edges_preserve_visible_self_loop_semantic_owner() 
         let document = roxmltree::Document::parse(&svg).unwrap();
         let edges = document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .collect::<Vec<_>>();
         assert_eq!(edges.len(), if trailing_edge.is_empty() { 1 } else { 2 });
         assert_eq!(
             edges
                 .iter()
-                .filter(|node| node.attribute("data-id") == Some("L_C_C_0"))
+                .reject(|node| node.attribute("data-id") != Some("L_C_C_0"))
                 .count(),
             1
         );

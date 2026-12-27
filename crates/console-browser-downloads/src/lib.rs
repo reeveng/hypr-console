@@ -3,6 +3,7 @@
 //! Trash keeps the file and its metadata together for restore. If a download
 //! directory contains extra user files, trash moves only the selected file.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
@@ -51,7 +52,12 @@ pub struct LocalDownloads {
 
 impl LocalDownloads {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -100,7 +106,7 @@ pub fn folder<Dependency: DownloadServices>() -> impl Effect<PathBuf, io::Error,
   |services: &mut Dependency| {
     let Ok(downloads) = Folder::Downloads.user().run(services.places());
     let directory = downloads
-      .filter(|path| path.is_absolute())
+      .reject(|path| !path.is_absolute())
       .ok_or_else(|| io::Error::other("the Downloads folder is unavailable"))?;
     let root = directory.join("Console Browser");
     filesystem::create_folders(&root).run(services.files())?;
@@ -347,9 +353,9 @@ impl Details {
         "site" => {
           let site: Option<String> = serde_json::from_str(value.get())?;
 
-          details.site = site.filter(|hostname| {
+          details.site = site.reject(|hostname| {
             let Ok(valid) = site_name(hostname);
-            valid.is_some()
+            valid.is_none()
           });
         }
         "saved_at" => {
@@ -462,7 +468,7 @@ fn stored_file(
   files: &mut impl filesystem::FileSystem,
 ) -> io::Result<Option<DownloadFile>> {
   let validated = known_name
-    .filter(|name| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\0']))
+    .reject(|name| name.is_empty() || name.starts_with('.') || name.contains(['/', '\0']))
     .map(MetadataName);
 
   match validated {
@@ -658,6 +664,24 @@ pub fn publish<'download, Dependency: DownloadServices>(
   }
 }
 
+/// Keep the final inode outside the renderer's writable mount. An open
+/// handle to the incoming file must not permit edits after publication.
+fn copy_download(
+  source: File,
+  length: u64,
+  destination: &Path,
+  files: &mut impl filesystem::FileSystem,
+) -> io::Result<()> {
+  use std::io::Read;
+  use std::os::unix::fs::OpenOptionsExt;
+  let mut options = File::options();
+  options.create_new(true).write(true).mode(0o600);
+  let mut output = filesystem::open(destination, &options).run(files)?;
+  let copied = io::copy(&mut source.take(length), &mut output)?;
+  (copied == length).then_some(()).ok_or(io::ErrorKind::UnexpectedEof)?;
+  filesystem::sync_file().run(&mut &output)
+}
+
 fn publish_download(
   staging: &Path,
   id: &Id,
@@ -679,14 +703,15 @@ fn publish_download(
   )?;
 
   match RegularFile::from(metadata.is_file()) {
-    RegularFile::Regular => filesystem::sync_file().run(&mut &file)?,
+    RegularFile::Regular => {}
     RegularFile::Other => {
       return Err(io::Error::other("Chromium download data is not a file"));
     }
   }
 
-  let completed = Staging::beneath(staging, "completed", services.temporary_directories())?;
-  filesystem::rename(&source, completed.0.join(name)).run(services.files())?;
+  let completed = Staging::stage(root, services)?;
+  copy_download(file, metadata.len(), &completed.0.join(name), services.files())?;
+  filesystem::remove_file(&source).run(services.files())?;
 
   match write_details(&completed.0, name, site, completed_at, services.files()) {
     Ok(()) => {}
@@ -874,6 +899,7 @@ mod tests {
     ));
 
     fixture(&source, b"first")?;
+    let mut held = LocalFiles::run(filesystem::open(&source, File::options().write(true)))?;
     LocalDownloads::run(publish(
       &staging.0,
       &id,
@@ -881,6 +907,7 @@ mod tests {
       Some("example.org"),
       UNIX_EPOCH,
     ))?;
+    std::io::Write::write_all(&mut held, b"after")?;
     fixture(&source, b"second")?;
     assert!(matches!(
       LocalDownloads::run(publish(&staging.0, &id, &name, None, UNIX_EPOCH)),
@@ -888,6 +915,8 @@ mod tests {
     ));
     let read = LocalFiles::run(filesystem::read(published.join(&name)))?;
     assert_eq!(read, b"first");
+    let mode = LocalFiles::run(filesystem::link_metadata(published.join(&name)))?;
+    assert_eq!(std::os::unix::fs::MetadataExt::mode(&mode) & 0o177, 0);
     let metadata =
       LocalDownloads::run(|services: &mut LocalDownloads| Details::read(&published, services))?;
     assert_eq!(metadata.site.as_deref(), Some("example.org"));

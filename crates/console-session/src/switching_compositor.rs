@@ -1,11 +1,12 @@
 //! The compositor switch socket belongs to the current graphical login.
 
+use console_core_iteration::reject::*;
 use std::io;
 use std::path::PathBuf;
 
 use console_core_never::Never;
 use console_core_places::Locations;
-use console_operating_system_linux::unix_stream::{Connector, connect};
+use console_operating_system::unix_stream::{Connector, connect};
 
 use crate::Effect;
 
@@ -17,7 +18,7 @@ pub const CONTROL_RECORD: &str = "control";
 pub fn socket<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
   |places: &mut Places| {
     let Ok(value) = places.variable(SOCKET);
-    Ok(value.map(PathBuf::from).filter(|path| path.is_absolute()))
+    Ok(value.map(PathBuf::from).reject(|path| !path.is_absolute()))
   }
 }
 

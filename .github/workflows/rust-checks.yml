@@ -111,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p console-application-calculator-configuration --lib
-          cargo test --locked -p console-core-atomic-writes --lib scoped_tests::
+          cargo test --locked -p console-core-atomic-writes -p console-operating-system-configuration --lib scoped_tests::
           cargo test --locked -p console-operating-system-linux-input --lib
 
       - name: Run scoped retry and Calculator configuration on the native target
@@ -145,7 +145,7 @@ jobs:
           cargo test --locked -p console-panel-service --lib a_partial_panel_request_survives
 
       - name: Test the uinput installer boundary
-        run: cargo test --locked -p console-input-gamepad --lib --bin allow-uinput
+        run: cargo test --locked -p console-input-gamepad --features read --lib --bin allow-uinput
 
       - name: Check crate dependency and command ownership boundaries
         run: |

@@ -44,6 +44,7 @@
 //! nothing, because an hourly walk on a machine that is merely getting full is
 //! a cost paid for a sentence no one has to act on yet.
 
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::collections::BTreeSet;
 
@@ -90,7 +91,7 @@ pub fn words(bytes: u64) -> Result<String, Never> {
 fn where_it_went(went: &[Place]) -> Result<String, Never> {
   let mut biggest: Vec<&Place> = went
     .iter()
-    .filter(|place| place.bytes >= GIGABYTE)
+    .reject(|place| place.bytes < GIGABYTE)
     .collect();
   biggest.sort_by_key(|place| std::cmp::Reverse(place.bytes));
 
@@ -138,9 +139,9 @@ pub fn places_in(said: &str, roots: &[String]) -> Result<Vec<Place>, Never> {
   Ok(
     said
       .lines()
-      .filter_map(|line| line.split_once('\t'))
-      .filter(|(_, at)| !root_paths.contains(at.trim()))
-      .filter_map(|(size, at)| {
+      .flat_map(|line| line.split_once('\t'))
+      .reject(|(_, at)| root_paths.contains(at.trim()))
+      .flat_map(|(size, at)| {
         let bytes = match size.trim().parse::<u64>() {
           Ok(bytes) => bytes,
           Err(_not_a_number) => return None,
@@ -150,7 +151,7 @@ pub fn places_in(said: &str, roots: &[String]) -> Result<Vec<Place>, Never> {
 
         Some((bytes, name))
       })
-      .filter(|(_, name)| !name.starts_with('.'))
+      .reject(|(_, name)| name.starts_with('.'))
       .map(|(bytes, name)| Place {
         name: name.to_string(),
         bytes,
@@ -228,6 +229,7 @@ pub fn on_a_machine_standing(free: u64, went: &[Place]) -> Result<Room, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
 
   type Failure = Box<dyn std::error::Error>;
@@ -317,7 +319,7 @@ mod tests {
   fn only_the_few_worth_naming_are_named() -> Result<(), Failure> {
     let went: Vec<Place> = (1..8u64)
       .map(|which| {
-        let Ok(place) = place(&format!("place{which}"), which.saturating_mul(GIGABYTE));
+        let Ok(place) = place(&format!("place{which}"), which.within_limits_multiply(GIGABYTE));
 
         place
       })

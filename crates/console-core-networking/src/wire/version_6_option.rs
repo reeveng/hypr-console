@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{Error, Result};
 
 use crate::network_byte_order::NetworkEndian;
@@ -489,7 +490,7 @@ impl<'a> Iterator for InternetProtocolVersion6OptionsIterator<'a> {
       Ok(representation) => {
         let Ok(buffer_len) = representation.buffer_len();
 
-        OptionsPosition::Reading(position.saturating_add(buffer_len))
+        OptionsPosition::Reading(position.within_limits_add(buffer_len))
       }
       Err(crate::wire::Error) => OptionsPosition::Failed,
     };
@@ -547,7 +548,7 @@ mod test {
       let Ok(option) = InternetProtocolVersion6Option::new_unchecked(packet);
       assert_eq!(option.check_len(), Ok(()));
 
-      for short in (0..packet.len()).filter_map(|length| packet.get(..length)) {
+      for short in (0..packet.len()).flat_map(|length| packet.get(..length)) {
         let Ok(truncated) = InternetProtocolVersion6Option::new_unchecked(short);
         assert_eq!(truncated.check_len(), Err(Error));
       }

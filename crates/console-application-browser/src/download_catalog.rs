@@ -2,6 +2,8 @@
 //! sidecars are the durable records. A scan constructs a fresh snapshot.
 //! Gregorian eras start on March 1, placing leap day at the end of the year.
 
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -18,14 +20,14 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_state_machine::portable::Effect;
-use console_operating_system_linux::run_shared;
-use console_operating_system_linux::unix_datagram::{
+use console_operating_system::run_shared;
+use console_operating_system::unix_datagram::{
   self, DatagramPair, LocalDatagrams, PairMode, pair,
 };
 use console_program_lifetime::threads::{LocalThreads, let_go, spawn};
 use console_repository::RelativePath;
 
-use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+use console_operating_system::file_changes::notifications;
 
 use crate::downloads::{self, Id, LocalDownloadActions};
 
@@ -41,29 +43,13 @@ pub(crate) struct Record {
 
 impl Record {
   fn read(root: &Path, id: Id, services: &mut impl DownloadServices) -> io::Result<Option<Self>> {
-    let item = {
-      let optional_item = downloads::stored(root, &id).run(services)?;
-
-      match optional_item {
-        Some(matched_item) => matched_item,
-        ::core::option::Option::None => return Ok(None),
-      }
+    let stored = downloads::stored(root, &id).run(services)?;
+    let item = match stored {
+      Some(download) => download,
+      None => return Ok(None),
     };
-
     let filename = item.filename;
-    let mut label = String::new();
-
-    for chunk in filename.as_encoded_bytes().utf8_chunks() {
-      label.push_str(chunk.valid());
-
-      match chunk.invalid() {
-        [_, ..] => label.push('�'),
-        [] => {}
-      }
-    }
-
-    let display_label = label.replace(char::is_control, "�");
-
+    let Ok(display_label) = Self::display_name(&filename);
     Ok(Some(Self {
       id,
       label: display_label,
@@ -75,6 +61,41 @@ impl Record {
       }),
       saved_at: item.saved_at,
     }))
+  }
+
+  fn display_name(filename: &std::ffi::OsStr) -> Result<String, Never> {
+    let mut label = String::new();
+
+    for chunk in filename.as_encoded_bytes().utf8_chunks() {
+      label.push_str(chunk.valid());
+
+      match chunk.invalid() {
+        [_, ..] => label.push('�'),
+        [] => {}
+      }
+    }
+
+    Ok(label.replace(char::is_control, "�"))
+  }
+
+  fn from_entry(
+    root: &Path,
+    item: filesystem::DirectoryEntry,
+    services: &mut impl DownloadServices,
+  ) -> Result<Option<Self>, Never> {
+    let name = item.file_name();
+    let id = match name.to_str().map(Id::parse) {
+      Some(Ok(id)) => id,
+      Some(Err(console_browser_downloads::InvalidId)) | None => return Ok(None),
+    };
+
+    Ok(match Self::read(root, id, services) {
+      Ok(record) => record,
+      Err(fault) => {
+        console_core_logging::debug!("reading download {}: {fault}", item.path().display());
+        None
+      }
+    })
   }
 
   #[must_use]
@@ -92,7 +113,7 @@ impl Record {
     let site_suffixes = self.site.iter().flat_map(|site| {
       site
         .match_indices('.')
-        .filter_map(|(at, _)| site.get(at.saturating_add(1)..))
+        .flat_map(|(at, _)| site.get(at.within_limits_add(1)..))
     });
     let Ok(id_text) = self.id.as_str();
 
@@ -100,7 +121,7 @@ impl Record {
       words
         .chain(site_suffixes)
         .chain([id_text])
-        .filter(|word| !word.is_empty())
+        .reject(|word| word.is_empty())
         .map(str::to_lowercase)
         .collect(),
     )
@@ -109,7 +130,7 @@ impl Record {
 
 #[must_use]
 fn utc_date(seconds: i64) -> core::result::Result<Option<String>, console_core_never::Never> {
-  let shifted = seconds.div_euclid(86_400).saturating_add(719_468);
+  let shifted = seconds.div_euclid(86_400).within_limits_add(719_468);
   let era = shifted.div_euclid(146_097);
   let day_in_era = shifted.rem_euclid(146_097);
   let year_in_era = day_in_era
@@ -171,20 +192,8 @@ impl Catalog {
 
     for entry in dir {
       let item = entry?;
-      let name = item.file_name();
-
-      let id = match name.to_str().map(Id::parse) {
-        Some(Ok(id)) => id,
-        Some(Err(console_browser_downloads::InvalidId)) | None => continue,
-      };
-
-      match Record::read(root, id, services) {
-        Ok(Some(record)) => recent.push(record),
-        Ok(None) => {}
-        Err(fault) => {
-          console_core_logging::debug!("reading download {}: {fault}", item.path().display())
-        }
-      }
+      let Ok(record) = Record::from_entry(root, item, services);
+      recent.extend(record);
     }
 
     recent.sort_unstable_by(|a, b| b.saved_at.cmp(&a.saved_at).then_with(|| a.id.cmp(&b.id)));
@@ -291,20 +300,18 @@ impl Catalog {
     matches: &Matches,
     id: &Id,
   ) -> core::result::Result<Option<u64>, console_core_never::Never> {
-    let index = match ::core::option::Option::<&_>::copied(self.by_id.get(id)) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    let position = self.by_id.get(id).copied();
 
-    Ok(match matches {
-      Matches::All => Some(index),
-      Matches::Found(rows) => match rows.binary_search(&index) {
+    Ok(match (matches, position) {
+      (Matches::All, row) => row,
+      (Matches::Found(rows), Some(row)) => match rows.binary_search(&row) {
         Ok(value) => {
-          let Ok(position) = fixed_index(value);
-          Some(position)
+          let Ok(found) = fixed_index(value);
+          Some(found)
         }
-        ::core::result::Result::Err(_insertion_position) => ::core::option::Option::None,
+        Err(_insertion_position) => None,
       },
+      (Matches::Found(_), None) => None,
     })
   }
 
@@ -317,12 +324,12 @@ impl Catalog {
   }
 
   fn file_with(&self, id: &Id, files: &mut impl FileSystem) -> io::Result<PathBuf> {
-    let record = self
+    let filename = self
       .by_id
       .get(id)
       .and_then(|row| {
         let Ok(slot) = index(*row);
-        self.recent.get(slot)
+        self.recent.get(slot).map(|record| &record.filename)
       })
       .ok_or_else(|| {
         io::Error::new(
@@ -330,24 +337,27 @@ impl Catalog {
           "Download is no longer in the catalog",
         )
       })?;
-    let key = RelativePath::new(id.as_ref())
+    let name = RelativePath::new(Path::new(filename))
       .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
-    let name = RelativePath::new(Path::new(&record.filename))
-      .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
-    let directory = self.root.join(key);
-    let folder = filesystem::link_metadata(&directory).run(files)?;
-
-    let () = (folder.is_dir()).then_some(()).ok_or_else(|| {
-      io::Error::new(
-        io::ErrorKind::NotFound,
-        "Download has moved or been removed",
-      )
-    })?;
-
+    let directory = self.directory_for(id, files)?;
     let path = directory.join(name);
     let file = filesystem::link_metadata(&path).run(files)?;
 
     file.is_file().then_some(path).ok_or_else(|| {
+      io::Error::new(
+        io::ErrorKind::NotFound,
+        "Download has moved or been removed",
+      )
+    })
+  }
+
+  fn directory_for(&self, id: &Id, files: &mut impl FileSystem) -> io::Result<PathBuf> {
+    let key = RelativePath::new(id.as_ref())
+      .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
+    let directory = self.root.join(key);
+    let folder = filesystem::link_metadata(&directory).run(files)?;
+
+    folder.is_dir().then_some(directory).ok_or_else(|| {
       io::Error::new(
         io::ErrorKind::NotFound,
         "Download has moved or been removed",
@@ -425,7 +435,7 @@ impl Scanner {
       receiver: ready,
       sender: completed,
     } = LocalDatagrams::run(pair(PairMode::NonblockingReceiver))?;
-    let watch = match Self::watch(&root) {
+    let watch = match notifications::directory_entries(&root) {
       Ok(watch) => Some(watch),
       Err(fault) => {
         console_core_logging::debug!("watching browser downloads: {fault}");
@@ -447,16 +457,6 @@ impl Scanner {
       ready,
       watch,
     })
-  }
-
-  fn watch(root: &Path) -> io::Result<File> {
-    let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
-    inotify::add_watch(
-      &fd,
-      root,
-      WatchFlags::CREATE | WatchFlags::DELETE | WatchFlags::MOVE,
-    )?;
-    Ok(File::from(fd))
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
@@ -498,9 +498,9 @@ impl Scanner {
       None => return Ok(WatchChange::Unchanged),
     };
 
-    Ok(match rustix::io::read(watch, &mut [0; 8192]) {
-      Ok(0) | Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => WatchChange::Unchanged,
-      Ok(_events) => WatchChange::Pending,
+    Ok(match notifications::entries_changed(watch) {
+      Ok(None) => WatchChange::Unchanged,
+      Ok(Some(())) => WatchChange::Pending,
       Err(fault) => {
         console_core_logging::debug!("reading the downloads folder watch: {fault}");
         self.watch = None;
@@ -514,13 +514,17 @@ impl Scanner {
     |scanner: &mut &'scanner Self| scanner.receive_update()
   }
 
+  fn next_result(&self) -> Result<Option<Update>, Never> {
+    Ok(match self.results.try_recv() {
+      Ok(update) => Some(update),
+      Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
+    })
+  }
+
   fn receive_update(&self) -> Result<Option<Update>, Never> {
     Ok(
       match run_shared(unix_datagram::receive(&mut [0]), &self.ready) {
-        Ok(_notification) => match self.results.try_recv() {
-          Ok(update) => Some(update),
-          Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
-        },
+        Ok(_notification) => return self.next_result(),
         Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
           ::core::cmp::Ordering::Equal => None,
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
@@ -532,37 +536,60 @@ impl Scanner {
   }
 }
 
-fn scan_work(
-  root: &Path,
-  queued: Receiver<Work>,
-  send: SyncSender<Update>,
-  completed: UnixDatagram,
-) -> Result<(), Never> {
-  let finished = iterate((queued, send, completed), |ports| {
-    let (requests, results, notices) = &ports;
-    let work = match requests.recv_timeout(Duration::from_secs(60)) {
-      Ok(work) => work,
-      Err(RecvTimeoutError::Timeout) => return Ok(Step::Again(ports)),
-      Err(RecvTimeoutError::Disconnected) => return Ok(Step::Halt(())),
-    };
-    let update = match work {
-      Work::Refresh => Update::Catalog(LocalDownloads::run(Catalog::scan(root))),
-      Work::File { id, action } => {
+impl Work {
+  fn run(self, root: &Path) -> Result<Update, Never> {
+    Ok(match self {
+      Self::Refresh => Update::Catalog(LocalDownloads::run(Catalog::scan(root))),
+      Self::File { id, action } => {
         let result = action.apply(root, &id);
         Update::File { id, action, result }
       }
-    };
+    })
+  }
+}
 
-    match results.send(update) {
+struct CatalogWorker {
+  requests: Receiver<Work>,
+  results: SyncSender<Update>,
+  notices: UnixDatagram,
+}
+
+impl CatalogWorker {
+  fn next(self, root: &Path) -> Result<Step<Self, ()>, Never> {
+    let work = match self.requests.recv_timeout(Duration::from_secs(60)) {
+      Ok(work) => work,
+      Err(RecvTimeoutError::Timeout) => return Ok(Step::Again(self)),
+      Err(RecvTimeoutError::Disconnected) => return Ok(Step::Halt(())),
+    };
+    let Ok(update) = work.run(root);
+    self.deliver(update)
+  }
+
+  fn deliver(self, update: Update) -> Result<Step<Self, ()>, Never> {
+    match self.results.send(update) {
       Ok(()) => {}
       Err(_caller_closed) => return Ok(Step::Halt(())),
     }
 
-    Ok(match run_shared(unix_datagram::send(&[1]), notices) {
-      Ok(()) => Step::Again(ports),
+    Ok(match run_shared(unix_datagram::send(&[1]), &self.notices) {
+      Ok(()) => Step::Again(self),
       Err(_caller_closed) => Step::Halt(()),
     })
-  });
+  }
+}
+
+fn scan_work(
+  root: &Path,
+  requests: Receiver<Work>,
+  results: SyncSender<Update>,
+  notices: UnixDatagram,
+) -> Result<(), Never> {
+  let worker = CatalogWorker {
+    requests,
+    results,
+    notices,
+  };
+  let finished = iterate(worker, |ports| ports.next(root));
 
   match finished {
     Ok(()) => {}
@@ -616,6 +643,17 @@ mod tests {
       LocalFiles::run(filesystem::create_directory(directory))?;
     }
 
+    add_reports(&first, &second, &legacy)?;
+    let outside = root.join("external-file");
+    fixture(&outside, b"external")?;
+    LocalFiles::run(filesystem::symbolic_link(
+      &outside,
+      first.join("linked-file"),
+    ))?;
+    Ok(first)
+  }
+
+  fn add_reports(first: &Path, second: &Path, legacy: &Path) -> io::Result<()> {
     fixture(first.join("Report.PDF"), b"first")?;
     fixture(second.join("Report.PDF"), b"second")?;
     fixture(legacy.join("older download.txt"), b"legacy")?;
@@ -623,15 +661,7 @@ mod tests {
       first.join(".download.json"),
       br#"{"name":"Report.PDF","site":"files.example.org","saved_at":951782400}"#,
     )?;
-    fixture(second.join(".download.json"), b"corrupt metadata")?;
-    let outside = root.join("external-file");
-    fixture(&outside, b"external")?;
-    LocalFiles::run(filesystem::symbolic_link(
-      &outside,
-      first.join("linked-file"),
-    ))?;
-
-    Ok(first)
+    fixture(second.join(".download.json"), b"corrupt metadata")
   }
 
   fn search_count(catalog: &Catalog, term: &str) -> Result<u64, Never> {
@@ -647,6 +677,12 @@ mod tests {
     let root = temporary.as_ref();
     let first = duplicate_reports(root)?;
     let catalog = LocalDownloads::run(Catalog::scan(root))?;
+    let found = verify_index(&catalog)?;
+    verify_renamed(root, &first, &catalog, found)?;
+    verify_legacy(root)
+  }
+
+  fn verify_index(catalog: &Catalog) -> io::Result<&Id> {
     let Ok(reports) = catalog.search("report pdf");
     let Ok(count) = catalog.count(&reports);
     assert_eq!(count, 2);
@@ -658,25 +694,35 @@ mod tests {
     let position = catalog_position.ok_or_else(|| io::Error::other("missing report position"))?;
     let Ok(found_row) = catalog.row(&reports, position);
     assert_eq!(found_row.map(|row| &row.id), Some(&found.id));
-    let file = LocalFiles::run(catalog.file(&found.id))?;
+    assert_eq!(search_count(catalog, "older txt"), Ok(1));
+    assert_eq!(search_count(catalog, "linked-file"), Ok(0));
+    assert_eq!(search_count(catalog, SECOND), Ok(1));
+
+    verify_contents(catalog, &found.id)?;
+    Ok(&found.id)
+  }
+
+  fn verify_contents(catalog: &Catalog, id: &Id) -> io::Result<()> {
+    let file = LocalFiles::run(catalog.file(id))?;
     let read = LocalFiles::run(filesystem::read(file))?;
     assert_eq!(read, b"first");
-    assert_eq!(search_count(&catalog, "older txt"), Ok(1));
-    assert_eq!(search_count(&catalog, "linked-file"), Ok(0));
-    assert_eq!(search_count(&catalog, SECOND), Ok(1));
+    Ok(())
+  }
 
+  fn verify_renamed(root: &Path, first: &Path, catalog: &Catalog, id: &Id) -> io::Result<()> {
     LocalFiles::run(filesystem::rename(
       first.join("Report.PDF"),
       first.join("Renamed.pdf"),
     ))?;
-    let stale = LocalFiles::run(catalog.file(&found.id));
+    let stale = LocalFiles::run(catalog.file(id));
     assert!(matches!(stale, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
     let rebuilt = LocalDownloads::run(Catalog::scan(root))?;
     assert_eq!(search_count(&rebuilt, "report"), Ok(1));
     assert_eq!(search_count(&rebuilt, "renamed example.org"), Ok(1));
-    let rebuilt_file = LocalFiles::run(rebuilt.file(&found.id))?;
-    let rebuilt_bytes = LocalFiles::run(filesystem::read(rebuilt_file))?;
-    assert_eq!(rebuilt_bytes, b"first");
+    verify_contents(&rebuilt, id)
+  }
+
+  fn verify_legacy(root: &Path) -> io::Result<()> {
     let legacy_id = Id::parse(LEGACY).map_err(io::Error::other)?;
     let locate = downloads::LocalDownloads::run(downloads::locate(root, &legacy_id))?;
     let legacy_bytes = LocalFiles::run(filesystem::read(locate))?;
@@ -684,29 +730,42 @@ mod tests {
     Ok(())
   }
 
+  fn add_download(at: &Path, contents: &[u8], metadata: &[u8]) -> io::Result<()> {
+    LocalFiles::run(filesystem::create_directory(at))?;
+    fixture(at.join("report.pdf"), contents)?;
+    fixture(at.join(".download.json"), metadata)
+  }
+
+  fn loaded_view(root: &Path) -> io::Result<crate::download_view::View> {
+    let mut view = crate::download_view::View::default();
+    let Ok(()) = view.open();
+    let scan = LocalDownloads::run(Catalog::scan(root))?;
+    let Ok(()) = view.replace(scan);
+    Ok(view)
+  }
+
   #[test]
   fn a_click_still_selects_the_drawn_id_after_a_catalog_refresh()
   -> Result<(), Box<dyn std::error::Error>> {
+    let temporary = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      Staging::temporary("download-catalog-click"),
+    )?;
+    let root = temporary.as_ref();
+    add_download(&root.join(FIRST), b"first", br#"{"saved_at":1}"#)?;
+    let mut view = loaded_view(root)?;
+    refresh_while_visible(root, &mut view)
+  }
+
+  fn refresh_while_visible(
+    root: &Path,
+    view: &mut crate::download_view::View,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::download_view::Action;
     use console_core_color::palette;
     use console_core_fonts::TextStyle;
     use console_core_geometry::{Point, Size};
     use console_panel_user_interface::ui::painting::Frame;
 
-    use crate::download_view::{Action, View};
-
-    let temporary = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      Staging::temporary("download-catalog-click"),
-    )?;
-    let root = temporary.as_ref();
-    let first = root.join(FIRST);
-    LocalFiles::run(filesystem::create_directory(&first))?;
-    fixture(first.join("report.pdf"), b"first")?;
-    fixture(first.join(".download.json"), br#"{"saved_at":1}"#)?;
-
-    let mut view = View::default();
-    let Ok(()) = view.open();
-    let scan = LocalDownloads::run(Catalog::scan(root))?;
-    let Ok(()) = view.replace(scan);
     let Ok(shipped) = palette::read(include_str!(
       "../../../files/usr/local/lib/console/palette.sh"
     ));
@@ -725,10 +784,7 @@ mod tests {
     let mut pixels = vec![0; length.min(const { 1024 * 1024 })];
     view.paint(&mut pixels, frame, &colors, &font)?;
 
-    let second = root.join(SECOND);
-    LocalFiles::run(filesystem::create_directory(&second))?;
-    fixture(second.join("report.pdf"), b"second")?;
-    fixture(second.join(".download.json"), br#"{"saved_at":2}"#)?;
+    add_download(&root.join(SECOND), b"second", br#"{"saved_at":2}"#)?;
     let catalog_scan = LocalDownloads::run(Catalog::scan(root))?;
     let Ok(()) = view.replace(catalog_scan);
 
@@ -736,7 +792,9 @@ mod tests {
     let menu = Point { x: 604, y: 140 };
     let trash = Point { x: 550, y: 225 };
     let Ok(selected) = view.click(point);
-    assert!(matches!(selected, Action::Open(id) if id.as_str() == Ok(FIRST)));
+    assert!(
+      matches!(selected, Action::Open(crate::download_view::Target::File(id)) if id.as_str() == Ok(FIRST))
+    );
     let Ok(open_menu) = view.click(menu);
     assert!(matches!(open_menu, Action::Handled));
     let Ok(reveal) = view.key(console_input_key_symbols::Keysym::Return, 0);
@@ -753,7 +811,9 @@ mod tests {
       matches!(removed, Action::File { id, action: FileAction::Trash } if id.as_str() == Ok(FIRST))
     );
     let Ok(new_choice) = view.click(point);
-    assert!(matches!(new_choice, Action::Open(id) if id.as_str() == Ok(SECOND)));
+    assert!(
+      matches!(new_choice, Action::Open(crate::download_view::Target::File(id)) if id.as_str() == Ok(SECOND))
+    );
     Ok(())
   }
 }

@@ -10,10 +10,10 @@ use console_core_internal_programs::{
 };
 use console_core_never::Never;
 use console_core_time::Duration;
-use console_operating_system_linux::program_runtime::commands::{
+use console_operating_system::program_runtime::commands::{
   CaptureBudget, capture_command, command_status,
 };
-use console_operating_system_linux::{Effect, screen_capture};
+use console_operating_system::{Effect, screen_capture};
 use console_program_lifetime::{Detached, LocalChildren, let_go, threads};
 
 const OCR_LANGUAGES: &str = "eng+nld+fra";
@@ -238,7 +238,7 @@ pub(super) fn notify<Host: Services>(message: &str) -> impl Effect<(), Never, Ho
 }
 
 fn notify_with(message: &str, host: &mut impl Services) -> Result<(), Never> {
-  let options = console_notifications::delivery::Options {
+  let options = console_notifications_client::delivery::Options {
     app_name: Some("Console"),
     expire_ms: Some(2500),
     ..Default::default()

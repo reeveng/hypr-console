@@ -1,5 +1,6 @@
 //! Movie headers provide the sample clock; the iTunes item list provides tags and covers.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
@@ -25,7 +26,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   let Ok(length) = source.length();
   let mut movie = None;
 
-  for _box in 0..length.wrapping_div(8).saturating_add(1) {
+  for _box in 0..length.wrapping_div(8).within_limits_add(1) {
     let start = source.at()?;
 
     let value_1 = source.left()?;
@@ -40,7 +41,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
       Ok(width) => fitted::<_, u64>(width),
       Err(_invalid_header) => return Err(ParseError::Parse(Malformed::Atom)),
     };
-    let rest = source.exact(required.saturating_sub(8))?;
+    let rest = source.exact(required.within_limits_subtract(8))?;
 
     header.extend(rest);
 
@@ -60,8 +61,8 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
       [b'm', b'o', b'o', b'v'] => {
         let value_3 = source.exact(
           end_2
-            .saturating_sub(start)
-            .saturating_sub(header_2.header_len),
+            .within_limits_subtract(start)
+            .within_limits_subtract(header_2.header_len),
         )?;
 
         movie = Some(value_3)
@@ -234,7 +235,7 @@ fn cover_type(kind: u32, content: &[u8]) -> Result<PictureMime, Never> {
 }
 
 fn add_genre(tag: &mut Tag, number: u8) -> Result<(), Never> {
-  let Ok(name) = crate::id3v1::genre_name(number.saturating_sub(1));
+  let Ok(name) = crate::id3v1::genre_name(number.within_limits_subtract(1));
 
   match (number, name) {
     (1.., Some(genre)) => tag.push_text(crate::ItemKey::Genre, genre.to_string()),

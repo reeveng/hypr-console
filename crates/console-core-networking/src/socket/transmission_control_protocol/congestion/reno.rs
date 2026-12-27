@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::{socket::transmission_control_protocol::RoundTripTimeEstimator, time::Instant};
 
 use super::Controller;
@@ -64,14 +65,14 @@ impl Controller for Reno {
     let inc = match self.cwnd.cmp(&self.ssthresh) {
       core::cmp::Ordering::Less => len.min(self.mss),
       core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-        match self.mss.saturating_mul(self.mss).checked_div(self.cwnd) {
+        match self.mss.within_limits_multiply(self.mss).checked_div(self.cwnd) {
           Some(increment) => increment.max(1),
           None => self.mss,
         }
       }
     };
 
-    self.cwnd = self.cwnd.saturating_add(inc).min(self.rwnd).max(self.mss);
+    self.cwnd = self.cwnd.within_limits_add(inc).min(self.rwnd).max(self.mss);
     Ok(())
   }
 
@@ -82,7 +83,7 @@ impl Controller for Reno {
   ) -> core::result::Result<(), console_core_never::Never> {
     match self.recovery {
       Recovery::Fast => {
-        self.cwnd = self.cwnd.saturating_add(len).min(self.rwnd).max(self.mss);
+        self.cwnd = self.cwnd.within_limits_add(len).min(self.rwnd).max(self.mss);
       }
       Recovery::Normal | Recovery::Timeout => {}
     }
@@ -101,7 +102,7 @@ impl Controller for Reno {
         self.cwnd = self
           .ssthresh
           .min(self.rwnd)
-          .saturating_add(self.mss.wrapping_mul(3));
+          .within_limits_add(self.mss.wrapping_mul(3));
 
         self.recovery = Recovery::Fast;
       }

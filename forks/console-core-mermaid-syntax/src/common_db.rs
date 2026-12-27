@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::MermaidConfig;
 #[cfg(any(
     feature = "diagram-cynefin",
@@ -69,7 +70,7 @@ fn nonempty_last(facts: &LangiumCommonFacts, field: LangiumCommonField) -> Optio
     facts
         .last(field)
         .map(|fact| fact.value.clone())
-        .filter(|value| !value.is_empty())
+        .reject(|value| value.is_empty())
 }
 
 #[must_use]

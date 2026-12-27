@@ -36,6 +36,5 @@
 pub mod agent;
 pub mod calls;
 pub mod cards;
-pub mod command;
 pub mod errors;
 pub mod introduction;

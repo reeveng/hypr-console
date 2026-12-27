@@ -12,7 +12,6 @@ use std::os::fd::{AsFd, BorrowedFd};
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
 use console_core_never::Never;
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 
 pub const REQUEST_BYTES: u32 = 32;
 pub const REPLY_BYTES: u32 = 8_192;
@@ -30,8 +29,7 @@ pub struct Reader<R> {
 
 impl<R: Read + AsFd> Reader<R> {
   pub fn new(pipe: R, limit: u32) -> io::Result<Self> {
-    let flags = fcntl_getfl(&pipe)?;
-    fcntl_setfl(&pipe, flags | OFlags::NONBLOCK)?;
+    console_operating_system_descriptors::nonblocking(&pipe)?;
     let Ok(frame) = Line::new(limit, LineEnding::Required);
 
     Ok(Self {
@@ -41,9 +39,9 @@ impl<R: Read + AsFd> Reader<R> {
   }
 
   pub fn buffered(&self) -> Result<Buffered, Never> {
-    Ok(match Emptiness::from(self.input.buffer().is_empty()) {
-      Emptiness::Empty => Buffered::Empty,
-      Emptiness::Nonempty => Buffered::Ready,
+    Ok(match self.input.buffer() {
+      [] => Buffered::Empty,
+      [_, ..] => Buffered::Ready,
     })
   }
 
@@ -95,6 +93,7 @@ impl<R: Read + AsFd> AsFd for Reader<R> {
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum FromGreeter {
+  Ready,
   Login(String),
   Fingerprint,
   Terminal,
@@ -103,6 +102,7 @@ pub enum FromGreeter {
 impl std::fmt::Debug for FromGreeter {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
+      FromGreeter::Ready => write!(to, "Ready"),
       FromGreeter::Login(_) => write!(to, "Login(..)"),
       FromGreeter::Fingerprint => write!(to, "Fingerprint"),
       FromGreeter::Terminal => write!(to, "Terminal"),
@@ -130,6 +130,7 @@ impl From<crate::fingerprint::Event> for ToGreeter {
 }
 
 const LOGIN: &str = "login";
+const READY: &str = "ready";
 const FINGERPRINT: &str = "fingerprint";
 const FINGERPRINT_AVAILABLE: &str = "fingerprint-available";
 const FINGERPRINT_FAILED: &str = "fingerprint-failed";
@@ -169,6 +170,7 @@ pub fn from_greeter(line: &str) -> Result<Option<FromGreeter>, Never> {
         LoginText::Invalid => None,
       }
     }
+    (READY, None) => Some(FromGreeter::Ready),
     (FINGERPRINT, None) => Some(FromGreeter::Fingerprint),
     (TERMINAL, None) => Some(FromGreeter::Terminal),
     _ => None,
@@ -194,6 +196,7 @@ pub fn to_greeter(line: &str) -> Result<Option<ToGreeter>, Never> {
 
 pub fn line_from_greeter(message: &FromGreeter) -> Result<String, Never> {
   Ok(match message {
+    FromGreeter::Ready => format!("{READY}\n"),
     FromGreeter::Login(secret) => format!("{LOGIN} {secret}\n"),
     FromGreeter::Fingerprint => format!("{FINGERPRINT}\n"),
     FromGreeter::Terminal => format!("{TERMINAL}\n"),
@@ -212,20 +215,6 @@ pub fn line_to_greeter(message: &ToGreeter) -> Result<String, Never> {
   })
 }
 
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -233,7 +222,7 @@ mod tests {
 
   #[test]
   fn a_partial_greeter_request_survives_an_empty_poll_turn() -> io::Result<()> {
-    let (from_greeter, to_window) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+    let (from_greeter, to_window) = console_operating_system_descriptors::transfer_pipe()?;
     let mut reader = Reader::new(std::fs::File::from(from_greeter), REQUEST_BYTES)?;
     let mut writer = std::fs::File::from(to_window);
 
@@ -257,6 +246,7 @@ mod tests {
   #[test]
   fn every_line_reads_back_as_what_was_written() {
     let from = [
+      FromGreeter::Ready,
       FromGreeter::Login("tat".to_string()),
       FromGreeter::Fingerprint,
       FromGreeter::Terminal,

@@ -14,7 +14,7 @@ setup probes and timings concurrent with builds are excluded.
 
 ## Repeatable comparison
 
-The [Rust runner](../crates/console-compositor-service-wayland/README.md#comparing-two-console-builds)
+The [Rust runner](../crates/console-compositor-wayland-service/README.md#comparing-two-console-builds)
 used the same Wayland client for both builds on private sockets. It pinned
 the workloads to logical CPUs 4 and 6, discarded one warmup pair and
 alternated the order over 36 pairs. Each throughput run used 4,096

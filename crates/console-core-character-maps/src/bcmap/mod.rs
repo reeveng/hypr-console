@@ -9,6 +9,7 @@
 //! A cmap that names another with `usecmap` is read as its own file and the
 //! name is handed back, so no file reads another from inside itself.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
 
 mod embedded;
@@ -111,7 +112,7 @@ impl Cursor {
       None => start,
     };
 
-    self.next_start = end.saturating_add(1);
+    self.next_start = end.within_limits_add(1);
 
     Ok((start, end))
   }
@@ -297,7 +298,7 @@ impl Reading {
 
       previous = Some(Previous {
         cid,
-        length: end.saturating_sub(start),
+        length: end.within_limits_subtract(start),
       });
     }
 

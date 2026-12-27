@@ -1,5 +1,6 @@
 #![cfg(feature = "svg")]
 
+use console_core_iteration::reject::*;
 use merman::svg::{
     DeterministicTextMeasurer, SvgPipeline, SvgRenderOptions,
     foreign_object_label_fallback_svg_text,
@@ -59,7 +60,7 @@ fn fallback_text_style(svg: &str, label: &str) -> String {
     let document = roxmltree::Document::parse(svg).expect("resvg-safe output should be XML");
     for instance in document
         .descendants()
-        .filter(|node| node.attribute("data-merman-foreignobject") == Some("fallback"))
+        .reject(|node| node.attribute("data-merman-foreignobject") != Some("fallback"))
     {
         let content = fallback_content(instance);
         if let Some(text) = content.descendants().find(|node| {
@@ -577,7 +578,7 @@ fn discretionary_hyphen_survives_usvg_glyph_conversion() {
         })
     }
     let measurer = DeterministicTextMeasurer::default().with_width_callback(|text, _| {
-        text.chars().filter(|ch| *ch != '\u{00ad}').count() as f64 * 10.0
+        text.chars().reject(|ch| *ch == '\u{00ad}').count() as f64 * 10.0
     });
     let source = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"48\"><foreignObject width=\"60\" height=\"48\"><div style=\"white-space:break-spaces;width:60px\">alpha\u{00ad}beta</div></foreignObject></svg>";
     let svg = foreign_object_label_fallback_svg_text(source, measurer.as_ref());

@@ -8,10 +8,9 @@ use std::path::Path;
 use std::process::{Command, ExitStatus};
 
 use console_core_processes::pipe::TimedPipe;
-use console_operating_system_process_supervision_local::{
-  BoundToParent, alongside, interrupt_and_wait,
+use console_operating_system::program_lifetime::{
+  BoundToParent, alongside, terminate_and_wait,
 };
-use rustix::process::Signal;
 
 use super::{LocalAudio, Output, media_properties, playback, recording};
 use crate::{Effect, Pcm};
@@ -55,16 +54,14 @@ impl AttachedAudio for LocalAudio {
     mut recorder: BoundToParent,
     wait: Duration,
   ) -> io::Result<ExitStatus> {
-    console_operating_system_process_supervision_local::LocalSignals::run(
-      recorder.interrupt_and_wait(Signal::INT, wait),
+    console_operating_system::program_lifetime::LocalSignals::run(
+      recorder.terminate_and_wait(wait),
     )
   }
 
   fn finish_independent(&mut self, process: BorrowedFd<'_>, wait: Duration) -> io::Result<()> {
-    console_operating_system_process_supervision_local::LocalSignals::run(interrupt_and_wait(
-      process,
-      Signal::INT,
-      wait,
+    console_operating_system::program_lifetime::LocalSignals::run(terminate_and_wait(
+      process, wait,
     ))
   }
 }

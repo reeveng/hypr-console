@@ -1,5 +1,8 @@
 //! The single-line editor shared by panels and application toolbars.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_color::palette::Wearing;
 use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Size};
@@ -282,7 +285,7 @@ impl Line {
   fn at(&self, width: u32) -> Result<Point<i32>, Never> {
     let Ok(offset) = fitted::<u32, i32>(width);
     Ok(Point {
-      x: self.origin.x.saturating_add(offset),
+      x: self.origin.x.within_limits_add(offset),
       y: self.origin.y,
     })
   }
@@ -292,7 +295,7 @@ impl Field<'_> {
   pub fn caret_at(&self, said: &str, point: Point<i32>) -> Result<u32, Never> {
     let Ok(line) = self.layout();
     let Ok(font) = TextStyle::Body.font();
-    let x = point.x.saturating_sub(line.origin.x).max(0).unsigned_abs();
+    let x = point.x.within_limits_subtract(line.origin.x).max(0).unsigned_abs();
     area::caret_position(said, &font, Weight::Plain, x)
   }
 
@@ -302,7 +305,7 @@ impl Field<'_> {
     let Ok((_, badge)) = self.shortcut.badge();
     let line = Area {
       origin: Point {
-        x: self.area.origin.x.saturating_add(PADDING),
+        x: self.area.origin.x.within_limits_add(PADDING),
         y: self.area.origin.y,
       },
       size: Size {
@@ -310,9 +313,9 @@ impl Field<'_> {
           .area
           .size
           .width
-          .saturating_sub(PADDING.saturating_mul(2))
-          .saturating_sub(self.trailing)
-          .saturating_sub(badge)
+          .within_limits_subtract(PADDING.within_limits_multiply(2))
+          .within_limits_subtract(self.trailing)
+          .within_limits_subtract(badge)
           .max(0),
         height: self.area.size.height,
       },
@@ -325,16 +328,16 @@ impl Field<'_> {
       Editing::Active { caret: None, .. } | Editing::Inactive | Editing::Selected => 0,
     };
     let overflow =
-      caret.saturating_sub(line.size.width.unsigned_abs().saturating_sub(CARET_WIDTH));
+      caret.within_limits_subtract(line.size.width.unsigned_abs().within_limits_subtract(CARET_WIDTH));
     let Ok(shift) = fitted::<u32, i32>(overflow);
     Ok(Line {
       area: line,
       origin: Point {
-        x: line.origin.x.saturating_sub(shift),
+        x: line.origin.x.within_limits_subtract(shift),
         y: line
           .origin
           .y
-          .saturating_add(line.size.height.saturating_sub(height).saturating_div(2)),
+          .within_limits_add(line.size.height.within_limits_subtract(height).within_limits_divide(2)),
       },
       height: metrics.height,
     })
@@ -412,7 +415,7 @@ impl Field<'_> {
         shapes.push(Shape::Panel(Panel {
           at,
           size: Size {
-            width: end.saturating_sub(start),
+            width: end.within_limits_subtract(start),
             height: line.height,
           },
           round: Round(2),
@@ -442,12 +445,12 @@ impl Field<'_> {
         let Ok(height) = fitted::<u32, i32>(line.height);
         let at = Point {
           x: from.x,
-          y: from.y.saturating_add(height),
+          y: from.y.within_limits_add(height),
         };
         shapes.push(Shape::Panel(Panel {
           at,
           size: Size {
-            width: end.saturating_sub(start),
+            width: end.within_limits_subtract(start),
             height: 2,
           },
           round: Round(0),
@@ -486,16 +489,16 @@ impl Field<'_> {
     let height = 26_i32.min(self.area.size.height);
     let at = Point {
       x: right
-        .saturating_sub(self.trailing)
-        .saturating_sub(gap)
-        .saturating_sub(badge_width),
-      y: self.area.origin.y.saturating_add(
+        .within_limits_subtract(self.trailing)
+        .within_limits_subtract(gap)
+        .within_limits_subtract(badge_width),
+      y: self.area.origin.y.within_limits_add(
         self
           .area
           .size
           .height
-          .saturating_sub(height)
-          .saturating_div(2),
+          .within_limits_subtract(height)
+          .within_limits_divide(2),
       ),
     };
 
@@ -524,12 +527,12 @@ impl Field<'_> {
       },
       &font,
     );
-    let Ok(x) = fitted::<u32, i32>(size.width.saturating_sub(metrics.width).saturating_div(2));
-    let Ok(y) = fitted::<u32, i32>(size.height.saturating_sub(metrics.height).saturating_div(2));
+    let Ok(x) = fitted::<u32, i32>(size.width.within_limits_subtract(metrics.width).within_limits_divide(2));
+    let Ok(y) = fitted::<u32, i32>(size.height.within_limits_subtract(metrics.height).within_limits_divide(2));
     shapes.push(Shape::Text(Text {
       at: Point {
-        x: at.x.saturating_add(x),
-        y: at.y.saturating_add(y),
+        x: at.x.within_limits_add(x),
+        y: at.y.within_limits_add(y),
       },
       width: size.width,
       said: label.to_owned(),

@@ -12,6 +12,7 @@
 //! along every `mod` it declares, to the file that declaration means. What is
 //! left under `src/` afterwards is a file nobody compiles.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -80,8 +81,8 @@ fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
   Ok(
     found
       .into_iter()
-      .filter(|path| {
-        console_core_atomic_writes::LocalFiles::run(
+      .reject(|path| {
+        !console_core_atomic_writes::LocalFiles::run(
           console_core_atomic_writes::filesystem::metadata(path),
         )
         .is_ok_and(|metadata| metadata.is_file())
@@ -199,8 +200,8 @@ fn children(file: &Path, roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
   Ok(
     found
       .into_iter()
-      .filter(|candidate| {
-        console_core_atomic_writes::LocalFiles::run(
+      .reject(|candidate| {
+        !console_core_atomic_writes::LocalFiles::run(
           console_core_atomic_writes::filesystem::metadata(candidate),
         )
         .is_ok_and(|metadata| metadata.is_file())
@@ -300,7 +301,7 @@ fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
   );
   let missing: Vec<PathBuf> = found
     .into_iter()
-    .filter(|file| !reached.contains(file))
+    .reject(|file| reached.contains(file))
     .collect();
 
   assert_eq!(missing, vec![here.join("src/forgotten.rs")]);

@@ -59,7 +59,7 @@ pub fn page_with<P: crate::PowerSettings>(title: &str) -> Result<Page, Never> {
   let Ok(page) = previewed(title, battery_controls::<P>);
   page.with_subscription(
     console_program_contract::EventGroup::Battery,
-    console_events::again::always,
+    console_events_client::again::always,
   )
 }
 

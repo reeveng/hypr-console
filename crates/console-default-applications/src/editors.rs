@@ -2,6 +2,7 @@
 //!
 //! Krita also advertises formats through separate desktop entries for its import filters.
 
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_applications::DesktopFiles;
@@ -55,8 +56,6 @@ impl From<bool> for Support {
 
 impl Kind {
   pub fn of(mime: &MimeType) -> Result<Option<Self>, Never> {
-    let Ok((family, subtype)) = mime.parts();
-
     Ok(match mime.as_ref() {
       "text/html" | "application/xhtml+xml" => Some(Self::WebPages),
       "application/x-krita" | "application/x-photoshop" | "application/x-gimp-image" => {
@@ -70,7 +69,14 @@ impl Kind {
       | "application/xml"
       | "application/yaml"
       | "application/x-shellscript" => Some(Self::Text),
-      _ => match (
+      _ => return Self::by_family(mime),
+    })
+  }
+
+  fn by_family(mime: &MimeType) -> Result<Option<Self>, Never> {
+    let Ok((family, subtype)) = mime.parts();
+    Ok(
+      match (
         family == "image",
         family == "text" || subtype.ends_with("+json") || subtype.ends_with("+xml"),
       ) {
@@ -78,7 +84,7 @@ impl Kind {
         (false, true) => Some(Self::Text),
         (false, false) => None,
       },
-    })
+    )
   }
 
   fn key(self) -> Result<&'static str, Never> {
@@ -119,7 +125,7 @@ impl Kind {
     let shipped = self.shipped()?;
 
     Ok([saved, Some(shipped)].into_iter().flatten().find_map(|id| {
-      applications.iter().filter(|app| app.id == id).find(|app| {
+      applications.iter().reject(|app| app.id != id).find(|app| {
         let Ok(support) = app.edits(self, mime);
 
         support == Support::Yes
@@ -184,31 +190,45 @@ impl Application {
       Some(id) => id,
       None => return Ok(None),
     };
-    let entry = DesktopEntry::read(held)?;
-    let worth = entry.worth()?;
-
-    match worth {
-      Worth::Drawing => {}
-      Worth::Skipping => return Ok(None),
-    }
-
-    let name = entry.says()?;
-    let says = match name {
-      Some(says) => says,
-      None => return Ok(None),
+    let Ok(entry) = DesktopEntry::read(held);
+    let Ok(worth) = entry.worth();
+    let Ok(name) = entry.says();
+    let says = match (worth, name) {
+      (Worth::Drawing, Some(label)) => label.to_owned(),
+      (Worth::Skipping, _) | (Worth::Drawing, None) => return Ok(None),
     };
-    let opens = entry.opens()?;
-    let launchable = match (entry.command, entry.try_exec) {
-      (None | Some(""), _) => Installed::No,
+    let Ok(opens) = entry.opens();
+    let Ok(launchable) = Self::launchable(&entry, programs);
+    let Ok(window_classes) = Self::entry_classes(id, &entry, launchable);
+    Ok(Some(Self {
+      id: id.to_owned(),
+      says,
+      path: path.to_path_buf(),
+      opens,
+      categories: String::from_iter(entry.categories),
+      launchable,
+      window_classes,
+    }))
+  }
+
+  fn launchable(
+    entry: &DesktopEntry<'_>,
+    programs: &mut impl Programs,
+  ) -> Result<Installed, Never> {
+    match (entry.command, entry.try_exec) {
+      (None | Some(""), _) => Ok(Installed::No),
       (Some(_), Some(program)) => {
-        let Ok(available) = console_core_external_programs::installed(program).run(programs);
-
-        available
+        console_core_external_programs::installed(program).run(programs)
       }
-      (Some(_), None) => Installed::Yes,
-    };
-    let mut window_classes = Vec::new();
+      (Some(_), None) => Ok(Installed::Yes),
+    }
+  }
 
+  fn entry_classes(
+    id: &str,
+    entry: &DesktopEntry<'_>,
+    launchable: Installed,
+  ) -> Result<Vec<String>, Never> {
     let uses_entry = launchable == Installed::Yes
       && !entry
         .terminal
@@ -216,40 +236,20 @@ impl Application {
 
     match WindowClassSource::from(uses_entry) {
       WindowClassSource::DesktopEntry => {
-        match id.strip_suffix(".desktop") {
-          Some(class) => {
-            window_classes.push(class.to_owned());
-          }
-          ::core::option::Option::None => {}
-        }
-
-        let startup_class = entry.startup_wm_class.filter(|class| {
-          !class.is_empty()
-            && !window_classes
-              .iter()
-              .any(|known_class| known_class == class)
-        });
-
-        match startup_class {
-          Some(class) => window_classes.push(class.to_owned()),
-          None => {}
-        }
+        let class = id.strip_suffix(".desktop");
+        let startup = entry
+          .startup_wm_class
+          .reject(|name| name.is_empty() || Some(*name) == class);
+        Ok(
+          class
+            .into_iter()
+            .chain(startup)
+            .map(str::to_owned)
+            .collect(),
+        )
       }
-      WindowClassSource::None => {}
+      WindowClassSource::None => Ok(Vec::new()),
     }
-
-    Ok(Some(Self {
-      id: id.to_string(),
-      says: says.to_string(),
-      path: path.to_path_buf(),
-      opens,
-      categories: match entry.categories {
-        Some(categories) => categories.to_string(),
-        None => String::new(),
-      },
-      launchable,
-      window_classes,
-    }))
   }
 
   #[must_use]
@@ -268,31 +268,38 @@ impl Application {
     }
 
     let Ok(opens) = self.opens(mime);
-    let categories = || self.categories.split(';');
 
-    let suitable = match kind {
-      Kind::Pictures => {
-        (self.id == KRITA && KRITA_PICTURES.contains(&mime.as_ref()))
-          || (opens == Support::Yes
-            && categories().any(|category| {
-              matches!(
-                category,
-                "RasterGraphics" | "VectorGraphics" | "Photography"
-              )
-            })
-            && !categories().any(|category| category == "Viewer"))
-      }
-      Kind::WebPages | Kind::Text => {
-        categories().any(|category| matches!(category, "TextEditor" | "IDE"))
-          && (opens == Support::Yes
-            || self
-              .opens
-              .iter()
-              .any(|claim| *claim == MimeType::PLAIN_TEXT || *claim == MimeType::TEXT_WILDCARD))
-      }
-    };
+    match kind {
+      Kind::Pictures => self.edits_picture(mime, opens),
+      Kind::WebPages | Kind::Text => self.edits_text(opens),
+    }
+  }
 
-    Ok(Support::from(suitable))
+  fn edits_picture(&self, mime: &MimeType, opens: Support) -> Result<Support, Never> {
+    let krita = self.id == KRITA && KRITA_PICTURES.contains(&mime.as_ref());
+    let mut categories = self.categories.split(';');
+    let graphics = categories.clone().any(|category| {
+      matches!(
+        category,
+        "RasterGraphics" | "VectorGraphics" | "Photography"
+      )
+    });
+    let viewer = categories.any(|category| category == "Viewer");
+    Ok(Support::from(
+      krita || (opens == Support::Yes && graphics && !viewer),
+    ))
+  }
+
+  fn edits_text(&self, opens: Support) -> Result<Support, Never> {
+    let editor = self
+      .categories
+      .split(';')
+      .any(|entry| matches!(entry, "TextEditor" | "IDE"));
+    let plain = self
+      .opens
+      .iter()
+      .any(|claim| *claim == MimeType::PLAIN_TEXT || *claim == MimeType::TEXT_WILDCARD);
+    Ok(Support::from(editor && (opens == Support::Yes || plain)))
   }
 }
 
@@ -344,10 +351,10 @@ fn choices_with(
   Ok(
     applications
       .into_iter()
-      .filter(|app| {
+      .reject(|app| {
         let Ok(support) = app.edits(kind, mime);
 
-        support == Support::Yes
+        support != Support::Yes
       })
       .collect(),
   )

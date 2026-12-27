@@ -1,5 +1,6 @@
 //! Table layout arithmetic saturates counts at the bounds of the file-position type.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{Ends, fitted};
 
@@ -22,7 +23,7 @@ where
   let Ok(left_2) = to_u64(left);
   let Ok(right_2) = to_u64(right);
 
-  Ok(left_2.saturating_sub(right_2))
+  Ok(left_2.within_limits_subtract(right_2))
 }
 
 pub(crate) fn add<T: Ends + PartialOrd + Copy, U: Ends + PartialOrd + Copy>(
@@ -35,7 +36,7 @@ where
   let Ok(left_2) = to_u64(left);
   let Ok(right_2) = to_u64(right);
 
-  Ok(left_2.saturating_add(right_2))
+  Ok(left_2.within_limits_add(right_2))
 }
 
 #[cfg(feature = "ift")]
@@ -45,7 +46,7 @@ where
 {
   let Ok(maximum_2) = to_u64(maximum);
 
-  Ok(maximum_2.saturating_add(1).div_ceil(8))
+  Ok(maximum_2.within_limits_add(1).div_ceil(8))
 }
 
 pub(crate) fn add_multiply<
@@ -63,7 +64,7 @@ where
   let Ok(sum) = add(first, second);
   let Ok(factor_2) = to_u64(factor);
 
-  Ok(sum.saturating_mul(factor_2))
+  Ok(sum.within_limits_multiply(factor_2))
 }
 
 #[cfg(feature = "ift")]
@@ -83,7 +84,7 @@ where
   let Ok(second_2) = to_u64(second);
   let Ok(added_2) = to_u64(added);
 
-  Ok(first_2.saturating_mul(second_2).saturating_add(added_2))
+  Ok(first_2.within_limits_multiply(second_2).within_limits_add(added_2))
 }
 
 pub(crate) fn half<T: Ends + PartialOrd + Copy>(value: T) -> Result<u64, Never>
@@ -104,7 +105,7 @@ where
 {
   let Ok(difference) = subtract(first, second);
 
-  Ok(difference.saturating_add(2))
+  Ok(difference.within_limits_add(2))
 }
 
 pub(crate) struct RecordExtent {
@@ -115,7 +116,7 @@ pub(crate) struct RecordExtent {
 pub(crate) fn whole_records(extent: RecordExtent) -> Result<u64, Never> {
   let RecordExtent { bytes, item_width } = extent;
   Ok(match bytes.checked_rem(item_width) {
-    Some(partial) => bytes.saturating_sub(partial),
+    Some(partial) => bytes.within_limits_subtract(partial),
     None => 0,
   })
 }

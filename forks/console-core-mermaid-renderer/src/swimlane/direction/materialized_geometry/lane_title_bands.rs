@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::common::*;
 use crate::Result;
 use crate::model::{SwimlaneDirection, SwimlaneTitleRect};
@@ -107,8 +108,8 @@ pub(in crate::swimlane::direction) fn lift_top_lane_title_bands_above_rails(
     let lanes: Vec<_> = layout
         .nodes
         .values()
-        .filter(|node| lane_model.is_lane(&node.id))
-        .filter_map(|node| top_lane_title_for(node, layout.direction))
+        .reject(|node| !lane_model.is_lane(&node.id))
+        .flat_map(|node| top_lane_title_for(node, layout.direction))
         .collect();
 
     if lanes.is_empty() {
@@ -170,8 +171,8 @@ pub(in crate::swimlane::direction) fn shift_left_lane_title_bands_left_of_rails(
     let lanes: Vec<_> = layout
         .nodes
         .values()
-        .filter(|node| lane_model.is_lane(&node.id))
-        .filter_map(|node| left_lane_title_for(node, layout.direction))
+        .reject(|node| !lane_model.is_lane(&node.id))
+        .flat_map(|node| left_lane_title_for(node, layout.direction))
         .collect();
 
     if lanes.is_empty() {

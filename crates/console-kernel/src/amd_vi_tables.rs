@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 
@@ -54,13 +55,19 @@ pub struct PageEntry {
 
 impl DmaWindow {
   pub fn new(PhysicalPages { base, bytes }: PhysicalPages) -> Result<Self, InvalidWindow> {
-    let last = base.saturating_add(bytes.saturating_sub(PAGE_BYTES));
+    (bytes != 0
+      && bytes.is_multiple_of(PAGE_BYTES)
+      && bytes <= WINDOW_END.within_limits_subtract(WINDOW_START))
+    .then_some(())
+    .ok_or(InvalidWindow)?;
+    Self::aligned(PhysicalPages { base, bytes })
+  }
+
+  fn aligned(PhysicalPages { base, bytes }: PhysicalPages) -> Result<Self, InvalidWindow> {
+    let last = base.within_limits_add(bytes.within_limits_subtract(PAGE_BYTES));
 
     match WindowValidity::from(
-      bytes != 0
-        && bytes.is_multiple_of(PAGE_BYTES)
-        && bytes <= WINDOW_END.saturating_sub(WINDOW_START)
-        && base != 0
+      base != 0
         && base != WINDOW_START
         && base & PHYSICAL_PAGE_MASK == base
         && last & PHYSICAL_PAGE_MASK == last,
@@ -85,12 +92,12 @@ impl DmaWindow {
   }
 
   fn page_entry(self, page: u64) -> Result<PageEntry, Never> {
-    let offset = page.saturating_mul(PAGE_BYTES);
-    let index = WINDOW_START.saturating_add(offset).div_euclid(PAGE_BYTES);
+    let offset = page.within_limits_multiply(PAGE_BYTES);
+    let index = WINDOW_START.within_limits_add(offset).div_euclid(PAGE_BYTES);
 
     Ok(PageEntry {
-      table_offset: index.saturating_mul(8),
-      word: self.base.saturating_add(offset) | PRESENT | FORCE_COHERENT | DMA_READ_WRITE,
+      table_offset: index.within_limits_multiply(8),
+      word: self.base.within_limits_add(offset) | PRESENT | FORCE_COHERENT | DMA_READ_WRITE,
     })
   }
 }

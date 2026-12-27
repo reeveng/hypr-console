@@ -1,5 +1,6 @@
 //! TrueType program management.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
   call_stack::{CallRecord, CallStack},
   definition::Definition,
@@ -97,7 +98,7 @@ impl<'a> ProgramState<'a> {
 
     match ::core::cmp::PartialOrd::partial_cmp(&(record.current_count), &(1)) {
       Some(::core::cmp::Ordering::Greater) => {
-        record.current_count = record.current_count.saturating_sub(1);
+        record.current_count = record.current_count.within_limits_subtract(1);
         let Ok(range) = record.definition.code_range();
         let pc = u64::from(range.start);
         self.decoder.pc = pc;
@@ -125,6 +126,7 @@ impl<'a> ProgramState<'a> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -153,7 +155,7 @@ mod tests {
       Ok((Program::ControlValue, cv_code, 33))
     );
 
-    state.decoder.pc = state.decoder.pc.saturating_add(20);
+    state.decoder.pc = state.decoder.pc.within_limits_add(20);
 
     state.enter(font_def, 1).required()?;
     assert_eq!(state.active_state(), Ok((Program::Font, font_code, 10)));
@@ -192,7 +194,7 @@ mod tests {
     for _ in 0..3 {
       assert_eq!(state.active_state(), Ok((Program::Font, font_code, 10)));
 
-      state.decoder.pc = state.decoder.pc.saturating_add(22);
+      state.decoder.pc = state.decoder.pc.within_limits_add(22);
       state.leave().required()?;
     }
 

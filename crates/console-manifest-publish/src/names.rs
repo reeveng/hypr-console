@@ -2,6 +2,8 @@
 //! machine or supplied in a private file. Match raw bytes in both paths and
 //! contents so a binary file with an embedded home path can be checked too.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 
 mod identity;
@@ -61,12 +63,12 @@ fn says(text: &[u8], name: Name<'_>) -> Result<Spelling, Never> {
     long => text
       .windows(long.max(1))
       .enumerate()
-      .filter(|(_, window)| window.eq_ignore_ascii_case(name_2))
+      .reject(|(_, window)| !window.eq_ignore_ascii_case(name_2))
       .any(|(at, _)| {
         let before = at
           .checked_sub(1)
           .and_then(|before| text.get(before).copied());
-        let after = text.get(at.saturating_add(long)).copied();
+        let after = text.get(at.within_limits_add(long)).copied();
 
         ![before, after]
           .into_iter()

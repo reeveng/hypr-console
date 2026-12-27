@@ -16,8 +16,30 @@ that group, leaving its current configuration alone.
 Open **Console Setup** or run `console-setup --status` for a fresh report.
 Use `console-setup --menu` to change the selections. The checker uses the
 installed manifest. Both the release directory and a checkout in /etc/console
-are supported. The desktop already installs Python via python-mutagen.
-Setup uses the Python standard library.
+are supported. The `console-application-setup` crate builds the installed
+`console-setup` program and handles both the user and administrator steps.
+
+## Browser engines
+
+Select one or more of WebKit, Servo and Chromium in Console Setup. Skip all
+three to keep the current selection. The same choice is available from the
+command line. For example, to install WebKit and Servo together, run
+
+```sh
+console-setup --browser-engines webkit servo
+```
+
+Nix may download or compile large packages. Each successful selection replaces
+the engine set for this user. Restart Console Browser to use the new set.
+Previously installed system browsers stay installed. With no selection, the
+Arch release can use an existing system Chromium installation. Fresh Arch
+installations without Chromium need at least one engine to use Console Browser.
+After a Console update, repeat the selection to rebuild the workers from the
+updated release.
+
+On NixOS the default desktop package uses WebKit. Set
+`services.consoleDesktop.browserEngines = [ "webkit" "servo" "chromium" ];`
+to include all three. Any nonempty subset is supported.
 
 ## Choosing defaults
 
@@ -82,7 +104,7 @@ package manager or systemctl.
 
 ## Tests
 
-From the checkout run `python3 -IB tools/test-console-setup.py`,
+From the checkout run `cargo test --locked -p console-application-setup`,
 `cargo test --locked -p console-login-window --lib` and
 `cargo test --locked -p console-manifest-engine`. The setup tests simulate
 home and system writes, including interrupted login replacement. A graphical

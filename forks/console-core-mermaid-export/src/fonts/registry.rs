@@ -1,5 +1,7 @@
 //! One operation-local admission boundary for all discovered font sources.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::resolver::{ExpectedFace, FontCandidate};
 use super::*;
 use usvg::console_core_font_database::{Database, FaceInfo, ID, Source};
@@ -36,7 +38,7 @@ impl FontSourceRegistry {
         let mut identities = BTreeSet::new();
         let bytes = files
             .values()
-            .filter(|data| identities.insert(Arc::as_ptr(data)))
+            .reject(|data| !identities.insert(Arc::as_ptr(data)))
             .map(|data| data.len())
             .sum();
         Self {
@@ -69,7 +71,7 @@ impl FontSourceRegistry {
     }
 
     pub(super) fn resident_bytes(&self) -> usize {
-        self.initial.bytes.saturating_add(
+        self.initial.bytes.within_limits_add(
             self.snapshots
                 .lock()
                 .map(|state| state.bytes)
@@ -78,7 +80,7 @@ impl FontSourceRegistry {
     }
 
     pub(super) fn admitted_faces(&self) -> usize {
-        self.initial.faces.saturating_add(
+        self.initial.faces.within_limits_add(
             self.snapshots
                 .lock()
                 .map(|state| state.faces.len())
@@ -130,14 +132,14 @@ impl FontSourceRegistry {
                 "system-snapshot-files",
                 self.initial
                     .acquired_files
-                    .saturating_add(state.files.len())
-                    .saturating_add(1),
+                    .within_limits_add(state.files.len())
+                    .within_limits_add(1),
                 limits.max_files,
             )?;
-            let occupied = self.initial.bytes.saturating_add(state.bytes);
+            let occupied = self.initial.bytes.within_limits_add(state.bytes);
             let bytes = read_bounded(
                 &path,
-                limits.max_bytes.saturating_sub(occupied),
+                limits.max_bytes.within_limits_subtract(occupied),
                 control,
                 OperationPhase::Layout,
             )?;
@@ -155,7 +157,7 @@ impl FontSourceRegistry {
                 ExpectedFace::Platform(_) => {}
             }
             let data = Arc::new(bytes);
-            state.bytes = state.bytes.saturating_add(data.len());
+            state.bytes = state.bytes.within_limits_add(data.len());
             state.files.insert(key_path.clone(), Arc::clone(&data));
             data
         };
@@ -183,8 +185,8 @@ impl FontSourceRegistry {
             "font-faces",
             self.initial
                 .faces
-                .saturating_add(state.faces.len())
-                .saturating_add(1),
+                .within_limits_add(state.faces.len())
+                .within_limits_add(1),
             limits.max_faces,
         )?;
         let parsed = rustybuzz::ttf_parser::Face::parse(&data, index)
@@ -246,7 +248,7 @@ pub(super) fn snapshot_cmap(
             32,
         )?;
     }
-    let actual = metadata_bytes.saturating_add(table.len());
+    let actual = metadata_bytes.within_limits_add(table.len());
     check_limit("system-cmap-bytes", actual, limits.max_system_cmap_bytes)?;
     let result = table.to_vec();
     *metadata_bytes = actual;
@@ -297,7 +299,7 @@ pub(super) fn read_bounded(
         }
         check_limit(
             "system-font-bytes",
-            bytes.len().saturating_add(count),
+            bytes.len().within_limits_add(count),
             limit,
         )?;
         bytes.extend_from_slice(&chunk[..count]);

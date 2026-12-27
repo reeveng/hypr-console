@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::dagre::self_loop::compact_self_loop_geometry;
 use crate::geom::Size;
 use crate::layout_work::DugongOperationWorkControl as DagreOperationWorkControl;
@@ -77,7 +78,7 @@ fn flow_dir_from_rankdir(rankdir: RankDir) -> &'static str {
 
 #[must_use]
 fn effective_cluster_dir(sg: &FlowSubgraph, parent_dir: &str, inherit_dir: bool) -> String {
-    match sg.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    match sg.dir.as_deref().map(str::trim).reject(|s| s.is_empty()) {
         Some(dir) => {
             return normalize_dir(dir);
         },
@@ -134,7 +135,7 @@ fn compute_effective_dir_by_id(
             path.push(cur.clone());
 
             let parent = {
-                let optional_parent = g.parent(&cur).filter(|p| subgraphs_by_id.contains_key(*p));
+                let optional_parent = g.parent(&cur).reject(|p| !subgraphs_by_id.contains_key(*p));
 
                 match optional_parent {
                     Some(matched_parent) => matched_parent,
@@ -355,7 +356,7 @@ fn merge_flowchart_self_loop_segments(
 
         if segments
             .iter()
-            .filter_map(|candidate| candidate.self_loop.as_ref().map(|meta| meta.order))
+            .flat_map(|candidate| candidate.self_loop.as_ref().map(|meta| meta.order))
             .ne([0_u8, 1, 2])
         {
             output.extend(segments);
@@ -388,7 +389,7 @@ fn merge_flowchart_self_loop_segments(
         ];
         let mut hints = helper_ids
             .iter()
-            .filter_map(|id| nodes_by_id.get(id.as_str()).copied())
+            .flat_map(|id| nodes_by_id.get(id.as_str()).copied())
             .map(|helper| LayoutPoint {
                 x: helper.x,
                 y: helper.y,
@@ -603,13 +604,13 @@ fn flowchart_find_common_edges(
     work_control.charge_adapter(edge_snapshot_work)?;
     let edges1 = graph
         .edges()
-        .filter(|edge| edge.v == id1 || edge.w == id1)
+        .reject(|edge| edge.v != id1 && edge.w != id1)
         .map(|edge| (edge.v.clone(), edge.w.clone()))
         .collect::<Vec<_>>();
     work_control.charge_adapter(edge_snapshot_work)?;
     let edges2 = graph
         .edges()
-        .filter(|edge| edge.v == id2 || edge.w == id2)
+        .reject(|edge| edge.v != id2 && edge.w != id2)
         .map(|edge| (edge.v.clone(), edge.w.clone()))
         .collect::<Vec<_>>();
 
@@ -1544,8 +1545,8 @@ fn extract_clusters_recursively(
         work_control.charge_adapter(node_ids.len())?;
         let candidates: Vec<String> = node_ids
             .into_iter()
-            .filter(|id| graph.has_node(id))
-            .filter(|id| graph.child_count(id) != 0)
+            .reject(|id| !graph.has_node(id))
+            .reject(|id| graph.child_count(id) == 0)
 
 
 
@@ -1554,8 +1555,8 @@ fn extract_clusters_recursively(
 
 
 
-            .filter(|id| {
-                external_connections_by_id
+            .reject(|id| {
+                !external_connections_by_id
                     .get(id.as_str())
                     .is_some_and(|external| !external)
             })
@@ -1584,7 +1585,7 @@ fn extract_clusters_recursively(
                 .get(id.as_str())
                 .and_then(|sg| sg.dir.as_deref())
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .reject(|s| s.is_empty())
                 .map(normalize_dir)
                 .unwrap_or_else(|| toggled_dir(flow_dir_from_rankdir(graph.graph().rankdir)));
 
@@ -1782,7 +1783,7 @@ fn layout_flowchart_with_model(
 
 
 
-    let self_loop_count = projected_edges.iter().filter(|e| e.from == e.to).count();
+    let self_loop_count = projected_edges.iter().reject(|e| e.from != e.to).count();
     let derived_render_edges = work_control.checked_add(
         projected_edges.len(),
         work_control.checked_mul(self_loop_count, 2)?,
@@ -1956,8 +1957,8 @@ fn layout_flowchart_with_model(
     let collapsed_subgraph_ids: HashSet<&str> = model_2
         .subgraphs
         .iter()
-        .filter(|sg| model_2.is_subgraph_collapsed(sg.id.as_str()))
-        .filter(|sg| model_2.collapsed_replacement(sg.id.as_str()).is_none())
+        .reject(|sg| !model_2.is_subgraph_collapsed(sg.id.as_str()))
+        .reject(|sg| model_2.collapsed_replacement(sg.id.as_str()).is_some())
         .map(|sg| sg.id.as_str())
         .collect();
 
@@ -1966,9 +1967,9 @@ fn layout_flowchart_with_model(
     let cluster_subgraph_ids: HashSet<&str> = model_2
         .subgraphs
         .iter()
-        .filter(|sg| !collapsed_subgraph_ids.contains(sg.id.as_str()))
-        .filter(|sg| model_2.collapsed_replacement(sg.id.as_str()).is_none())
-        .filter(|sg| !sg.nodes.is_empty())
+        .reject(|sg| collapsed_subgraph_ids.contains(sg.id.as_str()))
+        .reject(|sg| model_2.collapsed_replacement(sg.id.as_str()).is_some())
+        .reject(|sg| sg.nodes.is_empty())
         .map(|sg| sg.id.as_str())
         .collect();
     let mut g: Graph<NodeLabel, EdgeLabel, GraphLabel> = Graph::new(GraphOptions {
@@ -3148,7 +3149,7 @@ fn layout_flowchart_with_model(
 
 
 
-                .filter(|id| graph.child_count(id) == 0 && extracted.contains_key(id))
+                .reject(|id| graph.child_count(id) != 0 || !extracted.contains_key(id))
                 .collect()
         }
 
@@ -3465,7 +3466,7 @@ fn layout_flowchart_with_model(
     let mut leaf_node_ids: std::collections::HashSet<String> = model_2
         .nodes
         .iter()
-        .filter(|n| !subgraph_ids.contains(n.id.as_str()))
+        .reject(|n| subgraph_ids.contains(n.id.as_str()))
         .map(|n| n.id.clone())
         .collect();
 
@@ -3874,8 +3875,8 @@ fn layout_flowchart_with_model(
         .iter()
         .zip(&render_edge_self_loop_meta)
         .zip(&render_edge_owner_indices)
-        .filter(|((edge, self_loop), owner_index)| {
-            edge_label_is_non_empty(model_2, **owner_index, edge.as_ref(), self_loop.as_ref())
+        .reject(|((edge, self_loop), owner_index)| {
+            !edge_label_is_non_empty(model_2, **owner_index, edge.as_ref(), self_loop.as_ref())
         })
         .map(|(_, owner_index)| *owner_index)
         .collect();
@@ -4990,6 +4991,7 @@ fn layout_flowchart_with_model(
 
 #[cfg(test)]
 mod tests {
+    use console_core_arithmetic::WithinLimitsSubtract;
     use super::*;
     #[cfg(feature = "diagram-flowchart")]
     use merman_core::{MermaidEngine, ParseOptions};
@@ -5644,7 +5646,7 @@ flowchart TD
 
             let root_tombstone_savings = ordinary
                 .root_child_order_slot_count()
-                .saturating_sub(numeric.root_child_order_slot_count());
+                .within_limits_subtract(numeric.root_child_order_slot_count());
             assert_eq!(
                 numeric_bound + root_tombstone_savings,
                 ordinary_bound + ordered_term
@@ -5821,7 +5823,7 @@ flowchart TD
             let parent_assignments = order
                 .iter()
                 .copied()
-                .filter_map(|child| {
+                .flat_map(|child| {
                     let parent = parent_by_id.get(child)?;
                     assigned.insert(child).then(|| {
                         (

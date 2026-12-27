@@ -19,7 +19,7 @@ use console_input_controller::profile::{
 };
 use console_input_gamepad::devices::Has;
 use console_input_gamepad::front;
-use console_operating_system_linux::program_runtime::{Clock, Interpreter};
+use console_operating_system::program_runtime::{Clock, Interpreter};
 use console_program_contract::Event;
 
 const HID: &str = "/sys/bus/hid/devices";
@@ -49,44 +49,62 @@ impl Interpreter for Buzzing {
 fn buzzed(buzz: Buzz) -> Result<(), Never> {
   let Ok(written) = buzz.written();
 
-  let devices = match console_core_atomic_writes::LocalFiles::run(
+  match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_directory(HID),
   ) {
-    Ok(devices) => devices,
-    Err(_no_hid_devices) => return Ok(()),
-  };
+    Ok(devices) => buzzed_devices(devices, written),
+    Err(_no_hid_devices) => Ok(()),
+  }
+}
 
+fn buzzed_devices(
+  devices: console_core_atomic_writes::filesystem::ReadDir,
+  written: &str,
+) -> Result<(), Never> {
   for device in devices.flatten() {
-    let at: PathBuf = device.path().join("touchpad/vibration_enabled");
-
-    let opened = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_kernel_attribute(&at),
-    );
-    let mut knob = match opened {
-      Ok(knob) => knob,
-      Err(fault) => {
-        let report = (!matches!(
-          fault.kind(),
-          std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory
-        ))
-        .then_some(fault);
-
-        match report {
-          Some(reportable) => eprintln!("controller-profile: {}: {reportable}", at.display()),
-          None => {}
-        }
-
-        continue;
-      }
-    };
-
-    match std::io::Write::write_all(&mut knob, written.as_bytes()) {
-      Ok(()) => {}
-      Err(fault) => eprintln!("controller-profile: {}: {fault}", at.display()),
-    }
+    let Ok(()) = one_touchpad(&device, written);
   }
 
   Ok(())
+}
+
+fn one_touchpad(
+  device: &console_core_atomic_writes::filesystem::DirectoryEntry,
+  written: &str,
+) -> Result<(), Never> {
+  let at: PathBuf = device.path().join("touchpad/vibration_enabled");
+  let opened = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_kernel_attribute(&at),
+  );
+
+  match opened {
+    Ok(knob) => wrote(knob, written, &at),
+    Err(fault) => report_open(&at, fault),
+  }
+}
+
+fn wrote(mut knob: std::fs::File, written: &str, at: &PathBuf) -> Result<(), Never> {
+  match std::io::Write::write_all(&mut knob, written.as_bytes()) {
+    Ok(()) => {}
+    Err(fault) => eprintln!("controller-profile: {}: {fault}", at.display()),
+  }
+
+  Ok(())
+}
+
+fn report_open(at: &PathBuf, fault: std::io::Error) -> Result<(), Never> {
+  let missing = matches!(
+    fault.kind(),
+    std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory
+  );
+
+  match Has::from(missing) {
+    Has::Yes => Ok(()),
+    Has::No => {
+      eprintln!("controller-profile: {}: {fault}", at.display());
+      Ok(())
+    }
+  }
 }
 
 fn listed() -> Result<String, Never> {
@@ -127,13 +145,14 @@ fn main() -> ExitCode {
   };
   let Ok(pad) = pad();
   let Ok(switch) = Switch::of(&line, pad);
-  let Ok(code) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::program_runtime::run::<Profile, Buzzing>(
-      COMMAND.name,
-      &switch,
-    ),
-    &mut Buzzing,
-  );
+  use console_operating_system::Effect;
+
+  let Ok(code) = console_operating_system::program_runtime::run::<Profile, Buzzing>(
+    COMMAND.name,
+    &switch,
+  )
+  .provide_service(Buzzing)
+  .run(&mut ());
 
   code
 }

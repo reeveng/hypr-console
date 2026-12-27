@@ -64,7 +64,7 @@ use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_default_applications::engines;
-use console_events::again;
+use console_events_client::again;
 use console_home_screen::shape::Shape;
 use console_home_screen::{Holding, HomeScreen, Spot, Unkept};
 use console_panel_user_interface::card::{Card, Door};
@@ -809,6 +809,7 @@ fn looked_up(said: &str) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use std::ffi::OsString;
 
@@ -884,7 +885,7 @@ mod tests {
       _: &Path,
       _: &str,
     ) -> Result<Vec<u8>, console_compositor::socket::SocketError> {
-      self.queries = self.queries.saturating_add(1);
+      self.queries = self.queries.within_limits_add(1);
       let transform = match self.queries {
         1 => 1,
         _ => 0,

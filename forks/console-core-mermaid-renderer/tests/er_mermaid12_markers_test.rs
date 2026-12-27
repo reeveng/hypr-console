@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -33,7 +34,7 @@ fn er_neo_cardinality_markers_use_theme_and_source_geometry() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let markers: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("marker"))
+            .reject(|node| !node.has_tag_name("marker"))
             .collect();
         assert_eq!(markers.len(), 8);
         for marker in markers {
@@ -41,7 +42,7 @@ fn er_neo_cardinality_markers_use_theme_and_source_geometry() {
                 marker.attribute("markerUnits"),
                 (look == "neo").then_some("userSpaceOnUse")
             );
-            for shape in marker.children().filter(|node| node.is_element()) {
+            for shape in marker.children().reject(|node| !node.is_element()) {
                 assert_eq!(
                     shape.attribute("stroke-width"),
                     (look == "neo").then_some("3")
@@ -80,7 +81,7 @@ fn er_elk_common_painter_keeps_edges_between_clusters_and_nodes() {
         .unwrap();
     let groups: Vec<_> = root
         .children()
-        .filter(|node| node.is_element())
+        .reject(|node| !node.is_element())
         .map(|node| node.attribute("class").unwrap_or(""))
         .collect();
     assert_eq!(
@@ -99,7 +100,7 @@ fn er_elk_uses_rounded_paths_default_fill_and_neo_masks() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let paths: Vec<_> = document
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .collect();
         assert_eq!(paths.len(), 2);
         assert!(

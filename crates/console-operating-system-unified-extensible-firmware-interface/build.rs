@@ -1,5 +1,6 @@
-//! Builds the native renderer and embeds Calculator when given a system directory.
+//! Builds native user programs and embeds Calculator when given a system directory.
 
+use console_core_arithmetic::WithinLimitsAdd;
 mod renderer;
 
 use std::env;
@@ -7,7 +8,7 @@ use std::io::{self, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use console_program_lifetime::Effect;
-use renderer::{BuildTools, LocalBuildTools};
+use renderer::{BuildTools, LocalBuildTools, ProgramSource};
 
 const PAGE_BYTES: u64 = 4096;
 
@@ -18,19 +19,36 @@ fn calculator_payload<Dependency: BuildTools>(
   move |files: &mut Dependency| read_calculator(system, files)
 }
 
-fn read_calculator(system: &Path, files: &mut impl BuildTools) -> io::Result<Vec<u8>> {
-  let path = system.join("calculator");
-  let recorded = match files.metadata(&path) {
-    Ok(metadata) => metadata,
-    Err(error) => {
-      let optional = error.kind() == ErrorKind::NotFound
-        && files
-          .metadata(system)
-          .is_ok_and(|metadata| metadata.is_dir());
+enum CalculatorFile {
+  Missing,
+  Present(std::fs::Metadata),
+}
 
-      return optional.then(Vec::new).ok_or(error);
-    }
-  };
+fn missing_calculator(
+  error: io::Error,
+  files: &mut impl BuildTools,
+  system: &Path,
+) -> io::Result<CalculatorFile> {
+  let optional = error.kind() == ErrorKind::NotFound
+    && files
+      .metadata(system)
+      .is_ok_and(|metadata| metadata.is_dir());
+
+  optional.then_some(CalculatorFile::Missing).ok_or(error)
+}
+
+fn calculator_file(
+  files: &mut impl BuildTools,
+  path: &Path,
+  system: &Path,
+) -> io::Result<CalculatorFile> {
+  match files.metadata(path) {
+    Ok(metadata) => Ok(CalculatorFile::Present(metadata)),
+    Err(error) => missing_calculator(error, files, system),
+  }
+}
+
+fn page_file(recorded: &std::fs::Metadata) -> io::Result<()> {
   let regular_page = recorded.is_file() && (1..=PAGE_BYTES).contains(&recorded.len());
 
   (regular_page).then_some(()).ok_or_else(|| {
@@ -38,17 +56,20 @@ fn read_calculator(system: &Path, files: &mut impl BuildTools) -> io::Result<Vec
       ErrorKind::InvalidData,
       "Calculator must be a regular file that fits in one user code page",
     )
-  })?;
+  })
+}
 
-  let file = files.open(&path)?;
-  let opened = console_operating_system_files::metadata(&file)?;
+fn opened_regular(file: &std::fs::File) -> io::Result<()> {
+  let opened = console_operating_system_files::metadata(file)?;
 
   (opened.is_file())
     .then_some(())
-    .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "Calculator must be a regular file"))?;
+    .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "Calculator must be a regular file"))
+}
 
+fn read_page(file: std::fs::File) -> io::Result<Vec<u8>> {
   let mut bytes = Vec::new();
-  let mut input = BufReader::new(file.take(PAGE_BYTES.saturating_add(1)));
+  let mut input = BufReader::new(file.take(PAGE_BYTES.within_limits_add(1)));
 
   for byte in input.by_ref().bytes() {
     let read = byte?;
@@ -64,6 +85,30 @@ fn read_calculator(system: &Path, files: &mut impl BuildTools) -> io::Result<Vec
   }
 }
 
+fn read_calculator(system: &Path, files: &mut impl BuildTools) -> io::Result<Vec<u8>> {
+  let path = system.join("calculator");
+
+  let candidate = calculator_file(files, &path, system)?;
+  let recorded = match candidate {
+    CalculatorFile::Missing => return Ok(Vec::new()),
+    CalculatorFile::Present(metadata) => metadata,
+  };
+
+  read_recorded(files, &path, recorded)
+}
+
+fn read_recorded(
+  files: &mut impl BuildTools,
+  path: &Path,
+  recorded: std::fs::Metadata,
+) -> io::Result<Vec<u8>> {
+  page_file(&recorded)?;
+  let file = files.open(path)?;
+  opened_regular(&file)?;
+
+  read_page(file)
+}
+
 #[must_use = "this effect does nothing until it is run"]
 fn write_artifact<'artifact, Dependency: BuildTools>(
   at: &'artifact Path,
@@ -72,45 +117,82 @@ fn write_artifact<'artifact, Dependency: BuildTools>(
   move |tools: &mut Dependency| tools.write(at, bytes)
 }
 
+fn write_program(
+  output: &Path,
+  rustc: &std::ffi::OsStr,
+  source: ProgramSource,
+) -> io::Result<()> {
+  let binary = match source {
+    ProgramSource::Renderer => output.join("native-renderer.bin"),
+    #[cfg(feature = "native-task-scheduling")]
+    ProgramSource::Storage => output.join("native-storage.bin"),
+  };
+  let image = LocalBuildTools::run(renderer::build(output, rustc, source))?;
+  let program = renderer::program(&image)?;
+  LocalBuildTools::run(write_artifact(&binary, program))
+}
+
+fn embed_programs(
+  output: &Path,
+  target: &str,
+  compiler: Option<&std::ffi::OsStr>,
+) -> io::Result<()> {
+  match target {
+    "uefi" => {
+      let rustc = compiler.ok_or_else(|| io::Error::other("missing RUSTC"))?;
+      compile_programs(output, rustc)
+    }
+    _hosted => Ok(()),
+  }
+}
+
+fn compile_programs(output: &Path, rustc: &std::ffi::OsStr) -> io::Result<()> {
+  println!("cargo:rerun-if-changed=native-browser");
+  println!("cargo:rerun-if-changed=../console-core-arithmetic/src/operations.rs");
+  println!("cargo:rerun-if-changed=../console-core-iteration/src/reject.rs");
+  write_program(output, rustc, ProgramSource::Renderer)?;
+
+  #[cfg(feature = "native-task-scheduling")]
+  {
+    println!("cargo:rerun-if-changed=native-storage");
+    println!(
+      "cargo:rerun-if-changed=../console-kernel/src/interprocess_communication/system_call/wire.rs"
+    );
+    write_program(output, rustc, ProgramSource::Storage)?;
+  }
+
+  Ok(())
+}
+
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
   expect(
     explicit026_env_read_once,
-    reason = "the kernel build owns CONSOLE_SYSTEM and Cargo supplies OUT_DIR, CARGO_CFG_TARGET_OS, and RUSTC"
+    reason = "This build script owns the Cargo target, compiler, output directory and optional calculator system path. It reads them together before building either program."
   )
 )]
 fn main() -> io::Result<()> {
   println!("cargo:rerun-if-env-changed=CONSOLE_SYSTEM");
   println!("cargo:rustc-check-cfg=cfg(console_generation)");
 
+  let target = env::var("CARGO_CFG_TARGET_OS").map_err(io::Error::other)?;
+  let compiler = env::var_os("RUSTC");
+  let system = env::var_os("CONSOLE_SYSTEM");
   let output_directory =
     env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?;
   let output = PathBuf::from(output_directory);
+  embed_programs(&output, &target, compiler.as_deref())?;
 
-  match env::var("CARGO_CFG_TARGET_OS").as_deref() {
-    Ok("uefi") => {
-      let rustc = env::var_os("RUSTC").ok_or_else(|| io::Error::other("missing RUSTC"))?;
-      println!("cargo:rerun-if-changed=native-browser");
-      let image = LocalBuildTools::run(renderer::build(&output, &rustc))?;
-      let program = renderer::program(&image)?;
-      LocalBuildTools::run(write_artifact(&output.join("native-renderer.bin"), program))?;
-    }
-    Ok(_hosted) => {}
-    Err(error) => return Err(io::Error::other(error.to_string())),
+  match system {
+    Some(path) => embed_calculator(&output, Path::new(&path)),
+    None => Ok(()),
   }
+}
 
-  let system = {
-    let optional_system = env::var_os("CONSOLE_SYSTEM").map(PathBuf::from);
-
-    match optional_system {
-      Some(matched_system) => matched_system,
-      ::core::option::Option::None => return Ok(()),
-    }
-  };
-
+fn embed_calculator(output: &Path, system: &Path) -> io::Result<()> {
   println!("cargo:rerun-if-changed={}", system.display());
 
-  let payload = LocalBuildTools::run(calculator_payload(&system))?;
+  let payload = LocalBuildTools::run(calculator_payload(system))?;
   LocalBuildTools::run(write_artifact(&output.join("calculator.bin"), &payload))?;
   println!("cargo:rustc-cfg=console_generation");
   Ok(())

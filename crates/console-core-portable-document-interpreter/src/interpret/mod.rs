@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::color::ColorSpace;
 use crate::context::Context;
 use crate::convert::{convert_line_cap, convert_line_join};
@@ -168,7 +169,7 @@ pub fn interpret_page<'a>(
   for annotation in iter {
     let Ok(flags) = annotation.get::<u32>(F);
 
-    match flags.filter(|bits| bits & (2 | 32) != 0) {
+    match flags.reject(|bits| bits & (2 | 32) == 0) {
       Some(_hidden_flags) => continue,
       None => {}
     }
@@ -298,7 +299,7 @@ fn draw_highlight_without_appearance<'a>(
         .collect()
     };
     let quad_points =
-      match numbers(QUADPOINTS).filter(|q| !q.is_empty() && q.len().wrapping_rem(8) == 0) {
+      match numbers(QUADPOINTS).reject(|q| q.is_empty() || q.len().wrapping_rem(8) != 0) {
         Some(quad_points) => quad_points,
         None => {
           return Ok(());

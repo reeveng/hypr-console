@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -125,7 +127,7 @@ impl GitGraphBranchStrokePlan {
                 work_meter,
             )?;
             typed_static_branch_paint(theme, &style)
-                .filter(|paint| paint.property == ResolvedStyleProperty::Fill)
+                .reject(|paint| paint.property != ResolvedStyleProperty::Fill)
         } else {
             None
         };
@@ -248,7 +250,7 @@ impl GitGraphBranchStrokePlan {
     pub(super) fn terminal_css(&self) -> Option<&str> {
         self.stroke
             .as_ref()
-            .filter(|stroke| stroke.property == ResolvedStyleProperty::Stroke)
+            .reject(|stroke| stroke.property != ResolvedStyleProperty::Stroke)
             .map(|stroke| stroke.css.as_ref())
     }
 
@@ -256,7 +258,7 @@ impl GitGraphBranchStrokePlan {
     pub(super) fn stylesheet_css(&self) -> Option<&str> {
         self.stroke
             .as_ref()
-            .filter(|stroke| stroke.property == ResolvedStyleProperty::Fill)
+            .reject(|stroke| stroke.property != ResolvedStyleProperty::Fill)
             .map(|stroke| stroke.css.as_ref())
     }
 
@@ -330,7 +332,7 @@ impl GitGraphBranchStrokeReceipt {
         } else {
             emitted_style.and_then(terminal_stroke) == Some(self.expected_stroke.as_ref())
         };
-        self.next_branch_line = self.next_branch_line.saturating_add(1);
+        self.next_branch_line = self.next_branch_line.within_limits_add(1);
     }
 
     #[must_use]
@@ -354,9 +356,9 @@ fn observe_style(
     winner_properties.extend(
         style
             .winner_rule_properties()
-            .filter(|(property, _)| {
-                *property != ResolvedStyleProperty::Fill
-                    || matches!(
+            .reject(|(property, _)| {
+                *property == ResolvedStyleProperty::Fill
+                    && !matches!(
                         style.stroke_resolution().specified(),
                         Specified::Unspecified
                     )

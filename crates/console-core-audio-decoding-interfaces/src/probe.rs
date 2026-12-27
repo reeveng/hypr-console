@@ -8,6 +8,8 @@
 //! real ones. A metadata reader found this way is run, and the scan goes on
 //! behind it, because a stream may carry tags in front of the format.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 use std::ops::ControlFlow;
 
@@ -224,7 +226,7 @@ impl Probe {
     let usable = descriptor
       .markers
       .iter()
-      .filter(|marker| marker.len() <= 16);
+      .reject(|marker| marker.len() > 16);
 
     for marker in usable {
       match marker.first_chunk::<2>() {
@@ -293,7 +295,7 @@ impl Probe {
   }
 
   pub fn next(&self, mss: &mut MediaSourceStream) -> Result<Instantiate> {
-    let flow = (1..=PROBE_SEARCH_LIMIT.saturating_add(1)).try_fold(
+    let flow = (1..=PROBE_SEARCH_LIMIT.within_limits_add(1)).try_fold(
       (mss, 0u16),
       |(mss_2, window), count| {
         let Ok(step) = self.scan(mss_2, count, window);

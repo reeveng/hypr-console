@@ -1,0 +1,29 @@
+[package]
+name = "console-operating-system-linux-screen-capture"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Capture the desktop through the installed Linux compositor."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-core-atomic-writes.workspace = true
+console-core-effect.workspace = true
+console-core-external-programs.workspace = true
+console-core-geometry.workspace = true
+console-core-internal-programs.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-places.workspace = true
+console-core-processes.workspace = true
+console-core-time.workspace = true
+console-operating-system-linux-calendar.workspace = true
+console-operating-system-screen-capture.workspace = true
+console-program-lifetime.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+console-core-temporary-directories.workspace = true

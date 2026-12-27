@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::collections::VecDeque;
 
 use crate::diagrams::scan::{
@@ -962,7 +963,7 @@ impl<'input> Lexer<'input> {
         let same_line_tail = &self.input[look..same_line_end];
         let tail_leading = same_line_tail
             .len()
-            .saturating_sub(same_line_tail.trim_start().len());
+            .within_limits_subtract(same_line_tail.trim_start().len());
         let same_line_value_start = look.wrapping_add(tail_leading);
         let same_line_value = &self.input[same_line_value_start..same_line_end];
 
@@ -1363,6 +1364,7 @@ impl Iterator for Lexer<'_> {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::{Lexer, Tok};
 
     #[test]
@@ -1374,7 +1376,7 @@ mod tests {
             events.len() < 32,
             "recovery must leave the missing-id state"
         );
-        assert_eq!(events.iter().filter(|event| event.is_err()).count(), 1);
+        assert_eq!(events.iter().reject(|event| !event.is_err()).count(), 1);
         assert!(
             events
                 .iter()
@@ -1422,7 +1424,7 @@ mod tests {
         let input = "stateDiagram-v2\nmyState : status: active\n";
         let descriptions: Vec<_> = Lexer::new(input)
             .map(|event| event.expect("state token").1)
-            .filter_map(|token| match token {
+            .flat_map(|token| match token {
                 Tok::Descr(description) => Some(description),
                 _ => None,
             })

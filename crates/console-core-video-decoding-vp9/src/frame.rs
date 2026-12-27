@@ -433,7 +433,7 @@ impl Drop for Frame {
     for band in std::mem::take(&mut self.bands)
       .into_vec()
       .into_iter()
-      .filter_map(OnceLock::into_inner)
+      .flat_map(OnceLock::into_inner)
     {
       for samples in band.planes {
         let Ok(()) = self.pools.bands.put(samples);

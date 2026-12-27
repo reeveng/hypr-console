@@ -7,12 +7,14 @@ use console_program_runtime::commands::{
   self, Completion, Launch, Platform, Report, Reporter, Streams,
 };
 
-type Invocation = commands::Invocation<u64>;
+use console_program_contract::message_storage::{self, Inline, Words};
+
+type Invocation<Arguments = Words> = commands::Invocation<u64, Arguments>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Operation {
-  Run(Invocation, Streams),
-  Spawn(Invocation, Streams, Launch),
+enum Operation<Arguments> {
+  Run(Invocation<Arguments>, Streams),
+  Spawn(Invocation<Arguments>, Streams, Launch),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,13 +31,13 @@ impl std::fmt::Display for PlatformError {
 
 impl std::error::Error for PlatformError {}
 
-struct OtherOs {
+struct OtherOs<Arguments = Words> {
   executable: u64,
   failure: Option<PlatformError>,
-  operations: Vec<Operation>,
+  operations: Vec<Operation<Arguments>>,
 }
 
-impl Platform for OtherOs {
+impl<Arguments: Clone> Platform<Arguments> for OtherOs<Arguments> {
   type Executable = u64;
   type Error = PlatformError;
 
@@ -48,7 +50,7 @@ impl Platform for OtherOs {
 
   fn run(
     &mut self,
-    invocation: &Invocation,
+    invocation: &Invocation<Arguments>,
     streams: Streams,
     report: Option<Report<'_>>,
   ) -> Result<Completion, PlatformError> {
@@ -77,7 +79,7 @@ impl Platform for OtherOs {
 
   fn spawn(
     &mut self,
-    invocation: &Invocation,
+    invocation: &Invocation<Arguments>,
     streams: Streams,
     launch: Launch,
   ) -> Result<(), PlatformError> {
@@ -189,4 +191,25 @@ fn failures_remain_failures_and_an_unresolved_program_is_never_started() {
     commands::run(&command, Streams::COLLECT).run(&mut platform),
     Err(PlatformError::Execution)
   );
+}
+
+#[test]
+fn injected_storage_survives_resolution_and_execution() -> Result<(), PlatformError> {
+  let words = ["two words", "literal"];
+  let program = Executable::Internal(console_core_internal_programs::InternalProgram::Files);
+  let request = message_storage::command(program, &words).provide_service(Inline::<2>);
+  let bounded = request
+    .run(&mut ())
+    .map_err(|_| PlatformError::Resolution)?;
+  let mut host = OtherOs {
+    executable: 42,
+    failure: None,
+    operations: Vec::new(),
+  };
+  let reply = commands::run(&bounded, Streams::COLLECT).run(&mut host)?;
+  assert_eq!(reply.command.arguments.as_slice(), words);
+  assert!(
+    matches!(host.operations.as_slice(), [Operation::Run(call, _)] if call.arguments.as_slice() == words)
+  );
+  Ok(())
 }

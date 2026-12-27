@@ -2,6 +2,7 @@
 //!
 //! Provider routes remain immutable. These helpers operate on the separate paint projection.
 
+use console_core_iteration::reject::*;
 use crate::model::{LayoutNode, LayoutPoint as P};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -442,7 +443,7 @@ pub(crate) fn sanitize(points: &[P], start: Shape<'_>, end: Shape<'_>) -> Vec<P>
     if clipped.len() < 2 || clipped.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
         let cleaned: Vec<_> = previous
             .iter()
-            .filter(|p| p.x.is_finite() && p.y.is_finite())
+            .reject(|p| !p.x.is_finite() || !p.y.is_finite())
             .cloned()
             .collect();
         clipped = if cleaned.len() >= 2 {
@@ -456,10 +457,10 @@ pub(crate) fn sanitize(points: &[P], start: Shape<'_>, end: Shape<'_>) -> Vec<P>
     clipped
         .iter()
         .enumerate()
-        .filter(|(index, point)| {
-            *index == 0
-                || (point.x - clipped[::core::primitive::usize::wrapping_sub(*(index), 1)].x).abs() > 1e-6
-                || (point.y - clipped[::core::primitive::usize::wrapping_sub(*(index), 1)].y).abs() > 1e-6
+        .reject(|(index, point)| {
+            *index != 0
+                && !((point.x - clipped[::core::primitive::usize::wrapping_sub(*(index), 1)].x).abs() > 1e-6)
+                && !((point.y - clipped[::core::primitive::usize::wrapping_sub(*(index), 1)].y).abs() > 1e-6)
         })
         .map(|(_, p)| p.clone())
         .collect()

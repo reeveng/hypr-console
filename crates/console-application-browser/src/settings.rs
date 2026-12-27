@@ -1,9 +1,11 @@
 //! Settings are drawn over the page and take input until dismissed.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_color::palette::Wearing;
 use console_core_fonts::Font;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_highlight::{Actions, Heading, Press, Resolution, under};
+use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_input_key_symbols::Keysym;
 use console_panel_user_interface::ui::painting::{self, Frame};
@@ -11,7 +13,10 @@ use console_panel_user_interface::ui::shapes::{Edge, Shape, hover_indicator};
 
 use crate::reader::{Mode, TextSize};
 use crate::renderer::Renderer;
-use crate::toolbar::{Action, CONTROL, HEIGHT, SHIFT, Status, measured, panel, words};
+use crate::toolbar::{
+  Action, CONTROL, HEIGHT, Navigation, NewTab, PageTool, SHIFT, Status, WindowCommand, measured,
+  panel, words,
+};
 
 const ROW: i32 = 32;
 const GAP: i32 = 4;
@@ -22,6 +27,7 @@ const MAX_WIDTH: i32 = 320;
 enum Control {
   Engines,
   Engine(Renderer),
+  PrivateTab,
   Reader(Option<Mode>),
   Text(TextSize),
 }
@@ -71,7 +77,7 @@ impl Settings {
     self.view = View::Closed;
     self.focus = None;
 
-    Ok(Action::SettingsChanged)
+    Ok(Action::View(PageTool::SettingsChanged))
   }
 
   pub(crate) fn tap(
@@ -119,79 +125,62 @@ impl Settings {
     }))
   }
 
-  pub(crate) fn key(
-    &mut self,
-    key: Keysym,
-    mods: u32,
-    status: &Status,
-  ) -> core::result::Result<Action, console_core_never::Never> {
-    Ok(match (mods, key) {
-      (0, Keysym::Escape) => match self.view {
-        View::EngineList => {
-          let Ok(()) = self.open();
-          Action::SettingsChanged
-        }
-        View::Closed | View::Settings => {
-          let Ok(close) = self.close();
+  pub(crate) fn key(&mut self, key: Keysym, mods: u32, status: &Status) -> Result<Action, Never> {
+    match (mods, key) {
+      (0, Keysym::Escape) => self.escape(),
+      (0, Keysym::F6 | Keysym::F18 | Keysym::XF86Launch9) => self.close(),
+      (0, Keysym::Return | Keysym::KP_Enter | Keysym::space) => self.select(status),
+      _ => self.shortcut(key, mods, status),
+    }
+  }
 
-          close
-        }
-      },
-      (0, Keysym::F6 | Keysym::F18 | Keysym::XF86Launch9) => {
-        let Ok(close) = self.close();
-
-        close
+  fn escape(&mut self) -> Result<Action, Never> {
+    match self.view {
+      View::EngineList => {
+        let Ok(()) = self.open();
+        Ok(Action::View(PageTool::SettingsChanged))
       }
-      (0, Keysym::F9) => {
-        let Ok(activate) = self.activate(Control::Reader(Some(Mode::Dark)), status);
+      View::Closed | View::Settings => self.close(),
+    }
+  }
 
-        activate
+  fn select(&mut self, status: &Status) -> Result<Action, Never> {
+    let Ok(selection) = self.resolve(Press::Select);
+
+    match selection {
+      Resolution::Activate { action, .. } => self.activate(action, status),
+      Resolution::Focus(_) | Resolution::Pass => Ok(Action::Handled),
+    }
+  }
+
+  fn shortcut(&mut self, key: Keysym, mods: u32, status: &Status) -> Result<Action, Never> {
+    match (mods, key, status.reader) {
+      (0, Keysym::F9, _) => self.activate(Control::Reader(Some(Mode::Dark)), status),
+      (SHIFT, Keysym::F9, _) => self.activate(Control::Reader(Some(Mode::Desktop)), status),
+      (CONTROL, Keysym::minus, Some(Mode::Dark)) => {
+        self.activate(Control::Text(TextSize::Smaller), status)
       }
-      (SHIFT, Keysym::F9) => {
-        let Ok(activate) = self.activate(Control::Reader(Some(Mode::Desktop)), status);
-
-        activate
+      (CONTROL, Keysym::equal, Some(Mode::Dark)) => {
+        self.activate(Control::Text(TextSize::Larger), status)
       }
-      (CONTROL, Keysym::minus | Keysym::equal) => match status.reader {
-        Some(Mode::Dark) => match key {
-          Keysym::minus => Action::ReaderText(TextSize::Smaller),
-          _ => Action::ReaderText(TextSize::Larger),
-        },
-        None | Some(Mode::Desktop) => Action::Handled,
-      },
-      (0, Keysym::Return | Keysym::KP_Enter | Keysym::space) => {
-        let Ok(resolve) = self.resolve(Press::Select);
+      _ => self.move_focus(key, mods),
+    }
+  }
 
-        match resolve {
-          Resolution::Activate { action, .. } => {
-            let Ok(activate) = self.activate(action, status);
+  fn move_focus(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
+    let Ok(direction) = heading(key, mods);
+    let toward = match direction {
+      Some(target) => target,
+      None => return Ok(Action::Handled),
+    };
+    let Ok(resolved) = self.resolve(Press::Toward(toward));
 
-            activate
-          }
-          Resolution::Focus(_) | Resolution::Pass => Action::Handled,
-        }
-      }
-      _ => {
-        let heading = match (mods, key) {
-          (0, Keysym::Up) => Heading::Up,
-          (0, Keysym::Down) => Heading::Down,
-          (0, Keysym::Left) => Heading::Left,
-          (0, Keysym::Right) => Heading::Right,
-          (0, Keysym::Tab) => Heading::Next,
-          (SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab) => Heading::Previous,
-          _ => return Ok(Action::Handled),
-        };
+    match resolved {
+      Resolution::Focus(target) => self.focus = Some(target),
+      Resolution::Activate { .. } | Resolution::Pass => {}
+    }
 
-        let Ok(resolve) = self.resolve(Press::Toward(heading));
-
-        match resolve {
-          Resolution::Focus(target) => self.focus = Some(target),
-          Resolution::Activate { .. } | Resolution::Pass => {}
-        }
-
-        Action::Handled
-      }
-    })
+    Ok(Action::Handled)
   }
 
   #[must_use]
@@ -213,51 +202,48 @@ impl Settings {
     })
   }
 
-  fn activate(
-    &mut self,
-    control: Control,
-    status: &Status,
-  ) -> core::result::Result<Action, console_core_never::Never> {
+  fn activate(&mut self, control: Control, status: &Status) -> Result<Action, Never> {
     Ok(match control {
-      Control::Engines => {
-        match self.view {
-          View::EngineList => {
-            let Ok(open) = self.open();
-
-            open
-          }
-          View::Settings | View::Closed => {
-            self.view = View::EngineList;
-            self.focus = Some(1);
-          }
-        }
-
-        Action::SettingsChanged
-      }
+      Control::Engines => return self.toggle_engines(),
       Control::Engine(renderer) => {
         let Ok(()) = self.open();
-        Action::Switch(renderer)
+        Action::Page(Navigation::Switch(renderer))
       }
-      Control::Reader(mode) => match ReaderControl::from(status.reader == mode) {
-        ReaderControl::Unchanged => Action::Handled,
-        ReaderControl::Modified => match mode {
-          Some(mode_2) => Action::Reader(mode_2),
-          None => Action::PageView,
-        },
-      },
-      Control::Text(size) => Action::ReaderText(size),
+      Control::PrivateTab => {
+        let Ok(_) = self.close();
+        Action::Window(WindowCommand::NewTab(NewTab::Private))
+      }
+      Control::Reader(mode) => return reader_action(mode, status),
+      Control::Text(size) => Action::View(PageTool::ReaderText(size)),
     })
+  }
+
+  fn toggle_engines(&mut self) -> Result<Action, Never> {
+    match self.view {
+      View::EngineList => {
+        let Ok(()) = self.open();
+      }
+      View::Settings | View::Closed => {
+        self.view = View::EngineList;
+        self.focus = Some(1);
+      }
+    }
+
+    Ok(Action::View(PageTool::SettingsChanged))
   }
 
   pub(crate) fn paint(
     &mut self,
     pixels: &mut [u8],
     frame: Frame,
-    palette: &Wearing,
-    font: &Font,
-    status: &Status,
-    (renderers, pointer): (&[Renderer], Option<Point<i32>>),
+    style: Style<'_>,
+    MenuState {
+      status,
+      renderers,
+      pointer,
+    }: MenuState<'_>,
   ) -> Result<(), painting::Cannot> {
+    let Style { palette, font } = style;
     let choices = match self.view {
       View::Closed => return Ok(()),
       View::Settings => &[],
@@ -281,38 +267,32 @@ impl Settings {
     );
     let mut shapes = vec![backdrop];
     let content = wide
-      .saturating_sub(::core::primitive::i32::wrapping_mul(2, INSET))
+      .within_limits_subtract(::core::primitive::i32::wrapping_mul(2, INSET))
       .max(1);
-    let x = left.saturating_add(INSET);
+    let x = left.within_limits_add(INSET);
     let origin = Point {
       x,
-      y: top.saturating_add(INSET),
+      y: top.within_limits_add(INSET),
     };
     let Ok(reader_heading) = self.add_rows(origin, content, choices);
-    let Ok(engine) = status.renderer.label();
-    let arrow = match self.view {
-      View::EngineList => "▴",
-      View::Settings | View::Closed => "▾",
-    };
-    let label = format!("Engine   {engine} {arrow}");
+    let Ok(label) = self.engine_label(status);
     let Ok(()) = label_at(
       &mut shapes,
       reader_heading,
       "Reader",
-      font,
-      palette.text,
+      (font, palette.text),
       Alignment::Start,
     );
 
     match status.reader {
       Some(Mode::Dark) => {
-        let row_pitch = ROW.saturating_add(GAP);
+        let row_pitch = ROW.within_limits_add(GAP);
         let y = reader_heading
           .origin
           .y
-          .saturating_add(row_pitch)
-          .saturating_add(row_pitch);
-        let text_controls = content.saturating_sub(80).max(0);
+          .within_limits_add(row_pitch)
+          .within_limits_add(row_pitch);
+        let text_controls = content.within_limits_subtract(80).max(0);
         let Ok(()) = label_at(
           &mut shapes,
           {
@@ -326,11 +306,10 @@ impl Settings {
             explicit_value
           },
           "Text size   Ctrl+− / Ctrl+=",
-          font,
-          palette.text,
+          (font, palette.text),
           Alignment::Start,
         );
-        let buttons = x.saturating_add(text_controls);
+        let buttons = x.within_limits_add(text_controls);
         let Ok(()) = self.add(Control::Text(TextSize::Smaller), {
           let Ok(explicit_value) = rectangle(
             Point { x: buttons, y },
@@ -344,7 +323,7 @@ impl Settings {
         let Ok(()) = self.add(Control::Text(TextSize::Larger), {
           let Ok(explicit_value) = rectangle(
             Point {
-              x: buttons.saturating_add(40),
+              x: buttons.within_limits_add(40),
               y,
             },
             Size {
@@ -358,7 +337,7 @@ impl Settings {
       None | Some(Mode::Desktop) => {}
     }
 
-    let Ok(()) = self.paint_controls(&mut shapes, &label, palette, font, status);
+    let Ok(()) = self.paint_controls(&mut shapes, &label, style, status);
     let Ok(()) = self.paint_hover(&mut shapes, pointer, palette);
     painting::over(pixels, frame, &shapes)
   }
@@ -393,7 +372,7 @@ impl Settings {
     content: i32,
     choices: &[Renderer],
   ) -> Result<Rectangle<i32>, console_core_never::Never> {
-    let pitch = ROW.saturating_add(GAP);
+    let pitch = ROW.within_limits_add(GAP);
     let Point { x, mut y } = origin;
     let size = Size {
       width: content,
@@ -401,18 +380,21 @@ impl Settings {
     };
     let Ok(engine) = rectangle(origin, size);
     let Ok(()) = self.add(Control::Engines, engine);
-    y = y.saturating_add(pitch);
+    y = y.within_limits_add(pitch);
 
     for renderer in choices {
       let Ok(area) = rectangle(Point { x, y }, size);
       let Ok(()) = self.add(Control::Engine(*renderer), area);
-      y = y.saturating_add(pitch);
+      y = y.within_limits_add(pitch);
     }
 
+    let Ok(private) = rectangle(Point { x, y }, size);
+    let Ok(()) = self.add(Control::PrivateTab, private);
+    y = y.within_limits_add(pitch);
     let Ok(heading) = rectangle(Point { x, y }, size);
-    y = y.saturating_add(pitch);
+    y = y.within_limits_add(pitch);
     let segment = content
-      .saturating_sub(::core::primitive::i32::wrapping_mul(2, GAP))
+      .within_limits_subtract(::core::primitive::i32::wrapping_mul(2, GAP))
       .wrapping_div(3)
       .max(1);
     let choice_size = Size {
@@ -425,7 +407,8 @@ impl Settings {
       (1, Some(Mode::Dark)),
       (2, Some(Mode::Desktop)),
     ] {
-      let left = x.saturating_add(offset.saturating_mul(segment.saturating_add(GAP)));
+      let left =
+        x.within_limits_add(offset.within_limits_multiply(segment.within_limits_add(GAP)));
       let Ok(area) = rectangle(Point { x: left, y }, choice_size);
       let Ok(()) = self.add(Control::Reader(reader), area);
     }
@@ -433,93 +416,32 @@ impl Settings {
     Ok(heading)
   }
 
+  fn engine_label(&self, status: &Status) -> Result<String, Never> {
+    let Ok(engine) = status.renderer.label();
+    let arrow = match self.view {
+      View::EngineList => "▴",
+      View::Settings | View::Closed => "▾",
+    };
+
+    Ok(format!("Engine   {engine} {arrow}"))
+  }
+
   fn paint_controls(
     &self,
     shapes: &mut Vec<Shape>,
     engine_label: &str,
-    palette: &Wearing,
-    font: &Font,
+    style: Style<'_>,
     status: &Status,
-  ) -> Result<(), console_core_never::Never> {
+  ) -> Result<(), Never> {
     for (index, (area, control)) in self.frames.iter().zip(&self.controls).enumerate() {
-      let Ok(index_2) = fitted(index);
-      let (text, shortcut, alignment, active) = match control {
-        Control::Engines => (engine_label, None, Alignment::Start, None),
-        Control::Engine(renderer) => {
-          let Ok(name) = renderer.label();
-          (
-            name,
-            None,
-            Alignment::Start,
-            (*renderer == status.renderer).then_some(()),
-          )
-        }
-        Control::Reader(reader) => {
-          let (text, shortcut) = match reader {
-            None => ("Page", None),
-            Some(Mode::Dark) => ("Dark", Some("F9")),
-            Some(Mode::Desktop) => ("Desktop", Some("Shift+F9")),
-          };
-          (
-            text,
-            shortcut,
-            Alignment::Center,
-            (*reader == status.reader).then_some(()),
-          )
-        }
-        Control::Text(size) => {
-          let text = match size {
-            TextSize::Smaller => "A−",
-            TextSize::Larger => "A+",
-          };
-          (text, None, Alignment::Center, None)
-        }
-      };
-      let edge = match ControlEdge::from(self.focus == Some(index_2) || active.is_some()) {
-        ControlEdge::Highlighted => Edge::Of {
-          wide: 1,
-          color: palette.pink,
-        },
-        ControlEdge::Plain => Edge::None,
-      };
-      let fill = match ControlActivity::from(active.is_some()) {
-        ControlActivity::Active => palette.night,
-        ControlActivity::Inactive => palette.fill,
-      };
-      let Ok(button) = panel(*area, 6, fill, edge);
-      shapes.push(button);
-
-      match shortcut {
-        Some(keys) => {
-          let caption = Font {
-            height: 11,
-            family: font.family.clone(),
-          };
-          let Ok(heading) = rectangle(
-            area.origin,
-            Size {
-              width: area.size.width,
-              height: 19,
-            },
-          );
-          let Ok(hint) = rectangle(
-            Point {
-              x: area.origin.x,
-              y: area.origin.y.saturating_add(17),
-            },
-            Size {
-              width: area.size.width,
-              height: 14,
-            },
-          );
-          let Ok(()) = label_at(shapes, heading, text, font, palette.text, alignment);
-          let Ok(()) = label_at(shapes, hint, keys, &caption, palette.soft, alignment);
-        }
-        None => {
-          let Ok(explicit_value) = label_at(shapes, *area, text, font, palette.text, alignment);
-          explicit_value
-        }
-      }
+      let Ok(position) = fitted(index);
+      let Ok(activity) = control.activity(status);
+      let Ok(caption) = control.caption(engine_label);
+      let edge = ControlEdge::from(
+        self.focus == Some(position) || matches!(activity, ControlActivity::Active),
+      );
+      let Ok(()) = style.button(shapes, *area, activity, edge);
+      let Ok(()) = caption.paint(shapes, *area, style);
     }
 
     Ok(())
@@ -539,6 +461,177 @@ impl Settings {
   }
 }
 
+fn reader_action(mode: Option<Mode>, status: &Status) -> Result<Action, Never> {
+  Ok(match ReaderControl::from(status.reader == mode) {
+    ReaderControl::Unchanged => Action::Handled,
+    ReaderControl::Modified => Action::View(mode.map_or(PageTool::PageView, PageTool::Reader)),
+  })
+}
+
+pub(crate) fn heading(key: Keysym, mods: u32) -> Result<Option<Heading>, Never> {
+  Ok(match (mods, key) {
+    (0, Keysym::Tab) => Some(Heading::Next),
+    (SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab) => Some(Heading::Previous),
+    (0, _) => return arrow(key),
+    _ => None,
+  })
+}
+
+pub(crate) fn arrow(key: Keysym) -> Result<Option<Heading>, Never> {
+  Ok(match key {
+    Keysym::Up => Some(Heading::Up),
+    Keysym::Down => Some(Heading::Down),
+    Keysym::Left => Some(Heading::Left),
+    Keysym::Right => Some(Heading::Right),
+    _ => None,
+  })
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Style<'a> {
+  pub palette: &'a Wearing,
+  pub font: &'a Font,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct MenuState<'a> {
+  pub status: &'a Status,
+  pub renderers: &'a [Renderer],
+  pub pointer: Option<Point<i32>>,
+}
+
+struct Caption<'a> {
+  text: &'a str,
+  shortcut: Option<&'static str>,
+  alignment: Alignment,
+}
+
+impl Control {
+  fn activity(self, status: &Status) -> Result<ControlActivity, Never> {
+    Ok(match self {
+      Self::Engine(renderer) => ControlActivity::from(renderer == status.renderer),
+      Self::Reader(mode) => ControlActivity::from(mode == status.reader),
+      Self::Engines | Self::PrivateTab | Self::Text(_) => ControlActivity::Inactive,
+    })
+  }
+
+  fn caption(self, engine: &str) -> Result<Caption<'_>, Never> {
+    let (text, shortcut, alignment) = match self {
+      Self::Engines => (engine, None, Alignment::Start),
+      Self::PrivateTab => ("New private tab", Some("Ctrl+Shift+P"), Alignment::Start),
+      Self::Engine(renderer) => {
+        let Ok(name) = renderer.label();
+        (name, None, Alignment::Start)
+      }
+      Self::Reader(mode) => return Caption::reader(mode),
+      Self::Text(size) => return Caption::text_size(size),
+    };
+
+    Ok(Caption {
+      text,
+      shortcut,
+      alignment,
+    })
+  }
+}
+
+impl Style<'_> {
+  fn button(
+    self,
+    shapes: &mut Vec<Shape>,
+    area: Rectangle<i32>,
+    activity: ControlActivity,
+    highlight: ControlEdge,
+  ) -> Result<(), Never> {
+    let edge = match highlight {
+      ControlEdge::Highlighted => Edge::Of {
+        wide: 1,
+        color: self.palette.pink,
+      },
+      ControlEdge::Plain => Edge::None,
+    };
+    let fill = match activity {
+      ControlActivity::Active => self.palette.night,
+      ControlActivity::Inactive => self.palette.fill,
+    };
+    let Ok(button) = panel(area, 6, fill, edge);
+    shapes.push(button);
+    Ok(())
+  }
+}
+
+impl Caption<'_> {
+  fn reader(mode: Option<Mode>) -> Result<Caption<'static>, Never> {
+    let (text, shortcut) = match mode {
+      None => ("Page", None),
+      Some(Mode::Dark) => ("Dark", Some("F9")),
+      Some(Mode::Desktop) => ("Desktop", Some("Shift+F9")),
+    };
+
+    Ok(Caption {
+      text,
+      shortcut,
+      alignment: Alignment::Center,
+    })
+  }
+
+  fn text_size(size: TextSize) -> Result<Caption<'static>, Never> {
+    let text = match size {
+      TextSize::Smaller => "A−",
+      TextSize::Larger => "A+",
+    };
+    Ok(Caption {
+      text,
+      shortcut: None,
+      alignment: Alignment::Center,
+    })
+  }
+
+  fn paint(
+    self,
+    shapes: &mut Vec<Shape>,
+    area: Rectangle<i32>,
+    Style { palette, font }: Style<'_>,
+  ) -> Result<(), Never> {
+    let heading = match self.shortcut {
+      Some(keys) => {
+        let caption = Font {
+          height: 11,
+          family: font.family.clone(),
+        };
+        let Ok(hint) = rectangle(
+          Point {
+            x: area.origin.x,
+            y: area.origin.y.within_limits_add(17),
+          },
+          Size {
+            width: area.size.width,
+            height: 14,
+          },
+        );
+        let Ok(()) = label_at(shapes, hint, keys, (&caption, palette.soft), self.alignment);
+        let Ok(title) = rectangle(
+          area.origin,
+          Size {
+            width: area.size.width,
+            height: 19,
+          },
+        );
+        title
+      }
+      None => area,
+    };
+
+    label_at(
+      shapes,
+      heading,
+      self.text,
+      (font, palette.text),
+      self.alignment,
+    )
+  }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Alignment {
   Start,
@@ -549,12 +642,16 @@ pub(crate) fn label_at(
   shapes: &mut Vec<Shape>,
   frame: Rectangle<i32>,
   label: &str,
-  font: &Font,
-  color: console_core_color::Oklch,
+  (font, color): (&Font, console_core_color::Oklch),
   alignment: Alignment,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let width = frame.size.width.saturating_sub(12).max(0).unsigned_abs();
+    let width = frame
+      .size
+      .width
+      .within_limits_subtract(12)
+      .max(0)
+      .unsigned_abs();
 
     match width {
       0 => return Ok(()),
@@ -575,14 +672,22 @@ pub(crate) fn label_at(
     let Ok(wide) = fitted::<_, i32>(size.width);
     let offset = match alignment {
       Alignment::Start => 6,
-      Alignment::Center => frame.size.width.saturating_sub(wide).wrapping_div(2).max(0),
+      Alignment::Center => frame
+        .size
+        .width
+        .within_limits_subtract(wide)
+        .wrapping_div(2)
+        .max(0),
     };
     let at = Point {
-      x: frame.origin.x.saturating_add(offset),
-      y: frame
-        .origin
-        .y
-        .saturating_add(frame.size.height.saturating_sub(tall).wrapping_div(2)),
+      x: frame.origin.x.within_limits_add(offset),
+      y: frame.origin.y.within_limits_add(
+        frame
+          .size
+          .height
+          .within_limits_subtract(tall)
+          .wrapping_div(2),
+      ),
     };
     let Ok(shape) = words(&text, font, at, width, color);
     shapes.push(shape);
@@ -599,22 +704,27 @@ fn settings_bounds(
 ) -> Result<Rectangle<i32>, console_core_never::Never> {
   let Ok(width) = fitted::<_, i32>(room.width);
   let Ok(height) = fitted::<_, i32>(room.height);
-  let wide = width.saturating_sub(16).clamp(1, MAX_WIDTH);
+  let wide = width.within_limits_subtract(16).clamp(1, MAX_WIDTH);
   let Ok(choice_rows) = fitted::<_, i32>(choices);
   let text_rows = match reader {
     Some(Mode::Dark) => 1,
     None | Some(Mode::Desktop) => 0,
   };
-  let rows = choice_rows.saturating_add(text_rows).saturating_add(3);
+  let rows = choice_rows
+    .within_limits_add(text_rows)
+    .within_limits_add(4);
   let tall = rows
-    .saturating_mul(ROW.saturating_add(GAP))
-    .saturating_add(::core::primitive::i32::wrapping_mul(2, INSET));
+    .within_limits_multiply(ROW.within_limits_add(GAP))
+    .within_limits_add(::core::primitive::i32::wrapping_mul(2, INSET));
   let Ok(chrome_height) = fitted::<_, i32>(HEIGHT);
   let top = chrome_height
-    .saturating_add(6)
-    .min(height.saturating_sub(::core::primitive::i32::wrapping_add(tall, 8)))
+    .within_limits_add(6)
+    .min(height.within_limits_subtract(::core::primitive::i32::wrapping_add(tall, 8)))
     .max(50);
-  let left = width.saturating_sub(wide).saturating_sub(8).max(0);
+  let left = width
+    .within_limits_subtract(wide)
+    .within_limits_subtract(8)
+    .max(0);
   rectangle(
     Point { x: left, y: top },
     Size {
@@ -690,6 +800,7 @@ impl From<bool> for ControlActivity {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
   use console_core_color::palette;
   use console_core_fonts::TextStyle;
   use std::error::Error;
@@ -715,26 +826,21 @@ mod tests {
       ..Status::default()
     };
     let available = &[Renderer::Servo, Renderer::Chromium];
+    let style = Style {
+      palette: &palette,
+      font: &font,
+    };
+    let menu = MenuState {
+      status: &status,
+      renderers: available,
+      pointer: None,
+    };
     let mut settings = Settings::default();
     let Ok(()) = settings.open();
-    settings.paint(
-      &mut pixels,
-      frame,
-      &palette,
-      &font,
-      &status,
-      (available, None),
-    )?;
+    settings.paint(&mut pixels, frame, style, menu)?;
     let Ok(key) = settings.key(Keysym::Return, 0, &status);
-    assert_eq!(key, Action::SettingsChanged,);
-    settings.paint(
-      &mut pixels,
-      frame,
-      &palette,
-      &font,
-      &status,
-      (available, None),
-    )?;
+    assert_eq!(key, Action::View(PageTool::SettingsChanged),);
+    settings.paint(&mut pixels, frame, style, menu)?;
     assert!(
       !settings
         .controls
@@ -747,22 +853,31 @@ mod tests {
         let Ok(explicit_value) = settings.key(Keysym::Return, 0, &status);
         explicit_value
       }),
-      Action::Switch(Renderer::Chromium),
+      Action::Page(Navigation::Switch(Renderer::Chromium)),
     );
-    settings.paint(
-      &mut pixels,
-      frame,
-      &palette,
-      &font,
-      &status,
-      (available, None),
-    )?;
+    settings.paint(&mut pixels, frame, style, menu)?;
     assert!(
       !settings
         .controls
         .contains(&Control::Engine(Renderer::Chromium))
     );
     assert_eq!(settings.visibility(), Ok(Visibility::Visible));
+    check_private_tab(&mut settings, &status)
+  }
+
+  fn check_private_tab(settings: &mut Settings, status: &Status) -> Result<(), Box<dyn Error>> {
+    let button = settings
+      .controls
+      .iter()
+      .zip(&settings.frames)
+      .find_map(|(control, area)| (*control == Control::PrivateTab).then_some(area))
+      .ok_or("missing private tab command")?;
+    let Ok(center) = button.center();
+    assert_eq!(
+      settings.tap(center, status),
+      Ok(Action::Window(WindowCommand::NewTab(NewTab::Private)))
+    );
+    assert_eq!(settings.visibility(), Ok(Visibility::Hidden));
     Ok(())
   }
 
@@ -785,8 +900,7 @@ mod tests {
       &mut shapes,
       frame,
       "+",
-      &font,
-      colors.text,
+      (&font, colors.text),
       Alignment::Center,
     );
     let label = match shapes.as_slice() {
@@ -801,7 +915,10 @@ mod tests {
     let Ok(width) = fitted::<_, i32>(size.width);
     assert_eq!(
       label.at.x,
-      ::core::primitive::i32::wrapping_add(12, 28i32.saturating_sub(width).wrapping_div(2))
+      ::core::primitive::i32::wrapping_add(
+        12,
+        28i32.within_limits_subtract(width).wrapping_div(2)
+      )
     );
     Ok(())
   }

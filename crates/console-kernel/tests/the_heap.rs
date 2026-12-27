@@ -1,5 +1,6 @@
 //! A heap pressed through the bytes its callers keep, rather than its links.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::alloc::Layout;
 use std::error::Error;
 use std::io;
@@ -96,7 +97,6 @@ impl Live {
   }
 }
 
-#[test]
 #[cfg_attr(
   dylint_lib = "explicit051_no_machine_width",
   allow(
@@ -104,6 +104,15 @@ impl Live {
     reason = "the workload is counted in u64; only Layout sizes, alignments and slice indices are held at the native width required by those APIs"
   )
 )]
+fn random_layout(random: u64) -> Result<Layout, Box<dyn Error + 'static>> {
+  let size = usize::try_from(random.rotate_right(9).rem_euclid(2048).within_limits_add(1))?;
+  let shift = u32::try_from(random.rotate_right(23).rem_euclid(10))?;
+  let alignment = 1_usize.checked_shl(shift).ok_or("alignment overflowed")?;
+  let layout = Layout::from_size_align(size, alignment)?;
+  Ok(layout)
+}
+
+#[test]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
@@ -113,21 +122,39 @@ impl Live {
 )]
 fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(), Box<dyn Error>>
 {
-  let mut arena = Arena([MaybeUninit::uninit(); 65536]);
-  let Ok(mut heap) = Heap::new();
+  #[cfg_attr(
+    dylint_lib = "explicit051_no_machine_width",
+    expect(
+      explicit051_no_machine_width,
+      reason = "The workload uses u64. The checked slot number must be usize for slice::get_mut."
+    )
+  )]
+  fn exercise_allocations(
+    heap: &mut Heap<'_>,
+    live: &mut [Option<Live>; 64],
+  ) -> Result<(), Box<dyn Error + 'static>> {
+    let mut random = 0x3482_9031_1245_abed_u64;
 
-  heap.add(&mut arena.0)?;
+    for step in 0_u64..4096 {
+      random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
 
-  let mut live: [Option<Live>; 64] = std::array::from_fn(|_slot| None);
-  let mut random = 0x3482_9031_1245_abed_u64;
+      let slot = usize::try_from(random.rem_euclid(64))?;
+      let entry = live.get_mut(slot).ok_or("no allocation slot")?;
 
-  for step in 0_u64..4096 {
-    random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+      update_entry(heap, (random, step), entry)?;
 
-    let slot = usize::try_from(random.rem_euclid(64))?;
-    let entry = live.get_mut(slot).ok_or("no allocation slot")?;
+      check_live_allocations(&*live)?;
+    }
 
-    match entry.take() {
+    Ok(())
+  }
+
+  fn update_entry(
+    heap: &mut Heap<'_>,
+    (random, step): (u64, u64),
+    entry: &mut Option<Live>,
+  ) -> Result<(), Box<dyn Error + 'static>> {
+    Ok(match entry.take() {
       Some(held) => {
         held.check()?;
 
@@ -135,20 +162,18 @@ fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(
         unsafe { heap.deallocate(held.at, held.layout) }?;
       }
       None => {
-        let size = usize::try_from(random.rotate_right(9).rem_euclid(2048).saturating_add(1))?;
-        let shift = u32::try_from(random.rotate_right(23).rem_euclid(10))?;
-        let alignment = 1_usize.checked_shl(shift).ok_or("alignment overflowed")?;
-        let layout = Layout::from_size_align(size, alignment)?;
-        let contents = u8::try_from(step.rem_euclid(251))?;
-        let allocated = Live::allocate(&mut heap, layout, contents)?;
-        *entry = allocated;
+        allocate_entry(heap, (random, step), entry)?;
       }
-    }
-
-    for allocation in live.iter().flatten() {
-      allocation.check()?;
-    }
+    })
   }
+
+  let mut arena = Arena([MaybeUninit::uninit(); 65536]);
+  let Ok(mut heap) = Heap::new();
+
+  heap.add(&mut arena.0)?;
+
+  let mut live: [Option<Live>; 64] = std::array::from_fn(|_slot| None);
+  exercise_allocations(&mut heap, &mut live)?;
 
   for allocation in live.into_iter().flatten() {
     allocation.check()?;
@@ -158,11 +183,34 @@ fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(
   }
 
   let Ok(statistics) = heap.statistics();
-
   assert_eq!(statistics.free, statistics.capacity);
   assert_eq!(statistics.allocations, 0);
-  let entire = Layout::from_size_align(65520, 16)?;
 
+  reclaim_whole_region(heap)
+}
+
+fn allocate_entry(
+  heap: &mut Heap<'_>,
+  (random, step): (u64, u64),
+  entry: &mut Option<Live>,
+) -> Result<(), Box<dyn Error + 'static>> {
+  let layout = random_layout(random)?;
+  let contents = u8::try_from(step.rem_euclid(251))?;
+  let allocated = Live::allocate(heap, layout, contents)?;
+  *entry = allocated;
+  Ok(())
+}
+
+fn check_live_allocations(live: &[Option<Live>; 64]) -> Result<(), Box<dyn Error + 'static>> {
+  for allocation in live.iter().flatten() {
+    allocation.check()?;
+  }
+
+  Ok(())
+}
+
+fn reclaim_whole_region(mut heap: Heap<'_>) -> Result<(), Box<dyn Error>> {
+  let entire = Layout::from_size_align(65520, 16)?;
   let _whole_region = heap.allocate(entire)?;
 
   Ok(())
@@ -184,33 +232,37 @@ fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(
   )
 )]
 fn a_freed_allocation_is_available_again() -> Result<(), Box<dyn Error>> {
+  fn fill_allocations(mut heap: Heap<'_>) -> Result<(), Box<dyn Error>> {
+    let layout = Layout::from_size_align(512, 16)?;
+    let first = heap.allocate(layout)?;
+    let second = heap.allocate(layout)?;
+
+    // SAFETY: both pointers name distinct live allocations of this layout; the slices are dropped before either allocation is freed.
+    unsafe {
+      std::slice::from_raw_parts_mut(first.as_ptr(), layout.size()).fill(0x31);
+      std::slice::from_raw_parts_mut(second.as_ptr(), layout.size()).fill(0x72);
+    }
+
+    // SAFETY: first is live in this heap with the same layout and no outstanding references.
+    unsafe { heap.deallocate(first, layout) }?;
+
+    let reused = heap.allocate(layout)?;
+
+    assert_eq!(reused, first);
+
+    // SAFETY: second remains allocated and untouched, and the read stays inside its requested size.
+    let bytes = unsafe { std::slice::from_raw_parts(second.as_ptr(), layout.size()) };
+    assert!(bytes.iter().all(|byte| *byte == 0x72));
+
+    Ok(())
+  }
+
   let mut arena = Arena([MaybeUninit::uninit(); 4096]);
   let Ok(mut heap) = Heap::new();
 
   heap.add(&mut arena.0)?;
 
-  let layout = Layout::from_size_align(512, 16)?;
-  let first = heap.allocate(layout)?;
-  let second = heap.allocate(layout)?;
-
-  // SAFETY: both pointers name distinct live allocations of this layout; the slices are dropped before either allocation is freed.
-  unsafe {
-    std::slice::from_raw_parts_mut(first.as_ptr(), layout.size()).fill(0x31);
-    std::slice::from_raw_parts_mut(second.as_ptr(), layout.size()).fill(0x72);
-  }
-
-  // SAFETY: first is live in this heap with the same layout and no outstanding references.
-  unsafe { heap.deallocate(first, layout) }?;
-
-  let reused = heap.allocate(layout)?;
-
-  assert_eq!(reused, first);
-
-  // SAFETY: second remains allocated and untouched, and the read stays inside its requested size.
-  let bytes = unsafe { std::slice::from_raw_parts(second.as_ptr(), layout.size()) };
-  assert!(bytes.iter().all(|byte| *byte == 0x72));
-
-  Ok(())
+  fill_allocations(heap)
 }
 
 #[test]
@@ -222,6 +274,30 @@ fn a_freed_allocation_is_available_again() -> Result<(), Box<dyn Error>> {
   )
 )]
 fn freeing_the_middle_joins_both_neighbors() -> Result<(), Box<dyn Error>> {
+  fn join_neighbors(
+    mut heap: Heap<'_>,
+    layout: Layout,
+    first: NonNull<u8>,
+    middle: NonNull<u8>,
+  ) -> Result<(), Box<dyn Error>> {
+    let last = heap.allocate(layout)?;
+
+    assert_eq!(heap.allocate(layout), Err(HeapError::Exhausted));
+
+    for at in [first, last, middle] {
+      // SAFETY: these are distinct live allocations from this heap with their original layout and no outstanding references.
+      unsafe { heap.deallocate(at, layout) }?;
+    }
+
+    let combined = Layout::from_size_align(384, 16)?;
+
+    let joined = heap.allocate(combined)?;
+
+    assert_eq!(joined, first);
+
+    Ok(())
+  }
+
   let mut arena = Arena([MaybeUninit::uninit(); 400]);
   let Ok(mut heap) = Heap::new();
 
@@ -230,22 +306,7 @@ fn freeing_the_middle_joins_both_neighbors() -> Result<(), Box<dyn Error>> {
   let layout = Layout::from_size_align(128, 16)?;
   let first = heap.allocate(layout)?;
   let middle = heap.allocate(layout)?;
-  let last = heap.allocate(layout)?;
-
-  assert_eq!(heap.allocate(layout), Err(HeapError::Exhausted));
-
-  for at in [first, last, middle] {
-    // SAFETY: these are distinct live allocations from this heap with their original layout and no outstanding references.
-    unsafe { heap.deallocate(at, layout) }?;
-  }
-
-  let combined = Layout::from_size_align(384, 16)?;
-
-  let joined = heap.allocate(combined)?;
-
-  assert_eq!(joined, first);
-
-  Ok(())
+  join_neighbors(heap, layout, first, middle)
 }
 
 #[test]
@@ -285,21 +346,28 @@ fn alignment_keeps_the_prefix_available() -> Result<(), Box<dyn Error>> {
   )
 )]
 fn all_free_orders_restore_the_whole_region() -> Result<(), Box<dyn Error>> {
-  for order in [
-    [0_u8, 1, 2],
-    [0, 2, 1],
-    [1, 0, 2],
-    [1, 2, 0],
-    [2, 0, 1],
-    [2, 1, 0],
-  ] {
-    let mut arena = Arena([MaybeUninit::uninit(); 400]);
-    let Ok(mut heap) = Heap::new();
-
-    heap.add(&mut arena.0)?;
-
+  fn check_coalescence(
+    order: [u8; 3],
+    mut heap: Heap<'_>,
+  ) -> Result<(), Box<dyn Error + 'static>> {
     let layout = Layout::from_size_align(128, 16)?;
     let first = heap.allocate(layout)?;
+    release_in_order(order, &mut heap, layout, first)?;
+    let Ok(statistics) = heap.statistics();
+    assert_eq!(statistics.free, statistics.capacity);
+    assert_eq!(statistics.allocations, 0);
+    let whole = Layout::from_size_align(384, 16)?;
+    let joined = heap.allocate(whole)?;
+    assert_eq!(joined, first);
+    Ok(())
+  }
+
+  fn release_in_order(
+    order: [u8; 3],
+    heap: &mut Heap<'_>,
+    layout: Layout,
+    first: NonNull<u8>,
+  ) -> Result<(), Box<dyn Error + 'static>> {
     let middle = heap.allocate(layout)?;
     let last = heap.allocate(layout)?;
     let pointers = [first, middle, last];
@@ -314,14 +382,23 @@ fn all_free_orders_restore_the_whole_region() -> Result<(), Box<dyn Error>> {
       unsafe { heap.deallocate(at, layout) }?;
     }
 
-    let Ok(statistics) = heap.statistics();
+    Ok(())
+  }
 
-    assert_eq!(statistics.free, statistics.capacity);
-    assert_eq!(statistics.allocations, 0);
-    let whole = Layout::from_size_align(384, 16)?;
-    let joined = heap.allocate(whole)?;
+  for order in [
+    [0_u8, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ] {
+    let mut arena = Arena([MaybeUninit::uninit(); 400]);
+    let Ok(mut heap) = Heap::new();
 
-    assert_eq!(joined, first);
+    heap.add(&mut arena.0)?;
+
+    check_coalescence(order, heap)?;
   }
 
   Ok(())
@@ -336,6 +413,33 @@ fn all_free_orders_restore_the_whole_region() -> Result<(), Box<dyn Error>> {
   )
 )]
 fn fragmented_space_does_not_answer_a_contiguous_request() -> Result<(), Box<dyn Error>> {
+  fn check_fragmentation(
+    mut heap: Heap<'_>,
+    layout: Layout,
+    first: NonNull<u8>,
+    last: NonNull<u8>,
+  ) -> Result<(), Box<dyn Error>> {
+    for at in [first, last] {
+      // SAFETY: both allocations are live and distinct, have their original layout, and have no outstanding references.
+      unsafe { heap.deallocate(at, layout) }?;
+    }
+
+    let Ok(before) = heap.statistics();
+
+    let bigger = Layout::from_size_align(256, 16)?;
+
+    assert_eq!(heap.allocate(bigger), Err(HeapError::Exhausted));
+    assert_eq!(heap.statistics(), Ok(before));
+
+    let reused_first = heap.allocate(layout)?;
+    let reused_last = heap.allocate(layout)?;
+
+    assert_eq!(reused_first, first);
+    assert_eq!(reused_last, last);
+
+    Ok(())
+  }
+
   let mut arena = Arena([MaybeUninit::uninit(); 400]);
   let Ok(mut heap) = Heap::new();
 
@@ -346,25 +450,7 @@ fn fragmented_space_does_not_answer_a_contiguous_request() -> Result<(), Box<dyn
   let _middle = heap.allocate(layout)?;
   let last = heap.allocate(layout)?;
 
-  for at in [first, last] {
-    // SAFETY: both allocations are live and distinct, have their original layout, and have no outstanding references.
-    unsafe { heap.deallocate(at, layout) }?;
-  }
-
-  let Ok(before) = heap.statistics();
-
-  let bigger = Layout::from_size_align(256, 16)?;
-
-  assert_eq!(heap.allocate(bigger), Err(HeapError::Exhausted));
-  assert_eq!(heap.statistics(), Ok(before));
-
-  let reused_first = heap.allocate(layout)?;
-  let reused_last = heap.allocate(layout)?;
-
-  assert_eq!(reused_first, first);
-  assert_eq!(reused_last, last);
-
-  Ok(())
+  check_fragmentation(heap, layout, first, last)
 }
 
 #[test]
@@ -376,6 +462,30 @@ fn fragmented_space_does_not_answer_a_contiguous_request() -> Result<(), Box<dyn
   )
 )]
 fn separately_lent_regions_keep_their_boundaries() -> Result<(), Box<dyn Error>> {
+  fn reuse_regions(
+    mut heap: Heap<'_>,
+    layout: Layout,
+    first: NonNull<u8>,
+    second: NonNull<u8>,
+  ) -> Result<(), Box<dyn Error>> {
+    for at in [first, second] {
+      // SAFETY: each pointer is a live allocation of its original layout, with no outstanding references.
+      unsafe { heap.deallocate(at, layout) }?;
+    }
+
+    let crossing = Layout::from_size_align(512, 16)?;
+
+    assert_eq!(heap.allocate(crossing), Err(HeapError::Exhausted));
+
+    let reused_first = heap.allocate(layout)?;
+    let reused_second = heap.allocate(layout)?;
+
+    assert_eq!(reused_first, first);
+    assert_eq!(reused_second, second);
+
+    Ok(())
+  }
+
   let mut arena = Arena([MaybeUninit::uninit(); 1024]);
   let (left, right) = arena.0.split_at_mut(512);
   let Ok(mut heap) = Heap::new();
@@ -389,22 +499,7 @@ fn separately_lent_regions_keep_their_boundaries() -> Result<(), Box<dyn Error>>
 
   assert!(first.as_ptr().addr() < second.as_ptr().addr());
 
-  for at in [first, second] {
-    // SAFETY: each pointer is a live allocation of its original layout, with no outstanding references.
-    unsafe { heap.deallocate(at, layout) }?;
-  }
-
-  let crossing = Layout::from_size_align(512, 16)?;
-
-  assert_eq!(heap.allocate(crossing), Err(HeapError::Exhausted));
-
-  let reused_first = heap.allocate(layout)?;
-  let reused_second = heap.allocate(layout)?;
-
-  assert_eq!(reused_first, first);
-  assert_eq!(reused_second, second);
-
-  Ok(())
+  reuse_regions(heap, layout, first, second)
 }
 
 #[test]
@@ -471,16 +566,21 @@ fn foreign_memory_is_distinguished_from_owned_allocations() -> Result<(), Box<dy
   )
 )]
 fn an_unaligned_region_lends_only_its_aligned_interior() -> Result<(), Box<dyn Error>> {
+  fn lend_unaligned_region(
+    memory: &mut [MaybeUninit<u8>],
+  ) -> Result<NonNull<u8>, Box<dyn Error + 'static>> {
+    let Ok(mut heap) = Heap::new();
+    heap.add(memory)?;
+    let entire = Layout::from_size_align(4048, 16)?;
+    let at = heap.allocate(entire)?;
+    Ok(at)
+  }
+
   let mut arena = Arena([MaybeUninit::new(0x5a); 4096]);
 
   {
     let memory = arena.0.get_mut(1..4095).ok_or("no interior")?;
-    let Ok(mut heap) = Heap::new();
-
-    heap.add(memory)?;
-
-    let entire = Layout::from_size_align(4048, 16)?;
-    let at = heap.allocate(entire)?;
+    let at = lend_unaligned_region(memory)?;
 
     // SAFETY: the allocation is live and the write covers exactly its requested bytes.
     unsafe { std::slice::from_raw_parts_mut(at.as_ptr(), 4048) }.fill(0x99);

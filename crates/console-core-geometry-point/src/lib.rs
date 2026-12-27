@@ -1,6 +1,9 @@
 //! A position has horizontal and vertical coordinates in the same units.
 //! [`Point::map`] applies the same conversion to each coordinate.
-//! [`Point::midpoint`] and [`Point::interpolate`] work on both coordinates together.
+//! [`Point::midpoint`] works on pixel positions (`i32`) and fractional positions
+//! (`f64`). Integer midpoints round toward zero. Computing the midpoint does
+//! not require the sum of the two coordinates to fit in their type.
+//! [`Point::interpolate`] interpolates both coordinates together.
 //! Interpolation fractions outside 0 to 1 extrapolate.
 
 #![no_std]
@@ -36,11 +39,20 @@ impl<T> Point<T> {
   }
 }
 
+impl Point<i32> {
+  pub const fn midpoint(self, other: Self) -> Result<Self, Never> {
+    Ok(Self {
+      x: self.x.midpoint(other.x),
+      y: self.y.midpoint(other.y),
+    })
+  }
+}
+
 impl Point<f64> {
   pub const fn midpoint(self, other: Self) -> Result<Self, Never> {
     Ok(Self {
-      x: 0.5 * (self.x + other.x),
-      y: 0.5 * (self.y + other.y),
+      x: self.x.midpoint(other.x),
+      y: self.y.midpoint(other.y),
     })
   }
 
@@ -69,6 +81,25 @@ impl Point<f64> {
 #[cfg(test)]
 mod tests {
   use super::Point;
+
+  #[test]
+  fn integer_midpoints_are_symmetric_and_round_toward_zero() {
+    let at = Point { x: 1, y: 3 };
+    assert_eq!(at.midpoint(Point { x: 5, y: 7 }), Ok(Point { x: 3, y: 5 }));
+    let first = Point { x: i32::MIN, y: -4 };
+    let last = Point { x: i32::MAX, y: -1 };
+    assert_eq!(first.midpoint(last), Ok(Point { x: 0, y: -2 }));
+    assert_eq!(first.midpoint(last), last.midpoint(first));
+  }
+
+  #[test]
+  fn large_finite_endpoints_have_a_finite_midpoint() {
+    let at = Point {
+      x: f64::MAX,
+      y: -f64::MAX,
+    };
+    assert_eq!(at.midpoint(at), Ok(at));
+  }
 
   #[test]
   fn a_point_carries_its_two_words_rather_than_an_order() {

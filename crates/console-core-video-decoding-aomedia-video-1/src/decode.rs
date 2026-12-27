@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::intops::apply_sign64;
 use crate::include::common::intops::clip;
@@ -434,7 +436,7 @@ fn update_transform_context<const LIMIT: usize>(
   let height = u64::from(extent.height);
   let width = u64::from(extent.width);
 
-  (row.saturating_add(height) <= 32 && column.saturating_add(width) <= 32)
+  (row.within_limits_add(height) <= 32 && column.within_limits_add(width) <= 32)
     .then_some(())
     .ok_or_else(|| EINVAL)?;
 
@@ -1122,7 +1124,7 @@ impl WarpSamples {
             .iter()
             .zip(tail_flags)
             .rev()
-            .filter_map(|(&feature, &keep)| match keep {
+            .flat_map(|(&feature, &keep)| match keep {
               WarpFeatureRetention::Retain => Some(feature),
               WarpFeatureRetention::Replace => None,
             });
@@ -1383,7 +1385,7 @@ fn decode_palette_diagonals(
   let threshold_count = entries.wrapping_sub(1);
 
   for diagonal in 1..end {
-    let first = diagonal.wrapping_add(1).saturating_sub(height);
+    let first = diagonal.wrapping_add(1).within_limits_subtract(height);
     let last = diagonal.min(width.wrapping_sub(1));
 
     for column in (first..=last).rev() {
@@ -2261,7 +2263,7 @@ fn write_block_segments(
   let map = &cur_segmap.inner;
   let Ok(length) = console_core_number_conversion::fixed_index(map.len());
   let end = end_row
-    .saturating_sub(1)
+    .within_limits_subtract(1)
     .checked_mul(stride)
     .and_then(|start| start.checked_add(end_column))
     .ok_or(EINVAL)?;
@@ -2321,7 +2323,7 @@ fn bottom_motion_span(
   let bottom = ring_row
     .wrapping_add(5)
     .wrapping_add(height)
-    .saturating_sub(1);
+    .within_limits_subtract(1);
   let Ok(row) = console_core_number_conversion::index(bottom);
   let row_offset = task.rt.r.get(row).copied().ok_or(EINVAL)?;
   let start = row_offset.checked_add(x).ok_or(EINVAL)?;
@@ -2708,7 +2710,7 @@ fn decode_drl_index(
   for (reference, next) in tested {
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(available),
-      &::core::convert::identity(reference.saturating_add(1)),
+      &::core::convert::identity(reference.within_limits_add(1)),
     ) {
       ::core::cmp::Ordering::Greater => {}
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => break,
@@ -6300,7 +6302,7 @@ fn read_inter_or_intra(
   tile: &mut Rav1dTileStateContext,
   segment: Option<&Rav1dSegmentationData>,
 ) -> Result<BlockPredictionForm, ()> {
-  match segment.filter(|features| features.r#ref >= 0 || features.globalmv != 0) {
+  match segment.reject(|features| features.r#ref < 0 && features.globalmv == 0) {
     Some(features) => {
       return Ok(match features.r#ref {
         0 => BlockPredictionForm::Intra,
@@ -8072,9 +8074,9 @@ fn set_tile_buffer_offsets(
   settings: &SetupTileArguments,
 ) -> Rav1dResult {
   let &[coefficient_scale, palette_scale] = ss_size_mul.checked(frame.picture.p.layout)?;
-  let palette = match Emptiness::from(frame.buffers.pal_idx.is_empty()) {
-    Emptiness::Empty => 0,
-    Emptiness::Nonempty => settings
+  let palette = match frame.buffers.pal_idx.len() {
+    0 => 0,
+    1.. => settings
       .palette_start
       .wrapping_mul(u32::from(palette_scale))
       .wrapping_div(8),
@@ -8082,13 +8084,13 @@ fn set_tile_buffer_offsets(
   let coding = settings
     .palette_start
     .wrapping_mul(u32::from(coefficient_scale));
-  let blocks = match Emptiness::from(frame.buffers.cbi.is_empty()) {
-    Emptiness::Empty => 0,
-    Emptiness::Nonempty => coding.wrapping_div(64),
+  let blocks = match frame.buffers.cbi.len() {
+    0 => 0,
+    1.. => coding.wrapping_div(64),
   };
-  let coefficients = match Emptiness::from(frame.buffers.cf.is_empty()) {
-    Emptiness::Empty => 0,
-    Emptiness::Nonempty => {
+  let coefficients = match frame.buffers.cf.len() {
+    0 => 0,
+    1.. => {
       let bpc = BPC::from_bitdepth_max(settings.bitdepth_max);
       bpc.coef_stride(coding.wrapping_shr(u32::from(frame.sequence.hbd == 0)))
     }
@@ -10410,7 +10412,7 @@ fn refreshed_references<'a>(
   Ok(
     (0u32..8)
       .zip(references.iter_mut().zip(cdfs))
-      .filter_map(move |(bit, slot)| (flags & 1u8.wrapping_shl(bit) != 0).then_some(slot)),
+      .flat_map(move |(bit, slot)| (flags & 1u8.wrapping_shl(bit) != 0).then_some(slot)),
   )
 }
 
@@ -11017,18 +11019,4 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
   drop(frame_guard);
 
   launch_submitted_frame(c, fc, state, refresh_frame_flags)
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }

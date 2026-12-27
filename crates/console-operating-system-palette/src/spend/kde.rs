@@ -4,6 +4,7 @@
 //! of this file, so a file manager and a print dialogue arrive already wearing
 //! the palette without a widget theme being installed to do it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::palette::Palette;
 use console_core_color::Short;
 
@@ -12,7 +13,7 @@ fn rgb(code: &str) -> Result<String, Short> {
   let mut said: Vec<String> = Vec::new();
 
   for at in [0usize, 2, 4] {
-    let pair = code_2.get(at..at.saturating_add(2)).ok_or_else(|| {
+    let pair = code_2.get(at..at.within_limits_add(2)).ok_or_else(|| {
       Short(format!(
         "{code} is not the six hex digits a color is",
         code = code_2
@@ -63,32 +64,50 @@ const ON_A_SELECTION: [&str; 8] = [
   "ForegroundVisited",
 ];
 
-pub fn spend(palette: &Palette) -> Result<String, Short> {
-  let at = |role: &str| palette.must(role).and_then(rgb);
+fn role_rgb(palette: &Palette, role: &str) -> Result<String, Short> {
+  palette.must(role).and_then(rgb)
+}
 
+pub fn spend(palette: &Palette) -> Result<String, Short> {
   let mut lines: Vec<String> = Vec::new();
 
+  write_sections(palette, &mut lines)?;
+  write_selection(palette, &mut lines)?;
+  write_window_manager(palette, &mut lines)?;
+
+  Ok(lines.join("\n"))
+}
+
+fn write_sections(palette: &Palette, lines: &mut Vec<String>) -> Result<(), Short> {
   for (name, normal, alternate) in SECTIONS {
     lines.push(format!("[{name}]"));
-    let second = at(alternate)?;
-    let first = at(normal)?;
+    let second = role_rgb(palette, alternate)?;
+    let first = role_rgb(palette, normal)?;
 
     lines.push(format!("BackgroundAlternate={second}"));
     lines.push(format!("BackgroundNormal={first}"));
-
-    for (role, color) in INK {
-      let ink = at(color)?;
-
-      lines.push(format!("{role}={ink}"));
-    }
-
+    write_ink(palette, lines)?;
     lines.push(String::new());
   }
 
+  Ok(())
+}
+
+fn write_ink(palette: &Palette, lines: &mut Vec<String>) -> Result<(), Short> {
+  for (role, color) in INK {
+    let ink = role_rgb(palette, color)?;
+
+    lines.push(format!("{role}={ink}"));
+  }
+
+  Ok(())
+}
+
+fn write_selection(palette: &Palette, lines: &mut Vec<String>) -> Result<(), Short> {
   lines.push("[Colors:Selection]".to_string());
 
-  let pink = at("pink")?;
-  let night = at("night")?;
+  let pink = role_rgb(palette, "pink")?;
+  let night = role_rgb(palette, "night")?;
 
   for name in [
     "BackgroundAlternate",
@@ -105,6 +124,10 @@ pub fn spend(palette: &Palette) -> Result<String, Short> {
 
   lines.push(String::new());
 
+  Ok(())
+}
+
+fn write_window_manager(palette: &Palette, lines: &mut Vec<String>) -> Result<(), Short> {
   lines.push("[WM]".to_string());
 
   for (name, role) in [
@@ -115,16 +138,17 @@ pub fn spend(palette: &Palette) -> Result<String, Short> {
     ("inactiveBlend", "soft"),
     ("inactiveForeground", "soft"),
   ] {
-    let color = at(role)?;
+    let color = role_rgb(palette, role)?;
 
     lines.push(format!("{name}={color}"));
   }
 
-  Ok(lines.join("\n"))
+  Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::spend::tests::blossom;
   use std::error::Error;
@@ -155,8 +179,7 @@ mod tests {
     Ok(())
   }
 
-  #[test]
-  fn every_foreground_on_a_selection_is_the_dark_ink() -> Result<(), Box<dyn Error>> {
+  fn selection_ink() -> Result<(String, String), Box<dyn Error>> {
     let palette = blossom()?;
     let ini = spend(&palette)?;
     let (_, after_heading) = ini.split_once("[Colors:Selection]").ok_or("the section")?;
@@ -165,6 +188,13 @@ mod tests {
       .map_or(after_heading, |(head, _)| head);
     let dark_ink = palette.must("night")?;
     let night = rgb(dark_ink)?;
+
+    Ok((selection.to_string(), night))
+  }
+
+  #[test]
+  fn every_foreground_on_a_selection_is_the_dark_ink() -> Result<(), Box<dyn Error>> {
+    let (selection, night) = selection_ink()?;
 
     for role in ON_A_SELECTION {
       assert!(
@@ -181,7 +211,7 @@ mod tests {
     let palette = blossom()?;
     let spent = spend(&palette)?;
 
-    for line in spent.lines().filter(|line| !line.is_empty()) {
+    for line in spent.lines().reject(|line| line.is_empty()) {
       let shaped = line.starts_with('[') && line.ends_with(']') || line.contains('=');
       assert!(shaped, "{line:?} is neither a section nor a setting");
     }

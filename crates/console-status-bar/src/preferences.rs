@@ -8,19 +8,25 @@ use std::path::{Path, PathBuf};
 use console_core_never::Never;
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
+use console_core_words::Words;
 use console_panel_user_interface::icons::Icon;
 use serde::{Deserialize, Serialize};
 
 use crate::arrangement::{Arrangement, Movement, Widget};
-use crate::settings::SettingsTab;
+use crate::settings::Indicator;
+use console_panel_user_interface::settings::SettingsTab;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Words)]
 #[serde(rename_all = "kebab-case")]
 pub enum Placement {
   #[default]
+  #[words(word = "top")]
   Top,
+  #[words(word = "bottom")]
   Bottom,
+  #[words(word = "left")]
   Left,
+  #[words(word = "right")]
   Right,
 }
 
@@ -46,20 +52,32 @@ impl Placement {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Words)]
 #[serde(rename_all = "kebab-case")]
 pub enum Item {
+  #[words(word = "launcher")]
   Launcher,
+  #[words(word = "keyboard")]
   Keyboard,
+  #[words(word = "clipboard")]
   Clipboard,
+  #[words(word = "workspaces")]
   Workspaces,
+  #[words(word = "clock")]
   Clock,
+  #[words(word = "music")]
   Music,
+  #[words(word = "sound")]
   Sound,
+  #[words(word = "bluetooth")]
   Bluetooth,
+  #[words(word = "network")]
   Network,
+  #[words(word = "battery")]
   Battery,
+  #[words(word = "notifications")]
   Notifications,
+  #[words(word = "update-progress")]
   UpdateProgress,
 }
 
@@ -125,9 +143,11 @@ impl Item {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 pub enum Visibility {
+  #[words(word = "on")]
   Shown,
+  #[words(word = "off")]
   Hidden,
 }
 
@@ -140,12 +160,15 @@ impl From<bool> for Visibility {
   }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Words)]
 #[serde(rename_all = "kebab-case")]
 pub enum Thickness {
+  #[words(word = "compact")]
   Compact,
   #[default]
+  #[words(word = "standard")]
   Standard,
+  #[words(word = "large")]
   Large,
 }
 
@@ -161,12 +184,15 @@ impl Thickness {
   }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Words)]
 #[serde(rename_all = "kebab-case")]
 pub enum BatteryDisplay {
   #[default]
+  #[words(word = "automatic")]
   Automatic,
+  #[words(word = "percentage")]
   Percentage,
+  #[words(word = "icon")]
   Icon,
 }
 
@@ -182,12 +208,16 @@ impl BatteryDisplay {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Words)]
 #[serde(rename_all = "kebab-case")]
 pub enum Resource {
+  #[words(word = "cpu")]
   Processor,
+  #[words(word = "memory")]
   Memory,
+  #[words(word = "graphics")]
   Graphics,
+  #[words(word = "swap")]
   Swap,
 }
 
@@ -236,7 +266,6 @@ impl Preferences {
   }
 
   pub fn update(at: &Path, change: impl FnOnce(&mut Self)) -> io::Result<()> {
-    use rustix::fs::{FlockOperation, flock};
 
     let folder = at.parent().ok_or(io::ErrorKind::InvalidInput)?;
     LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
@@ -245,7 +274,7 @@ impl Preferences {
     let directory = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::open_read_only(folder),
     )?;
-    flock(&directory, FlockOperation::LockExclusive)?;
+    console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), &directory)?;
 
     let mut preferences = Self::load(at)?;
     change(&mut preferences);

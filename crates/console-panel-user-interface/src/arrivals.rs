@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use console_core_never::Never;
-use console_events::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
+use console_events_client::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
 use console_program_contract::EventGroup;
 
 use crate::frames::{self, Notice};

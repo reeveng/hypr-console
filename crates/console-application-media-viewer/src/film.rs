@@ -1,7 +1,7 @@
 //! A film, played: its sound through the speaker and its pictures onto the card.
 //!
 //! The sound and the pictures are read apart, from the same place in the film,
-//! and kept together by one clock. The sound is `console_music_service`'s
+//! and kept together by one clock. The sound is `console_music_playback`'s
 //! `Sounding`, which is already the one place on this device that turns a file
 //! into something heard, and it already knows how far through the file the
 //! speaker has got. So the sound is the clock: each picture comes out of
@@ -34,6 +34,9 @@
 //! lines come from a track in the film or a file beside it, read by
 //! `console_core_subtitle_files`.
 
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::cell::Cell;
@@ -56,8 +59,8 @@ use console_core_time::MonotonicClock;
 #[cfg(test)]
 use console_film_decoding::LocalFilmFiles;
 use console_film_decoding::{FilmFiles, FramesPerSecond, Picture};
-use console_music_service::sounding::{LocalPlayback, PositionReader, Sounding, Tempo, Wanted};
-use console_operating_system_linux::program_runtime::compute::Vulkan;
+use console_music_playback::sounding::{LocalPlayback, PositionReader, Sounding, Tempo, Wanted};
+use console_operating_system::program_runtime::compute::Vulkan;
 use console_panel_user_interface::ui::shapes::Pixels;
 use console_waiting::clock::SystemMonotonicClock;
 
@@ -178,12 +181,12 @@ pub fn sidecars(film: &Path) -> Result<Vec<PathBuf>, Never> {
   Ok(
     said
       .into_iter()
-      .filter_map(|filename| {
+      .flat_map(|filename| {
         let Ok(child) = Name::new(&filename);
 
         child.map(|child_2| folder.join(child_2))
       })
-      .filter(|at| LocalFiles::run(paths::status(at)) == Ok(Status::File))
+      .reject(|at| LocalFiles::run(paths::status(at)) != Ok(Status::File))
       .collect(),
   )
 }
@@ -229,7 +232,7 @@ fn cues(
   }
 
   let Ok(inside_2) = fitted::<_, u32>(inside.len());
-  let Ok(beyond) = index(track_3.saturating_sub(inside_2));
+  let Ok(beyond) = index(track_3.within_limits_subtract(inside_2));
   let Ok(beside) = sidecars(at);
 
   let file = match beside.get(beyond) {
@@ -312,7 +315,7 @@ impl Clock {
       }
       Clock::Wall { from, tempo, began } => {
         let Ok(at) = clock.now();
-        let since = at.saturating_duration_since(*began);
+        let since = at.time_since_or_zero(*began);
 
         Ok(Seconds(from.0 + since.as_secs_f64() * tempo.0))
       }
@@ -335,7 +338,7 @@ pub struct LocalVideoPlayback;
 
 impl LocalVideoPlayback {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -635,7 +638,7 @@ fn shown(
       Ok(match put {
         Put::Off => Step::Halt(Stop::TurnedOff),
         Put::Late => {
-          *skipped_2 = skipped_2.saturating_add(1);
+          *skipped_2 = skipped_2.within_limits_add(1);
 
           Step::Again((pictures_4, said_second, skipped_2, compute_2))
         }

@@ -10,6 +10,7 @@ description = "Portable observations of current system resource usage."
 portable = true
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }

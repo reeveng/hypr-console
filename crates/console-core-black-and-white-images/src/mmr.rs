@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_facsimile_images::{
   Color, DecodeSettings, Decoder, DecoderContext, EncodingMode, EndOfBlock, RowAlignment,
 };
@@ -21,13 +22,13 @@ impl Decoder for Writer<'_> {
     };
     let Ok(()) = self.bitmap.put(self.at, bit);
 
-    self.at.x = self.at.x.saturating_add(1);
+    self.at.x = self.at.x.within_limits_add(1);
 
     Ok(())
   }
 
   fn push_pixel_chunk(&mut self, color: Color, chunk_count: u32) -> Result<(), Never> {
-    for _pixel in 0..chunk_count.saturating_mul(8) {
+    for _pixel in 0..chunk_count.within_limits_multiply(8) {
       self.push_pixel(color)?;
     }
 
@@ -37,7 +38,7 @@ impl Decoder for Writer<'_> {
   fn next_line(&mut self) -> Result<(), Never> {
     self.at = Point {
       x: 0,
-      y: self.at.y.saturating_add(1),
+      y: self.at.y.within_limits_add(1),
     };
 
     Ok(())

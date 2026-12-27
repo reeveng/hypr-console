@@ -1,5 +1,6 @@
 //! Shared family and glyph selection over classification retained from admitted font bytes.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use usvg::console_core_font_database::{
     Database, FaceInfo, Family, ID, Pitch, Query, Stretch, Style, Weight,
@@ -96,7 +97,7 @@ impl FontSelectionPolicy {
         style: Style,
     ) -> Option<ID> {
         if let Some(id) = query_font_family(database, family, weight, stretch, style)
-            .filter(|id| self.allows_implicit(*id))
+            .reject(|id| !self.allows_implicit(*id))
         {
             return Some(id);
         }
@@ -120,7 +121,7 @@ impl FontSelectionPolicy {
             .first()
             .and_then(|(name, _)| {
                 query_font_family(database, Family::Name(name), weight, stretch, style)
-                    .filter(|id| self.allows_implicit(*id))
+                    .reject(|id| !self.allows_implicit(*id))
             })
             .or(Some(face.id))
     }

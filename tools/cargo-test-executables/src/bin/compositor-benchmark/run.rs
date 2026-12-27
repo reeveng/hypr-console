@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::{BATCHES, Result, USAGE, build, create, hash, metrics, toolchain, verify};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,7 +107,7 @@ impl Session {
       .collect::<Vec<_>>()
       .join(",");
     command.args(["-k", "5", "180", "taskset", "--cpu-list", &affinity]);
-    for (key, _) in env::vars().filter(|(k, _)| k.starts_with("BENCH_")) {
+    for (key, _) in env::vars().reject(|(k, _)| !k.starts_with("BENCH_")) {
       command.env_remove(key);
     }
     if render {

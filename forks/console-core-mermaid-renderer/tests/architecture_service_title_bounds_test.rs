@@ -1,5 +1,6 @@
 #![cfg(all(feature = "diagram-architecture", feature = "layout-cytoscape"))]
 
+use console_core_iteration::reject::*;
 use std::sync::Arc;
 
 use merman_core::{MermaidEngine, ParseOptions};
@@ -121,7 +122,7 @@ fn assert_service_title_viewport(
         .expect("emitted service title");
     let rows = text
         .children()
-        .filter(|node| node.has_tag_name("tspan"))
+        .reject(|node| !node.has_tag_name("tspan"))
         .collect::<Vec<_>>();
     assert_eq!(
         rows.len(),
@@ -131,7 +132,7 @@ fn assert_service_title_viewport(
     for (row, expected_words) in rows.iter().zip(expected_rows) {
         let words = row
             .children()
-            .filter(|node| node.has_tag_name("tspan"))
+            .reject(|node| !node.has_tag_name("tspan"))
             .collect::<Vec<_>>();
         assert_eq!(words.len(), expected_words.len(), "{title}");
         for (word, &(content, weight, style)) in words.iter().zip(*expected_words) {

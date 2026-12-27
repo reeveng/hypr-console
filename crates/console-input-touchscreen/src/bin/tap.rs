@@ -34,13 +34,16 @@
 //! is laid out in -- the numbers `hyprctl layers` answers in, and the numbers
 //! anything drawing a surface thinks in.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::process::ExitCode;
 
 use console_input_event_devices::{
   AbsoluteAxisCode, BusType, EventType, InputEvent, KeyCode, PropType,
 };
-use console_operating_system_linux::input::LocalInput;
-use console_operating_system_linux::input::{AbsInfo, InputId, Setup, Unmade, VirtualDevice};
+use console_operating_system::input::LocalInput;
+use console_operating_system::input::{AbsInfo, InputId, Setup, Unmade, VirtualDevice};
 
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError, run_main};
 use console_core_geometry::{Point, Size};
@@ -363,11 +366,11 @@ impl Touch {
 
     for step in 1..=STEPS {
       let along = |start: i64, end: i64| {
-        start.saturating_add(
+        start.within_limits_add(
           end
-            .saturating_sub(start)
-            .saturating_mul(step)
-            .saturating_div(STEPS),
+            .within_limits_subtract(start)
+            .within_limits_multiply(step)
+            .within_limits_divide(STEPS),
         )
       };
       let Ok(across) = fitted::<i64, i32>(along(from_across, to_across));
@@ -392,7 +395,7 @@ impl Touch {
   }
 
   fn say(&mut self, frame: &[InputEvent]) -> Result<(), Untouched> {
-    console_operating_system_linux::Effect::run(VirtualDevice::emit(frame), &mut self.device)
+    console_operating_system::Effect::run(VirtualDevice::emit(frame), &mut self.device)
       .map_err(Untouched::Unwritten)
   }
 }

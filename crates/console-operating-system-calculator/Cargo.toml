@@ -9,7 +9,7 @@ license.workspace = true
 console-application-calculator-configuration.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-linux.workspace = true
+console-operating-system.workspace = true
 
 [lints]
 workspace = true

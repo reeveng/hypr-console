@@ -480,14 +480,14 @@ impl Setting {
 
 fn settings(word: &str) -> Result<Matches, Never> {
   let Ok(query) = Query::new(word);
-  let ranked = SettingsTab::EVERY.into_iter().filter_map(|tab| {
+  let ranked = SettingsTab::EVERY.into_iter().flat_map(|tab| {
     let Ok(title) = tab.title();
     let Ok(english) = tab.english_title();
     let Ok(terms) = keywords(tab);
     let rank = std::iter::once(title.as_str())
       .chain(std::iter::once(english))
       .chain(terms.iter().copied())
-      .filter_map(|term| {
+      .flat_map(|term| {
         let Ok(relevance) = query.rank(&term.to_lowercase());
 
         relevance

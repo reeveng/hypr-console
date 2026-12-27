@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::path_bounds::{SvgPathBounds, svg_path_bounds_from_d};
 use super::super::*;
 use super::ClassSvgRelation;
@@ -264,10 +265,10 @@ pub(super) fn class_marker_paint_bindings<'a>(
         .collect::<BTreeSet<_>>();
     CLASS_RELATION_MARKER_ORDER
         .into_iter()
-        .filter(|name| {
+        .reject(|name| {
             let ordinary = name.strip_suffix("-margin");
-            (ordinary.is_none() || include_margin_markers)
-                && referenced.contains(ordinary.unwrap_or(name))
+            !(ordinary.is_none() || include_margin_markers)
+                || !referenced.contains(ordinary.unwrap_or(name))
         })
         .map(crate::class::ClassMarkerPaintBinding::new)
         .collect()

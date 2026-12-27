@@ -11,6 +11,7 @@
 //! is the usage order being right about everything except the thing just
 //! asked for.
 
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 pub fn matching(names: &[String], word: &str) -> Result<Vec<String>, Never> {
@@ -23,7 +24,7 @@ pub fn matching(names: &[String], word: &str) -> Result<Vec<String>, Never> {
 
   let (starts, holds): (Vec<String>, Vec<String>) = names
     .iter()
-    .filter(|name| name.to_lowercase().contains(&wanted))
+    .reject(|name| !name.to_lowercase().contains(&wanted))
     .cloned()
     .partition(|name| name.to_lowercase().starts_with(&wanted));
 

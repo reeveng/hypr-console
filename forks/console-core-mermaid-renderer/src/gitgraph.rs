@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::Result;
 use crate::config::{config_bool as cfg_bool, config_f64 as cfg_f64, config_string as cfg_string};
 use crate::model::{
@@ -29,11 +30,11 @@ pub(crate) fn resolve_gitgraph_title<'a>(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             metadata_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         })
 }
 

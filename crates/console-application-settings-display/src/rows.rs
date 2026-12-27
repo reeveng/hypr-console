@@ -1,7 +1,7 @@
 use crate::learned::Following;
 use crate::size::{EVERY, Size};
 use crate::turning::{self, Turn};
-use console_application_settings_controls::level::{Muted, slider};
+use console_application_settings_controls::level::Muted;
 use console_application_settings_controls::rows::{
   OFF, ON, Offered, one_of_with, picking_among, turned_by,
 };
@@ -11,7 +11,7 @@ use console_core_controls::Switch;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_home_screen::shape::Shape;
-use console_night_light::NightShift;
+use console_night_light_client::NightShift;
 use console_panel_user_interface::page::{Aside, Level, Row, YET};
 
 pub fn following(following: Following) -> Result<Row, Never> {
@@ -80,29 +80,50 @@ pub fn home_rows(shape: Shape, across: Level, down: Level) -> Result<Vec<Row>, N
   Ok(vec![naming, columns_2, down_row_2])
 }
 
+pub struct ScreenControls<'a> {
+  pub brightness: Option<crate::Shown>,
+  pub dim: Level,
+  pub room: Option<Following>,
+  pub warm: NightShift,
+  pub scale: Option<ScreenScale<'a>>,
+  pub home: Vec<Row>,
+}
+
 pub fn screen_rows(
-  brightness: Option<i32>,
+  brightness: Option<crate::Shown>,
   dim: Level,
   room: Option<Following>,
   warm: NightShift,
   scale: Option<ScreenScale<'_>>,
   home: Vec<Row>,
 ) -> Result<Vec<Row>, Never> {
-  screen_rows_with::<console_application_settings_controls::Linux>(
-    brightness, dim, room, warm, scale, home,
-  )
+  screen_rows_with::<console_application_settings_controls::Linux>(ScreenControls {
+    brightness,
+    dim,
+    room,
+    warm,
+    scale,
+    home,
+  })
 }
 
 pub fn screen_rows_with<P: crate::DisplaySettings>(
-  brightness: Option<i32>,
-  dim: Level,
-  room: Option<Following>,
-  warm: NightShift,
-  scale: Option<ScreenScale<'_>>,
-  home: Vec<Row>,
+  controls: ScreenControls<'_>,
 ) -> Result<Vec<Row>, Never> {
-  let level = match brightness {
-    Some(level) => console_application_settings_controls::level::said(level, Muted::No)?,
+  let ScreenControls {
+    brightness,
+    dim,
+    room,
+    warm,
+    scale,
+    home,
+  } = controls;
+  let level = match &brightness {
+    Some(shown) => {
+      let Ok(said) = console_application_settings_controls::level::said(shown.points, Muted::No);
+
+      said
+    }
     None => YET.to_string(),
   };
   let Ok(screen_brightness) = LocalLocale::run(text(&Word::Brightness));
@@ -110,11 +131,7 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
   let Ok(bright_2) = bright.with_level(dim);
 
   let Ok(bright_3) = match brightness {
-    Some(level_2) => {
-      let Ok(standing_2) = slider(level_2);
-
-      bright_2.sliding(standing_2)
-    }
+    Some(shown) => bright_2.sliding(shown.standing),
     None => Ok(bright_2),
   };
   let Ok(warmth) = warmth_with::<P>(warm);
@@ -133,8 +150,8 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
 
   match scale {
     Some(scale_2) => {
-      let Ok(controls) = screen_scale_rows::<P>(scale_2);
-      rows.extend(controls);
+      let Ok(controls_2) = screen_scale_rows::<P>(scale_2);
+      rows.extend(controls_2);
     }
     ::core::option::Option::None => {}
   }

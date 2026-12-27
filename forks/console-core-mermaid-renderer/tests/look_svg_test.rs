@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use futures::executor::block_on;
 mod common;
 
@@ -167,8 +168,8 @@ mindmap
             let document = roxmltree::Document::parse(&svg).expect("valid SVG");
             let paths: Vec<_> = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                .reject(|node| {
+                    !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                 })
                 .collect();
             assert!(

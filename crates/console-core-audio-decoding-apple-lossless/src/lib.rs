@@ -7,6 +7,7 @@
 //! of the output that is not there. What an element is made of is in
 //! `predictor`, and what the cookie says in `cookie`.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 mod cookie;
 mod element;
 mod fault;
@@ -130,7 +131,7 @@ impl AlacDecoder {
     coupling: Coupling,
   ) -> Result<Step, DecodeError> {
     let Ok(taken) = coupling.channels();
-    let wanted = progress.next_channel.saturating_add(taken);
+    let wanted = progress.next_channel.within_limits_add(taken);
 
     match wanted.cmp(&u32::from(self.config.num_channels)) {
       Ordering::Greater => return Ok(Step::Finished),
@@ -140,7 +141,7 @@ impl AlacDecoder {
     let frames = self.scratch.decode(bs, &self.config, coupling)?;
     let Ok(map) = self.config.channel_layout.channel_map();
     let Ok(next) = index(progress.next_channel);
-    let Ok(after) = index(progress.next_channel.saturating_add(1));
+    let Ok(after) = index(progress.next_channel.within_limits_add(1));
     let Ok(first_samples) = self.scratch.first(frames);
     let Ok(second_samples) = self.scratch.second(frames);
     let first = first_samples.map(<[i32]>::to_vec);
@@ -199,7 +200,7 @@ impl AlacDecoder {
     let Ok(value_2) = packet.buf();
 
     let Ok(bytes): Result<u32, Never> = fitted(value_2.len());
-    let most_elements = bytes.saturating_mul(8).saturating_add(1);
+    let most_elements = bytes.within_limits_multiply(8).within_limits_add(1);
 
     let Ok(()) = self.buf.clear();
     self.buf.render_silence(None)?;
@@ -213,7 +214,7 @@ impl AlacDecoder {
       }
     }
 
-    let shift = SAMPLE_BITS.saturating_sub(u32::from(self.config.bit_depth));
+    let shift = SAMPLE_BITS.within_limits_subtract(u32::from(self.config.bit_depth));
 
     let Ok(()) = self.buf.truncate(progress.frames);
     let Ok(()) = self.buf.transform(|sample| sample.wrapping_shl(shift));

@@ -90,6 +90,7 @@ fn notches(amount: &mut WheelNotches, code: u16) -> Result<Vec<Output>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   const EITHER_SIDE: Range = Range {
@@ -165,7 +166,7 @@ mod tests {
     let Ok(turned) = console_core_number_conversion::fitted::<_, u32>(notches.len());
     let Ok(most) = console_core_number_conversion::toward_zero_u32(MAX_HZ);
 
-    assert_eq!(turned.saturating_add(u32::from(wheel.y.0 >= 0.5)), most);
+    assert_eq!(turned.within_limits_add(u32::from(wheel.y.0 >= 0.5)), most);
     assert!(wheel.y.0 < 1.0, "nothing whole is left unturned");
     assert!(
       notches

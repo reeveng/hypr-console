@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::math::{
     PREPARED_MATH_NATIVE_CLASS, PREPARED_MATH_OCCURRENCE_ATTRIBUTE, PreparedMathEvidenceLease,
 };
@@ -36,7 +38,7 @@ pub(crate) fn project_prepared_math_with_checkpoints(
 
     for (index, node) in document
         .descendants()
-        .filter(|node| node.is_element())
+        .reject(|node| !node.is_element())
         .enumerate()
     {
         checkpoint_loop(index, checkpoint)?;
@@ -53,7 +55,7 @@ pub(crate) fn project_prepared_math_with_checkpoints(
 
         has_native_projection |= attribute(node, PREPARED_MATH_OCCURRENCE_ATTRIBUTE).is_some();
 
-        for identifier in node.attributes().filter(|value| value.name() == "id") {
+        for identifier in node.attributes().reject(|value| value.name() != "id") {
             identifiers.insert(identifier.value().to_owned());
         }
     }
@@ -66,7 +68,7 @@ pub(crate) fn project_prepared_math_with_checkpoints(
     }
 
     if browser_occurrences.is_empty() && !has_native_projection {
-        match evidence.filter(|evidence_2| !evidence_2.is_empty()) {
+        match evidence.reject(|evidence_2| evidence_2.is_empty()) {
             Some(evidence_3) => {
                 evidence_3
                     .validate_unique_occurrences()
@@ -102,7 +104,7 @@ pub(crate) fn project_prepared_math_with_checkpoints(
     }
 
     let evidence_5 = evidence
-        .filter(|evidence_4| !evidence_4.is_empty())
+        .reject(|evidence_4| evidence_4.is_empty())
         .ok_or_else(|| {
             projection_error("prepared math requires renderer-owned occurrence evidence")
         })?;
@@ -202,7 +204,7 @@ pub(crate) fn project_prepared_math_with_checkpoints(
                     "prepared-math occurrence `{occurrence_id}` is not renderer-owned"
                 ))
             })?;
-        emitted[expected_index] = emitted[expected_index].saturating_add(1);
+        emitted[expected_index] = emitted[expected_index].within_limits_add(1);
 
         if emitted[expected_index] > expected.expected_emissions() {
             return Err(projection_error(format!(
@@ -256,10 +258,10 @@ pub(crate) fn project_prepared_math_with_checkpoints(
         };
         let replacement = match foreign_object_2
             .parent_element()
-            .filter(|parent| {
-                parent.tag_name().name() == "switch"
-                    && parent.tag_name().namespace() == root_namespace
-                    && attribute(*parent, SWITCH_ATTRIBUTE) == Some("v1")
+            .reject(|parent| {
+                parent.tag_name().name() != "switch"
+                    || parent.tag_name().namespace() != root_namespace
+                    || attribute(*parent, SWITCH_ATTRIBUTE) != Some("v1")
             }) {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => foreign_object_2,
@@ -730,7 +732,7 @@ mod tests {
         let document = crate::xml_dom::Document::parse(&output).unwrap();
         let ids = document
             .descendants()
-            .filter_map(|node| attribute(node, "id"))
+            .flat_map(|node| attribute(node, "id"))
             .collect::<HashSet<_>>();
         assert_eq!(ids.len(), 2 * count + 1);
         for index in 0..2 * count {

@@ -1,5 +1,6 @@
 //! Closed, bounded font acquisition and shared native text measurement.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::font_selection::FontSelectionPolicy;
 use merman_model::{
     OperationControl, OperationLedgerError, OperationPhase, OperationResourceDomain,
@@ -747,7 +748,7 @@ impl FontLoader {
 
     fn begin_source(&mut self) -> Result<(), NativeFontError> {
         self.checkpoint()?;
-        self.files = self.files.saturating_add(1);
+        self.files = self.files.within_limits_add(1);
         check_limit("files", self.files, self.limits.max_files)
     }
 
@@ -762,7 +763,7 @@ impl FontLoader {
         let mut entries = Vec::new();
         for entry in fs::read_dir(path).map_err(|e| source_error(path, e))? {
             self.checkpoint()?;
-            self.entries = self.entries.saturating_add(1);
+            self.entries = self.entries.within_limits_add(1);
             check_limit(
                 "directory-entries",
                 self.entries,
@@ -779,7 +780,7 @@ impl FontLoader {
                 continue;
             }
             if kind.is_dir() {
-                self.directory(&child, depth.saturating_add(1))?;
+                self.directory(&child, depth.within_limits_add(1))?;
             } else if kind.is_file() && is_font_path(&child) {
                 self.file(&child)?;
             }
@@ -795,12 +796,12 @@ impl FontLoader {
             return Err(source_error(path, "expected a regular file, not a symlink"));
         }
         self.begin_source()?;
-        let remaining = self.limits.max_bytes.saturating_sub(self.bytes);
+        let remaining = self.limits.max_bytes.within_limits_subtract(self.bytes);
         if metadata.len() > remaining as u64 {
             return Err(limit_error(
                 "font-bytes",
                 self.bytes
-                    .saturating_add(usize::try_from(metadata.len()).unwrap_or(usize::MAX)),
+                    .within_limits_add(usize::try_from(metadata.len()).unwrap_or(usize::MAX)),
                 self.limits.max_bytes,
             ));
         }
@@ -815,7 +816,7 @@ impl FontLoader {
             }
             check_limit(
                 "font-bytes",
-                self.bytes.saturating_add(bytes.len()).saturating_add(count),
+                self.bytes.within_limits_add(bytes.len()).within_limits_add(count),
                 self.limits.max_bytes,
             )?;
             bytes.extend_from_slice(&chunk[..count]);
@@ -838,7 +839,7 @@ impl FontLoader {
         path: &Path,
     ) -> Result<Option<Arc<Vec<u8>>>, NativeFontError> {
         self.checkpoint()?;
-        self.bytes = self.bytes.saturating_add(bytes.len());
+        self.bytes = self.bytes.within_limits_add(bytes.len());
         check_limit("font-bytes", self.bytes, self.limits.max_bytes)?;
         let Ok(digest) = sha256::of(&bytes);
         let digest = digest.to_vec();
@@ -849,7 +850,7 @@ impl FontLoader {
         let faces = rustybuzz::ttf_parser::fonts_in_collection(&bytes).unwrap_or(1) as usize;
         check_limit(
             "font-faces",
-            self.database.faces().count().saturating_add(faces),
+            self.database.faces().count().within_limits_add(faces),
             self.limits.max_faces,
         )?;
         for index in 0..faces {
@@ -910,7 +911,7 @@ fn binary_bytes(database: &usvg::console_core_font_database::Database) -> usize 
     let mut sources = BTreeSet::new();
     database
         .faces()
-        .filter_map(|face| match &face.source {
+        .flat_map(|face| match &face.source {
             usvg::console_core_font_database::Source::Binary(data) => {
                 let key = Arc::as_ptr(data) as *const () as usize;
                 sources.insert(key).then(|| data.as_ref().as_ref().len())
@@ -1194,7 +1195,7 @@ impl NativeFontContext {
         if let Some(&metrics) = state.cache.get(&key) {
             return Ok(metrics);
         }
-        state.measurements = state.measurements.saturating_add(1);
+        state.measurements = state.measurements.within_limits_add(1);
         check_limit(
             "measurements",
             state.measurements,
@@ -1217,9 +1218,9 @@ impl NativeFontContext {
     fn check_label(&self, text: &str, style: &TextStyle) -> Result<(), NativeFontError> {
         let label_bytes = text
             .len()
-            .saturating_add(style.font_family.as_deref().map_or(0, str::len))
-            .saturating_add(style.font_weight.as_deref().map_or(0, str::len))
-            .saturating_add(style.font_style.as_deref().map_or(0, str::len));
+            .within_limits_add(style.font_family.as_deref().map_or(0, str::len))
+            .within_limits_add(style.font_weight.as_deref().map_or(0, str::len))
+            .within_limits_add(style.font_style.as_deref().map_or(0, str::len));
         check_limit("label-bytes", label_bytes, self.0.limits.max_label_bytes)?;
         Ok(())
     }
@@ -1364,12 +1365,12 @@ impl NativeFontContext {
         if state.cache.len() < self.0.limits.max_cache_entries
             && key
                 .len()
-                .saturating_add(std::mem::size_of::<NativeMetrics>())
+                .within_limits_add(std::mem::size_of::<NativeMetrics>())
                 <= self
                     .0
                     .limits
                     .max_cache_bytes
-                    .saturating_sub(state.cache_bytes)
+                    .within_limits_subtract(state.cache_bytes)
         {
             state.cache_bytes += key.len() + std::mem::size_of::<NativeMetrics>();
             state.cache.insert(key, metrics);

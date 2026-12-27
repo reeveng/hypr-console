@@ -17,6 +17,7 @@
 //! `PackageState::Borrowed` is that state said out loud, and `console apply` settles it
 //! by telling pacman the desktop asked for the package too, which is true.
 
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -33,7 +34,7 @@ pub fn for_install(named: &[String], programs: Programs) -> Result<Cow<'_, [Stri
     Programs::Prebuilt => Cow::Owned(
       named
         .iter()
-        .filter(|package| package.as_str() != BUILD_TOOLCHAIN)
+        .reject(|package| package.as_str() == BUILD_TOOLCHAIN)
         .cloned()
         .collect(),
     ),
@@ -81,10 +82,10 @@ pub fn borrowed<'a>(
   Ok(
     named
       .iter()
-      .filter(|package| {
+      .reject(|package| {
         let Ok(held) = package_state(installed, asked_for, package);
 
-        held == PackageState::Borrowed
+        held != PackageState::Borrowed
       })
       .map(String::as_str)
       .collect(),
@@ -100,7 +101,7 @@ pub fn missing_packages<'a>(
   Ok(
     named
       .iter()
-      .filter(|package| !known.contains(package.as_str()))
+      .reject(|package| known.contains(package.as_str()))
       .map(String::as_str)
       .collect(),
   )

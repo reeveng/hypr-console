@@ -1,5 +1,6 @@
 #![cfg(feature = "layout-elk")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -19,7 +20,7 @@ fn geometry(svg: &str) -> SvgGeometry {
     let mut paths = Vec::new();
     let mut transforms = Vec::new();
     let mut markers = Vec::new();
-    for node in document.descendants().filter(|node| node.is_element()) {
+    for node in document.descendants().reject(|node| !node.is_element()) {
         if node.has_tag_name("g")
             && let Some(transform) = node.attribute("transform")
         {

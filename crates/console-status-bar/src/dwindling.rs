@@ -1,28 +1,17 @@
-//! Watching the battery, which is the one reading that moves while no one is
-//! pressing anything.  udev says when a supply changed and `watch::tick` sits
-//! under that as the net; the reading either of them wakes is taken here, for
-//! the icon this bar draws, and it is the only reading on the machine.
-//! Anything else wanting to know how full the battery is would be a second
-//! program on a second clock, and two clocks reading one battery is two
-//! machines' worth of opinions about when it crossed something.  So the
-//! crossing is noticed here, where the reading already happens. What a crossing
-//! is is `console_battery`, which can be asked without a
-//! machine; what is done about one is `console-battery`, which is a program of
-//! its own because the protection steps can stop the machine and a bar module is
-//! not a thing that should be holding still for that.
+//! Feed the bar's battery samples and child exits to `console_battery::watch`.
+//! The protection command runs separately so its countdown never blocks the bar.
 
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::process::Stdio;
 
-use console_battery::{Action, Cable, Charge, Levels, alert};
+use console_battery::watch::{Completion, Request, Watch, Work};
+use console_battery::{Action, Cable, Charge, Levels};
 use console_core_never::Never;
-use console_notifications::saying::StatePath;
-use console_program_lifetime::{Detached, Still, let_go};
-
-#[doc = "Uses no services."]
-mod protection;
 use console_core_state_machine::{SingleEffectMachine, portable::Effect};
-use protection::{Completion, Protection, Request, State, Work};
+use console_notifications_client::saying::StatePath;
+use console_program_lifetime::{Detached, LocalChildren, let_go};
+
 pub const SAID: &str = "battery-said";
 
 pub const DOES: &str = "console-battery";
@@ -32,7 +21,7 @@ const QUICK_POLL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default)]
 pub struct Watching {
-  state: State,
+  state: Watch,
   doing: Option<Detached>,
   reading: Charge,
 }
@@ -54,24 +43,13 @@ impl Watching {
       let Ok(read) = console_core_atomic_writes::LocalFiles::run(path.read());
       read
     });
-    let Ok(turn) = Protection::handle(
-      self.state,
-      Request::Reading(reading, levels, read, completed),
-    );
-    self.state = turn.state;
-    let effect = match turn.effect {
+    let request = Request::Reading(reading, levels, read, completed);
+    let Ok(work) = self.state.observe(request);
+    let effect = match work {
       Some(Work::Start(action)) => {
-        let Ok(started) = run(action);
-        let reply = match started {
-          Some(child) => {
-            self.doing = Some(child);
-            Request::Started
-          }
-          None => Request::Failed,
-        };
-        let Ok(next) = Protection::handle(self.state, reply);
-        self.state = next.state;
-        next.effect
+        let Ok(reply) = self.launch(action);
+        let Ok(next) = self.state.observe(reply);
+        next
       }
       other @ (None | Some(Work::Remember(_))) => other,
     };
@@ -92,8 +70,19 @@ impl Watching {
       Cable::Disconnected => self
         .reading
         .percent
-        .filter(|percent| *percent <= NEAR_EMPTY)
+        .reject(|percent| *percent > NEAR_EMPTY)
         .map(|_| QUICK_POLL),
+    })
+  }
+
+  fn launch(&mut self, action: Action) -> Result<Request, Never> {
+    let Ok(started) = run(action);
+    Ok(match started {
+      Some(child) => {
+        self.doing = Some(child);
+        Request::Started
+      }
+      None => Request::Failed,
     })
   }
 
@@ -102,29 +91,40 @@ impl Watching {
       Some(child) => child,
       None => return Ok(Completion::Ended),
     };
-    let Ok(still) = console_program_lifetime::LocalChildren::run(child.still());
-    Ok(match (still, self.state) {
-      (Still::Running, _) => {
+
+    match LocalChildren::run(child.try_wait()) {
+      Ok(None) => {
         self.doing = Some(child);
-        Completion::Pending
+        Ok(Completion::Pending)
       }
-      (Still::Ended, State::Running(Action::Emergency)) => {
-        match console_program_lifetime::LocalChildren::run(child.wait()) {
-          Ok(status) => match status.code() {
-            Some(0) => Completion::EmergencySucceeded,
-            Some(_) | None => Completion::Ended,
-          },
-          Err(fault) => {
-            console_core_logging::warn!(
-              "could not collect the emergency battery action: {fault}"
-            );
-            Completion::Ended
-          }
-        }
-      }
-      (Still::Ended, _) => Completion::Ended,
-    })
+      Ok(Some(status)) => completion(status.code()),
+      Err(_unavailable) => self.collect_after_error(child),
+    }
   }
+
+  fn collect_after_error(&self, mut child: Detached) -> Result<Completion, Never> {
+    match self.state {
+      Watch::Running(Action::Emergency) => {}
+      Watch::Idle | Watch::Starting(_) | Watch::Running(Action::Configured(_)) => {
+        return Ok(Completion::Ended);
+      }
+    }
+
+    match LocalChildren::run(child.wait()) {
+      Ok(status) => completion(status.code()),
+      Err(fault) => {
+        console_core_logging::warn!("could not collect the emergency battery action: {fault}");
+        Ok(Completion::Ended)
+      }
+    }
+  }
+}
+
+fn completion(code: Option<i32>) -> Result<Completion, Never> {
+  Ok(match code {
+    Some(0) => Completion::Succeeded,
+    Some(_) | None => Completion::Ended,
+  })
 }
 
 fn run(action: Action) -> Result<Option<Detached>, Never> {
@@ -150,6 +150,29 @@ fn run(action: Action) -> Result<Option<Detached>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_emergency_canceled_by_the_command_can_be_retried() {
+    let Ok(charge) = Charge::of("1 unplugged Discharging");
+    let retry = (
+      Watch::Starting(Action::Emergency),
+      Some(Work::Start(Action::Emergency)),
+    );
+    let saved = (Watch::Idle, Some(Work::Remember(4)));
+
+    for (code, expected) in [
+      (Some(0), saved),
+      (Some(3), retry),
+      (Some(1), retry),
+      (None, retry),
+    ] {
+      let mut watch = Watch::Running(Action::Emergency);
+      let Ok(exit) = completion(code);
+      let request = Request::Reading(charge, Levels::default(), None, exit);
+      let Ok(work) = watch.observe(request);
+      assert_eq!((watch, work), expected, "{code:?}");
+    }
+  }
 
   #[test]
   fn a_machine_with_no_battery_is_left_alone() {

@@ -3,6 +3,7 @@
 //! it. Hosts with a read-only home can queue reports in the runtime directory
 //! for this pass to copy.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{
@@ -64,7 +65,12 @@ pub struct LocalOrbit(LocalFiles);
 
 impl LocalOrbit {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self(LocalFiles))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self(LocalFiles))
   }
 }
 
@@ -267,7 +273,7 @@ impl Outbox {
 
       send(&report)?;
       filesystem::remove_file(report).run(services.files())?;
-      remaining = remaining.saturating_sub(1);
+      remaining = remaining.within_limits_subtract(1);
 
       match remaining {
         0 => break,

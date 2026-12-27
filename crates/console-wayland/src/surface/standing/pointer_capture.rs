@@ -1,10 +1,11 @@
 //! Relay pointer capture for a surface that hosts a nested desktop.
 
 use super::{Bound, SeatEvent};
+use crate::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
 use console_core_never::Never;
 use wayland_client::globals::{BindError, GlobalList};
 use wayland_client::protocol::{wl_pointer::WlPointer, wl_surface::WlSurface};
-use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
+use wayland_client::{QueueHandle, delegate_noop};
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
   zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
 };
@@ -118,15 +119,16 @@ impl Bound {
 
 delegate_noop!(Bound: ignore ZwpPointerConstraintsV1);
 
-impl Dispatch<ZwpLockedPointerV1, ()> for Bound {
+delegate_dispatch!(Bound: [ZwpLockedPointerV1: ()] => QueueEvents);
+
+impl HandleEvent<ZwpLockedPointerV1, ()> for Bound {
   fn event(
     bound: &mut Self,
     locked: &ZwpLockedPointerV1,
     event: zwp_locked_pointer_v1::Event,
     _: &(),
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     let released = match (event.opcode(), bound.pointer.capture.as_mut()) {
       (zwp_locked_pointer_v1::EVT_UNLOCKED_OPCODE, Some(capture)) => {
         let Ok(released) = capture.release_matching(
@@ -138,18 +140,21 @@ impl Dispatch<ZwpLockedPointerV1, ()> for Bound {
       (_, _) => Release::Inactive,
     };
     let Ok(()) = bound.capture_released(released);
+
+    Ok(())
   }
 }
 
-impl Dispatch<ZwpConfinedPointerV1, ()> for Bound {
+delegate_dispatch!(Bound: [ZwpConfinedPointerV1: ()] => QueueEvents);
+
+impl HandleEvent<ZwpConfinedPointerV1, ()> for Bound {
   fn event(
     bound: &mut Self,
     confined: &ZwpConfinedPointerV1,
     event: zwp_confined_pointer_v1::Event,
     _: &(),
-    _: &Connection,
     _: &QueueHandle<Self>,
-  ) {
+  ) -> EventResult {
     let released = match (event.opcode(), bound.pointer.capture.as_mut()) {
       (zwp_confined_pointer_v1::EVT_UNCONFINED_OPCODE, Some(capture)) => {
         let Ok(released) = capture.release_matching(
@@ -161,5 +166,7 @@ impl Dispatch<ZwpConfinedPointerV1, ()> for Bound {
       (_, _) => Release::Inactive,
     };
     let Ok(()) = bound.capture_released(released);
+
+    Ok(())
   }
 }

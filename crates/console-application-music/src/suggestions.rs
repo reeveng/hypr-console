@@ -1,5 +1,6 @@
 //! Suggested library metadata is reviewed before it is stored as a local overlay.
 
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_operating_system_wall_clock::{WallClock, wall_time};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,7 +11,7 @@ use console_core_never::Never;
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
 use console_core_places::Locations;
-use console_music_service::tags::Album;
+use console_music_playback::tags::Album;
 use console_waiting::{Schedule, clock::Clock, until_some_handed_result};
 use serde::{Deserialize, Serialize};
 
@@ -221,7 +222,12 @@ impl LocalMetadata {
   pub fn run<Value, Error>(
     effect: impl Effect<Value, Error, (LocalPlaces, console_core_atomic_writes::LocalFiles)>,
   ) -> Result<Value, Error> {
-    effect.run(&mut (LocalPlaces, console_core_atomic_writes::LocalFiles))
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<(LocalPlaces, console_core_atomic_writes::LocalFiles), Error, ()> {
+    |_: &mut ()| Ok((LocalPlaces, console_core_atomic_writes::LocalFiles))
   }
 }
 
@@ -340,7 +346,7 @@ fn remove_track_record<Record: serde::de::DeserializeOwned>(
   };
   let Ok(saved) = crate::review::read_json::<Record, _>(&path).run(files);
 
-  match saved.filter(belongs_to_track) {
+  match saved.reject(|item| !belongs_to_track(item)) {
     Some(_record) => crate::review::remove(&path).run(files),
     None => Ok(()),
   }
@@ -360,7 +366,7 @@ pub fn online_results<Places: Locations, Files: Reader>(
     Ok(candidates.map(|found| {
       found
         .into_iter()
-        .filter(|item| item.file == *file)
+        .reject(|item| item.file != *file)
         .collect()
     }))
   }
@@ -398,7 +404,7 @@ fn validate(file: &FoundTrack, files: &mut impl FileSystem) -> io::Result<()> {
   let path = decoded.ok_or_else(|| io::Error::other("invalid recording path"))?;
   let Ok(now) = FileRevision::of(&path).run(files);
 
-  match now.filter(|current| Some(*current) == file.revision) {
+  match now.reject(|current| Some(*current) != file.revision) {
     Some(FileRevision { .. }) => Ok(()),
     None => Err(io::Error::other("recording changed before review")),
   }
@@ -428,7 +434,7 @@ fn apply_overlays(
       Some(at) => crate::review::read_json::<Proposal, _>(&at).run(files)?,
       None => None,
     };
-    let tags = match stored.filter(|proposal| proposal.file == query.file) {
+    let tags = match stored.reject(|proposal| proposal.file != query.file) {
       Some(proposal) => proposal.tags,
       None => continue,
     };
@@ -698,13 +704,14 @@ use console_core_state_machine::portable::run_shared;
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::DurationArithmetic;
   use super::*;
 
   #[test]
   fn a_following_lookup_waits_for_the_shared_rate_limit() -> Result<(), Box<dyn std::error::Error>>
   {
     use console_operating_system_wall_clock::UnixTime;
-    use console_operating_system_wall_clock_local::{SystemWallClock, from_system_time};
+    use console_operating_system::wall_clock::{SystemWallClock, from_system_time};
     use console_waiting::clock::TestClock;
     use std::cell::Cell;
 
@@ -713,7 +720,7 @@ mod tests {
     impl WallClock for Observations {
       fn now(&self) -> Result<UnixTime, Never> {
         let current = self.0.get();
-        self.0.set(current.saturating_add(Duration::from_secs(1)));
+        self.0.set(current.within_limits_add(Duration::from_secs(1)));
 
         Ok(UnixTime::SinceEpoch(current))
       }

@@ -6,7 +6,7 @@ fn class_parse_stroke_dash_pair(stroke_dasharray: &str) -> (f64, f64) {
     let dash = stroke_dasharray.trim().replace(',', " ");
     let mut nums = dash
         .split_whitespace()
-        .filter_map(|t| match t.parse::<f64>() { ::core::result::Result::Ok(value) => ::core::option::Option::Some(value), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None });
+        .flat_map(|t| match t.parse::<f64>() { ::core::result::Result::Ok(value) => ::core::option::Option::Some(value), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None });
 
     match (nums.next(), nums.next()) {
         (Some(a), Some(b)) => (a, b),

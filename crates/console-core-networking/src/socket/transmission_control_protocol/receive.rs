@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::*;
 use crate::storage::BufferRegion;
 
@@ -212,7 +214,7 @@ impl Socket<'_> {
     let Ok(now) = cx.now();
     let Ok(duration) = Duration::from_secs(1);
     self.challenge_ack_timer = {
-      let Ok(deadline) = now.saturating_add(duration);
+      let Ok(deadline) = now.within_limits_add(duration);
       deadline
     };
 
@@ -346,7 +348,7 @@ impl Socket<'_> {
         let bytes = match fin_flag {
           crate::explicit_answers::Flag::Set => {
             net_trace!("received ACK of FIN");
-            length.saturating_sub(1)
+            length.within_limits_subtract(1)
           }
           crate::explicit_answers::Flag::Clear => length,
         };
@@ -365,7 +367,7 @@ impl Socket<'_> {
     now: Instant,
     ack_number: TransmissionControlProtocolSeqNumber,
   ) -> Result<(), console_core_never::Never> {
-    self.local_rx_dup_acks = self.local_rx_dup_acks.saturating_add(1);
+    self.local_rx_dup_acks = self.local_rx_dup_acks.within_limits_add(1);
 
     net_debug!(
       "received duplicate ACK for seq {} (duplicate nr {}{})",
@@ -434,11 +436,11 @@ impl Socket<'_> {
       None => return Ok(()),
     };
 
-    match self.local_rx_last_ack.filter(|&last_rx_ack| {
-      repr.payload.is_empty()
-        && last_rx_ack == ack_number
-        && ack_number < self.remote_last_seq
-        && !is_window_update
+    match self.local_rx_last_ack.reject(|&last_rx_ack| {
+      !repr.payload.is_empty()
+        || last_rx_ack != ack_number
+        || !(ack_number < self.remote_last_seq)
+        || is_window_update
     }) {
       Some(_duplicate) => {
         let Ok(()) = self.duplicate_ack(now, ack_number);
@@ -1009,7 +1011,7 @@ impl Socket<'_> {
       AckDelayTimer::Idle => {
         net_trace!("starting delayed ack timer");
         let Ok(now) = cx.now();
-        let Ok(deadline) = now.saturating_add(delay);
+        let Ok(deadline) = now.within_limits_add(delay);
         AckDelayTimer::Waiting(deadline)
       }
       waiting @ AckDelayTimer::Waiting(_) => {

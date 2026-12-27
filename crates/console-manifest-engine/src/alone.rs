@@ -48,9 +48,9 @@
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener};
 
-use console_operating_system_linux::Effect;
-pub use console_operating_system_linux::unix_stream::LocalSocket;
-use console_operating_system_linux::unix_stream::{Listeners, bind_address};
+use console_operating_system::Effect;
+pub use console_operating_system::unix_stream::LocalSocket;
+use console_operating_system::unix_stream::{Listeners, bind_address};
 
 use crate::unapplied::Unapplied;
 

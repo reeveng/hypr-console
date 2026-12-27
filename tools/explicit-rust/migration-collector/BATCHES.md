@@ -73,6 +73,38 @@ The `review_patterns` array in `remaining.json` groups sites that share a
 rule and its diagnostic guidance, with occurrence counts by source directory
 and an example location. Start with recurring patterns across directories
 when adding the next compiler-backed suggestion.
+
+## Find repeated functions and decisions
+
+After an audit, run the following from the workspace root with the run's
+`remaining.json` path. The collector reads the sources without editing them.
+
+```sh
+cargo +nightly-2026-05-28 run --locked --offline \
+  --manifest-path tools/explicit-rust/migration-collector/Cargo.toml \
+  --bin similar_functions -- target/explicit-batch/RUN/remaining.json \
+  > similar-functions.jsonl
+```
+
+The collector checks the source fingerprint of each EXPLICIT113 function
+before comparing it. Refresh the audit if a function has moved or changed.
+A function over both limits counts once. Each JSON line describes one group
+of two or more functions, with an example and the source lines of all sites.
+Groups are sorted by kind and then by decreasing function count.
+
+* `identical` compares body tokens, ignoring layout and ordinary comments.
+* `similar` compares whole bodies after renaming identifiers consistently
+  and replacing literal values. `match`, `for` and `condition` compare just
+  those expressions using the same normalization. Conditions cover `&&` and `||`.
+* `try` groups calls followed by `?` by function path or method name.
+* `pair` groups consecutive statements in the same block that each end in
+  a fallible call, such as connecting to a server and opening a window.
+  The `calls` field identifies the two operations in order.
+
+Groups overlap. Review the types, ownership, error paths and order of effects
+at the listed sites before extracting a shared operation. In particular,
+unrelated methods can have the same name.
+
 ## Merge audit
 
 Use `just explicit-batch audit` or `just explicit-gate` for the merge check.

@@ -3,7 +3,9 @@
 The [follow-up comparison](compositor-shared-work.md) adds surface and
 window scaling cases and measures server CPU time per operation.
 
-16 December 2026 · [Individual Criterion estimates and confidence intervals](compositor-criterion.csv) · [Companion measurements](compositor-criterion-companion.csv) · [Previous comparison](compositor-buffer-pacing.md)
+16 December 2026
+
+[Individual Criterion estimates and confidence intervals](compositor-criterion.csv), [Companion measurements](compositor-criterion-companion.csv), [Previous comparison](compositor-buffer-pacing.md)
 
 **Console cleared 3× in three of nine Criterion cases.** Each capture case
 beat that threshold in all three rounds. In the 128-commit and loaded
@@ -154,7 +156,7 @@ channel value, including saturation and zero alpha.
 ## How to reproduce the measurements
 
 Use the [private host setup](compositor-comparison.md#how-to-repeat-the-measurements)
-and [Criterion commands](../crates/console-compositor-service-wayland/README.md#comparing-with-hyprland-and-other-compositors).
+and [Criterion commands](../crates/console-compositor-wayland-service/README.md#comparing-with-hyprland-and-other-compositors).
 The machine had a Ryzen 7 PRO 8840U and Radeon 780M. Each round used a fresh
 KWin 6.8.1 virtual host. Each server ran alone with one verified 800 × 480
 output at scale 1 and 60 Hz. Hyprland 0.56.2 used Dwindle with animations,

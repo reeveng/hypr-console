@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-requirement")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -50,14 +51,14 @@ fn requirement_svg_terminal_literal_break_is_not_reparsed_as_a_row() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let rows = document
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .map(|node| {
                 node.children()
-                    .filter(|row| row.has_tag_name("tspan"))
+                    .reject(|row| !row.has_tag_name("tspan"))
                     .map(|row| {
                         row.descendants()
-                            .filter(|node| node.is_text())
-                            .filter_map(|node| node.text())
+                            .reject(|node| !node.is_text())
+                            .flat_map(|node| node.text())
                             .collect::<String>()
                     })
                     .collect::<Vec<_>>()

@@ -18,6 +18,7 @@
 //! and is looking at the bar to see whether it worked. So what is watched is
 //! all three together, and [`Standing`] is the three of them as one answer.
 
+use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_time::Duration;
 use console_defaults::LocalDefaults;
 use std::io;
@@ -26,10 +27,10 @@ use std::time::SystemTime;
 
 use console_core_never::Never;
 use console_default_applications::clock::{self, Clock};
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::calendar;
+use console_operating_system::Effect;
+use console_operating_system::calendar;
 use console_operating_system_wall_clock::wall_time;
-use console_operating_system_wall_clock_local::{SystemWallClock, from_system_time};
+use console_operating_system::wall_clock::{SystemWallClock, from_system_time};
 
 const ZONE: &str = "/etc/localtime";
 
@@ -58,7 +59,7 @@ pub struct LocalClock;
 
 impl LocalClock {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -110,7 +111,7 @@ fn changed(at: &Path) -> Result<Duration, Never> {
 pub fn current<Dependency: ClockServices>() -> impl Effect<Standing, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(since) = services.elapsed();
-    let minute = since.as_secs().saturating_div(MINUTE);
+    let minute = since.as_secs().within_limits_divide(MINUTE);
     let Ok(zone) = services.changed(Path::new(ZONE));
     let Ok(at) = services.settings_path();
     let Ok(told) = match at {
@@ -128,9 +129,9 @@ pub fn until_the_minute_turns<Dependency: ClockServices>()
   |services: &mut Dependency| {
     let Ok(since) = services.elapsed();
     let seconds = since.as_secs();
-    let into = seconds.saturating_sub(seconds.saturating_div(MINUTE).saturating_mul(MINUTE));
+    let into = seconds.within_limits_subtract(seconds.within_limits_divide(MINUTE).within_limits_multiply(MINUTE));
 
-    Ok(Duration::from_secs(MINUTE.saturating_sub(into)))
+    Ok(Duration::from_secs(MINUTE.within_limits_subtract(into)))
   }
 }
 

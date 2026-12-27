@@ -254,6 +254,7 @@ fn preset_palette(preset: ThemePreset) -> catalog::PresetPalette {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use std::collections::{BTreeSet, HashSet};
 
     use super::*;
@@ -416,7 +417,7 @@ mod tests {
     #[cfg(feature = "diagram-flowchart")]
     #[test]
     fn retained_presets_keep_dark_fallbacks_without_owning_typed_paints() {
-        for preset in all_presets().filter(|preset| !is_native_candidate(*preset)) {
+        for preset in all_presets().reject(|preset| is_native_candidate(*preset)) {
             let (theme, _) = compiled(preset);
             let selected = if preset.is_dark() { "dark" } else { "base" };
             let parse = |engine: merman_core::MermaidEngine| {
@@ -662,8 +663,8 @@ mod tests {
             let routes = resolved
                 .family_mechanism_routes()
                 .iter()
-                .filter(|route| {
-                    matches!(
+                .reject(|route| {
+                    !matches!(
                         route.mechanism(),
                         FamilyThemeMechanism::RuleFacet {
                             target: route_target,
@@ -784,7 +785,7 @@ mod tests {
             let groups = design
                 .tokens
                 .values()
-                .filter_map(|token| token.group.as_deref())
+                .flat_map(|token| token.group.as_deref())
                 .collect::<BTreeSet<_>>();
             for group in [
                 "Core colors",
@@ -999,7 +1000,7 @@ mod tests {
             .as_ref()
             .unwrap()
             .iter()
-            .filter_map(|entry| match entry {
+            .flat_map(|entry| match entry {
                 ThemeRuleSetWireV1::Rule {
                     family,
                     target,
@@ -1109,7 +1110,7 @@ mod tests {
             .as_ref()
             .unwrap()
             .iter()
-            .filter_map(|entry| match entry {
+            .flat_map(|entry| match entry {
                 ThemeRuleSetWireV1::Rule {
                     family,
                     target,
@@ -1134,7 +1135,7 @@ mod tests {
             .as_ref()
             .unwrap()
             .iter()
-            .filter_map(|entry| match entry {
+            .flat_map(|entry| match entry {
                 ThemeRuleSetWireV1::Rule {
                     family,
                     target,
@@ -1831,7 +1832,7 @@ mod tests {
                         .and_then(|style| {
                             style
                                 .split(';')
-                                .filter_map(|declaration| declaration.split_once(':'))
+                                .flat_map(|declaration| declaration.split_once(':'))
                                 .find_map(|(property, value)| {
                                     (property.trim() == "fill").then_some(value.trim())
                                 })
@@ -1839,11 +1840,11 @@ mod tests {
                         .unwrap();
                     let label = group
                         .descendants()
-                        .filter_map(|node| node.attribute("style"))
+                        .flat_map(|node| node.attribute("style"))
                         .find_map(|style| {
                             style
                                 .split(';')
-                                .filter_map(|declaration| declaration.split_once(':'))
+                                .flat_map(|declaration| declaration.split_once(':'))
                                 .find_map(|(property, value)| {
                                     (property.trim() == "color").then_some(value.trim())
                                 })

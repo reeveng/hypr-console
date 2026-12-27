@@ -196,7 +196,7 @@ mod tests {
 
     let Ok(available) = Simd::available();
 
-    for backend in available.filter_map(|simd| {
+    for backend in available.flat_map(|simd| {
       let Ok(capability) = simd.fused_f32();
       capability
     }) {
@@ -262,7 +262,7 @@ mod tests {
 
     let Ok(available) = Simd::available();
 
-    for backend in available.filter_map(|simd| {
+    for backend in available.flat_map(|simd| {
       let Ok(capability) = simd.fused_f32();
       capability
     }) {

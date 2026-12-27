@@ -6,9 +6,11 @@ use console_application_settings_controls::rows::{choices, turned};
 use console_core_audio_stream_contract::microphone::{Input, Inputs, Mute};
 use console_core_controls::Switch;
 use console_core_never::Never;
-use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Level, Row, Subject};
+use console_panel_user_interface::page::{
+  ActionOutcome, Aside, Handler, Level, Row, Showing, Subject,
+};
 use console_sound_effects::SoundEffects;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct SoundControls {
   pub select: fn(&str),
@@ -29,146 +31,320 @@ pub(crate) fn sound_rows(
   let mut rows = Vec::new();
   let Ok(available) = sound::outputs(sinks);
   let outputs: Vec<_> = available.collect();
-  let Ok(selected) = sound::selected(&outputs, default);
+  let Ok(()) = push_selected(&mut rows, &outputs, default, &controls);
+  rows.extend(microphones);
+  let Ok(()) = push_playing(&mut rows, &outputs, playing, &controls);
+
+  Ok(rows)
+}
+
+fn push_selected(
+  rows: &mut Vec<Row>,
+  outputs: &[&sound::Thing],
+  default: &str,
+  controls: &SoundControls,
+) -> Result<(), Never> {
+  let Ok(selected) = sound::selected(outputs, default);
   let Ok(position) = console_core_number_conversion::index(selected);
 
   match outputs.get(position) {
-    Some(output) => {
-      let label = match outputs.as_slice() {
-        [_only] => {
-          let Ok(name) = output.output_name();
-          name
-        }
-        _several => {
-          let Ok(picker) = device_picker(
-            "Output",
-            outputs.iter().map(|candidate| {
-              let Ok(name) = candidate.output_name();
-              (name, candidate.name.clone())
-            }),
-            Some(selected),
-            controls.select,
-          );
-          rows.push(picker);
-          "Volume".to_string()
-        }
-      };
-
-      let Ok(row) = volume_row(
-        &label,
-        &[*output],
-        sound::VolumeTarget::Output(output.index),
-        &controls,
-      );
-      rows.push(row);
-    }
+    Some(output) => place_output(rows, outputs, output, selected, controls),
     None => {
       let Ok(row) = Row::placeholder("No audio output connected");
       rows.push(row);
+
+      Ok(())
     }
   }
+}
 
-  rows.extend(microphones);
+fn place_output(
+  rows: &mut Vec<Row>,
+  outputs: &[&sound::Thing],
+  output: &sound::Thing,
+  selected: u32,
+  controls: &SoundControls,
+) -> Result<(), Never> {
+  let label = output_label(rows, outputs, output, selected, controls.select)?;
+  let Ok(row) = volume_row(
+    &label,
+    &[output],
+    sound::VolumeTarget::Output(output.index),
+    controls,
+  );
+  rows.push(row);
 
+  Ok(())
+}
+
+fn output_label(
+  rows: &mut Vec<Row>,
+  outputs: &[&sound::Thing],
+  output: &sound::Thing,
+  selected: u32,
+  select: fn(&str),
+) -> Result<String, Never> {
+  match outputs {
+    [_only] => {
+      let Ok(name) = output.output_name();
+
+      Ok(name)
+    }
+    _several => {
+      let Ok(picker) = device_picker(
+        "Output",
+        outputs.iter().map(|candidate| {
+          let Ok(name) = candidate.output_name();
+
+          (name, candidate.name.clone())
+        }),
+        Some(selected),
+        select,
+      );
+      rows.push(picker);
+
+      Ok("Volume".to_string())
+    }
+  }
+}
+
+fn push_playing(
+  rows: &mut Vec<Row>,
+  outputs: &[&sound::Thing],
+  playing: &[sound::Thing],
+  controls: &SoundControls,
+) -> Result<(), Never> {
   let Ok(apps) = sound::applications(playing);
   let mut mix = StreamVolume::Default;
 
   for (app, streams) in &apps {
-    let first = {
-      let optional_first = streams.first();
-
-      match optional_first {
-        Some(matched_first) => matched_first,
-        ::core::option::Option::None => continue,
-      }
-    };
-
-    let Ok(said) = first.display_name();
-    let target = sound::VolumeTarget::App(app.clone());
-    let Ok(mut row) = volume_row(&said, streams, target, &controls);
-    let adjusted = StreamVolume::from(
-      streams
-        .iter()
-        .any(|stream| sound::adjusted(stream) == Ok(StreamVolume::Adjusted)),
-    );
-
-    match adjusted {
-      StreamVolume::Adjusted => mix = StreamVolume::Adjusted,
-      StreamVolume::Default => {}
-    }
-
-    let leveling = controls.bypassed.as_ref().and_then(|bypassed| {
-      let key = ({
-        let Ok(explicit_value) = app.leveling_key();
-        explicit_value
-      })?;
-      let enabled = match Membership::from(bypassed.contains(&key)) {
-        Membership::Included => Switch::Off,
-        Membership::Excluded => Switch::On,
-      };
-      Some((key, enabled))
-    });
-
-    match (adjusted, &leveling) {
-      (StreamVolume::Adjusted, _) | (StreamVolume::Default, Some(_)) => {
-        let app_2 = app.clone();
-        let reset = controls.reset;
-        let change = controls.leveling;
-        let Ok(menu) = row.offering(move |showing| {
-          let app_3 = app_2.clone();
-          let leveling_2 = leveling.clone();
-          let mut actions = Vec::new();
-
-          match adjusted {
-            StreamVolume::Adjusted => actions.push("Reset to 100%"),
-            StreamVolume::Default => {}
-          }
-
-          match &leveling_2 {
-            Some((_, enabled)) => {
-              actions.push(match enabled {
-                Switch::On => "Bypass Leveling",
-                Switch::Off => "Use Global Leveling",
-              });
-            }
-            ::core::option::Option::None => {}
-          }
-
-          showing.sure(
-            &said,
-            Subject(""),
-            &actions,
-            Box::new(move |showing_2, selected_2| {
-              match (adjusted, selected_2) {
-                (StreamVolume::Adjusted, 0) => reset(Some(&app_3)),
-                (StreamVolume::Default, _) | (StreamVolume::Adjusted, 1..) => match &leveling_2 {
-                  Some((key, enabled)) => {
-                    let next = match enabled {
-                      Switch::On => Switch::Off,
-                      Switch::Off => Switch::On,
-                    };
-                    let Ok(()) = change(key, next);
-                  }
-                  None => {}
-                },
-              }
-
-              showing_2.refresh();
-            }),
-          );
-          ActionOutcome::Stay
-        });
-        row = menu;
-      }
-      (StreamVolume::Default, None) => {}
-    }
-
-    rows.push(row);
+    let Ok(next) = place_app(rows, app, streams, controls, mix);
+    mix = next;
   }
 
+  finish_mix(rows, mix, &apps, outputs, controls.reset)
+}
+
+fn place_app<'a>(
+  rows: &mut Vec<Row>,
+  app: &'a sound::App,
+  streams: &'a [&sound::Thing],
+  controls: &SoundControls,
+  mix: StreamVolume,
+) -> Result<StreamVolume, Never> {
+  let first = match streams.first() {
+    Some(matched_first) => matched_first,
+    None => return Ok(mix),
+  };
+  let Ok(said) = first.display_name();
+  let target = sound::VolumeTarget::App(app.clone());
+  let Ok(row) = volume_row(&said, streams, target, controls);
+  let Ok(adjusted) = app_volume(streams);
+  let Ok(mix_2) = combined(mix, adjusted);
+  let leveling = app_leveling(app, controls.bypassed.as_ref())?;
+  let offer = Offer {
+    said,
+    app: app.clone(),
+    adjusted,
+    leveling,
+    reset: controls.reset,
+    change: controls.leveling,
+  };
+  let Ok(row_2) = with_menu(row, offer);
+  rows.push(row_2);
+
+  Ok(mix_2)
+}
+
+fn app_volume(streams: &[&sound::Thing]) -> Result<StreamVolume, Never> {
+  Ok(StreamVolume::from(streams.iter().any(|stream| {
+    sound::adjusted(stream) == Ok(StreamVolume::Adjusted)
+  })))
+}
+
+fn combined(mix: StreamVolume, adjusted: StreamVolume) -> Result<StreamVolume, Never> {
+  Ok(match adjusted {
+    StreamVolume::Adjusted => StreamVolume::Adjusted,
+    StreamVolume::Default => mix,
+  })
+}
+
+fn app_leveling(
+  app: &sound::App,
+  bypassed: Option<&BTreeSet<String>>,
+) -> Result<Option<(String, Switch)>, Never> {
+  match bypassed {
+    Some(bypassed_2) => keyed_leveling(app, bypassed_2),
+    None => Ok(None),
+  }
+}
+
+fn keyed_leveling(
+  app: &sound::App,
+  bypassed: &BTreeSet<String>,
+) -> Result<Option<(String, Switch)>, Never> {
+  let Ok(key) = app.leveling_key();
+  Ok(key.map(|name| {
+    let enabled = bypassed.get(&name).map_or(Switch::On, |_| Switch::Off);
+    (name, enabled)
+  }))
+}
+
+#[derive(Clone)]
+struct Offer {
+  said: String,
+  app: sound::App,
+  adjusted: StreamVolume,
+  leveling: Option<(String, Switch)>,
+  reset: fn(Option<&sound::App>),
+  change: fn(&str, Switch) -> Result<(), Never>,
+}
+
+enum ShownLevel {
+  Shown,
+  Hidden,
+}
+
+impl From<bool> for ShownLevel {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Shown,
+      false => Self::Hidden,
+    }
+  }
+}
+
+fn with_menu(row: Row, offer: Offer) -> Result<Row, Never> {
+  let adjusted = offer.adjusted;
+  let present = ShownLevel::from(offer.leveling.is_some());
+
+  match (adjusted, present) {
+    (StreamVolume::Adjusted, _) | (StreamVolume::Default, ShownLevel::Shown) => {
+      offer_menu(row, offer)
+    }
+    (StreamVolume::Default, ShownLevel::Hidden) => Ok(row),
+  }
+}
+
+fn offer_menu(row: Row, offer: Offer) -> Result<Row, Never> {
+  let Ok(menu) = row.offering(move |showing| {
+    let Ok(outcome) = present_actions(showing, offer.clone());
+
+    outcome
+  });
+
+  Ok(menu)
+}
+
+fn present_actions(showing: &dyn Showing, offer: Offer) -> Result<ActionOutcome, Never> {
+  let mut actions = Vec::new();
+
+  match offer.adjusted {
+    StreamVolume::Adjusted => actions.push("Reset to 100%"),
+    StreamVolume::Default => {}
+  }
+
+  match &offer.leveling {
+    Some((_, enabled)) => {
+      let Ok(action) = leveling_action(*enabled);
+      actions.push(action);
+    }
+    None => {}
+  }
+
+  let said = offer.said;
+  let choice = Choice {
+    adjusted: offer.adjusted,
+    app: offer.app,
+    leveling: offer.leveling,
+    reset: offer.reset,
+    change: offer.change,
+  };
+  showing.sure(
+    &said,
+    Subject(""),
+    &actions,
+    Box::new(move |showing_2, selected_2| {
+      let Ok(()) = chosen(showing_2, selected_2, choice);
+    }),
+  );
+
+  Ok(ActionOutcome::Stay)
+}
+
+fn leveling_action(enabled: Switch) -> Result<&'static str, Never> {
+  Ok(match enabled {
+    Switch::On => "Bypass Leveling",
+    Switch::Off => "Use Global Leveling",
+  })
+}
+
+struct Choice {
+  adjusted: StreamVolume,
+  app: sound::App,
+  leveling: Option<(String, Switch)>,
+  reset: fn(Option<&sound::App>),
+  change: fn(&str, Switch) -> Result<(), Never>,
+}
+
+fn chosen(showing: &dyn Showing, selected: u32, choice: Choice) -> Result<(), Never> {
+  match (choice.adjusted, selected) {
+    (StreamVolume::Adjusted, 0) => (choice.reset)(Some(&choice.app)),
+    (StreamVolume::Default, _) | (StreamVolume::Adjusted, 1..) => {
+      let Ok(()) = apply_leveling(&choice.leveling, choice.change);
+    }
+  }
+
+  showing.refresh();
+
+  Ok(())
+}
+
+fn apply_leveling(
+  leveling: &Option<(String, Switch)>,
+  change: fn(&str, Switch) -> Result<(), Never>,
+) -> Result<(), Never> {
+  match leveling {
+    Some((key, enabled)) => {
+      let Ok(next) = flipped(*enabled);
+      let Ok(()) = change(key, next);
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn flipped(enabled: Switch) -> Result<Switch, Never> {
+  Ok(match enabled {
+    Switch::On => Switch::Off,
+    Switch::Off => Switch::On,
+  })
+}
+
+enum Occupied {
+  Yes,
+  No,
+}
+
+impl From<bool> for Occupied {
+  fn from(occupied: bool) -> Self {
+    match occupied {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+fn finish_mix(
+  rows: &mut Vec<Row>,
+  mix: StreamVolume,
+  apps: &BTreeMap<sound::App, Vec<&sound::Thing>>,
+  outputs: &[&sound::Thing],
+  reset: fn(Option<&sound::App>),
+) -> Result<(), Never> {
   match mix {
     StreamVolume::Adjusted => {
-      let reset = controls.reset;
       let Ok(choose) = Handler::and_stay(move |showing| {
         reset(None);
         showing.refresh();
@@ -176,16 +352,28 @@ pub(crate) fn sound_rows(
       let Ok(row) = Row::new("Reset App Volumes", Aside("100%"), choose);
       rows.push(row);
     }
-    StreamVolume::Default => match (apps.first_key_value(), outputs.as_slice()) {
-      (None, [_, ..]) => {
-        let Ok(row) = Row::placeholder("Nothing else is playing");
-        rows.push(row);
-      }
-      (None, []) | (Some(_), _) => {}
-    },
+    StreamVolume::Default => {
+      let Ok(()) = quiet_mix(rows, Occupied::from(apps.first_key_value().is_some()), outputs);
+    }
   }
 
-  Ok(rows)
+  Ok(())
+}
+
+fn quiet_mix(
+  rows: &mut Vec<Row>,
+  occupied: Occupied,
+  outputs: &[&sound::Thing],
+) -> Result<(), Never> {
+  match (occupied, outputs) {
+    (Occupied::No, [_, ..]) => {
+      let Ok(row) = Row::placeholder("Nothing else is playing");
+      rows.push(row);
+    }
+    (Occupied::No, []) | (Occupied::Yes, _) => {}
+  }
+
+  Ok(())
 }
 
 fn device_picker(
@@ -339,20 +527,6 @@ pub(crate) fn sound_effects_with<P: Sound>(effects: SoundEffects) -> Result<Row,
   });
 
   turned("Sound Effects", state, turning)
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

@@ -371,7 +371,7 @@ impl Interface {
 
     let Ok(items) = sockets.items();
     let res = items
-      .filter_map(move |item| {
+      .flat_map(move |item| {
         let Ok(socket_poll_at) = item.socket.poll_at(&mut self.inner);
 
         let Ok(poll_at) = item.meta.poll_at(

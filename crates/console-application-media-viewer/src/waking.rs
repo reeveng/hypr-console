@@ -32,6 +32,7 @@ pub fn awake(since: Duration) -> Result<Wake, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::DurationArithmetic;
   use console_core_time::Duration;
 
   use super::{QUIET, Wake, awake};
@@ -40,7 +41,7 @@ mod tests {
   fn a_card_just_pressed_is_awake() {
     assert_eq!(awake(Duration::ZERO), Ok(Wake::Yes));
     assert_eq!(
-      awake(QUIET.saturating_sub(Duration::from_millis(1))),
+      awake(QUIET.within_limits_subtract(Duration::from_millis(1))),
       Ok(Wake::Yes)
     );
   }

@@ -6,6 +6,7 @@
 //! three assignment operators used by the pinned theme sources: unconditional assignment,
 //! JavaScript `||`, and JavaScript `??`.
 
+use console_core_iteration::reject::*;
 use super::{ThemeResolutionError, is_js_truthy, value_is_missing};
 #[cfg(test)]
 use crate::MermaidConfig;
@@ -345,7 +346,7 @@ impl<'a> AuthorityState<'a> {
                     std::ops::Bound::Unbounded,
                 ))
                 .next()
-                .filter(|(path, _)| path.starts_with(&prefix))
+                .reject(|(path, _)| !path.starts_with(&prefix))
                 .map(|(path, _)| path.clone());
 
             let descendant = match descendant {
@@ -394,7 +395,7 @@ impl<'a> AuthorityState<'a> {
             dependencies: self
                 .replacements
                 .into_iter()
-                .filter_map(|(target, origin)| match origin {
+                .flat_map(|(target, origin)| match origin {
                     ValueAuthority::Computed(owners) if !owners.is_empty() => {
                         Some((target, owners))
                     }
@@ -585,7 +586,7 @@ impl<'a> ThemeState<'a> {
     fn truthy_from(&self, key: &str) -> Option<ComputedValue> {
         self.variables
             .get(key)
-            .filter(|value| is_js_truthy(value))
+            .reject(|value| !is_js_truthy(value))
             .cloned()
             .map(|value| self.computed(value, &[key]))
     }
@@ -594,7 +595,7 @@ impl<'a> ThemeState<'a> {
         self.variables
             .get(key)
             .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
+            .reject(|value| value.is_empty())
             .map(ToOwned::to_owned)
             .ok_or_else(|| missing_value_error(key))
     }
@@ -846,7 +847,7 @@ fn transform_color(
     let input = computed
         .value
         .as_str()
-        .filter(|value| !value.is_empty())
+        .reject(|value| value.is_empty())
         .ok_or_else(|| ColorError::UnsupportedFormat {
             input: computed.value.to_string(),
         })?;
@@ -947,7 +948,7 @@ impl<'a> ObjectBuilder<'a> {
             .get(self.source_key)
             .and_then(Value::as_object)
             .and_then(|object| object.get(field))
-            .filter(|value| is_js_truthy(value))
+            .reject(|value| !is_js_truthy(value))
             .cloned();
         let computed = match current {
             Some(value) => {
@@ -2205,7 +2206,7 @@ mod tests {
                 .map(|(path, reads)| {
                     let sources = reads
                         .iter()
-                        .filter_map(|read| self.dependencies.get(*read))
+                        .flat_map(|read| self.dependencies.get(*read))
                         .flat_map(|sources| sources.iter().cloned())
                         .collect::<BTreeSet<_>>();
                     ((*path).to_string(), sources)

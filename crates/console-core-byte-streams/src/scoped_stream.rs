@@ -3,6 +3,7 @@
 //! A buffered seek is held inside the scope as well, but moves the inner stream only; what the
 //! scope counts as read is what was read through it, which is how upstream left it.
 
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use std::{cmp::Ordering, io};
 
 use console_core_never::Never;
@@ -35,7 +36,7 @@ impl<B: ReadBytes> ScopedStream<B> {
   }
 
   pub fn ignore(&mut self) -> io::Result<()> {
-    self.inner.ignore_bytes(self.len.saturating_sub(self.read))
+    self.inner.ignore_bytes(self.len.within_limits_subtract(self.read))
   }
 
   pub fn into_inner(self) -> Result<B, Never> {
@@ -43,10 +44,10 @@ impl<B: ReadBytes> ScopedStream<B> {
   }
 
   fn claimed(&mut self, count: u64) -> io::Result<()> {
-    match self.len.saturating_sub(self.read).cmp(&count) {
+    match self.len.within_limits_subtract(self.read).cmp(&count) {
       Ordering::Less => out_of_bounds(),
       Ordering::Equal | Ordering::Greater => {
-        self.read = self.read.saturating_add(count);
+        self.read = self.read.within_limits_add(count);
 
         Ok(())
       }
@@ -60,7 +61,7 @@ impl<B: ReadBytes> FiniteStream for ScopedStream<B> {
   }
 
   fn bytes_available(&self) -> u64 {
-    self.len.saturating_sub(self.read)
+    self.len.within_limits_subtract(self.read)
   }
 }
 
@@ -95,13 +96,13 @@ impl<B: ReadBytes> ReadBytes for ScopedStream<B> {
 
   fn read_buf(&mut self, buf: &mut [u8]) -> io::Result<u64> {
     let Ok(room) = fitted::<_, u64>(buf.len());
-    let Ok(most) = index(room.min(self.len.saturating_sub(self.read)));
+    let Ok(most) = index(room.min(self.len.within_limits_subtract(self.read)));
 
     match buf.get_mut(..most) {
       Some(part) => {
         let count = self.inner.read_buf(part)?;
 
-        self.read = self.read.saturating_add(count);
+        self.read = self.read.within_limits_add(count);
 
         Ok(count)
       }
@@ -141,7 +142,7 @@ impl<B: ReadBytes + SeekBuffered> SeekBuffered for ScopedStream<B> {
     self
       .inner
       .unread_buffer_len()
-      .min(self.len.saturating_sub(self.read))
+      .min(self.len.within_limits_subtract(self.read))
   }
 
   #[inline(always)]
@@ -153,16 +154,16 @@ impl<B: ReadBytes + SeekBuffered> SeekBuffered for ScopedStream<B> {
   fn seek_buffered(&mut self, pos: u64) -> u64 {
     self
       .inner
-      .seek_buffered(pos.max(self.start).min(self.start.saturating_add(self.len)))
+      .seek_buffered(pos.max(self.start).min(self.start.within_limits_add(self.len)))
   }
 
   #[inline(always)]
   fn seek_buffered_rel(&mut self, delta: i64) -> u64 {
     let Ok(back) = fitted::<u64, i64>(self.read);
-    let Ok(forward) = fitted::<u64, i64>(self.len.saturating_sub(self.read));
+    let Ok(forward) = fitted::<u64, i64>(self.len.within_limits_subtract(self.read));
 
     self
       .inner
-      .seek_buffered_rel(delta.max(back.saturating_neg()).min(forward))
+      .seek_buffered_rel(delta.max(back.within_limits_reverse_sign()).min(forward))
   }
 }

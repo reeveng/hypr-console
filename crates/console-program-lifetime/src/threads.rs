@@ -46,7 +46,7 @@ impl LocalThreads {
   pub fn run<Value, Failure>(
     effect: impl crate::Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    crate::Effect::run(effect.provide_service(Self), &mut ())
   }
 }
 

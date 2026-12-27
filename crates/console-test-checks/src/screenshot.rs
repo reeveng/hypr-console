@@ -7,6 +7,9 @@
 //! is removed, and only by the name the folder gave it, so nothing that was
 //! there before is touched.
 
+use console_core_iteration::reject::*;
+use std::collections::BTreeSet;
+
 use console_core_never::Never;
 use console_test_stages::checking::{Body, Check, CheckResult, more_than, same};
 use console_test_stages::device::TriggerTravel;
@@ -83,14 +86,9 @@ fn taken_away(
   was: &[String],
   now: &[String],
 ) -> Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit028_no_search_in_a_loop",
-    allow(
-      explicit028_no_search_in_a_loop,
-      reason = "the shots a run made against the shots it found, which is tens of files and is walked once at the end of the run"
-    )
-  )]
-  for name in now.iter().filter(|name| !was.contains(name)) {
+  let before: BTreeSet<&str> = was.iter().map(String::as_str).collect();
+
+  for name in now.iter().reject(|name| before.contains(name.as_str())) {
     let Ok(quoted) = shell_quote(&format!("{shots}/{name}"));
     let Ok(_) = stage.user(&format!("rm -f {quoted}"));
   }

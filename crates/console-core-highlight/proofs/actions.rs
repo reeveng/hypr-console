@@ -1,5 +1,6 @@
 //! `cargo kani -p console-core-highlight --lib --harness actions`.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use console_core_geometry::Size;
 
@@ -59,7 +60,7 @@ fn a_hit_and_a_focused_selection_activate_the_same_registered_action() {
 #[kani::proof]
 #[kani::unwind(6)]
 fn every_action_in_a_visible_row_has_directional_tab_and_tap_paths() {
-  let width = i32::from(kani::any::<u8>()).saturating_add(1);
+  let width = i32::from(kani::any::<u8>()).within_limits_add(1);
   let gap = i32::from(kani::any::<u8>());
   let origin = Point {
     x: i32::from(kani::any::<i16>()),

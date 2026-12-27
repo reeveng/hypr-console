@@ -28,7 +28,7 @@ fn request_settles_and_refunds_once() {
     0 => Slot::Free,
     1 => Slot::Queued(packet),
     2 => Slot::Received(packet),
-    _ => Slot::Settled(Receipt { packet, outcome }),
+    _ => Slot::Ready(Receipt { packet, outcome }),
   };
   let state = State {
     last: packet.identifier,
@@ -94,12 +94,12 @@ fn request_settles_and_refunds_once() {
           == if matches!(event, Event::ClientExit) {
             Slot::Free
           } else {
-            Slot::Settled(receipt)
+            Slot::Ready(receipt)
           }
       );
     }
-    Some(Effect::Taken(receipt)) => {
-      assert!(slot == Slot::Settled(receipt));
+    Some(Effect::Claimed(receipt)) => {
+      assert!(slot == Slot::Ready(receipt));
       assert!(event == Event::Take(packet.identifier));
       let Ok(next_slot) = next.state.slot();
       assert!(next_slot == Slot::Free);
@@ -147,6 +147,39 @@ fn request_settles_and_refunds_once() {
       ..
     })
   ));
+}
+
+#[kani::proof]
+fn repeated_service_replacement_preserves_the_first_terminal_outcome() {
+  let identifier = RequestIdentifier(kani::any());
+  kani::assume(identifier.0 > 0);
+  let packet = Packet {
+    identifier,
+    operation: operation(),
+    value: kani::any(),
+  };
+  let Ok(queued) = Call::handle(State::EMPTY, Event::Submit(packet));
+  let Ok(received) = Call::handle(queued.state, Event::Receive(packet));
+  let value = kani::any();
+  let Ok(replied) = Call::handle(received.state, Event::Reply { identifier, value });
+  let Ok(cancelled) = Call::handle(received.state, Event::Cancel(identifier));
+  let (before, outcome) = match kani::any::<u8>() % 4 {
+    0 => (queued.state, Outcome::PeerExited),
+    1 => (received.state, Outcome::PeerExited),
+    2 => (replied.state, Outcome::Reply(value)),
+    _ => (cancelled.state, Outcome::Cancelled),
+  };
+  let receipt = Receipt { packet, outcome };
+  let Ok(exit) = Call::handle(before, Event::ServerExit);
+  let Ok(repeated) = Call::handle(exit.state, Event::ServerExit);
+  assert_eq!(repeated.effect, None);
+  assert_eq!(repeated.state, exit.state);
+  let Ok(taken) = Call::handle(repeated.state, Event::Take(identifier));
+  assert_eq!(taken.effect, Some(Effect::Claimed(receipt)));
+  let Ok(duplicate) = Call::handle(taken.state, Event::Take(identifier));
+  assert_eq!(duplicate.effect, None);
+  let Ok(replay) = Call::handle(taken.state, Event::Submit(packet));
+  assert_eq!(replay.effect, None);
 }
 
 #[kani::proof]
@@ -231,12 +264,14 @@ fn arbitrary_system_call_registers_cannot_gain_authority_or_fault_the_decoder() 
 
   let channel: u64 = kani::any();
   let publication: u64 = kani::any();
-  let caller = match kani::any::<u8>() % 3 {
+  let service: u64 = kani::any();
+  let caller = match kani::any::<u8>() % 4 {
     0 => Caller::Client { channel },
     1 => Caller::Server {
       channel,
       publication,
     },
+    2 => Caller::Supervisor { channel, service },
     _ => Caller::Worker,
   };
   let arguments = Arguments {
@@ -251,7 +286,8 @@ fn arbitrary_system_call_registers_cannot_gain_authority_or_fault_the_decoder() 
   let expected = match (caller, arguments.number) {
     (_, EXIT) => Command::Exit(arguments.handle),
     (Caller::Worker, HEARTBEAT) => Command::Heartbeat,
-    (Caller::Client { .. }, number) if arguments.handle == channel => {
+    (Caller::Supervisor { .. }, RESTART) if arguments.handle == service => Command::Client(Client::Restart),
+    (Caller::Client { .. } | Caller::Supervisor { .. }, number) if arguments.handle == channel => {
       let Ok(operation) = OperationIdentifier::from_wire(arguments.operation);
       let packet = Packet {
         identifier,
@@ -265,6 +301,9 @@ fn arbitrary_system_call_registers_cannot_gain_authority_or_fault_the_decoder() 
         TAKE => Command::Client(Client::Take(identifier)),
         _ => Command::Rejected,
       }
+    }
+    (Caller::Server { .. }, READ_DOCUMENT) if arguments.handle == publication => {
+      Command::Server(Server::ReadDocument(identifier))
     }
     (Caller::Server { .. }, COMMIT) if arguments.handle == publication => {
       Command::Server(Server::Commit(identifier))
@@ -287,10 +326,12 @@ fn arbitrary_system_call_registers_cannot_gain_authority_or_fault_the_decoder() 
   assert!(command == expected);
   kani::cover!(matches!(command, Command::Client(Client::Call(_))));
   kani::cover!(matches!(command, Command::Server(Server::Commit(_))));
+  kani::cover!(matches!(command, Command::Server(Server::ReadDocument(_))));
   kani::cover!(matches!(
     command,
     Command::Server(Server::ReplyAndReceive { .. })
   ));
+  kani::cover!(matches!(command, Command::Client(Client::Restart)));
   kani::cover!(matches!(command, Command::Rejected));
 }
 
@@ -340,7 +381,7 @@ fn reply_and_receive_has_no_next_request_until_the_client_takes_the_reply() {
 
   let Ok(delivered) = Call::handle(replied.state, Event::Take(identifier));
   assert!(
-    matches!(delivered.effect, Some(Effect::Taken(receipt)) if receipt.outcome == Outcome::Reply(value))
+    matches!(delivered.effect, Some(Effect::Claimed(receipt)) if receipt.outcome == Outcome::Reply(value))
   );
   let Ok(next) = Call::handle(delivered.state, Event::Submit(incoming));
   assert!(next.effect == Some(Effect::Reserved));

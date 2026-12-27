@@ -7,6 +7,7 @@
 //! `ReadBytes` that panicked in the three places nothing called, and had to
 //! guess how much of the tag a decoded frame had used.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::id3v2_fields::{Unsynchronisation, Version, undo_unsynchronisation};
 use console_core_audio_decoding_interfaces::errors::Error;
 use console_core_audio_decoding_interfaces::meta::{
@@ -96,7 +97,7 @@ fn read_body(
   let Ok(minimum_frame) = header.version.frame_header_bytes();
   let frame_limit = reader.byte_len().wrapping_div(minimum_frame.max(1));
 
-  for _ in 0..frame_limit.saturating_add(1) {
+  for _ in 0..frame_limit.within_limits_add(1) {
     let frame = read_frame(reader, header.version)?;
 
     let Ok(walk) = add_frame(frame, metadata);

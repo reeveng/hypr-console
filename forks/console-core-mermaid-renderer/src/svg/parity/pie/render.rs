@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use crate::pie::{PIE_LEGEND_RECT_SIZE_PX, PIE_LEGEND_SPACING_PX, PieTextRole};
 use merman_model::families::pie::PieDiagramModel;
@@ -117,7 +118,7 @@ fn emitted_attribute_matches(
 fn emitted_text_matches(output: &str, element_start: usize, text: Option<&str>) -> bool {
     let Some(element) = output
         .get(element_start..)
-        .filter(|element| element.starts_with("<text "))
+        .reject(|element| !element.starts_with("<text "))
     else {
         return false;
     };
@@ -386,7 +387,7 @@ pub(crate) fn render_pie_diagram_svg_model_with_paint_plan(
                 "pieCircle",
                 css_emission
                     .slice_stroke()
-                    .filter(|emitted| *emitted == stroke),
+                    .reject(|emitted| *emitted != stroke),
             );
         }
 
@@ -396,7 +397,7 @@ pub(crate) fn render_pie_diagram_svg_model_with_paint_plan(
                 "pieOuterCircle",
                 css_emission
                     .outer_stroke()
-                    .filter(|emitted| *emitted == stroke),
+                    .reject(|emitted| *emitted != stroke),
             );
         }
     }

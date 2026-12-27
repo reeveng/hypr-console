@@ -4,6 +4,8 @@
 //! and deadlines share one operation owner. Hosts that already own an operation-bound typed model
 //! may use [`AsciiRenderer`](crate::ascii::AsciiRenderer) as the lower-level target backend.
 
+use console_core_iteration::reject::*;
+
 pub use crate::{normalize_terminal_diagnostic, normalize_terminal_text};
 
 pub use merman_ascii::{
@@ -29,8 +31,8 @@ pub fn ascii_capabilities() -> &'static [AsciiCapability] {
     CAPABILITIES.get_or_init(|| {
         merman_ascii::ascii_capabilities()
             .iter()
-            .filter(|capability| {
-                merman_core::diagram_family_capabilities()
+            .reject(|capability| {
+                !merman_core::diagram_family_capabilities()
                     .iter()
                     .any(|family| {
                         family.has_semantic_parser
@@ -49,7 +51,7 @@ pub fn ascii_supported_diagram_types() -> &'static [&'static str] {
     SUPPORTED.get_or_init(|| {
         ascii_capabilities()
             .iter()
-            .filter(|capability| capability.is_supported())
+            .reject(|capability| !capability.is_supported())
             .map(|capability| capability.diagram_type)
             .collect()
     })
@@ -60,8 +62,8 @@ pub fn ascii_diagrammatic_diagram_types() -> &'static [&'static str] {
     DIAGRAMMATIC.get_or_init(|| {
         ascii_capabilities()
             .iter()
-            .filter(|capability| {
-                matches!(
+            .reject(|capability| {
+                !matches!(
                     capability.primary_projection,
                     AsciiPrimaryProjection::Diagrammatic
                 )

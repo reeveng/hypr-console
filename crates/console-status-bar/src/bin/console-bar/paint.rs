@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
@@ -12,18 +13,18 @@ use console_draw_painting::text::FontCatalog;
 use console_draw_surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
-use console_operating_system_linux::latch;
+use console_operating_system::latch;
 use console_status_bar::arrangement::Widget;
 use console_status_bar::preferences::Preferences;
 use console_status_bar::reading::StatusItem;
 use console_status_bar::retained::{HoverFrame, Scene, Volume, VolumeTiles};
-use console_status_bar::settings::SettingsTab;
+use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::showing::{
   BarAction, Filling, Fitting, HitRegion, Rendered, Slot, Wearing,
 };
 use console_status_bar::state::BarState;
 
-use super::{Membership, host::WorkerServices, waking};
+use super::{host::WorkerServices, waking};
 
 #[derive(Clone)]
 struct Snapshot {
@@ -110,8 +111,8 @@ fn compare_model(before: &BarState, after: &BarState) -> Result<SceneChange, Nev
     && before
       .readings
       .iter()
-      .filter(readings)
-      .eq(after.readings.iter().filter(readings));
+      .reject(|item| !readings(item))
+      .eq(after.readings.iter().reject(|item| !readings(item)));
 
   Ok(SceneChange::from(same))
 }
@@ -269,12 +270,9 @@ impl Last {
     let Ok(pointer) = surface.pointer_pixel();
     let Ok(target) = self.drawn.hit_at(pointer);
     let Ok(feedback) = self.hover.observe(target.copied());
-    let over_sound = Membership::from(
-      target.is_some_and(|hit| hit.action == BarAction::Settings(SettingsTab::Sound)),
-    );
-    let tiles = match over_sound {
-      Membership::Included => None,
-      Membership::Excluded => self.tiles.as_ref(),
+    let tiles = match target.map(|hit| hit.action) {
+      Some(BarAction::Settings(SettingsTab::Sound)) => None,
+      _ => self.tiles.as_ref(),
     };
 
     match (feedback, unchanged, tiles, self.volume, volume) {
@@ -416,12 +414,12 @@ pub(super) struct Painter {
 
 impl Painter {
   pub(super) fn start(services: &mut impl WorkerServices) -> io::Result<Self> {
-    let pipe = console_operating_system_linux::Effect::run(latch::pipe(), services.wakeups())?;
+    let pipe = console_operating_system::Effect::run(latch::pipe(), services.wakeups())?;
     let (send, answers) = sync_channel(1);
     let painting = LatestValue::start("bar device pixels".to_owned(), move |work| {
       prepare(work, &send, &pipe.saying)
     });
-    let worker = console_operating_system_linux::Effect::run(painting, services.workers())?;
+    let worker = console_operating_system::Effect::run(painting, services.workers())?;
     let Ok(initial) = State::initialize(&(), None);
 
     Ok(Self {
@@ -573,7 +571,7 @@ impl Painter {
 
   fn finished(&mut self, services: &mut impl WorkerServices) -> Result<(), Never> {
     let Ok(()) =
-      console_operating_system_linux::Effect::run(latch::drain(&self.wake), services.wakeups());
+      console_operating_system::Effect::run(latch::drain(&self.wake), services.wakeups());
 
     match self.answers.try_recv() {
       Ok(answer) => self.request(Request::Finished(answer), services),

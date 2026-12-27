@@ -19,6 +19,8 @@
 //! decides something keeps the blank line EXPLICIT013 asks for above it, below the new `let`, and a
 //! block's tail keeps one too. A `cfg` on the statement goes onto each `let` lifted out of it.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::edits::{Outcome, Plan, Span};
 use crate::names::Namer;
 use crate::source::{self, Text};
@@ -195,7 +197,7 @@ fn attributes(expression: &Expr) -> &[syn::Attribute] {
 fn cfgs(text: &Text<'_>, attrs: &[syn::Attribute]) -> Vec<String> {
     attrs
         .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
+        .reject(|attribute| !attribute.path().is_ident("cfg") && !attribute.path().is_ident("cfg_attr"))
         .map(|attribute| {
             let (lo, hi) = text.span(attribute.span());
             text.text[lo..hi].to_owned()
@@ -353,7 +355,7 @@ impl<'a> Walker<'a> {
     }
 
     fn target(&self, span: (usize, usize)) -> Option<usize> {
-        self.exact.get(&span).copied().filter(|index| self.decisions[*index].is_none())
+        self.exact.get(&span).copied().reject(|index| self.decisions[*index].is_some())
     }
 
     fn leave(&mut self, span: (usize, usize), reason: &'static str) {
@@ -383,7 +385,7 @@ impl<'a> Walker<'a> {
 
     fn block(&mut self, block: &syn::Block) {
         let outer = self.chosen.clone();
-        let last = block.stmts.len().saturating_sub(1);
+        let last = block.stmts.len().within_limits_subtract(1);
         for (index, statement) in block.stmts.iter().enumerate() {
             let tail = index == last && matches!(statement, Stmt::Expr(_, None));
             self.statement(statement, tail);
@@ -404,8 +406,8 @@ impl<'a> Walker<'a> {
                 let mut order = Order::at(root);
                 let Some(init) = &local.init else { return };
                 let at = self.span_of(&*init.expr);
-                let whole = self.target(at).filter(|index| {
-                    self.targets[*index].binding == Binding::Irrefutable && init.diverge.is_none()
+                let whole = self.target(at).reject(|index| {
+                    self.targets[*index].binding != Binding::Irrefutable || init.diverge.is_some()
                 });
                 match whole {
                     Some(index) => {
@@ -451,7 +453,7 @@ impl<'a> Walker<'a> {
                 let at = self.span_of(expression);
                 let whole = self
                     .target(at)
-                    .filter(|index| semi.is_some() && self.targets[*index].binding == Binding::Irrefutable);
+                    .reject(|index| semi.is_none() || self.targets[*index].binding != Binding::Irrefutable);
                 match (whole, unwrapped(expression)) {
                     (Some(index), None) => {
                         self.children(expression, &mut order);
@@ -568,7 +570,7 @@ impl<'a> Walker<'a> {
         let namer = Namer { taken: &self.taken, own_type: self.own_type.as_deref() };
         let preferred = field
             .map(|(member, _)| member.to_string())
-            .filter(|member| !self.taken.contains(member) && !self.chosen.contains(member));
+            .reject(|member| self.taken.contains(member) || self.chosen.contains(member));
         let (name, shorthand) = match preferred {
             Some(member) => (Some(member), field.map(|(_, span)| span)),
             None => (namer.name(&parsed, &self.chosen), None),

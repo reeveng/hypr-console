@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 #[path = "../../../generated/console-input-key-symbols/tables.rs"]
@@ -99,7 +101,7 @@ struct KeysymCaseMapping {
 impl KeysymData {
   fn name(&self) -> Result<Option<&'static str>, Never> {
     let start = u32::from(self.name_start);
-    let end = start.saturating_add(u32::from(self.name_len));
+    let end = start.within_limits_add(u32::from(self.name_len));
     let Ok(from) = index(start);
     let Ok(to) = index(end);
 
@@ -214,7 +216,7 @@ impl Keysym {
   fn data(self) -> Result<Option<&'static KeysymData>, Never> {
     let Ok(data) = looked_up(&KEYSYM_TO_IDX, &self.0);
 
-    Ok(data.filter(|found| found.keysym_or_definitive_idx == self.0))
+    Ok(data.reject(|found| found.keysym_or_definitive_idx != self.0))
   }
 
   pub fn name(self) -> Result<Option<&'static str>, Never> {
@@ -308,7 +310,7 @@ impl Keysym {
 
   fn legacy_uppercase(self) -> Result<Self, Never> {
     let Ok(mapping) = KEYSYM_TO_UPPER_KEYSYM.candidate(&self.0);
-    let exact = mapping.filter(|found| u32::from(found.keysym) == self.0);
+    let exact = mapping.reject(|found| u32::from(found.keysym) != self.0);
 
     Ok(match exact {
       Some(found) => Self(found.other),

@@ -1,4 +1,7 @@
 #[cfg(feature = "editor-facts")]
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::WithinLimitsAdd;
+#[cfg(feature = "editor-facts")]
 use crate::family::EditorFactsDemand;
 use crate::family::SemanticConstruction;
 #[cfg(feature = "editor-facts")]
@@ -87,7 +90,7 @@ impl StateSyntax {
         let mut emitted = 0usize;
         let controlled_events = self.events.into_iter().take_while(|_| {
             let active = !emitted.is_multiple_of(128) || control.checkpoint().is_ok();
-            emitted = emitted.saturating_add(1);
+            emitted = emitted.within_limits_add(1);
             active
         });
         let mut document = StateDocumentScratch::default();
@@ -419,7 +422,7 @@ pub(super) fn assign_divider_ids(
             ::core::option::Option::None => {},
         }
 
-        inspected = inspected.saturating_add(1);
+        inspected = inspected.within_limits_add(1);
     }
 
     control.checkpoint()
@@ -1169,7 +1172,7 @@ fn push_state_reference_id_list_facts(
             .map(|offset| cursor + offset)
             .unwrap_or(slice.len());
         let part = &slice[cursor..next_comma];
-        let leading = part.len().saturating_sub(part.trim_start().len());
+        let leading = part.len().within_limits_subtract(part.trim_start().len());
         let trailing = part.trim_end().len();
         if leading < trailing {
             let id_start = cursor + leading;

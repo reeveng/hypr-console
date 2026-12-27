@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use crate::model::TreeViewNodeLayout;
 use crate::svg::icon_registry::mermaid_unknown_icon_svg;
@@ -31,12 +32,12 @@ pub(crate) fn render_tree_view_diagram_svg_model(
         .acc_title
         .as_deref()
         .map(str::trim)
-        .filter(|t| !t.is_empty());
+        .reject(|t| t.is_empty());
     let acc_descr = model
         .acc_descr
         .as_deref()
         .map(str::trim)
-        .filter(|d| !d.is_empty());
+        .reject(|d| d.is_empty());
     let aria_labelledby = acc_title.map(|_| format!("chart-title-{diagram_id}"));
     let aria_describedby = acc_descr.map(|_| format!("chart-desc-{diagram_id}"));
     let root_bounds = if theme.additional_paint_outset_px() > 0.0 {
@@ -95,7 +96,7 @@ pub(crate) fn render_tree_view_diagram_svg_model(
         layout
             .nodes
             .iter()
-            .filter(|node| node.resolved_icon.is_some())
+            .reject(|node| node.resolved_icon.is_none())
             .count()
     });
     push_tree_view_css(
@@ -114,7 +115,7 @@ pub(crate) fn render_tree_view_diagram_svg_model(
     let highlighted_node_count = layout
         .nodes
         .iter()
-        .filter(|node| is_tree_view_highlight_class(node.css_class.as_deref()))
+        .reject(|node| !is_tree_view_highlight_class(node.css_class.as_deref()))
         .count();
     let mut width_before_highlight =
         layout.total_width - highlighted_node_count as f64 * TREE_VIEW_HIGHLIGHT_WIDTH_GROWTH;
@@ -326,7 +327,7 @@ fn tree_view_label_classes(node: &TreeViewNodeLayout) -> ::core::result::Result<
         classes.extend(
             css_class
                 .split_whitespace()
-                .filter(|class| !class.is_empty())
+                .reject(|class| class.is_empty())
                 .map(str::to_string),
         );
     }

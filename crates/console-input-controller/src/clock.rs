@@ -29,8 +29,8 @@
 
 use console_core_never::Never;
 use console_core_time::{Duration, MonotonicClock, monotonic_time};
-use console_operating_system_linux::timer::{LinuxBoottime, LinuxMonotonic};
-use console_operating_system_linux::{Effect, run_shared};
+use console_operating_system::timer::{LinuxBoottime, LinuxMonotonic};
+use console_operating_system::{Effect, run_shared};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 #[cfg_attr(
@@ -79,6 +79,7 @@ fn sampled(booted: Duration, running: Duration) -> Result<Instant, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::DurationArithmetic;
   use super::*;
   use console_waiting::clock::{Clock, LiveClock};
 
@@ -120,7 +121,7 @@ mod tests {
     let Ok(booted) = run_shared(monotonic_time(), &LinuxBoottime);
     let Ok(monotonic) = run_shared(monotonic_time(), &LinuxMonotonic);
 
-    assert!(booted >= monotonic.saturating_sub(Duration::from_millis(50)));
+    assert!(booted >= monotonic.within_limits_subtract(Duration::from_millis(50)));
   }
 
   #[test]

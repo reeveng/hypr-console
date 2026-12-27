@@ -258,7 +258,7 @@ fn upstream_same_rank_detour_keeps_distinct_terminal_attachments() {
         let attachments = layout
             .original_edges
             .iter()
-            .filter_map(|edge| {
+            .flat_map(|edge| {
                 if edge.from == node_id {
                     edge.points.first()
                 } else if edge.to == node_id {

@@ -7,7 +7,7 @@ use console_core_never::Never;
 use console_panel_user_interface::before::{self, LocalObservations, ObservationServices, last};
 use console_panel_user_interface::page::{Handler, Showing};
 use console_panel_user_interface::tasks::Task;
-use console_paper::{LocalWallpaper, Request, WallpaperServices};
+use console_paper_client::{LocalWallpaper, Request, WallpaperServices};
 use console_wallpaper::{
   choose::{Set, Wanted},
   rules,
@@ -77,7 +77,7 @@ const UP: &str = "wallpaper";
 fn on_the_screen<Wallpaper: WallpaperServices, Observations: ObservationServices>()
 -> impl Effect<String, Never, (Wallpaper, Observations)> {
   |(wallpaper, observations): &mut (Wallpaper, Observations)| {
-    let said = match console_paper::ask(&Request::Query).run(wallpaper) {
+    let said = match console_paper_client::ask(&Request::Query).run(wallpaper) {
       Ok(said) => {
         let Ok(()) = before::keep(UP, said.as_bytes()).run(observations);
         said
@@ -111,8 +111,8 @@ fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(),
       );
       let Ok(keeps) = Task::of(keeping);
 
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
+      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
         going_on,
         None,
       ));
@@ -120,10 +120,10 @@ fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(),
     }
     Err(why) => {
       let Ok(()) =
-        console_notifications::LocalNotifications::run(console_notifications::saying::report(
-          console_notifications::Application("Settings"),
+        console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+          console_notifications_client::Application("Settings"),
           "wallpaper-choice",
-          console_notifications::saying::Content {
+          console_notifications_client::saying::Content {
             summary: "Couldn't change the wallpaper",
             body: &why.to_string(),
           },

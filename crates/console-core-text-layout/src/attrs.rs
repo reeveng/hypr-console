@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
@@ -79,8 +81,11 @@ impl FamilyOwned {
         Family::Serif => Self::Serif,
         Family::SansSerif => Self::SansSerif,
         Family::Cursive => Self::Cursive,
-        Family::Fantasy => Self::Fantasy,
-        Family::Monospace => Self::Monospace,
+        Family::Fantasy | Family::Monospace => {
+          let Ok(owned) = family_owned_rest(family);
+
+          owned
+        }
       })
     }
   }
@@ -92,11 +97,38 @@ impl FamilyOwned {
         Self::Serif => Family::Serif,
         Self::SansSerif => Family::SansSerif,
         Self::Cursive => Family::Cursive,
-        Self::Fantasy => Family::Fantasy,
-        Self::Monospace => Family::Monospace,
+        Self::Fantasy | Self::Monospace => {
+          let Ok(family) = family_owned_as_family_rest(self);
+
+          family
+        }
       })
     }
   }
+}
+
+fn family_owned_rest(family: Family) -> Result<FamilyOwned, console_core_never::Never> {
+  Ok(match family {
+    Family::Fantasy => FamilyOwned::Fantasy,
+    Family::Monospace => FamilyOwned::Monospace,
+    Family::Name(name) => FamilyOwned::Name(String::from(name)),
+    Family::Serif => FamilyOwned::Serif,
+    Family::SansSerif => FamilyOwned::SansSerif,
+    Family::Cursive => FamilyOwned::Cursive,
+  })
+}
+
+fn family_owned_as_family_rest(
+  owned: &FamilyOwned,
+) -> Result<Family<'_>, console_core_never::Never> {
+  Ok(match owned {
+    FamilyOwned::Fantasy => Family::Fantasy,
+    FamilyOwned::Monospace => Family::Monospace,
+    FamilyOwned::Name(name) => Family::Name(name),
+    FamilyOwned::Serif => Family::Serif,
+    FamilyOwned::SansSerif => Family::SansSerif,
+    FamilyOwned::Cursive => Family::Cursive,
+  })
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -669,50 +701,8 @@ impl AttrsList {
       }
 
       let Ok(attrs_2) = AttrsOwned::new(attrs);
-      let mut spans = Vec::with_capacity(self.spans.len().saturating_add(2));
-
-      'text_items_19: for (old_range, old_attrs) in self.spans.drain(..) {
-        match (
-          old_range.end.cmp(&range.start),
-          old_range.start.cmp(&range.end),
-        ) {
-          (Ordering::Less | Ordering::Equal, _) | (_, Ordering::Equal | Ordering::Greater) => {
-            spans.push((old_range, old_attrs));
-            continue 'text_items_19;
-          }
-          (Ordering::Greater, Ordering::Less) => {}
-        }
-
-        match ::core::cmp::PartialOrd::partial_cmp(&(old_range.start), &(range.start)) {
-          Some(::core::cmp::Ordering::Less) => {
-            spans.push((old_range.start..range.start, old_attrs.clone()));
-          }
-          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-        }
-
-        match ::core::cmp::PartialOrd::partial_cmp(&(old_range.end), &(range.end)) {
-          Some(::core::cmp::Ordering::Greater) => {
-            spans.push((range.end..old_range.end, old_attrs));
-          }
-          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-        }
-      }
-
-      let Ok(position) = console_core_number_conversion::fitted::<_, u64>(
-        spans.partition_point(|(old_range, _)| old_range.start < range.start),
-      );
-      let Ok(boundary) = console_core_number_conversion::index(position);
-      let mut existing = spans.into_iter();
-
-      for span in existing.by_ref().take(boundary) {
-        let Ok(()) = self.merge_span(span);
-      }
-
-      let Ok(()) = self.merge_span((range, attrs_2));
-
-      for span in existing {
-        let Ok(()) = self.merge_span(span);
-      }
+      let Ok(spans) = split_overlapping_spans(self.spans.drain(..), &range);
+      let Ok(()) = self.merge_split_spans(spans, range, attrs_2);
 
       Ok(())
     }
@@ -751,7 +741,7 @@ impl AttrsList {
     match self
       .spans
       .get(at)
-      .filter(|(range, _)| range.contains(&index))
+      .reject(|(range, _)| !range.contains(&index))
     {
       Some((_, attrs)) => attrs.as_attrs(),
       None => self.defaults.as_attrs(),
@@ -771,23 +761,8 @@ impl AttrsList {
           Ok(position_2) => position_2,
         });
 
-      match new.spans.first_mut() {
-        Some((range, attrs)) => {
-          match ::core::cmp::PartialOrd::partial_cmp(&(range.start), &(index)) {
-            Some(::core::cmp::Ordering::Less) => {
-              self.spans.push((range.start..index, attrs.clone()));
-              range.start = index;
-            }
-            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-          }
-        }
-        None => {}
-      }
-
-      for (range, _) in &mut new.spans {
-        range.start = range.start.saturating_sub(index);
-        range.end = range.end.saturating_sub(index);
-      }
+      let Ok(()) = split_first_span(&mut self.spans, &mut new.spans, index);
+      let Ok(()) = shift_spans(&mut new.spans, index);
 
       Ok(new)
     }
@@ -801,4 +776,124 @@ impl AttrsList {
       Ok(self)
     }
   }
+
+  fn merge_split_spans(
+    &mut self,
+    spans: Vec<(Range<u32>, AttrsOwned)>,
+    range: Range<u32>,
+    attrs: AttrsOwned,
+  ) -> Result<(), console_core_never::Never> {
+    let Ok(position) = console_core_number_conversion::fitted::<_, u64>(
+      spans.partition_point(|(old_range, _)| old_range.start < range.start),
+    );
+    let Ok(boundary) = console_core_number_conversion::index(position);
+    let mut existing = spans.into_iter();
+
+    for span in existing.by_ref().take(boundary) {
+      let Ok(()) = self.merge_span(span);
+    }
+
+    let Ok(()) = self.merge_span((range, attrs));
+
+    for span in existing {
+      let Ok(()) = self.merge_span(span);
+    }
+
+    Ok(())
+  }
+}
+
+fn split_overlapping_spans(
+  drained: impl Iterator<Item = (Range<u32>, AttrsOwned)>,
+  range: &Range<u32>,
+) -> Result<Vec<(Range<u32>, AttrsOwned)>, console_core_never::Never> {
+  let mut spans = Vec::new();
+
+  for (old_range, old_attrs) in drained {
+    let Ok(()) = keep_or_split_span(&mut spans, old_range, old_attrs, range);
+  }
+
+  Ok(spans)
+}
+
+fn keep_or_split_span(
+  spans: &mut Vec<(Range<u32>, AttrsOwned)>,
+  old_range: Range<u32>,
+  old_attrs: AttrsOwned,
+  range: &Range<u32>,
+) -> Result<(), console_core_never::Never> {
+  match (
+    old_range.end.cmp(&range.start),
+    old_range.start.cmp(&range.end),
+  ) {
+    (Ordering::Less | Ordering::Equal, _) | (_, Ordering::Equal | Ordering::Greater) => {
+      spans.push((old_range, old_attrs));
+
+      Ok(())
+    }
+    (Ordering::Greater, Ordering::Less) => split_span_overlap(spans, old_range, old_attrs, range),
+  }
+}
+
+fn split_span_overlap(
+  spans: &mut Vec<(Range<u32>, AttrsOwned)>,
+  old_range: Range<u32>,
+  old_attrs: AttrsOwned,
+  range: &Range<u32>,
+) -> Result<(), console_core_never::Never> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(old_range.start), &(range.start)) {
+    Some(::core::cmp::Ordering::Less) => {
+      spans.push((old_range.start..range.start, old_attrs.clone()));
+    }
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+  }
+
+  match ::core::cmp::PartialOrd::partial_cmp(&(old_range.end), &(range.end)) {
+    Some(::core::cmp::Ordering::Greater) => {
+      spans.push((range.end..old_range.end, old_attrs));
+    }
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  }
+
+  Ok(())
+}
+
+fn split_first_span(
+  kept: &mut Vec<(Range<u32>, AttrsOwned)>,
+  split: &mut Vec<(Range<u32>, AttrsOwned)>,
+  index: u32,
+) -> Result<(), console_core_never::Never> {
+  match split.first_mut() {
+    Some((range, attrs)) => split_span_at(kept, range, attrs, index),
+    None => Ok(()),
+  }
+}
+
+fn split_span_at(
+  kept: &mut Vec<(Range<u32>, AttrsOwned)>,
+  range: &mut Range<u32>,
+  attrs: &AttrsOwned,
+  index: u32,
+) -> Result<(), console_core_never::Never> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(range.start), &(index)) {
+    Some(::core::cmp::Ordering::Less) => {
+      kept.push((range.start..index, attrs.clone()));
+      range.start = index;
+
+      Ok(())
+    }
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(()),
+  }
+}
+
+fn shift_spans(
+  spans: &mut [(Range<u32>, AttrsOwned)],
+  index: u32,
+) -> Result<(), console_core_never::Never> {
+  for (range, _) in spans {
+    range.start = range.start.within_limits_subtract(index);
+    range.end = range.end.within_limits_subtract(index);
+  }
+
+  Ok(())
 }

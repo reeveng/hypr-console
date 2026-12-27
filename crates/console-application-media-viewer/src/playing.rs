@@ -16,6 +16,7 @@
 //! left does at the very start of a film is a question with an answer on a
 //! laptop.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_time::Duration;
 
 use console_core_localization::positional;
@@ -63,8 +64,8 @@ pub struct Along {
 impl Along {
   pub fn moved(self, by: i64) -> Result<Along, Never> {
     let at = match by {
-      0.. => self.at.saturating_add(by.unsigned_abs()),
-      ..0 => self.at.saturating_sub(by.unsigned_abs()),
+      0.. => self.at.within_limits_add(by.unsigned_abs()),
+      ..0 => self.at.within_limits_subtract(by.unsigned_abs()),
     };
 
     let Ok(ended) = self.ended(at);
@@ -166,7 +167,7 @@ impl Captions {
   pub fn from_track(at: u32) -> Result<Captions, Never> {
     Ok(match at {
       0 => Captions::Off,
-      at_2 => Captions::Track(at_2.saturating_sub(1)),
+      at_2 => Captions::Track(at_2.within_limits_subtract(1)),
     })
   }
 }
@@ -175,7 +176,7 @@ pub fn captions(tracks: u32) -> Result<Vec<String>, Never> {
   let mut said = vec!["Off".to_string()];
 
   for track in 0..tracks {
-    said.push(format!("Track {}", track.saturating_add(1)));
+    said.push(format!("Track {}", track.within_limits_add(1)));
   }
 
   Ok(said)
@@ -226,6 +227,7 @@ impl From<bool> for Ended {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
 
   const FILM: Along = Along { at: 0, whole: 7325 };
@@ -318,8 +320,8 @@ mod tests {
   fn there_are_no_more_speeds_than_a_card_has_room_for() {
     let Ok(buttons) = console_core_number_conversion::fitted::<_, i32>(SPEEDS.len());
     let across = buttons
-      .saturating_add(1)
-      .saturating_mul(console_panel_user_interface::strip::ANSWER);
+      .within_limits_add(1)
+      .within_limits_multiply(console_panel_user_interface::strip::ANSWER);
     let Ok(card) = console_panel_user_interface::shape::part_of(1024);
 
     assert!(
@@ -373,7 +375,7 @@ mod tests {
     let Ok(at) = FILM.moved(step);
 
     assert_eq!(at.at, 5);
-    assert_eq!(moved(at, step.saturating_neg()), Ok(0));
+    assert_eq!(moved(at, step.within_limits_reverse_sign()), Ok(0));
   }
 
   #[test]

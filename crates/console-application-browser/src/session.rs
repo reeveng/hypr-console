@@ -1,3 +1,5 @@
+use console_browser_renderer::privacy::{self, Retention};
+use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use serde_json::{Map, Value, json};
 
@@ -20,12 +22,12 @@ pub(crate) struct Window {
 }
 
 #[must_use]
-fn renderer(name: &str) -> core::result::Result<Option<Renderer>, console_core_never::Never> {
-  Ok(match name {
-    "WebKit" => Some(Renderer::WebKit),
-    "Chromium" => Some(Renderer::Chromium),
-    "Servo" => Some(Renderer::Servo),
-    _unknown => None,
+fn renderer(value: Option<&Value>) -> Result<Option<Renderer>, Never> {
+  Ok(match value.and_then(Value::as_str) {
+    Some("WebKit") => Some(Renderer::WebKit),
+    Some("Chromium") => Some(Renderer::Chromium),
+    Some("Servo") => Some(Renderer::Servo),
+    Some(_) | None => None,
   })
 }
 
@@ -33,9 +35,9 @@ fn renderer(name: &str) -> core::result::Result<Option<Renderer>, console_core_n
 pub(crate) fn address(text: &str) -> core::result::Result<&str, console_core_never::Never> {
   let Ok(length) = fixed_index(text.len());
   let allowed = text == BLANK
-    || text.starts_with("https://")
-    || text.starts_with("http://")
-    || text.starts_with("file://");
+    || ["https://", "http://", "file://"]
+      .iter()
+      .any(|prefix| text.starts_with(prefix));
 
   Ok(match SavedAddress::from(length <= MAX_ADDRESS && allowed) {
     SavedAddress::Restorable => text,
@@ -44,35 +46,49 @@ pub(crate) fn address(text: &str) -> core::result::Result<&str, console_core_nev
 }
 
 #[must_use]
-fn tab_from(value: &Value) -> core::result::Result<Option<Tab>, console_core_never::Never> {
-  let fields = match value.as_object() {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+pub(crate) fn local_file(rest: &str) -> Result<Option<&str>, console_core_never::Never> {
+  let absolute = match rest.strip_prefix("//") {
+    Some(authority_and_path) => authority_and_path
+      .split_once('/')
+      .is_some_and(|(host, _)| host.is_empty() || host.eq_ignore_ascii_case("localhost")),
+    None => rest.starts_with('/'),
   };
-  let saved_engine = match fields.get("engine").and_then(Value::as_str) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let engine = {
-    let Ok(parsed) = renderer(saved_engine);
+  Ok(absolute.then_some(rest))
+}
 
-    match parsed {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    }
-  };
-  let location = match fields.get("address").and_then(Value::as_str) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
+#[must_use]
+fn session_address(text: &str) -> Result<String, console_core_never::Never> {
+  let Ok(allowed) = address(text);
+  let Ok(retention) = privacy::retention(allowed);
 
-  Ok(Some(Tab {
-    renderer: engine,
-    address: ({
-      let Ok(explicit_value) = address(location);
-      explicit_value
-    })
-    .to_owned(),
+  match (allowed.starts_with("file:"), retention) {
+    (true, _) | (false, Retention::Omit) => Ok(BLANK.to_owned()),
+    (false, Retention::Restore) => privacy::clean_web_address(allowed.to_owned()),
+  }
+}
+
+#[must_use]
+fn tab_from(value: &Value) -> Result<Option<Tab>, Never> {
+  let Ok(engine) = renderer(value.get("engine"));
+  let location = value.get("address").and_then(Value::as_str);
+
+  Ok(engine.zip(location).map(|(renderer, saved)| {
+    let Ok(address) = session_address(saved);
+    Tab { renderer, address }
+  }))
+}
+
+fn parse_tabs(value: Option<&Value>) -> Result<Option<Vec<Tab>>, Never> {
+  let Ok(limit) = console_core_number_conversion::index(MAX_TABS);
+  Ok(value.and_then(Value::as_array).and_then(|tabs| {
+    tabs
+      .iter()
+      .take(limit)
+      .map(|entry| {
+        let Ok(tab) = tab_from(entry);
+        tab
+      })
+      .collect()
   }))
 }
 
@@ -92,52 +108,25 @@ impl Window {
       Ok(fields) => fields,
       Err(_invalid_session_object) => return Ok(None),
     };
-    let saved_tabs = match fields.get("tabs").and_then(Value::as_array) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(limit) = console_core_number_conversion::index(MAX_TABS);
-    let tabs = match saved_tabs
-      .iter()
-      .take(limit)
-      .map(|explicit_argument_0| {
-        let Ok(explicit_value) = tab_from(explicit_argument_0);
-        explicit_value
-      })
-      .collect::<Option<Vec<_>>>()
-    {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let active = match fields.get("active").and_then(Value::as_u64) {
-      Some(position) => position,
-      None => return Ok(None),
-    };
-    let Ok(count) = fixed_index(tabs.len());
+    Self::restore(&fields)
+  }
 
-    match active.cmp(&count) {
-      std::cmp::Ordering::Less => {}
-      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => return Ok(None),
-    }
+  fn restore(fields: &Map<String, Value>) -> Result<Option<Self>, Never> {
+    let Ok(saved) = parse_tabs(fields.get("tabs"));
+    let Ok(engine) = renderer(fields.get("default"));
+    let position = fields.get("active").and_then(Value::as_u64);
 
-    let saved_default = match fields.get("default").and_then(Value::as_str) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let default_engine = {
-      let Ok(parsed) = renderer(saved_default);
-
-      match parsed {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+    Ok(match (saved, engine, position) {
+      (Some(tabs), Some(default_engine), Some(active)) => {
+        let Ok(count) = fixed_index(tabs.len());
+        (active < count).then_some(Self {
+          active,
+          default_engine,
+          tabs,
+        })
       }
-    };
-
-    Ok(Some(Self {
-      active,
-      default_engine,
-      tabs,
-    }))
+      _ => None,
+    })
   }
 }
 
@@ -159,7 +148,8 @@ pub(crate) fn encode(
     .into_iter()
     .map(|(_, engine, location)| {
       let Ok(label) = engine.label();
-      json!({ "engine": label, "address": ({ let Ok(explicit_value) = address(location); explicit_value }) })
+      let Ok(saved) = session_address(location);
+      json!({ "engine": label, "address": saved })
     })
     .collect();
   let Ok(default) = default_engine.label();
@@ -186,6 +176,47 @@ impl From<bool> for SavedAddress {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_untrusted_page_address_is_rejected_on_save_and_legacy_restore() {
+    for location in [
+      "https://user:secret@example.org/",
+      "https://example.org/callback?code=secret&state=x",
+      "https://example.org/#access_token=secret",
+      "file://untrusted.example/documents/report",
+      "file:///documents/example?utm_source=x&code=y",
+      "https://example.org/#/signin?%74oken=secret",
+      "https://example.org/report?utm_id=x&X-Amz-Signature=secret",
+      "https://example.org/?sig=secret&fbclid=x",
+    ] {
+      let Ok(saved) = encode(Renderer::Servo, 1, vec![(1, Renderer::WebKit, location)]);
+      assert!(saved.is_some_and(|text| text.contains(BLANK) && !text.contains("secret")));
+      let old = json!({
+        "active": 0, "default": "Servo",
+        "tabs": [{"engine":"WebKit","address":location}]
+      });
+      let Ok(restored) = Window::parse(&old.to_string());
+      let active = restored.and_then(|window| window.tabs.into_iter().next());
+      assert_eq!(active.map(|tab| tab.address).as_deref(), Some(BLANK));
+    }
+  }
+
+  #[test]
+  fn redirect_tracking_is_removed_without_rewriting_normal_page_data() {
+    let url = "https://example.org/search?q=first&%75tm_source=x&q=a%2fb#code";
+    let Ok(saved) = encode(Renderer::Chromium, 1, vec![(1, Renderer::Servo, url)]);
+    assert!(saved.is_some_and(|text| {
+      text.contains("https://example.org/search?q=first&q=a%2fb#code") && !text.contains("source")
+    }));
+
+    for address in [
+      "https://example.org/docs?next=user@example.org#section",
+      "https://example.org/path&token=filename",
+    ] {
+      let Ok(restored) = session_address(address);
+      assert_eq!(restored, address);
+    }
+  }
 
   #[test]
   fn a_window_retains_tab_order_and_its_active_tab() {

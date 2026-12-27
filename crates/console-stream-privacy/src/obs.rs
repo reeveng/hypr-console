@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::ffi::OsStr;
@@ -10,9 +12,9 @@ use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
 use console_core_state_machine::Never;
-use console_operating_system_linux::files::LocalFileDescriptors;
+use console_operating_system::files::LocalFileDescriptors;
 
-use console_operating_system_linux::program_runtime::Tell;
+use console_operating_system::program_runtime::Tell;
 use console_stream_privacy::{Obs, Observation, Output};
 
 use crate::log_changes::LogChanges;
@@ -248,7 +250,7 @@ fn open_log(fd: &Path, files: &mut impl LogFiles) -> io::Result<Option<(File, Me
     None => name,
   };
   let path = Path::new(OsStr::from_bytes(log_name));
-  let directory = path.parent().filter(|dir| dir.ends_with("obs-studio/logs"));
+  let directory = path.parent().reject(|dir| !dir.ends_with("obs-studio/logs"));
   let extension = path.extension().and_then(OsStr::to_str);
 
   match (directory, extension) {
@@ -347,7 +349,7 @@ impl Progress {
       }
 
       let line_length = u64::try_from(line.len()).map_err(io::Error::other)?;
-      complete_bytes = complete_bytes.saturating_add(line_length);
+      complete_bytes = complete_bytes.within_limits_add(line_length);
     }
 
     let advance = match (read, complete_bytes) {
@@ -358,7 +360,7 @@ impl Progress {
       }
       (_, _) => complete_bytes,
     };
-    self.offset = self.offset.saturating_add(advance);
+    self.offset = self.offset.within_limits_add(advance);
 
     let Ok(streaming) = self.streaming.output();
     let Ok(recording) = self.recording.output();
@@ -511,7 +513,7 @@ mod tests {
       ),
     )?;
     let mut logs = Logs::default();
-    let uid = rustix::process::getuid().as_raw();
+    let uid = { let Ok(user) = console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces); user };
 
     let mut files = LocalLogFiles::default();
     let read = logs.read(&proc, uid).run(&mut files)?;

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::network_byte_order::NetworkEndian;
 use core::fmt;
 
@@ -173,7 +174,7 @@ impl InternetProtocolVersion6AddressExt for InternetProtocolVersion6Address {
 
   fn mask(&self, mask: u8) -> [u8; 16] {
     let bits = u32::from(mask.min(128));
-    let host = 128_u32.saturating_sub(bits);
+    let host = 128_u32.within_limits_subtract(bits);
     let prefix = match u128::MAX.checked_shl(host) {
       Some(option_value) => option_value,
       None => 0,
@@ -909,6 +910,7 @@ impl<T: AsRef<[u8]>> PrettyPrint for InternetProtocolVersion6Packet<T> {
 
 #[cfg(test)]
 pub(crate) mod test {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::wire::pretty_print::PrettyPrinter;
 
@@ -1556,7 +1558,7 @@ pub(crate) mod test {
             let Ok(explicit_value) = repr.buffer_len();
             explicit_value
           }
-          .saturating_add({
+          .within_limits_add({
             let Ok(size) =
               console_core_number_conversion::fitted::<_, u32>(REPR_PAYLOAD_BYTES.len());
             size

@@ -178,197 +178,330 @@ fn standing() -> Result<ExitCode, Never> {
   })
 }
 
+struct Parsed {
+  asked: Option<Scale>,
+  connector: Option<String>,
+}
+
+struct Adjustment {
+  size: Option<Size>,
+  turn: Option<Turn>,
+  remembering: std::path::PathBuf,
+  said: String,
+}
+
 fn main() -> ExitCode {
-  let words: Vec<String> = std::env::args().skip(1).collect();
+  let Ok(words) = console_application_settings::command::arguments(std::env::args());
+  let Ok(code) = run_scale(&words);
 
-  match words.as_slice() {
-    [command, arguments @ ..] => match command.as_str() {
-      "display" => {
-        let Ok(status) = display::run(arguments);
-        return status;
-      }
-      _scale => {}
-    },
-    [] => {}
+  code
+}
+
+fn run_scale(words: &[String]) -> Result<ExitCode, Never> {
+  let Ok(early) = display_command(words);
+
+  match early {
+    Some(code) => Ok(code),
+    None => console_core_arguments::run_main(&COMMAND, words, parsed_scale, wear_scale),
   }
+}
 
-  let (asked, connector) = match read_with::<Scale, String>(&COMMAND, &words) {
-    Ok(line) => {
-      let Ok(asked) = line.subcommand();
-      let Ok(connector) = line.value(OUTPUT);
+fn display_command(words: &[String]) -> Result<Option<ExitCode>, Never> {
+  match words {
+    [command, arguments @ ..] => display_or_scale(command, arguments),
+    [] => Ok(None),
+  }
+}
 
-      (asked, connector.map(str::to_owned))
+fn display_or_scale(command: &str, arguments: &[String]) -> Result<Option<ExitCode>, Never> {
+  match command {
+    "display" => {
+      let Ok(status) = display::run(arguments);
+
+      Ok(Some(status))
     }
-    Err(refusal) => {
-      let Ok(code) = refusal.print();
+    _scale => Ok(None),
+  }
+}
 
-      return ExitCode::from(code);
-    }
+fn wear_scale(parsed: Parsed) -> Result<ExitCode, Never> {
+  let Ok(home) = person_home();
+  let home_3 = match home {
+    Some(home_2) => home_2,
+    None => return Ok(ExitCode::FAILURE),
   };
 
+  dispatch(&home_3, parsed.asked, parsed.connector)
+}
+
+fn parsed_scale(words: &[String]) -> Result<Parsed, console_core_arguments::ValidationError> {
+  let line = read_with::<Scale, String>(&COMMAND, words)?;
+  let Ok(asked) = line.subcommand();
+  let Ok(connector) = line.value(OUTPUT);
+
+  Ok(Parsed {
+    asked,
+    connector: connector.map(str::to_owned),
+  })
+}
+
+fn person_home() -> Result<Option<std::path::PathBuf>, Never> {
   let Ok(said) = LocalPlaces::run(console_core_places::home());
 
-  let home = match said {
-    Some(home) => home,
+  Ok(match said {
+    Some(home) => Some(home),
     None => {
       eprintln!("console-scale: no HOME, so there is no one to remember for");
 
-      return ExitCode::FAILURE;
+      None
     }
-  };
+  })
+}
 
-  let wanted = match asked {
-    Some(Scale::Wear(wanted)) => wanted,
-    Some(Scale::Apply) => {
-      let Ok(gone) = applied(&home);
+fn dispatch(
+  home: &std::path::Path,
+  asked: Option<Scale>,
+  connector: Option<String>,
+) -> Result<ExitCode, Never> {
+  match asked {
+    Some(Scale::Wear(wanted)) => wear_wanted(home, connector, wanted),
+    Some(Scale::Apply) => applied(home),
+    None => standing(),
+  }
+}
 
-      return gone;
-    }
-    None => {
-      let Ok(standing) = standing();
-
-      return standing;
-    }
-  };
-
+fn wear_wanted(
+  home: &std::path::Path,
+  connector: Option<String>,
+  wanted: Wanted,
+) -> Result<ExitCode, Never> {
   let editing = match display::edit() {
     Ok(editing) => editing,
     Err(fault) => {
       let Ok(status) = display::failed(&fault.to_string());
-      return status;
+
+      return Ok(status);
     }
   };
   let outputs = match console_compositor::LocalCompositor::run(console_compositor::ask(Outputs)) {
     Ok(outputs) => outputs,
     Err(fault) => {
       let Ok(status) = display::failed(&fault.to_string());
-      return status;
+
+      return Ok(status);
     }
   };
 
-  let output = {
-    let Ok(optional_output) = display::selected(&outputs, connector.as_deref());
+  place_wanted(home, connector, wanted, editing, &outputs)
+}
 
-    match optional_output {
-      Some(matched_output) => matched_output,
-      ::core::option::Option::None => {
-        let Ok(status) = display::failed("the display is no longer connected");
-        return status;
-      }
-    }
+fn place_wanted(
+  home: &std::path::Path,
+  connector: Option<String>,
+  wanted: Wanted,
+  editing: std::fs::File,
+  outputs: &[console_compositor::setup::Output],
+) -> Result<ExitCode, Never> {
+  let output = match display::selected(outputs, connector.as_deref()) {
+    Ok(Some(output)) => output,
+    Ok(None) => return display::failed("the display is no longer connected"),
+  };
+  let screen = match display::screen(output) {
+    Ok(Some(screen)) => screen,
+    Ok(None) => return display::failed("the display has no usable mode"),
   };
 
-  let screen = {
-    let Ok(optional_screen) = display::screen(output);
+  remember_and_apply(
+    home,
+    wanted,
+    Scene {
+      output,
+      outputs,
+      screen: &screen,
+    },
+    editing,
+  )
+}
 
-    match optional_screen {
-      Some(matched_screen) => matched_screen,
-      ::core::option::Option::None => {
-        let Ok(status) = display::failed("the display has no usable mode");
-        return status;
-      }
-    }
-  };
+struct Scene<'a> {
+  output: &'a console_compositor::setup::Output,
+  outputs: &'a [console_compositor::setup::Output],
+  screen: &'a console_screen::Screen,
+}
 
-  let named = &output.connector;
-
-  let wanted_turn = match wanted {
-    Wanted::Turned(turn) => Some(turn),
-    Wanted::Sized(_a_rung) => None,
-  };
-
-  let kept = match remembers(&home, Output(named), &screen, wanted_turn) {
+fn remember_and_apply(
+  home: &std::path::Path,
+  wanted: Wanted,
+  scene: Scene<'_>,
+  editing: std::fs::File,
+) -> Result<ExitCode, Never> {
+  let Ok(turn) = wanted_turn(wanted);
+  let kept = match remembers(home, Output(&scene.output.connector), scene.screen, turn) {
     Ok(kept) => kept,
     Err(why) => {
       eprintln!("console-scale: {why}, so there is nowhere to remember this");
 
-      return ExitCode::FAILURE;
+      return Ok(ExitCode::FAILURE);
     }
   };
+  let Ok(adjustment) = adjustment_of(wanted, &kept);
 
+  store_adjustment(scene, editing, &adjustment)
+}
+
+fn wanted_turn(wanted: Wanted) -> Result<Option<Turn>, Never> {
+  Ok(match wanted {
+    Wanted::Turned(turn) => Some(turn),
+    Wanted::Sized(_a_rung) => None,
+  })
+}
+
+fn adjustment_of(wanted: Wanted, kept: &Remembers) -> Result<Adjustment, Never> {
   let (size, turn) = match wanted {
     Wanted::Sized(size) => (Some(size), kept.turn),
     Wanted::Turned(turn) => (kept.size, Some(turn)),
   };
+  let Ok((remembering, said)) = remembered_words(wanted, kept);
 
-  let (remembering, said_2) = match wanted {
-    Wanted::Sized(size_2) => {
-      let Ok(written) = size_2.written();
+  Ok(Adjustment {
+    size,
+    turn,
+    remembering,
+    said,
+  })
+}
 
-      (kept.size_at, written.to_string())
+fn remembered_words(
+  wanted: Wanted,
+  kept: &Remembers,
+) -> Result<(std::path::PathBuf, String), Never> {
+  Ok(match wanted {
+    Wanted::Sized(size) => {
+      let Ok(written) = size.written();
+
+      (kept.size_at.clone(), written.to_string())
     }
-    Wanted::Turned(turn_2) => {
-      let Ok(written) = turn_2.written();
+    Wanted::Turned(turn) => {
+      let Ok(written) = turn.written();
 
-      (kept.turn_at, written.to_string())
+      (kept.turn_at.clone(), written.to_string())
     }
-  };
+  })
+}
 
-  match remembering.parent() {
-    Some(holding) => match LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(holding),
-    ) {
-      Ok(()) => {}
-      Err(fault) => {
-        let Ok(status) = display::failed(&format!("{}: {fault}", holding.display()));
-        return status;
-      }
-    },
-    None => {}
+fn store_adjustment(
+  scene: Scene<'_>,
+  editing: std::fs::File,
+  adjustment: &Adjustment,
+) -> Result<ExitCode, Never> {
+  let Ok(made) = ensure_parent(&adjustment.remembering);
+
+  match made {
+    Some(code) => Ok(code),
+    None => {
+      let Ok(previous) = scene.output.rule(scene.outputs);
+      let Ok(rule) = configuration(previous, scene.screen, adjustment.size, adjustment.turn);
+
+      apply_remembered(scene.output, previous, rule, editing, adjustment)
+    }
   }
+}
 
-  let Ok(previous) = output.rule(&outputs);
-  let Ok(rule) = configuration(previous, &screen, size, turn);
+fn ensure_parent(remembering: &std::path::Path) -> Result<Option<ExitCode>, Never> {
+  match remembering.parent() {
+    Some(holding) => make_holding(holding),
+    None => Ok(None),
+  }
+}
 
+fn make_holding(holding: &std::path::Path) -> Result<Option<ExitCode>, Never> {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(holding)) {
+    Ok(()) => Ok(None),
+    Err(fault) => {
+      let Ok(status) = display::failed(&format!("{}: {fault}", holding.display()));
+
+      Ok(Some(status))
+    }
+  }
+}
+
+fn apply_remembered(
+  output: &console_compositor::setup::Output,
+  previous: OutputRule<'_>,
+  rule: OutputRule<'_>,
+  editing: std::fs::File,
+  adjustment: &Adjustment,
+) -> Result<ExitCode, Never> {
   match display::apply(rule, output.id) {
     Err(fault) => {
       let Ok(status) = display::restored(previous, rule, output.id, &fault.to_string());
-      return status;
-    }
-    ::core::result::Result::Ok(_) => {}
-  }
 
+      Ok(status)
+    }
+    Ok(_) => write_remembered(output, previous, rule, editing, adjustment),
+  }
+}
+
+fn write_remembered(
+  output: &console_compositor::setup::Output,
+  previous: OutputRule<'_>,
+  rule: OutputRule<'_>,
+  editing: std::fs::File,
+  adjustment: &Adjustment,
+) -> Result<ExitCode, Never> {
   match LocalFiles::run(console_core_atomic_writes::whole(
-    &remembering,
-    format!("{said_2}\n").as_bytes(),
+    &adjustment.remembering,
+    format!("{}\n", adjustment.said).as_bytes(),
   )) {
     Err(fault) => {
       let Ok(status) = display::restored(previous, rule, output.id, &fault.to_string());
-      return status;
-    }
-    ::core::result::Result::Ok(_) => {}
-  }
 
+      Ok(status)
+    }
+    Ok(_) => restart_panels(editing),
+  }
+}
+
+fn restart_panels(editing: std::fs::File) -> Result<ExitCode, Never> {
   drop(editing);
   let Ok(control) = console_compositor::LocalCompositor::run(
     |connection: &mut console_compositor::LocalCompositor| {
       console_compositor::socket::Connection::native_control(connection)
     },
   );
-
   let panels = control.map_or(PanelRefresh::RestartServices, |_| {
     PanelRefresh::CompositorManaged
   });
 
   match panels {
-    PanelRefresh::CompositorManaged => return ExitCode::SUCCESS,
-    PanelRefresh::RestartServices => {}
+    PanelRefresh::CompositorManaged => Ok(ExitCode::SUCCESS),
+    PanelRefresh::RestartServices => restart_bar(),
   }
+}
 
+fn restart_bar() -> Result<ExitCode, Never> {
   let Ok(mut asking) = Program::Systemctl.command();
 
   match console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     asking.args(["--user", "restart", BAR, HOME]),
   ) {
-    Ok(status) => match status.code() {
-      Some(0) => {}
-      Some(_) | None => eprintln!("console-scale: restarting {BAR} and {HOME} returned {status}"),
-    },
-    Err(fault) => eprintln!("console-scale: restarting {BAR} and {HOME} failed: {fault}"),
+    Ok(status) => restart_status(status),
+    Err(fault) => {
+      eprintln!("console-scale: restarting {BAR} and {HOME} failed: {fault}");
+
+      Ok(ExitCode::SUCCESS)
+    }
+  }
+}
+
+fn restart_status(status: std::process::ExitStatus) -> Result<ExitCode, Never> {
+  match status.code() {
+    Some(0) => {}
+    Some(_) | None => eprintln!("console-scale: restarting {BAR} and {HOME} returned {status}"),
   }
 
-  ExitCode::SUCCESS
+  Ok(ExitCode::SUCCESS)
 }
 
 struct Remembers {
@@ -387,32 +520,8 @@ fn remembers(
   let turn_at = turning::at(home, panel)?;
   let Ok(written) = read_file(&turn_at);
   let Ok(turn) = Turn::of(&written);
-
-  let standing = match wanted.or(turn) {
-    Some(turn_2) => {
-      let Ok(turned) = turning::rotate(screen, turn_2);
-
-      turned
-    }
-    None => *screen,
-  };
-  let Ok(shape) = standing.shape();
-
-  let size_at = size::at(home, panel, shape)?;
-  let Ok(written_2) = read_file(&size_at);
-  let Ok(said) = Size::of(&written_2);
-
-  let size = match said {
-    Some(size) => Some(size),
-    None => {
-      let Ok(other) = shape.other();
-      let at = size::at(home, panel, other)?;
-      let Ok(written_3) = read_file(&at);
-      let Ok(said_2) = Size::of(&written_3);
-
-      said_2
-    }
-  };
+  let Ok(standing) = standing_screen(screen, wanted.or(turn));
+  let (size, size_at) = saved_size(home, panel, &standing)?;
 
   Ok(Remembers {
     size,
@@ -420,6 +529,50 @@ fn remembers(
     size_at,
     turn_at,
   })
+}
+
+fn standing_screen(
+  screen: &console_screen::Screen,
+  turn: Option<Turn>,
+) -> Result<console_screen::Screen, Never> {
+  Ok(match turn {
+    Some(turn_2) => {
+      let Ok(turned) = turning::rotate(screen, turn_2);
+
+      turned
+    }
+    None => *screen,
+  })
+}
+
+fn saved_size(
+  home: &std::path::Path,
+  panel: Output<'_>,
+  standing: &console_screen::Screen,
+) -> Result<(Option<Size>, std::path::PathBuf), Unnamed> {
+  let Ok(shape) = standing.shape();
+  let size_at = size::at(home, panel, shape)?;
+  let Ok(written) = read_file(&size_at);
+  let Ok(said) = Size::of(&written);
+  let size = match said {
+    Some(size) => Some(size),
+    None => other_size(home, panel, shape)?,
+  };
+
+  Ok((size, size_at))
+}
+
+fn other_size(
+  home: &std::path::Path,
+  panel: Output<'_>,
+  shape: console_screen::Shape,
+) -> Result<Option<Size>, Unnamed> {
+  let Ok(other) = shape.other();
+  let at = size::at(home, panel, other)?;
+  let Ok(written) = read_file(&at);
+  let Ok(said) = Size::of(&written);
+
+  Ok(said)
 }
 
 fn applied(home: &std::path::Path) -> Result<ExitCode, Never> {
@@ -442,42 +595,63 @@ fn applied(home: &std::path::Path) -> Result<ExitCode, Never> {
   };
 
   for output in &outputs {
-    let screen = {
-      let Ok(optional_screen) = display::screen(output);
-
-      match optional_screen {
-        Some(matched_screen) => matched_screen,
-        ::core::option::Option::None => continue,
-      }
-    };
-
-    let kept = match remembers(home, Output(&output.connector), &screen, None) {
-      Ok(kept) => kept,
-      Err(fault) => {
-        eprintln!("console-scale: {fault}");
-        continue;
-      }
-    };
-
-    let (size, turn) = match (kept.size, kept.turn) {
-      (None, None) => continue,
-      adjustment => adjustment,
-    };
-
-    let Ok(previous) = output.rule(&outputs);
-    let Ok(rule) = configuration(previous, &screen, size, turn);
-
-    {
-      match display::apply(rule, output.id) {
-        Err(fault) => {
-          let Ok(_) = display::restored(previous, rule, output.id, &fault.to_string());
-        }
-        ::core::result::Result::Ok(_) => {}
-      };
-    }
+    let Ok(()) = apply_output(home, output, &outputs);
   }
 
   Ok(ExitCode::SUCCESS)
+}
+
+fn apply_output(
+  home: &std::path::Path,
+  output: &console_compositor::setup::Output,
+  outputs: &[console_compositor::setup::Output],
+) -> Result<(), Never> {
+  let Ok(detected) = output_screen(output);
+  let screen = match detected {
+    Some(found) => found,
+    None => return Ok(()),
+  };
+  let kept = match remembers(home, Output(&output.connector), &screen, None) {
+    Ok(kept) => kept,
+    Err(fault) => {
+      eprintln!("console-scale: {fault}");
+
+      return Ok(());
+    }
+  };
+
+  apply_kept(output, outputs, &screen, kept.size, kept.turn)
+}
+
+fn output_screen(
+  output: &console_compositor::setup::Output,
+) -> Result<Option<console_screen::Screen>, Never> {
+  display::screen(output)
+}
+
+fn apply_kept(
+  output: &console_compositor::setup::Output,
+  outputs: &[console_compositor::setup::Output],
+  screen: &console_screen::Screen,
+  size: Option<Size>,
+  turn: Option<Turn>,
+) -> Result<(), Never> {
+  match (size, turn) {
+    (None, None) => Ok(()),
+    (size_2, turn_2) => {
+      let Ok(previous) = output.rule(outputs);
+      let Ok(rule) = configuration(previous, screen, size_2, turn_2);
+
+      match display::apply(rule, output.id) {
+        Err(fault) => {
+          let Ok(_) = display::restored(previous, rule, output.id, &fault.to_string());
+
+          Ok(())
+        }
+        Ok(_) => Ok(()),
+      }
+    }
+  }
 }
 
 #[must_use]

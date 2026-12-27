@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-xychart")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::environment::{
     MeasurementProfileId, RenderEnvironment, TextMeasurementPolicy, TextMeasurementProfile,
@@ -69,8 +70,8 @@ fn xychart_direct_text_and_dimension_probes_keep_literal_break_markers() {
     let document = roxmltree::Document::parse(rendered.svg()).unwrap();
     let css = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect::<String>();
     assert!(
         css.contains("font-family:ThemeChart,serif;"),

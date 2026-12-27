@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::{MermaidConfig, SourceSpan};
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -56,7 +57,7 @@ impl SourceAppearanceSummary {
                 .into_iter()
                 .flatten()
                 .fold(0usize, |bytes, declaration| {
-                    bytes.saturating_add(declaration.value.capacity())
+                    bytes.within_limits_add(declaration.value.capacity())
                 }),
         }
     }
@@ -257,7 +258,7 @@ impl SourceConfigPath {
         let leaf = Arc::new(SourceConfigPathNode {
             parent: self.leaf.clone(),
             segment,
-            depth: self.len().saturating_add(1),
+            depth: self.len().within_limits_add(1),
         });
         Self {
             root: self.root.clone().or_else(|| Some(leaf.clone())),
@@ -305,8 +306,8 @@ impl SourceConfigPath {
                 break;
             }
             retained = retained
-                .saturating_add(size_of::<SourceConfigPathNode>())
-                .saturating_add(node.segment.capacity());
+                .within_limits_add(size_of::<SourceConfigPathNode>())
+                .within_limits_add(node.segment.capacity());
             next = node.parent.as_deref();
         }
         retained
@@ -459,7 +460,7 @@ impl FrontmatterSourceEvidence {
 
     #[cfg(test)]
     fn estimated_owned_heap_bytes(&self) -> usize {
-        self.indent.capacity().saturating_add(
+        self.indent.capacity().within_limits_add(
             self.fields
                 .as_ref()
                 .map_or(0, MermaidConfig::estimated_owned_heap_bytes),
@@ -552,11 +553,11 @@ impl SourceConfigEvidence {
         let directive_storage = self
             .directives
             .capacity()
-            .saturating_mul(size_of::<SourceDirectiveEvidence>());
+            .within_limits_multiply(size_of::<SourceDirectiveEvidence>());
         let key_storage = self
             .keys
             .capacity()
-            .saturating_mul(size_of::<SourceConfigKeyEvidence>());
+            .within_limits_multiply(size_of::<SourceConfigKeyEvidence>());
         let mut seen_paths = HashSet::new();
         let payload = self
             .directives
@@ -567,16 +568,16 @@ impl SourceConfigEvidence {
                     .iter()
                     .map(|key| key.estimated_owned_heap_bytes(&mut seen_paths)),
             )
-            .fold(0usize, usize::saturating_add);
+            .fold(0usize, usize::within_limits_add);
         let frontmatter = self
             .frontmatter
             .as_ref()
             .map_or(0, FrontmatterSourceEvidence::estimated_owned_heap_bytes);
         directive_storage
-            .saturating_add(key_storage)
-            .saturating_add(payload)
-            .saturating_add(frontmatter)
-            .saturating_add(self.appearance.estimated_owned_heap_bytes())
+            .within_limits_add(key_storage)
+            .within_limits_add(payload)
+            .within_limits_add(frontmatter)
+            .within_limits_add(self.appearance.estimated_owned_heap_bytes())
     }
 
     pub(super) fn set_frontmatter(&mut self, frontmatter: FrontmatterSourceEvidence) {

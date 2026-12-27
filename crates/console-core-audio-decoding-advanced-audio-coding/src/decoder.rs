@@ -7,6 +7,7 @@
 //! decoder does not do (coupling channels and program configs) are refused
 //! rather than skipped, because skipping one leaves the bits after it unread.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::audio::{
   AsAudioBufferRef, AudioBuffer, AudioBufferRef, Signal, SignalSpec,
 };
@@ -100,7 +101,7 @@ impl AacDecoder {
 
     let last = match layout {
       Layout::Single => cursor.channel,
-      Layout::Pair => cursor.channel.saturating_add(1),
+      Layout::Pair => cursor.channel.within_limits_add(1),
     };
 
     Constraint::from(last < self.config.channels).require()
@@ -121,8 +122,8 @@ impl AacDecoder {
         let pair = self.pairs.borrowed_mut(cursor.pairs)?;
 
         pair.decode_ga_sce(bs, &self.tables)?;
-        cursor.pairs = cursor.pairs.saturating_add(1);
-        cursor.channel = cursor.channel.saturating_add(1);
+        cursor.pairs = cursor.pairs.within_limits_add(1);
+        cursor.channel = cursor.channel.within_limits_add(1);
 
         Ok(Step::More)
       }
@@ -134,8 +135,8 @@ impl AacDecoder {
         let pair = self.pairs.borrowed_mut(cursor.pairs)?;
 
         pair.decode_ga_cpe(bs, &self.tables)?;
-        cursor.pairs = cursor.pairs.saturating_add(1);
-        cursor.channel = cursor.channel.saturating_add(2);
+        cursor.pairs = cursor.pairs.within_limits_add(1);
+        cursor.channel = cursor.channel.within_limits_add(2);
 
         Ok(Step::More)
       }
@@ -160,7 +161,7 @@ impl AacDecoder {
       pairs: 0,
       channel: 0,
     };
-    let elements = bs.bits_left().wrapping_div(3).saturating_add(1);
+    let elements = bs.bits_left().wrapping_div(3).within_limits_add(1);
 
     for _ in 0..elements {
       match bs.bits_left() {
@@ -208,7 +209,7 @@ fn skip_data_stream<B: ReadBitsLtr>(bs: &mut B) -> Result<()> {
     255 => {
       let more = bs.read_bits_leq32(8)?;
 
-      count = count.saturating_add(more);
+      count = count.within_limits_add(more);
     }
     _ => {}
   }
@@ -220,7 +221,7 @@ fn skip_data_stream<B: ReadBitsLtr>(bs: &mut B) -> Result<()> {
     Bit::Zero => {}
   }
 
-  bs.ignore_bits(count.saturating_mul(8))?;
+  bs.ignore_bits(count.within_limits_multiply(8))?;
 
   Ok(())
 }
@@ -232,7 +233,7 @@ fn skip_fill<B: ReadBitsLtr>(bs: &mut B) -> Result<()> {
     15 => {
       let more = bs.read_bits_leq32(8)?;
 
-      count = count.saturating_add(more).saturating_sub(1);
+      count = count.within_limits_add(more).within_limits_subtract(1);
     }
     _ => {}
   }

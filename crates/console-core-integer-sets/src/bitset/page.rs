@@ -9,6 +9,7 @@
 //! nothing and answers the presence the mark would have left, so nobody counts
 //! a change that did not happen.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 use core::num::{NonZeroU32, NonZeroU64};
 use core::ops::RangeInclusive;
@@ -104,7 +105,7 @@ impl Run {
     let Ok(Mask(low)) = self.first.mask();
     let Ok(Mask(high)) = self.last.mask();
 
-    Ok(Mask(high.saturating_sub(low) | high))
+    Ok(Mask(high.within_limits_subtract(low) | high))
   }
 }
 
@@ -140,7 +141,7 @@ impl Page {
 
   pub(super) fn len(&self) -> Result<u32, Never> {
     Ok(self.words.iter().fold(0u32, |length, word| {
-      length.saturating_add(word.count_ones())
+      length.within_limits_add(word.count_ones())
     }))
   }
 
@@ -309,8 +310,8 @@ impl Iterator for WordRanges {
     let remaining = NonZeroU64::new(self.remaining)?;
     let Ok(first) = Bit::within(remaining.trailing_zeros());
     let Ok(Mask(lowest)) = first.mask();
-    let filled = self.remaining | lowest.saturating_sub(1);
-    let Ok(last) = Bit::within(filled.trailing_ones().saturating_sub(1));
+    let filled = self.remaining | lowest.within_limits_subtract(1);
+    let Ok(last) = Bit::within(filled.trailing_ones().within_limits_subtract(1));
     let run = Run { first, last };
     let Ok(Mask(mask)) = run.mask();
 

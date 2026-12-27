@@ -3,6 +3,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod storage;
+pub mod supervised;
 pub mod system_call;
 
 use crate::document_store::OperationIdentifier;
@@ -125,57 +127,7 @@ impl SingleEffectMachine for Call {
   }
 
   fn handle(mut state: State, event: Event) -> Result<SingleTransition<State, Effect>, Never> {
-    let Ok(effect) = match (event, state.slot) {
-      (Event::Submit(packet), Slot::Free) => state.submit(packet),
-      (Event::Receive(wire), Slot::Queued(packet)) => state.receive(wire, packet),
-      (Event::Reply { identifier, value }, Slot::Received(packet)) => {
-        let receipt = (identifier == packet.identifier).then_some(Receipt {
-          packet,
-          outcome: Outcome::Reply(value),
-        });
-        state.settle(receipt, QueueCleanup::None)
-      }
-      (Event::Cancel(identifier), Slot::Queued(packet)) => {
-        let receipt = (identifier == packet.identifier).then_some(Receipt {
-          packet,
-          outcome: Outcome::Cancelled,
-        });
-        state.settle(receipt, QueueCleanup::DiscardRequest)
-      }
-      (Event::Cancel(identifier), Slot::Received(packet)) => {
-        let receipt = (identifier == packet.identifier).then_some(Receipt {
-          packet,
-          outcome: Outcome::Cancelled,
-        });
-        state.settle(receipt, QueueCleanup::None)
-      }
-      (Event::ServerExit, Slot::Queued(packet) | Slot::Received(packet)) => state.settle(
-        Some(Receipt {
-          packet,
-          outcome: Outcome::PeerExited,
-        }),
-        QueueCleanup::None,
-      ),
-      (Event::ClientExit, Slot::Queued(packet)) => {
-        state.abandon(packet, QueueCleanup::DiscardRequest)
-      }
-      (Event::ClientExit, Slot::Received(packet)) => state.abandon(packet, QueueCleanup::None),
-      (Event::ClientExit, Slot::Ready(_)) => {
-        state.slot = Slot::Free;
-        Ok(None)
-      }
-      (Event::Take(identifier), Slot::Ready(receipt)) => state.take(identifier, receipt),
-      (
-        Event::Submit(_)
-        | Event::Receive(_)
-        | Event::Reply { .. }
-        | Event::Cancel(_)
-        | Event::ServerExit
-        | Event::ClientExit
-        | Event::Take(_),
-        Slot::Free | Slot::Queued(_) | Slot::Received(_) | Slot::Ready(_),
-      ) => Ok(None),
-    };
+    let Ok(effect) = state.apply(event);
 
     Ok(SingleTransition { state, effect })
   }
@@ -248,3 +200,89 @@ impl State {
 #[cfg(kani)]
 #[path = "../proofs/interprocess_communication.rs"]
 mod proofs;
+
+impl State {
+  fn apply(&mut self, event: Event) -> Result<Option<Effect>, Never> {
+    match (event, self.slot) {
+      (Event::Submit(packet), Slot::Free) => self.submit(packet),
+      (Event::Receive(wire), Slot::Queued(packet)) => self.receive(wire, packet),
+      (Event::Reply { identifier, value }, Slot::Received(packet)) => {
+        let receipt = (identifier == packet.identifier).then_some(Receipt {
+          packet,
+          outcome: Outcome::Reply(value),
+        });
+        self.settle(receipt, QueueCleanup::None)
+      }
+      (Event::Take(identifier), Slot::Ready(receipt)) => self.take(identifier, receipt),
+      (
+        Event::Submit(_)
+        | Event::Receive(_)
+        | Event::Reply { .. }
+        | Event::Cancel(_)
+        | Event::ServerExit
+        | Event::ClientExit
+        | Event::Take(_),
+        Slot::Free | Slot::Queued(_) | Slot::Received(_) | Slot::Ready(_),
+      ) => self.cancel_or_exit(event),
+    }
+  }
+
+  fn cancel_or_exit(&mut self, event: Event) -> Result<Option<Effect>, Never> {
+    match (event, self.slot) {
+      (Event::Cancel(identifier), Slot::Queued(packet)) => {
+        let receipt = (identifier == packet.identifier).then_some(Receipt {
+          packet,
+          outcome: Outcome::Cancelled,
+        });
+        self.settle(receipt, QueueCleanup::DiscardRequest)
+      }
+      (Event::Cancel(identifier), Slot::Received(packet)) => {
+        let receipt = (identifier == packet.identifier).then_some(Receipt {
+          packet,
+          outcome: Outcome::Cancelled,
+        });
+        self.settle(receipt, QueueCleanup::None)
+      }
+      (
+        Event::Submit(_)
+        | Event::Receive(_)
+        | Event::Reply { .. }
+        | Event::Cancel(_)
+        | Event::ServerExit
+        | Event::ClientExit
+        | Event::Take(_),
+        Slot::Free | Slot::Queued(_) | Slot::Received(_) | Slot::Ready(_),
+      ) => self.exit_effect(event),
+    }
+  }
+
+  fn exit_effect(&mut self, event: Event) -> Result<Option<Effect>, Never> {
+    match (event, self.slot) {
+      (Event::ServerExit, Slot::Queued(packet) | Slot::Received(packet)) => self.settle(
+        Some(Receipt {
+          packet,
+          outcome: Outcome::PeerExited,
+        }),
+        QueueCleanup::None,
+      ),
+      (Event::ClientExit, Slot::Queued(packet)) => {
+        self.abandon(packet, QueueCleanup::DiscardRequest)
+      }
+      (Event::ClientExit, Slot::Received(packet)) => self.abandon(packet, QueueCleanup::None),
+      (Event::ClientExit, Slot::Ready(_)) => {
+        self.slot = Slot::Free;
+        Ok(None)
+      }
+      (
+        Event::Submit(_)
+        | Event::Receive(_)
+        | Event::Reply { .. }
+        | Event::Cancel(_)
+        | Event::ServerExit
+        | Event::ClientExit
+        | Event::Take(_),
+        Slot::Free | Slot::Queued(_) | Slot::Received(_) | Slot::Ready(_),
+      ) => Ok(None),
+    }
+  }
+}

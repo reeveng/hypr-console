@@ -31,12 +31,13 @@
 //!
 //! `console_panel_user_interface::pictures` is the file's shape, who reads it and why.
 
+use console_core_iteration::reject::*;
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
 use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
@@ -197,7 +198,7 @@ fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
   Ok(
     index
       .into_iter()
-      .filter(|(named, _)| match pictures::parse_key(named) {
+      .reject(|(named, _)| !match pictures::parse_key(named) {
         Ok(Some((of, _))) => {
           match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(of)) {
             Ok(_source_is_present) => true,
@@ -206,7 +207,7 @@ fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
         }
         Ok(None) | Err(_) => false,
       })
-      .filter_map(|(of, found)| {
+      .flat_map(|(of, found)| {
         let Ok(pixels) = found.pixels(&bytes);
         let pixels_2 = pixels?;
 

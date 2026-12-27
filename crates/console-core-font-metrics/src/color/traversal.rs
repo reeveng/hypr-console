@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use console_core_never::Never;
 use core::{cmp::Ordering, ops::Range};
 
 use console_core_font_reading::{
@@ -182,49 +183,58 @@ impl ColorPainter for CollectFillGlyphPainter<'_> {
   }
 }
 
+pub(crate) struct TraverseWalk<'instance, 'walk, P> {
+  pub(crate) instance: &'walk ColrInstance<'instance>,
+  pub(crate) painter: &'walk mut P,
+  pub(crate) decycler: &'walk mut PaintDecycler,
+  pub(crate) resolved_stops: &'walk mut ColorStopVec,
+}
+
+pub(crate) fn traverse_with_callbacks<'instance, P: ColorPainter>(
+  paint: &ResolvedPaint<'_>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+) -> Result<(), PaintError> {
+  traverse_paint(paint, walk, MAX_TRAVERSAL_DEPTH)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "Every COLR child increments recurse_depth and entry rejects depth 64 before invoking another paint callback"
+    reason = "Each paint consumes one level before dispatch and rejects exhausted paths before invoking the painter"
   )
 )]
-pub(crate) fn traverse_with_callbacks(
-  paint: &ResolvedPaint,
-  instance: &ColrInstance,
-  painter: &mut impl ColorPainter,
-  decycler: &mut PaintDecycler,
-  resolved_stops: &mut ColorStopVec,
-  recurse_depth: u64,
+fn traverse_paint<'instance, P: ColorPainter>(
+  paint: &ResolvedPaint<'_>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  remaining: u8,
 ) -> Result<(), PaintError> {
-  match crate::explicit_answers::Minimum::from(recurse_depth >= u64::from(MAX_TRAVERSAL_DEPTH)) {
-    crate::explicit_answers::Minimum::Reached => return Err(PaintError::DepthLimitExceeded),
-    crate::explicit_answers::Minimum::NotReached => {}
-  }
+  let child_levels = remaining
+    .checked_sub(1)
+    .ok_or(PaintError::DepthLimitExceeded)?;
 
+  traverse_resolved_paint(paint, walk, child_levels)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_resolved_paint<'instance, P: ColorPainter>(
+  paint: &ResolvedPaint<'_>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
   match paint {
-    ResolvedPaint::ColrLayers { range } => {
-      for layer_index in range.clone() {
-        let (layer_paint, paint_id) = (*instance).v1_layer(layer_index)?;
-        let mut cycle_guard = decycler.enter(paint_id)?;
-        let layer = resolve_paint(instance, &layer_paint)?;
-        traverse_with_callbacks(
-          &layer,
-          instance,
-          painter,
-          &mut cycle_guard,
-          resolved_stops,
-          recurse_depth.wrapping_add(1),
-        )?;
-      }
-
-      Ok(())
-    }
+    ResolvedPaint::ColrLayers { range } => traverse_colr_layers(range, walk, child_levels),
     ResolvedPaint::Solid {
       palette_index,
       alpha,
     } => {
-      painter.fill(Brush::Solid {
+      walk.painter.fill(Brush::Solid {
         palette_index: *palette_index,
         alpha: *alpha,
       });
@@ -239,135 +249,16 @@ pub(crate) fn traverse_with_callbacks(
       y2,
       color_stops,
       extend,
-    } => {
-      let Ok(mut p0) = Point::new(*x0, *y0);
-      let Ok(p1) = Point::new(*x1, *y1);
-      let Ok(p2) = Point::new(*x2, *y2);
-
-      let dot_product = |a: Point<f32>, b: Point<f32>| -> f32 { a.x * b.x + a.y * b.y };
-      let cross_product = |a: Point<f32>, b: Point<f32>| -> f32 { a.x * b.y - a.y * b.x };
-      let project_onto = |vector: Point<f32>, point: Point<f32>| -> Point<f32> {
-        let squared_length = point.x * point.x + point.y * point.y;
-        #[cfg(feature = "libm")]
-        let length = libm::sqrtf(squared_length);
-        #[cfg(not(feature = "libm"))]
-        let length = squared_length.sqrt();
-
-        match crate::explicit_answers::PatternMatch::from(::core::matches!(
-          ::core::primitive::f32::classify(length),
-          ::core::num::FpCategory::Zero
-        )) {
-          crate::explicit_answers::PatternMatch::Matched => {
-            return Point::default();
-          }
-          crate::explicit_answers::PatternMatch::Mismatched => {}
-        }
-
-        let mut point_normalized = point / length;
-        point_normalized *= dot_product(vector, point) / length;
-        point_normalized
-      };
-
-      let Ok(()) = make_sorted_resolved_stops(color_stops, instance, resolved_stops);
-
-      match crate::explicit_answers::Alternatives::from(
-        p1 == p0
-          || p2 == p0
-          || ::core::matches!(
-            ::core::primitive::f32::classify(cross_product((p1) - (p0), (p2) - (p0))),
-            ::core::num::FpCategory::Zero
-          ),
-      ) {
-        crate::explicit_answers::Alternatives::Any => {
-          match resolved_stops.first() {
-            Some(stop) => painter.fill(Brush::Solid {
-              palette_index: stop.palette_index,
-              alpha: stop.alpha,
-            }),
-            None => (),
-          };
-
-          return Ok(());
-        }
-        crate::explicit_answers::Alternatives::None => {}
-      }
-
-      let mut perpendicular_to_p2 = (p2) - (p0);
-      perpendicular_to_p2 = {
-        let Ok(value) = Point::new(perpendicular_to_p2.y, -perpendicular_to_p2.x);
-        value
-      };
-      let mut p3 = (p0) + project_onto((p1) - (p0), perpendicular_to_p2);
-
-      let (first_stop, last_stop) = match (
-        resolved_stops.first().cloned(),
-        resolved_stops.last().cloned(),
-      ) {
-        (Some(first), Some(last)) => (first, last),
-        (None, _) | (_, None) => return Ok(()),
-      };
-      let mut color_stop_range = last_stop.offset - first_stop.offset;
-
-      match crate::explicit_answers::Requirements::from(
-        ::core::matches!(
-          ::core::primitive::f32::classify(color_stop_range),
-          ::core::num::FpCategory::Zero
-        ) && extend != &Extend::Pad,
-      ) {
-        crate::explicit_answers::Requirements::Met => return Ok(()),
-        crate::explicit_answers::Requirements::Unmet => {}
-      }
-
-      match crate::explicit_answers::Requirements::from(
-        ::core::matches!(
-          ::core::primitive::f32::classify(color_stop_range),
-          ::core::num::FpCategory::Zero
-        ) && extend == &Extend::Pad,
-      ) {
-        crate::explicit_answers::Requirements::Met => {
-          let mut extra_stop = last_stop;
-          extra_stop.offset += 1.0;
-          resolved_stops.push(extra_stop);
-
-          color_stop_range = 1.0;
-        }
-        crate::explicit_answers::Requirements::Unmet => {}
-      }
-
-      match crate::explicit_answers::Alternatives::from(
-        ::core::primitive::f32::to_bits(color_stop_range) != ::core::primitive::f32::to_bits(1.0)
-          || !::core::matches!(
-            ::core::primitive::f32::classify(first_stop.offset),
-            ::core::num::FpCategory::Zero
-          ),
-      ) {
-        crate::explicit_answers::Alternatives::Any => {
-          let p0_p3 = p3 - (p0);
-          let p0_offset = p0_p3 * first_stop.offset;
-          let p3_offset = p0_p3 * last_stop.offset;
-
-          p3 = (p0) + p3_offset;
-          p0 += p0_offset;
-
-          let scale_factor = 1.0 / color_stop_range;
-          let start_offset = first_stop.offset;
-
-          for stop in resolved_stops.iter_mut() {
-            stop.offset = (stop.offset - start_offset) * scale_factor;
-          }
-        }
-        crate::explicit_answers::Alternatives::None => {}
-      }
-
-      painter.fill(Brush::LinearGradient {
-        p0: (p0),
-        p1: p3,
-        color_stops: resolved_stops.as_slice(),
-        extend: *extend,
-      });
-
-      Ok(())
-    }
+    } => traverse_linear_gradient_fields(
+      LinearGradientPoints {
+        p0: Point { x: *x0, y: *y0 },
+        p1: Point { x: *x1, y: *y1 },
+        p2: Point { x: *x2, y: *y2 },
+      },
+      color_stops,
+      *extend,
+      walk,
+    ),
     ResolvedPaint::RadialGradient {
       x0,
       y0,
@@ -377,87 +268,15 @@ pub(crate) fn traverse_with_callbacks(
       radius1,
       color_stops,
       extend,
-    } => {
-      let Ok(mut c0) = Point::new(*x0, *y0);
-      let Ok(mut c1) = Point::new(*x1, *y1);
-      let mut inner_radius = *radius0;
-      let mut outer_radius = *radius1;
-
-      let Ok(()) = make_sorted_resolved_stops(color_stops, instance, resolved_stops);
-
-      let (first_stop, last_stop) = match (
-        resolved_stops.first().cloned(),
-        resolved_stops.last().cloned(),
-      ) {
-        (Some(first), Some(last)) => (first, last),
-        (None, _) | (_, None) => return Ok(()),
-      };
-      let mut color_stop_range = last_stop.offset - first_stop.offset;
-
-      match crate::explicit_answers::Requirements::from(
-        ::core::matches!(
-          ::core::primitive::f32::classify(color_stop_range),
-          ::core::num::FpCategory::Zero
-        ) && extend != &Extend::Pad,
-      ) {
-        crate::explicit_answers::Requirements::Met => return Ok(()),
-        crate::explicit_answers::Requirements::Unmet => {}
-      }
-
-      match crate::explicit_answers::Requirements::from(
-        ::core::matches!(
-          ::core::primitive::f32::classify(color_stop_range),
-          ::core::num::FpCategory::Zero
-        ) && extend == &Extend::Pad,
-      ) {
-        crate::explicit_answers::Requirements::Met => {
-          let mut extra_stop = last_stop;
-          extra_stop.offset += 1.0;
-          resolved_stops.push(extra_stop);
-          color_stop_range = 1.0;
-        }
-        crate::explicit_answers::Requirements::Unmet => {}
-      }
-
-      match crate::explicit_answers::Alternatives::from(
-        ::core::primitive::f32::to_bits(color_stop_range) != ::core::primitive::f32::to_bits(1.0)
-          || !::core::matches!(
-            ::core::primitive::f32::classify(first_stop.offset),
-            ::core::num::FpCategory::Zero
-          ),
-      ) {
-        crate::explicit_answers::Alternatives::Any => {
-          let c0_to_c1 = (c1) - (c0);
-          let radius_diff = outer_radius - inner_radius;
-          let scale_factor = 1.0 / color_stop_range;
-
-          let c0_offset = c0_to_c1 * first_stop.offset;
-          let c1_offset = c0_to_c1 * last_stop.offset;
-          let stops_start_offset = first_stop.offset;
-
-          c1 = (c0) + c1_offset;
-          c0 += c0_offset;
-          outer_radius = inner_radius + radius_diff * last_stop.offset;
-          inner_radius += radius_diff * first_stop.offset;
-
-          for stop in resolved_stops.iter_mut() {
-            stop.offset = (stop.offset - stops_start_offset) * scale_factor;
-          }
-        }
-        crate::explicit_answers::Alternatives::None => {}
-      }
-
-      painter.fill(Brush::RadialGradient {
-        c0: (c0),
-        r0: inner_radius,
-        c1: (c1),
-        r1: outer_radius,
-        color_stops: resolved_stops.as_slice(),
-        extend: *extend,
-      });
-
-      Ok(())
-    }
+    } => traverse_radial_gradient_fields(
+      RadialGradientShape {
+        centers: Point { x: *x0, y: *y0 }..Point { x: *x1, y: *y1 },
+        radii: *radius0..*radius1,
+      },
+      color_stops,
+      *extend,
+      walk,
+    ),
     ResolvedPaint::SweepGradient {
       center_x,
       center_y,
@@ -465,250 +284,547 @@ pub(crate) fn traverse_with_callbacks(
       end_angle,
       color_stops,
       extend,
-    } => {
-      let sweep_angle_to_degrees = |angle| angle * 180.0 + 180.0;
-
-      let start_degrees = sweep_angle_to_degrees(start_angle);
-      let end_degrees = sweep_angle_to_degrees(end_angle);
-
-      let sector_angle = end_degrees - start_degrees;
-
-      let Ok(()) = make_sorted_resolved_stops(color_stops, instance, resolved_stops);
-
-      match crate::explicit_answers::Emptiness::from(resolved_stops.is_empty()) {
-        crate::explicit_answers::Emptiness::Empty => return Ok(()),
-        crate::explicit_answers::Emptiness::NonEmpty => {}
-      }
-
-      let (first_stop, last_stop) = match (
-        resolved_stops.first().cloned(),
-        resolved_stops.last().cloned(),
-      ) {
-        (Some(first), Some(last)) => (first, last),
-        (None, _) | (_, None) => return Ok(()),
-      };
-      let mut color_stop_range = last_stop.offset - first_stop.offset;
-
-      let mut start_angle_scaled = start_degrees + sector_angle * first_stop.offset;
-      let mut end_angle_scaled = start_degrees + sector_angle * last_stop.offset;
-
-      let start_offset = first_stop.offset;
-
-      match crate::explicit_answers::Requirements::from(
-        ::core::matches!(
-          ::core::primitive::f32::classify(color_stop_range),
-          ::core::num::FpCategory::Zero
-        ) && extend != &Extend::Pad,
-      ) {
-        crate::explicit_answers::Requirements::Met => return Ok(()),
-        crate::explicit_answers::Requirements::Unmet => {}
-      }
-
-      match crate::explicit_answers::Requirements::from(
-        ::core::matches!(
-          ::core::primitive::f32::classify(color_stop_range),
-          ::core::num::FpCategory::Zero
-        ) && extend == &Extend::Pad,
-      ) {
-        crate::explicit_answers::Requirements::Met => {
-          let mut offset_last = last_stop;
-          offset_last.offset += 1.0;
-          resolved_stops.push(offset_last);
-          color_stop_range = 1.0;
-        }
-        crate::explicit_answers::Requirements::Unmet => {}
-      }
-
-      let scale_factor = 1.0 / color_stop_range;
-
-      for shift_stop in resolved_stops.iter_mut() {
-        shift_stop.offset = (shift_stop.offset - start_offset) * scale_factor;
-      }
-
-      start_angle_scaled = 360.0 - start_angle_scaled;
-      end_angle_scaled = 360.0 - end_angle_scaled;
-
-      match crate::explicit_answers::Minimum::from(start_angle_scaled >= end_angle_scaled) {
-        crate::explicit_answers::Minimum::Reached => {
-          (start_angle_scaled, end_angle_scaled) = (end_angle_scaled, start_angle_scaled);
-          resolved_stops.reverse();
-
-          for stop in resolved_stops.iter_mut() {
-            stop.offset = 1.0 - stop.offset;
-          }
-        }
-        crate::explicit_answers::Minimum::NotReached => {}
-      }
-
-      match crate::explicit_answers::Requirements::from(
-        <::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(
-          &start_angle_scaled,
-          &end_angle_scaled,
-        ) == ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-          && extend != &Extend::Pad,
-      ) {
-        crate::explicit_answers::Requirements::Met => return Ok(()),
-        crate::explicit_answers::Requirements::Unmet => {}
-      }
-
-      let Ok(point_value) = Point::new(*center_x, *center_y);
-      painter.fill(Brush::SweepGradient {
-        c0: point_value,
-        start_angle: start_angle_scaled,
-        end_angle: end_angle_scaled,
-        color_stops: resolved_stops.as_slice(),
-        extend: *extend,
-      });
-
-      Ok(())
-    }
-
+    } => traverse_sweep_gradient_fields(
+      SweepGradientShape {
+        center: Point {
+          x: *center_x,
+          y: *center_y,
+        },
+        angles: *start_angle..*end_angle,
+      },
+      color_stops,
+      *extend,
+      walk,
+    ),
     ResolvedPaint::Glyph {
       glyph_id,
       paint: glyph_paint,
-    } => {
-      let resolved_glyph =
-        <::console_core_font_reading::types::GlyphId as ::core::convert::From<
-          ::console_core_font_reading::types::GlyphId16,
-        >>::from(*glyph_id);
-      let Ok(mut optimizer) = CollectFillGlyphPainter::new(painter, resolved_glyph);
-      let fill = resolve_paint(instance, glyph_paint)?;
-      let mut result = traverse_with_callbacks(
-        &fill,
-        instance,
-        &mut optimizer,
-        decycler,
-        resolved_stops,
-        recurse_depth.wrapping_add(1),
-      );
-
-      match optimizer.fill {
-        GlyphFill::Clipped => {
-          painter.push_clip_glyph(resolved_glyph);
-          let stroke = resolve_paint(instance, glyph_paint)?;
-          result = traverse_with_callbacks(
-            &stroke,
-            instance,
-            painter,
-            decycler,
-            resolved_stops,
-            recurse_depth.wrapping_add(1),
-          );
-          painter.pop_clip();
-        }
-        GlyphFill::Direct { .. } => {}
-      }
-
-      result
-    }
-    ResolvedPaint::ColrGlyph { glyph_id } => {
-      let resolved_glyph =
-        <::console_core_font_reading::types::GlyphId as ::core::convert::From<
-          ::console_core_font_reading::types::GlyphId16,
-        >>::from(*glyph_id);
-
-      let v1_base_glyph = (*instance).v1_base_glyph(resolved_glyph)?;
-
-      let (base_glyph, base_glyph_paint_id) = match v1_base_glyph {
-        Some(base) => base,
-        None => return Err(PaintError::GlyphNotFound(resolved_glyph)),
-      };
-      let mut cycle_guard = decycler.enter(base_glyph_paint_id)?;
-      let draw_result = painter.paint_cached_color_glyph(resolved_glyph)?;
-
-      match draw_result {
-        PaintCachedColorGlyph::Ok => return Ok(()),
-        PaintCachedColorGlyph::Unimplemented => {}
-      }
-
-      let base = resolve_paint(instance, &base_glyph)?;
-      let Ok(clipbox) = get_clipbox_font_units(instance, resolved_glyph);
-
-      match clipbox {
-        Some(rect) => {
-          painter.push_clip_box(rect);
-        }
-        None => {}
-      }
-
-      let result = traverse_with_callbacks(
-        &base,
-        instance,
-        painter,
-        &mut cycle_guard,
-        resolved_stops,
-        recurse_depth.wrapping_add(1),
-      );
-
-      match crate::explicit_answers::Presence::from(clipbox.is_some()) {
-        crate::explicit_answers::Presence::Present => {
-          painter.pop_clip();
-        }
-        crate::explicit_answers::Presence::Absent => {}
-      }
-
-      result
-    }
-    ResolvedPaint::Transform {
-      paint: next_paint, ..
-    }
-    | ResolvedPaint::Translate {
-      paint: next_paint, ..
-    }
-    | ResolvedPaint::Scale {
-      paint: next_paint, ..
-    }
-    | ResolvedPaint::Rotate {
-      paint: next_paint, ..
-    }
-    | ResolvedPaint::Skew {
-      paint: next_paint, ..
-    } => {
-      let transform = paint.try_into()?;
-      painter.push_transform(transform);
-      let nested = resolve_paint(instance, next_paint)?;
-      let result = traverse_with_callbacks(
-        &nested,
-        instance,
-        painter,
-        decycler,
-        resolved_stops,
-        recurse_depth.wrapping_add(1),
-      );
-      painter.pop_transform();
-      result
-    }
+    } => traverse_glyph_fields(*glyph_id, glyph_paint, walk, child_levels),
+    ResolvedPaint::ColrGlyph { glyph_id } => traverse_colr_glyph(*glyph_id, walk, child_levels),
     ResolvedPaint::Composite {
       source_paint,
       mode,
       backdrop_paint,
-    } => {
-      painter.push_layer(CompositeMode::SrcOver);
-      let backdrop = resolve_paint(instance, backdrop_paint)?;
-      let mut result = traverse_with_callbacks(
-        &backdrop,
-        instance,
-        painter,
-        decycler,
-        resolved_stops,
-        recurse_depth.wrapping_add(1),
-      );
-      result?;
-      painter.push_layer(*mode);
-      let source = resolve_paint(instance, source_paint)?;
-      result = traverse_with_callbacks(
-        &source,
-        instance,
-        painter,
-        decycler,
-        resolved_stops,
-        recurse_depth.wrapping_add(1),
-      );
-      let Ok(()) = painter.pop_layer_with_mode(*mode);
-      let Ok(()) = painter.pop_layer_with_mode(CompositeMode::SrcOver);
-      result
+    } => traverse_composite_fields(source_paint, *mode, backdrop_paint, walk, child_levels),
+    ResolvedPaint::Transform { paint: child, .. }
+    | ResolvedPaint::Translate { paint: child, .. }
+    | ResolvedPaint::Scale { paint: child, .. }
+    | ResolvedPaint::Rotate { paint: child, .. }
+    | ResolvedPaint::Skew { paint: child, .. } => {
+      traverse_transform_paint(paint, child, walk, child_levels)
     }
   }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_colr_layers<'instance, P: ColorPainter>(
+  range: &Range<u64>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  for layer_index in range.clone() {
+    traverse_one_colr_layer(layer_index, walk, child_levels)?;
+  }
+
+  Ok(())
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_one_colr_layer<'instance, P: ColorPainter>(
+  layer_index: u64,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  let (layer_paint, paint_id) = (*walk.instance).v1_layer(layer_index)?;
+  let mut cycle_guard = walk.decycler.enter(paint_id)?;
+  let layer = resolve_paint(walk.instance, &layer_paint)?;
+  let mut nested = TraverseWalk {
+    instance: walk.instance,
+    painter: walk.painter,
+    decycler: &mut cycle_guard,
+    resolved_stops: walk.resolved_stops,
+  };
+
+  traverse_paint(&layer, &mut nested, child_levels)
+}
+
+struct LinearGradientPoints {
+  p0: Point<f32>,
+  p1: Point<f32>,
+  p2: Point<f32>,
+}
+
+fn linear_endpoint(points: &LinearGradientPoints) -> Result<Point<f32>, Never> {
+  let vector = points.p1 - points.p0;
+  let axis = points.p2 - points.p0;
+  let point = Point {
+    x: axis.y,
+    y: -axis.x,
+  };
+  let squared_length = point.x * point.x + point.y * point.y;
+  #[cfg(feature = "libm")]
+  let length = libm::sqrtf(squared_length);
+  #[cfg(not(feature = "libm"))]
+  let length = squared_length.sqrt();
+
+  let projected = match length.classify() {
+    core::num::FpCategory::Zero => Point::default(),
+    core::num::FpCategory::Normal
+    | core::num::FpCategory::Subnormal
+    | core::num::FpCategory::Infinite
+    | core::num::FpCategory::Nan => {
+      let dot = vector.x * point.x + vector.y * point.y;
+      let mut normalized = point / length;
+      normalized *= dot / length;
+
+      normalized
+    }
+  };
+
+  Ok(points.p0 + projected)
+}
+
+fn traverse_linear_gradient_fields<'instance, P: ColorPainter>(
+  points: LinearGradientPoints,
+  color_stops: &ColorStops<'_>,
+  extend: Extend,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+) -> Result<(), PaintError> {
+  let Ok(()) = make_sorted_resolved_stops(color_stops, walk.instance, walk.resolved_stops);
+  let Ok(degenerate) = linear_gradient_is_degenerate(&points);
+
+  match degenerate {
+    crate::explicit_answers::Alternatives::Any => fill_first_resolved_stop(walk),
+    crate::explicit_answers::Alternatives::None => {
+      fill_shaped_linear_gradient(points, extend, walk)
+    }
+  }
+}
+
+fn linear_gradient_is_degenerate(
+  points: &LinearGradientPoints,
+) -> Result<crate::explicit_answers::Alternatives, Never> {
+  let a = points.p1 - points.p0;
+  let b = points.p2 - points.p0;
+  let cross = a.x * b.y - a.y * b.x;
+
+  Ok(crate::explicit_answers::Alternatives::from(
+    points.p1 == points.p0
+      || points.p2 == points.p0
+      || matches!(cross.classify(), core::num::FpCategory::Zero),
+  ))
+}
+
+fn fill_first_resolved_stop<'instance, P: ColorPainter>(
+  walk: &mut TraverseWalk<'instance, '_, P>,
+) -> Result<(), PaintError> {
+  match walk.resolved_stops.first() {
+    Some(stop) => {
+      walk.painter.fill(Brush::Solid {
+        palette_index: stop.palette_index,
+        alpha: stop.alpha,
+      });
+    }
+    None => (),
+  }
+
+  Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+enum StopMapping {
+  Skip,
+  Original,
+  Scale(Range<f32>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum GradientSpace {
+  Distance,
+  Angle,
+}
+
+#[doc = "Keep the original bounds for geometry even when padding adds a synthetic stop."]
+fn normalize_stops(
+  stops: &mut ColorStopVec,
+  extend: Extend,
+  space: GradientSpace,
+) -> Result<StopMapping, Never> {
+  let (offsets, mut last) = match (stops.first(), stops.last()) {
+    (Some(first), Some(last)) => (first.offset..last.offset, last.clone()),
+    (None, _) | (_, None) => return Ok(StopMapping::Skip),
+  };
+  let span = offsets.end - offsets.start;
+  let zero = matches!(span.classify(), core::num::FpCategory::Zero);
+  let width = match (zero, extend) {
+    (false, _) => span,
+    (true, Extend::Pad) => {
+      last.offset += 1.0;
+      stops.push(last);
+
+      1.0
+    }
+    (true, _) => return Ok(StopMapping::Skip),
+  };
+  let original = space == GradientSpace::Distance
+    && width.to_bits() == 1.0_f32.to_bits()
+    && matches!(offsets.start.classify(), core::num::FpCategory::Zero);
+
+  match crate::explicit_answers::PatternMatch::from(original) {
+    crate::explicit_answers::PatternMatch::Matched => Ok(StopMapping::Original),
+    crate::explicit_answers::PatternMatch::Mismatched => {
+      let factor = 1.0 / width;
+
+      for stop in stops {
+        stop.offset = (stop.offset - offsets.start) * factor;
+      }
+
+      Ok(StopMapping::Scale(offsets))
+    }
+  }
+}
+
+fn scale_points(
+  points: Range<Point<f32>>,
+  offsets: &Range<f32>,
+) -> Result<Range<Point<f32>>, Never> {
+  let delta = points.end - points.start;
+
+  Ok((points.start + delta * offsets.start)..(points.start + delta * offsets.end))
+}
+
+fn fill_shaped_linear_gradient<'instance, P: ColorPainter>(
+  points: LinearGradientPoints,
+  extend: Extend,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+) -> Result<(), PaintError> {
+  let Ok(end) = linear_endpoint(&points);
+  let Ok(mapping) = normalize_stops(walk.resolved_stops, extend, GradientSpace::Distance);
+  let line = match mapping {
+    StopMapping::Skip => return Ok(()),
+    StopMapping::Original => points.p0..end,
+    StopMapping::Scale(offsets) => {
+      let Ok(scaled) = scale_points(points.p0..end, &offsets);
+
+      scaled
+    }
+  };
+  walk.painter.fill(Brush::LinearGradient {
+    p0: line.start,
+    p1: line.end,
+    color_stops: walk.resolved_stops.as_slice(),
+    extend,
+  });
+
+  Ok(())
+}
+
+struct RadialGradientShape {
+  centers: Range<Point<f32>>,
+  radii: Range<f32>,
+}
+
+fn traverse_radial_gradient_fields<'instance, P: ColorPainter>(
+  mut shape: RadialGradientShape,
+  color_stops: &ColorStops<'_>,
+  extend: Extend,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+) -> Result<(), PaintError> {
+  let Ok(()) = make_sorted_resolved_stops(color_stops, walk.instance, walk.resolved_stops);
+  let Ok(mapping) = normalize_stops(walk.resolved_stops, extend, GradientSpace::Distance);
+
+  match mapping {
+    StopMapping::Skip => return Ok(()),
+    StopMapping::Original => {}
+    StopMapping::Scale(offsets) => {
+      let Ok(centers) = scale_points(shape.centers, &offsets);
+      shape.centers = centers;
+      let difference = shape.radii.end - shape.radii.start;
+      shape.radii.end = shape.radii.start + difference * offsets.end;
+      shape.radii.start += difference * offsets.start;
+    }
+  }
+
+  walk.painter.fill(Brush::RadialGradient {
+    c0: shape.centers.start,
+    r0: shape.radii.start,
+    c1: shape.centers.end,
+    r1: shape.radii.end,
+    color_stops: walk.resolved_stops.as_slice(),
+    extend,
+  });
+
+  Ok(())
+}
+
+struct SweepGradientShape {
+  center: Point<f32>,
+  angles: Range<f32>,
+}
+
+fn traverse_sweep_gradient_fields<'instance, P: ColorPainter>(
+  shape: SweepGradientShape,
+  color_stops: &ColorStops<'_>,
+  extend: Extend,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+) -> Result<(), PaintError> {
+  let Ok(()) = make_sorted_resolved_stops(color_stops, walk.instance, walk.resolved_stops);
+  let Ok(mapping) = normalize_stops(walk.resolved_stops, extend, GradientSpace::Angle);
+  let offsets = match mapping {
+    StopMapping::Skip => return Ok(()),
+    StopMapping::Original => 0.0..1.0,
+    StopMapping::Scale(offsets) => offsets,
+  };
+  let Ok(angles) = sweep_angles(shape.angles, offsets, walk.resolved_stops);
+  let equal = angles.start.partial_cmp(&angles.end) == Some(Ordering::Equal);
+
+  match (equal, extend) {
+    (true, Extend::Pad) | (false, _) => walk.painter.fill(Brush::SweepGradient {
+      c0: shape.center,
+      start_angle: angles.start,
+      end_angle: angles.end,
+      color_stops: walk.resolved_stops.as_slice(),
+      extend,
+    }),
+    (true, _) => {}
+  }
+
+  Ok(())
+}
+
+fn sweep_angles(
+  angles: Range<f32>,
+  offsets: Range<f32>,
+  stops: &mut [ColorStop],
+) -> Result<Range<f32>, Never> {
+  let start = angles.start * 180.0 + 180.0;
+  let end = angles.end * 180.0 + 180.0;
+  let sector = end - start;
+  let from = 360.0 - (start + sector * offsets.start);
+  let to = 360.0 - (start + sector * offsets.end);
+
+  match crate::explicit_answers::Minimum::from(from >= to) {
+    crate::explicit_answers::Minimum::Reached => {
+      stops.reverse();
+
+      for stop in stops {
+        stop.offset = 1.0 - stop.offset;
+      }
+
+      Ok(to..from)
+    }
+    crate::explicit_answers::Minimum::NotReached => Ok(from..to),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_glyph_fields<'instance, P: ColorPainter>(
+  glyph_id: console_core_font_reading::types::GlyphId16,
+  glyph_paint: &console_core_font_reading::tables::colr::Paint<'_>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  let resolved_glyph = <::console_core_font_reading::types::GlyphId as ::core::convert::From<
+    ::console_core_font_reading::types::GlyphId16,
+  >>::from(glyph_id);
+  let Ok(mut optimizer) = CollectFillGlyphPainter::new(walk.painter, resolved_glyph);
+  let fill = resolve_paint(walk.instance, glyph_paint)?;
+  let mut nested = TraverseWalk {
+    instance: walk.instance,
+    painter: &mut optimizer,
+    decycler: walk.decycler,
+    resolved_stops: walk.resolved_stops,
+  };
+  let mut result = traverse_paint(&fill, &mut nested, child_levels);
+  let glyph_fill = optimizer.fill;
+
+  match glyph_fill {
+    GlyphFill::Clipped => {
+      result = traverse_clipped_glyph(glyph_paint, resolved_glyph, walk, child_levels);
+    }
+    GlyphFill::Direct { .. } => {}
+  }
+
+  result
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_clipped_glyph<'instance, P: ColorPainter>(
+  glyph_paint: &console_core_font_reading::tables::colr::Paint<'_>,
+  resolved_glyph: GlyphId,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  walk.painter.push_clip_glyph(resolved_glyph);
+  let stroke = resolve_paint(walk.instance, glyph_paint)?;
+  let result = traverse_paint(&stroke, walk, child_levels);
+  walk.painter.pop_clip();
+
+  result
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_colr_glyph<'instance, P: ColorPainter>(
+  glyph_id: console_core_font_reading::types::GlyphId16,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  let resolved_glyph = <::console_core_font_reading::types::GlyphId as ::core::convert::From<
+    ::console_core_font_reading::types::GlyphId16,
+  >>::from(glyph_id);
+  let v1_base_glyph = (*walk.instance).v1_base_glyph(resolved_glyph)?;
+
+  traverse_found_colr_glyph(resolved_glyph, v1_base_glyph, walk, child_levels)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_found_colr_glyph<'instance, P: ColorPainter>(
+  resolved_glyph: GlyphId,
+  v1_base_glyph: Option<(console_core_font_reading::tables::colr::Paint<'_>, u64)>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  let (base_glyph, base_glyph_paint_id) = match v1_base_glyph {
+    Some(base) => base,
+    None => return Err(PaintError::GlyphNotFound(resolved_glyph)),
+  };
+  let mut cycle_guard = walk.decycler.enter(base_glyph_paint_id)?;
+  let draw_result = walk.painter.paint_cached_color_glyph(resolved_glyph)?;
+
+  match draw_result {
+    PaintCachedColorGlyph::Ok => Ok(()),
+    PaintCachedColorGlyph::Unimplemented => traverse_uncached_colr_glyph(
+      resolved_glyph,
+      &base_glyph,
+      &mut TraverseWalk {
+        instance: walk.instance,
+        painter: walk.painter,
+        decycler: &mut cycle_guard,
+        resolved_stops: walk.resolved_stops,
+      },
+      child_levels,
+    ),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_uncached_colr_glyph<'instance, P: ColorPainter>(
+  resolved_glyph: GlyphId,
+  base_glyph: &console_core_font_reading::tables::colr::Paint<'_>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  let base = resolve_paint(walk.instance, base_glyph)?;
+  let Ok(clipbox) = get_clipbox_font_units(walk.instance, resolved_glyph);
+
+  match clipbox {
+    Some(rect) => {
+      walk.painter.push_clip_box(rect);
+    }
+    None => {}
+  }
+
+  let result = traverse_paint(&base, walk, child_levels);
+
+  match crate::explicit_answers::Presence::from(clipbox.is_some()) {
+    crate::explicit_answers::Presence::Present => {
+      walk.painter.pop_clip();
+    }
+    crate::explicit_answers::Presence::Absent => {}
+  }
+
+  result
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_transform_paint<'instance, P: ColorPainter>(
+  paint: &ResolvedPaint<'_>,
+  next_paint: &console_core_font_reading::tables::colr::Paint<'_>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  let transform = paint.try_into()?;
+  walk.painter.push_transform(transform);
+  let nested = resolve_paint(walk.instance, next_paint)?;
+  let result = traverse_paint(&nested, walk, child_levels);
+  walk.painter.pop_transform();
+
+  result
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_composite_fields<'instance, P: ColorPainter>(
+  source_paint: &console_core_font_reading::tables::colr::Paint<'_>,
+  mode: CompositeMode,
+  backdrop_paint: &console_core_font_reading::tables::colr::Paint<'_>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  walk.painter.push_layer(CompositeMode::SrcOver);
+  let backdrop = resolve_paint(walk.instance, backdrop_paint)?;
+  let mut result = traverse_paint(&backdrop, walk, child_levels);
+  result?;
+  walk.painter.push_layer(mode);
+  let source = resolve_paint(walk.instance, source_paint)?;
+  result = traverse_paint(&source, walk, child_levels);
+  let Ok(()) = walk.painter.pop_layer_with_mode(mode);
+  let Ok(()) = walk.painter.pop_layer_with_mode(CompositeMode::SrcOver);
+
+  result
 }
 
 pub(crate) fn traverse_v0_range(
@@ -746,6 +862,82 @@ mod tests {
     },
     prelude::LocationRef,
   };
+
+  #[test]
+  fn collapsed_stops_only_extend_for_pad() {
+    use super::{ColorStop, Extend, GradientSpace, StopMapping, normalize_stops};
+
+    let mut stops = alloc::vec![ColorStop {
+      offset: 0.25,
+      palette_index: 7,
+      alpha: 0.5
+    }];
+    for extend in [Extend::Repeat, Extend::Reflect] {
+      let Ok(mapping) = normalize_stops(&mut stops, extend, GradientSpace::Distance);
+      assert_eq!(mapping, StopMapping::Skip);
+      assert_eq!(stops.len(), 1);
+    }
+
+    let Ok(mapping) = normalize_stops(&mut stops, Extend::Pad, GradientSpace::Distance);
+    assert_eq!(mapping, StopMapping::Scale(0.25..0.25));
+    let offsets: alloc::vec::Vec<_> = stops.iter().map(|stop| stop.offset).collect();
+    assert_eq!(offsets, [0.0, 1.0]);
+    assert!(stops.iter().all(|stop| stop.palette_index == 7));
+  }
+
+  #[test]
+  fn sweep_reverses_the_colors_along_with_the_angles() {
+    use super::{ColorStop, Extend, GradientSpace, StopMapping, normalize_stops, sweep_angles};
+
+    let mut stops = alloc::vec![
+      ColorStop {
+        offset: 0.25,
+        palette_index: 1,
+        alpha: 1.0
+      },
+      ColorStop {
+        offset: 0.75,
+        palette_index: 2,
+        alpha: 1.0
+      },
+    ];
+    let Ok(mapping) = normalize_stops(&mut stops, Extend::Repeat, GradientSpace::Angle);
+    assert_eq!(mapping, StopMapping::Scale(0.25..0.75));
+    let Ok(angles) = sweep_angles(-1.0..1.0, 0.25..0.75, &mut stops);
+    assert_eq!(angles, 90.0..270.0);
+    let colors: alloc::vec::Vec<_> = stops
+      .iter()
+      .map(|stop| (stop.palette_index, stop.offset))
+      .collect();
+    assert_eq!(colors, [(2, 0.0), (1, 1.0)]);
+  }
+
+  #[test]
+  fn a_leaf_needs_one_remaining_paint_level() -> Result<(), super::PaintError> {
+    use super::{
+      ColorStopVec, PaintDecycler, PaintError, ResolvedPaint, TraverseWalk, traverse_paint,
+    };
+
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE)?;
+    let colr = font.colr()?;
+    let Ok(instance) = ColrInstance::new(colr, &[]);
+    let mut walk = TraverseWalk {
+      instance: &instance,
+      painter: &mut NopPainter,
+      decycler: &mut PaintDecycler::default(),
+      resolved_stops: &mut ColorStopVec::default(),
+    };
+    let paint = ResolvedPaint::Solid {
+      palette_index: 0,
+      alpha: 1.0,
+    };
+    assert!(matches!(
+      traverse_paint(&paint, &mut walk, 0),
+      Err(PaintError::DepthLimitExceeded)
+    ));
+
+    traverse_paint(&paint, &mut walk, 1)
+  }
 
   #[test]
   fn clipbox_test() -> Result<(), crate::outline::error::DrawError> {

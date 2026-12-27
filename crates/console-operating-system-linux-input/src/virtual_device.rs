@@ -9,6 +9,7 @@
 //! Every batch that is sent ends in a report, which is where the kernel
 //! decides the events before it happened at once.
 
+use console_core_iteration::reject::*;
 use std::ffi::{OsStr, c_char};
 use std::fmt;
 use std::fs::File;
@@ -129,7 +130,7 @@ impl VirtualDevice {
       (EventType::MISC, setup.miscellaneous.is_empty()),
     ];
 
-    for (kind, _) in sent.into_iter().filter(|(_, empty)| !empty) {
+    for (kind, _) in sent.into_iter().reject(|(_, empty)| *empty) {
       self.set_code(Step::Kinds, UinputCode::EventType, kind.0)?;
     }
 
@@ -296,7 +297,7 @@ impl<'a> ChildName<'a> {
   fn new(name: &'a OsStr) -> io::Result<Self> {
     match Path::new(name)
       .file_name()
-      .filter(|component| *component == name)
+      .reject(|component| *component != name)
     {
       Some(component) => Ok(Self(component)),
       None => Err(io::Error::new(

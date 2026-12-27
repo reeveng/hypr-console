@@ -405,8 +405,7 @@ fn at(
         Deploying::At(Step::Rooting, going.clone()),
         vec![Effect::Run(rooting)],
       )
-    }
-
+    },
     (Step::Rooting, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "this is not a git repository")
@@ -426,7 +425,16 @@ fn at(
         )
       }
     },
+    split_rest => at_continued(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Taking | Step::Retaking, Event::Custom(DeployingEvent::Took)) => {
       let Ok(runs) = git_status();
 
@@ -434,21 +442,27 @@ fn at(
         Deploying::At(Step::Still, going.clone()),
         vec![Effect::Run(runs)],
       )
-    }
-
+    },
     (Step::Taking, Event::Custom(DeployingEvent::Busy)) => Transition::new(
       Deploying::At(Step::Reading, going.clone()),
       vec![Effect::Custom(DeployingEffect::Read(going.lock.clone()))],
     ),
-
     (Step::Retaking, Event::Custom(DeployingEvent::Busy)) => stopped_at(
       step,
       going,
       "someone took the lock while it was being taken over",
     ),
-
     (Step::Reading, Event::Custom(DeployingEvent::Holder(holder))) => whose(going, holder),
+    split_rest => at_continued_2(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_2(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Still, Event::Replied(answer)) => {
       let Ok(marking) = Command::external(Program::Git, &["rev-parse", "HEAD"]);
 
@@ -463,8 +477,7 @@ fn at(
       effects.push(Effect::Run(marking));
 
       Transition::new(Deploying::At(Step::Marking, going.clone()), effects)
-    }
-
+    },
     (Step::Marking, Event::Replied(answer)) => {
       let going_3 = Going {
         was: answer.output.trim().to_string(),
@@ -476,8 +489,17 @@ fn at(
         Deploying::At(Step::Placing, going_3),
         vec![Effect::Run(placed)],
       )
-    }
+    },
+    split_rest => at_continued_3(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_3(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Placing, Event::Replied(answer)) => match answer.status {
       ExitStatus::Success => {
         let Ok(clearing) = within(
@@ -506,7 +528,16 @@ fn at(
         )
       }
     },
+    split_rest => at_continued_4(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_4(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Adding | Step::Clearing, Event::Replied(answer)) => match answer.status {
       ExitStatus::Success => {
         let Ok(asked) = within(&going.tree, Program::Cargo, &["--version"]);
@@ -526,7 +557,6 @@ fn at(
         ),
       ),
     },
-
     (Step::Toolchain(Side::Here), Event::Replied(answer)) => {
       let going_4 = Going {
         toolchain: answer.output.trim().to_string(),
@@ -538,8 +568,17 @@ fn at(
         Deploying::At(Step::Toolchain(Side::Device), going_4),
         vec![Effect::Run(runs)],
       )
-    }
+    },
+    split_rest => at_continued_5(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_5(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Toolchain(Side::Device), Event::Replied(answer)) => {
       let device = answer.output.trim();
       let Ok(compared) = toolchain(Toolchains {
@@ -566,8 +605,17 @@ fn at(
           ))],
         ),
       }
-    }
+    },
+    split_rest => at_continued_6(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_6(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Room, Event::Replied(answer)) => {
       let Ok(ready) = gate(&going.tree);
       let onward = |going_5: &Going, first: Vec<Effect<DeployingEffect>>| {
@@ -611,15 +659,33 @@ fn at(
           stopped_at(step, going, "the device would not say how much room it has")
         }
       }
-    }
+    },
+    split_rest => at_continued_7(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_7(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Ready, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "what must hold before a deploy does not")
       }
       ExitStatus::Success => fetched(going, Vec::new()),
     },
+    split_rest => at_continued_8(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_8(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Fetching, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "the device would not say what it has")
@@ -633,7 +699,16 @@ fn at(
         )
       }
     },
+    split_rest => at_continued_9(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_9(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Behind, Event::Replied(answer)) => match answer.output.trim().as_bytes() {
       [] => {
         let Ok(runs) = git_log(&going.tree, "FETCH_HEAD..HEAD");
@@ -655,7 +730,6 @@ fn at(
         ],
       ),
     },
-
     (Step::Ahead, Event::Replied(answer)) => {
       let Ok(spread) = within(
         &going.tree,
@@ -670,8 +744,17 @@ fn at(
           Effect::Run(spread),
         ],
       )
-    }
+    },
+    split_rest => at_continued_10(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_10(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Spread, Event::Replied(answer)) => {
       let printed = Effect::Print(answer.output.trim_end().to_string());
 
@@ -706,13 +789,21 @@ fn at(
           )
         }
       }
-    }
+    },
+    split_rest => at_continued_11(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_11(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Checking, Event::Replied(_)) => Transition::new(
       Deploying::At(step, going.clone()),
       vec![Effect::Stop(Exit::Success)],
     ),
-
     (Step::Finding(which), Event::Replied(answer)) => {
       let Ok(owner) = console_device_name::sole_home(&answer.output);
 
@@ -728,16 +819,34 @@ fn at(
           )
         }
       }
-    }
+    },
+    split_rest => at_continued_12(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_12(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::FindingUid(which), Event::Replied(answer)) => {
       let Ok(whom) = match answer.status {
         ExitStatus::Success => console_device_name::account(&answer.output),
         ExitStatus::Failure(_) | ExitStatus::Interrupt => Ok(None),
       };
       inviting(going, which, whom)
-    }
+    },
+    split_rest => at_continued_13(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_13(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Wondering(which), Event::Replied(answer)) => match answer.status {
       ExitStatus::Success => on_choice(which, Choice::Yes, going),
       ExitStatus::Failure(Some(SAID_NO)) => on_choice(which, Choice::No, going),
@@ -756,9 +865,17 @@ fn at(
         )
       }
     },
+    split_rest => at_continued_14(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_14(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Wondering(which), Event::Chosen(chose)) => on_choice(which, *chose, going),
-
     (Step::Settling, Event::Replied(answer)) => match answer.output.trim().as_bytes() {
       [] => {
         let Ok(moved) = within(&going.tree, Program::Git, &["rev-parse", "HEAD"]);
@@ -783,7 +900,16 @@ fn at(
         ],
       ),
     },
+    split_rest => at_continued_15(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_15(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Moved, Event::Replied(answer)) => {
       match Equality::from(answer.output.trim() == going.was) {
         Equality::Equal => {
@@ -806,8 +932,7 @@ fn at(
           )
         }
       }
-    }
-
+    },
     (Step::Moving, Event::Replied(answer)) => Transition::new(
       Deploying::At(step, going.clone()),
       vec![
@@ -820,7 +945,16 @@ fn at(
         )),
       ],
     ),
+    split_rest => at_continued_16(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_16(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Allowing, Event::Replied(_)) => {
       let Ok(said) = into(&going.host);
 
@@ -830,8 +964,7 @@ fn at(
         Deploying::At(Step::Pushing, going.clone()),
         vec![Effect::Stream(pushing)],
       )
-    }
-
+    },
     (Step::Pushing, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "the push was refused")
@@ -851,7 +984,16 @@ fn at(
         )
       }
     },
+    split_rest => at_continued_17(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_17(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Building, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "the device could not build the engine")
@@ -868,7 +1010,16 @@ fn at(
         )
       }
     },
+    split_rest => at_continued_18(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_18(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Installing, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "the new engine could not be put in place")
@@ -882,19 +1033,36 @@ fn at(
         )
       }
     },
+    split_rest => at_continued_19(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_19(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (Step::Applying, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "the apply did not finish")
       }
       ExitStatus::Success => pressing(going),
     },
-
     (Step::Pressing, Event::Replied(_)) => Transition::new(
       Deploying::At(step, going.clone()),
       vec![Effect::Stop(Exit::Success)],
     ),
+    split_rest => at_continued_20(split_rest.0, going, split_rest.1),
+  }
+}
 
+fn at_continued_20(
+  step: Step,
+  going: &Going,
+  event: &Event<DeployingEvent>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match (step, event) {
     (_, _) => Transition::without_effects(Deploying::At(step, going.clone())),
   }
 }
@@ -1250,6 +1418,8 @@ fn stopped_at(
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_state_machine::{Trace, run};
   use console_program_contract::{Answer, Executable};
 
@@ -1320,7 +1490,7 @@ mod tests {
 
     let asks: Vec<Command> = effects
       .iter()
-      .filter_map(|effect| match effect {
+      .flat_map(|effect| match effect {
         Effect::Run(runs) | Effect::Stream(runs) => Some(runs.clone()),
         Effect::Spawn(_)
         | Effect::Fork(_)
@@ -1338,7 +1508,7 @@ mod tests {
 
     let printed: Vec<String> = effects
       .iter()
-      .filter_map(|effect| match effect {
+      .flat_map(|effect| match effect {
         Effect::Print(line) => Some(line.clone()),
         Effect::Run(_)
         | Effect::Stream(_)
@@ -1357,11 +1527,11 @@ mod tests {
 
     let pushes = asks
       .iter()
-      .filter(|runs| match runs.arguments.as_slice() {
+      .reject(|runs| !match runs.arguments.as_slice() {
         [_dash_c, _tree, _git, verb, ..] => verb == "push",
         _shorter => false,
       })
-      .fold(0_u32, |pushes, _| pushes.saturating_add(1));
+      .fold(0_u32, |pushes, _| pushes.within_limits_add(1));
 
     let failure = effects.iter().rev().find_map(|effect| match effect {
       Effect::Stop(Exit::Failure(why)) => Some(why.clone()),
@@ -1608,10 +1778,10 @@ mod tests {
     let elsewhere: Vec<&Command> = after
       .iter()
       .copied()
-      .filter(|runs| runs.program != Executable::External(Program::Ssh))
-      .filter(|runs| {
-        !(runs.program == Executable::External(Program::Env)
-          && runs.arguments.get(1) == Some(&at))
+      .reject(|runs| runs.program == Executable::External(Program::Ssh))
+      .reject(|runs| {
+        runs.program == Executable::External(Program::Env)
+          && runs.arguments.get(1) == Some(&at)
       })
       .collect();
 
@@ -1705,12 +1875,12 @@ mod tests {
     let before: Vec<&Command> = asked
       .iter()
       .take_while(|runs| **runs != must_hold)
-      .filter(|runs| runs.program == Executable::External(Program::Ssh))
+      .reject(|runs| runs.program != Executable::External(Program::Ssh))
       .collect();
 
     let asked_before: Vec<&str> = before
       .iter()
-      .filter_map(|runs| runs.arguments.last().map(String::as_str))
+      .flat_map(|runs| runs.arguments.last().map(String::as_str))
       .collect();
 
     assert_eq!(
@@ -2088,7 +2258,7 @@ mod tests {
     let words: Vec<String> = said
       .asks
       .iter()
-      .filter_map(|runs| runs.arguments.last().cloned())
+      .flat_map(|runs| runs.arguments.last().cloned())
       .collect();
     let Ok(built) = position(&words, |word| word.contains("cargo build"));
     let Ok(put) = position(&words, |word| word.contains("install -m 755"));
@@ -2122,7 +2292,7 @@ mod tests {
     let words: Vec<String> = said
       .asks
       .iter()
-      .filter_map(|runs| runs.arguments.last().cloned())
+      .flat_map(|runs| runs.arguments.last().cloned())
       .collect();
 
     assert!(
@@ -2234,11 +2404,8 @@ mod tests {
     let asked = said.asks;
     let cards: Vec<u32> = (0..)
       .zip(&asked)
-      .filter_map(
-        |(at, runs)| match Membership::from(runs.arguments.join(" ").contains(named)) {
-          Membership::Included => Some(at),
-          Membership::Excluded => None,
-        },
+      .flat_map(
+        |(at, runs)| runs.arguments.join(" ").contains(named).then_some(at),
       )
       .collect();
     let Ok(applied) = position(&asked, |runs| {
@@ -2320,17 +2487,4 @@ mod tests {
     );
   }
 
-  enum Membership {
-    Included,
-    Excluded,
-  }
-
-  impl ::core::convert::From<bool> for Membership {
-    fn from(included: bool) -> Self {
-      match included {
-        true => Self::Included,
-        false => Self::Excluded,
-      }
-    }
-  }
 }

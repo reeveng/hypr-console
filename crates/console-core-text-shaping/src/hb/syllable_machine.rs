@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_font_reading::{ReadError, array::FontSlice};
 
 pub(super) struct Transitions {
@@ -63,20 +64,20 @@ impl CharacterClasses {
       Ok(&class) => class,
       Err(_unclassified) => return Ok(Some(u16::from(fallback))),
     };
-    let pair = u16::from(state).saturating_mul(2);
+    let pair = u16::from(state).within_limits_multiply(2);
     let lower = ::core::result::Result::<&_, _>::copied(self.keys.font_record(pair))?;
     let upper =
-      ::core::result::Result::<&_, _>::copied(self.keys.font_record(pair.saturating_add(1)))?;
+      ::core::result::Result::<&_, _>::copied(self.keys.font_record(pair.within_limits_add(1)))?;
 
-    match crate::explicit_answers::Membership::from((lower..=upper).contains(&class)) {
-      crate::explicit_answers::Membership::Included => {
+    match console_core_arithmetic::checked_in(class, lower..=upper) {
+      Ok(class) => {
         let offset = ::core::result::Result::<&_, _>::copied(self.offsets.font_record(state))?;
-        let index = offset.saturating_add(u16::from(class.saturating_sub(lower)));
+        let index = offset.within_limits_add(u16::from(class.within_limits_subtract(lower)));
         let transition =
           ::core::result::Result::<&_, _>::copied(self.indices.font_record(index))?;
         Ok(Some(u16::from(transition)))
       }
-      crate::explicit_answers::Membership::Excluded => Ok(Some(u16::from(fallback))),
+      Err(_) => Ok(Some(u16::from(fallback))),
     }
   }
 }

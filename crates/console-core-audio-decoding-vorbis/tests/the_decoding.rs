@@ -6,6 +6,7 @@
 //! A digest covers every sample of every channel in the order they were
 //! decoded, so a sample that moved by one bit changes it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::io::Cursor;
 
 use console_core_audio_decoding_interfaces::audio::{AudioBuffer, AudioBufferRef, Signal};
@@ -73,10 +74,10 @@ fn decode(stream: &[u8]) -> Result<Decoded, Failure> {
 
     AudioBufferRef::convert(&decoded, &mut samples)?;
 
-    held.packets = held.packets.saturating_add(1);
+    held.packets = held.packets.within_limits_add(1);
     let Ok(value_2) = samples.frames();
 
-    held.frames = held.frames.saturating_add(u64::from(value_2));
+    held.frames = held.frames.within_limits_add(u64::from(value_2));
 
     let Ok(planes) = samples.planes();
     let Ok(channels) = planes.planes();

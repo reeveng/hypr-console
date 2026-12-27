@@ -12,6 +12,7 @@
 //! Releasing at or after the deadline reports a hold that has yet to be
 //! reported.
 
+use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use core::cmp::Ordering;
 
@@ -183,7 +184,7 @@ impl PressRecognizer {
       }) => self
         .thresholds
         .hold_after
-        .saturating_sub(now.saturating_sub(since)),
+        .within_limits_subtract(now.within_limits_subtract(since)),
       Some(Contact {
         press: Press::Moved | Press::Prolonged,
         ..
@@ -255,6 +256,7 @@ impl PressRecognizer {
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::DurationArithmetic;
   use super::*;
 
   const HOLD: Duration = Duration::from_millis(500);
@@ -331,8 +333,8 @@ mod tests {
   fn holding_is_reported_once_and_release_does_not_tap() {
     let Ok(mut recognizer) = PressRecognizer::new(THRESHOLDS);
     let down_at = Duration::from_secs(3);
-    let halfway = down_at.saturating_add(HOLD / 2);
-    let deadline = down_at.saturating_add(HOLD);
+    let halfway = down_at.within_limits_add(HOLD / 2);
+    let deadline = down_at.within_limits_add(HOLD);
 
     assert_eq!(recognizer.observe(DOWN, down_at), Ok(None));
     assert_eq!(recognizer.poll(halfway), Ok(None));

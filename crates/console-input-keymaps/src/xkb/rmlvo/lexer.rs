@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::code_slice::CodeSlice;
 use crate::xkb::diagnostic::DiagnosticKind;
@@ -108,7 +109,7 @@ impl Lexer {
 
   pub(crate) fn steps_left(&self) -> Result<u32, Never> {
     let Ok(length) = fitted::<_, u32>(self.code.len());
-    Ok(length.saturating_sub(self.pos).saturating_add(1))
+    Ok(length.within_limits_subtract(self.pos).within_limits_add(1))
   }
 }
 
@@ -142,8 +143,8 @@ impl LineLexer<'_> {
       Ahead::Byte(b) => b,
     };
     let start = self.pos;
-    let lo = self.span_lo.saturating_add(start);
-    self.pos = start.saturating_add(1);
+    let lo = self.span_lo.within_limits_add(start);
+    self.pos = start.within_limits_add(1);
 
     let punctuation = match b {
       b'\n' => return Ok(One::Eol),
@@ -154,21 +155,21 @@ impl LineLexer<'_> {
     };
 
     Ok(One::Token(
-      Token::Punctuation(punctuation).spanned(lo, lo.saturating_add(1)),
+      Token::Punctuation(punctuation).spanned(lo, lo.within_limits_add(1)),
     ))
   }
 
   fn lex_name(&mut self, first: u8, start: u32) -> Result<One, Spanned<LexerError>> {
-    let lo = self.span_lo.saturating_add(start);
+    let lo = self.span_lo.within_limits_add(start);
     let (from, token): (u32, fn(Interned) -> Token) = match first {
-      b'$' => (start.saturating_add(1), Token::GroupName),
+      b'$' => (start.within_limits_add(1), Token::GroupName),
       _ => (start, Token::Ident),
     };
     let Ok(rest) = self.rest(from);
 
     let found = match rest.first() {
       Some(found) => *found,
-      None => return Err(LexerError::EmptyMacroName.spanned(lo, lo.saturating_add(1))),
+      None => return Err(LexerError::EmptyMacroName.spanned(lo, lo.within_limits_add(1))),
     };
     let Ok(run) = fitted::<_, u32>(
       rest
@@ -179,17 +180,17 @@ impl LineLexer<'_> {
 
     match run {
       0 => {
-        let at = self.span_lo.saturating_add(from);
-        return Err(LexerError::UnexpectedByte(found).spanned(at, at.saturating_add(1)));
+        let at = self.span_lo.within_limits_add(from);
+        return Err(LexerError::UnexpectedByte(found).spanned(at, at.within_limits_add(1)));
       }
       _ => {}
     }
 
-    let end = from.saturating_add(run);
+    let end = from.within_limits_add(run);
     self.pos = end;
     let Ok(slice) = self.code.slice(from..end);
     let Ok(value) = self.interner.intern(&slice);
-    let hi = self.span_lo.saturating_add(end);
+    let hi = self.span_lo.within_limits_add(end);
     Ok(One::Token(token(value).spanned(lo, hi)))
   }
 
@@ -219,40 +220,40 @@ impl LineLexer<'_> {
   }
 
   fn after_slash(&mut self) -> Result<Ahead, Never> {
-    let Ok(next) = self.byte_at(self.pos.saturating_add(1));
+    let Ok(next) = self.byte_at(self.pos.within_limits_add(1));
 
     match Equality::from(next == Some(b'/')) {
       Equality::Equal => {}
       Equality::Unequal => return Ok(Ahead::Byte(b'/')),
     }
 
-    let comment = self.pos.saturating_add(2);
+    let comment = self.pos.within_limits_add(2);
     let Ok(rest) = self.rest(comment);
 
     let Ok(skipped) = match rest.iter().position(|b| *b == b'\n') {
-      Some(newline) => fitted::<_, u32>(newline.saturating_add(1)),
+      Some(newline) => fitted::<_, u32>(newline.within_limits_add(1)),
       None => fitted::<_, u32>(rest.len()),
     };
-    self.pos = comment.saturating_add(skipped);
+    self.pos = comment.within_limits_add(skipped);
     Ok(Ahead::Comment)
   }
 
   fn continue_line(&mut self) -> Result<(), Spanned<LexerError>> {
-    self.pos = self.pos.saturating_add(1);
+    self.pos = self.pos.within_limits_add(1);
     let Ok(here) = self.byte_at(self.pos);
 
     match Equality::from(here == Some(b'\r')) {
-      Equality::Equal => self.pos = self.pos.saturating_add(1),
+      Equality::Equal => self.pos = self.pos.within_limits_add(1),
       Equality::Unequal => {}
     }
 
     let Ok(after) = self.byte_at(self.pos);
 
     match after {
-      Some(b'\n') => self.pos = self.pos.saturating_add(1),
+      Some(b'\n') => self.pos = self.pos.within_limits_add(1),
       Some(b) => {
-        let lo = self.span_lo.saturating_add(self.pos);
-        return Err(LexerError::UnexpectedByte(b).spanned(lo, lo.saturating_add(1)));
+        let lo = self.span_lo.within_limits_add(self.pos);
+        return Err(LexerError::UnexpectedByte(b).spanned(lo, lo.within_limits_add(1)));
       }
       None => {}
     }
@@ -281,6 +282,6 @@ impl LineLexer<'_> {
 
   fn steps_left(&self) -> Result<u32, Never> {
     let Ok(length) = fitted::<_, u32>(self.code.len());
-    Ok(length.saturating_sub(self.pos).saturating_add(1))
+    Ok(length.within_limits_subtract(self.pos).within_limits_add(1))
   }
 }

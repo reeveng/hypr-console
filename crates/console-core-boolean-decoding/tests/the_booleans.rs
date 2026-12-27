@@ -6,6 +6,7 @@
 //! agreeing with it over bytes of noise, at every chance and well past the
 //! end of them, is what says the one reader does the work of the two.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_boolean_decoding::{Booleans, EVEN, PastTheEnd};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -129,7 +130,7 @@ fn every_bit_is_the_one_the_specification_reads() {
     let Ok(mut booleans) = Booleans::new(&bytes);
     let Ok(mut slowly) = Slowly::begun(&bytes);
 
-    for read in 0..length.saturating_mul(12).saturating_add(64) {
+    for read in 0..length.within_limits_multiply(12).within_limits_add(64) {
       let Ok(chance) = noise.chance();
 
       assert_eq!(

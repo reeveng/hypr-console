@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_operation_slots::{InsertError, SlotEntry};
@@ -38,13 +39,13 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     )
   )]
   fn slot(&self, offset: usize) -> Result<usize, Never> {
-    let before_wrap = N.saturating_sub(self.head);
+    let before_wrap = N.within_limits_subtract(self.head);
 
     Ok(
       match ::core::cmp::PartialOrd::partial_cmp(&(offset), &(before_wrap)) {
-        Some(::core::cmp::Ordering::Less) => self.head.saturating_add(offset),
+        Some(::core::cmp::Ordering::Less) => self.head.within_limits_add(offset),
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-          offset.saturating_sub(before_wrap)
+          offset.within_limits_subtract(before_wrap)
         }
       },
     )
@@ -58,7 +59,7 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     )
   )]
   fn free(&self) -> Result<usize, Never> {
-    Ok(N.saturating_sub(self.len))
+    Ok(N.within_limits_subtract(self.len))
   }
 
   #[cfg_attr(
@@ -74,7 +75,7 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     match self.slots.get_mut(tail) {
       Some(slot) => {
         *slot = Some(item);
-        self.len = self.len.saturating_add(1);
+        self.len = self.len.within_limits_add(1);
       }
       None => {}
     }
@@ -135,7 +136,7 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     let first = self.slots.get_mut(self.head).and_then(Option::take);
     let Ok(next_head) = self.slot(1);
     self.head = next_head;
-    self.len = self.len.saturating_sub(1);
+    self.len = self.len.within_limits_subtract(1);
 
     Ok(first)
   }
@@ -364,14 +365,21 @@ impl OperationSlot {
 
     let Ok(removed) = self.pending.remove(correlation.generation.0, ());
 
-    Ok(match removed {
-      Some(settled) => Settlement::Complete {
-        value: completion.value,
-        refund: settled.reserved,
-      },
-      None => Settlement::Ignored,
-    })
+    refund_pending(completion, removed)
   }
+}
+
+fn refund_pending<T>(
+  completion: Completion<T>,
+  removed: Option<Pending>,
+) -> Result<Settlement<T>, Never> {
+  Ok(match removed {
+    Some(settled) => Settlement::Complete {
+      value: completion.value,
+      refund: settled.reserved,
+    },
+    None => Settlement::Ignored,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -441,6 +449,10 @@ impl<const N: usize> InputQueue<N> {
       None => {}
     }
 
+    self.enqueue(event)
+  }
+
+  fn enqueue(&mut self, event: InputEvent) -> Result<Admission, InputFault> {
     self.0.push(event).map_err(InputFault::Backpressure)?;
 
     Ok(Admission::Enqueued)

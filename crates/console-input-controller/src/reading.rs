@@ -4,6 +4,7 @@
 //! publishes beside it, and the controller's own touchpad. This is all of the
 //! deciding, and none of the opening.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_input_event_devices::{AbsoluteAxisCode, EventType, KeyCode};
 
@@ -40,7 +41,7 @@ const STEP_GATHER: f64 = 0.85;
 
 pub const AT_ONCE: u32 = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Words)]
 pub enum From {
   #[words(said = "pad", called = "CONSOLE_PAD")]
   Pad,
@@ -50,6 +51,15 @@ pub enum From {
   Touch,
   #[words(said = "keyboard someone plugged in", called = "CONSOLE_TYPING")]
   Typing,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Arrived {
+  pub from: From,
+  pub kind: EventType,
+  pub code: u16,
+  pub value: i32,
+  pub now: Seconds,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,11 +118,11 @@ pub enum Trigger {
 }
 
 pub fn pulled(value: i32, (low, high): (i32, i32)) -> Result<Trigger, Never> {
-  let span = f64::from(high.saturating_sub(low).max(1));
+  let span = f64::from(high.within_limits_subtract(low).max(1));
 
   Ok(
     match ::core::cmp::PartialOrd::partial_cmp(
-      &(f64::from(value.saturating_sub(low)) / span),
+      &(f64::from(value.within_limits_subtract(low)) / span),
       &(CARRY_HELD),
     ) {
       Some(::core::cmp::Ordering::Greater) => Trigger::Pressed,
@@ -256,19 +266,12 @@ impl Controller {
     self.let_go()
   }
 
-  pub fn saw(
-    &mut self,
-    from: From,
-    kind: EventType,
-    code: u16,
-    value: i32,
-    now: Seconds,
-  ) -> Result<Vec<Effect>, Never> {
-    match from {
-      From::Pad => self.on_pad(kind, code, value),
-      From::Keys => self.on_keys(kind, code, value),
-      From::Touch => self.on_touch(kind, code, value, now),
-      From::Typing => self.on_typing(kind, value),
+  pub fn saw(&mut self, seen: Arrived) -> Result<Vec<Effect>, Never> {
+    match seen.from {
+      From::Pad => self.on_pad(seen.kind, seen.code, seen.value),
+      From::Keys => self.on_keys(seen.kind, seen.code, seen.value),
+      From::Touch => self.on_touch(seen.kind, seen.code, seen.value, seen.now),
+      From::Typing => self.on_typing(seen.kind, seen.value),
     }
   }
 
@@ -307,22 +310,33 @@ impl Controller {
       Meant::None => Ok(Vec::new()),
     };
 
-    let Ok(rest) = match kind {
-      EventType::ABSOLUTE => self.on_axis(code, value),
-      EventType::KEY => {
-        let Ok(pad) = routing::button_of_pad(code);
-
-        match pad {
-          Some(button) => self.pressed(button, value),
-          None => self.on_trigger_button(code, value),
-        }
-      }
-      _ => Ok(Vec::new()),
-    };
+    let Ok(rest) = self.on_pad_kind(kind, code, value);
 
     done.extend(rest);
 
     Ok(done)
+  }
+
+  fn on_pad_kind(
+    &mut self,
+    kind: EventType,
+    code: u16,
+    value: i32,
+  ) -> Result<Vec<Effect>, Never> {
+    match kind {
+      EventType::ABSOLUTE => self.on_axis(code, value),
+      EventType::KEY => self.on_pad_key(code, value),
+      _ => Ok(Vec::new()),
+    }
+  }
+
+  fn on_pad_key(&mut self, code: u16, value: i32) -> Result<Vec<Effect>, Never> {
+    let Ok(pad) = routing::button_of_pad(code);
+
+    match pad {
+      Some(button) => self.pressed(button, value),
+      None => self.on_trigger_button(code, value),
+    }
   }
 
   fn classify(&self, kind: EventType, code: u16, value: i32) -> Result<Meant, Never> {
@@ -353,6 +367,10 @@ impl Controller {
       Hat::NotAnAxis => {}
     }
 
+    self.moved_trigger(code, value)
+  }
+
+  fn moved_trigger(&self, code: u16, value: i32) -> Result<Meant, Never> {
     let Ok(trigger) = trigger_of_axis(code);
     let trigger_motion = trigger.map(|_axis| {
       let Ok(pulled) = pulled(value, self.ranges.trigger);
@@ -364,10 +382,12 @@ impl Controller {
     });
 
     match trigger_motion {
-      Some(motion) => return Ok(motion),
-      None => {}
+      Some(motion) => Ok(motion),
+      None => self.moved_stick(value),
     }
+  }
 
+  fn moved_stick(&self, value: i32) -> Result<Meant, Never> {
     let Ok(pushed) = pushed(Thumbstick {
       value,
       range: self.ranges.thumbstick,
@@ -403,13 +423,19 @@ impl Controller {
       None => {}
     }
 
+    self.on_axis_rest(code, value)
+  }
+
+  fn on_axis_rest(&mut self, code: u16, value: i32) -> Result<Vec<Effect>, Never> {
     let Ok(hat) = routing::is_hat(code);
 
     match hat {
-      Hat::Axis => return self.on_hat(code, value),
-      Hat::NotAnAxis => {}
+      Hat::Axis => self.on_hat(code, value),
+      Hat::NotAnAxis => self.on_stick(code, value),
     }
+  }
 
+  fn on_stick(&mut self, code: u16, value: i32) -> Result<Vec<Effect>, Never> {
     let Ok(pushed) = pushed(Thumbstick {
       value,
       range: self.ranges.thumbstick,
@@ -440,29 +466,35 @@ impl Controller {
 
     let mut done = Vec::new();
 
-    let Ok(left) = routing::button_of_hat(code, was);
-
-    match left {
-      Some(button) => {
-        let Ok(pressed) = self.pressed(button, 0);
-
-        done.extend(pressed);
-      }
-      None => {}
-    }
-
-    let Ok(reached) = routing::button_of_hat(code, value);
-
-    match reached {
-      Some(button) => {
-        let Ok(pressed) = self.pressed(button, 1);
-
-        done.extend(pressed);
-      }
-      None => {}
-    }
+    let Ok(()) = self.hat_edge(code, was, ButtonPress::Up, &mut done);
+    let Ok(()) = self.hat_edge(code, value, ButtonPress::Down, &mut done);
 
     Ok(done)
+  }
+
+  fn hat_edge(
+    &mut self,
+    code: u16,
+    value: i32,
+    edge: ButtonPress,
+    done: &mut Vec<Effect>,
+  ) -> Result<(), Never> {
+    let Ok(named) = routing::button_of_hat(code, value);
+
+    match named {
+      Some(button) => {
+        let Ok(name) = spoken_for(button);
+        let Ok(pressed) = match edge {
+          ButtonPress::Down => self.press(name),
+          ButtonPress::Up => self.release(name),
+        };
+
+        done.extend(pressed);
+
+        Ok(())
+      }
+      None => Ok(()),
+    }
   }
 
   fn on_keys(&mut self, kind: EventType, code: u16, value: i32) -> Result<Vec<Effect>, Never> {
@@ -506,30 +538,43 @@ impl Controller {
     };
     let Ok(holding) = console_core_number_conversion::fitted::<_, u32>(self.holding.len());
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(holding), &(AT_ONCE)) {
-      Some(::core::cmp::Ordering::Less) => {
-        self.holding.push((button, action.clone()));
-
-        let Ok(repeats) = action.repeats();
-
-        match repeats {
-          RepeatMode::WhileHeld => {
-            self.repeat = Repeat::Pressed(Stepping {
-              button,
-              action: action.clone(),
-              until: Seconds(STEP_AFTER),
-              gap: Seconds(STEP_FIRST),
-            });
-          }
-          RepeatMode::Once => {}
-        }
-      }
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-    }
+    let Ok(()) = self.hold_press(button, action.clone(), holding);
 
     let Ok(acted) = buttons::acted(&action, ButtonPress::Down);
 
     Ok(acted.into_iter().collect())
+  }
+
+  fn hold_press(
+    &mut self,
+    button: &'static str,
+    action: MappedAction,
+    holding: u32,
+  ) -> Result<(), Never> {
+    match ::core::cmp::PartialOrd::partial_cmp(&(holding), &(AT_ONCE)) {
+      Some(::core::cmp::Ordering::Less) => self.hold_now(button, action),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(()),
+    }
+  }
+
+  fn hold_now(&mut self, button: &'static str, action: MappedAction) -> Result<(), Never> {
+    self.holding.push((button, action.clone()));
+
+    let Ok(repeats) = action.repeats();
+
+    match repeats {
+      RepeatMode::WhileHeld => {
+        self.repeat = Repeat::Pressed(Stepping {
+          button,
+          action,
+          until: Seconds(STEP_AFTER),
+          gap: Seconds(STEP_FIRST),
+        });
+
+        Ok(())
+      }
+      RepeatMode::Once => Ok(()),
+    }
   }
 
   fn release(&mut self, button: &'static str) -> Result<Vec<Effect>, Never> {
@@ -544,17 +589,25 @@ impl Controller {
       None => return Ok(Vec::new()),
     };
 
-    match &self.repeat {
-      Repeat::Pressed(held) => match Equality::from(held.button == button) {
-        Equality::Equal => self.repeat = Repeat::Idle,
-        Equality::Unequal => {}
-      },
-      Repeat::Idle => {}
-    };
+    let Ok(()) = self.stop_repeat(button);
 
     let Ok(acted) = buttons::acted(&action, ButtonPress::Up);
 
     Ok(acted.into_iter().collect())
+  }
+
+  fn stop_repeat(&mut self, button: &'static str) -> Result<(), Never> {
+    match &self.repeat {
+      Repeat::Pressed(held) => match Equality::from(held.button == button) {
+        Equality::Equal => {
+          self.repeat = Repeat::Idle;
+
+          Ok(())
+        }
+        Equality::Unequal => Ok(()),
+      },
+      Repeat::Idle => Ok(()),
+    }
   }
 
   fn held_buttons(&self) -> Result<Vec<&'static str>, Never> {
@@ -573,7 +626,7 @@ impl Controller {
     Ok(
       held
         .into_iter()
-        .filter_map(|(_, action)| {
+        .flat_map(|(_, action)| {
           let Ok(acted) = buttons::acted(&action, ButtonPress::Up);
 
           acted
@@ -589,38 +642,68 @@ impl Controller {
     value: i32,
     now: Seconds,
   ) -> Result<Vec<Effect>, Never> {
-    const TOUCHED: u16 = KeyCode::BTN_TOUCH.0;
-    const PRESSED: u16 = KeyCode::BTN_0.0;
-    const ACROSS: u16 = AbsoluteAxisCode::ABS_X.0;
-    const DOWN: u16 = AbsoluteAxisCode::ABS_Y.0;
+    let Ok(request) = touch_request(kind, code, value, now);
 
-    let request = match (kind, code) {
-      (EventType::KEY, TOUCHED) => {
-        let press = match value {
-          1 => ButtonPress::Down,
-          _ => ButtonPress::Up,
-        };
-
-        TouchRequest::Contact {
-          press,
-          observed: now,
-        }
-      }
-      (EventType::KEY, PRESSED) => TouchRequest::Button(value),
-      (EventType::ABSOLUTE, ACROSS) => TouchRequest::AxisSample {
-        axis: Axis::Sideways,
-        value,
-      },
-      (EventType::ABSOLUTE, DOWN) => TouchRequest::AxisSample {
-        axis: Axis::Down,
-        value,
-      },
-      _ => return Ok(Vec::new()),
-    };
-
-    self.finger.apply(request)
+    match request {
+      Some(request_2) => self.finger.apply(request_2),
+      None => Ok(Vec::new()),
+    }
   }
+}
 
+fn touch_request(
+  kind: EventType,
+  code: u16,
+  value: i32,
+  now: Seconds,
+) -> Result<Option<TouchRequest>, Never> {
+  const TOUCHED: u16 = KeyCode::BTN_TOUCH.0;
+  const PRESSED: u16 = KeyCode::BTN_0.0;
+  const ACROSS: u16 = AbsoluteAxisCode::ABS_X.0;
+  const DOWN: u16 = AbsoluteAxisCode::ABS_Y.0;
+
+  Ok(match (kind, code) {
+    (EventType::KEY, TOUCHED) => {
+      let press = match value {
+        1 => ButtonPress::Down,
+        _ => ButtonPress::Up,
+      };
+
+      Some(TouchRequest::Contact {
+        press,
+        observed: now,
+      })
+    }
+    (EventType::KEY, PRESSED) => Some(TouchRequest::Button(value)),
+    (EventType::ABSOLUTE, ACROSS) => Some(TouchRequest::AxisSample {
+      axis: Axis::Sideways,
+      value,
+    }),
+    (EventType::ABSOLUTE, DOWN) | _ => {
+      let Ok(rest) = touch_request_rest(kind, code, value);
+
+      rest
+    }
+  })
+}
+
+fn touch_request_rest(
+  kind: EventType,
+  code: u16,
+  value: i32,
+) -> Result<Option<TouchRequest>, Never> {
+  const DOWN: u16 = AbsoluteAxisCode::ABS_Y.0;
+
+  Ok(match (kind, code) {
+    (EventType::ABSOLUTE, DOWN) => Some(TouchRequest::AxisSample {
+      axis: Axis::Down,
+      value,
+    }),
+    _ => None,
+  })
+}
+
+impl Controller {
   pub fn tick(&mut self, seconds: Seconds) -> Result<Vec<Effect>, Never> {
     let Ok(mut done) = self.tick_repeat(seconds);
     let by = Point {
@@ -707,6 +790,7 @@ mod tests {
   use super::*;
   use crate::effect::Output;
   use crate::effect::Payload;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_number_conversion::{fitted, toward_zero_u32};
   use console_input_event_devices::RelativeAxisCode;
 
@@ -734,22 +818,40 @@ mod tests {
   }
 
   fn pressed(held: &mut Controller, from: From, code: KeyCode) -> Result<Vec<Effect>, Never> {
-    let Ok(down) = held.saw(from, EventType::KEY, code.0, 1, THEN);
-    let Ok(_) = held.saw(from, EventType::KEY, code.0, 0, THEN);
+    let Ok(down) = held.saw(Arrived {
+      from: from,
+      kind: EventType::KEY,
+      code: code.0,
+      value: 1,
+      now: THEN,
+    });
+    let Ok(_) = held.saw(Arrived {
+      from: from,
+      kind: EventType::KEY,
+      code: code.0,
+      value: 0,
+      now: THEN,
+    });
 
     Ok(down)
   }
 
   fn brighter(held: &mut Controller) -> Result<Vec<Effect>, Never> {
-    let Ok(_) = held.saw(From::Pad, EventType::KEY, KeyCode::BTN_TL2.0, 1, THEN);
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_TL2.0,
+      value: 1,
+      now: THEN,
+    });
 
-    held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_HAT0X.0,
-      1,
-      THEN,
-    )
+    held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_HAT0X.0,
+      value: 1,
+      now: THEN,
+    })
   }
 
   fn ticked(held: &mut Controller, seconds: Seconds) -> Result<u32, Never> {
@@ -761,7 +863,7 @@ mod tests {
       let Ok(turned) = held.tick(Seconds(POLL));
       let Ok(these) = fitted::<_, u32>(turned.len());
 
-      steps = steps.saturating_add(these);
+      steps = steps.within_limits_add(these);
     }
 
     Ok(steps)
@@ -805,13 +907,13 @@ mod tests {
 
     assert_eq!(stepped.len(), 1);
 
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_HAT0X.0,
-      0,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_HAT0X.0,
+      value: 0,
+      now: THEN,
+    });
 
     assert_eq!(
       ticked(&mut held, Seconds(3.0)),
@@ -826,7 +928,13 @@ mod tests {
     let Ok(launched) = launcher();
 
     assert_eq!(
-      held.saw(From::Keys, EventType::KEY, KeyCode::KEY_F13.0, 1, THEN),
+      held.saw(Arrived {
+        from: From::Keys,
+        kind: EventType::KEY,
+        code: KeyCode::KEY_F13.0,
+        value: 1,
+        now: THEN,
+      }),
       Ok(vec![launched])
     );
     assert_eq!(
@@ -876,11 +984,23 @@ mod tests {
     let Ok(launched) = launcher();
 
     assert_eq!(
-      held.saw(From::Keys, EventType::KEY, KeyCode::KEY_F13.0, 1, THEN),
+      held.saw(Arrived {
+        from: From::Keys,
+        kind: EventType::KEY,
+        code: KeyCode::KEY_F13.0,
+        value: 1,
+        now: THEN,
+      }),
       Ok(vec![launched])
     );
     assert_eq!(
-      held.saw(From::Keys, EventType::KEY, KeyCode::KEY_F13.0, 0, THEN),
+      held.saw(Arrived {
+        from: From::Keys,
+        kind: EventType::KEY,
+        code: KeyCode::KEY_F13.0,
+        value: 0,
+        now: THEN,
+      }),
       Ok(Vec::new())
     );
   }
@@ -892,11 +1012,23 @@ mod tests {
     let Ok(released) = key(KeyCode::BTN_LEFT, 0);
 
     assert_eq!(
-      held.saw(From::Pad, EventType::KEY, KeyCode::BTN_SOUTH.0, 1, THEN),
+      held.saw(Arrived {
+        from: From::Pad,
+        kind: EventType::KEY,
+        code: KeyCode::BTN_SOUTH.0,
+        value: 1,
+        now: THEN,
+      }),
       Ok(vec![clicked])
     );
     assert_eq!(
-      held.saw(From::Pad, EventType::KEY, KeyCode::BTN_SOUTH.0, 0, THEN),
+      held.saw(Arrived {
+        from: From::Pad,
+        kind: EventType::KEY,
+        code: KeyCode::BTN_SOUTH.0,
+        value: 0,
+        now: THEN,
+      }),
       Ok(vec![released])
     );
   }
@@ -910,33 +1042,33 @@ mod tests {
     let Ok(down_released) = key(KeyCode::KEY_DOWN, 0);
 
     assert_eq!(
-      held.saw(
-        From::Pad,
-        EventType::ABSOLUTE,
-        AbsoluteAxisCode::ABS_HAT0Y.0,
-        -1,
-        THEN
-      ),
+      held.saw(Arrived {
+        from: From::Pad,
+        kind: EventType::ABSOLUTE,
+        code: AbsoluteAxisCode::ABS_HAT0Y.0,
+        value: -1,
+        now: THEN,
+      }),
       Ok(vec![up])
     );
     assert_eq!(
-      held.saw(
-        From::Pad,
-        EventType::ABSOLUTE,
-        AbsoluteAxisCode::ABS_HAT0Y.0,
-        1,
-        THEN
-      ),
+      held.saw(Arrived {
+        from: From::Pad,
+        kind: EventType::ABSOLUTE,
+        code: AbsoluteAxisCode::ABS_HAT0Y.0,
+        value: 1,
+        now: THEN,
+      }),
       Ok(vec![up_released, down])
     );
     assert_eq!(
-      held.saw(
-        From::Pad,
-        EventType::ABSOLUTE,
-        AbsoluteAxisCode::ABS_HAT0Y.0,
-        0,
-        THEN
-      ),
+      held.saw(Arrived {
+        from: From::Pad,
+        kind: EventType::ABSOLUTE,
+        code: AbsoluteAxisCode::ABS_HAT0Y.0,
+        value: 0,
+        now: THEN,
+      }),
       Ok(vec![down_released])
     );
   }
@@ -944,7 +1076,13 @@ mod tests {
   #[test]
   fn standing_down_lets_go_of_a_button_whose_release_will_never_arrive() {
     let Ok(mut held) = controller();
-    let Ok(down) = held.saw(From::Keys, EventType::KEY, KeyCode::KEY_F22.0, 1, THEN);
+    let Ok(down) = held.saw(Arrived {
+      from: From::Keys,
+      kind: EventType::KEY,
+      code: KeyCode::KEY_F22.0,
+      value: 1,
+      now: THEN,
+    });
 
     assert!(
       !down.is_empty(),
@@ -956,13 +1094,13 @@ mod tests {
 
     assert!(again.is_empty(), "coming back is not a release of its own");
     assert_eq!(
-      held.saw(
-        From::Keys,
-        EventType::KEY,
-        KeyCode::KEY_F22.0,
-        1,
-        Seconds(2000.0)
-      ),
+      held.saw(Arrived {
+        from: From::Keys,
+        kind: EventType::KEY,
+        code: KeyCode::KEY_F22.0,
+        value: 1,
+        now: Seconds(2000.0),
+      }),
       Ok(down),
       "X was still held from last time, so the press that puts the keyboard back does nothing"
     );
@@ -971,7 +1109,13 @@ mod tests {
   #[test]
   fn a_button_held_across_a_menu_opening_stays_held() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(From::Pad, EventType::KEY, KeyCode::BTN_SOUTH.0, 1, THEN);
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_SOUTH.0,
+      value: 1,
+      now: THEN,
+    });
 
     assert_eq!(
       held.now_in(Mode::Tabs),
@@ -983,12 +1127,24 @@ mod tests {
   #[test]
   fn a_button_is_let_go_of_by_the_job_that_took_it() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(From::Pad, EventType::KEY, KeyCode::BTN_SOUTH.0, 1, THEN);
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_SOUTH.0,
+      value: 1,
+      now: THEN,
+    });
     let Ok(_) = held.now_in(Mode::Tabs);
     let Ok(released) = key(KeyCode::BTN_LEFT, 0);
 
     assert_eq!(
-      held.saw(From::Pad, EventType::KEY, KeyCode::BTN_SOUTH.0, 0, THEN),
+      held.saw(Arrived {
+        from: From::Pad,
+        kind: EventType::KEY,
+        code: KeyCode::BTN_SOUTH.0,
+        value: 0,
+        now: THEN,
+      }),
       Ok(vec![released]),
       "not Enter"
     );
@@ -997,7 +1153,13 @@ mod tests {
   #[test]
   fn a_pad_that_went_away_lets_go_of_what_was_held() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(From::Pad, EventType::KEY, KeyCode::BTN_SOUTH.0, 1, THEN);
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_SOUTH.0,
+      value: 1,
+      now: THEN,
+    });
     let Ok(released) = key(KeyCode::BTN_LEFT, 0);
 
     assert_eq!(held.pad_went(), Ok(vec![released]));
@@ -1018,7 +1180,13 @@ mod tests {
       Ok(vec![moved])
     );
 
-    let Ok(_) = held.saw(From::Pad, EventType::KEY, KeyCode::BTN_TL2.0, 1, THEN);
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_TL2.0,
+      value: 1,
+      now: THEN,
+    });
 
     assert_eq!(held.pulled.l2, Trigger::Pressed);
     assert_eq!(
@@ -1027,7 +1195,13 @@ mod tests {
       "l2 is the workspaces, from anywhere"
     );
 
-    let Ok(_) = held.saw(From::Pad, EventType::KEY, KeyCode::BTN_TR2.0, 1, THEN);
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_TR2.0,
+      value: 1,
+      now: THEN,
+    });
 
     assert_eq!(held.pulled.r2, Trigger::Pressed);
     assert_eq!(
@@ -1039,33 +1213,33 @@ mod tests {
   #[test]
   fn pulling_l2_past_halfway_is_holding_it() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_Z.0,
-      400,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_Z.0,
+      value: 400,
+      now: THEN,
+    });
 
     assert_eq!(held.pulled.l2, Trigger::Loose, "not far enough");
 
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_Z.0,
-      900,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_Z.0,
+      value: 900,
+      now: THEN,
+    });
 
     assert_eq!(held.pulled.l2, Trigger::Pressed);
 
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_RZ.0,
-      900,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_RZ.0,
+      value: 900,
+      now: THEN,
+    });
 
     assert_eq!(held.pulled.r2, Trigger::Pressed);
   }
@@ -1073,13 +1247,13 @@ mod tests {
   #[test]
   fn the_right_stick_turns_the_wheel_and_the_left_one_does_not() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_Y.0,
-      -32767,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_Y.0,
+      value: -32767,
+      now: THEN,
+    });
 
     assert_eq!(
       held.tick(Seconds(1.0)),
@@ -1087,13 +1261,13 @@ mod tests {
       "the left stick is not a wheel"
     );
 
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_RY.0,
-      -32767,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_RY.0,
+      value: -32767,
+      now: THEN,
+    });
     let Ok(turned) = held.tick(Seconds(1.0));
     let Ok(wanted) = toward_zero_u32(crate::scroll::MAX_HZ);
     let notches = match turned.as_slice() {
@@ -1115,13 +1289,13 @@ mod tests {
   #[test]
   fn a_pad_that_went_away_stops_the_wheel() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_RY.0,
-      -32767,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_RY.0,
+      value: -32767,
+      now: THEN,
+    });
     let Ok(_) = held.pad_went();
 
     assert_eq!(held.tick(Seconds(1.0)), Ok(Vec::new()));
@@ -1130,14 +1304,20 @@ mod tests {
   #[test]
   fn a_tap_on_the_touchpad_is_a_click() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(From::Touch, EventType::KEY, KeyCode::BTN_TOUCH.0, 1, THEN);
-    let Ok(clicked) = held.saw(
-      From::Touch,
-      EventType::KEY,
-      KeyCode::BTN_TOUCH.0,
-      0,
-      Seconds(1000.05),
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Touch,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_TOUCH.0,
+      value: 1,
+      now: THEN,
+    });
+    let Ok(clicked) = held.saw(Arrived {
+      from: From::Touch,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_TOUCH.0,
+      value: 0,
+      now: Seconds(1000.05),
+    });
 
     assert_eq!(clicked.len(), 2, "down and up");
   }
@@ -1145,17 +1325,23 @@ mod tests {
   #[test]
   fn a_finger_on_the_pad_is_read_at_the_pads_own_pace() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(From::Touch, EventType::KEY, KeyCode::BTN_TOUCH.0, 1, THEN);
+    let Ok(_) = held.saw(Arrived {
+      from: From::Touch,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_TOUCH.0,
+      value: 1,
+      now: THEN,
+    });
 
     assert_eq!(held.wake(), Ok(Wake::Within(crate::touch::POLL)));
 
-    let Ok(_) = held.saw(
-      From::Touch,
-      EventType::KEY,
-      KeyCode::BTN_TOUCH.0,
-      0,
-      Seconds(1000.5),
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Touch,
+      kind: EventType::KEY,
+      code: KeyCode::BTN_TOUCH.0,
+      value: 0,
+      now: Seconds(1000.5),
+    });
 
     assert_eq!(
       held.wake(),
@@ -1171,13 +1357,13 @@ mod tests {
     assert_eq!(held.wake(), Ok(Wake::OnInput));
 
     let Ok(_) = pressed(&mut held, From::Pad, KeyCode::BTN_SOUTH);
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_RX.0,
-      12,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_RX.0,
+      value: 12,
+      now: THEN,
+    });
 
     assert_eq!(
       held.wake(),
@@ -1189,23 +1375,23 @@ mod tests {
   #[test]
   fn a_stick_pushed_is_looked_at_until_it_is_let_go() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_RY.0,
-      -32767,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_RY.0,
+      value: -32767,
+      now: THEN,
+    });
 
     assert_eq!(held.wake(), Ok(Wake::Within(POLL)));
 
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_RY.0,
-      0,
-      Seconds(1000.5),
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_RY.0,
+      value: 0,
+      now: Seconds(1000.5),
+    });
 
     assert_eq!(held.wake(), Ok(Wake::OnInput));
   }
@@ -1217,13 +1403,13 @@ mod tests {
 
     assert_eq!(held.wake(), Ok(Wake::Within(POLL)));
 
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_HAT0X.0,
-      0,
-      Seconds(1000.5),
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_HAT0X.0,
+      value: 0,
+      now: Seconds(1000.5),
+    });
 
     assert_eq!(held.wake(), Ok(Wake::OnInput));
   }
@@ -1250,11 +1436,23 @@ mod tests {
     let Ok(mut held) = controller();
 
     assert_eq!(
-      held.saw(From::Typing, EventType::KEY, KeyCode::KEY_I.0, 1, THEN),
+      held.saw(Arrived {
+        from: From::Typing,
+        kind: EventType::KEY,
+        code: KeyCode::KEY_I.0,
+        value: 1,
+        now: THEN,
+      }),
       Ok(vec![Effect::Using(Input::Keyboard)])
     );
     assert_eq!(
-      held.saw(From::Typing, EventType::KEY, KeyCode::KEY_J.0, 1, THEN),
+      held.saw(Arrived {
+        from: From::Typing,
+        kind: EventType::KEY,
+        code: KeyCode::KEY_J.0,
+        value: 1,
+        now: THEN,
+      }),
       Ok(Vec::new()),
       "the input it was already on is not said twice"
     );
@@ -1271,7 +1469,13 @@ mod tests {
   #[test]
   fn a_key_on_a_keyboard_someone_plugged_in_does_nothing_else_at_all() {
     let Ok(mut held) = controller();
-    let Ok(typed) = held.saw(From::Typing, EventType::KEY, KeyCode::KEY_I.0, 1, THEN);
+    let Ok(typed) = held.saw(Arrived {
+      from: From::Typing,
+      kind: EventType::KEY,
+      code: KeyCode::KEY_I.0,
+      value: 1,
+      now: THEN,
+    });
 
     assert!(
       !typed
@@ -1280,7 +1484,13 @@ mod tests {
       "the compositor carries a key, and the daemon acting on one too is it happening twice"
     );
     assert_eq!(
-      held.saw(From::Typing, EventType::KEY, KeyCode::KEY_I.0, 0, THEN),
+      held.saw(Arrived {
+        from: From::Typing,
+        kind: EventType::KEY,
+        code: KeyCode::KEY_I.0,
+        value: 0,
+        now: THEN,
+      }),
       Ok(Vec::new()),
       "a key let go says nothing"
     );
@@ -1292,35 +1502,35 @@ mod tests {
     let Ok(()) = held.using(Input::Keyboard);
 
     assert_eq!(
-      held.saw(
-        From::Pad,
-        EventType::ABSOLUTE,
-        AbsoluteAxisCode::ABS_RX.0,
-        12,
-        THEN
-      ),
+      held.saw(Arrived {
+        from: From::Pad,
+        kind: EventType::ABSOLUTE,
+        code: AbsoluteAxisCode::ABS_RX.0,
+        value: 12,
+        now: THEN,
+      }),
       Ok(Vec::new()),
       "a stick resting on its center is no one using anything"
     );
     assert_eq!(
-      held.saw(
-        From::Pad,
-        EventType::ABSOLUTE,
-        AbsoluteAxisCode::ABS_Z.0,
-        3,
-        THEN
-      ),
+      held.saw(Arrived {
+        from: From::Pad,
+        kind: EventType::ABSOLUTE,
+        code: AbsoluteAxisCode::ABS_Z.0,
+        value: 3,
+        now: THEN,
+      }),
       Ok(Vec::new()),
       "a trigger a few units off zero is a finger lying on it"
     );
 
-    let Ok(moved) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_RX.0,
-      32767,
-      THEN,
-    );
+    let Ok(moved) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_RX.0,
+      value: 32767,
+      now: THEN,
+    });
 
     assert_eq!(
       moved.first(),
@@ -1334,7 +1544,13 @@ mod tests {
     let Ok(mut held) = fresh();
 
     assert_eq!(
-      held.saw(From::Typing, EventType::KEY, KeyCode::KEY_I.0, 1, THEN),
+      held.saw(Arrived {
+        from: From::Typing,
+        kind: EventType::KEY,
+        code: KeyCode::KEY_I.0,
+        value: 1,
+        now: THEN,
+      }),
       Ok(vec![Effect::Using(Input::Keyboard)]),
       "a daemon that was told nothing says what the first press was"
     );
@@ -1343,13 +1559,13 @@ mod tests {
   #[test]
   fn what_comes_out_is_movement_on_one_device() {
     let Ok(mut held) = controller();
-    let Ok(_) = held.saw(
-      From::Pad,
-      EventType::ABSOLUTE,
-      AbsoluteAxisCode::ABS_RX.0,
-      32767,
-      THEN,
-    );
+    let Ok(_) = held.saw(Arrived {
+      from: From::Pad,
+      kind: EventType::ABSOLUTE,
+      code: AbsoluteAxisCode::ABS_RX.0,
+      value: 32767,
+      now: THEN,
+    });
     let Ok(turned) = held.tick(Seconds(1.0));
     let Ok(notch) = Output::relative(RelativeAxisCode::REL_HWHEEL.0, 1);
     let notches = match turned.first() {

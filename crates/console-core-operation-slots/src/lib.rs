@@ -130,6 +130,7 @@ impl LatestOperation {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::{InsertError, LatestOperation, OperationSlot, ReplyStatus, SlotEntry};
 
   #[test]
@@ -148,7 +149,7 @@ mod tests {
 
   #[test]
   fn an_exhausted_replacement_also_revokes_the_previous_reply() {
-    let Ok(slot) = OperationSlot::vacant((), u64::MAX.saturating_sub(1));
+    let Ok(slot) = OperationSlot::vacant((), u64::MAX.within_limits_subtract(1));
     let mut pending = LatestOperation(slot);
     assert_eq!(pending.begin(), Ok(u64::MAX));
     assert_eq!(pending.begin(), Err(InsertError::Exhausted));
@@ -157,10 +158,10 @@ mod tests {
 
   #[test]
   fn an_exhausted_generation_cannot_revive_an_old_key() {
-    let Ok(mut slot) = OperationSlot::vacant((), u64::MAX.saturating_sub(1));
+    let Ok(mut slot) = OperationSlot::vacant((), u64::MAX.within_limits_subtract(1));
     assert_eq!(slot.insert_with(|_| 42), Ok(u64::MAX));
     assert_eq!(slot.insert_with(|_| 0), Err(InsertError::Occupied));
-    assert_eq!(slot.remove(u64::MAX.saturating_sub(1), ()), Ok(None));
+    assert_eq!(slot.remove(u64::MAX.within_limits_subtract(1), ()), Ok(None));
     assert_eq!(slot.remove(u64::MAX, ()), Ok(Some(42)));
     assert_eq!(slot.insert_with(|_| 0), Err(InsertError::Exhausted));
     assert_eq!(slot.entry(), Ok(SlotEntry::Vacant(&())));

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(any(
     test,
     feature = "editor-facts",
@@ -229,7 +230,7 @@ impl StatementArena {
                 })?;
         }
 
-        self.construction_steps = self.construction_steps.saturating_add(1);
+        self.construction_steps = self.construction_steps.within_limits_add(1);
         Ok(())
     }
 
@@ -331,6 +332,7 @@ impl<'a> Iterator for StatementWalk<'a> {
 
 #[cfg(all(test, any(feature = "diagram-flowchart", feature = "diagram-swimlane")))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::{MermaidConfig, OperationControl, SemanticMetadata};
 
@@ -427,7 +429,7 @@ mod tests {
             statements
                 .records
                 .iter()
-                .filter(|record| matches!(record.statement, Stmt::Subgraph(_)))
+                .reject(|record| !matches!(record.statement, Stmt::Subgraph(_)))
                 .count(),
             127
         );

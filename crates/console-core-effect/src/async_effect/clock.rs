@@ -1,6 +1,7 @@
 //! Runtime timers share deadlines and use the same registration for live and test time.
 
-use console_core_time::Duration;
+use console_core_iteration::reject::*;
+use console_core_time::{Duration, DurationArithmetic};
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
@@ -42,7 +43,24 @@ pub(super) struct Timers {
 )]
 pub struct TestClock(Arc<(Mutex<Timers>, Condvar)>);
 
+impl Timers {
+  fn next_deadline(&self) -> Result<Option<Duration>, Never> {
+    Ok(
+      self
+        .sleepers
+        .iter()
+        .reject(|timer| timer.waker.strong_count() == 0)
+        .map(|timer| timer.deadline)
+        .min(),
+    )
+  }
+}
+
 impl TestClock {
+  pub(super) fn next_deadline(&self) -> Result<Option<Duration>, Never> {
+    self.0.0.lock().next_deadline()
+  }
+
   #[must_use]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
@@ -65,7 +83,7 @@ impl TestClock {
   pub fn adjust(&self, by: Duration) {
     let elapsed: Vec<_> = {
       let mut timers = self.0.0.lock();
-      timers.now = timers.now.saturating_add(by);
+      timers.now = timers.now.within_limits_add(by);
       let now = timers.now;
 
       timers
@@ -89,7 +107,7 @@ impl TestClock {
       state
         .sleepers
         .iter()
-        .filter(|timer| timer.waker.strong_count() > 0)
+        .reject(|timer| timer.waker.strong_count() == 0)
         .count(),
     ) {
       Ok(registered) => registered < count,
@@ -152,7 +170,7 @@ impl Clock {
   pub(super) fn sleep(self, gap: Duration) -> Result<Sleep, Never> {
     let Ok(now) = self.elapsed();
 
-    self.sleep_until(now.saturating_add(gap))
+    self.sleep_until(now.within_limits_add(gap))
   }
 
   pub(super) fn sleep_until(self, deadline: Duration) -> Result<Sleep, Never> {
@@ -170,17 +188,36 @@ impl Clock {
     })
   }
 
+  fn now_locked(&self, timers: &Timers) -> Result<Duration, Never> {
+    match self {
+      Self::Live(clock, _) => crate::Clock::elapsed(clock),
+      Self::Test(_) => Ok(timers.now),
+    }
+  }
+
+  fn register(&self, timers: &mut Timers, timer: Timer) -> Result<(), Never> {
+    timers
+      .sleepers
+      .retain(|entry| entry.waker.strong_count() > 0);
+    timers.sleepers.push(timer);
+
+    match self {
+      Self::Test(test) => test.0.1.notify_all(),
+      Self::Live(_, _) => {}
+    }
+
+    Ok(())
+  }
+
+  fn next_deadline(&self) -> Result<Option<Duration>, Never> {
+    match self {
+      Self::Live(_, timers) => timers.lock().next_deadline(),
+      Self::Test(_) => Ok(None),
+    }
+  }
+
   pub(super) fn park(&self) -> Result<(), Never> {
-    let deadline = match self {
-      Self::Live(_, timers) => timers
-        .lock()
-        .sleepers
-        .iter()
-        .filter(|timer| timer.waker.strong_count() > 0)
-        .map(|timer| timer.deadline)
-        .min(),
-      Self::Test(_) => None,
-    };
+    let Ok(deadline) = self.next_deadline();
 
     match deadline {
       Some(at) => {
@@ -258,13 +295,7 @@ impl Future for Sleep {
     let Ok(registration) = sleep.registration.update(cx.waker());
     let Ok(registry) = sleep.clock.timers();
     let mut timers = registry.lock();
-    let now = match &sleep.clock {
-      Clock::Live(clock, _) => {
-        let Ok(elapsed) = crate::Clock::elapsed(clock);
-        elapsed
-      }
-      Clock::Test(_) => timers.now,
-    };
+    let Ok(now) = sleep.clock.now_locked(&timers);
 
     match sleep.deadline.cmp(&now) {
       core::cmp::Ordering::Less | core::cmp::Ordering::Equal => return Poll::Ready(()),
@@ -273,18 +304,11 @@ impl Future for Sleep {
 
     match registration {
       Some(waker) => {
-        timers
-          .sleepers
-          .retain(|timer| timer.waker.strong_count() > 0);
-        timers.sleepers.push(Timer {
+        let timer = Timer {
           deadline: sleep.deadline,
           waker,
-        });
-
-        match &sleep.clock {
-          Clock::Test(test) => test.0.1.notify_all(),
-          Clock::Live(_, _) => {}
-        }
+        };
+        let Ok(()) = sleep.clock.register(&mut timers, timer);
       }
       None => {}
     }

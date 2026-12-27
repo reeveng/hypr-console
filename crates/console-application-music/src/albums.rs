@@ -126,7 +126,7 @@ impl From<bool> for ReleaseIdPart {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_music_service::tags::{self, Tags};
+  use console_music_playback::tags::{self, Tags};
 
   #[test]
   fn compilation_tracks_follow_disc_and_track_numbers() {

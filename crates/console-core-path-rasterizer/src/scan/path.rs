@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::ops::Range;
@@ -7,7 +9,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
 use console_core_paths::NoStdFloat;
-use console_core_paths::SaturateCast;
+use console_core_paths::WithinLimitsConvert;
 
 use crate::blitter::SpanBlitter;
 use crate::edge::{Edge, LineEdge};
@@ -48,10 +50,10 @@ fn conservative_round_to_int(src: &FloatRectangle) -> Result<Option<IntRect>, Ne
   let Ok(bottom) = src.bottom();
 
   IntRect::from_ltrb(
-    i32::saturate_from((f64::from(left) - bias).ceil()),
-    i32::saturate_from((f64::from(top) - bias).ceil()),
-    i32::saturate_from((f64::from(right) + bias).floor()),
-    i32::saturate_from((f64::from(bottom) + bias).floor()),
+    i32::within_limits_from((f64::from(left) - bias).ceil()),
+    i32::within_limits_from((f64::from(top) - bias).ceil()),
+    i32::within_limits_from((f64::from(right) + bias).floor()),
+    i32::within_limits_from((f64::from(bottom) + bias).floor()),
   )
 }
 
@@ -107,7 +109,7 @@ pub(super) fn fill_path_impl(
     }
   };
   let row_range = match (u32::try_from(first), u32::try_from(stop)) {
-    (Ok(start), Ok(end)) => start..end.max(start.saturating_add(1)),
+    (Ok(start), Ok(end)) => start..end.max(start.within_limits_add(1)),
     (Err(_negative_start), _) => return Ok(()),
     (_, Err(_negative_stop)) => return Ok(()),
   };
@@ -126,7 +128,7 @@ pub(super) fn fill_path_impl(
 
     match pending {
       Some(next) => {
-        let Ok(row_number) = fitted::<u32, i32>(row.saturating_add(1));
+        let Ok(row_number) = fitted::<u32, i32>(row.within_limits_add(1));
         let Ok(()) = edges_2.activate(next, row_number);
       }
       None => break,
@@ -211,8 +213,8 @@ impl ScanEdges {
 
     for edge in &mut slots {
       edge.prev = Some(previous);
-      edge.next = Some(previous.saturating_add(2));
-      previous = previous.saturating_add(1);
+      edge.next = Some(previous.within_limits_add(2));
+      previous = previous.within_limits_add(1);
     }
 
     slots.insert(
@@ -432,7 +434,7 @@ impl ScanEdges {
 
     for _ in 0..capacity {
       let Ok(found_2) = self.edge(incoming);
-      let waiting = match found_2.filter(|edge_2| edge_2.first_y == row) {
+      let waiting = match found_2.reject(|edge_2| edge_2.first_y != row) {
         Some(waiting) => waiting,
         None => break,
       };

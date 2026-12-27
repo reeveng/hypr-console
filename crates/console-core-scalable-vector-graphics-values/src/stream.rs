@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::{End, Error, IsCurrByteEqAnswer, PrefixMatch};
 use alloc::borrow::ToOwned;
 use alloc::vec;
@@ -52,7 +53,7 @@ impl<'a> Stream<'a> {
         .count(),
     );
 
-    Ok(position.saturating_add(1))
+    Ok(position.within_limits_add(1))
   }
 
   #[inline]
@@ -63,7 +64,7 @@ impl<'a> Stream<'a> {
   pub(crate) fn remaining(&self) -> Result<u64, Never> {
     let Ok(last) = self.last();
 
-    Ok(last.saturating_sub(self.pos))
+    Ok(last.within_limits_subtract(self.pos))
   }
 
   #[inline]
@@ -115,7 +116,7 @@ impl<'a> Stream<'a> {
 
   #[inline]
   pub fn next_byte(&self) -> Result<u8, Error> {
-    let Ok(native) = index(self.pos.saturating_add(1));
+    let Ok(native) = index(self.pos.within_limits_add(1));
 
     self
       .text
@@ -128,7 +129,7 @@ impl<'a> Stream<'a> {
   #[inline]
   pub fn advance(&mut self, count: u64) -> Result<(), Never> {
     let Ok(last) = self.last();
-    self.pos = self.pos.saturating_add(count).min(last);
+    self.pos = self.pos.within_limits_add(count).min(last);
 
     Ok(())
   }

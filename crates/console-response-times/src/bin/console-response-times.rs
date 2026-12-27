@@ -18,6 +18,7 @@
 //! program that stops answering. `WINDOW` is the default and `--all` is there
 //! for whoever wants the year and has the memory for it.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::BufReader;
@@ -137,7 +138,7 @@ fn main() -> ExitCode {
 
   let entries: Vec<line::Entry> = kept
     .iter()
-    .filter_map(|said| {
+    .flat_map(|said| {
       let Ok(entry) = line::read(said);
 
       entry
@@ -227,7 +228,7 @@ fn read_lines(store: File, window: Option<u32>) -> Result<(VecDeque<String>, u64
       Err(_the_read_failed) => continue,
     };
 
-    whole = whole.saturating_add(1);
+    whole = whole.within_limits_add(1);
     kept.push_back(said_3);
 
     match window {

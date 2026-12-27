@@ -7,6 +7,7 @@ license.workspace = true
 description = "The book catalog and the paths used to keep books and notes."
 
 [dependencies]
+console-core-iteration.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-file-names.workspace = true
 console-core-never.workspace = true

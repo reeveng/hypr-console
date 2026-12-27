@@ -10,4 +10,5 @@
 pub mod reached;
 pub mod ready;
 pub mod rules;
+pub mod solutions;
 pub mod task;

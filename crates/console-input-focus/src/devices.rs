@@ -6,15 +6,16 @@
 //! device than the daemon reads, which is the fault this crate exists to stop,
 //! arrived at from inside.
 
-use std::collections::BTreeMap;
+use console_core_iteration::reject::*;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, BorrowedFd};
 
 use console_core_never::Never;
 use console_core_words::Words;
 use console_input_event_devices::{AbsoluteAxisCode, InputEvent};
 use console_input_gamepad::finding::{self, DeviceInfo};
-use console_operating_system_linux::input::Device;
-use console_operating_system_linux::input::{LocalInput, run_shared};
+use console_operating_system::input::Device;
+use console_operating_system::input::{LocalInput, run_shared};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
 pub enum DeviceKind {
@@ -31,10 +32,22 @@ pub enum DeviceKind {
 impl DeviceKind {
   fn among(self, said: &[DeviceInfo]) -> Result<Vec<&DeviceInfo>, Never> {
     let one = match self {
-      DeviceKind::Pad => finding::gamepad(said)?,
-      DeviceKind::Keys => finding::keyboard(said)?,
+      DeviceKind::Pad => {
+        let Ok(found) = finding::gamepad(said);
+
+        found
+      }
+      DeviceKind::Keys => {
+        let Ok(found) = finding::keyboard(said);
+
+        found
+      }
       DeviceKind::Typing => return finding::keyboards(said),
-      DeviceKind::Touch => finding::touchpad(said)?,
+      DeviceKind::Touch => {
+        let Ok(found) = finding::touchpad(said);
+
+        found
+      }
     };
 
     Ok(one.into_iter().collect())
@@ -93,6 +106,45 @@ impl From<bool> for Selection {
   }
 }
 
+fn index_wanted(
+  wanted: &[DeviceKind],
+  said: &[DeviceInfo],
+) -> Result<BTreeMap<String, DeviceKind>, Never> {
+  let mut found: BTreeMap<String, DeviceKind> = BTreeMap::new();
+
+  for which in wanted {
+    let Ok(among) = which.among(said);
+
+    for says in among {
+      let _ = found.entry(says.path.clone()).or_insert(*which);
+    }
+  }
+
+  Ok(found)
+}
+
+fn hold_found(
+  seen: Vec<(String, Device)>,
+  found: &BTreeMap<String, DeviceKind>,
+) -> Result<Vec<Claimed>, ClaimError> {
+  let mut held = Vec::new();
+
+  for (path, device) in seen {
+    let asked = found.get(&path).copied();
+
+    let which = match asked {
+      Some(which) => which,
+      None => continue,
+    };
+
+    let taken = take(path, which, device)?;
+
+    held.push(taken);
+  }
+
+  Ok(held)
+}
+
 impl Claim {
   pub fn of(wanted: &[DeviceKind]) -> Result<Claim, ClaimError> {
     let Ok(every) = LocalInput::run(Device::every());
@@ -108,35 +160,14 @@ impl Claim {
         says
       })
       .collect();
-    let mut found: BTreeMap<String, DeviceKind> = BTreeMap::new();
-
-    for which in wanted {
-      let Ok(among) = which.among(&said);
-
-      for says in among {
-        let _ = found.entry(says.path.clone()).or_insert(*which);
-      }
-    }
+    let Ok(found) = index_wanted(wanted, &said);
 
     match Selection::from(!found.is_empty()) {
       Selection::Absent => return Err(ClaimError::NothingToTake),
       Selection::Found => {}
     }
 
-    let mut held = Vec::new();
-
-    for (path, device) in seen {
-      let asked = found.get(&path).copied();
-
-      let which = match asked {
-        Some(which) => which,
-        None => continue,
-      };
-
-      let taken = take(path, which, device)?;
-
-      held.push(taken);
-    }
+    let held = hold_found(seen, &found)?;
 
     Ok(Claim { held })
   }
@@ -158,7 +189,7 @@ impl Claim {
   pub fn spans(&self, which: DeviceKind) -> Result<Spans, ClaimError> {
     let mut spans = Spans::new();
 
-    for taken in self.held.iter().filter(|taken| taken.which == which) {
+    for taken in self.held.iter().reject(|taken| taken.which != which) {
       let told = match run_shared(Device::absolute(), &taken.device) {
         Ok(told) => told,
         Err(fault) => {
@@ -185,7 +216,7 @@ impl Claim {
     let mut lost: Vec<String> = Vec::new();
 
     for taken in &mut self.held {
-      match console_operating_system_linux::Effect::run(Device::read_events(), &mut taken.device)
+      match console_operating_system::Effect::run(Device::read_events(), &mut taken.device)
       {
         Ok(arrived) => heard
           .events
@@ -200,14 +231,8 @@ impl Claim {
       }
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit028_no_search_in_a_loop",
-      allow(
-        explicit028_no_search_in_a_loop,
-        reason = "what was lost is what went away during one read, and what is held is the devices on the machine: a handful against a handful"
-      )
-    )]
-    self.held.retain(|taken| !lost.contains(&taken.path));
+    let gone: BTreeSet<&str> = lost.iter().map(String::as_str).collect();
+    self.held.retain(|taken| !gone.contains(taken.path.as_str()));
 
     Ok(heard)
   }

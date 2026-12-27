@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use dugong_graphlib::{EdgeKey, Graph, GraphError, GraphOptions};
 
 fn sorted(mut values: Vec<&str>) -> Vec<&str> {
@@ -268,7 +269,7 @@ fn sinks_returns_nodes_without_out_edges() {
 }
 
 #[test]
-fn filter_nodes_copies_selected_graph_labels_edges_and_options() {
+fn reject_nodes_copies_selected_graph_labels_edges_and_options() {
     let mut g: Graph<Option<i32>, Option<i32>, Option<String>> = Graph::new(GraphOptions {
         multigraph: true,
         compound: true,
@@ -279,7 +280,7 @@ fn filter_nodes_copies_selected_graph_labels_edges_and_options() {
     g.set_path(&["a", "b", "c"]);
     g.set_edge_named("a", "c", Some("named"), Some(Some(456)));
 
-    let g2 = g.filter_nodes(|_| true);
+    let g2 = g.reject_nodes(|_| false);
 
     assert!(g2.is_directed());
     assert!(g2.is_multigraph());
@@ -295,20 +296,20 @@ fn filter_nodes_copies_selected_graph_labels_edges_and_options() {
         directed: false,
         ..Default::default()
     });
-    assert!(!undirected.filter_nodes(|_| true).is_directed());
+    assert!(!undirected.reject_nodes(|_| false).is_directed());
 
     let simple: Graph<(), (), ()> = Graph::new(GraphOptions::default());
-    assert!(!simple.filter_nodes(|_| true).is_multigraph());
-    assert!(!simple.filter_nodes(|_| true).is_compound());
+    assert!(!simple.reject_nodes(|_| false).is_multigraph());
+    assert!(!simple.reject_nodes(|_| false).is_compound());
 }
 
 #[test]
-fn filter_nodes_drops_rejected_nodes_and_incident_edges() {
+fn reject_nodes_drops_rejected_nodes_and_incident_edges() {
     let mut g: Graph<(), (), ()> = Graph::new(GraphOptions::default());
     g.set_edge("a", "b");
 
-    let g2 = g.filter_nodes(|v| v == "a");
-    let empty = g.filter_nodes(|_| false);
+    let g2 = g.reject_nodes(|v| v != "a");
+    let empty = g.reject_nodes(|_| true);
 
     assert_eq!(g2.nodes().collect::<Vec<_>>(), vec!["a"]);
     assert!(g2.edge_keys().is_empty());
@@ -317,7 +318,7 @@ fn filter_nodes_drops_rejected_nodes_and_incident_edges() {
 }
 
 #[test]
-fn filter_nodes_preserves_compound_subgraphs_and_promotes_missing_parent() {
+fn reject_nodes_preserves_compound_subgraphs_and_promotes_missing_parent() {
     let mut g: Graph<(), (), ()> = Graph::new(GraphOptions {
         compound: true,
         ..Default::default()
@@ -325,8 +326,8 @@ fn filter_nodes_preserves_compound_subgraphs_and_promotes_missing_parent() {
     g.set_parent("a", "parent");
     g.set_parent("parent", "root");
 
-    let full = g.filter_nodes(|_| true);
-    let promoted = g.filter_nodes(|v| v != "parent");
+    let full = g.reject_nodes(|_| false);
+    let promoted = g.reject_nodes(|v| v == "parent");
 
     assert_eq!(full.parent("a"), Some("parent"));
     assert_eq!(full.parent("parent"), Some("root"));
@@ -1074,7 +1075,7 @@ fn compaction_preserves_compound_object_keys_order() {
 }
 
 #[test]
-fn filter_nodes_replays_parent_links_in_pinned_object_keys_node_order() {
+fn reject_nodes_replays_parent_links_in_pinned_object_keys_node_order() {
     let mut g: Graph<(), (), ()> = Graph::new(GraphOptions {
         compound: true,
         ..Default::default()
@@ -1088,13 +1089,13 @@ fn filter_nodes_replays_parent_links_in_pinned_object_keys_node_order() {
     g.set_parent("b", "parent");
     assert_eq!(g.children("parent"), vec!["1", "2", "a", "b"]);
 
-    let copy = g.filter_nodes(|_| true);
+    let copy = g.reject_nodes(|_| false);
 
     assert_eq!(copy.children("parent"), vec!["1", "2", "b", "a"]);
 }
 
 #[test]
-fn filter_nodes_promotes_boundary_keys_in_pinned_object_keys_order() {
+fn reject_nodes_promotes_boundary_keys_in_pinned_object_keys_order() {
     let mut g: Graph<(), (), ()> = Graph::new(GraphOptions {
         compound: true,
         ..Default::default()
@@ -1116,7 +1117,7 @@ fn filter_nodes_promotes_boundary_keys_in_pinned_object_keys_order() {
         g.set_parent(child, "parent");
     }
 
-    let copy = g.filter_nodes(|id| id != "parent");
+    let copy = g.reject_nodes(|id| id == "parent");
 
     assert_eq!(
         copy.node_ids(),
@@ -1605,7 +1606,7 @@ fn remove_nodes_matches_sequential_removal_across_graph_modes() {
         assert_eq!(batch.remove_nodes(targets), 4);
         let sequential_count = targets
             .into_iter()
-            .filter(|id| sequential.remove_node(id))
+            .reject(|id| !sequential.remove_node(id))
             .count();
         assert_eq!(sequential_count, 4);
 
@@ -1755,7 +1756,7 @@ fn remove_nodes_bulk_directed_adjacency_matches_sequential_public_state() {
     assert_eq!(
         targets
             .into_iter()
-            .filter(|id| sequential.remove_node(id))
+            .reject(|id| !sequential.remove_node(id))
             .count(),
         targets.len()
     );

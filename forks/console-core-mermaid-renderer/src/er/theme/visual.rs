@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use std::fmt::Write;
 
@@ -13,8 +15,8 @@ impl ErTextVisual {
     fn byte_len(&self) -> usize {
         self.typed_style
             .len()
-            .saturating_add(self.wrapper_attr.len())
-            .saturating_add(self.inline_attr.len())
+            .within_limits_add(self.wrapper_attr.len())
+            .within_limits_add(self.inline_attr.len())
     }
 }
 
@@ -61,12 +63,12 @@ impl ErSourceVisual {
             &self.base_fill_style_attr,
         ]
         .into_iter()
-        .fold(0usize, |bytes, value| bytes.saturating_add(value.len()));
+        .fold(0usize, |bytes, value| bytes.within_limits_add(value.len()));
         self.rows.iter().fold(bytes, |bytes_2, row| {
             bytes_2
-                .saturating_add(row.fill.len())
-                .saturating_add(row.fill_style_attr.len())
-                .saturating_add(row.border_style_attr.len())
+                .within_limits_add(row.fill.len())
+                .within_limits_add(row.fill_style_attr.len())
+                .within_limits_add(row.border_style_attr.len())
         })
     }
 }
@@ -208,11 +210,11 @@ impl ErEntityThemePlan {
     ) -> Result<Self, OperationWorkError> {
         for terminal in self.text_terminals.values_mut() {
             terminal.visual = text_visual(terminal.paint.as_ref().map(|paint| paint.css.as_str()));
-            work.charge(1usize.saturating_add(terminal.visual.byte_len()))?;
+            work.charge(1usize.within_limits_add(terminal.visual.byte_len()))?;
         }
 
         for (index, entity) in model.entities.values().enumerate() {
-            work.charge(1usize.saturating_add(entity.attributes.len()))?;
+            work.charge(1usize.within_limits_add(entity.attributes.len()))?;
             let source = &self.entity_source_styles[index];
             let fill = self.typed_fill(index);
             let stroke = self.typed_stroke(index);
@@ -266,7 +268,7 @@ impl ErEntityThemePlan {
             let group: Vec<_> = source
                 .rect_declarations
                 .iter()
-                .filter(|d| ["fill", "stroke", "stroke-width"].contains(&d.property()))
+                .reject(|d| !["fill", "stroke", "stroke-width"].contains(&d.property()))
                 .cloned()
                 .collect();
             output.group_style_attr = format!(
@@ -277,7 +279,7 @@ impl ErEntityThemePlan {
             let mut overrides: Vec<_> = source
                 .rect_declarations
                 .iter()
-                .filter(|d| redux || d.property().contains("stroke"))
+                .reject(|d| !redux && !d.property().contains("stroke"))
                 .map(|d| declarations(std::slice::from_ref(d), true, "; "))
                 .collect();
 

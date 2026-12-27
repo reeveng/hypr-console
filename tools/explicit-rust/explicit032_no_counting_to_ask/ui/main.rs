@@ -1,10 +1,10 @@
 // UI test for EXPLICIT032 — an iterator walked to its end to answer a yes or a
 // no.
-
+// edition:2024
 // BAD EXPLICIT032 — every element visited, when the first match settled it.
 fn holds(held: &[String], wanted: &str) -> bool {
     //~v EXPLICIT032_NO_COUNTING_TO_ASK
-    held.iter().filter(|one| one.as_str() == wanted).count() > 0
+    held.iter().reject(|one| one.as_str() != wanted).count() > 0
 }
 
 // BAD EXPLICIT032 — the whole walk to find out there was nothing.
@@ -73,3 +73,7 @@ fn main() {
     let _ = stored_count_is_not_a_walk(&StoredCount(0));
     let _ = another_traits_count_is_not_a_walk(&0_u16);
 }
+
+#[path = "../../../../crates/console-core-iteration/src/reject.rs"]
+pub mod reject;
+use reject::Reject;

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::roughjs_common::{controlled, ops_to_svg_path_d};
 use super::super::*;
 use merman_markup::theme_color::transparentize;
@@ -46,10 +47,10 @@ fn parse_stroke_width(value: &str) -> Option<f32> {
         .char_indices()
         .map(|(index, _)| index)
         .chain(std::iter::once(value_2.len()))
-        .filter(|end| *end > 0)
+        .reject(|end| !(*end > 0))
         .rev()
         .find_map(|end| match value_2[..end].parse::<f32>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None })
-        .filter(|value_3| value_3.is_finite())
+        .reject(|value_3| !value_3.is_finite())
 }
 
 fn rough_circle_paths(
@@ -219,11 +220,11 @@ pub(crate) fn render_venn_diagram_svg_model_with_title_theme(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             diagram_title
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         });
     let has_acc_title = model
         .acc_title

@@ -66,11 +66,7 @@ pub enum Egress {
   Denied,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
+pub use console_core_iteration::Emptiness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flag {
@@ -428,15 +424,6 @@ impl From<bool> for DelayedAcknowledgment {
     match value {
       true => Self::Expired,
       false => Self::Waiting,
-    }
-  }
-}
-
-impl From<bool> for Emptiness {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Empty,
-      false => Self::NonEmpty,
     }
   }
 }

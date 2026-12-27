@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{config_bool, config_f64, config_string};
 use serde_json::Value;
 
@@ -46,7 +47,7 @@ pub(super) fn pie_font_size(css: &str, inherited_px: f64) -> Option<(f64, bool)>
         return None;
     }
 
-    size.filter(|(size_2, _)| size_2.is_finite() && *size_2 >= 0.0)
+    size.reject(|(size_2, _)| !size_2.is_finite() || !(*size_2 >= 0.0))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

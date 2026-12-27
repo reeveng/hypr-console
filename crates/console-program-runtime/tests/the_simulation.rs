@@ -1,5 +1,6 @@
 //! Timers, replies and shutdown driven through the production execution loop.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 use std::cell::Cell;
 use std::error::Error;
@@ -115,32 +116,38 @@ impl Machine for Program {
       Event::Opened => {
         let Ok(()) = effects.offer_all(state.rules.opened.clone());
       }
-      Event::Tick(timer, elapsed) => match state.rules.repeat {
-        Repeat::Once => {
-          let Ok(()) = effects.offer(Effect::Unsubscribe(Subscription::Timer(timer)));
-        }
-        Repeat::Until(end) => match elapsed.cmp(&end) {
-          core::cmp::Ordering::Less => {
-            let Ok(()) = effects.offer(Effect::Subscribe(Subscription::Once(timer)));
-          }
-          core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
-        },
-        Repeat::Forever => {}
-      },
+      Event::Tick(timer, elapsed) => {
+        let Ok(()) = on_tick(&state, timer, elapsed, effects);
+      }
       Event::Custom(Request::Effects(requested)) => {
         let Ok(()) = effects.offer_all(requested);
       }
       Event::Replied(answer) => state.answers.push(answer),
       Event::Written(answer) => state.writes.push(answer),
       Event::Stopping => {
-        state.stopping = state.stopping.saturating_add(1);
-
+        state.stopping = state.stopping.within_limits_add(1);
         let Ok(()) = effects.offer_all(state.rules.stopping.clone());
       }
       Event::Chosen(_) | Event::Modified(_) => {}
     }
 
     Ok(state)
+  }
+}
+
+fn on_tick(
+  state: &State,
+  timer: Timer,
+  elapsed: Duration,
+  effects: &mut Queue<Effect<Work>>,
+) -> Result<(), Never> {
+  match state.rules.repeat {
+    Repeat::Once => effects.offer(Effect::Unsubscribe(Subscription::Timer(timer))),
+    Repeat::Until(end) => match elapsed.cmp(&end) {
+      core::cmp::Ordering::Less => effects.offer(Effect::Subscribe(Subscription::Once(timer))),
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(()),
+    },
+    Repeat::Forever => Ok(()),
   }
 }
 
@@ -827,9 +834,11 @@ fn a_late_reply_from_an_interrupted_fork_cannot_settle_its_replacement()
     let Ok(script) = replacement_script(
       &effect,
       &stop,
-      &original,
-      &interrupted,
-      &current,
+      Replacement {
+        original: &original,
+        interrupted: &interrupted,
+        current: &current,
+      },
       Duration::from_secs(second),
     );
     let Ok(mut world) = Simulation::<Request, Work>::new(script, Subscribed::Yes);
@@ -850,12 +859,16 @@ fn a_late_reply_from_an_interrupted_fork_cannot_settle_its_replacement()
   Ok(())
 }
 
+struct Replacement<'a> {
+  original: &'a Answer,
+  interrupted: &'a Answer,
+  current: &'a Answer,
+}
+
 fn replacement_script(
   effect: &Effect<Work>,
   stop: &Effect<Work>,
-  original: &Answer,
-  interrupted: &Answer,
-  current: &Answer,
+  answers: Replacement<'_>,
   old_reply: Duration,
 ) -> Result<Vec<Expected<Request, Work>>, Never> {
   Ok(vec![
@@ -864,11 +877,11 @@ fn replacement_script(
       replies: vec![
         After {
           delay: Duration::from_secs(2),
-          event: Event::Replied(interrupted.clone()),
+          event: Event::Replied(answers.interrupted.clone()),
         },
         After {
           delay: old_reply,
-          event: Event::Replied(original.clone()),
+          event: Event::Replied(answers.original.clone()),
         },
       ],
     },
@@ -880,7 +893,7 @@ fn replacement_script(
       effect: effect.clone(),
       replies: vec![After {
         delay: Duration::from_secs(2),
-        event: Event::Replied(current.clone()),
+        event: Event::Replied(answers.current.clone()),
       }],
     },
   ])
@@ -913,7 +926,7 @@ impl Clock for Backwards {
   fn elapsed(&self) -> Result<Duration, Never> {
     let reading = self.0.get();
 
-    self.0.set(reading.saturating_add(1));
+    self.0.set(reading.within_limits_add(1));
 
     Ok(match reading {
       0 => Duration::from_secs(1),

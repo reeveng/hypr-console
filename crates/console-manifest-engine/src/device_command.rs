@@ -5,6 +5,7 @@
 //! the terminal. InputPlumber replies before releasing a chord, so the chord
 //! command gives it time to release before a caller can repeat the chord.
 
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::collections::{BTreeSet, VecDeque};
@@ -193,6 +194,7 @@ impl From<InvalidRequest> for io::Error {
       InvalidRequest::RuntimeOperation => "unknown runtime file operation",
       InvalidRequest::RuntimeFileName => "the runtime file must be a single name",
     };
+
     Self::new(io::ErrorKind::InvalidInput, message)
   }
 }
@@ -202,7 +204,7 @@ fn in_session(owner: &str, mut command: Command) -> Result<ExitCode, Never> {
   const SESSION_UNAVAILABLE: u8 = 97;
   let launch = |program: &mut Command| {
     let uid = match owner {
-      "-" => rustix::process::getuid().as_raw(),
+      "-" => { let Ok(user) = console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces); user },
       name => {
         let Ok(mut id) = Program::Id.command();
         let text = LocalPrograms::run(read_program(id.args(["-u", "--", name])))?;
@@ -264,7 +266,7 @@ fn inspect(arguments: &[String]) -> io::Result<()> {
 }
 
 fn device_progress(arguments: &[String]) -> io::Result<()> {
-  use console_notifications::updating::{self, Progress};
+  use console_notifications_client::updating::{self, Progress};
 
   let write = |amount: &str, label: &str| {
     let permille: u16 = amount.parse().map_err(|_| InvalidRequest::ProgressValue)?;
@@ -274,7 +276,7 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
       std::cmp::Ordering::Greater => return Err(io::Error::from(InvalidRequest::ProgressRange)),
     }
 
-    let Ok(()) = console_notifications::LocalNotifications::run(updating::wrote(&Progress {
+    let Ok(()) = console_notifications_client::LocalNotifications::run(updating::wrote(&Progress {
       permille,
       label: label.to_owned(),
     }));
@@ -288,7 +290,7 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
 
   match (operation.as_str(), operands) {
     ("clear", []) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(updating::clear());
+      let Ok(()) = console_notifications_client::LocalNotifications::run(updating::clear());
       Ok(())
     }
     ("write", [amount, label]) => write(amount, label),
@@ -467,17 +469,21 @@ fn holders_with(
 fn claimed_gamepad() -> io::Result<()> {
   let Ok(mut bus) = front::composite_devices();
   let objects = LocalPrograms::run(read_program(&mut bus))?;
+  claimed_gamepad_continued(objects)
+}
+
+fn claimed_gamepad_continued(objects: String) -> io::Result<()> {
   let mut claimed = BTreeSet::new();
   let mut composites = objects
     .lines()
     .map(str::trim)
-    .filter(|object| {
+    .reject(|object| {
       let composite = object
         .rsplit('/')
         .next()
         .and_then(|name| name.strip_prefix("CompositeDevice"));
 
-      match composite {
+      !match composite {
         Some(instance) => match instance.parse::<u32>() {
           Ok(_instance) => true,
           Err(_invalid_integer) => false,
@@ -498,7 +504,7 @@ fn claimed_gamepad() -> io::Result<()> {
           .map_err(io::Error::other)?;
         let paths = source_paths(&reply)?;
 
-        claimed.extend(paths.iter().filter_map(|path| match path {
+        claimed.extend(paths.iter().flat_map(|path| match path {
           Value::Word(name) | Value::Path(name) => Some(name.clone()),
           Value::Byte(_)
           | Value::Truth(_)
@@ -519,6 +525,11 @@ fn claimed_gamepad() -> io::Result<()> {
     CompositeDevices::Absent => {}
   }
 
+  claimed_gamepad_continued_continued(objects, claimed)
+}
+
+fn claimed_gamepad_continued_continued(objects: String, claimed: BTreeSet<String>) -> io::Result<()> {
+  let _ = &objects;
   let devices = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(front::DEVICES),
   )?;
@@ -575,8 +586,8 @@ fn controller_nodes(devices: &str) -> Result<impl Iterator<Item = &str>, Never> 
   Ok(
     devices
       .split("\n\n")
-      .filter(|device| {
-        device.lines().any(|line| {
+      .reject(|device| {
+        !device.lines().any(|line| {
           line
             .strip_prefix("N: Name=\"Legion-Controller ")
             .and_then(|name| name.strip_suffix('"'))
@@ -586,9 +597,9 @@ fn controller_nodes(devices: &str) -> Result<impl Iterator<Item = &str>, Never> 
       .flat_map(|device| {
         device
           .lines()
-          .filter_map(|line| line.strip_prefix("H: Handlers="))
+          .flat_map(|line| line.strip_prefix("H: Handlers="))
           .flat_map(str::split_whitespace)
-          .filter(|name| name.starts_with("event"))
+          .reject(|name| !name.starts_with("event"))
       }),
   )
 }
@@ -626,7 +637,7 @@ fn missing_icons(root: &Path, theme: &str, icons: &[&str]) -> io::Result<()> {
   })
   .map_err(io::Error::other)?;
 
-  for icon in icons.iter().filter(|icon| !found.contains(**icon)) {
+  for icon in icons.iter().reject(|icon| found.contains(**icon)) {
     println!("{icon}");
   }
 
@@ -726,6 +737,10 @@ impl IconWalk {
       Err(_metadata_unavailable) => IconEntry::File,
     };
 
+    Self::inspect_continued(self, path, directory)
+  }
+
+  fn inspect_continued(&mut self, path: PathBuf, directory: IconEntry) -> Result<(), Never> {
     match directory {
       IconEntry::Directory => self.directories.push_back(path),
       IconEntry::File => match path.extension().and_then(|extension| extension.to_str()) {

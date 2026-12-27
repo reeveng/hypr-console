@@ -1,5 +1,6 @@
 //! Pure full-data and paired-context accounting.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::presentation::{PresentationContext, PresentationDiagram, RenderSemanticModel};
 
@@ -28,14 +29,14 @@ pub(crate) fn check_presentation_construction(
                 .as_model_complexity();
             complexity.text_bytes = ModelComplexity::from_serializable(model.model())
                 .text_bytes
-                .saturating_add(model.presentation().retained_bytes());
+                .within_limits_add(model.presentation().retained_bytes());
             complexity
         }
         _ => model_complexity_from_render_model(model),
     };
     complexity.text_bytes = complexity
         .text_bytes
-        .saturating_add(context.retained_text_bytes());
+        .within_limits_add(context.retained_text_bytes());
 
     if let Err(error) = policy.check_model_complexity(complexity) {
         return Ok(Err(error));
@@ -74,7 +75,7 @@ pub fn model_complexity_from_render_model(model: &RenderSemanticModel) -> ModelC
             let mut complexity = ModelComplexity::from_json(model.value());
             complexity.text_bytes = complexity
                 .text_bytes
-                .saturating_add(model.model_name().len());
+                .within_limits_add(model.model_name().len());
             complexity
         }
         #[cfg(feature = "diagram-mindmap")]
@@ -106,7 +107,7 @@ pub fn model_complexity_from_render_model(model: &RenderSemanticModel) -> ModelC
             let mut complexity = ClassComplexity::topology_from_model(model).as_model_complexity();
             complexity.text_bytes = ModelComplexity::from_serializable(model.model())
                 .text_bytes
-                .saturating_add(model.presentation().retained_bytes());
+                .within_limits_add(model.presentation().retained_bytes());
             complexity
         }
         #[cfg(feature = "diagram-c4")]
@@ -173,7 +174,7 @@ pub fn model_complexity_from_presentation(diagram: &PresentationDiagram) -> Mode
     let mut complexity = model_complexity_from_render_model(diagram.model());
     complexity.text_bytes = complexity
         .text_bytes
-        .saturating_add(diagram.render_context().retained_text_bytes());
+        .within_limits_add(diagram.render_context().retained_text_bytes());
     complexity
 }
 

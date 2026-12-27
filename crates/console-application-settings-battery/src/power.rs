@@ -11,8 +11,8 @@ use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
 use console_core_words::Words;
-use console_notifications::Application;
-use console_notifications::saying::{Content, LiveNotification, report};
+use console_notifications_client::Application;
+use console_notifications_client::saying::{Content, LiveNotification, report};
 use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Row};
 use console_program_contract::Command;
 
@@ -23,28 +23,48 @@ const APPLICATION: Application = Application("Settings");
 pub enum Request {
   #[words(
     word = "sleep",
+    verb = "sleep",
+    about = "put the device to sleep",
     label = "Sleep",
     failure = "Could not put the device to sleep"
   )]
   Sleep,
   #[words(
     word = "hibernate",
+    verb = "hibernate",
+    about = "hibernate",
     label = "Hibernate Now",
     failure = "Could not hibernate"
   )]
   Hibernate,
-  #[words(word = "restart", label = "Restart", failure = "Could not restart")]
+  #[words(
+    word = "restart",
+    verb = "reboot",
+    about = "restart",
+    label = "Restart",
+    failure = "Could not restart"
+  )]
   Restart,
   #[words(
     word = "shut-down",
+    verb = "poweroff",
+    about = "shut down",
     label = "Shut Down",
     failure = "Could not shut down"
   )]
   ShutDown,
-  #[words(word = "log-out", label = "Log Out", failure = "Could not log out")]
+  #[words(
+    word = "log-out",
+    verb = "logout",
+    about = "log out",
+    label = "Log Out",
+    failure = "Could not log out"
+  )]
   LogOut,
   #[words(
     word = "lock",
+    verb = "start",
+    about = "lock the device",
     label = "Lock Now",
     failure = "Could not lock the device"
   )]
@@ -82,16 +102,7 @@ impl EffectDependencies for Effect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::PauseMusic => &[Service::MediaPlayer, Service::Notifications],
-      Self::RequestPower(Request::Lock) => {
-        &[Service::Session, Service::Process, Service::Notifications]
-      }
-      Self::RequestPower(Request::LogOut) => &[Service::Session, Service::Process],
-      Self::RequestPower(Request::Sleep | Request::Hibernate) => {
-        &[Service::Power, Service::Process, Service::Notifications]
-      }
-      Self::RequestPower(Request::Restart | Request::ShutDown) => {
-        &[Service::Power, Service::Process]
-      }
+      Self::RequestPower(request) => return request.services(),
       Self::ReportFailure { .. } => &[Service::Notifications],
     })
   }
@@ -184,6 +195,31 @@ pub fn row(request: Request) -> Result<Row, Never> {
 }
 
 impl Request {
+  fn services(self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Lock => &[Service::Session, Service::Process, Service::Notifications],
+      Self::LogOut => &[Service::Session, Service::Process],
+      Self::Sleep | Self::Hibernate => {
+        &[Service::Power, Service::Process, Service::Notifications]
+      }
+      Self::Restart | Self::ShutDown => &[Service::Power, Service::Process],
+    })
+  }
+
+  fn show_progress(self, progress: &mut LiveNotification) -> Result<(), Never> {
+    match self {
+      Self::Lock => console_notifications_client::saying::Effect::run(
+        LiveNotification::update("Locking the device…"),
+        progress,
+      ),
+      Self::Sleep | Self::Hibernate => console_notifications_client::saying::Effect::run(
+        LiveNotification::update("Preparing to sleep…"),
+        progress,
+      ),
+      Self::Restart | Self::ShutDown | Self::LogOut => Ok(()),
+    }
+  }
+
   pub fn run(self) -> Result<ExitCode, Never> {
     const MAX_EFFECTS: u32 = 3;
     let Ok(first) = Power::initialize(&self, None);
@@ -227,57 +263,29 @@ impl Request {
     match output.status.code() {
       Some(0) => Ok(()),
       Some(_) | None => {
-        let said = match std::str::from_utf8(&output.stderr) {
-          Ok(details) => match details.trim() {
-            "" => output.status.to_string(),
-            detail => detail.to_owned(),
-          },
-          Err(_invalid) => format!("{} (diagnostics were not UTF-8)", output.status),
-        };
-
+        let Ok(said) = failure_detail(&output);
         Err(io::Error::other(said))
       }
     }
   }
 
   fn command(self) -> Result<std::process::Command, Never> {
-    Ok(match self {
-      Self::Sleep => {
-        let Ok(mut command) = Program::Systemctl.command();
-        command.arg("sleep");
+    let Ok(verb) = self.verb();
 
-        command
+    match self {
+      Self::Sleep => systemctl(&[verb]),
+      Self::Lock => systemctl(&["--user", verb, console_lock_screen::LOCK_SERVICE]),
+      Self::Hibernate => resume(&[verb]),
+      Self::Restart | Self::ShutDown | Self::LogOut => {
+        resume(&["finish", "--show-progress", verb])
       }
-      Self::Hibernate => {
-        let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Resume.command());
-        command.arg("hibernate");
-        command
-      }
-      Self::Restart => {
-        let Ok(command) = finish("reboot");
-        command
-      }
-      Self::ShutDown => {
-        let Ok(command) = finish("poweroff");
-        command
-      }
-      Self::LogOut => {
-        let Ok(command) = finish("logout");
-        command
-      }
-      Self::Lock => {
-        let Ok(mut command) = Program::Systemctl.command();
-        command.args(["--user", "start", console_lock_screen::LOCK_SERVICE]);
-
-        command
-      }
-    })
+    }
   }
 
   fn report(self, body: &str) -> Result<(), Never> {
     let Ok(summary) = self.failure();
 
-    console_notifications::LocalNotifications::run(report(
+    console_notifications_client::LocalNotifications::run(report(
       APPLICATION,
       "power-settings",
       Content { summary, body },
@@ -288,28 +296,17 @@ impl Request {
 fn carry_out(progress: &mut LiveNotification, effect: Effect) -> Result<Reply, Never> {
   Ok(match effect {
     Effect::PauseMusic => {
-      let Ok(()) = console_notifications::saying::Effect::run(
+      let Ok(()) = console_notifications_client::saying::Effect::run(
         LiveNotification::update("Pausing music…"),
         progress,
       );
-      let Ok(()) = console_application_music::player::LocalPlayer::run(
-        console_application_music::player::pause(),
-      );
+      let Ok(()) =
+        console_music_client::player::LocalPlayer::run(console_music_client::player::pause());
 
       Reply::MusicPauseFinished
     }
     Effect::RequestPower(request) => {
-      let Ok(()) = match request {
-        Request::Lock => console_notifications::saying::Effect::run(
-          LiveNotification::update("Locking the device…"),
-          progress,
-        ),
-        Request::Sleep | Request::Hibernate => console_notifications::saying::Effect::run(
-          LiveNotification::update("Preparing to sleep…"),
-          progress,
-        ),
-        Request::Restart | Request::ShutDown | Request::LogOut => Ok(()),
-      };
+      let Ok(()) = request.show_progress(progress);
 
       Reply::PowerFinished(LocalPrograms::run(request.perform()))
     }
@@ -321,16 +318,52 @@ fn carry_out(progress: &mut LiveNotification, effect: Effect) -> Result<Reply, N
   })
 }
 
-fn finish(action: &str) -> Result<std::process::Command, Never> {
-  let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Resume.command());
-  command.args(["finish", "--show-progress", action]);
+fn failure_detail(output: &std::process::Output) -> Result<String, Never> {
+  let said = match std::str::from_utf8(&output.stderr) {
+    Ok(details) => match details.trim() {
+      "" => output.status.to_string(),
+      detail => detail.to_owned(),
+    },
+    Err(_invalid) => format!("{} (diagnostics were not UTF-8)", output.status),
+  };
 
+  Ok(said)
+}
+
+fn systemctl(arguments: &[&str]) -> Result<std::process::Command, Never> {
+  let Ok(mut command) = Program::Systemctl.command();
+  command.args(arguments);
+  Ok(command)
+}
+
+fn resume(arguments: &[&str]) -> Result<std::process::Command, Never> {
+  let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Resume.command());
+  command.args(arguments);
   Ok(command)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn finishing_a_session_and_locking_use_their_own_command_arguments() {
+    for (request, action) in [
+      (Request::Restart, "reboot"),
+      (Request::ShutDown, "poweroff"),
+      (Request::LogOut, "logout"),
+    ] {
+      let Ok(command) = request.command();
+      assert!(command.get_args().eq(["finish", "--show-progress", action]));
+    }
+
+    let Ok(lock) = Request::Lock.command();
+    assert!(
+      lock
+        .get_args()
+        .eq(["--user", "start", console_lock_screen::LOCK_SERVICE])
+    );
+  }
 
   #[test]
   fn hibernating_keeps_the_live_session_intact() {

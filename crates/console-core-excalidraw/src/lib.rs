@@ -235,10 +235,9 @@ impl Editor {
       Action::Undo => Revision::Undo,
       Action::Redo => Revision::Redo,
     };
-    let Ok(result) = History::handle(std::mem::take(self), revision);
-    *self = result.state;
+    let Ok(effect) = History::apply_to(self, revision);
 
-    Ok(result.effect)
+    Ok(effect)
   }
 }
 
@@ -339,7 +338,7 @@ mod tests {
     let reopened = Editor::open(&moved)?;
     let Ok(paths) = reopened.paths();
     let starts: Vec<_> = paths
-      .filter_map(|path| path.points.first().copied())
+      .flat_map(|path| path.points.first().copied())
       .collect();
     assert_eq!(
       starts,

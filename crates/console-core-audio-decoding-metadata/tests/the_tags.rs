@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::fmt::Write;
 use std::io::Cursor;
 
@@ -656,7 +657,7 @@ fn vorbis_comments_are_read_into_tags_and_pictures() -> Result<(), Failure> {
 fn vorbis_comments_cut_short_are_a_fault() -> Result<(), Failure> {
   let block = comments(&[b"TITLE=A title"])?;
   let cut = block
-    .get(..block.len().saturating_sub(3))
+    .get(..block.len().within_limits_subtract(3))
     .ok_or("the block is shorter than its end")?;
   let Ok(value_6) = MetadataBuilder::new();
 

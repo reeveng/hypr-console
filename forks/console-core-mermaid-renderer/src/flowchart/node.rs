@@ -1,5 +1,6 @@
 
 
+use console_core_arithmetic::WithinLimitsSubtract;
 pub(crate) const CROSSED_CIRCLE_RADIUS: f64 = 30.0;
 
 #[must_use]
@@ -281,7 +282,7 @@ fn sampled_circle_points(
     negate: bool,
 ) -> Vec<(f64, f64)> {
     let start = start_deg.to_radians();
-    let step = (end_deg.to_radians() - start) / (count.saturating_sub(1).max(1) as f64);
+    let step = (end_deg.to_radians() - start) / (count.within_limits_subtract(1).max(1) as f64);
     (0..count)
         .map(|i| {
             let angle = start + i as f64 * step;

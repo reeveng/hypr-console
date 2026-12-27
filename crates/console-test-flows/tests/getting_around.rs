@@ -22,6 +22,7 @@
 //! here is the daemon's half -- that the door it asks through is the one that
 //! keeps.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::error::Error;
 
@@ -82,7 +83,7 @@ fn under(guide: &[Section], title: &str) -> Result<Vec<Line>, Never> {
   Ok(
     guide
       .iter()
-      .filter(|section| section.title == title)
+      .reject(|section| section.title != title)
       .flat_map(|section| section.lines.clone())
       .collect(),
   )
@@ -107,7 +108,7 @@ fn names(lines: &[Line], (button, does): (&str, &str)) -> Result<Yes, Never> {
   let Ok(said) = button_label(button);
   let found = lines
     .iter()
-    .filter(|line| line.does == does)
+    .reject(|line| line.does != does)
     .any(|line| line.button.split(" / ").any(|named| named == said));
 
   Ok(Yes::from(found))
@@ -118,18 +119,18 @@ fn bare(table: &Table, mode: Mode) -> Result<Vec<(&MappedTask, String)>, Never> 
 
   Ok(
     every
-      .filter(|(job, _)| {
+      .reject(|(job, _)| {
         let Ok(applicability) = job.context.availability(mode);
 
-        applicability == Availability::Available
+        applicability != Availability::Available
       })
       .flat_map(|(job, bound)| {
         bound
           .iter()
-          .filter(|one| {
+          .reject(|one| {
             let Ok(played) = one.played();
 
-            played == Played::ByAPress && one.on == Input::Pad && one.held.is_empty()
+            played != Played::ByAPress || one.on != Input::Pad || !one.held.is_empty()
           })
           .map(move |one| (job, one.pressed.clone()))
           .collect::<Vec<(&MappedTask, String)>>()

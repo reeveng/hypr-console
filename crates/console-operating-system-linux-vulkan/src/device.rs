@@ -1,5 +1,7 @@
 //! Own the Vulkan instance, compute device, and allocated buffers.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use super::{DeviceSelection, fault};
 use ash::{Entry, vk};
 use console_core_never::Never;
@@ -189,8 +191,8 @@ fn select_memory(
 
   (0_u32..)
     .zip(properties.memory_types.iter().take(count))
-    .filter(|(slot, memory)| {
-      (allowed & 1_u32.wrapping_shl(*slot)) != 0 && memory.property_flags.contains(required)
+    .reject(|(slot, memory)| {
+      (allowed & 1_u32.wrapping_shl(*slot)) == 0 || !memory.property_flags.contains(required)
     })
     .min_by_key(|(_, memory)| {
       usage.contains(vk::BufferUsageFlags::TRANSFER_DST)
@@ -448,7 +450,7 @@ impl Buffer {
   )]
   pub(super) fn write(&mut self, values: &[u32]) -> io::Result<()> {
     let Ok(count) = fixed_index(values.len());
-    let bytes = count.saturating_mul(4);
+    let bytes = count.within_limits_multiply(4);
     let mapped = self.map(bytes)?;
 
     // SAFETY: `map` checked this range. These are disjoint host and Vulkan allocations.
@@ -456,7 +458,7 @@ impl Buffer {
       ptr::copy_nonoverlapping(
         values.as_ptr().cast::<u8>(),
         mapped.address,
-        values.len().saturating_mul(4),
+        values.len().within_limits_multiply(4),
       )
     };
 
@@ -472,7 +474,7 @@ impl Buffer {
   )]
   pub(super) fn read(&mut self, values: &mut [u32]) -> io::Result<()> {
     let Ok(count) = fixed_index(values.len());
-    let bytes = count.saturating_mul(4);
+    let bytes = count.within_limits_multiply(4);
     let mapped = self.map(bytes)?;
 
     // SAFETY: The GPU has finished and the validated mapping holds this many bytes. Every u32 bit pattern is valid.
@@ -480,7 +482,7 @@ impl Buffer {
       ptr::copy_nonoverlapping(
         mapped.address,
         values.as_mut_ptr().cast::<u8>(),
-        values.len().saturating_mul(4),
+        values.len().within_limits_multiply(4),
       )
     };
 

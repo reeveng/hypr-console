@@ -57,3 +57,7 @@ workspace = true
 
 [dependencies.console-core-number-conversion]
 workspace = true
+
+[dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true

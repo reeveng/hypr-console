@@ -10,6 +10,8 @@ name = "console_core_tile_rows"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-color.workspace = true
 console-core-geometry.workspace = true
 console-core-highlight.workspace = true

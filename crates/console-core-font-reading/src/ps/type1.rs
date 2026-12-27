@@ -164,13 +164,13 @@ impl Type1Font {
           let value = length.ok_or(ReadError::MalformedData("invalid Type 1 lenIV"))?;
           len_iv = value;
         }
-        Token::Name(b"Subrs") => match Emptiness::from(self.subrs.index.is_empty()) {
-          Emptiness::Empty => {
+        Token::Name(b"Subrs") => match self.subrs.index.len() {
+          0 => {
             let Ok(subroutines) = parser.read_subrs(len_iv);
             let parsed = subroutines.ok_or(ReadError::MalformedData("invalid Type 1 Subrs"))?;
             self.subrs = parsed;
           }
-          Emptiness::Nonempty => {}
+          1.. => {}
         },
         Token::Name(b"CharStrings") => match self.charstrings.index.as_slice() {
           [] => {
@@ -513,7 +513,7 @@ impl Type1Font {
     )
   )]
   pub fn glyph_names(&self) -> impl Iterator<Item = (GlyphId, &str)> {
-    (0..self.num_glyphs()).filter_map(|idx| {
+    (0..self.num_glyphs()).flat_map(|idx| {
       let Ok(value_7) = GlyphId::new(idx);
 
       let Ok(own_name) = self.charstrings.name(idx);
@@ -2866,20 +2866,6 @@ fn decode_fixed(bytes: &[u8], initial_power_ten: i32) -> Result<Option<Fixed>, N
   let Ok(value_20) = Fixed::from_bits(::core::primitive::i32::wrapping_mul(integral, sign));
 
   Ok(Some(value_20))
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
 }
 
 #[cfg(test)]

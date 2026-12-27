@@ -16,6 +16,7 @@
 //! is the other, and only the second is here, so the tab can be asked what it
 //! would show without a machine to ask.
 
+use console_core_iteration::reject::*;
 use std::collections::HashSet;
 
 use console_core_never::Never;
@@ -37,7 +38,7 @@ impl Offered {
   pub fn of(name: &str) -> Result<Self, Never> {
     let says = name
       .split(['-', '_'])
-      .filter(|word| !word.is_empty())
+      .reject(|word| word.is_empty())
       .map(|word| {
         let mut letters = word.chars();
 

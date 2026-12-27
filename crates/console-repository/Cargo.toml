@@ -10,6 +10,8 @@ name = "console_repository"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-directory-listing.workspace = true
 console-core-external-programs.workspace = true
@@ -17,7 +19,6 @@ console-core-never.workspace = true
 
 [dev-dependencies]
 console-core-computer-concepts.workspace = true
-console-core-iteration.workspace = true
 console-core-number-conversion.workspace = true
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"

@@ -2,6 +2,7 @@
 //! packet's length found from the block size its mode names and the block size of the packet
 //! before it.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers::vorbis::vorbis_channels_to_channels;
@@ -81,7 +82,7 @@ impl VorbisPacketParser {
       Err(_missing_packet_kind) => return Ok(0),
     }
 
-    let Ok(mode_num_bits) = ilog(u32::from(self.num_modes).saturating_sub(1));
+    let Ok(mode_num_bits) = ilog(u32::from(self.num_modes).within_limits_subtract(1));
 
     let mode_num = match bs.read_bits_leq32(mode_num_bits) {
       Ok(mode_num) => mode_num,
@@ -101,7 +102,7 @@ impl VorbisPacketParser {
         let Ok(previous) = quarter_window(prev_bs_exp);
         let Ok(current) = quarter_window(cur_bs_exp);
 
-        previous.saturating_add(current)
+        previous.within_limits_add(current)
       }
       None => 0,
     };

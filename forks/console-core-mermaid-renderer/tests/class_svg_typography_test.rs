@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -66,7 +67,7 @@ impl TextMeasurer for SvgFontMeasurer {
 fn class_svg_abstract_method_measurement_matches_the_terminal_tspan_reset() {
     for layout in ["dagre", "elk"]
         .into_iter()
-        .filter(|layout| *layout != "elk" || cfg!(feature = "layout-elk"))
+        .reject(|layout| *layout == "elk" && !cfg!(feature = "layout-elk"))
     {
         let measurer = Arc::new(SvgFontMeasurer::default());
         let profile = TextMeasurementProfile::new(
@@ -116,7 +117,7 @@ fn class_svg_abstract_method_measurement_matches_the_terminal_tspan_reset() {
         assert!(
             requests
                 .iter()
-                .filter(|(text, _)| text == "+drive()")
+                .reject(|(text, _)| text != "+drive()")
                 .all(|(_, style)| { style.font_style.as_deref() == Some("normal") }),
             "{layout}: {requests:?}"
         );
@@ -127,7 +128,7 @@ fn class_svg_abstract_method_measurement_matches_the_terminal_tspan_reset() {
             .unwrap();
         let labels: Vec<_> = methods
             .children()
-            .filter(|node| node.is_element())
+            .reject(|node| !node.is_element())
             .collect();
         assert_eq!(labels.len(), 2, "{layout}: {}", rendered.svg());
         assert_eq!(labels[0].attribute("transform"), Some("translate(0,-8)"));
@@ -247,7 +248,7 @@ fn class_svg_note_preserves_terminal_entity_depth_and_visible_baseline() {
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let terminal = document
             .descendants()
-            .filter(|node| node.attribute("class") == Some("text-inner-tspan"))
+            .reject(|node| node.attribute("class") != Some("text-inner-tspan"))
             .flat_map(|node| node.text())
             .collect::<String>();
         assert_eq!(terminal, visible);

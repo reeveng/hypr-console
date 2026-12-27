@@ -3,6 +3,7 @@
   reason = "a parser's tables of token, span and node are spelled out where they are kept"
 )]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -465,11 +466,11 @@ fn statement_end(tokens: &[Spanned<Token>], from: u32) -> Result<u32, Never> {
     .zip(rest)
     .try_fold(0_u32, |depth, (at, token)| match token.val {
       token![;] => match depth {
-        0 => ControlFlow::Break(at.saturating_add(1)),
+        0 => ControlFlow::Break(at.within_limits_add(1)),
         _ => ControlFlow::Continue(depth),
       },
-      Token::Punctuation(Obrace) => ControlFlow::Continue(depth.saturating_add(1)),
-      Token::Punctuation(Cbrace) => ControlFlow::Continue(depth.saturating_sub(1)),
+      Token::Punctuation(Obrace) => ControlFlow::Continue(depth.within_limits_add(1)),
+      Token::Punctuation(Cbrace) => ControlFlow::Continue(depth.within_limits_subtract(1)),
       Token::Punctuation(_)
       | Token::Ident(_)
       | Token::String(_)
@@ -578,7 +579,7 @@ impl Parser<'_, '_, '_> {
 
     match self.tokens.get(at) {
       Some(token) => {
-        self.pos = self.pos.saturating_add(1);
+        self.pos = self.pos.within_limits_add(1);
         Ok(*token)
       }
       None => {
@@ -594,7 +595,7 @@ impl Parser<'_, '_, '_> {
   }
 
   fn try_peek2(&mut self) -> Result<Option<Spanned<Token>>, Never> {
-    let Ok(at) = index(self.pos.saturating_add(1));
+    let Ok(at) = index(self.pos.within_limits_add(1));
     Ok(self.tokens.get(at).copied())
   }
 
@@ -628,7 +629,7 @@ impl Parser<'_, '_, '_> {
     Ok(match peeked {
       Some(token) => match Equality::from(token.val == Token::Punctuation(wanted)) {
         Equality::Equal => {
-          self.pos = self.pos.saturating_add(1);
+          self.pos = self.pos.within_limits_add(1);
           Some(token)
         }
         Equality::Unequal => None,
@@ -645,7 +646,7 @@ impl Parser<'_, '_, '_> {
 
   fn rounds(&self) -> Result<u32, Never> {
     let Ok(count) = fitted::<_, u32>(self.tokens.len());
-    Ok(count.saturating_sub(self.pos).saturating_add(1))
+    Ok(count.within_limits_subtract(self.pos).within_limits_add(1))
   }
 
   fn here(&self) -> Result<Span, Never> {
@@ -1067,7 +1068,7 @@ impl Parser<'_, '_, '_> {
         val: Token::String(i),
         span,
       }) => {
-        self.pos = self.pos.saturating_add(1);
+        self.pos = self.pos.within_limits_add(1);
         (Some(i.spanned2(span)), &[Expected::Punctuation(Obrace)])
       }
       Some(_) | None => (None, &[Expected::String, Expected::Punctuation(Obrace)]),
@@ -1116,7 +1117,7 @@ impl Parser<'_, '_, '_> {
       };
       self.consume_runtime(name.span)?;
       flags.push(FlagWrapper { name, flag });
-      self.pos = self.pos.saturating_add(1);
+      self.pos = self.pos.within_limits_add(1);
     }
 
     Ok(Flags {
@@ -1757,7 +1758,7 @@ impl Parser<'_, '_, '_> {
 
     match Equality::from(t.val == token![,]) {
       Equality::Equal => {
-        self.pos = self.pos.saturating_add(1);
+        self.pos = self.pos.within_limits_add(1);
         self.list_open(listing)
       }
       Equality::Unequal => {
@@ -1974,7 +1975,7 @@ impl Parser<'_, '_, '_> {
 
     Ok(match found {
       Some(mode) => {
-        self.pos = self.pos.saturating_add(1);
+        self.pos = self.pos.within_limits_add(1);
         Some(mode.spanned2(name.span))
       }
       None => None,
@@ -2138,7 +2139,7 @@ impl Parser<'_, '_, '_> {
     let mut next = Next::Begin(Begin::Expr(expected));
     let Ok(rounds) = self.rounds();
 
-    for _step in 0..rounds.saturating_mul(STEPS_PER_TOKEN) {
+    for _step in 0..rounds.within_limits_multiply(STEPS_PER_TOKEN) {
       let stepped = match next {
         Next::Begin(begin) => self.begin(begin, &mut frames),
         Next::Deliver(value) => match frames.pop() {
@@ -2164,7 +2165,7 @@ impl Parser<'_, '_, '_> {
         Err(too_deeply_nested)
       }
       Some(::core::cmp::Ordering::Less) | None => {
-        self.expr_depth = self.expr_depth.saturating_add(1);
+        self.expr_depth = self.expr_depth.within_limits_add(1);
         Ok(())
       }
     }
@@ -2406,7 +2407,7 @@ impl Parser<'_, '_, '_> {
         return Ok(Next::Deliver(lhs));
       }
     };
-    self.pos = self.pos.saturating_add(1);
+    self.pos = self.pos.within_limits_add(1);
     frames.push(Frame::SumRight(Box::new(lhs), sign));
 
     Ok(Next::Begin(Begin::Product(EXPR_TOKENS)))
@@ -2431,7 +2432,7 @@ impl Parser<'_, '_, '_> {
         return Ok(Next::Deliver(lhs));
       }
     };
-    self.pos = self.pos.saturating_add(1);
+    self.pos = self.pos.within_limits_add(1);
     frames.push(Frame::ProductRight(Box::new(lhs), product, op.span));
 
     Ok(Next::Begin(Begin::Term(EXPR_TOKENS)))
@@ -2445,7 +2446,7 @@ impl Parser<'_, '_, '_> {
   ) -> Result<Next, Spanned<ParserError>> {
     match frame {
       Frame::LeaveDepth => {
-        self.expr_depth = self.expr_depth.saturating_sub(1);
+        self.expr_depth = self.expr_depth.within_limits_subtract(1);
         Ok(Next::Deliver(value))
       }
       Frame::Sum => {

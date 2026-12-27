@@ -158,10 +158,7 @@ impl State {
   fn lock_due(&self, effects: &mut Queue<Effect>) -> Result<(), Never> {
     let Ok(timer) = self.timing(Action::Lock);
 
-    match Membership::from(self.due.contains(&timer)) {
-      Membership::Included => self.lock(effects),
-      Membership::Excluded => Ok(()),
-    }
+    self.due.get(&timer).map_or(Ok(()), |_| self.lock(effects))
   }
 
   fn suspend_due(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
@@ -359,20 +356,6 @@ impl Machine for Idle {
     };
 
     Ok(state)
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }
 

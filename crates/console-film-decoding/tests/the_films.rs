@@ -8,7 +8,7 @@ use console_core_subtitle_files::{Seconds, Written};
 use console_film_decoding::{
   Bitmap, Effect, Facts, Film, FramesPerSecond, LocalFilmFiles, Pictures, Sound, open, run_shared,
 };
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 
 const EVERY_CODEC: [(&str, Sound); 4] = [
   ("red-then-blue.h264.mp4", Sound::Silent),

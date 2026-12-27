@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -100,7 +102,7 @@ impl RequirementPaintThemePlan {
         let text_paint =
             super::RequirementTextPaintPlan::resolve(theme, effective_config, work_meter)?;
         let configured_font_size_css = configured_font_size_css(effective_config);
-        let title_3 = title.map(str::trim).filter(|title_2| !title_2.is_empty());
+        let title_3 = title.map(str::trim).reject(|title_2| title_2.is_empty());
         let title_present = title_3.is_some();
         let title_fill_owned =
             effective_config.config_paint_overrides_typed_default("themeVariables.textColor");
@@ -619,7 +621,7 @@ impl RequirementPaintThemePlan {
             };
             let capabilities = properties
                 .iter()
-                .filter(|(property, _)| receipt.has_matching_property(rule_index, **property))
+                .reject(|(property, _)| !receipt.has_matching_property(rule_index, **property))
                 .map(|(_, capability)| *capability)
                 .collect::<BTreeSet<_>>();
 
@@ -892,7 +894,7 @@ impl RequirementPaintThemeReceipt {
             return;
         }
 
-        self.emitted_title_count = self.emitted_title_count.saturating_add(1);
+        self.emitted_title_count = self.emitted_title_count.within_limits_add(1);
         self.title_matches &= emitted_class == "requirementDiagramTitleText";
     }
 
@@ -934,7 +936,7 @@ impl RequirementPaintThemeReceipt {
         let has_visible_text_2 = has_visible_text && !source_typography.has_zero_font_size();
 
         if has_visible_text_2 {
-            self.visible_node_count = self.visible_node_count.saturating_add(1);
+            self.visible_node_count = self.visible_node_count.within_limits_add(1);
         }
 
         if has_visible_text_2 && (self.font_family_requested || self.font_size_requested) {

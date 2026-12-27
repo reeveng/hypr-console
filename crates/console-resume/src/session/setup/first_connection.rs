@@ -1,8 +1,10 @@
+use console_core_iteration::reject::*;
 use console_compositor::setup::{Mode, ModeMatch, Output, OutputRule, configure_outputs};
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, whole_u32};
 use console_core_state_machine::SingleEffectMachine;
-use console_notifications::delivery::Options;
+use console_notifications_client::delivery::Options;
 use console_program_lifetime::Detached;
 use console_waiting::{Effect, Schedule};
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,7 @@ use super::{
   Agreement, DISPLAY_POLL, DISPLAY_WAIT, Display, DisplayServices, Live, OutputScale, Profile,
   Screen, Topology, apply,
 };
+use crate::SetupFailure;
 use crate::Unresumed;
 use crate::session::Really;
 
@@ -27,7 +30,7 @@ pub(super) struct Specifications {
 impl Specifications {
   pub(super) fn of(output: &Output) -> Result<Self, Never> {
     let maximum = output.available_modes.iter().max_by(|first, second| {
-      let pixels = |mode: &Mode| mode.size.0.saturating_mul(mode.size.1);
+      let pixels = |mode: &Mode| mode.size.0.within_limits_multiply(mode.size.1);
       pixels(first)
         .cmp(&pixels(second))
         .then_with(|| first.size.cmp(&second.size))
@@ -45,52 +48,33 @@ impl Specifications {
   }
 
   fn similar(self, other: Self) -> Result<Agreement, Never> {
-    let (wide, tall, other_wide, other_tall) = {
-      let outcome_wide = (self.millimeters, other.millimeters);
-
-      match outcome_wide {
-        (Some((matched_wide, matched_tall)), Some((matched_other_wide, matched_other_tall))) => (
-          matched_wide,
-          matched_tall,
-          matched_other_wide,
-          matched_other_tall,
-        ),
-        (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {
-          return Ok(Agreement::Different);
-        }
-      }
-    };
-
-    let near = |first: i64, second: i64| {
-      let least = first.min(second);
-      least >= 0 && first.abs_diff(second).saturating_mul(10) <= least.unsigned_abs()
-    };
-
-    let (resolution, refresh, other_resolution, other_refresh) = {
-      let outcome_resolution = (self.maximum_mode, other.maximum_mode);
-
-      match outcome_resolution {
-        (
-          Some((matched_resolution, matched_refresh)),
-          Some((matched_other_resolution, matched_other_refresh)),
-        ) => (
-          matched_resolution,
-          matched_refresh,
-          matched_other_resolution,
-          matched_other_refresh,
-        ),
-        (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {
-          return Ok(Agreement::Different);
-        }
-      }
-    };
-
+    let dimensions = self.millimeters.zip(other.millimeters);
+    let modes = self.maximum_mode.zip(other.maximum_mode);
+    let ((size, other_size), ((resolution, refresh), (other_resolution, other_refresh))) =
+      match dimensions.zip(modes) {
+        Some(both) => both,
+        None => return Ok(Agreement::Different),
+      };
+    let Ok(size_match) = similar_size(size, other_size);
     let resembles = resolution == other_resolution
-      && refresh.abs_diff(other_refresh).saturating_mul(5) <= refresh.min(other_refresh)
-      && near(wide, other_wide)
-      && near(tall, other_tall);
+      && refresh.abs_diff(other_refresh).within_limits_multiply(5) <= refresh.min(other_refresh)
+      && matches!(size_match, Agreement::Same);
     Ok(Agreement::from(resembles))
   }
+}
+
+fn similar_size(
+  (wide, tall): (i64, i64),
+  (other_wide, other_tall): (i64, i64),
+) -> Result<Agreement, Never> {
+  let near = |first: i64, second: i64| {
+    let least = first.min(second);
+    least >= 0 && first.abs_diff(second).within_limits_multiply(10) <= least.unsigned_abs()
+  };
+
+  Ok(Agreement::from(
+    near(wide, other_wide) && near(tall, other_tall),
+  ))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,13 +117,13 @@ fn preference<'a>(
     .iter()
     .rev()
     .flat_map(|profile| profile.screens.iter())
-    .filter(|screen| {
+    .reject(|screen| {
       let existing_builtin = screen
         .display
         .connector
         .as_deref()
         .is_some_and(|connector| matches!(built_in(connector), Ok(Panel::BuiltIn)));
-      screen.specifications.built_in == Panel::External && !existing_builtin
+      screen.specifications.built_in != Panel::External || existing_builtin
     });
   let same_model = |screen: &&Screen| {
     !display.model.trim().is_empty()
@@ -220,7 +204,7 @@ fn settled(
     let Ok(observed) = live.topology();
 
     match Agreement::from(&observed == topology) {
-      Agreement::Different => return Err(Unresumed::DisplaysChanged),
+      Agreement::Different => return Err(Unresumed::Setup(SetupFailure::DisplaysChanged)),
       Agreement::Same => {}
     }
 
@@ -252,33 +236,65 @@ fn apply_preference(
     ModeMatch::Different => {}
   }
 
-  use change::{Effect, ModeChange, Reply, State};
-
+  use change::{ModeChange, State};
+  let attempt = Preference {
+    previous,
+    wanted,
+    topology,
+    id,
+  };
   let Ok(first) = ModeChange::initialize(&(), None);
-
-  let outcome = ModeChange::run_effects(first, 4, services, |host, effect| match effect {
-    Effect::ApplyPreferred => Reply::Applied(apply_mode(wanted, host)),
-    Effect::VerifyPreferred => Reply::Ready(settled(wanted, topology, id, host)),
-    Effect::Restore(failure) => {
-      match failure {
-        Some(fault) => {
-          console_core_logging::warn!("console-resume: trying display preferences: {fault}");
-        }
-        ::core::option::Option::None => {}
-      }
-
-      Reply::Applied(apply_mode(previous, host))
-    }
-    Effect::VerifyRestore => Reply::Ready(settled(previous, topology, id, host)),
+  let outcome = ModeChange::run_effects(first, 4, services, |host, effect| {
+    let Ok(reply) = attempt.perform(effect, host);
+    reply
   });
 
   match outcome {
     Ok(State::Finished(result)) => result,
     Ok(State::Applying | State::Verifying | State::Restoring | State::VerifyingRestore)
-    | Err(_) => Err(Unresumed::ApplyingSetup(
+    | Err(_) => Err(Unresumed::Setup(SetupFailure::ApplyingSetup(
       "display preferences did not settle".to_owned(),
-    )),
+    ))),
   }
+}
+
+struct Preference<'a> {
+  previous: OutputRule<'a>,
+  wanted: OutputRule<'a>,
+  topology: &'a Topology,
+  id: i64,
+}
+
+impl Preference<'_> {
+  fn perform(
+    &self,
+    effect: change::Effect,
+    host: &mut impl DisplayServices,
+  ) -> Result<change::Reply, Never> {
+    use change::{Effect, Reply};
+
+    Ok(match effect {
+      Effect::ApplyPreferred => Reply::Applied(apply_mode(self.wanted, host)),
+      Effect::VerifyPreferred => Reply::Ready(settled(self.wanted, self.topology, self.id, host)),
+      Effect::Restore(failure) => {
+        let Ok(()) = report_failure(failure);
+
+        Reply::Applied(apply_mode(self.previous, host))
+      }
+      Effect::VerifyRestore => Reply::Ready(settled(self.previous, self.topology, self.id, host)),
+    })
+  }
+}
+
+fn report_failure(failure: Option<Unresumed>) -> Result<(), Never> {
+  match failure {
+    Some(fault) => {
+      console_core_logging::warn!("console-resume: trying display preferences: {fault}")
+    }
+    None => {}
+  }
+
+  Ok(())
 }
 
 fn apply_mode(
@@ -299,9 +315,77 @@ enum DisplaySettings {
   Default,
 }
 
+struct Connection<'a> {
+  topology: &'a Topology,
+  outputs: &'a [Output],
+  settled: Option<Live>,
+  notices: Vec<Notice>,
+}
+
+impl Connection<'_> {
+  fn configure(
+    &mut self,
+    display: &Display,
+    output: &Output,
+    saved: Option<&Screen>,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    let settings = match saved {
+      Some(screen) => self.copy(output, screen, services)?,
+      None => DisplaySettings::Default,
+    };
+
+    let Ok(()) = self.notice(display, output, saved, settings);
+    Ok(())
+  }
+
+  fn notice(
+    &mut self,
+    display: &Display,
+    output: &Output,
+    saved: Option<&Screen>,
+    settings: DisplaySettings,
+  ) -> Result<(), Never> {
+    match saved.map(|screen| screen.display.cmp(display)) {
+      None | Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
+        let name = match output.model.trim() {
+          "" => &output.connector,
+          model => model,
+        };
+        self.notices.push(Notice {
+          name: name.to_owned(),
+          settings,
+        });
+      }
+      Some(std::cmp::Ordering::Equal) => {}
+    }
+
+    Ok(())
+  }
+
+  fn copy(
+    &mut self,
+    output: &Output,
+    saved: &Screen,
+    services: &mut impl DisplayServices,
+  ) -> Result<DisplaySettings, Unresumed> {
+    let Ok(previous) = output.rule(self.outputs);
+    let Ok(wanted) = preferred_rule(previous, output, saved);
+    let changed = apply_preference(previous, wanted, self.topology, output.id, services)?;
+
+    Ok(match changed {
+      Some(current) => {
+        self.settled = Some(current);
+        DisplaySettings::Copied
+      }
+      None => DisplaySettings::Default,
+    })
+  }
+}
+
 pub(super) fn prepare(
   profiles: &[Profile],
-  mut live: Live,
+  live: Live,
   services: &mut impl DisplayServices,
 ) -> Result<(Live, Vec<Notice>), Unresumed> {
   let Ok(topology) = live.topology();
@@ -310,8 +394,12 @@ pub(super) fn prepare(
     .iter()
     .map(|(_, output)| output.clone())
     .collect();
-  let mut settled = None;
-  let mut notices = Vec::new();
+  let mut connection = Connection {
+    topology: &topology,
+    outputs: &outputs,
+    settled: None,
+    notices: Vec::new(),
+  };
 
   for (display, output) in &live.outputs {
     let Ok(panel) = built_in(&output.connector);
@@ -322,46 +410,13 @@ pub(super) fn prepare(
     }
 
     let Ok(saved) = preference(profiles, display, output);
-    let Ok(previous) = output.rule(&outputs);
-    let settings = match saved {
-      Some(saved_2) => {
-        let Ok(wanted) = preferred_rule(previous, output, saved_2);
-        let changed = apply_preference(previous, wanted, &topology, output.id, services)?;
-
-        match changed {
-          Some(current) => {
-            settled = Some(current);
-            DisplaySettings::Copied
-          }
-          None => DisplaySettings::Default,
-        }
-      }
-      None => DisplaySettings::Default,
-    };
-
-    match saved.map(|screen| screen.display.cmp(display)) {
-      None | Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
-        let name = match output.model.trim() {
-          "" => &output.connector,
-          model => model,
-        };
-        notices.push(Notice {
-          name: name.to_owned(),
-          settings,
-        });
-      }
-      Some(std::cmp::Ordering::Equal) => {}
-    }
+    connection.configure(display, output, saved, services)?;
   }
 
-  match settled {
-    Some(current) => {
-      live = current;
-    }
-    ::core::option::Option::None => {}
-  }
-
-  Ok((live, notices))
+  Ok((
+    connection.settled.map_or(live, |current| current),
+    connection.notices,
+  ))
 }
 
 pub(super) fn notify(

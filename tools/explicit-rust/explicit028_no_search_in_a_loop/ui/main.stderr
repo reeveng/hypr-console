@@ -24,10 +24,10 @@ LL |             match long.iter().any(|other| *other == one) {
    = help: make the list into a `BTreeSet` or a `HashSet` once, before the loop, and ask that inside it -- or, where the walk is really gathering what belongs together, fill a map with `entry` in one pass and drop the search altogether
 
 error: `contains` walks the whole list, and a loop stands over it: the work here grows with the square
-  --> $DIR/main.rs:148:23
+  --> $DIR/main.rs:148:24
    |
-LL |         .filter(|one| held.contains(one))
-   |                       ^^^^^^^^^^^^^^^^^^
+LL |         .reject(|one| !held.contains(one))
+   |                        ^^^^^^^^^^^^^^^^^^
    |
    = help: make the list into a `BTreeSet` or a `HashSet` once, before the loop, and ask that inside it -- or, where the walk is really gathering what belongs together, fill a map with `entry` in one pass and drop the search altogether
 

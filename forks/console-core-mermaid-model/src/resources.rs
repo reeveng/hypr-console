@@ -1,5 +1,6 @@
 //! Shared resource profiles, admission policy, and pure model complexity accounting.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 mod data;
 mod input;
 #[cfg(feature = "presentation-data")]
@@ -217,7 +218,7 @@ impl ModelComplexity {
         ]
         .into_iter()
         .flatten()
-        .fold(0usize, |total, value| total.saturating_add(value.len()));
+        .fold(0usize, |total, value| total.within_limits_add(value.len()));
         let requirement_text_bytes = model.requirements.iter().fold(0usize, |total, node| {
             let total_2 = [
                 node.name.as_str(),
@@ -229,13 +230,13 @@ impl ModelComplexity {
             ]
             .into_iter()
             .fold(total, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             });
             node.css_styles
                 .iter()
                 .chain(&node.classes)
                 .fold(total_2, |subtotal, value| {
-                    subtotal.saturating_add(value.len())
+                    subtotal.within_limits_add(value.len())
                 })
         });
         let element_text_bytes = model.elements.iter().fold(0usize, |total, node| {
@@ -246,13 +247,13 @@ impl ModelComplexity {
             ]
             .into_iter()
             .fold(total, |subtotal, value| {
-                subtotal.saturating_add(value.len())
+                subtotal.within_limits_add(value.len())
             });
             node.css_styles
                 .iter()
                 .chain(&node.classes)
                 .fold(total_3, |subtotal, value| {
-                    subtotal.saturating_add(value.len())
+                    subtotal.within_limits_add(value.len())
                 })
         });
         let relationship_text_bytes =
@@ -267,29 +268,29 @@ impl ModelComplexity {
                     ]
                     .into_iter()
                     .fold(total, |subtotal, value| {
-                        subtotal.saturating_add(value.len())
+                        subtotal.within_limits_add(value.len())
                     })
                 });
         let class_text_bytes = model.classes.iter().fold(0usize, |total, (key, class)| {
             class.styles.iter().chain(&class.text_styles).fold(
                 total
-                    .saturating_add(key.len())
-                    .saturating_add(class.id.len()),
-                |subtotal, value| subtotal.saturating_add(value.len()),
+                    .within_limits_add(key.len())
+                    .within_limits_add(class.id.len()),
+                |subtotal, value| subtotal.within_limits_add(value.len()),
             )
         });
         Self::new(
             model
                 .requirements
                 .len()
-                .saturating_add(model.elements.len())
-                .saturating_add(model.relationships.len())
-                .saturating_add(model.classes.len()),
+                .within_limits_add(model.elements.len())
+                .within_limits_add(model.relationships.len())
+                .within_limits_add(model.classes.len()),
             common_text_bytes
-                .saturating_add(requirement_text_bytes)
-                .saturating_add(element_text_bytes)
-                .saturating_add(relationship_text_bytes)
-                .saturating_add(class_text_bytes),
+                .within_limits_add(requirement_text_bytes)
+                .within_limits_add(element_text_bytes)
+                .within_limits_add(relationship_text_bytes)
+                .within_limits_add(class_text_bytes),
             0,
         )
     }
@@ -305,12 +306,12 @@ struct ModelComplexitySerializer {
 
 impl ModelComplexitySerializer {
     fn enter(&mut self) {
-        self.current_depth = self.current_depth.saturating_add(1);
+        self.current_depth = self.current_depth.within_limits_add(1);
         self.max_depth = self.max_depth.max(self.current_depth);
     }
 
     fn leave(&mut self) {
-        self.current_depth = self.current_depth.saturating_sub(1);
+        self.current_depth = self.current_depth.within_limits_subtract(1);
     }
 
     #[must_use]
@@ -318,7 +319,7 @@ impl ModelComplexitySerializer {
         ModelComplexity::new(
             self.items.max(1),
             self.text_bytes,
-            self.max_depth.saturating_sub(1),
+            self.max_depth.within_limits_subtract(1),
         )
     }
 }
@@ -362,7 +363,7 @@ impl<'a> ModelCompound<'a> {
             ::core::primitive::bool::then_some(self.count_items, ())
         } {
             ::core::option::Option::Some(()) => {
-                self.counter.items = self.counter.items.saturating_add(1);
+                self.counter.items = self.counter.items.within_limits_add(1);
             },
             ::core::option::Option::None => {},
         }
@@ -559,17 +560,17 @@ impl<'a> serde::Serializer for &'a mut ModelComplexitySerializer {
     }
 
     fn serialize_char(self, value: char) -> Result<Self::Ok, Self::Error> {
-        self.text_bytes = self.text_bytes.saturating_add(value.len_utf8());
+        self.text_bytes = self.text_bytes.within_limits_add(value.len_utf8());
         Ok(())
     }
 
     fn serialize_str(self, value: &str) -> Result<Self::Ok, Self::Error> {
-        self.text_bytes = self.text_bytes.saturating_add(value.len());
+        self.text_bytes = self.text_bytes.within_limits_add(value.len());
         Ok(())
     }
 
     fn serialize_bytes(self, value: &[u8]) -> Result<Self::Ok, Self::Error> {
-        self.items = self.items.saturating_add(value.len());
+        self.items = self.items.within_limits_add(value.len());
         Ok(())
     }
 
@@ -668,7 +669,7 @@ impl<'a> serde::Serializer for &'a mut ModelComplexitySerializer {
         self,
         value: &T,
     ) -> Result<Self::Ok, Self::Error> {
-        self.text_bytes = self.text_bytes.saturating_add(value.to_string().len());
+        self.text_bytes = self.text_bytes.within_limits_add(value.to_string().len());
         Ok(())
     }
 
@@ -687,8 +688,8 @@ pub struct JsonValueComplexity {
 
 impl JsonValueComplexity {
     pub fn merge(&mut self, other: Self) {
-        self.items = self.items.saturating_add(other.items);
-        self.text_bytes = self.text_bytes.saturating_add(other.text_bytes);
+        self.items = self.items.within_limits_add(other.items);
+        self.text_bytes = self.text_bytes.within_limits_add(other.text_bytes);
         self.nesting_depth = self.nesting_depth.max(other.nesting_depth);
         self.container_depth = self.container_depth.max(other.container_depth);
     }
@@ -715,22 +716,22 @@ pub fn json_value_complexity(
 
                 match value_2 {
                     serde_json::Value::String(value_3) => {
-                        complexity.text_bytes = complexity.text_bytes.saturating_add(value_3.len());
+                        complexity.text_bytes = complexity.text_bytes.within_limits_add(value_3.len());
                     }
                     serde_json::Value::Array(values) => {
                         complexity.container_depth = complexity.container_depth.max(depth);
-                        complexity.items = complexity.items.saturating_add(values.len());
+                        complexity.items = complexity.items.within_limits_add(values.len());
                         pending.push(JsonTraversalFrame::Array(
                             values.iter(),
-                            depth.saturating_add(1),
+                            depth.within_limits_add(1),
                         ));
                     }
                     serde_json::Value::Object(values) => {
                         complexity.container_depth = complexity.container_depth.max(depth);
-                        complexity.items = complexity.items.saturating_add(values.len());
+                        complexity.items = complexity.items.within_limits_add(values.len());
                         pending.push(JsonTraversalFrame::Object(
                             values.iter(),
-                            depth.saturating_add(1),
+                            depth.within_limits_add(1),
                         ));
                     }
                     serde_json::Value::Null
@@ -750,7 +751,7 @@ pub fn json_value_complexity(
             JsonTraversalFrame::Object(mut values, depth) => {
                 match values.next() {
                     Some((key, value_5)) => {
-                        complexity.text_bytes = complexity.text_bytes.saturating_add(key.len());
+                        complexity.text_bytes = complexity.text_bytes.within_limits_add(key.len());
                         pending.push(JsonTraversalFrame::Object(values, depth));
                         pending.push(JsonTraversalFrame::Value(value_5, depth));
                     },

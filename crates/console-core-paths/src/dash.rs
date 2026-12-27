@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::StrictNum;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -82,7 +83,7 @@ impl StrokeDash {
   }
 
   fn advance(&self, current: Interval) -> Result<Option<Interval>, Never> {
-    let next = current.index.saturating_add(1);
+    let next = current.index.within_limits_add(1);
     let Ok(length) = fixed_index(self.array.len());
     let start = match ::core::cmp::Ord::cmp(
       &::core::convert::identity(next),
@@ -300,7 +301,7 @@ fn dash_impl(
     let Ok(spent) = dash_contour(&contour, dash, &mut builder, fuel);
 
     match spent {
-      Some(spent_2) => fuel = fuel.saturating_sub(spent_2),
+      Some(spent_2) => fuel = fuel.within_limits_subtract(spent_2),
       None => return Ok(None),
     }
   }
@@ -354,7 +355,7 @@ fn dash_contour(
 
     distance = end;
     first_dash = FirstDash::Draw;
-    spent = spent.saturating_add(1);
+    spent = spent.within_limits_add(1);
     let Ok(next) = dash.advance(interval);
     interval = match next {
       Some(interval_2) => interval_2,
@@ -556,7 +557,7 @@ enum Curve {
 impl ContourMeasure {
   fn measure(&mut self, curve: Curve, tolerance: Distance) -> Result<(), Never> {
     let previous = self.length;
-    let Ok(point_index) = fixed_index(self.points.len().saturating_sub(1));
+    let Ok(point_index) = fixed_index(self.points.len().within_limits_subtract(1));
     let Ok(kind) = curve.kind();
 
     match curve {
@@ -609,7 +610,7 @@ impl ContourMeasure {
 
       match parts {
         Some(halves) => {
-          let middle = range.lower.saturating_add(range.upper).wrapping_shr(1);
+          let middle = range.lower.within_limits_add(range.upper).wrapping_shr(1);
           work.push(Sample {
             curve: halves.right,
             range: SampleRange {
@@ -818,7 +819,7 @@ impl ContourMeasure {
     match ordinal {
       0 => {}
       _ => {
-        let Ok(previous_index) = index(ordinal.saturating_sub(1));
+        let Ok(previous_index) = index(ordinal.within_limits_subtract(1));
         let preceding = match self.segments.get(previous_index) {
           Some(preceding) => preceding,
           None => return Ok(None),
@@ -903,7 +904,7 @@ impl Curve {
     tolerance: Distance,
   ) -> Result<Option<Halves<Self>>, Never> {
     match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(range.upper.saturating_sub(range.lower)),
+      &::core::convert::identity(range.upper.within_limits_subtract(range.lower)),
       &::core::convert::identity(1024),
     ) {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}

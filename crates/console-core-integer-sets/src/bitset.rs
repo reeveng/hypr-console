@@ -7,6 +7,8 @@
 //! order, equality and hash depend only on members. A page's bitmap is also
 //! the representation retained for compatibility with the former serde shape.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::collections::{BTreeMap, btree_map::Entry};
 use core::cmp::Ordering;
 use core::ops::RangeInclusive;
@@ -72,7 +74,7 @@ impl U32Set {
     let Ok(before) = self.pages.entry(start).or_default().mark(value, Mark::Set);
 
     match before {
-      Presence::Absent => self.length = self.length.saturating_add(1),
+      Presence::Absent => self.length = self.length.within_limits_add(1),
       Presence::Present => {}
     }
 
@@ -88,7 +90,7 @@ impl U32Set {
         let Ok(emptiness) = entry.get().is_empty();
 
         match before {
-          Presence::Present => self.length = self.length.saturating_sub(1),
+          Presence::Present => self.length = self.length.within_limits_subtract(1),
           Presence::Absent => {}
         }
 
@@ -118,7 +120,7 @@ impl U32Set {
     let last_page = last / page::WIDTH;
 
     for number in first_page..=last_page {
-      let start = PageStart(number.saturating_mul(page::WIDTH.get()));
+      let start = PageStart(number.within_limits_multiply(page::WIDTH.get()));
       let Ok(page_last) = start.last();
       let page = self.pages.entry(start).or_default();
       let Ok(before) = page.len();
@@ -127,7 +129,7 @@ impl U32Set {
 
       self.length = self
         .length
-        .saturating_add(u64::from(after.saturating_sub(before)));
+        .within_limits_add(u64::from(after.within_limits_subtract(before)));
     }
 
     Ok(())
@@ -183,7 +185,7 @@ impl U32Set {
   }
 
   pub fn is_empty(&self) -> Result<Emptiness, Never> {
-    Ok(Emptiness::from(self.pages.is_empty()))
+    Emptiness::of_count(self.length)
   }
 
   pub fn extend_unsorted(&mut self, values: impl IntoIterator<Item = u32>) -> Result<(), Never> {
@@ -309,7 +311,7 @@ impl U32Set {
           values
         });
 
-      held.filter(move |value| range_2.contains(value))
+      held.reject(move |value| !range_2.contains(value))
     }))
   }
 
@@ -325,7 +327,7 @@ impl U32Set {
 
           values
         })
-        .filter(move |candidate| *candidate >= value),
+        .reject(move |candidate| *candidate < value),
     )
   }
 
@@ -352,7 +354,7 @@ impl U32Set {
     self.length = self.pages.values().fold(0u64, |length, page| {
       let Ok(count) = page.len();
 
-      length.saturating_add(u64::from(count))
+      length.within_limits_add(u64::from(count))
     });
 
     Ok(())
@@ -421,7 +423,7 @@ impl<I: Iterator<Item = RangeInclusive<u32>>> Iterator for JoinedRanges<I> {
       match current
         .end()
         .checked_add(1)
-        .filter(|after| after == next.start())
+        .reject(|after| after != next.start())
       {
         Some(_adjacent) => current = *current.start()..=*next.end(),
         None => {
@@ -441,6 +443,7 @@ mod serialization;
 
 #[cfg(test)]
 mod test {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
   use std::collections::HashSet;
 
@@ -508,8 +511,8 @@ mod test {
     let Ok(()) = check_iter_ranges(vec![0..=700]);
     let Ok(()) = check_iter_ranges(vec![353..=737]);
     let Ok(()) = check_iter_ranges(vec![u32::MAX..=u32::MAX]);
-    let Ok(()) = check_iter_ranges(vec![u32::MAX.saturating_sub(10)..=u32::MAX]);
-    let Ok(()) = check_iter_ranges(vec![0..=5, u32::MAX.saturating_sub(5)..=u32::MAX]);
+    let Ok(()) = check_iter_ranges(vec![u32::MAX.within_limits_subtract(10)..=u32::MAX]);
+    let Ok(()) = check_iter_ranges(vec![0..=5, u32::MAX.within_limits_subtract(5)..=u32::MAX]);
     let Ok(()) = check_iter_ranges(vec![0..=511, 513..=517]);
     let Ok(()) = check_iter_ranges(vec![512..=1023, 1025..=1027]);
     let Ok(()) = check_iter_ranges(vec![1792..=2650]);
@@ -596,7 +599,7 @@ mod test {
 
     let Ok(_inserted) = set.insert(u32::MAX);
 
-    for start in [u32::MAX, u32::MAX.saturating_sub(1)] {
+    for start in [u32::MAX, u32::MAX.within_limits_subtract(1)] {
       let Ok(values) = set.iter_from(start);
       assert!(values.eq([u32::MAX]));
     }
@@ -756,11 +759,11 @@ mod test {
   #[test]
   fn remove_range_boundary() -> Result<(), crate::TestFailure> {
     let Ok(mut set) = U32Set::empty();
-    let Ok(()) = set.remove_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.remove_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Absent));
-    let Ok(()) = set.insert_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.insert_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Present));
-    let Ok(()) = set.remove_range(u32::MAX.saturating_sub(10)..=u32::MAX);
+    let Ok(()) = set.remove_range(u32::MAX.within_limits_subtract(10)..=u32::MAX);
     assert_eq!(set.contains(u32::MAX), Ok(Presence::Absent));
     let Ok(()) = set.remove_range(0..=10);
     assert_eq!(set.contains(0), Ok(Presence::Absent));
@@ -792,7 +795,7 @@ mod test {
     assert_eq!(bitset.insert(u32::MAX), Ok(Presence::Absent));
     assert_eq!(bitset.contains(u32::MAX), Ok(Presence::Present));
     assert_eq!(
-      bitset.contains(u32::MAX.saturating_sub(1)),
+      bitset.contains(u32::MAX.within_limits_subtract(1)),
       Ok(Presence::Absent)
     );
     assert_eq!(bitset.len(), Ok(1));
@@ -927,7 +930,7 @@ mod test {
       assert_eq!(set, expected, "{range:?}");
       let Ok(length) = set.len();
       let Ok(fitted) = console_core_number_conversion::fitted::<_, u64>(
-        range.1.saturating_sub(range.0).saturating_add(1),
+        range.1.within_limits_subtract(range.0).within_limits_add(1),
       );
       assert_eq!(length, fitted, "{range:?}");
     }
@@ -943,7 +946,7 @@ mod test {
     let Ok(()) = set.insert_range(32..=4000);
     let Ok(expected) = set_for_range(32..=4000);
     assert_eq!(set, expected);
-    assert_eq!(set.len(), Ok(4000u64.saturating_sub(32).saturating_add(1)));
+    assert_eq!(set.len(), Ok(4000u64.within_limits_subtract(32).within_limits_add(1)));
 
     Ok(())
   }

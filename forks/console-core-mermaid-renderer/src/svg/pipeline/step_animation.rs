@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::SvgPostprocessExecution;
 use crate::xml_dom::{Document, Node, NodeId};
 use crate::{Error, Result};
@@ -50,7 +51,7 @@ fn number(value: &str) -> Result<f64> {
     )?;
     match value
         .parse::<f64>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
-        .filter(|value_2| value_2.is_finite() && *value_2 >= 0.0)
+        .reject(|value_2| !value_2.is_finite() || !(*value_2 >= 0.0))
         .ok_or_else(reject)
 }
 
@@ -171,7 +172,7 @@ fn validate_path(path: &str, parked: &str, execution: SvgPostprocessExecution<'_
         .and_then(|value| value.strip_suffix(") scale(0)"))
         .ok_or_else(reject)?;
     let (park_x, park_y) = translation.split_once(',').ok_or_else(reject)?;
-    let coordinate = |value: &str| match value.parse::<f64>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }.filter(|value_2| value_2.is_finite());
+    let coordinate = |value: &str| match value.parse::<f64>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }.reject(|value_2| !value_2.is_finite());
     require(coordinate(park_x) == Some(x) && coordinate(park_y) == Some(y))
 }
 
@@ -185,7 +186,7 @@ pub(super) fn validate(
     let root = document.root_element();
     let mut forbidden_containers = vec![false; document.descendants().len()];
 
-    for node in document.descendants().filter(Node::is_element) {
+    for node in document.descendants().reject(|item| !Node::is_element(item)) {
         execution.checkpoint()?;
         let inherited = node
             .parent()
@@ -207,7 +208,7 @@ pub(super) fn validate(
 
     for dot in document
         .descendants()
-        .filter(|node| node.attribute("class") == Some("edge-step-dot"))
+        .reject(|node| node.attribute("class") != Some("edge-step-dot"))
     {
         execution.checkpoint()?;
         require(is_svg(dot, "circle"))?;
@@ -363,7 +364,7 @@ pub(super) fn validate(
         ]);
     }
 
-    for node in document.descendants().filter(Node::is_element) {
+    for node in document.descendants().reject(|item| !Node::is_element(item)) {
         execution.checkpoint()?;
         let name = node.tag_name().name();
 
@@ -394,7 +395,7 @@ pub(super) fn project_static<'a>(
     let allowed = validate(&document, execution)?;
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
 
-    for node in document.descendants().filter(Node::is_element) {
+    for node in document.descendants().reject(|item| !Node::is_element(item)) {
         execution.checkpoint()?;
 
         if (allowed.contains(&node.id())

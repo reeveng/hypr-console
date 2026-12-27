@@ -1,5 +1,6 @@
 //! Flowchart v2 icon square shape.
 
+use console_core_iteration::reject::*;
 use std::fmt::Write as _;
 
 use crate::svg::parity::flowchart::escape_attr;
@@ -89,7 +90,7 @@ fn render_icon_rect_frame(
         rounded_rect,
         hand_drawn,
     ) = prepare_icon_rect_frame_geometry(ctx, common, label, corner_radius);
-    let icon_name = common.node_icon.filter(|icon| !icon.trim().is_empty());
+    let icon_name = common.node_icon.reject(|icon| icon.trim().is_empty());
     let frame_paths = if hand_drawn {
         helpers::hand_drawn_path_pair_with_stroke(
             true,

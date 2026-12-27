@@ -10,6 +10,7 @@
 //! The CLI supplies observations and carries out effects. A check must answer
 //! before the machine asks for the next one, and its reply names the check.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -300,7 +301,7 @@ pub enum Earlier {
 pub fn earlier(tree: Tree, now: &str, recorded: Option<&str>) -> Result<Earlier, Never> {
   let since = recorded
     .map(|tree_2| tree_2.trim().to_string())
-    .filter(|tree_3| !tree_3.is_empty());
+    .reject(|tree_3| tree_3.is_empty());
 
   Ok(match (tree, since) {
     (Tree::Committed, Some(since_2)) => match Equality::from(since_2 == now) {
@@ -396,7 +397,7 @@ mod tests {
     assert_eq!(
       asked
         .iter()
-        .filter_map(|effect| match effect {
+        .flat_map(|effect| match effect {
           Effect::Custom(ReadyEffect::Check(step)) => Some(step),
           Effect::Custom(
             ReadyEffect::Inspect

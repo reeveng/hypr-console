@@ -15,6 +15,7 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#Resolving_Neutral_Types>
 
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use core::ops::ControlFlow;
 
@@ -98,7 +99,7 @@ fn pairs(text: &str, sequence: &Sequence, processing: &[BidiClass]) -> Result<Ve
 
     'characters: for (offset, character) in here.char_indices() {
       let Ok(step) = fitted::<_, u32>(offset);
-      let position = run.start.saturating_add(step);
+      let position = run.start.within_limits_add(step);
       let Ok(class) = at(processing, position);
       let Ok(found) = match class {
         Some(BidiClass::ON) => bracket(character),
@@ -159,7 +160,7 @@ fn paired(
   match (opening_width, closing_width) {
     (Some(start_width), Some(end_width)) => {
       let after_opening = Place {
-        position: pair.start.saturating_add(start_width),
+        position: pair.start.within_limits_add(start_width),
         run: pair.start_run,
       };
       let Ok(class) = chosen(sequence, processing, embedding, pair, after_opening);
@@ -167,7 +168,7 @@ fn paired(
       match class {
         Some(class_2) => {
           let after_closing = Place {
-            position: pair.end.saturating_add(end_width),
+            position: pair.end.within_limits_add(end_width),
             run: pair.end_run,
           };
           let Ok(()) = filled(processing, pair.start..after_opening.position, class_2);
@@ -222,7 +223,7 @@ fn chosen(
         },
       );
       let strong = before
-        .filter_map(|position| match at(processing, position) {
+        .flat_map(|position| match at(processing, position) {
           Ok(found) => found,
         })
         .find(|&class| {

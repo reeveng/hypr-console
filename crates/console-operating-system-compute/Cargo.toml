@@ -13,6 +13,7 @@ portable = true
 shader-source = []
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 

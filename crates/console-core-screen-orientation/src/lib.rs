@@ -33,6 +33,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(test)]
 extern crate alloc;
 
@@ -89,7 +90,7 @@ impl PictureTransform {
     let position = match self.reflection {
       Reflection::None => pixel,
       Reflection::AcrossVerticalAxis => Point {
-        x: upright.width.saturating_sub(1).saturating_sub(pixel.x),
+        x: upright.width.within_limits_subtract(1).within_limits_subtract(pixel.x),
         y: pixel.y,
       },
     };
@@ -206,24 +207,24 @@ impl Transform {
     pixel: Point<u32>,
   ) -> Result<Point<u32>, Never> {
     let last = Point {
-      x: panel.width.saturating_sub(1),
-      y: panel.height.saturating_sub(1),
+      x: panel.width.within_limits_subtract(1),
+      y: panel.height.within_limits_subtract(1),
     };
     let Point { x, y } = pixel;
 
     Ok(match self {
       Transform::Normal => Point { x, y },
       Transform::Degrees90 => Point {
-        x: last.y.saturating_sub(y),
+        x: last.y.within_limits_subtract(y),
         y: x,
       },
       Transform::Degrees180 => Point {
-        x: last.x.saturating_sub(x),
-        y: last.y.saturating_sub(y),
+        x: last.x.within_limits_subtract(x),
+        y: last.y.within_limits_subtract(y),
       },
       Transform::Degrees270 => Point {
         x: y,
-        y: last.x.saturating_sub(x),
+        y: last.x.within_limits_subtract(x),
       },
     })
   }
@@ -241,14 +242,14 @@ impl Transform {
       Transform::Normal => origin,
       Transform::Degrees90 => Point {
         x: origin.y,
-        y: panel.height.saturating_sub(past.x),
+        y: panel.height.within_limits_subtract(past.x),
       },
       Transform::Degrees180 => Point {
-        x: panel.width.saturating_sub(past.x),
-        y: panel.height.saturating_sub(past.y),
+        x: panel.width.within_limits_subtract(past.x),
+        y: panel.height.within_limits_subtract(past.y),
       },
       Transform::Degrees270 => Point {
-        x: panel.width.saturating_sub(past.y),
+        x: panel.width.within_limits_subtract(past.y),
         y: origin.x,
       },
     };

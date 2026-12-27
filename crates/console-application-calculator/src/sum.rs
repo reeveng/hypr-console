@@ -19,6 +19,7 @@
 //! key starts again from it. Each number is a `FiniteF64`, so that is asked
 //! once, where the answer is made, and never again by what shows it.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(not(any(feature = "desktop", test)))]
 use alloc::{
   format,
@@ -357,7 +358,7 @@ pub fn format_number(number: FiniteF64) -> Result<String, Never> {
     None => return Ok(scientific),
   };
   let places = match written_power.parse::<i32>() {
-    Ok(power) => TRUSTED.saturating_sub(power.saturating_add(1)),
+    Ok(power) => TRUSTED.within_limits_subtract(power.within_limits_add(1)),
     Err(_unrecognized_power) => return Ok(scientific),
   };
 

@@ -1,5 +1,6 @@
 //! Participant rectangle and lifeline effects retain their own terminal geometry.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use super::super::*;
 use super::actor_shapes::{SequenceActorRectStyle, actor_rect_geometry_supported};
 use super::model::SequenceSvgModel;
@@ -87,7 +88,7 @@ impl SequenceActorShadowPlan {
 
                 options
                     .work_meter()
-                    .charge(effect_2.stages().len().saturating_mul(3))?;
+                    .charge(effect_2.stages().len().within_limits_multiply(3))?;
 
                 let Some(materialized) = effect_2.materialize_rect(
                     &options.theme_resource_policy(),
@@ -229,7 +230,7 @@ impl SequenceLifelinePaint {
         if let Some(effect) = &self.effect {
             options
                 .work_meter()
-                .charge(effect.stages().len().saturating_mul(3))?;
+                .charge(effect.stages().len().within_limits_multiply(3))?;
 
             let materialize_user_space = effect.materialize_user_space(
                 &options.theme_resource_policy(),
@@ -286,7 +287,7 @@ impl SequenceLifelinePaint {
                 id,
                 *region,
             );
-            self.emitted = self.emitted.saturating_add(1);
+            self.emitted = self.emitted.within_limits_add(1);
             receipt.record_effect_emission();
         } else if receipt.effect_cleared {
             receipt.record_effect_emission();

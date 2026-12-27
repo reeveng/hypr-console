@@ -1,6 +1,7 @@
 //! Launch arguments published by an open Console app for the session saver.
 //! The process start time prevents stale files from following a reused PID.
 
+use console_core_iteration::reject::*;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -95,7 +96,7 @@ impl LocalSessions {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -138,7 +139,7 @@ fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> 
 
   let name = match executable_name.and_then(|binary| {
     let Ok(known) = self::application(binary);
-    known.filter(|candidate| *candidate == canonical_name)
+    known.reject(|candidate| *candidate != canonical_name)
   }) {
     Some(name) => name,
     None => return Ok(()),

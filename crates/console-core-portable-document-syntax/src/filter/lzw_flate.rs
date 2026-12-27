@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::bit_reader::{BitChunk, BitChunks, BitReader, BitWriter, bit_mask};
 use crate::byte_reader::Advance;
 use crate::object::Dict;
@@ -9,6 +10,7 @@ use console_core_number_conversion::{fixed_index, index};
 const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 
 pub(crate) mod flate {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
   use crate::object::Dict;
@@ -36,7 +38,7 @@ pub(crate) mod flate {
       )
     )]
     fn read_stream(decoder: impl Read) -> Result<Option<Vec<u8>>, console_core_never::Never> {
-      let mut bounded = decoder.take(MAX_DECODED_BYTES.saturating_add(1));
+      let mut bounded = decoder.take(MAX_DECODED_BYTES.within_limits_add(1));
       let mut output = Vec::new();
 
       Ok(match bounded.read_to_end(&mut output) {
@@ -104,6 +106,7 @@ pub(crate) mod flate {
   }
 
   mod fallback {
+    use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
     use core::cmp::Ordering;
 
     use super::{MAX_DECODED_BYTES, Never, fixed_index, index};
@@ -183,7 +186,7 @@ pub(crate) mod flate {
       }
 
       fn decode(&mut self) -> Result<Option<Vec<u8>>, Never> {
-        for _block_bit in 0..self.input_size.saturating_mul(8) {
+        for _block_bit in 0..self.input_size.within_limits_multiply(8) {
           match (&self.status, self.pos.cmp(&self.input_size)) {
             (FlateStatus::Reading, core::cmp::Ordering::Less) => {
               let Ok(()) = self.read_block();
@@ -201,7 +204,7 @@ pub(crate) mod flate {
       fn room_for(&mut self, bytes: u64) -> Result<OutputRoom, Never> {
         let Ok(length) = fixed_index(self.output.len());
 
-        Ok(match bytes.cmp(&MAX_DECODED_BYTES.saturating_sub(length)) {
+        Ok(match bytes.cmp(&MAX_DECODED_BYTES.within_limits_subtract(length)) {
           core::cmp::Ordering::Less | core::cmp::Ordering::Equal => OutputRoom::Available,
           core::cmp::Ordering::Greater => {
             self.status = FlateStatus::OutputLimitExceeded;
@@ -215,7 +218,7 @@ pub(crate) mod flate {
 
         Ok(match self.data.get(position) {
           Some(byte) => {
-            self.pos = self.pos.saturating_add(1);
+            self.pos = self.pos.within_limits_add(1);
             Some(*byte)
           }
           None => None,
@@ -223,7 +226,7 @@ pub(crate) mod flate {
       }
 
       fn get_bytes(&mut self, bytes: u64) -> Result<&'a [u8], Never> {
-        let end = self.pos.saturating_add(bytes).min(self.input_size);
+        let end = self.pos.within_limits_add(bytes).min(self.input_size);
         let Ok(start_position) = index(self.pos);
         let Ok(end_position) = index(end);
         self.pos = end;
@@ -247,7 +250,7 @@ pub(crate) mod flate {
             None => break,
           };
           self.code_buf |= u32::from(byte).wrapping_shl(u32::from(self.code_size));
-          self.code_size = self.code_size.saturating_add(8);
+          self.code_size = self.code_size.within_limits_add(8);
         }
 
         Ok(())
@@ -288,7 +291,7 @@ pub(crate) mod flate {
 
       fn advance_code(&mut self, bits: u8) -> Result<(), Never> {
         self.code_buf = self.code_buf.wrapping_shr(u32::from(bits));
-        self.code_size = self.code_size.saturating_sub(bits);
+        self.code_size = self.code_size.within_limits_subtract(bits);
 
         Ok(())
       }
@@ -386,7 +389,7 @@ pub(crate) mod flate {
           }
         };
 
-        for _symbol_bit in 0..self.input_size.saturating_mul(8) {
+        for _symbol_bit in 0..self.input_size.within_limits_multiply(8) {
           let Ok(symbol) = self.get_code(&literals);
 
           match symbol {
@@ -518,7 +521,7 @@ pub(crate) mod flate {
 
         let Ok(length_table) = generate_huffman_table(&code_length_code_lengths);
         let Ok(parsed) =
-          self.read_code_lengths(&length_table, literals.saturating_add(distances));
+          self.read_code_lengths(&length_table, literals.within_limits_add(distances));
         let lengths = match parsed {
           Some(lengths) => lengths,
           None => return Ok(None),
@@ -548,9 +551,9 @@ pub(crate) mod flate {
 
                 Ok(length_symbols.map(|symbols| {
                   (
-                    literal_count.saturating_add(257),
-                    distance_count.saturating_add(1),
-                    symbols.saturating_add(4),
+                    literal_count.within_limits_add(257),
+                    distance_count.within_limits_add(1),
+                    symbols.within_limits_add(4),
                   )
                 }))
               }
@@ -591,7 +594,7 @@ pub(crate) mod flate {
           };
           let run = remaining.min(repeat);
           lengths.extend((0..run).map(|_| width));
-          remaining = remaining.saturating_sub(run);
+          remaining = remaining.within_limits_subtract(run);
         }
 
         Ok(Some(lengths))
@@ -610,7 +613,7 @@ pub(crate) mod flate {
         };
         let Ok(extra) = self.get_bits(width);
 
-        Ok(extra.map(|extra_2| (sample, base.saturating_add(extra_2))))
+        Ok(extra.map(|extra_2| (sample, base.within_limits_add(extra_2))))
       }
     }
 
@@ -681,12 +684,12 @@ pub(crate) mod flate {
       let reversed = code
         .code
         .reverse_bits()
-        .wrapping_shr(32_u32.saturating_sub(depth));
+        .wrapping_shr(32_u32.within_limits_subtract(depth));
       let stride = 1_u32.wrapping_shl(depth);
       let packed = depth.wrapping_shl(16) | code.symbol;
 
       for entry in 0..table_size.wrapping_div(stride) {
-        let position = reversed.saturating_add(entry.saturating_mul(stride));
+        let position = reversed.within_limits_add(entry.within_limits_multiply(stride));
         let Ok(slot) = index(position);
 
         match codes.get_mut(slot) {
@@ -793,6 +796,7 @@ pub(crate) mod flate {
 }
 
 pub(crate) mod lzw {
+  use console_core_arithmetic::WithinLimitsAdd;
   use alloc::vec::Vec;
   use console_core_lempel_ziv_welch::{BitOrder, End, Parameters};
   use console_core_never::Never;
@@ -815,7 +819,7 @@ pub(crate) mod lzw {
       bit_order: BitOrder::MostSignificantFirst,
       literal_width: 8,
       width_growth: predictor.width_growth,
-      output_limit: Some(MAX_DECODED_BYTES.saturating_add(1)),
+      output_limit: Some(MAX_DECODED_BYTES.within_limits_add(1)),
     };
     let decoded = match console_core_lempel_ziv_welch::decode(data, parameters) {
       Ok(decoded) => decoded,
@@ -921,17 +925,17 @@ fn apply_predictor(data: Vec<u8>, params: &PredictorParams) -> Result<Option<Vec
     10..=u8::MAX => PredictorKind::Png,
     _unsupported => PredictorKind::Unrecognized,
   };
-  let pixel_bits = u16::from(params.colors).saturating_mul(u16::from(params.bits_per_component));
+  let pixel_bits = u16::from(params.colors).within_limits_multiply(u16::from(params.bits_per_component));
   let stride = params
     .columns
-    .saturating_mul(u64::from(pixel_bits))
+    .within_limits_multiply(u64::from(pixel_bits))
     .div_ceil(8);
   let row_len = match core::num::NonZeroU64::new(stride) {
     Some(bytes) => bytes.get(),
     None => return Ok(None),
   };
   let input_row_len = match kind {
-    PredictorKind::Png => row_len.saturating_add(1),
+    PredictorKind::Png => row_len.within_limits_add(1),
     PredictorKind::Tiff | PredictorKind::Unrecognized => row_len,
   };
   let Ok(input_len) = fixed_index(data.len());
@@ -1000,7 +1004,7 @@ fn decode_predicted_rows(
     None => return Ok(None),
   };
   let Ok(zero_col) = BitChunk::new(0, samples);
-  let decoded_size = lengths.rows.saturating_mul(lengths.row_len);
+  let decoded_size = lengths.rows.within_limits_multiply(lengths.row_len);
   let mut output = (0..decoded_size).map(|_| 0).collect::<Vec<_>>();
   let Ok(writer_result) = BitWriter::new(&mut output, layout.bits);
   let mut writer = match writer_result {
@@ -1152,7 +1156,7 @@ impl RowFilter {
       Self::Left => sample.left,
       Self::Above => sample.above,
       Self::Average => {
-        let total = u32::from(sample.left).saturating_add(u32::from(sample.above));
+        let total = u32::from(sample.left).within_limits_add(u32::from(sample.above));
         let Ok(average) =
           console_core_number_conversion::wrapped::<_, u16>(total.wrapping_div(2));
         average

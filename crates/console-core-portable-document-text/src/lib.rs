@@ -13,6 +13,8 @@
 //! The interpreter still owns document loading and rendering faults. Missing pages produce no
 //! text. Callers that isolate interpreter panics can keep doing so around extraction.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -123,7 +125,7 @@ impl PageText {
 
   pub fn text_of(&self, range: Range<u32>) -> Result<String, Never> {
     let Ok(start) = index(range.start);
-    let Ok(count) = index(range.end.saturating_sub(range.start));
+    let Ok(count) = index(range.end.within_limits_subtract(range.start));
     let mut output = String::new();
     let mut previous_line = None;
 
@@ -190,7 +192,7 @@ impl PageText {
     Ok(
       matcher(&stream.characters)
         .into_iter()
-        .filter_map(|span| {
+        .flat_map(|span| {
           let Ok(covered) = stream.glyph_range(span);
           covered
         })
@@ -209,7 +211,7 @@ impl PageText {
 
       match (
         gap,
-        stream.characters.last().filter(|letter| **letter != ' '),
+        stream.characters.last().reject(|letter| **letter == ' '),
       ) {
         (GlyphSpacing::WordBreak, Some(_letter)) => {
           stream.characters.push(' ');
@@ -252,7 +254,7 @@ impl PageText {
 
   pub fn line_rects(&self, range: Range<u32>) -> Result<Vec<[f32; 4]>, Never> {
     let Ok(start) = index(range.start);
-    let Ok(count) = index(range.end.saturating_sub(range.start));
+    let Ok(count) = index(range.end.within_limits_subtract(range.start));
     let mut out: Vec<(u32, [f32; 4])> = Vec::new();
 
     for (glyph, line) in self
@@ -262,7 +264,7 @@ impl PageText {
       .skip(start)
       .take(count)
     {
-      match out.last_mut().filter(|(previous, _)| previous == line) {
+      match out.last_mut().reject(|(previous, _)| previous != line) {
         Some((_, rect)) => {
           let Ok(()) = union(rect, &glyph.rect);
         }
@@ -282,7 +284,7 @@ impl SearchStream {
     let mut matches = Vec::new();
 
     for _ in 0..count {
-      let end = cursor.saturating_add(length);
+      let end = cursor.within_limits_add(length);
 
       match end.cmp(&count) {
         Ordering::Greater => break,
@@ -296,7 +298,7 @@ impl SearchStream {
           matches.push(span);
           cursor = end;
         }
-        None => cursor = cursor.saturating_add(1),
+        None => cursor = cursor.within_limits_add(1),
       }
     }
 
@@ -312,7 +314,7 @@ impl SearchStream {
     let Ok(start) = index(span.start);
     let Ok(end) = index(span.end);
     let window = self.characters.get(start..end);
-    let equal = window.filter(|window_2| *window_2 == needle);
+    let equal = window.reject(|window_2| *window_2 != needle);
 
     match equal {
       None => Ok(None),
@@ -345,7 +347,7 @@ impl SearchStream {
           Some(last) => last,
           None => first,
         };
-        Some(*first..last.saturating_add(1))
+        Some(*first..last.within_limits_add(1))
       }
       Some([]) | None => None,
     })
@@ -578,7 +580,7 @@ fn advance(glyph: &Glyph<'_>) -> Result<FontAdvance, Never> {
     Glyph::Outline(outline) => {
       let Ok(width) = outline.advance_width();
 
-      match width.filter(|width_2| *width_2 > 0.0) {
+      match width.reject(|width_2| !(*width_2 > 0.0)) {
         Some(width_3) => f64::from(width_3),
         None => {
           let Ok(path) = outline.outline();
@@ -589,7 +591,7 @@ fn advance(glyph: &Glyph<'_>) -> Result<FontAdvance, Never> {
     Glyph::Type3(type3) => {
       let Ok(width) = type3.advance_width();
 
-      match width.filter(|width_4| width_4.is_finite() && *width_4 > 0.0) {
+      match width.reject(|width_4| !width_4.is_finite() || !(*width_4 > 0.0)) {
         Some(width_5) => f64::from(width_5),
         None => 600.0,
       }
@@ -690,14 +692,14 @@ fn join_flows(glyphs: [Vec<TextGlyph>; 4], extent: Size<Points>) -> Result<PageT
 
   for (_, flow) in flows {
     let offset = match text.line_of.last() {
-      Some(line) => line.saturating_add(1),
+      Some(line) => line.within_limits_add(1),
       None => 0,
     };
     text.line_of.extend(
       flow
         .line_of
         .into_iter()
-        .map(|line| line.saturating_add(offset)),
+        .map(|line| line.within_limits_add(offset)),
     );
     text.glyphs.extend(flow.glyphs);
     text.space_before.extend(flow.space_before);
@@ -855,7 +857,7 @@ pub fn layout(glyphs: Vec<TextGlyph>) -> Result<PageText, Never> {
         page.space_before.push(spacing);
       }
 
-      line = line.saturating_add(1);
+      line = line.within_limits_add(1);
     }
   }
 
@@ -869,8 +871,8 @@ fn without_copies(glyphs: Vec<TextGlyph>) -> Result<Vec<ReadingGlyph>, Never> {
   for glyph in &glyphs {
     let [x, y, ..] = glyph.rect;
     let Ok(height) = glyph.height();
-    let next = Some(glyph).filter(|candidate| {
-      !previous.iter().rev().flatten().any(|older: &&TextGlyph| {
+    let next = Some(glyph).reject(|candidate| {
+      previous.iter().rev().flatten().any(|older: &&TextGlyph| {
         let [px, py, ..] = older.rect;
         older.text == candidate.text
           && (px - x).abs() < height.0 * 0.2
@@ -894,7 +896,7 @@ fn without_copies(glyphs: Vec<TextGlyph>) -> Result<Vec<ReadingGlyph>, Never> {
       .into_iter()
       .zip(0_u32..)
       .zip(keep)
-      .filter_map(|((glyph, sequence), original)| {
+      .flat_map(|((glyph, sequence), original)| {
         original.then_some(ReadingGlyph {
           glyph,
           sequence,
@@ -909,10 +911,10 @@ fn segment(glyphs: Vec<ReadingGlyph>) -> Result<VecDeque<Segment>, Never> {
   let mut segments: VecDeque<Segment> = VecDeque::new();
 
   for glyph in glyphs {
-    let joined = segments.back_mut().filter(|previous| {
+    let joined = segments.back_mut().reject(|previous| {
       let Ok(relation) = previous.continuous(&glyph.glyph);
 
-      matches!(relation, SegmentRelation::Mergeable)
+      !matches!(relation, SegmentRelation::Mergeable)
     });
     let Ok(height) = glyph.glyph.height();
     let bounds = glyph.glyph.rect;
@@ -1015,7 +1017,7 @@ fn merge_neighbours(mut segments: VecDeque<Segment>) -> Result<Vec<Segment>, Nev
       None => break,
     };
     let adjusted = match second.cmp(&first) {
-      Ordering::Less => first.saturating_sub(1),
+      Ordering::Less => first.within_limits_subtract(1),
       Ordering::Equal | Ordering::Greater => first,
     };
     let Ok(keep_at) = index(adjusted);
@@ -1139,12 +1141,12 @@ fn next_block(blocks: &VecDeque<Block>) -> Result<Option<u32>, Never> {
   let earlier = blocks
     .iter()
     .zip(0_u32..)
-    .filter(|(candidate, _)| {
+    .reject(|(candidate, _)| {
       let [_, candidate_top, candidate_right, candidate_bottom] = candidate.bounds;
       let overlap = candidate_bottom.min(bottom) - candidate_top.max(top_2);
 
-      candidate_right <= left + 1.0
-        && overlap > 0.5 * (candidate_bottom - candidate_top).min(bottom - top_2)
+      !(candidate_right <= left + 1.0)
+        || !(overlap > 0.5 * (candidate_bottom - candidate_top).min(bottom - top_2))
     })
     .min_by(|(candidate, _), (other, _)| {
       let [candidate_left, ..] = candidate.bounds;
@@ -1187,7 +1189,7 @@ fn logical_order(glyphs: &mut [ReadingGlyph]) -> Result<(), Never> {
       Some(BidiDirection::LeftToRight) | None => 1,
     };
 
-    cursor = cursor.saturating_add(width);
+    cursor = cursor.within_limits_add(width);
   }
 
   Ok(())
@@ -1224,7 +1226,7 @@ fn rtl_run(glyphs: &[ReadingGlyph]) -> Result<u32, Never> {
     };
 
     match run_direction {
-      BidiDirection::RightToLeft => width = width.saturating_add(1),
+      BidiDirection::RightToLeft => width = width.within_limits_add(1),
       BidiDirection::LeftToRight => break,
     }
   }
@@ -1267,7 +1269,7 @@ fn gap_between(left: &TextGlyph, right: &TextGlyph) -> Result<Points, Never> {
 fn gap_threshold(glyphs: &[ReadingGlyph], height: Points) -> Result<Points, Never> {
   let mut gaps: Vec<_> = glyphs
     .windows(2)
-    .filter_map(|pair| match pair {
+    .flat_map(|pair| match pair {
       [left, right] => {
         let Ok(gap) = gap_between(&left.glyph, &right.glyph);
         Some(gap)
@@ -1327,6 +1329,7 @@ impl ::core::convert::From<bool> for Whitespace {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_core_number_conversion::fixed_index;
   use std::fmt::Write;
@@ -1365,7 +1368,7 @@ mod tests {
       ),
     ];
     let Ok(count) = fixed_index(objects.len());
-    let size = count.saturating_add(1);
+    let size = count.within_limits_add(1);
     let mut pdf = String::from("%PDF-1.7\n");
     let mut offsets: Vec<u64> = Vec::with_capacity(objects.len());
 

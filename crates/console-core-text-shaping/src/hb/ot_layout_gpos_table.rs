@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::Shaper;
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
@@ -58,8 +59,8 @@ impl Attachment {
 
     match self.kind {
       attach_type::MARK => {
-        origin.x_offset = origin.x_offset.saturating_add(target.x_offset);
-        origin.y_offset = origin.y_offset.saturating_add(target.y_offset);
+        origin.x_offset = origin.x_offset.within_limits_add(target.x_offset);
+        origin.y_offset = origin.y_offset.within_limits_add(target.y_offset);
         let Ok(flow) = direction.is_forward();
         self.adjust_advances(&mut origin, positions, flow)?;
       }
@@ -68,10 +69,10 @@ impl Attachment {
 
         match orientation {
           Orientation::Horizontal => {
-            origin.y_offset = origin.y_offset.saturating_add(target.y_offset)
+            origin.y_offset = origin.y_offset.within_limits_add(target.y_offset)
           }
           Orientation::Vertical => {
-            origin.x_offset = origin.x_offset.saturating_add(target.x_offset)
+            origin.x_offset = origin.x_offset.within_limits_add(target.x_offset)
           }
         }
       }
@@ -98,7 +99,7 @@ impl Attachment {
     let last = self.child.max(self.parent);
     let bounds = match flow {
       Flow::Forward => first..last,
-      Flow::Backward => first.saturating_add(1)..last.saturating_add(1),
+      Flow::Backward => first.within_limits_add(1)..last.within_limits_add(1),
     };
     let Ok(range) = indices(bounds);
     let advances = positions.get(range).ok_or(BufferLimit::GlyphIndex)?;
@@ -108,15 +109,15 @@ impl Attachment {
       (core::cmp::Ordering::Less, Flow::Forward)
       | (core::cmp::Ordering::Greater, Flow::Backward) => {
         for advance in advances {
-          origin.x_offset = origin.x_offset.saturating_add(advance.x_advance);
-          origin.y_offset = origin.y_offset.saturating_add(advance.y_advance);
+          origin.x_offset = origin.x_offset.within_limits_add(advance.x_advance);
+          origin.y_offset = origin.y_offset.within_limits_add(advance.y_advance);
         }
       }
       (core::cmp::Ordering::Greater, Flow::Forward)
       | (core::cmp::Ordering::Less, Flow::Backward) => {
         for advance in advances {
-          origin.x_offset = origin.x_offset.saturating_sub(advance.x_advance);
-          origin.y_offset = origin.y_offset.saturating_sub(advance.y_advance);
+          origin.x_offset = origin.x_offset.within_limits_subtract(advance.x_advance);
+          origin.y_offset = origin.y_offset.within_limits_subtract(advance.y_advance);
         }
       }
       (core::cmp::Ordering::Equal, _) => {}
@@ -268,14 +269,18 @@ pub mod GPOS {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
-  fn propagate_attachment_offsets_saturates_deep_mark_chains() -> Result<(), BufferLimit> {
+  fn offsets_in_deep_mark_chains_stay_within_the_coordinate_limits() -> Result<(), BufferLimit> {
     let depth = u64::from(MAX_NESTING_LEVEL);
     let mut positions = [GlyphPosition::default(); {
       match console_core_number_conversion::const_u8_index(MAX_NESTING_LEVEL) {
-        Ok(length) => length.saturating_add(2),
+        Ok(length) => {
+          let Ok(depth) = console_core_arithmetic::WithinLimits(length).add(2);
+          depth
+        }
       }
     }];
 
@@ -288,7 +293,7 @@ mod tests {
 
     propagate_attachment_offsets(
       &mut positions,
-      depth.saturating_add(1),
+      depth.within_limits_add(1),
       Direction::LeftToRight,
     )?;
     let last = positions.last().ok_or(BufferLimit::GlyphIndex)?;

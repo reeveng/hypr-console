@@ -5,8 +5,8 @@ use std::io;
 use std::path::Path;
 
 use console_core_never::Never;
-use console_operating_system_linux::compute_map;
-use console_operating_system_linux::program_runtime::compute::{
+use console_operating_system::compute_map;
+use console_operating_system::program_runtime::compute::{
   self, Map, MapProgram, Reduction, Target,
 };
 

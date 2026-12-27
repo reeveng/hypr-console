@@ -72,6 +72,8 @@
 
 #![no_std]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -345,7 +347,7 @@ impl<D: Digest> Store<D> {
     let dead: Vec<StorePath> = self
       .objects
       .keys()
-      .filter(|path| !live.contains(*path))
+      .reject(|path| live.contains(*path))
       .cloned()
       .collect();
 
@@ -362,7 +364,7 @@ impl<D: Digest> Store<D> {
     let mut reached: BTreeSet<&StorePath> = from.iter().copied().collect();
 
     for path in self.arrivals.iter().rev() {
-      match self.objects.get(path).filter(|_| reached.contains(path)) {
+      match self.objects.get(path).reject(|_| !reached.contains(path)) {
         Some(object) => reached.extend(object.references.iter()),
         None => {}
       }

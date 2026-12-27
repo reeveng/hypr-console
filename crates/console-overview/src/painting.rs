@@ -1,6 +1,7 @@
 //! Keep preview bytes borrowed until the frame is painted. Each preview separates
 //! two runs of shapes so that overlapping windows and resize handles keep their
 //! stacking order. The scratch image is reused across windows in the same frame.
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{index, whole_u32};
@@ -80,8 +81,8 @@ struct Placement {
 }
 
 fn placement(frame: Frame, at: Point<i32>, size: Size<u32>) -> Result<Option<Placement>, Never> {
-  let right = i64::from(at.x).saturating_add(i64::from(size.width));
-  let bottom = i64::from(at.y).saturating_add(i64::from(size.height));
+  let right = i64::from(at.x).within_limits_add(i64::from(size.width));
+  let bottom = i64::from(at.y).within_limits_add(i64::from(size.height));
   let inside = at.x >= 0
     && at.y >= 0
     && right <= i64::from(frame.points.width)
@@ -100,8 +101,8 @@ fn placement(frame: Frame, at: Point<i32>, size: Size<u32>) -> Result<Option<Pla
   let Ok(y) = whole_u32(f64::from(at.y) * sy);
   let Ok(end_x) = whole_u32((f64::from(at.x) + f64::from(size.width)) * sx);
   let Ok(end_y) = whole_u32((f64::from(at.y) + f64::from(size.height)) * sy);
-  let width = end_x.saturating_sub(x);
-  let height = end_y.saturating_sub(y);
+  let width = end_x.within_limits_subtract(x);
+  let height = end_y.within_limits_subtract(y);
   Ok((width > 0 && height > 0).then_some(Placement {
     at: Point { x, y },
     size: Size { width, height },
@@ -117,8 +118,8 @@ impl Photo<'_> {
     scratch: &mut Vec<[u8; 4]>,
   ) -> Result<(), Cannot> {
     let at = Point {
-      x: self.part.at.x.saturating_sub(origin.x),
-      y: self.part.at.y.saturating_sub(origin.y),
+      x: self.part.at.x.within_limits_subtract(origin.x),
+      y: self.part.at.y.within_limits_subtract(origin.y),
     };
     let Ok(fitted) = placement(frame, at, self.part.size);
 
@@ -153,7 +154,7 @@ impl Placement {
     let packed = cfg!(target_endian = "little")
       && source.width.checked_mul(4) == Some(source.stride)
       && count <= MAX_PREVIEW_PIXELS
-      && length <= target.len().saturating_div(4);
+      && length <= target.len().within_limits_divide(4);
 
     match Equality::from(packed) {
       Equality::Unequal => return Ok(Blit::Fallback),
@@ -161,7 +162,7 @@ impl Placement {
     }
 
     let Ok(size) = source.size();
-    scratch.resize(length.min(target.len().saturating_div(4)), [0; 4]);
+    scratch.resize(length.min(target.len().within_limits_divide(4)), [0; 4]);
 
     match resize_opaque(
       source.bytes.as_chunks::<4>().0,
@@ -185,7 +186,7 @@ impl Placement {
       .skip(top);
 
     for (row, line) in rows.zip(scratch.chunks_exact(columns.max(1))) {
-      let output = match row.get_mut(left..left.saturating_add(columns)) {
+      let output = match row.get_mut(left..left.within_limits_add(columns)) {
         Some(output) => output,
         None => return Ok(Blit::Fallback),
       };

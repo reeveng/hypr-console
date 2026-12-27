@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{
     config_bool, config_diagram_look, config_f64_css_px, config_string, config_string_vec,
 };
@@ -128,7 +129,7 @@ impl ErCssBinding {
                 <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("1px")
             },
             neo_marker_stroke_width: match config_f64_css_px(config, &["themeVariables", "strokeWidth"])
-                .filter(|value| value.is_finite()) {
+                .reject(|value| !value.is_finite()) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 1.0,
             }

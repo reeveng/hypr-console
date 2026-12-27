@@ -1,5 +1,6 @@
 //! A title and optional detail in a selectable list.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -31,7 +32,7 @@ pub fn label<A: Copy + PartialEq>(
       Align::Left,
     ),
     detail => {
-      let height = area.size.height.saturating_div(2);
+      let height = area.size.height.within_limits_divide(2);
       let upper = Area {
         size: Size {
           height,
@@ -41,7 +42,7 @@ pub fn label<A: Copy + PartialEq>(
       };
       let lower = Area {
         origin: Point {
-          y: area.origin.y.saturating_add(height),
+          y: area.origin.y.within_limits_add(height),
           ..area.origin
         },
         ..upper

@@ -244,10 +244,9 @@ impl TopoFlags {
   #[doc = " Returns true if `self` contains all flags in `other`."]
   #[must_use]
   pub const fn contains(self, other: Self) -> Result<crate::explicit_answers::Membership, Never> {
-    Ok(match other.0 & !self.0 {
-      0 => crate::explicit_answers::Membership::Included,
-      _ => crate::explicit_answers::Membership::Excluded,
-    })
+    use console_core_computer_concepts::BitMask;
+
+    BitMask(self.0).contains(BitMask(other.0))
   }
 
   #[doc = " Returns true if `self` contains any flags in `other`."]

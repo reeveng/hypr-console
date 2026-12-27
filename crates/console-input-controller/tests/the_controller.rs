@@ -6,6 +6,8 @@
 //! turns. Nothing between the two ends is stood in for, so a test that passes
 //! here is a statement about the profile as much as about the daemon.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 mod harness;
 mod workspace;
 
@@ -216,7 +218,7 @@ fn keys_of(go: &mut Go) -> Result<Vec<u16>, Failure> {
   Ok(
     arrived
       .iter()
-      .filter(|event| event.kind == EventType::KEY)
+      .reject(|event| event.kind != EventType::KEY)
       .map(|event| event.code)
       .collect(),
   )
@@ -319,7 +321,7 @@ fn a_button_pressed_after_the_daemon_has_settled_is_acted_on() -> Result<(), Fai
   let Ok(()) = daemon.run(&mut go, 1);
   let Ok(()) = daemon.asleep_for(Seconds(2.0));
   let Ok(settling) = toward_zero_u32(SETTLING_SECONDS / POLL);
-  let Ok(()) = daemon.run(&mut go, settling.saturating_add(2));
+  let Ok(()) = daemon.run(&mut go, settling.within_limits_add(2));
   go.press("legion-left")?;
   let Ok(()) = daemon.run(&mut go, 2);
   let Ok(names) = daemon.did.names();
@@ -544,7 +546,7 @@ fn a_half_pushed_stick_scrolls_less_than_a_quarter_as_fast() -> Result<(), Failu
   let Ok(full_scroll) = turning_full.did.total(WHEEL);
 
   assert!(
-    half_scroll.saturating_mul(4) <= full_scroll,
+    half_scroll.within_limits_multiply(4) <= full_scroll,
     "a push of six tenths is a quarter of the travel once it is squared"
   );
 
@@ -743,7 +745,7 @@ fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBu
 
   Ok(
     listing
-      .filter_map(|entry| match entry {
+      .flat_map(|entry| match entry {
         Ok(path) => {
           let file = console_core_atomic_writes::LocalFiles::run(
             console_core_atomic_writes::filesystem::metadata(&path),
@@ -778,8 +780,8 @@ fn lines_saying(
   Ok(
     held
       .lines()
-      .filter(|line| !line.trim_start().starts_with(comment))
-      .filter(|line| said.iter().all(|word| line.contains(word)))
+      .reject(|line| line.trim_start().starts_with(comment))
+      .reject(|line| !said.iter().all(|word| line.contains(word)))
       .map(|line| format!("{here}: {}", line.trim()))
       .collect(),
   )
@@ -821,7 +823,7 @@ fn no_program_here_stops_a_unit_with_a_signal() {
 
   for path in every
     .iter()
-    .filter(|path| path.extension().is_some_and(|kind| kind == "rs"))
+    .reject(|path| !path.extension().is_some_and(|kind| kind == "rs"))
   {
     let Ok(quoted) = lines_saying(&crates, path, ("//", &["\"STOP\""]));
     let Ok(named) = lines_saying(&crates, path, ("//", &["signal=STOP"]));
@@ -846,8 +848,8 @@ fn the_keyboard_runs_no_hook_when_it_appears_or_goes() -> Result<(), Failure> {
   )?;
   let hooks: Vec<&str> = held
     .lines()
-    .filter(|line| !line.trim_start().starts_with('#'))
-    .filter(|line| line.contains("WVKBD_ON_") || line.contains("osk-hook"))
+    .reject(|line| line.trim_start().starts_with('#'))
+    .reject(|line| !line.contains("WVKBD_ON_") && !line.contains("osk-hook"))
     .collect();
 
   assert!(

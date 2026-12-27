@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use merman_model::source::SourceSpan;
 
 #[must_use]
@@ -5,7 +7,7 @@ pub(crate) fn line_content_end(source: &str, end: usize) -> usize {
     let end_2 = end.min(source.len());
 
     match end_2.checked_sub(1)
-        .filter(|index| source.as_bytes().get(*index) == Some(&b'\r')) {
+        .reject(|index| source.as_bytes().get(*index) != Some(&b'\r')) {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => end_2,
     }
@@ -65,7 +67,7 @@ pub(crate) fn keyword_value_span(
 ) -> Option<SourceSpan> {
     let raw = source.get(statement_start..statement_end)?;
     let trimmed = raw.trim_start();
-    let leading = raw.len().saturating_sub(trimmed.len());
+    let leading = raw.len().within_limits_subtract(trimmed.len());
     let keyword_source = trimmed.get(..keyword.len())?;
 
     if !keyword_source.eq_ignore_ascii_case(keyword) {

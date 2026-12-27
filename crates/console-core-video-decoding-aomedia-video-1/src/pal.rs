@@ -1,6 +1,7 @@
 //! Pack visible palette indices into pairs and repeat the padded block edges.
 
 #![forbid(unsafe_code)]
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::src::cpu::CpuFlags;
 use crate::src::enum_map::DefaultValue;
 use crate::src::error::{Rav1dError::EINVAL, Rav1dResult};
@@ -233,7 +234,7 @@ fn pad_bottom(output: &mut [u8], layouts: &PaletteLayouts) -> Rav1dResult {
     .packed
     .rows_mut(output)
     .map_err(|_short_output| EINVAL)?;
-  let Ok(last_visible) = index(layouts.shape.visible.height.saturating_sub(1));
+  let Ok(last_visible) = index(layouts.shape.visible.height.within_limits_subtract(1));
   let last = rows.nth(last_visible).ok_or(EINVAL)?;
 
   for tail in rows {

@@ -5,6 +5,7 @@
 //! encrypted PDFs. They solely serve the purpose of being able to decrypt and read
 //! _already_ encrypted documents, where security isn't really relevant.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::crypto::DecryptionError::InvalidEncryption;
 use crate::crypto::aes::{AES128Cipher, AES256Cipher, Padding};
 use crate::crypto::rc4::Rc4;
@@ -404,7 +405,7 @@ fn decrypt_rc_aes(
 
   let Ok(hash) = md5::calculate(&object_key_input);
   let ::core::result::Result::Ok(used_bytes) =
-    ::console_core_number_conversion::fixed_index(key.len().saturating_add(5).min(hash.len()));
+    ::console_core_number_conversion::fixed_index(key.len().within_limits_add(5).min(hash.len()));
   Ok(
     hash
       .get(

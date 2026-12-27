@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::bitdepth::LeftPixelRow2px;
@@ -51,6 +52,14 @@ mod edge_flags {
 }
 
 pub(crate) use edge_flags::CdefEdgeFlags;
+
+use crate::src::intra_edge::EdgeAvailability;
+
+impl CdefEdgeFlags {
+  pub(crate) fn availability(self, edge: Self) -> Result<EdgeAvailability, console_core_never::Never> {
+    Ok(EdgeAvailability::from(self.contains(edge)))
+  }
+}
 
 wrap_fn_ptr!(pub cdef);
 
@@ -380,8 +389,9 @@ pub(crate) fn cdef_padding<BD: BitDepth>(
   let Ok(stride) = cdef_pixel_stride::<BD>(request.destination);
   let mut padding = [[sentinel; 12]; 12];
 
-  match Membership::from(request.edges.contains(CdefEdgeFlags::HAVE_TOP)) {
-    Membership::Included => {
+  let Ok(available) = request.edges.availability(CdefEdgeFlags::HAVE_TOP);
+  match available {
+    EdgeAvailability::Present => {
       let source = WithOffset {
         data: PicOrBuf::Buf(WithStride {
           buf: request.top.data,
@@ -391,18 +401,19 @@ pub(crate) fn cdef_padding<BD: BitDepth>(
       };
       cdef_boundary_rows::<BD>(&mut padding, source, &span, stride)?;
     }
-    Membership::Excluded => {}
+    EdgeAvailability::Absent => {}
   }
 
   let body = padding.get_mut(2..).ok_or(EINVAL)?;
   cdef_body_padding::<BD>(body, request, &span)?;
 
-  match Membership::from(request.edges.contains(CdefEdgeFlags::HAVE_BOTTOM)) {
-    Membership::Included => {
+  let Ok(available) = request.edges.availability(CdefEdgeFlags::HAVE_BOTTOM);
+  match available {
+    EdgeAvailability::Present => {
       let bottom = padding.get_mut(height.wrapping_add(2)..).ok_or(EINVAL)?;
       cdef_boundary_rows::<BD>(bottom, request.bottom, &span, stride)?;
     }
-    Membership::Excluded => {}
+    EdgeAvailability::Absent => {}
   }
 
   Ok(padding)
@@ -531,7 +542,7 @@ fn constrain_difference(diff: i32, attenuation: CdefAttenuation) -> Result<i32, 
   let magnitude = diff.unsigned_abs();
   let limit = attenuation
     .threshold
-    .saturating_sub(magnitude.wrapping_shr(attenuation.shift));
+    .within_limits_subtract(magnitude.wrapping_shr(attenuation.shift));
 
   Ok(apply_sign(magnitude.min(limit).cast_signed(), diff))
 }
@@ -660,19 +671,5 @@ impl Rav1dCdefDSPContext {
         explicit_value
       }
     })
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

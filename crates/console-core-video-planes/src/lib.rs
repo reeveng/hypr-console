@@ -23,11 +23,7 @@ pub enum Plane {
   U16(Vec<u16>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
+pub use console_core_iteration::Emptiness;
 
 impl Plane {
   pub fn sample_count(&self) -> Result<u64, Never> {
@@ -38,10 +34,8 @@ impl Plane {
   }
 
   pub fn emptiness(&self) -> Result<Emptiness, Never> {
-    Ok(match self.sample_count() {
-      Ok(0) => Emptiness::Empty,
-      Ok(_) => Emptiness::NonEmpty,
-    })
+    let Ok(count) = self.sample_count();
+    Emptiness::of_count(count)
   }
 
   pub fn as_u8(&self) -> Result<Option<&[u8]>, Never> {

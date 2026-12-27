@@ -6,6 +6,7 @@
 //! front are held to twenty-four, which is what the fork held them to: past
 //! that a picture is a run of zeros, not a line ending.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -46,9 +47,9 @@ impl<'a> BitReader<'a> {
     let Ok(offset) = position.bit_offset_in_byte();
     let Ok(within) = fitted::<u64, u32>(offset);
 
-    self.at = self.at.saturating_add(1);
+    self.at = self.at.within_limits_add(1);
 
-    Ok(u32::from(byte).wrapping_shr(7u32.saturating_sub(within)) & 1)
+    Ok(u32::from(byte).wrapping_shr(7u32.within_limits_subtract(within)) & 1)
   }
 
   pub(crate) fn read_bits(&mut self, count: u32) -> Result<u32, DecodeError> {
@@ -68,7 +69,7 @@ impl<'a> BitReader<'a> {
   }
 
   pub(crate) fn align(&mut self) -> Result<(), Never> {
-    let Ok(BitPosition(aligned)) = BitPosition(self.at).saturating_align_to_byte();
+    let Ok(BitPosition(aligned)) = BitPosition(self.at).round_up_to_byte_or_last_position();
     self.at = aligned;
 
     Ok(())
@@ -77,7 +78,7 @@ impl<'a> BitReader<'a> {
   pub(crate) fn bits_left(&self) -> Result<u64, Never> {
     let Ok(bytes) = fitted::<_, u64>(self.data.len());
 
-    Ok(bytes.saturating_mul(BYTE).saturating_sub(self.at))
+    Ok(bytes.within_limits_multiply(BYTE).within_limits_subtract(self.at))
   }
 
   pub(crate) fn byte_pos(&self) -> Result<u64, Never> {
@@ -92,12 +93,12 @@ impl<'a> BitReader<'a> {
 
     for _end_of_line in 0..=left.div_euclid(END_OF_LINE_LENGTH) {
       let Ok(fill) = self.zeros_ahead();
-      let width = fill.saturating_add(1);
+      let width = fill.within_limits_add(1);
       let ending = self.peek_bits(width);
 
       match (fill.cmp(&END_OF_LINE_ZEROS), ending) {
         (Ordering::Equal | Ordering::Greater, Ok(1)) => match self.read_bits(width) {
-          Ok(_end_of_line) => count = count.saturating_add(1),
+          Ok(_end_of_line) => count = count.within_limits_add(1),
           Err(_unreachable_after_a_peek) => return Ok(count),
         },
         (Ordering::Less, _) | (Ordering::Equal | Ordering::Greater, Ok(_)) => return Ok(count),
@@ -110,7 +111,7 @@ impl<'a> BitReader<'a> {
 
   fn zeros_ahead(&self) -> Result<u32, Never> {
     for fill in 0..FILL_AT_MOST {
-      match self.peek_bits(fill.saturating_add(1)) {
+      match self.peek_bits(fill.within_limits_add(1)) {
         Ok(0) => {}
         Ok(_one) => return Ok(fill),
         Err(_ended) => return Ok(fill),

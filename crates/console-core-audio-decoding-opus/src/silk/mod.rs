@@ -13,6 +13,7 @@
 //! wide or empty; the halves are kept on a stack of their own rather than in the frames of a
 //! function that calls itself, and a block is at most thirty-one splits.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 pub(crate) mod lpc;
 mod resampler;
 pub(crate) mod tables;
@@ -254,7 +255,7 @@ fn lpc_analysis_filter(
   for (slot, window) in out
     .iter_mut()
     .skip(taps)
-    .zip(input.windows(taps.saturating_add(1)))
+    .zip(input.windows(taps.within_limits_add(1)))
   {
     match window.split_last() {
       Some((current, history)) => {
@@ -515,7 +516,7 @@ fn stereo_weight(place: u32, fine: i32) -> Result<i32, Never> {
     Some(low) => *low,
     None => 0,
   };
-  let high = match STEREO_WEIGHTS_Q13.get(at.saturating_add(1)) {
+  let high = match STEREO_WEIGHTS_Q13.get(at.within_limits_add(1)) {
     Some(high) => *high,
     None => 0,
   };
@@ -1000,7 +1001,7 @@ impl Channel {
       }
     }
 
-    let kept = self.ltp_memory.saturating_sub(self.frame_length);
+    let kept = self.ltp_memory.within_limits_subtract(self.frame_length);
     let Ok(kept_2) = index(kept);
     let Ok(length) = index(self.frame_length);
 
@@ -1422,8 +1423,8 @@ impl Channel {
         let Ok(memory) = index(self.ltp_memory);
         let Ok(source) =
           index(start.wrapping_add(step.number.wrapping_mul(self.subframe_length)));
-        let Ok(length) = index(self.ltp_memory.saturating_sub(start));
-        let input = match self.out_buf.get(source..source.saturating_add(length)) {
+        let Ok(length) = index(self.ltp_memory.within_limits_subtract(start));
+        let input = match self.out_buf.get(source..source.within_limits_add(length)) {
           Some(input) => input,
           None => &[],
         };
@@ -1568,7 +1569,7 @@ impl Channel {
             prediction = prediction.wrapping_add(term);
           }
 
-          let value = residual.saturating_add(prediction.saturating_mul(16));
+          let value = residual.within_limits_add(prediction.within_limits_multiply(16));
           let Ok(scaled) = smulww(value, gain_q10);
           let Ok(rounded) = rshift_round(scaled, 8);
           let Ok(sample) = clipped(rounded);
@@ -1633,7 +1634,7 @@ impl Channel {
     for (slot, value) in self
       .s_lpc_q14
       .iter_mut()
-      .zip(out.iter().take(length).skip(length.saturating_sub(16)))
+      .zip(out.iter().take(length).skip(length.within_limits_subtract(16)))
     {
       let scaled = match i64::from(*value).wrapping_shl(30).checked_div(gain) {
         Some(scaled) => scaled,
@@ -1676,7 +1677,7 @@ impl Channel {
 
     let mut energy = 0f32;
 
-    for window in history.windows(order.saturating_add(1)) {
+    for window in history.windows(order.within_limits_add(1)) {
       match window.split_last() {
         Some((current, earlier)) => {
           let mut residual = *current;
@@ -1694,7 +1695,7 @@ impl Channel {
     let Ok(span) = float(
       self
         .ltp_memory
-        .saturating_sub(self.order)
+        .within_limits_subtract(self.order)
         .max(1)
         .cast_signed(),
     );
@@ -2173,7 +2174,7 @@ fn resample(
   length: u32,
   into: &mut Vec<f32>,
 ) -> Result<(), Never> {
-  let Ok(end) = index(length.saturating_add(1));
+  let Ok(end) = index(length.within_limits_add(1));
   let input = match buffer.get(1..end) {
     Some(input) => input,
     None => &[],

@@ -13,6 +13,7 @@
 //! row no one can read on a screen this size, and a person changing what a key
 //! does is not thinking about the pad while they do it.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 
 use console_compositor::DispatchResult;
@@ -130,7 +131,7 @@ impl Part {
       _ => self
         .plays
         .iter()
-        .filter(|one| one.here == Has::Yes)
+        .reject(|one| one.here != Has::Yes)
         .map(|one| {
           let Ok(said) = aloud(&one.binding);
 
@@ -164,7 +165,7 @@ pub fn parts(table: &Table, front: &Front, on: Input) -> Result<Vec<Part>, Never
   let mut parts: Vec<Part> = every
     .map(|(job, bound)| {
       let Ok(defaults) = job.defaults();
-      let mine: Vec<&Binding> = bound.iter().filter(|one| one.on == on).collect();
+      let mine: Vec<&Binding> = bound.iter().reject(|one| one.on != on).collect();
       let Ok(says) = job.action.says();
       let Ok(does) = capitalised(&says);
       let moved = mine
@@ -173,7 +174,7 @@ pub fn parts(table: &Table, front: &Front, on: Input) -> Result<Vec<Part>, Never
         .collect::<Vec<Binding>>()
         != defaults
           .iter()
-          .filter(|one| one.on == on)
+          .reject(|one| one.on != on)
           .cloned()
           .collect::<Vec<Binding>>();
 
@@ -214,26 +215,18 @@ pub fn parts(table: &Table, front: &Front, on: Input) -> Result<Vec<Part>, Never
 
 fn has(front: &Front, binding: &Binding) -> Result<Has, Never> {
   match binding.on {
-    Input::Keyboard => return Ok(Has::Yes),
-    Input::Pad => {}
+    Input::Keyboard => Ok(Has::Yes),
+    Input::Pad => pad_sends(front, binding),
   }
+}
 
+fn pad_sends(front: &Front, binding: &Binding) -> Result<Has, Never> {
   let mut wanted: Vec<&str> = binding.held.iter().map(String::as_str).collect();
 
   wanted.push(&binding.pressed);
 
   for button in wanted {
-    let Ok(trigger) = vocabulary::is_trigger(button);
-
-    match trigger {
-      Names::ATrigger => continue,
-      Names::AButton => {}
-    }
-
-    let sends = match button_name(button) {
-      Ok(named) => front.can_send(named)?,
-      Err(_unnamed) => Has::No,
-    };
+    let Ok(sends) = sends_button(front, button);
 
     match sends {
       Has::No => return Ok(Has::No),
@@ -242,6 +235,26 @@ fn has(front: &Front, binding: &Binding) -> Result<Has, Never> {
   }
 
   Ok(Has::Yes)
+}
+
+fn sends_button(front: &Front, button: &str) -> Result<Has, Never> {
+  let Ok(trigger) = vocabulary::is_trigger(button);
+
+  match trigger {
+    Names::ATrigger => Ok(Has::Yes),
+    Names::AButton => named_sends(front, button),
+  }
+}
+
+fn named_sends(front: &Front, button: &str) -> Result<Has, Never> {
+  match button_name(button) {
+    Ok(named) => {
+      let sends = front.can_send(named)?;
+
+      Ok(sends)
+    }
+    Err(_unnamed) => Ok(Has::No),
+  }
 }
 
 pub fn every(table: &Table) -> Result<BTreeMap<String, Vec<Binding>>, Never> {
@@ -404,6 +417,7 @@ fn capitalised(does: &str) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_external_programs::Program;
 
   use super::*;
@@ -792,7 +806,7 @@ mod tests {
     let Ok(parts_2) = on_the_pad(&table_2, &front);
     let Ok(after) = laid_out(&parts_2);
 
-    assert_eq!(after.len(), plain.len().saturating_add(1));
+    assert_eq!(after.len(), plain.len().within_limits_add(1));
     assert_eq!(
       after.first().map(|row| row.says.clone()),
       Some(PUT_BACK.to_string())

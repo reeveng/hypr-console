@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use merman_model::presentation::PresentationConfig;
@@ -293,7 +294,7 @@ impl<'a> TerminalPaintPlan<'a> {
 
         if let Some(origin) = resolution
             .winner()
-            .filter(|origin| self.owned_targets.contains(&origin.target()))
+            .reject(|origin| !self.owned_targets.contains(&origin.target()))
         {
             self.residual(
                 FamilyThemeMechanismKey::Rule {

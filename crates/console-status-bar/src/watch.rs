@@ -38,7 +38,7 @@
 //! and only its settle kept it off the same cliff, back when what it read was
 //! a program it had to run: `busctl monitor` showed that asking as traffic on
 //! the bus, which is what it was woken by. It reads a file now and the shape
-//! is gone, and the filtering below is what would have saved it either way.
+//! is gone. Rejecting unrelated events would also have stopped that loop.
 //!
 //! So no source's line is a reason to look until someone says it is. Each watch
 //! carries what its own reading comes from, decided on this side of the socket the
@@ -48,7 +48,7 @@
 //! where it arrives, and a line reaches the bar only when the radio was
 //! switched, something connected or went, or bluez itself came back. Getting that wrong in the
 //! careful direction is a reading late until the next change, where a line no
-//! one filtered costs the machine.
+//! one rejected costs the machine.
 //!
 //! **The bar keeps a wider list of compositor lines than anything else does.**
 //! `console_onscreen::worth_asking_after` answers the question the doors ask --
@@ -66,8 +66,8 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use console_compositor::events::CompositorEvent;
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
-use console_events::again::{self, Worth, Worthwhile, about, always, layers};
-use console_events::subscription::{CallbackService, Subscriptions};
+use console_events_client::again::{self, Worth, Worthwhile, about, always, layers};
+use console_events_client::subscription::{CallbackService, Subscriptions};
 use console_program_contract::EventGroup;
 
 use crate::reading::StatusItem;

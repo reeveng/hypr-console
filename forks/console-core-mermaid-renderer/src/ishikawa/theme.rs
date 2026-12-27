@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -115,7 +117,7 @@ impl IshikawaTextThemePlan {
                 match (branch
                     .sub_groups
                     .iter()
-                    .filter(|group| group.line.marker_start)
+                    .reject(|group| !group.line.marker_start)
                     .count(), &mut marker_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
@@ -487,7 +489,7 @@ fn text_occurrences(layout: &IshikawaDiagramLayout) -> (usize, usize) {
             match (branch
                 .sub_groups
                 .iter()
-                .filter(|group| !group.label.text.trim().is_empty())
+                .reject(|group| group.label.text.trim().is_empty())
                 .count(), &mut base_size) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
@@ -498,7 +500,7 @@ fn text_occurrences(layout: &IshikawaDiagramLayout) -> (usize, usize) {
             .as_ref()
             .is_some_and(|head| !head.label.text.trim().is_empty()),
     );
-    (base_size.saturating_add(head), base_size)
+    (base_size.within_limits_add(head), base_size)
 }
 
 #[must_use]

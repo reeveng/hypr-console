@@ -1,3 +1,6 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::common_db::LangiumCommonDbFields;
@@ -312,7 +315,7 @@ fn construct_packet_semantic_source_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_langium_common_editor_fact(facts, &parsed.fact, "packet");
                 }
@@ -340,7 +343,7 @@ fn construct_packet_semantic_source_controlled(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     push_packet_block_editor_fact(facts, &block);
                 }
@@ -570,7 +573,7 @@ fn populate_packet_controlled(
                 control.checkpoint()?;
             }
 
-            split_count = split_count.saturating_add(1);
+            split_count = split_count.within_limits_add(1);
             let (fitting, next) = match get_next_fitting_block(cur, row, bits_per_row) {
                 Ok(next) => next,
                 Err(error) => return Ok(Err(error)),

@@ -21,7 +21,7 @@ pub fn samples(count: u32) -> Result<Vec<u8>, Never> {
   Ok(
     (0..count)
       .map(|index| index.wrapping_mul(7))
-      .filter_map(|value| value.to_le_bytes().first().copied())
+      .flat_map(|value| value.to_le_bytes().first().copied())
       .collect(),
   )
 }

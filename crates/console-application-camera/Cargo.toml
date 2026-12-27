@@ -20,12 +20,13 @@ camera = [
   "dep:console-core-logging",
   "dep:console-core-number-conversion",
   "dep:console-core-time",
-  "dep:console-operating-system-linux",
+  "dep:console-operating-system",
   "dep:console-pictures",
   "dep:console-panel-user-interface",
 ]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-color = { workspace = true, optional = true }
 console-core-fonts = { workspace = true, optional = true }
 console-core-geometry.workspace = true
@@ -35,7 +36,7 @@ console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-number-conversion = { workspace = true, optional = true }
 console-core-raster-image-decoding = { path = "../console-core-raster-image-decoding", default-features = false }
 console-core-time = { workspace = true, optional = true }
-console-operating-system-linux = { workspace = true, features = ["camera"], optional = true }
+console-operating-system = { workspace = true, features = ["camera"], optional = true }
 console-panel-user-interface = { workspace = true, optional = true }
 console-pictures = { workspace = true, optional = true }
 

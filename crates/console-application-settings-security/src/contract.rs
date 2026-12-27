@@ -29,6 +29,8 @@ pub trait Security: LockTiming {
 
   fn pattern_actions() -> Result<(Handler, Handler), Never>;
 
+  fn permissions() -> Result<Vec<Row>, Never>;
+
   fn password() -> Result<Row, Never>;
 
   fn enroll() -> Result<Option<Command>, Never>;

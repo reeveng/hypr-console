@@ -1,6 +1,9 @@
 //! Single-core native task scheduling and interprocess communication experiment. On each trap the kernel continuation
 //! resumes, completes one bounded turn and selects another runnable context.
+//! The smoke client also supervises storage. Its separate Destroy grant names
+//! one instance. Voluntary exits and kills retire the same request window.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "native-ipc-benchmark")]
 pub(crate) mod benchmark;
 mod channel;
@@ -8,6 +11,8 @@ mod context;
 #[cfg(feature = "native-hibernation")]
 pub(crate) mod hibernation;
 mod programs;
+#[cfg(feature = "native-session")]
+mod session;
 
 use console_core_computer_concepts::Equality;
 use core::fmt::{self, Write};
@@ -20,6 +25,12 @@ use console_core_state_machine::portable::Effect;
 use console_kernel::document_store::{
   Commit, Document, OperationIdentifier, RECORD_BYTES, REVISION, Store,
 };
+use console_kernel::handles::{
+  Boot, Budget, ByteCount, ChannelHandle, CreatedProcess, HandleError, HandleValue, Kernel,
+  ProcessId, Right, Rights, Share,
+};
+#[cfg(feature = "native-session")]
+use console_kernel::interprocess_communication::storage::{Access, Submission};
 use console_kernel::interprocess_communication::system_call::{
   Arguments, Caller, Client, Command, Server, decode,
 };
@@ -29,10 +40,6 @@ use console_kernel::interprocess_communication::{
 use console_kernel::interrupts::scheduled::{InvalidReturn, TaskTrap, classify};
 use console_kernel::interrupts::{Address, Vector};
 use console_kernel::scheduling::{RoundRobin, RunSlot, RunnableSlots};
-use console_kernel::handles::{
-  Boot, Budget, ByteCount, ChannelHandle, CreatedProcess, HandleError, HandleValue, Kernel,
-  ProcessId, Right, Rights, Share,
-};
 
 use crate::serial::Serial;
 use crate::timer::{self, SchedulingTimer, TimerError};
@@ -47,7 +54,7 @@ use self::programs::Program;
 const ROOT_BUDGET: ByteCount = ByteCount(262_144);
 const TASK_SHARE: ByteCount = ByteCount(8192);
 const DISPATCH_LIMIT: u32 = 20_000;
-const LAST_SERVICE_GENERATION: u64 = 2;
+const FAULT_RESTART_LIMIT: u32 = 2;
 const REQUIRED_WORKER_TURNS: u32 = 3;
 
 #[derive(Debug)]
@@ -58,24 +65,23 @@ pub(crate) enum Error {
   Program,
   Transport,
   InvalidSlot,
-  UserExit {
-    role: Role,
-    status: u64,
-  },
-  UserFault {
-    role: Role,
-    vector: u64,
-    code: u64,
-  },
-  UserReturn {
-    role: Role,
-    reason: InvalidReturn,
-  },
+  UserExit { role: Role, status: u64 },
+  UserFault { role: Role, vector: u64, code: u64 },
+  UserReturn { role: Role, reason: InvalidReturn },
   ProcessorControls,
   Accounting,
-  Publication,
   Quiescent,
   DispatchLimit,
+  Experiment(ExperimentError),
+}
+
+#[derive(Debug)]
+pub(crate) enum ExperimentError {
+  Publication,
+  #[cfg(feature = "native-session")]
+  Storage(crate::virtio_block::Error),
+  #[cfg(feature = "native-session")]
+  Admission(console_kernel::programs::Fault),
   #[cfg(feature = "native-ipc-benchmark")]
   Benchmark(benchmark::Failure),
 }
@@ -99,12 +105,46 @@ impl fmt::Display for Error {
       Self::Handle(error) => write!(out, "{error}"),
       Self::Timer(error) => write!(out, "scheduling timer: {error:?}"),
       Self::Program => out.write_str("invalid native program extent"),
+      Self::Transport
+      | Self::InvalidSlot
+      | Self::UserExit { .. }
+      | Self::UserFault { .. }
+      | Self::UserReturn { .. }
+      | Self::ProcessorControls
+      | Self::Accounting
+      | Self::Quiescent
+      | Self::DispatchLimit
+      | Self::Experiment(..) => self.write_task_error(out),
+    }
+  }
+}
+
+impl Error {
+  fn write_task_error(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::Transport => out.write_str("channel packet did not match the reserved request"),
       Self::InvalidSlot => out.write_str("scheduler selected an unadmitted task"),
       Self::UserExit { role, status } => write!(out, "{role:?} exited with status {status}"),
       Self::UserFault { role, vector, code } => {
         write!(out, "{role:?} fault {vector} with code {code}")
       }
+      Self::Paging(..)
+      | Self::Handle(..)
+      | Self::Timer(..)
+      | Self::Program
+      | Self::UserReturn { .. }
+      | Self::ProcessorControls
+      | Self::Accounting
+      | Self::Quiescent
+      | Self::DispatchLimit
+      | Self::Experiment(..) => self.write_exit_error(out),
+    }
+  }
+}
+
+impl Error {
+  fn write_exit_error(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::UserReturn { role, reason } => {
         write!(out, "{role:?} supplied an invalid return frame: {reason:?}")
       }
@@ -114,13 +154,56 @@ impl fmt::Display for Error {
       Self::Accounting => {
         out.write_str("request or capability budget did not return to its starting balance")
       }
-      Self::Publication => out.write_str("unexpected document publication or recovery outcome"),
       Self::Quiescent => {
         out.write_str("scheduler ran out of runnable contexts before completion")
       }
+      Self::Paging(..)
+      | Self::Handle(..)
+      | Self::Timer(..)
+      | Self::Program
+      | Self::Transport
+      | Self::InvalidSlot
+      | Self::UserExit { .. }
+      | Self::UserFault { .. }
+      | Self::DispatchLimit
+      | Self::Experiment(..) => self.write_schedule_error(out),
+    }
+  }
+}
+
+impl Error {
+  fn write_schedule_error(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
       Self::DispatchLimit => out.write_str("scheduler experiment exceeded its dispatch budget"),
+      Self::Experiment(fault) => fmt::Display::fmt(fault, out),
+      Self::Paging(..)
+      | Self::Handle(..)
+      | Self::Timer(..)
+      | Self::Program
+      | Self::Transport
+      | Self::InvalidSlot
+      | Self::UserExit { .. }
+      | Self::UserFault { .. }
+      | Self::UserReturn { .. }
+      | Self::ProcessorControls
+      | Self::Accounting
+      | Self::Quiescent => Err(fmt::Error),
+    }
+  }
+}
+
+impl fmt::Display for ExperimentError {
+  fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      #[cfg(feature = "native-session")]
+      Self::Storage(error) => write!(out, "{error}"),
+      #[cfg(feature = "native-session")]
+      Self::Admission(error) => write!(out, "{error}"),
+      Self::Publication => out.write_str("unexpected document publication or recovery outcome"),
       #[cfg(feature = "native-ipc-benchmark")]
-      Self::Benchmark(error) => write!(out, "IPC benchmark: {error:?}"),
+      Self::Benchmark(error) => {
+        write!(out, "IPC benchmark: {error:?}")
+      }
     }
   }
 }
@@ -190,12 +273,26 @@ impl Task {
   ) -> Result<Self, Error> {
     let bytes = program.bytes()?;
     let root = space.load(bytes)?;
+    let bootstrap = Self::bootstrap(kernel, process)?;
     let Ok(context) = Context::initial(generation);
+    Self::loaded(bootstrap, process, root, context)
+  }
+
+  fn bootstrap(kernel: &mut Kernel, process: CreatedProcess) -> Result<HandleValue, Error> {
     let handles = kernel.handles(process.id)?;
-    let bootstrap = match handles.as_slice() {
-      [bootstrap] => *bootstrap,
-      _ => return Err(Error::Transport),
-    };
+
+    match handles.as_slice() {
+      [bootstrap] => Ok(*bootstrap),
+      _ => Err(Error::Transport),
+    }
+  }
+
+  fn loaded(
+    bootstrap: HandleValue,
+    process: CreatedProcess,
+    root: u64,
+    context: Context,
+  ) -> Result<Self, Error> {
     Ok(Self {
       process,
       bootstrap,
@@ -234,6 +331,8 @@ impl Task {
 }
 
 struct Parent {
+  #[cfg(feature = "native-session")]
+  installed: Option<session::Installed>,
   process: ProcessId,
   root_job: HandleValue,
   client_job: HandleValue,
@@ -244,18 +343,28 @@ struct Parent {
   initial_objects: u64,
 }
 
+enum Replacement {
+  Requested,
+  Fault,
+}
+
 struct Service {
   task: Task,
   publication: HandleValue,
+  restart_grant: Option<HandleValue>,
   generation: u64,
 }
 
 #[derive(Default)]
 struct Observations {
+  #[cfg(feature = "native-session")]
+  denied: Option<Access>,
   reserved: u32,
   refunded: u32,
   published: u32,
   recovered: u32,
+  fault_restarts: u32,
+  requested_restarts: u32,
   preemptions_while_serving: u32,
   worker_progress: u32,
   rejected_cancelled_reply: u32,
@@ -333,6 +442,10 @@ fn run(mut runtime: Runtime<'_>, stack: Address) -> Result<(), Cause<Error>> {
     Equality::Unequal => return Err(Cause::Fail(Error::ProcessorControls)),
   }
 
+  check_outcome(outcome)
+}
+
+fn check_outcome(outcome: Exit<(), Error>) -> Result<(), Cause<Error>> {
   match outcome {
     Exit::Success(()) => Ok(()),
     Exit::Failure(cause) => Err(cause),
@@ -341,76 +454,8 @@ fn run(mut runtime: Runtime<'_>, stack: Address) -> Result<(), Cause<Error>> {
 
 impl<'space> Runtime<'space> {
   fn start(memory: &'space mut Reserved, experiment: Experiment) -> Result<Self, Error> {
-    let Boot {
-      mut kernel,
-      root,
-      root_job,
-      executable_resource: _,
-    } = Kernel::boot_with_memory_backing(ROOT_BUDGET, ByteCount(RECORD_BYTES), 1)?;
-    let parent = Parent::reserve(&mut kernel, root, root_job)?;
-    #[cfg(feature = "native-ipc-benchmark")]
-    let Ok(ring_frame) = memory.prepare_benchmark_ring();
-    let [server_space, client_space, worker_space] = &mut memory.scheduled;
-    let (client_program, server_program, worker_program, channel_path) = match &experiment {
-      Experiment::Smoke => (
-        Program::Client,
-        Program::Server,
-        Program::Worker,
-        ChannelPath::Direct,
-      ),
-      #[cfg(feature = "native-ipc-benchmark")]
-      Experiment::Benchmark(batch) => {
-        let Ok(path) = batch.channel_path();
-        (
-          Program::Benchmark,
-          Program::Benchmark,
-          Program::BenchmarkExit,
-          path,
-        )
-      }
-    };
-    let client_process = spawn(&mut kernel, root, parent.client_job)?;
-    let worker_process = spawn(&mut kernel, root, parent.worker_job)?;
-    let client = Task::start(&mut kernel, client_process, client_space, client_program, 0)?;
-    let worker = Task::start(&mut kernel, worker_process, worker_space, worker_program, 0)?;
-    kernel.close(worker.process.id, worker.bootstrap)?;
-    let server = Service::start(&mut kernel, &parent, server_space, server_program, 0)?;
-    let first = Role::Server.slot()?;
-    let stall_instructions = programs::stall_instructions()?;
-    let Ok(selector) = RoundRobin::starting_at(first);
-    let mut runtime = Self {
-      kernel,
-      parent,
-      channel: Channel::EMPTY,
-      channel_path,
-      experiment,
-      client,
-      server,
-      worker,
-      server_space,
-      stall_instructions,
-      selector,
-      finished: Completions::Waiting,
-      observations: Observations::default(),
-      task_failure: None,
-    };
-    runtime.connect()?;
-
-    #[cfg(feature = "native-ipc-benchmark")]
-    match &runtime.experiment {
-      Experiment::Smoke => {}
-      Experiment::Benchmark(batch) => {
-        batch.prepare_tasks(
-          &mut runtime.client,
-          &mut runtime.server.task,
-          client_space,
-          runtime.server_space,
-          ring_frame,
-        )?;
-      }
-    }
-
-    Ok(runtime)
+    let (kernel, parent) = Parent::boot(&experiment)?;
+    launch_tasks(memory, experiment, kernel, parent)
   }
 
   fn connect(&mut self) -> Result<(), Error> {
@@ -420,6 +465,28 @@ impl<'space> Runtime<'space> {
     let far_grant = transfer_endpoint(&mut self.kernel, root, far, &self.server.task)?;
     let Ok(()) = self.client.grant_channel(near_grant);
     let Ok(()) = self.server.task.grant_channel(far_grant);
+    self.grant_supervision(root)
+  }
+
+  fn grant_supervision(&mut self, root: ProcessId) -> Result<(), Error> {
+    match self.experiment {
+      Experiment::Smoke => {
+        let Ok(rights) = Rights::from_rights(&[Right::Destroy]);
+        let grant = self.kernel.share(
+          root,
+          Share {
+            source: self.server.task.process.process,
+            target: self.client.process.process,
+            rights,
+          },
+        )?;
+        let Ok(number) = grant.wire_number();
+        self.client.context.registers.r13 = number;
+        self.server.restart_grant = Some(grant);
+      }
+      #[cfg(feature = "native-ipc-benchmark")]
+      Experiment::Benchmark(_) => {}
+    }
 
     Ok(())
   }
@@ -435,27 +502,49 @@ impl<'space> Runtime<'space> {
       Experiment::Benchmark(_) => benchmark::DISPATCH_LIMIT,
     };
 
+    self.dispatch_ready(stack, controls, limit)
+  }
+
+  fn dispatch_ready(
+    &mut self,
+    stack: Address,
+    controls: &mut RestrictedExecution,
+    limit: u32,
+  ) -> Result<(), Error> {
     for _ in 0..limit {
-      self.wake_waiters()?;
-      let runnable = self.runnable()?;
+      let runnable = self.collect_runnable()?;
       let Ok(selected) = self.selector.dispatch(runnable);
       let slot = match selected {
         Some(slot) => slot,
         None => return self.finish(),
       };
-      let role = Role::from_slot(slot)?;
-      let Ok(task) = self.task(role);
-
-      match task.context.restore(task.root, stack).run(controls) {
-        Ok(trap) => self.handle_trap(role, trap)?,
-        Err(reason) => {
-          self.end_task(role)?;
-          let Ok(()) = self.report_failure(Error::UserReturn { role, reason });
-        }
-      }
+      self.run_selected(stack, controls, slot)?;
     }
 
     Err(Error::DispatchLimit)
+  }
+
+  fn collect_runnable(&mut self) -> Result<RunnableSlots, Error> {
+    self.wake_waiters()?;
+    let runnable = self.runnable()?;
+    Ok(runnable)
+  }
+
+  fn run_selected(
+    &mut self,
+    stack: Address,
+    controls: &mut RestrictedExecution,
+    slot: RunSlot,
+  ) -> Result<(), Error> {
+    let role = Role::from_slot(slot)?;
+    let Ok(task) = self.task(role);
+    Ok(match task.context.restore(task.root, stack).run(controls) {
+      Ok(trap) => self.handle_trap(role, trap)?,
+      Err(reason) => {
+        self.end_task(role)?;
+        let Ok(()) = self.report_failure(Error::UserReturn { role, reason });
+      }
+    })
   }
 
   fn runnable(&mut self) -> Result<RunnableSlots, Error> {
@@ -491,46 +580,52 @@ impl<'space> Runtime<'space> {
     let Ok(arrival) = classify(Vector(trap.reason));
 
     match arrival {
-      TaskTrap::Timer => {
-        let Ok(()) = timer::LocalInterruptTimer::run(timer::tick());
-
-        #[cfg(feature = "native-ipc-benchmark")]
-        match &mut self.experiment {
-          Experiment::Benchmark(batch) => {
-            let Ok(()) = batch.observe_preemption(role, self.client.status);
-          }
-          Experiment::Smoke => {}
-        }
-
-        let Ok(slot) = self.channel.slot();
-        let stalled = role == Role::Server
-          && matches!(
-            slot,
-            Slot::Received(Packet {
-              identifier: RequestIdentifier(1),
-              ..
-            })
-          )
-          && self.client.status == Status::WaitingForReply(RequestIdentifier(1))
-          && self
-            .stall_instructions
-            .contains(&self.server.task.context.instruction);
-
-        self.observations.preemptions_while_serving = self
-          .observations
-          .preemptions_while_serving
-          .saturating_add(u32::from(stalled));
-
-        Ok(())
-      }
+      TaskTrap::Timer => self.timer_trap(role),
       TaskTrap::Spurious => Ok(()),
       TaskTrap::SystemCall => self.syscall(role),
-      TaskTrap::InvalidOpcode => match role {
-        Role::Server => self.restart_storage(trap),
-        Role::Client | Role::Worker => self.contain_fault(role, Vector(trap.reason), trap.value),
-      },
+      TaskTrap::InvalidOpcode => self.invalid_opcode(role, trap),
       TaskTrap::Exception(vector) => self.contain_fault(role, vector, trap.value),
     }
+  }
+
+  fn invalid_opcode(&mut self, role: Role, trap: Trap) -> Result<(), Error> {
+    match role {
+      Role::Server => self.restart_storage(trap),
+      Role::Client | Role::Worker => self.contain_fault(role, Vector(trap.reason), trap.value),
+    }
+  }
+
+  fn timer_trap(&mut self, role: Role) -> Result<(), Error> {
+    let Ok(()) = timer::LocalInterruptTimer::run(timer::tick());
+
+    #[cfg(feature = "native-ipc-benchmark")]
+    match &mut self.experiment {
+      Experiment::Benchmark(batch) => {
+        let Ok(()) = batch.observe_preemption(role, self.client.status);
+      }
+      Experiment::Smoke => {}
+    }
+
+    let Ok(slot) = self.channel.slot();
+    let stalled = role == Role::Server
+      && matches!(
+        slot,
+        Slot::Received(Packet {
+          identifier: RequestIdentifier(1),
+          ..
+        })
+      )
+      && self.client.status == Status::WaitingForReply(RequestIdentifier(1))
+      && self
+        .stall_instructions
+        .contains(&self.server.task.context.instruction);
+
+    self.observations.preemptions_while_serving = self
+      .observations
+      .preemptions_while_serving
+      .within_limits_add(u32::from(stalled));
+
+    Ok(())
   }
 
   fn syscall(&mut self, role: Role) -> Result<(), Error> {
@@ -566,17 +661,7 @@ impl<'space> Runtime<'space> {
       }
     }
 
-    let Ok(calling_task) = self.task(role);
-    let Ok(channel) = calling_task.endpoint.wire_number();
-    let Ok(publication) = self.server.publication.wire_number();
-    let caller = match role {
-      Role::Client => Caller::Client { channel },
-      Role::Server => Caller::Server {
-        channel,
-        publication,
-      },
-      Role::Worker => Caller::Worker,
-    };
+    let Ok(caller) = self.caller(role);
     let Ok(command) = decode(
       caller,
       Arguments {
@@ -588,25 +673,55 @@ impl<'space> Runtime<'space> {
       },
     );
 
-    match command {
-      Command::Exit(status) => {
-        self.end_task(role)?;
+    self.execute(role, command)
+  }
 
-        match status {
-          0 => {}
-          1.. => {
-            let Ok(()) = self.report_failure(Error::UserExit { role, status });
-          }
+  fn caller(&mut self, role: Role) -> Result<Caller, Never> {
+    let Ok(calling_task) = self.task(role);
+    let Ok(channel) = calling_task.endpoint.wire_number();
+    let Ok(publication) = self.server.publication.wire_number();
+    let caller = match role {
+      Role::Client => match self.server.restart_grant {
+        Some(grant) => {
+          let Ok(service) = grant.wire_number();
+          Caller::Supervisor { channel, service }
         }
-      }
+        None => Caller::Client { channel },
+      },
+      Role::Server => Caller::Server {
+        channel,
+        publication,
+      },
+      Role::Worker => Caller::Worker,
+    };
+
+    Ok(caller)
+  }
+
+  fn execute(&mut self, role: Role, command: Command) -> Result<(), Error> {
+    match command {
+      Command::Exit(status) => self.exit_with_status(role, status),
       Command::Heartbeat => {
         let Ok(()) = self.heartbeat();
+        Ok(())
       }
-      Command::Client(request) => self.client_syscall(request)?,
-      Command::Server(request) => self.server_syscall(request)?,
+      Command::Client(request) => self.client_syscall(request),
+      Command::Server(request) => self.server_syscall(request),
       Command::Rejected => {
         let Ok(rejected) = self.task(role);
         rejected.context.registers.rax = programs::REJECTED;
+        Ok(())
+      }
+    }
+  }
+
+  fn exit_with_status(&mut self, role: Role, status: u64) -> Result<(), Error> {
+    self.end_task(role)?;
+
+    match status {
+      0 => {}
+      1.. => {
+        let Ok(()) = self.report_failure(Error::UserExit { role, status });
       }
     }
 
@@ -614,44 +729,83 @@ impl<'space> Runtime<'space> {
   }
 
   fn client_syscall(&mut self, request: Client) -> Result<(), Error> {
-    let status = match request {
-      Client::Call(packet) | Client::Submit(packet) => {
-        let waiting = match (
-          request,
-          self.channel_path,
-          self.server.task.status,
-          packet.operation,
-        ) {
-          (Client::Call(_), ChannelPath::Direct, Status::WaitingForRequest, None) => {
-            let Ok(server) = self.server.task.endpoint();
-            Some(server)
-          }
-          _ => None,
-        };
-        let status = self.submit(packet, waiting)?;
-
-        match (request, status) {
-          (Client::Call(_), programs::OK) => {
-            self.client.status = Status::WaitingForReply(packet.identifier);
-            return Ok(());
-          }
-          _ => status,
-        }
-      }
-      Client::Cancel(identifier) => {
-        let Ok(server) = self.server.task.endpoint();
-        let effect = self
-          .channel
-          .end(&mut self.kernel, server, Event::Cancel(identifier))?;
-        self.refund(effect, "refunded a request credit after cancellation")?
-      }
+    match request {
+      Client::Restart => self.request_restart(),
+      Client::Call(packet) | Client::Submit(packet) => self.send_request(request, packet),
+      Client::Cancel(identifier) => self.cancel(identifier),
       Client::Take(identifier) => {
         self.client.context.registers.rax = programs::REJECTED;
-        return self.take(identifier);
+        self.take(identifier)
       }
-    };
-    self.client.context.registers.rax = status;
+    }
+  }
 
+  #[cfg(feature = "native-session")]
+  fn review(&mut self, packet: Packet) -> Result<Option<u64>, Error> {
+    let installed = match &mut self.parent.installed {
+      Some(installed) => installed,
+      None => return Ok(None),
+    };
+    let Ok(submission) = self.channel.review(packet);
+
+    match submission {
+      Submission::Invalid => Ok(Some(programs::REJECTED)),
+      Submission::Message => Ok(None),
+      Submission::Document(request) => {
+        let admission = installed.authorize(request)?;
+
+        match admission {
+          session::Admission::Allowed => Ok(None),
+          session::Admission::Denied => {
+            self.observations.denied = Some(request.access);
+            Ok(Some(programs::DOCUMENT_DENIED))
+          }
+        }
+      }
+    }
+  }
+
+  fn send_request(&mut self, request: Client, packet: Packet) -> Result<(), Error> {
+    #[cfg(feature = "native-session")]
+    match self.review(packet)? {
+      Some(status) => {
+        self.client.context.registers.rax = status;
+        return Ok(());
+      }
+      None => {}
+    }
+
+    let waiting = match (
+      request,
+      self.channel_path,
+      self.server.task.status,
+      packet.operation,
+    ) {
+      (Client::Call(_), ChannelPath::Direct, Status::WaitingForRequest, None) => {
+        let Ok(server) = self.server.task.endpoint();
+        Some(server)
+      }
+      _ => None,
+    };
+    let status = self.submit(packet, waiting)?;
+
+    match (request, status) {
+      (Client::Call(_), programs::OK) => {
+        self.client.status = Status::WaitingForReply(packet.identifier);
+      }
+      _ => self.client.context.registers.rax = status,
+    }
+
+    Ok(())
+  }
+
+  fn cancel(&mut self, identifier: RequestIdentifier) -> Result<(), Error> {
+    let Ok(server) = self.server.task.endpoint();
+    let effect = self
+      .channel
+      .end(&mut self.kernel, server, Event::Cancel(identifier))?;
+    let status = self.refund(effect, "refunded a request credit after cancellation")?;
+    self.client.context.registers.rax = status;
     Ok(())
   }
 
@@ -663,7 +817,7 @@ impl<'space> Runtime<'space> {
       .submit(&mut self.kernel, client, packet, waiting)
     {
       Ok(Some(delivery)) => {
-        self.observations.reserved = self.observations.reserved.saturating_add(1);
+        self.observations.reserved = self.observations.reserved.within_limits_add(1);
         let Ok(()) = self.trace(packet.identifier, packet.operation, "accepted");
 
         match delivery {
@@ -671,7 +825,7 @@ impl<'space> Runtime<'space> {
             #[cfg(feature = "native-ipc-benchmark")]
             {
               self.observations.direct_requests =
-                self.observations.direct_requests.saturating_add(1);
+                self.observations.direct_requests.within_limits_add(1);
             }
 
             let Ok(()) = self.deliver_request(packet);
@@ -694,30 +848,39 @@ impl<'space> Runtime<'space> {
 
   fn server_syscall(&mut self, request: Server) -> Result<(), Error> {
     let Ok(slot) = self.channel.slot();
-    let response = match request {
-      Server::Receive => return self.receive(),
-      Server::Commit(identifier) => return self.commit(identifier),
+
+    match request {
+      Server::Receive => self.receive(),
+      Server::Commit(identifier) => self.commit(identifier),
+      Server::ReadDocument(identifier) => self.read_document(slot, identifier),
       Server::RequestLive(identifier) => {
         let Ok(received) = received_request(slot, identifier);
-
-        received
+        self.server.task.context.registers.rax = received
           .as_ref()
-          .map_or(programs::REJECTED, |_| programs::OK)
+          .map_or(programs::REJECTED, |_| programs::OK);
+        Ok(())
       }
-      Server::Reply { identifier, value } => self.reply(identifier, value, slot)?,
-      Server::ReplyAndReceive { identifier, value } => {
-        let replied = self.reply(identifier, value, slot)?;
+      Server::Reply { .. } | Server::ReplyAndReceive { .. } => self.server_reply(request, slot),
+    }
+  }
 
-        match replied {
-          programs::OK => {
-            self.server.task.status = Status::WaitingForRequest;
-            return Ok(());
-          }
-          status => status,
-        }
+  fn server_reply(&mut self, request: Server, slot: Slot) -> Result<(), Error> {
+    let (identifier, value, receive) = match request {
+      Server::Reply { identifier, value } => (identifier, value, None),
+      Server::ReplyAndReceive { identifier, value } => (identifier, value, Some(())),
+      Server::Receive | Server::Commit(_) | Server::ReadDocument(_) | Server::RequestLive(_) => {
+        return Err(Error::Transport);
       }
     };
-    self.server.task.context.registers.rax = response;
+    let result = self.reply(identifier, value, slot)?;
+    self.after_reply(result, receive)
+  }
+
+  fn after_reply(&mut self, result: u64, receive: Option<()>) -> Result<(), Error> {
+    match (result, receive) {
+      (programs::OK, Some(())) => self.server.task.status = Status::WaitingForRequest,
+      _ => self.server.task.context.registers.rax = result,
+    }
 
     Ok(())
   }
@@ -774,6 +937,35 @@ impl<'space> Runtime<'space> {
       })
       | None => None,
     };
+    self.forward_reply(identifier, value, operation)
+  }
+
+  fn forward_reply(
+    &mut self,
+    identifier: RequestIdentifier,
+    value: u64,
+    operation: Option<OperationIdentifier>,
+  ) -> Result<u64, Error> {
+    let reply = self.route_reply(identifier, value, operation)?;
+
+    match (&reply, identifier) {
+      (None, RequestIdentifier(2)) => {
+        self.observations.rejected_cancelled_reply =
+          self.observations.rejected_cancelled_reply.within_limits_add(1);
+        let Ok(()) = self.trace(identifier, operation, "rejected late reply");
+      }
+      _unrelated => {}
+    }
+
+    self.settle_reply(identifier, reply)
+  }
+
+  fn route_reply(
+    &mut self,
+    identifier: RequestIdentifier,
+    value: u64,
+    operation: Option<OperationIdentifier>,
+  ) -> Result<Option<(interprocess_communication::Effect, Delivery)>, Error> {
     let Ok(server) = self.server.task.endpoint();
     let Ok(client) = self.client.endpoint();
     let target = match (self.channel_path, self.client.status, operation) {
@@ -795,16 +987,14 @@ impl<'space> Runtime<'space> {
         value,
       },
     )?;
+    Ok(reply)
+  }
 
-    match (&reply, identifier) {
-      (None, RequestIdentifier(2)) => {
-        self.observations.rejected_cancelled_reply =
-          self.observations.rejected_cancelled_reply.saturating_add(1);
-        let Ok(()) = self.trace(identifier, operation, "rejected late reply");
-      }
-      _unrelated => {}
-    }
-
+  fn settle_reply(
+    &mut self,
+    identifier: RequestIdentifier,
+    reply: Option<(interprocess_communication::Effect, Delivery)>,
+  ) -> Result<u64, Error> {
     let status = self.refund(
       reply.as_ref().map(|(effect, _)| *effect),
       "refunded a request credit after reply",
@@ -814,7 +1004,7 @@ impl<'space> Runtime<'space> {
       Some((_, Delivery::Direct)) => {
         #[cfg(feature = "native-ipc-benchmark")]
         {
-          self.observations.direct_replies = self.observations.direct_replies.saturating_add(1);
+          self.observations.direct_replies = self.observations.direct_replies.within_limits_add(1);
         }
 
         self.take(identifier)?;
@@ -870,6 +1060,14 @@ impl<'space> Runtime<'space> {
       None => return Ok(()),
       Some(receipt) => receipt,
     };
+    self.deliver_reply(identifier, receipt)
+  }
+
+  fn deliver_reply(
+    &mut self,
+    identifier: RequestIdentifier,
+    receipt: interprocess_communication::Receipt,
+  ) -> Result<(), Error> {
     let (status, value, event) = match (receipt.outcome, receipt.packet.operation) {
       (Outcome::Reply(value), Some(_)) => (
         programs::OK,
@@ -899,6 +1097,10 @@ impl<'space> Runtime<'space> {
       _ => {}
     }
 
+    self.wake_reply(slot)
+  }
+
+  fn wake_reply(&mut self, slot: Slot) -> Result<(), Error> {
     match (self.client.status, slot) {
       (Status::WaitingForReply(identifier), Slot::Ready(receipt)) => {
         match Equality::from(identifier == receipt.packet.identifier) {
@@ -919,7 +1121,15 @@ impl<'space> Runtime<'space> {
   ) -> Result<u64, Error> {
     match effect {
       Some(interprocess_communication::Effect::Refunded { receipt, .. }) => {
-        self.observations.refunded = self.observations.refunded.saturating_add(1);
+        #[cfg(feature = "native-session")]
+        match &mut self.parent.installed {
+          Some(installed) => {
+            let Ok(()) = installed.clear_request();
+          }
+          None => {}
+        }
+
+        self.observations.refunded = self.observations.refunded.within_limits_add(1);
         let Ok(()) = self.trace(receipt.packet.identifier, receipt.packet.operation, reason);
         Ok(programs::OK)
       }
@@ -946,6 +1156,100 @@ impl<'space> Runtime<'space> {
   }
 }
 
+fn launch_tasks<'space>(
+  memory: &'space mut Reserved,
+  experiment: Experiment,
+  mut kernel: Kernel,
+  parent: Parent,
+) -> Result<Runtime<'space>, Error> {
+  let root = parent.process;
+  #[cfg(feature = "native-ipc-benchmark")]
+  let Ok(ring_frame) = memory.prepare_benchmark_ring();
+  let [server_space, client_space, worker_space] = &mut memory.scheduled;
+  let Ok((client_program, server_program, worker_program, channel_path)) =
+    task_programs(&experiment);
+  let (client, worker) = launch_clients(
+    &mut kernel,
+    &parent,
+    root,
+    (client_space, worker_space),
+    (client_program, worker_program),
+  )?;
+  let server = Service::start(&mut kernel, &parent, server_space, server_program, 0)?;
+  let (first, stall_instructions) = first_task()?;
+  let Ok(selector) = RoundRobin::starting_at(first);
+  let mut runtime = Runtime {
+    kernel,
+    parent,
+    channel: Channel::EMPTY,
+    channel_path,
+    experiment,
+    client,
+    server,
+    worker,
+    server_space,
+    stall_instructions,
+    selector,
+    finished: Completions::Waiting,
+    observations: Observations::default(),
+    task_failure: None,
+  };
+  runtime.connect()?;
+  #[cfg(feature = "native-ipc-benchmark")]
+  prepare_benchmark(ring_frame, client_space, &mut runtime)?;
+  Ok(runtime)
+}
+
+fn launch_clients(
+  kernel: &mut Kernel,
+  parent: &Parent,
+  root: ProcessId,
+  (client_space, worker_space): (&mut AddressSpace, &mut AddressSpace),
+  (client_program, worker_program): (Program, Program),
+) -> Result<(Task, Task), Error> {
+  let client_process = spawn(kernel, root, parent.client_job)?;
+  let worker_process = spawn(kernel, root, parent.worker_job)?;
+  let Ok(initial) = parent.initial();
+  let revision = initial.map_or(0, |_| REVISION);
+  let client = Task::start(
+    kernel,
+    client_process,
+    client_space,
+    client_program,
+    revision,
+  )?;
+  let worker = Task::start(kernel, worker_process, worker_space, worker_program, 0)?;
+  kernel.close(worker.process.id, worker.bootstrap)?;
+  Ok((client, worker))
+}
+
+fn first_task() -> Result<(RunSlot, Range<u64>), Error> {
+  let first = Role::Server.slot()?;
+  let stall_instructions = programs::stall_instructions()?;
+  Ok((first, stall_instructions))
+}
+
+#[cfg(feature = "native-ipc-benchmark")]
+fn prepare_benchmark(
+  ring_frame: u64,
+  client_space: &mut AddressSpace,
+  runtime: &mut Runtime<'_>,
+) -> Result<(), Error> {
+  #[cfg(feature = "native-ipc-benchmark")]
+  match &runtime.experiment {
+    Experiment::Smoke => {}
+    Experiment::Benchmark(batch) => {
+      batch.prepare_tasks(
+        (&mut runtime.client, &mut runtime.server.task),
+        (client_space, runtime.server_space),
+        ring_frame,
+      )?;
+    }
+  }
+
+  Ok(())
+}
+
 impl Runtime<'_> {
   fn heartbeat(&mut self) -> Result<(), Never> {
     let Ok(slot) = self.channel.slot();
@@ -957,7 +1261,7 @@ impl Runtime<'_> {
     ) {
       (Status::Exited, _, _) => programs::STOP,
       (Status::WaitingForReply(RequestIdentifier(1)), Some(_), 1..) => {
-        self.observations.worker_progress = self.observations.worker_progress.saturating_add(1);
+        self.observations.worker_progress = self.observations.worker_progress.within_limits_add(1);
 
         match self.observations.worker_progress {
           REQUIRED_WORKER_TURNS => {
@@ -978,6 +1282,46 @@ impl Runtime<'_> {
     Ok(())
   }
 
+  fn read_document(&mut self, slot: Slot, identifier: RequestIdentifier) -> Result<(), Error> {
+    let Ok(received) = received_request(slot, identifier);
+    let task = &mut self.server.task;
+
+    match received {
+      Some(Packet {
+        operation: None,
+        value: programs::OPEN_DOCUMENT,
+        ..
+      }) => {}
+      Some(Packet { .. }) | None => {
+        task.context.registers.rax = programs::REJECTED;
+        return Ok(());
+      }
+    }
+
+    #[cfg(feature = "native-session")]
+    match self.parent.claim(slot, Access::Read) {
+      Ok(()) => {}
+      Err(_denied) => {
+        task.context.registers.rax = programs::REJECTED;
+        return Ok(());
+      }
+    }
+
+    let store = read_store(&mut self.kernel, task.process.id, self.server.publication)?;
+    let Ok(published) = store.published();
+    let (status, value) = match published {
+      Some(document) => (programs::OK, u64::from_le_bytes(document.bytes)),
+      None => (programs::MISSING, 0),
+    };
+    let Ok(()) = task.receive_result(ReplyRegisters { status, value });
+    let Ok(()) = trace(
+      identifier,
+      None,
+      "opened the document through the storage grant",
+    );
+    Ok(())
+  }
+
   fn commit(&mut self, identifier: RequestIdentifier) -> Result<(), Error> {
     let Ok(slot) = self.channel.slot();
     let Ok(received) = received_request(slot, identifier);
@@ -995,18 +1339,30 @@ impl Runtime<'_> {
         return Ok(());
       }
     };
-    let process = self.server.task.process.id;
-    let handle = self.server.publication;
-    let mut store = read_store(&mut self.kernel, process, handle)?;
-    let Ok(commit) = store.commit(Document { operation, bytes });
+    #[cfg(feature = "native-session")]
+    match self.parent.claim(slot, Access::Write) {
+      Ok(()) => {}
+      Err(_denied) => {
+        self.server.task.context.registers.rax = programs::REJECTED;
+        return Ok(());
+      }
+    }
 
+    let request = Document { operation, bytes };
+    let commit = self.publish(request)?;
+    let Ok(()) = self.report_commit(identifier, operation, commit);
+    Ok(())
+  }
+
+  fn report_commit(
+    &mut self,
+    identifier: RequestIdentifier,
+    operation: OperationIdentifier,
+    commit: Commit,
+  ) -> Result<(), Never> {
     match commit {
       Commit::Published => {
-        let Ok(record) = store.record();
-        let storage = self.kernel.write_memory(process, handle)?;
-        let destination = <&mut [u8; 16]>::try_from(storage).map_err(|_| Error::Publication)?;
-        *destination = record;
-        self.observations.published = self.observations.published.saturating_add(1);
+        self.observations.published = self.observations.published.within_limits_add(1);
         let Ok(()) = trace(
           identifier,
           Some(operation),
@@ -1014,7 +1370,7 @@ impl Runtime<'_> {
         );
       }
       Commit::Recovered => {
-        self.observations.recovered = self.observations.recovered.saturating_add(1);
+        self.observations.recovered = self.observations.recovered.within_limits_add(1);
         let Ok(()) = trace(
           identifier,
           Some(operation),
@@ -1035,9 +1391,60 @@ impl Runtime<'_> {
     Ok(())
   }
 
+  fn publish(&mut self, request: Document) -> Result<Commit, Error> {
+    let process = self.server.task.process.id;
+    let handle = self.server.publication;
+    let mut store = read_store(&mut self.kernel, process, handle)?;
+    let Ok(commit) = store.commit(request);
+
+    match commit {
+      Commit::Published => self.write_record(request, &store).map(|()| commit),
+      Commit::Recovered => self.parent.verify_record().map(|()| commit),
+      Commit::Conflict => Ok(commit),
+    }
+  }
+
+  fn write_record(&mut self, request: Document, store: &Store) -> Result<(), Error> {
+    let process = self.server.task.process.id;
+    let storage = self.kernel.write_memory(process, self.server.publication)?;
+    let destination = <&mut [u8; 16]>::try_from(storage)
+      .map_err(|_| Error::Experiment(ExperimentError::Publication))?;
+    let Ok(record) = store.record();
+
+    #[cfg(feature = "native-session")]
+    match &mut self.parent.installed {
+      Some(installed) => installed.publish(request, store)?,
+      None => {}
+    }
+
+    #[cfg(not(feature = "native-session"))]
+    let _unused = request;
+    *destination = record;
+    Ok(())
+  }
+
+  fn request_restart(&mut self) -> Result<(), Error> {
+    let grant = self.server.restart_grant.ok_or(Error::Transport)?;
+
+    match self.kernel.kill(self.client.process.id, grant) {
+      Ok(()) => {}
+      Err(HandleError::BadHandle | HandleError::AccessDenied(_)) => {
+        self.client.context.registers.rax = programs::REJECTED;
+        return Ok(());
+      }
+      Err(error) => return Err(Error::Handle(error)),
+    }
+
+    self.replace_storage(Replacement::Requested)?;
+    self.observations.requested_restarts = self.observations.requested_restarts.within_limits_add(1);
+    self.client.context.registers.rax = programs::OK;
+
+    Ok(())
+  }
+
   fn restart_storage(&mut self, trap: Trap) -> Result<(), Error> {
     let Ok(slot) = self.channel.slot();
-    let can_restart = (self.server.generation < LAST_SERVICE_GENERATION).then_some(());
+    let can_restart = (self.observations.fault_restarts < FAULT_RESTART_LIMIT).then_some(());
     let packet = match (slot, can_restart) {
       (
         Slot::Received(
@@ -1052,14 +1459,29 @@ impl Runtime<'_> {
       }
     };
 
-    let generation = self.server.generation.saturating_add(1);
     let published = self.parent.published(&mut self.kernel)?;
     let status = published.as_ref().map_or(
       "storage service faulted before publication",
       |_| "storage service faulted after publication and before reply",
     );
     let Ok(()) = trace(packet.identifier, packet.operation, status);
-    self.end_task(Role::Server)?;
+    self.kernel.exit(self.server.task.process.id)?;
+    self.observations.fault_restarts = self.observations.fault_restarts.within_limits_add(1);
+    self.replace_storage(Replacement::Fault)
+  }
+
+  fn replace_storage(&mut self, reason: Replacement) -> Result<(), Error> {
+    self.retire_task(Role::Server)?;
+    self.parent.replace(reason)?;
+    self.reconnect()
+  }
+
+  fn reconnect(&mut self) -> Result<(), Error> {
+    let generation = self
+      .server
+      .generation
+      .checked_add(1)
+      .ok_or(Error::Accounting)?;
     self
       .kernel
       .close(self.client.process.id, self.client.endpoint)?;
@@ -1097,34 +1519,50 @@ impl Runtime<'_> {
     }
 
     self.kernel.exit(process.id)?;
+    self.retire_task(role)
+  }
+
+  fn retire_task(&mut self, role: Role) -> Result<(), Error> {
+    let Ok(task) = self.task(role);
+    let process = task.process;
     self.kernel.close(self.parent.process, process.channel)?;
     self.kernel.close(self.parent.process, process.process)?;
     let Ok(exiting) = self.task(role);
     exiting.status = Status::Exited;
 
     match role {
-      Role::Server => {
-        let effect = self
-          .channel
-          .end(&mut self.kernel, server, Event::ServerExit)?;
-        let _status = self.refund(effect, "refunded a request credit after server exit")?;
-      }
+      Role::Server => self.retire_service(),
       Role::Client => {
-        let finished = self
-          .finished
-          .record(pair::Slot::First)
-          .map_err(|_| Error::Accounting)?;
-        self.finished = finished;
+        #[cfg(feature = "native-session")]
+        match &mut self.parent.installed {
+          Some(installed) => installed.end_client()?,
+          None => {}
+        }
+
+        self.server.restart_grant = None;
+        self.record_completion(pair::Slot::First)
       }
-      Role::Worker => {
-        let finished = self
-          .finished
-          .record(pair::Slot::Second)
-          .map_err(|_| Error::Accounting)?;
-        self.finished = finished;
-      }
+      Role::Worker => self.record_completion(pair::Slot::Second),
+    }
+  }
+
+  fn record_completion(&mut self, slot: pair::Slot) -> Result<(), Error> {
+    let finished = self.finished.record(slot).map_err(|_| Error::Accounting)?;
+    self.finished = finished;
+    Ok(())
+  }
+
+  fn retire_service(&mut self) -> Result<(), Error> {
+    match self.server.restart_grant.take() {
+      Some(grant) => self.kernel.close(self.client.process.id, grant)?,
+      None => {}
     }
 
+    let Ok(server) = self.server.task.endpoint();
+    let effect = self
+      .channel
+      .end(&mut self.kernel, server, Event::ServerExit)?;
+    let _status = self.refund(effect, "refunded a request credit after server exit")?;
     Ok(())
   }
 
@@ -1148,6 +1586,45 @@ impl Runtime<'_> {
       }
     }
 
+    self.finish_smoke()
+  }
+
+  #[cfg(feature = "native-session")]
+  fn finish_denied(&mut self, access: Access) -> Result<(), Error> {
+    let Ok(reserved) = self.channel.reserved();
+    let seen = &self.observations;
+    (self.finished == Completions::Both
+      && self.server.task.status == Status::Exited
+      && reserved == 0
+      && seen.refunded == seen.reserved)
+      .then_some(())
+      .ok_or(Error::Accounting)?;
+    let _summary = self.parent.close_service(&mut self.kernel)?;
+    self.parent.release(&mut self.kernel)?;
+    let _written = writeln!(
+      Serial,
+      "console-kernel: editor {access:?} denied, channel settled\r"
+    );
+    Ok(())
+  }
+
+  fn finish_smoke(&mut self) -> Result<(), Error> {
+    #[cfg(feature = "native-session")]
+    match self.observations.denied {
+      Some(access) => return self.finish_denied(access),
+      None => {}
+    }
+
+    self.check_accounting()?;
+    self.check_publication()?;
+    let summary = self.parent.close_service(&mut self.kernel)?;
+    self.parent.release(&mut self.kernel)?;
+    let _written = writeln!(Serial, "console-kernel: {summary}\r");
+
+    Ok(())
+  }
+
+  fn check_accounting(&self) -> Result<(), Error> {
     match (
       self.finished,
       self.server.task.status,
@@ -1165,32 +1642,35 @@ impl Runtime<'_> {
       self.observations.refunded,
       self.observations.rejected_cancelled_reply,
     ) {
-      (0, 6, 6, 1) => {}
+      (0, 8, 8, 1) => {}
       _ => return Err(Error::Accounting),
     }
 
+    Ok(())
+  }
+
+  fn check_publication(&mut self) -> Result<(), Error> {
     let Ok(save) = OperationIdentifier::from_wire(programs::SAVE_OPERATION);
     let expected = save.map(|operation| Document {
       operation,
       bytes: programs::DOCUMENT_BYTES,
     });
     let published = self.parent.published(&mut self.kernel)?;
+    let Ok(initial) = self.parent.initial();
 
     match (
+      initial,
       (published == expected).then_some(()),
       self.observations.published,
       self.observations.recovered,
+      self.observations.fault_restarts,
+      self.observations.requested_restarts,
       self.server.generation,
     ) {
-      (Some(()), 1, 1, LAST_SERVICE_GENERATION) => {}
-      _ => return Err(Error::Publication),
+      (None, Some(()), 1, 2, FAULT_RESTART_LIMIT, 3, 5)
+      | (Some(_), Some(()), 0, 3, FAULT_RESTART_LIMIT, 3, 5) => {}
+      _ => return Err(Error::Experiment(ExperimentError::Publication)),
     }
-
-    self.parent.release(&mut self.kernel)?;
-    let _written = writeln!(
-      Serial,
-      "console-kernel: native task scheduling and interprocess communication settled six requests, refunded six credits and published one document\r"
-    );
 
     Ok(())
   }
@@ -1204,27 +1684,135 @@ fn received_request(slot: Slot, identifier: RequestIdentifier) -> Result<Option<
 }
 
 impl Parent {
+  #[cfg(feature = "native-session")]
+  fn claim(&mut self, slot: Slot, access: Access) -> Result<(), console_kernel::programs::Fault> {
+    match &mut self.installed {
+      Some(installed) => installed.claim(slot, access),
+      None => Err(console_kernel::programs::Fault::Denied),
+    }
+  }
+
+  fn boot(experiment: &Experiment) -> Result<(Kernel, Self), Error> {
+    let backing = boot_kernel()?;
+    let Boot {
+      mut kernel,
+      root,
+      root_job,
+      executable_resource,
+    } = backing;
+    let reserved = Self::reserve(&mut kernel, root, root_job)?;
+
+    #[cfg(feature = "native-session")]
+    let parent = match experiment {
+      Experiment::Smoke => {
+        let installed =
+          session::Installed::open(&mut kernel, root, executable_resource, reserved.document)?;
+        Self {
+          installed: Some(installed),
+          ..reserved
+        }
+      }
+      #[cfg(feature = "native-ipc-benchmark")]
+      Experiment::Benchmark(_) => reserved,
+    };
+    #[cfg(not(feature = "native-session"))]
+    let parent = {
+      let _unused = (experiment, executable_resource);
+      reserved
+    };
+
+    Ok((kernel, parent))
+  }
+
+  fn initial(&self) -> Result<Option<Document>, Never> {
+    #[cfg(feature = "native-session")]
+    match &self.installed {
+      Some(installed) => return installed.initial(),
+      None => {}
+    }
+
+    Ok(None)
+  }
+
+  fn verify_record(&mut self) -> Result<(), Error> {
+    #[cfg(feature = "native-session")]
+    match &mut self.installed {
+      Some(installed) => return installed.verify_record(),
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn replace(&mut self, reason: Replacement) -> Result<(), Error> {
+    #[cfg(feature = "native-session")]
+    match &mut self.installed {
+      Some(installed) => {
+        let exit = match reason {
+          Replacement::Requested => console_kernel::programs::Exit::Cancelled,
+          Replacement::Fault => console_kernel::programs::Exit::Failed,
+        };
+        return installed.replace(exit);
+      }
+      None => {}
+    }
+
+    #[cfg(not(feature = "native-session"))]
+    let _unused = reason;
+    Ok(())
+  }
+
+  fn close_service(&mut self, kernel: &mut Kernel) -> Result<&'static str, Error> {
+    #[cfg(feature = "native-session")]
+    match &mut self.installed {
+      Some(installed) => {
+        installed.finish(kernel, self.process)?;
+        let Ok(initial) = installed.initial();
+        return Ok(initial.map_or(
+          "supervised storage flushed revision 1 and refunded eight credits",
+          |_| "supervised storage reopened revision 1 and refunded eight credits",
+        ));
+      }
+      None => {}
+    }
+
+    #[cfg(not(feature = "native-session"))]
+    let _unused = kernel;
+    Ok(
+      "native task scheduling and interprocess communication settled eight requests, refunded eight credits and published one document",
+    )
+  }
+
+  fn load(
+    &self,
+    kernel: &mut Kernel,
+    space: &mut AddressSpace,
+    program: Program,
+    generation: u64,
+  ) -> Result<Task, Error> {
+    let process = spawn(kernel, self.process, self.service_job)?;
+
+    #[cfg(feature = "native-session")]
+    match &self.installed {
+      Some(installed) => {
+        let bootstrap = Task::bootstrap(kernel, process)?;
+        let root = installed.load(kernel, self.process, process, space)?;
+        let Ok(context) = Context::initial(generation);
+        return Task::loaded(bootstrap, process, root, context);
+      }
+      None => {}
+    }
+
+    Task::start(kernel, process, space, program, generation)
+  }
+
   fn reserve(
     kernel: &mut Kernel,
     process: ProcessId,
     root_job: HandleValue,
   ) -> Result<Self, Error> {
     let initial_budget = kernel.budget(process, root_job)?;
-    let initial_objects = kernel.object_count()?;
-    let document = kernel.create_memory(process, ByteCount(RECORD_BYTES))?;
-    let client_job = kernel.create_job(process, root_job, TASK_SHARE)?;
-    let service_job = kernel.create_job(process, root_job, TASK_SHARE)?;
-    let worker_job = kernel.create_job(process, root_job, TASK_SHARE)?;
-    Ok(Self {
-      process,
-      root_job,
-      client_job,
-      service_job,
-      worker_job,
-      document,
-      initial_budget,
-      initial_objects,
-    })
+    create_jobs(kernel, process, root_job, initial_budget)
   }
 
   fn published(&self, kernel: &mut Kernel) -> Result<Option<Document>, Error> {
@@ -1240,6 +1828,10 @@ impl Parent {
       kernel.close(self.process, job)?;
     }
 
+    self.check_released_budget(kernel)
+  }
+
+  fn check_released_budget(&self, kernel: &mut Kernel) -> Result<(), Error> {
     kernel.close(self.process, self.document)?;
     let budget = kernel.budget(self.process, self.root_job)?;
     let objects = kernel.object_count()?;
@@ -1254,6 +1846,43 @@ impl Parent {
   }
 }
 
+fn boot_kernel() -> Result<Boot, Error> {
+  #[cfg(feature = "native-session")]
+  let backing = Kernel::boot_with_memory_backing(
+    ROOT_BUDGET,
+    ByteCount(RECORD_BYTES.within_limits_add(console_kernel::memory::PAGE)),
+    2,
+  )?;
+  #[cfg(not(feature = "native-session"))]
+  let backing = Kernel::boot_with_memory_backing(ROOT_BUDGET, ByteCount(RECORD_BYTES), 1)?;
+  Ok(backing)
+}
+
+fn create_jobs(
+  kernel: &mut Kernel,
+  process: ProcessId,
+  root_job: HandleValue,
+  initial_budget: Budget,
+) -> Result<Parent, Error> {
+  let initial_objects = kernel.object_count()?;
+  let document = kernel.create_memory(process, ByteCount(RECORD_BYTES))?;
+  let client_job = kernel.create_job(process, root_job, TASK_SHARE)?;
+  let service_job = kernel.create_job(process, root_job, TASK_SHARE)?;
+  let worker_job = kernel.create_job(process, root_job, TASK_SHARE)?;
+  Ok(Parent {
+    #[cfg(feature = "native-session")]
+    installed: None,
+    process,
+    root_job,
+    client_job,
+    service_job,
+    worker_job,
+    document,
+    initial_budget,
+    initial_objects,
+  })
+}
+
 impl Service {
   fn start(
     kernel: &mut Kernel,
@@ -1262,8 +1891,8 @@ impl Service {
     program: Program,
     generation: u64,
   ) -> Result<Self, Error> {
-    let process = spawn(kernel, parent.process, parent.service_job)?;
-    let mut task = Task::start(kernel, process, space, program, generation)?;
+    let mut task = parent.load(kernel, space, program, generation)?;
+    let process = task.process;
     let publication = grant(kernel, parent.process, parent.document, process)?;
     let Ok(number) = publication.wire_number();
     task.context.registers.r13 = number;
@@ -1271,6 +1900,7 @@ impl Service {
     Ok(Self {
       task,
       publication,
+      restart_grant: None,
       generation,
     })
   }
@@ -1325,7 +1955,8 @@ fn read_store(
   handle: HandleValue,
 ) -> Result<Store, Error> {
   let memory = kernel.read_memory(process, handle)?;
-  let record = <[u8; 16]>::try_from(memory).map_err(|_| Error::Publication)?;
+  let record =
+    <[u8; 16]>::try_from(memory).map_err(|_| Error::Experiment(ExperimentError::Publication))?;
   let Ok(store) = Store::recover(record);
 
   Ok(store)
@@ -1349,4 +1980,27 @@ fn trace(
   };
 
   Ok(())
+}
+
+fn task_programs(
+  experiment: &Experiment,
+) -> Result<(Program, Program, Program, ChannelPath), Never> {
+  Ok(match experiment {
+    Experiment::Smoke => (
+      Program::Client,
+      Program::Server,
+      Program::Worker,
+      ChannelPath::Direct,
+    ),
+    #[cfg(feature = "native-ipc-benchmark")]
+    Experiment::Benchmark(batch) => {
+      let Ok(path) = batch.channel_path();
+      (
+        Program::Benchmark,
+        Program::Benchmark,
+        Program::BenchmarkExit,
+        path,
+      )
+    }
+  })
 }

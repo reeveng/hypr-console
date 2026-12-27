@@ -11,7 +11,7 @@ use super::{Effect, Runtime, clock, interruptible, yield_once};
 
 #[doc = "The clock of the current effect run, shared with its fibers and schedules."]
 #[derive(Clone)]
-pub struct AsyncClock(clock::Clock);
+pub struct AsyncClock(pub(super) clock::Clock);
 
 impl AsyncClock {
   #[must_use]
@@ -66,7 +66,7 @@ impl Runtime {
   pub fn with_live_clock(clock: LiveClock) -> Self {
     let Ok(configured) = clock::Clock::with_live(clock);
 
-    Self(configured)
+    Self(configured, super::TraceContext::default())
   }
 }
 
@@ -88,6 +88,23 @@ where
   where
     F: Future<Output = Exit<A, E>> + Send + 'static,
   {
+    Self::instrumented(move |services, clock, _trace| make(services, clock))
+  }
+
+  #[doc = "Supply the current span as well as the runtime clock to a future."]
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "each run keeps its service environment alive until the instrumented future completes"
+    )
+  )]
+  pub fn instrumented<F>(
+    make: impl Fn(Arc<R>, AsyncClock, super::TraceContext) -> F + Send + Sync + 'static,
+  ) -> Self
+  where
+    F: Future<Output = Exit<A, E>> + Send + 'static,
+  {
     let factory = Arc::new(make);
     Self::recipe(move |context| {
       let call = Arc::clone(&factory);
@@ -95,7 +112,7 @@ where
 
       interruptible(
         context.cancel,
-        Box::pin(async move { call(context.services, clock).await }),
+        Box::pin(async move { call(context.services, clock, context.trace).await }),
       )
     })
   }

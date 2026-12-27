@@ -2,7 +2,6 @@
 
 use console_core_font_reading::{
   FontRef, ReadError, TableProvider,
-  model::Font,
   tables::{
     cff::Cff, cff2::Cff2, cvar::Cvar, glyf::Glyf, gvar::Gvar, hdmx::Hdmx, hmtx::Hmtx, hvar::Hvar,
     loca::Loca, maxp::Maxp,
@@ -32,8 +31,9 @@ fn main() -> Result<(), ReadError> {
     benchmark_outline_tables(&mut criterion, &label, &tables)?;
   }
 
+  #[cfg(feature = "experimental_font_api")]
   for (name, font_data) in TEST_FONTS {
-    let font = Font::new(*font_data, 0)?;
+    let font = console_core_font_reading::model::Font::new(*font_data, 0)?;
     let tables = font.tables();
     let label = format!("Font {name} outline tables");
     benchmark_outline_tables(&mut criterion, &label, &tables)?;

@@ -21,16 +21,13 @@
 //! Nothing here has heard of a font. A test hands in a `wrap` that breaks
 //! every so many letters, and the arithmetic is the same arithmetic.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
 use crate::flow::Block;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Style {
-  Body,
-  Heading,
-}
+pub use console_panel_user_interface::reading::Style;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
@@ -59,7 +56,7 @@ pub fn letters(page: &Page) -> Result<u64, Never> {
     Page::Text(lines) => lines.iter().fold(0_u64, |sum, line| {
       let Ok(count) = fitted::<_, u64>(line.text.chars().count());
 
-      sum.saturating_add(count)
+      sum.within_limits_add(count)
     }),
     Page::Picture(_) => 1,
   })
@@ -98,11 +95,11 @@ impl Paginator {
 
     let gap = match (self.lines.is_empty(), style) {
       (true, _) => 0,
-      (false, Style::Body) => self.layout.line_height.saturating_div(2),
+      (false, Style::Body) => self.layout.line_height.within_limits_divide(2),
       (false, Style::Heading) => self.layout.line_height,
     };
 
-    self.y = self.y.saturating_add(gap);
+    self.y = self.y.within_limits_add(gap);
 
     let mut from = 0_u32;
 
@@ -113,14 +110,14 @@ impl Paginator {
         .and_then(|rest| rest.find(line.as_str()))
         .map(fitted::<_, u32>)
       {
-        Some(Ok(found)) => Ok::<u32, Never>(from.saturating_add(found)),
+        Some(Ok(found)) => Ok::<u32, Never>(from.within_limits_add(found)),
         None => Ok(from),
       };
       let Ok(wide) = fitted::<_, u32>(line.len());
 
-      from = start.saturating_add(wide);
+      from = start.within_limits_add(wide);
 
-      let past = self.y.saturating_add(tall);
+      let past = self.y.within_limits_add(tall);
 
       match (past > self.layout.height, self.lines.is_empty()) {
         (true, false) => {
@@ -136,7 +133,7 @@ impl Paginator {
         block,
         start,
       });
-      self.y = self.y.saturating_add(tall);
+      self.y = self.y.within_limits_add(tall);
     }
 
     Ok(())

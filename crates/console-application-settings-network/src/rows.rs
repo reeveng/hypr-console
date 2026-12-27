@@ -1,12 +1,12 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use crate::{bluetooth, wifi};
 use console_application_settings_controls::level::{CELLS, Muted, bar};
 use console_application_settings_controls::rows::{Chosen, answer, turned_by};
 use console_bluetooth_client::adapter::{Discovery, Power};
-use console_bluetooth_client::agent::{LONGEST_PIN, PinCode};
+use console_bluetooth_client::agent::{self, LONGEST_PIN, PinCode, PinEntry};
 use console_bluetooth_client::device::{Connection, Device, Pairing};
-use console_bluetooth_pairing_agent::agent::{self, PinEntry};
-use console_bluetooth_pairing_agent::cards;
-use console_bluetooth_pairing_agent::command::{Action, Once};
+use console_bluetooth_client::cards;
+use console_bluetooth_client::command::{Action, Once};
 use console_core_controls::Switch;
 #[cfg(test)]
 use console_core_external_programs::Program;
@@ -17,10 +17,9 @@ use console_panel_user_interface::page::{
 use console_panel_user_interface::tasks::Task;
 #[cfg(test)]
 use console_program_contract::Command;
-use std::collections::BTreeSet;
 
 pub fn strength(signal: i32) -> Result<String, Never> {
-  bar(signal, Muted::No, CELLS.saturating_div(2))
+  bar(signal, Muted::No, CELLS.within_limits_divide(2))
 }
 
 pub fn wifi_rows<Share: Chosen>(
@@ -43,62 +42,89 @@ pub fn wifi_rows_with<P: crate::WifiSettings, Share: Chosen>(
   share: impl Fn(wifi::Network) -> Result<Share, Never>,
 ) -> Result<Vec<Row>, Never> {
   match on {
-    wifi::Radio::Off => {
-      let Ok(turning_on) = P::radio(wifi::Radio::On);
-      let Ok(row) = turned_by(WIFI, Switch::Off, turning_on.clone());
-      let Ok(row_4) = row.while_running(&turning_on, TURNING_ON.0);
-
-      return Ok(vec![row_4]);
-    }
-    wifi::Radio::On => {}
+    wifi::Radio::Off => radio_off::<P>(),
+    wifi::Radio::On => radio_on::<P, Share>(networks, known, join, share),
   }
+}
 
+fn radio_off<P: crate::WifiSettings>() -> Result<Vec<Row>, Never> {
+  let Ok(turning_on) = P::radio(wifi::Radio::On);
+  let Ok(row) = turned_by(WIFI, Switch::Off, turning_on.clone());
+  let Ok(row_4) = row.while_running(&turning_on, TURNING_ON.0);
+
+  Ok(vec![row_4])
+}
+
+fn radio_on<P: crate::WifiSettings, Share: Chosen>(
+  networks: Vec<wifi::Network>,
+  known: &[String],
+  join: impl Fn(wifi::Network, wifi::Known) -> Result<Handler, Never>,
+  share: impl Fn(wifi::Network) -> Result<Share, Never>,
+) -> Result<Vec<Row>, Never> {
   let Ok(turning_off) = P::radio(wifi::Radio::Off);
   let Ok(off) = turned_by(WIFI, Switch::On, turning_off.clone());
   let Ok(off_2) = off.while_running(&turning_off, TURNING_OFF.0);
   let mut rows = vec![off_2];
-  let known_2: BTreeSet<&str> = known.iter().map(String::as_str).collect();
+  let Ok(saved) = wifi::SavedNetworks::index(known);
 
   for network in networks {
-    match network.association {
-      wifi::Association::Connected => {
-        let name = network.name.clone();
-        let Ok(shares) = share(network);
-        let Ok(row) = Row::text(&name, Aside(NOW));
-        let Ok(row_2) = row.offering(move |showing| {
-          let shares_2 = shares.clone();
+    let row = one_row::<P, Share>(&saved, network, &join, &share)?;
 
-          showing.sure(
-            &name,
-            Subject(""),
-            &[SHOW_CODE],
-            Box::new(move |showing_2, _only_one| shares_2(showing_2)),
-          );
-
-          ActionOutcome::Stay
-        });
-
-        rows.push(row_2);
-        continue;
-      }
-      wifi::Association::Available => {}
-    }
-
-    let Ok(aside) = strength(network.signal);
-    let says = network.name.clone();
-    let already = match Membership::from(known_2.contains(network.name.as_str())) {
-      Membership::Included => wifi::Known::Yes,
-      Membership::Excluded => wifi::Known::No,
-    };
-    let Ok(plain) = P::connect(&network.name, already);
-    let Ok(joins) = join(network, already);
-    let Ok(row) = Row::new(&says, Aside(&aside), joins);
-    let Ok(row_3) = row.while_running(&plain, &format!("{} {says}", JOINING.0));
-
-    rows.push(row_3);
+    rows.push(row);
   }
 
   Ok(rows)
+}
+
+fn one_row<P: crate::WifiSettings, Share: Chosen>(
+  known: &wifi::SavedNetworks<'_>,
+  network: wifi::Network,
+  join: &impl Fn(wifi::Network, wifi::Known) -> Result<Handler, Never>,
+  share: &impl Fn(wifi::Network) -> Result<Share, Never>,
+) -> Result<Row, Never> {
+  match network.association {
+    wifi::Association::Connected => connected_row(network, share),
+    wifi::Association::Available => available_row::<P>(known, network, join),
+  }
+}
+
+fn connected_row<Share: Chosen>(
+  network: wifi::Network,
+  share: &impl Fn(wifi::Network) -> Result<Share, Never>,
+) -> Result<Row, Never> {
+  let name = network.name.clone();
+  let Ok(shares) = share(network);
+  let Ok(row) = Row::text(&name, Aside(NOW));
+  let Ok(row_2) = row.offering(move |showing| {
+    let shares_2 = shares.clone();
+
+    showing.sure(
+      &name,
+      Subject(""),
+      &[SHOW_CODE],
+      Box::new(move |showing_2, _only_one| shares_2(showing_2)),
+    );
+
+    ActionOutcome::Stay
+  });
+
+  Ok(row_2)
+}
+
+fn available_row<P: crate::WifiSettings>(
+  known: &wifi::SavedNetworks<'_>,
+  network: wifi::Network,
+  join: &impl Fn(wifi::Network, wifi::Known) -> Result<Handler, Never>,
+) -> Result<Row, Never> {
+  let Ok(aside) = strength(network.signal);
+  let says = network.name.clone();
+  let Ok(already) = known.knows(&network);
+  let Ok(plain) = P::connect(&network.name, already);
+  let Ok(joins) = join(network, already);
+  let Ok(row) = Row::new(&says, Aside(&aside), joins);
+  let Ok(row_3) = row.while_running(&plain, &format!("{} {says}", JOINING.0));
+
+  Ok(row_3)
 }
 
 pub trait Opens: Fn(&Device, u32, &dyn Showing) + Clone + Send + Sync + 'static {}
@@ -147,7 +173,7 @@ const TURNING_OFF: Underway<'static> = Underway("Turning Off");
 fn bluetooth_task<P: crate::BluetoothSettings>(action: &Action) -> Result<Task, Never> {
   let Ok(command) = P::bluetooth_action(action);
   let Ok(task) = Task::of(command);
-  let Ok(attributed) = task.from_application(console_notifications::Application("Settings"));
+  let Ok(attributed) = task.from_application(console_notifications_client::Application("Settings"));
   let Ok(answered) = attributed.then(cards::told);
 
   match action {
@@ -238,7 +264,7 @@ pub fn bluetooth_rows_with<P: crate::BluetoothSettings>(
 
   for (from, device) in ordered.into_iter().enumerate() {
     let Ok(from_2) = console_core_number_conversion::fitted::<_, u32>(from);
-    let at = from_2.saturating_add(RADIO);
+    let at = from_2.within_limits_add(RADIO);
     let Ok(row) = device_row::<P>(device, at, &open);
 
     rows.push(row);
@@ -444,7 +470,7 @@ fn joining(name: &str, command: console_program_contract::Command) -> Result<Tas
   let name_2 = name.to_string();
   let Ok(task) = Task::of(command);
 
-  let Ok(attributed) = task.from_application(console_notifications::Application("Settings"));
+  let Ok(attributed) = task.from_application(console_notifications_client::Application("Settings"));
   attributed.then(move |answer| {
     let Ok(said) = wifi::joined(&name_2, answer);
 
@@ -452,26 +478,13 @@ fn joining(name: &str, command: console_program_contract::Command) -> Result<Tas
   })
 }
 
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::bluetooth::room::{FRIEND, JOINED, STRANGER, device, named, quiet};
   use console_bluetooth_client::device::PairingMethod;
-  use console_bluetooth_pairing_agent::command;
+  use console_bluetooth_client::command;
   use console_core_number_conversion::fitted;
   use console_panel_user_interface::page::{Active, Control, Nowhere};
   use console_panel_user_interface::tasks::{self, Running, Speaks, Started};
@@ -878,7 +891,7 @@ mod tests {
     let Ok(rows) = wifi_of(wifi::Radio::On, networks);
     let offered: Vec<&str> = rows
       .iter()
-      .filter(|row| row.more.is_some())
+      .reject(|row| row.more.is_none())
       .map(|row| row.says.as_str())
       .collect();
 
@@ -999,7 +1012,7 @@ mod tests {
     let standing: Vec<u32> = rows
       .iter()
       .enumerate()
-      .filter(|(_, row)| names.contains(row.says.as_str()))
+      .reject(|(_, row)| !names.contains(row.says.as_str()))
       .map(|(place, _)| {
         let Ok(place_2) = fitted(place);
 

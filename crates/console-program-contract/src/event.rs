@@ -68,9 +68,9 @@ pub enum Event<E> {
 pub type Elapsed = console_core_time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Answer {
+pub struct Answer<Arguments = crate::message_storage::Words> {
   pub job: Option<Task>,
-  pub command: Command,
+  pub command: Command<Arguments>,
   pub output: String,
   pub error_output: String,
   pub status: ExitStatus,

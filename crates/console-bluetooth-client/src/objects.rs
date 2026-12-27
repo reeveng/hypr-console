@@ -93,7 +93,7 @@ pub fn read(reply: &Message) -> Result<Objects, Never> {
 
   let adapters = objects
     .iter()
-    .filter_map(|object| {
+    .flat_map(|object| {
       let Ok(read) = adapter::of(object);
 
       read
@@ -102,7 +102,7 @@ pub fn read(reply: &Message) -> Result<Objects, Never> {
 
   let devices = objects
     .iter()
-    .filter_map(|object| {
+    .flat_map(|object| {
       let Ok(read) = device::of(object);
 
       read

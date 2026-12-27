@@ -37,6 +37,7 @@
 //! asked of a file that keeps a week. The rotation that is left is a last stop
 //! against a program stuck in a loop, not a retention policy.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -71,7 +72,7 @@ pub struct LocalJournal;
 
 impl LocalJournal {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -96,7 +97,7 @@ pub fn flush<Dependency: Journal>() -> impl Effect<(), Never, Dependency> {
 }
 
 fn queue_line(said: &str) -> Result<(), Never> {
-  let mut whole = String::with_capacity(said.len().saturating_add(1));
+  let mut whole = String::with_capacity(said.len().within_limits_add(1));
   whole.push_str(said);
   whole.push('\n');
 
@@ -284,7 +285,7 @@ fn append(store: Option<Store>, at: &Path, said: &str) -> Result<Option<Store>, 
 
   let Ok(long) = fitted(said.len());
 
-  store_3.long = store_3.long.saturating_add(long);
+  store_3.long = store_3.long.within_limits_add(long);
 
   match ::core::cmp::PartialOrd::partial_cmp(&(store_3.long), &(CAP)) {
     Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {

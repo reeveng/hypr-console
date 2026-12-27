@@ -2,6 +2,7 @@
 //!
 //! Decoding rejects bytes between the raw stream and its checksum, and trailing bytes.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 
@@ -14,7 +15,7 @@ const HEADER: [u8; 2] = [0x78, 0x9C];
 pub fn encode(bytes: &[u8]) -> Result<Vec<u8>, DeflateError> {
   let compressed = deflate(bytes)?;
   let Ok(checksum) = adler32::of(bytes);
-  let mut framed = Vec::with_capacity(compressed.len().saturating_add(6));
+  let mut framed = Vec::with_capacity(compressed.len().within_limits_add(6));
 
   framed.extend_from_slice(&HEADER);
   framed.extend_from_slice(&compressed);
@@ -51,7 +52,7 @@ pub fn decode(bytes: &[u8], limit: u32) -> Result<Vec<u8>, DeflateError> {
   let expected = u32::from_be_bytes(*trailer);
   let (output, consumed) = crate::inflate::stream(payload, limit)?;
 
-  (consumed.saturating_add(4) == framed_length)
+  (consumed.within_limits_add(4) == framed_length)
     .then_some(())
     .ok_or(DeflateError::Corrupt)?;
 

@@ -9,6 +9,8 @@
 //! order while borrowed and are restored when the borrow ends. Both paths
 //! keep the caller's bytes borrowed safely without a second frame buffer.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32};
@@ -155,7 +157,7 @@ impl ClipMask {
         Err(_borrow) => return None,
       };
 
-      saved.take().filter(|clip| clip.key == key)
+      saved.take().reject(|clip| clip.key != key)
     }) {
       Ok(found) => found,
       Err(_thread_local_unavailable) => None,
@@ -242,7 +244,7 @@ impl ClipMask {
 
   fn save(self) -> Result<CacheSave, Never> {
     let device = self.key.device;
-    let bytes = u64::from(device.width).saturating_mul(u64::from(device.height));
+    let bytes = u64::from(device.width).within_limits_multiply(u64::from(device.height));
 
     match bytes.cmp(&MAX_SAVED_MASK_BYTES) {
       std::cmp::Ordering::Greater => Ok(CacheSave::Skipped),
@@ -693,6 +695,7 @@ fn path_point(point: kurbo::Point) -> Result<Point, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::{Cannot, ClipKey, ClipMask, FloatRectangle, LAST_CLIP, Size, Transform, rounded};
   use console_core_geometry::Point;
   use console_core_paths::{PathSegment, ScaleFactors};
@@ -811,7 +814,7 @@ mod tests {
     assert_eq!(
       segments
         .clone()
-        .filter(|segment| matches!(segment, PathSegment::CubicTo(..)))
+        .reject(|segment| !matches!(segment, PathSegment::CubicTo(..)))
         .count(),
       4
     );

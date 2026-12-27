@@ -44,20 +44,7 @@ impl Font {
   pub fn new(source: impl Into<FontSource>, index: u32) -> Result<Self, ReadError> {
     let source_2 =
       <_ as ::core::convert::Into<crate::model::font::source::FontSource>>::into(source);
-    let kind = match FontTables::new(source_2.clone(), index) {
-      Ok(tables) => Some(FontKindRepr::Sfnt(tables, index)),
-      Err(_unreadable_sfnt_directory) => match &source_2 {
-        FontSource::Blob(blob) => match FontFormat::new(blob) {
-          Some(FontFormat::Type1) => (match Type1Font::new(blob) {
-            Ok(value) => Some(value),
-            Err(_invalid_type1_font) => None,
-          })
-          .map(FontKindRepr::Type1),
-          Some(FontFormat::Sfnt(_) | FontFormat::Cff(_)) | None => None,
-        },
-        FontSource::TableFunction(_) => None,
-      },
-    };
+    let Ok(kind) = font_kind(&source_2, index);
     let kind_2 = kind.ok_or(ReadError::MalformedData("Data isn't a font"))?;
     let repr = FontRepr {
       source: source_2,
@@ -130,4 +117,37 @@ pub enum FontKind<'a> {
 enum FontKindRepr {
   Sfnt(FontTables, u32),
   Type1(Type1Font),
+}
+
+fn font_kind(
+  source: &FontSource,
+  index: u32,
+) -> Result<Option<FontKindRepr>, console_core_never::Never> {
+  match FontTables::new(source.clone(), index) {
+    Ok(tables) => Ok(Some(FontKindRepr::Sfnt(tables, index))),
+    Err(_unreadable_sfnt_directory) => standalone_kind(source),
+  }
+}
+
+fn standalone_kind(
+  source: &FontSource,
+) -> Result<Option<FontKindRepr>, console_core_never::Never> {
+  match source {
+    FontSource::Blob(blob) => blob_kind(blob),
+    FontSource::TableFunction(_) => Ok(None),
+  }
+}
+
+fn blob_kind(blob: &[u8]) -> Result<Option<FontKindRepr>, console_core_never::Never> {
+  match FontFormat::new(blob) {
+    Some(FontFormat::Type1) => type1_kind(blob),
+    Some(FontFormat::Sfnt(_) | FontFormat::Cff(_)) | None => Ok(None),
+  }
+}
+
+fn type1_kind(blob: &[u8]) -> Result<Option<FontKindRepr>, console_core_never::Never> {
+  Ok(match Type1Font::new(blob) {
+    Ok(value) => Some(FontKindRepr::Type1(value)),
+    Err(_invalid_type1_font) => None,
+  })
 }

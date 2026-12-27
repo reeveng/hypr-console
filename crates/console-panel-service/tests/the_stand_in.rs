@@ -22,7 +22,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread::Builder;
 
 use console_core_never::Never;
-use console_operating_system_linux::unix_stream::{self, LocalSocket};
+use console_operating_system::unix_stream::{self, LocalSocket};
 
 use console_panel_user_interface::handoff::{self, DrawnBy, Request};
 use console_program_lifetime::threads::{self, LocalThreads, let_go};
@@ -61,8 +61,8 @@ impl Host {
 
 fn a_host(named: &str, answer: &'static [u8]) -> Result<Host, Box<dyn Error>> {
   let at = somewhere(named)?;
-  let listening = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::bind(&at),
+  let listening = console_operating_system::unix_stream::LocalSocket::run(
+    console_operating_system::unix_stream::bind(&at),
   )?;
   let Ok(socket) = TemporaryPath::file(at, |_, fault| {
     console_core_logging::warn!("removing test panel socket: {fault}")
@@ -86,11 +86,9 @@ fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request>
     until_some_handed_result(schedule, &mut listening, |door| {
       match LocalSocket::run(unix_stream::accept(door)) {
         Ok((stream, _address)) => Ok(Some(stream)),
-        Err(fault) => match Membership::from(
-          [io::ErrorKind::WouldBlock, io::ErrorKind::Interrupted].contains(&fault.kind()),
-        ) {
-          Membership::Included => Ok(None),
-          Membership::Excluded => Err(fault),
+        Err(fault) => match fault.kind() {
+          io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Ok(None),
+          _ => Err(fault),
         },
       }
     }),
@@ -257,18 +255,4 @@ fn a_host_that_goes_away_before_it_draws_leaves_the_panel_to_draw() -> Result<()
   let _request_was_answered = host.request()?;
 
   Ok(())
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

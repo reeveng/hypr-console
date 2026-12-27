@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 use core::num::NonZeroU16;
@@ -681,13 +682,13 @@ impl HairSpan {
       _ => return Ok(()),
     };
     let Ok(mut sample) = self.paint_run(
-      start..start.saturating_add(1),
+      start..start.within_limits_add(1),
       self.cross_position,
       CapCoverage::Partial(self.leading_alpha),
       blitter,
     );
-    let first_full = start.saturating_add(1);
-    let end_full = end.saturating_sub(u32::from(self.trailing_alpha > 0));
+    let first_full = start.within_limits_add(1);
+    let end_full = end.within_limits_subtract(u32::from(self.trailing_alpha > 0));
 
     match ::core::cmp::PartialOrd::partial_cmp(&(first_full), &(end_full)) {
       Some(::core::cmp::Ordering::Less) => {
@@ -737,7 +738,7 @@ impl HairSpan {
         for pixel in pixels {
           position = position.max(0);
           let Ok(cross) = wrapped::<_, u32>(position.wrapping_shr(16));
-          let prior = cross.saturating_sub(1);
+          let prior = cross.within_limits_subtract(1);
           let Ok(weights) = contribution.weights(position);
           let Ok(()) = match self.axis {
             SpanAxis::Horizontal => {
@@ -803,7 +804,7 @@ fn paint_parallel(
     (SpanAxis::Vertical, alpha) => {
       let Ok(()) = blitter.blit_v(
         PixelPosition {
-          x: cross.saturating_sub(1),
+          x: cross.within_limits_subtract(1),
           y: pixel,
         },
         count,
@@ -877,8 +878,8 @@ impl CoverageBlitter for RectClipBlitter<'_> {
 
     let Ok(()) = clip_row(
       RunClip {
-        left: start.saturating_sub(at.x),
-        width: clipped_end.saturating_sub(start),
+        left: start.within_limits_subtract(at.x),
+        width: clipped_end.within_limits_subtract(start),
         end,
         clipped_end,
       },
@@ -900,9 +901,9 @@ impl CoverageBlitter for RectClipBlitter<'_> {
     let Ok(left) = self.clip.left();
     let Ok(right) = self.clip.right();
 
-    match RangeMembership::from((left..right).contains(&at.x)) {
-      RangeMembership::Within => {}
-      RangeMembership::Outside => return Ok(()),
+    match console_core_arithmetic::checked_in(at.x, left..right) {
+      Ok(_) => {}
+      Err(_) => return Ok(()),
     }
 
     let Ok(top) = self.clip.top();
@@ -910,7 +911,7 @@ impl CoverageBlitter for RectClipBlitter<'_> {
     let y = at.y.max(top);
     let end = at.y.wrapping_add(height.get()).min(bottom);
 
-    match LengthU32::new(end.saturating_sub(y)) {
+    match LengthU32::new(end.within_limits_subtract(y)) {
       Some(count) => self
         .blitter
         .blit_v(PixelPosition { x: at.x, y }, count, alpha),
@@ -996,25 +997,11 @@ fn compute_anti_width(runs: &[AlphaRun]) -> Result<Option<u32>, Never> {
     let Ok(position) = index(width);
 
     match runs.get(position) {
-      Some(Some(count)) => width = width.saturating_add(u32::from(count.get())),
+      Some(Some(count)) => width = width.within_limits_add(u32::from(count.get())),
       Some(None) => return Ok(Some(width)),
       None => return Ok(None),
     }
   }
 
   Ok(None)
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
 }

@@ -75,6 +75,8 @@
 //! opened, so asking again every pass cannot miss one, and nothing about it is
 //! inherited by the panels it watches.
 
+use console_core_iteration::reject::*;
+use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
 use std::ffi::{OsStr, OsString};
@@ -93,12 +95,12 @@ use console_core_state_machine::{Service, SingleEffectMachine, SingleTransition}
 use console_draw_surface::layer_focus::Selection;
 use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Under, Wanted};
 use console_draw_surface::{KeyboardEvent, PointerEvent, Surface, SurfaceError};
-use console_notifications::updating;
+use console_notifications_client::updating;
 use console_onscreen::focus;
 use console_operating_system_file_watching::{changed, refresh};
-use console_operating_system_file_watching_local::Directories;
-use console_operating_system_linux::latch;
-use console_operating_system_linux::{Effect, run_shared, unix_stream};
+use console_operating_system::file_changes::Directories;
+use console_operating_system::latch;
+use console_operating_system::{Effect, run_shared, unix_stream};
 use console_program_contract::EventGroup;
 use console_program_lifetime::{Detached, Still};
 use console_status_bar::applets::Applet;
@@ -111,7 +113,6 @@ use console_status_bar::showing::{self, BarAction, Filling, Fitting, Rendered, S
 use console_status_bar::state::{self, BarState, PressEffect};
 use console_status_bar::watch;
 use console_status_bar::{clock, preferences};
-use rustix::process::Pid;
 use std::collections::BTreeMap;
 
 use host::{LocalHost, Services};
@@ -126,12 +127,12 @@ mod readings;
 
 #[cfg(test)]
 fn wait_for_worker(fd: std::os::fd::BorrowedFd<'_>, failure: &'static str) -> Result<(), Box<dyn std::error::Error>> {
-  use rustix::event::{PollFd, PollFlags, Timespec, poll};
+  use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
-  let mut watched = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
-  let timeout = Timespec { tv_sec: 2, tv_nsec: 0 };
+  let mut watched = [WatchSource::borrowed(fd, Conditions::READABLE)];
+  let timeout = console_core_time::Duration::new(2, 0);
 
-  match poll(&mut watched, Some(&timeout)) {
+  match wait_sources(&mut watched, Some(&timeout)) {
     Ok(1) => Ok(()),
     Ok(_) => Err(Box::from(failure)),
     Err(fault) => Err(Box::from(fault)),
@@ -153,10 +154,10 @@ const AT_MOST: Duration = Duration::from_secs(60);
 enum Cannot {
   Palette(WearingError),
   Pipe(std::io::Error),
-  Deaf(rustix::io::Errno),
+  Deaf(std::io::Error),
   Screenless,
   Compositor(SurfaceError),
-  WorkspaceFeed(Cause<console_events::ipc::Error>),
+  WorkspaceFeed(Cause<console_events_client::ipc::Error>),
   CompositorWorker(Cause<std::io::Error>),
 }
 
@@ -198,7 +199,7 @@ impl From<SurfaceError> for Cannot {
 
 fn main() -> ExitCode {
   let first = std::env::args_os().nth(1);
-  let Ok(code) = launch(first).run(&mut LocalHost::default());
+  let Ok(code) = launch::<LocalHost>(first).provide_default().run(&mut ());
 
   code
 }
@@ -356,9 +357,9 @@ mod content_tests {
     let live = root.join("runtime/bar-applets");
     let applications = root.join("applications");
     let at = root.join("status-bar.json");
-    let hearing = console_operating_system_linux::Effect::run(
+    let hearing = console_operating_system::Effect::run(
       console_operating_system_file_watching::open(),
-      &mut console_operating_system_file_watching_local::LocalWatches,
+      &mut console_operating_system::file_changes::LocalWatches,
     )?;
     let files = ContentFiles {
       paths: ContentPaths {
@@ -508,13 +509,6 @@ impl BarServices {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Exit carries drawing, service acquisition, and cleanup failures"
-  )
-)]
 fn drawing_with(resources: &BarServices, services: &mut impl Services) -> Exit<(), Cannot> {
   let latch::Latch { waiting, saying } = match latch::pipe().run(services.wakeups()) {
     Ok(pipe) => pipe,
@@ -525,7 +519,7 @@ fn drawing_with(resources: &BarServices, services: &mut impl Services) -> Exit<(
   workspace_feed::scoped(
     &mut (resources, services),
     move |(open, host)| {
-      let writer = wake.map_err(console_events::ipc::Error::from)?;
+      let writer = wake.map_err(console_events_client::ipc::Error::from)?;
 
       host.workspace_feed(writer, open.clock)
     },
@@ -540,13 +534,13 @@ fn drawing_with(resources: &BarServices, services: &mut impl Services) -> Exit<(
 
 fn drawing_in_scope(
   waiting: &OwnedFd,
-  context: Context<(&Option<console_events::ipc::Watch>, &mut surfaces::Worker)>,
+  context: Context<(&Option<console_events_client::ipc::Watch>, &mut surfaces::Worker)>,
   resources: &BarServices,
   services: &mut impl Services,
 ) -> Result<(), Cannot> {
   let Ok(theme) = services.theme();
   let wearing = services.wearing(&theme)?;
-  let mut surface = Surface::connect().run(services.wayland())?;
+  let mut surface = Surface::connect().run(services.surfaces())?;
   let mut content = Content::default();
   let Ok(()) = resources
     .content
@@ -687,7 +681,7 @@ struct Around<'a> {
   focus_requests: Option<&'a UnixDatagram>,
   content_files: &'a ContentFiles,
   workspace_wake: &'a OwnedFd,
-  workspace: Option<&'a console_events::ipc::Watch>,
+  workspace: Option<&'a console_events_client::ipc::Watch>,
 }
 
 fn turned<'a>(
@@ -716,11 +710,11 @@ fn turned<'a>(
   let Ok(mut requested) = user_input(&mut turning, around.focus_requests, services);
   let Ok(selected) = turning.selection.target();
   let Ok(pointer) = turning.paint.pointer_change(&turning.surface);
-  let pressed = requested.iter().any(|request| {
-    matches!(
-      request,
-      Requested::BuiltIn(PressEffect::Panel(_) | PressEffect::Action(BarAction::Workspace(_)))
-    )
+  let pressed = requested.iter().find_map(|request| match request {
+    Requested::BuiltIn(effect @ (PressEffect::Panel(_) | PressEffect::Action(BarAction::Workspace(_)))) => {
+      Some(*effect)
+    }
+    _ => None,
   });
 
   match requested.as_mut_slice() {
@@ -736,14 +730,14 @@ fn turned<'a>(
   }
 
   let frame = match (
-    Membership::from(pressed),
+    pressed,
     Equality::from(previous == selected),
     pointer,
   ) {
-    (Membership::Excluded, Equality::Equal, Equality::Equal) => Ok(()),
-    (Membership::Included, _, _)
-    | (Membership::Excluded, Equality::Unequal, _)
-    | (Membership::Excluded, Equality::Equal, Equality::Unequal) => {
+    (None, Equality::Equal, Equality::Equal) => Ok(()),
+    (Some(_), _, _)
+    | (None, Equality::Unequal, _)
+    | (None, Equality::Equal, Equality::Unequal) => {
       draw_turn(&mut turning, around, services)
     }
   };
@@ -760,6 +754,11 @@ fn turned<'a>(
   let Ok(()) = refresh_turn(&mut turning, file_events, around, services);
 
   Ok(Step::Again(turning))
+}
+
+enum Reservation {
+  New,
+  Existing,
 }
 
 #[doc = "Notify panels on a new reservation. Focus changes recreate the bar in the same space."]
@@ -786,7 +785,7 @@ fn draw_turn(
   }
 
   let Ok(previous) = turning.paint.picture();
-  let reservation = Emptiness::from(previous.is_none());
+  let reservation = previous.map_or(Reservation::New, |_| Reservation::Existing);
   sync_focus_layer(turning)?;
   paint_turn(turning, around, services)?;
   let Ok(before) = turning.selection.target();
@@ -796,11 +795,11 @@ fn draw_turn(
   match picture {
     Some((_, actions)) => {
       match reservation {
-        Emptiness::Empty => match services.bar_ready() {
+        Reservation::New => match services.bar_ready() {
           Ok(()) => {}
           Err(fault) => console_core_logging::debug!("console-bar: preparing panels: {fault}"),
         },
-        Emptiness::Nonempty => {}
+        Reservation::Existing => {}
       }
 
       let Ok(()) = turning.selection.keep(actions);
@@ -1069,34 +1068,24 @@ fn refresh_turn(
   let Ok(()) = completed_requests(&mut turning.panel_requests, &mut ended);
   let Ok(mut woke) = waking::take_woken(&mut turning.waking);
 
-  match Membership::from(woke.remove(&Woke::Resume)) {
-    Membership::Included => {
+  match woke.take(&Woke::Resume) {
+    Some(Woke::Resume) => {
       woke.extend([Woke::Battery, Woke::Network, Woke::Sound, Woke::Bluetooth]);
     }
-    Membership::Excluded => {}
+    _ => {}
   }
 
-  turning.settling = match Emptiness::from(woke.is_empty()) {
-    Emptiness::Empty => Settling::No,
-    Emptiness::Nonempty => Settling::Yes,
-  };
+  turning.settling = woke.first().map_or(Settling::No, |_| Settling::Yes);
 
-  let surfaces_changed = woke.contains(&Woke::Surfaces);
-
-  match Membership::from(surfaces_changed) {
-    Membership::Included => {
+  match (woke.get(&Woke::Surfaces), ended.as_slice(), &file_events) {
+    (Some(Woke::Surfaces), _, _) => {
       let Ok(()) = turning.surfaces.refresh();
-    }
-    Membership::Excluded => {}
-  }
-
-  match Membership::from(
-    surfaces_changed || !ended.is_empty() || file_events == FileEvents::Received,
-  ) {
-    Membership::Included => {
       let Ok(()) = turning.visible_panels.refresh();
     }
-    Membership::Excluded => {}
+    (_, [], FileEvents::Idle) => {}
+    (_, [_, ..], _) | (_, [], FileEvents::Received) => {
+      let Ok(()) = turning.visible_panels.refresh();
+    }
   }
 
   for panel in ended {
@@ -1136,8 +1125,8 @@ fn refresh_clock(
   }
 
   let refresh = match (changed, file_events) {
-    (Equality::Unequal, _) | (Equality::Equal, FileEvents::Received) => Membership::Included,
-    (Equality::Equal, FileEvents::Idle) => Membership::Excluded,
+    (Equality::Unequal, _) | (Equality::Equal, FileEvents::Received) => readings::Trigger::Changed,
+    (Equality::Equal, FileEvents::Idle) => readings::Trigger::Poll,
   };
   let Ok(visibility) = progress_visibility(turning);
   let Ok(latest) = turning
@@ -1248,7 +1237,7 @@ fn heard_in(places: &mut impl console_core_places::Locations) -> Result<Vec<Path
     [Some(progress), tab]
       .into_iter()
       .flatten()
-      .filter_map(|file| file.parent().map(Path::to_path_buf))
+      .flat_map(|file| file.parent().map(Path::to_path_buf))
       .collect(),
   )
 }
@@ -1276,7 +1265,7 @@ fn endings(started: &[Started], services: &mut impl Services) -> Result<Vec<Owne
     let Ok(id) = program.id();
     let Ok(raw) = fitted::<u32, i32>(id);
 
-    match Pid::from_raw(raw) {
+    match std::num::NonZeroI32::new(raw) {
       Some(pid) => match services.ending(pid) {
         Ok(ending) => descriptors.push(ending),
         Err(fault) => {
@@ -1306,7 +1295,7 @@ fn waiting(
   let Ok(minute) = clock::until_the_minute_turns().run(wall);
 
   let until = match soonest {
-    Some(soonest_2) => soonest_2.saturating_sub(now).min(minute),
+    Some(soonest_2) => soonest_2.within_limits_subtract(now).min(minute),
     None => minute,
   };
 
@@ -1456,7 +1445,7 @@ fn start_panel(
     services,
   };
   let (state, pending) =
-    match panels::Panels::run_portable_effects(first, limit, &mut driver, perform_panel) {
+    match panels::Panels::resume(first, limit, perform_panel).run(&mut driver) {
       Ok(settled) => (settled, None),
       Err(next) => (next.state, next.effect),
     };
@@ -1484,7 +1473,7 @@ fn perform_panel<'a, Host: Services>(
     for previous in driver
       .started
       .iter_mut()
-      .filter(|old| old.panel == Some(panel))
+      .reject(|old| old.panel != Some(panel))
     {
       previous.panel = None;
     }
@@ -1541,12 +1530,9 @@ fn completed_requests(
 ) -> Result<(), Never> {
   let completed = pending.extract_if(.., |panel, stream| {
     match run_shared(unix_stream::read_available(&mut [0]), stream) {
-      Err(fault) => match Membership::from(matches!(
-        fault.kind(),
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-      )) {
-        Membership::Included => false,
-        Membership::Excluded => {
+      Err(fault) => match fault.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => false,
+        _ => {
           console_core_logging::debug!("console-bar: {panel:?} request ended: {fault}");
           true
         }
@@ -1711,7 +1697,7 @@ fn sources(services: &mut impl Services) -> std::io::Result<Vec<waking::Source>>
   let notifications = waking::subscribed(
     Woke::Notifications,
     &EventGroup::Notifications,
-    console_events::again::notifications,
+    console_events_client::again::notifications,
     services,
   )?;
   sources.push(notifications);
@@ -1719,38 +1705,10 @@ fn sources(services: &mut impl Services) -> std::io::Result<Vec<waking::Source>>
   let player = waking::subscribed(
     Woke::Player,
     &EventGroup::Player,
-    console_application_music::player::worth_asking_after,
+    console_music_client::player::worth_asking_after,
     services,
   )?;
   sources.push(player);
 
   Ok(sources)
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

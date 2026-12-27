@@ -2,6 +2,8 @@
 //! local path coordinates adapt excalidraw-document 0.2.0, src/model.rs, under
 //! the MIT license in LICENSE-excalidraw-document.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::gesture::{Draft, Pointer};
 use crate::outline::{Kind, Path, rounded};
 use console_core_geometry::{Containment, Point};
@@ -109,7 +111,7 @@ impl Record {
 
   fn revised(mut fields: Fields) -> Result<Self, Error> {
     let version = optional::<u64>(&fields, "version")?;
-    let next = to_raw_value(&version.saturating_add(1))?;
+    let next = to_raw_value(&version.within_limits_add(1))?;
     let _ = fields.insert(String::from("version"), next);
     let raw = to_raw_value(&fields)?;
     Self::read(raw, &fields)
@@ -212,7 +214,7 @@ impl Drawing {
       }
       Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Frame => {
         let fill = optional::<Option<String>>(fields, "backgroundColor")?;
-        path.fill = fill.filter(|color| color != "transparent");
+        path.fill = fill.reject(|color| color == "transparent");
       }
     }
 
@@ -375,7 +377,7 @@ impl Document {
         .elements
         .iter()
         .enumerate()
-        .filter_map(move |(position, element)| {
+        .flat_map(move |(position, element)| {
           let Ok(slot) = fitted::<_, u32>(position);
 
           let path = match &element.drawing {
@@ -394,7 +396,7 @@ impl Document {
       self
         .elements
         .iter()
-        .filter(|item| matches!(item.drawing, Drawing::Unsupported))
+        .reject(|item| !matches!(item.drawing, Drawing::Unsupported))
         .count(),
     )
   }
@@ -452,7 +454,7 @@ impl Document {
 
   fn fresh(&mut self) -> Result<u32, Error> {
     let serial = (self.serial..u32::MAX)
-      .map(|previous| previous.saturating_add(1))
+      .map(|previous| previous.within_limits_add(1))
       .find(|candidate| !self.imported.contains(&format!("legion-{candidate}")))
       .ok_or_else(|| <Error as serde::ser::Error>::custom("element identifier exhausted"))?;
     self.serial = serial;
@@ -518,7 +520,7 @@ impl Document {
         let Ok(amount) = index(count);
         let records = self
           .elements
-          .split_off(self.elements.len().saturating_sub(amount));
+          .split_off(self.elements.len().within_limits_subtract(amount));
         let Ok(reverse) = self.swap(edits);
         Change::Append(records, reverse)
       }
@@ -588,7 +590,7 @@ fn authored(
       let points: Vec<_> = path
         .points
         .iter()
-        .map(|p| [p.x.saturating_sub(a.x), p.y.saturating_sub(a.y)])
+        .map(|p| [p.x.within_limits_subtract(a.x), p.y.within_limits_subtract(a.y)])
         .collect();
       (
         a,
@@ -617,7 +619,7 @@ fn authored(
       };
       (
         a,
-        json!({"points":[[0,0],[b.x.saturating_sub(a.x),b.y.saturating_sub(a.y)]],"startBinding":null,"endBinding":null,"startArrowhead":null,"endArrowhead":head,"elbowed":false,"lastCommittedPoint":null}),
+        json!({"points":[[0,0],[b.x.within_limits_subtract(a.x),b.y.within_limits_subtract(a.y)]],"startBinding":null,"endBinding":null,"startArrowhead":null,"endArrowhead":head,"elbowed":false,"lastCommittedPoint":null}),
       )
     }
   };

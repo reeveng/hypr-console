@@ -199,7 +199,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit046NoUnnamedJump {
         let edits: Vec<_> = name
             .iter()
             .flat_map(|name| {
-                jumps.iter().filter_map(|jump| {
+                jumps.iter().flat_map(|jump| {
                     jump_edit(cx, jump, expr.hir_id, name).map(|edit| (jump.id, edit))
                 })
             })

@@ -15,6 +15,7 @@
 //! follows it either way. A byte asked for past the end of the packet reads as
 //! nothing, and the length checks after it are what refuse the packet.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 
 use console_core_never::Never;
@@ -163,7 +164,7 @@ pub(crate) fn stretch(
   let Ok(start) = index(from);
   let Ok(span) = index(length);
 
-  Ok(match data.get(start..start.saturating_add(span)) {
+  Ok(match data.get(start..start.within_limits_add(span)) {
     Some(found) => found,
     None => &[],
   })

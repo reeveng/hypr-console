@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 use core::fmt;
@@ -98,8 +100,8 @@ impl LayoutRun<'_> {
       for (position, grapheme) in graphemes {
         let Ok(offset) = console_core_number_conversion::fitted::<_, u32>(position);
         let Ok(length) = console_core_number_conversion::fitted::<_, u32>(grapheme.len());
-        let span_start = glyph.start.saturating_add(offset);
-        let span_end = span_start.saturating_add(length);
+        let span_start = glyph.start.within_limits_add(offset);
+        let span_end = span_start.within_limits_add(length);
         let included = (cursor_start.line != self.line_i || span_end > cursor_start.index)
           && (cursor_end.line != self.line_i || span_start < cursor_end.index);
 
@@ -216,13 +218,13 @@ impl LayoutRun<'_> {
     for (position, _) in graphemes {
       let Ok(offset) = console_core_number_conversion::fitted::<_, u32>(position);
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(glyph.start.saturating_add(offset)), &(cursor))
+      match ::core::cmp::PartialOrd::partial_cmp(&(glyph.start.within_limits_add(offset)), &(cursor))
       {
-        Some(::core::cmp::Ordering::Less) => before = before.saturating_add(1),
+        Some(::core::cmp::Ordering::Less) => before = before.within_limits_add(1),
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
-      total = total.saturating_add(1);
+      total = total.within_limits_add(1);
     }
 
     let Ok(prefix) = console_core_number_conversion::narrow_f32(f64::from(before));
@@ -234,7 +236,7 @@ impl LayoutRun<'_> {
     &self,
     crate::HorizontalPosition(x): crate::HorizontalPosition,
   ) -> Result<Option<Cursor>, console_core_never::Never> {
-    let first = self.glyphs.first().filter(|glyph| match self.direction {
+    let first = self.glyphs.first().reject(|glyph| !match self.direction {
       crate::TextDirection::RightToLeft => x > glyph.x,
       crate::TextDirection::LeftToRight => x < 0.0,
     });
@@ -287,10 +289,10 @@ impl LayoutRun<'_> {
           let Ok(edge) = cluster_edge(direction, x.partial_cmp(&(left + width / 2.0)));
           let (index, affinity) = match edge {
             crate::BoundarySide::After => (
-              glyph.start.saturating_add(offset.saturating_add(length)),
+              glyph.start.within_limits_add(offset.within_limits_add(length)),
               Affinity::Before,
             ),
-            crate::BoundarySide::Before => (glyph.start.saturating_add(offset), Affinity::After),
+            crate::BoundarySide::Before => (glyph.start.within_limits_add(offset), Affinity::After),
           };
           let Ok(cursor) =
             Cursor::new_with_affinity(self.line_i, crate::ByteIndex(index), affinity);
@@ -304,7 +306,7 @@ impl LayoutRun<'_> {
     let (index, affinity) = match edge {
       crate::BoundarySide::After => {
         let Ok(length) = console_core_number_conversion::fitted::<_, u32>(cluster.len());
-        (glyph.start.saturating_add(length), Affinity::Before)
+        (glyph.start.within_limits_add(length), Affinity::Before)
       }
       crate::BoundarySide::Before => (glyph.start, Affinity::After),
     };
@@ -434,7 +436,7 @@ fn advance_placed_line(
   placed: crate::Presence,
 ) -> Result<(), console_core_never::Never> {
   match placed {
-    crate::Presence::Present => *count = count.saturating_add(1),
+    crate::Presence::Present => *count = count.within_limits_add(1),
     crate::Presence::Absent => {}
   }
 
@@ -518,7 +520,7 @@ impl<'b> Iterator for LayoutRunIter<'b> {
             Ok(position) => position,
           })
       {
-        self.layout_i = (self.layout_i).saturating_add(1);
+        self.layout_i = (self.layout_i).within_limits_add(1);
 
         let line_height = match layout_line.line_height_opt {
           Some(present) => present,
@@ -560,7 +562,7 @@ impl<'b> Iterator for LayoutRunIter<'b> {
         });
       }
 
-      self.line_i = (self.line_i).saturating_add(1);
+      self.line_i = (self.line_i).within_limits_add(1);
       self.layout_i = 0;
     }
 
@@ -915,13 +917,13 @@ impl Buffer {
 
     let default_height = self.metrics.line_height;
 
-    for _ in 0..line.saturating_sub(self.scroll.line) {
+    for _ in 0..line.within_limits_subtract(self.scroll.line) {
       match ::core::cmp::PartialOrd::partial_cmp(&(line), &(self.scroll.line)) {
         Some(::core::cmp::Ordering::Greater) => {}
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => break,
       }
 
-      line = line.saturating_sub(1);
+      line = line.within_limits_subtract(1);
       let Ok(layout) = self.line_layout(font_system, line);
       let lines = match layout {
         Some(lines) => lines,
@@ -979,7 +981,7 @@ impl Buffer {
 
     match self
       .width_opt
-      .filter(|width| right > self.scroll.horizontal + width)
+      .reject(|width| !(right > self.scroll.horizontal + width))
     {
       Some(width) => {
         self.scroll.horizontal = right - width;
@@ -1005,7 +1007,7 @@ impl Buffer {
 
     match ::core::cmp::PartialOrd::partial_cmp(&(self.scroll.line), &(line_count)) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        self.scroll.line = line_count.saturating_sub(1);
+        self.scroll.line = line_count.within_limits_subtract(1);
         self.scroll.vertical = 0.0;
       }
       Some(::core::cmp::Ordering::Less) | None => {}
@@ -1013,7 +1015,7 @@ impl Buffer {
 
     let old_scroll = self.scroll;
     let Ok(step_limit) =
-      console_core_number_conversion::fitted::<_, u32>(self.lines.len().saturating_add(1));
+      console_core_number_conversion::fitted::<_, u32>(self.lines.len().within_limits_add(1));
 
     for _ in 0..step_limit {
       let Ok(()) = self.move_scroll_back(font_system);
@@ -1049,7 +1051,7 @@ impl Buffer {
   ) -> Result<(), console_core_never::Never> {
     let default_height = self.metrics.line_height;
 
-    for _ in 0..self.scroll.line.saturating_add(1) {
+    for _ in 0..self.scroll.line.within_limits_add(1) {
       match (self.scroll.vertical < 0.0, self.scroll.line) {
         (false, _) => break,
         (true, 0) => {
@@ -1057,7 +1059,7 @@ impl Buffer {
           break;
         }
         (true, line) => {
-          let previous = line.saturating_sub(1);
+          let previous = line.within_limits_subtract(1);
           let Ok(layout) = self.line_layout(font_system, previous);
           let height = match layout {
             Some(lines) => lines.iter().fold(0.0, |height, line_2| {
@@ -1138,7 +1140,7 @@ impl Buffer {
         layout_height.partial_cmp(&self.scroll.vertical),
       ) {
         (Ordering::Equal, Some(Ordering::Less | Ordering::Equal)) => {
-          self.scroll.line = self.scroll.line.saturating_add(1);
+          self.scroll.line = self.scroll.line.within_limits_add(1);
           self.scroll.vertical -= layout_height;
         }
         _ => {}
@@ -1174,7 +1176,7 @@ impl Buffer {
         let Ok(index) = console_core_number_conversion::fitted::<_, u32>(glyph_index);
         let placement = match (cursor == left, cursor == right) {
           (true, _) => index,
-          (false, true) => index.saturating_add(1),
+          (false, true) => index.within_limits_add(1),
           (false, false) => continue 'inner_for_2,
         };
         let Ok(located) = LayoutCursor::new(
@@ -1467,14 +1469,14 @@ impl Buffer {
       };
       let Ok(()) = self.reset_text_line(line_count, line_text, ending, attrs, shaping);
       last_ending = ending;
-      line_count = line_count.saturating_add(1);
+      line_count = line_count.within_limits_add(1);
     }
 
     match last_ending {
       LineEnding::None => {}
       LineEnding::Lf | LineEnding::CrLf | LineEnding::Cr | LineEnding::LfCr => {
         let Ok(()) = self.reset_text_line(line_count, "", LineEnding::None, attrs, shaping);
-        line_count = line_count.saturating_add(1);
+        line_count = line_count.within_limits_add(1);
       }
     }
 
@@ -1551,17 +1553,17 @@ impl Buffer {
   {
     let Ok((text, segments)) = rich_segments(spans);
     let Ok(steps) = console_core_number_conversion::fitted::<_, u32>(
-      text.len().saturating_add(segments.len()).saturating_add(1),
+      text.len().within_limits_add(segments.len()).within_limits_add(1),
     );
     let mut spans_iter = segments.into_iter();
     let mut next_span = spans_iter.next();
     let Ok(paragraphs) = BidiParagraphs::new(&text);
     let mut lines = paragraphs.map(|line| {
       let Ok(start) = console_core_number_conversion::fitted::<_, u32>(
-        line.as_ptr().addr().saturating_sub(text.as_ptr().addr()),
+        line.as_ptr().addr().within_limits_subtract(text.as_ptr().addr()),
       );
       let Ok(length) = console_core_number_conversion::fitted::<_, u32>(line.len());
-      start..start.saturating_add(length)
+      start..start.within_limits_add(length)
     });
     let mut next_line = lines.next();
     let mut line_count = 0;
@@ -1611,12 +1613,12 @@ impl Buffer {
         Some(following_line) => {
           next_line = Some(following_line);
           let Ok((text_buffer, attribute_buffer)) =
-            self.reclaim_rich_line(line_count.saturating_add(1), default_attrs);
+            self.reclaim_rich_line(line_count.within_limits_add(1), default_attrs);
           let old_text = core::mem::replace(&mut content, text_buffer);
           let old_attrs = core::mem::replace(&mut attrs_list, attribute_buffer);
 
           match self.store_rich_line(line_count, (old_text, old_attrs), shaping) {
-            Ok(crate::Presence::Present) => line_count = line_count.saturating_add(1),
+            Ok(crate::Presence::Present) => line_count = line_count.within_limits_add(1),
             Ok(crate::Presence::Absent) => break,
           }
         }
@@ -1781,7 +1783,7 @@ impl Buffer {
 
       Ok(
         layout_runs
-          .filter(|run| run.line_i == cursor.line)
+          .reject(|run| run.line_i != cursor.line)
           .find_map(|run| {
             let Ok(cursor_position) = run.cursor_position(cursor);
 

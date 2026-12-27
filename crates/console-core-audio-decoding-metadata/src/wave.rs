@@ -1,5 +1,6 @@
 //! RIFF chunks carry WAVE audio properties, INFO strings and optional ID3v2 tags.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_time::Duration;
 use std::io::{Read, Seek};
 
@@ -56,7 +57,7 @@ fn info(bytes: &[u8]) -> Result<Tag, Malformed> {
   let Ok(limit) = reader.left();
   let Ok(mut tag) = Tag::new(TagType::RiffInfo);
 
-  for _field in 0..limit.wrapping_div(8).saturating_add(1) {
+  for _field in 0..limit.wrapping_div(8).within_limits_add(1) {
     let Ok(left) = reader.left();
 
     match left {
@@ -101,7 +102,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   let mut list = None;
   let mut id3 = None;
 
-  for _chunk in 0..length.wrapping_div(8).saturating_add(1) {
+  for _chunk in 0..length.wrapping_div(8).within_limits_add(1) {
     let left = source.left()?;
 
     match left {
@@ -153,7 +154,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
       _unread => {}
     }
 
-    source.seek_to(start.saturating_add(size).saturating_add(size & 1))?;
+    source.seek_to(start.within_limits_add(size).within_limits_add(size & 1))?;
   }
 
   let fmt_2 = fmt.ok_or(Malformed::Properties)?;
@@ -166,7 +167,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   match (fmt_2.bits, samples, fmt_2.encoding) {
     (1.., 0, _) | (1.., _, 1 | 3) => {
       let frame_bytes =
-        u64::from(fmt_2.channels).saturating_mul(u64::from(fmt_2.bits.wrapping_div(8)));
+        u64::from(fmt_2.channels).within_limits_multiply(u64::from(fmt_2.bits.wrapping_div(8)));
 
       let value_7 = data_length
         .checked_div(frame_bytes)
@@ -236,7 +237,7 @@ pub fn tagged_wave(original: &[u8], tag: &Tag) -> Result<Vec<u8>, FileEncodingEr
   let mut result = b"RIFF\0\0\0\0WAVE".to_vec();
   let Ok(length) = reader.left();
 
-  for _chunk in 0..length.wrapping_div(8).saturating_add(1) {
+  for _chunk in 0..length.wrapping_div(8).within_limits_add(1) {
     let Ok(left) = reader.left();
 
     match left {

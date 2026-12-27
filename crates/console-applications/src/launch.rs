@@ -1,5 +1,6 @@
 //! Resolve a desktop entry and prepare it for launch.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -27,7 +28,7 @@ fn find_in(
   files: &mut impl FileSystem,
 ) -> Result<Option<PathBuf>, Never> {
   let name = Path::new(desktop);
-  let filename = match name.file_name().filter(|part| *part == name.as_os_str()) {
+  let filename = match name.file_name().reject(|part| *part != name.as_os_str()) {
     Some(filename) => DesktopFile(filename),
     None => return Ok(None),
   };
@@ -88,7 +89,7 @@ fn action_record(said: &str, names: &[&str]) -> std::io::Result<Option<Vec<Strin
   })?;
   let Ok(stripped) = words::without_field_codes(command);
   let Ok(parsed) = words::split(&stripped);
-  let arguments = parsed.filter(|words| !words.is_empty()).ok_or_else(|| {
+  let arguments = parsed.reject(|words| words.is_empty()).ok_or_else(|| {
     std::io::Error::new(
       std::io::ErrorKind::InvalidData,
       format!("invalid Exec command for desktop action {id}"),
@@ -114,7 +115,7 @@ pub fn for_file<Dependency: FileSystem>(
 fn file_command(entry: DesktopEntry<'_>, path: &str) -> std::io::Result<Vec<String>> {
   let command = entry
     .command
-    .filter(|command| !command.is_empty())
+    .reject(|command| command.is_empty())
     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "no Exec command"))?;
   let Ok(parsed) = words::split(command);
   let parsed_2 = parsed.ok_or_else(|| {
@@ -146,7 +147,7 @@ const FILE_FIELDS: [&str; 4] = ["%f", "%F", "%u", "%U"];
 fn file_arguments(mut words: Vec<String>, path: &str) -> Result<Vec<String>, Never> {
   let mut fields = words
     .iter_mut()
-    .filter(|word| FILE_FIELDS.contains(&word.as_str()));
+    .reject(|word| !FILE_FIELDS.contains(&word.as_str()));
 
   match fields.next() {
     Some(first) => {

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use dugong::graphlib::{Graph, GraphOptions};
 use dugong::position::bk::{find_type1_conflicts, position_x_with_layering};
@@ -337,7 +338,7 @@ fn build_conflict_index_graph(
             } else {
                 let reversed = layer_width - 1 - order;
                 if reversed % CONFLICT_INDEX_SEGMENT_WIDTH == CONFLICT_INDEX_SEGMENT_WIDTH - 1 {
-                    reversed.saturating_sub(1)
+                    reversed.within_limits_subtract(1)
                 } else {
                     reversed
                 }

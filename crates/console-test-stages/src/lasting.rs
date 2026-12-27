@@ -2,7 +2,7 @@
 //!
 //! A device run is minutes of someone's handheld, and until now the only
 //! thing that said how many was someone who had watched one. The strip under
-//! the bar can say it while it happens -- `console_notifications::updating` is
+//! the bar can say it while it happens -- `console_notifications_client::updating` is
 //! the file, and an apply already fills it -- but a bar needs to know what
 //! fraction of the run each check is, and nothing here knew.
 //!
@@ -119,7 +119,9 @@
 //! does, and how much longer. `over` is that question, and the answer goes on
 //! the line beside the check's own name.
 
-use console_core_time::Duration;
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_time::{Duration, DurationArithmetic};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -207,9 +209,9 @@ pub fn serialize(lengths: &Lengths) -> Result<String, Never> {
 pub fn reading(held: &str) -> Result<Lengths, Never> {
   let took = held
     .lines()
-    .filter_map(|line| line.trim().split_once(' '))
-    .filter(|(name, _)| !name.is_empty())
-    .filter_map(|(name, said)| match said.trim().parse::<u64>() {
+    .flat_map(|line| line.trim().split_once(' '))
+    .reject(|(name, _)| name.is_empty())
+    .flat_map(|(name, said)| match said.trim().parse::<u64>() {
       Ok(milliseconds) => Some((name.to_string(), Duration::from_millis(milliseconds))),
       Err(_not_ours) => None,
     })
@@ -222,18 +224,18 @@ pub fn pace_of(measured: &Lengths, carried: &Lengths) -> Result<f64, Never> {
   let both: Vec<(Duration, Duration)> = measured
     .took
     .iter()
-    .filter_map(|(name, here)| {
+    .flat_map(|(name, here)| {
       let Ok(there) = carried.of(name);
 
       there.map(|there_2| (*here, there_2))
     })
-    .filter(|(_, there)| !there.is_zero())
+    .reject(|(_, there)| there.is_zero())
     .collect();
   let here = both.iter().fold(Duration::ZERO, |so_far, (here, _)| {
-    so_far.saturating_add(*here)
+    so_far.within_limits_add(*here)
   });
   let there = both.iter().fold(Duration::ZERO, |so_far, (_, there)| {
-    so_far.saturating_add(*there)
+    so_far.within_limits_add(*there)
   });
 
   Ok(match there {
@@ -255,30 +257,43 @@ pub struct Pace(pub f64);
 pub fn expecting(
   measured: &Lengths,
   carried: &Lengths,
-  Pace(pace): Pace,
+  pace: Pace,
   name: &str,
 ) -> Result<Duration, Never> {
   let Ok(here) = measured.of(name);
 
   match here {
-    Some(here_2) => return Ok(here_2),
-    None => {}
+    Some(here_2) => Ok(here_2),
+    None => carried_expecting(measured, carried, pace, name),
   }
+}
 
+fn carried_expecting(
+  measured: &Lengths,
+  carried: &Lengths,
+  pace: Pace,
+  name: &str,
+) -> Result<Duration, Never> {
   let Ok(there) = carried.of(name);
 
   match there {
-    Some(there_2) => return Ok(there_2.mul_f64(pace)),
-    None => {}
+    Some(there_2) => Ok(there_2.mul_f64(pace.0)),
+    None => middle_expecting(measured, carried, pace),
   }
+}
 
+fn middle_expecting(
+  measured: &Lengths,
+  carried: &Lengths,
+  pace: Pace,
+) -> Result<Duration, Never> {
   let Ok(middle) = measured.middle();
 
   match middle {
     Duration::ZERO => {
       let Ok(middle_2) = carried.middle();
 
-      Ok(middle_2.mul_f64(pace))
+      Ok(middle_2.mul_f64(pace.0))
     }
     _ => Ok(middle),
   }
@@ -317,7 +332,7 @@ impl Ahead {
       .collect();
     let whole = expecting
       .iter()
-      .fold(Duration::ZERO, |so_far, one| so_far.saturating_add(*one));
+      .fold(Duration::ZERO, |so_far, one| so_far.within_limits_add(*one));
 
     expecting.reverse();
 
@@ -369,7 +384,7 @@ impl Ahead {
       }),
       _ => {
         let Ok(inside) = self.inside(elapsed);
-        let at = self.passed.saturating_add(inside);
+        let at = self.passed.within_limits_add(inside);
         let Ok(leaning) = leaning(ProgressFraction(
           at.as_secs_f64() / self.whole.as_secs_f64(),
         ));
@@ -400,9 +415,9 @@ impl Ahead {
       _ => {
         let Ok(pace) = self.pace();
         let Ok(inside) = self.inside(elapsed);
-        let at = self.passed.saturating_add(inside);
+        let at = self.passed.within_limits_add(inside);
 
-        Ok(Some(self.whole.saturating_sub(at).mul_f64(pace)))
+        Ok(Some(self.whole.within_limits_subtract(at).mul_f64(pace)))
       }
     }
   }
@@ -448,15 +463,15 @@ impl Ahead {
       None => Duration::ZERO,
     };
 
-    self.passed = self.passed.saturating_add(one);
-    self.took = self.took.saturating_add(took);
-    self.done = self.done.saturating_add(1);
+    self.passed = self.passed.within_limits_add(one);
+    self.took = self.took.within_limits_add(took);
+    self.done = self.done.within_limits_add(1);
 
     Ok(())
   }
 }
 
-pub const WHOLE: u16 = console_notifications::updating::WHOLE;
+pub const WHOLE: u16 = console_notifications_client::updating::WHOLE;
 
 pub const LEANING: f64 = 1.3;
 

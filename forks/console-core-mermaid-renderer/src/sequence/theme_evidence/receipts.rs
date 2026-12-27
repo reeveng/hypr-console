@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
@@ -58,7 +60,7 @@ impl SequenceActorThemeReceipt {
     pub(crate) fn record_geometry_candidate(&self) {
         if self.geometry_requested || self.effect_requested {
             self.geometry_candidates
-                .set(self.geometry_candidates.get().saturating_add(1));
+                .set(self.geometry_candidates.get().within_limits_add(1));
         }
     }
 
@@ -71,14 +73,14 @@ impl SequenceActorThemeReceipt {
     pub(crate) fn record_geometry_rect(&self) {
         if self.geometry_requested {
             self.geometry_rects
-                .set(self.geometry_rects.get().saturating_add(1));
+                .set(self.geometry_rects.get().within_limits_add(1));
         }
     }
 
     pub(crate) fn record_effect_rect(&self) {
         if self.effect_requested {
             self.effect_rects
-                .set(self.effect_rects.get().saturating_add(1));
+                .set(self.effect_rects.get().within_limits_add(1));
         }
     }
 
@@ -135,11 +137,11 @@ impl SequenceLineThemeReceipt {
     }
 
     fn record_line_candidate(&mut self) {
-        self.line_candidates = self.line_candidates.saturating_add(1);
+        self.line_candidates = self.line_candidates.within_limits_add(1);
     }
 
     fn record_line_emission(&mut self) {
-        self.emitted_lines = self.emitted_lines.saturating_add(1);
+        self.emitted_lines = self.emitted_lines.within_limits_add(1);
     }
 
     #[must_use]
@@ -171,7 +173,7 @@ pub(crate) struct SequenceLifelineThemeReceipt {
 
 impl SequenceLifelineThemeReceipt {
     pub(crate) fn record_effect_emission(&mut self) {
-        self.emitted_effects = self.emitted_effects.saturating_add(1);
+        self.emitted_effects = self.emitted_effects.within_limits_add(1);
     }
 
     #[must_use]
@@ -271,7 +273,7 @@ impl SequenceMessageThemeReceipt {
     }
 
     pub(crate) fn record_effect_emission(&mut self) {
-        self.emitted_effects = self.emitted_effects.saturating_add(1);
+        self.emitted_effects = self.emitted_effects.within_limits_add(1);
     }
 
     #[must_use]
@@ -349,11 +351,11 @@ impl SequenceNumberLabelThemeReceipt {
     }
 
     pub(crate) fn record_text_candidate(&mut self) {
-        self.text_candidates = self.text_candidates.saturating_add(1);
+        self.text_candidates = self.text_candidates.within_limits_add(1);
     }
 
     pub(crate) fn record_text_emission(&mut self) {
-        self.emitted_texts = self.emitted_texts.saturating_add(1);
+        self.emitted_texts = self.emitted_texts.within_limits_add(1);
     }
 
     #[must_use]
@@ -422,7 +424,7 @@ pub(crate) struct SequenceControlThemeReceipt {
 impl SequenceControlThemeReceipt {
     pub(crate) fn record_effect_emission(&self) {
         self.effect_emissions
-            .set(self.effect_emissions.get().saturating_add(1));
+            .set(self.effect_emissions.get().within_limits_add(1));
     }
 
     #[must_use]
@@ -444,12 +446,12 @@ impl SequenceControlThemeReceipt {
 
     pub(crate) fn record_surface_candidate(&self) {
         self.surface_candidates
-            .set(self.surface_candidates.get().saturating_add(1));
+            .set(self.surface_candidates.get().within_limits_add(1));
     }
 
     pub(crate) fn record_surface_emission(&self) {
         self.emitted_surfaces
-            .set(self.emitted_surfaces.get().saturating_add(1));
+            .set(self.emitted_surfaces.get().within_limits_add(1));
     }
 
     #[must_use]
@@ -530,11 +532,11 @@ impl SequenceStaticRectThemeReceipt {
     }
 
     pub(crate) fn record_rect_emission(&mut self) {
-        self.emitted_rects = self.emitted_rects.saturating_add(1);
+        self.emitted_rects = self.emitted_rects.within_limits_add(1);
     }
 
     pub(crate) fn record_effect_emission(&mut self) {
-        self.emitted_effects = self.emitted_effects.saturating_add(1);
+        self.emitted_effects = self.emitted_effects.within_limits_add(1);
     }
 
     #[must_use]
@@ -648,7 +650,7 @@ impl SequenceTextSurfaceReceipt {
     fn record_stylesheet_emission(&mut self, final_fill: &str, typed_fill: Option<&str>) {
         match typed_fill {
             ::core::option::Option::Some(_) => {
-                self.typed_stylesheet_emissions = self.typed_stylesheet_emissions.saturating_add(1);
+                self.typed_stylesheet_emissions = self.typed_stylesheet_emissions.within_limits_add(1);
             },
             ::core::option::Option::None => {},
         }
@@ -668,9 +670,9 @@ impl SequenceTextSurfaceReceipt {
 
     fn record_candidate(&self) {
         self.label_candidates
-            .set(self.label_candidates.get().saturating_add(1));
+            .set(self.label_candidates.get().within_limits_add(1));
         self.paint_candidates
-            .set(self.paint_candidates.get().saturating_add(1));
+            .set(self.paint_candidates.get().within_limits_add(1));
     }
 
     fn record_prepared_math_emission(&self, assurance: &crate::math::PreparedMathStyleAssurance) {
@@ -680,7 +682,7 @@ impl SequenceTextSurfaceReceipt {
 
         self.record_candidate();
         self.emitted_labels
-            .set(self.emitted_labels.get().saturating_add(1));
+            .set(self.emitted_labels.get().within_limits_add(1));
 
         let paint_verified = match self.typed_stylesheet_emissions {
             0 => {
@@ -695,7 +697,7 @@ impl SequenceTextSurfaceReceipt {
 
         if paint_verified {
             self.emitted_paint_labels
-                .set(self.emitted_paint_labels.get().saturating_add(1));
+                .set(self.emitted_paint_labels.get().within_limits_add(1));
         } else {
             self.paint_terminal_mismatch.set(true);
         }
@@ -728,9 +730,9 @@ impl SequenceTextSurfaceReceipt {
 
     fn record_emission(&self) {
         self.emitted_labels
-            .set(self.emitted_labels.get().saturating_add(1));
+            .set(self.emitted_labels.get().within_limits_add(1));
         self.emitted_paint_labels
-            .set(self.emitted_paint_labels.get().saturating_add(1));
+            .set(self.emitted_paint_labels.get().within_limits_add(1));
     }
 
     #[must_use]
@@ -861,7 +863,7 @@ impl SequenceRoleTypographyReceipt {
             && self
                 .text_surfaces
                 .iter()
-                .filter(|surface| surface.label_candidates.get() != 0)
+                .reject(|surface| surface.label_candidates.get() == 0)
                 .all(SequenceTextSurfaceReceipt::complete)
     }
 
@@ -876,9 +878,9 @@ impl SequenceRoleTypographyReceipt {
 
     #[must_use]
     pub(super) fn typography_property_complete(&self, property: ThemeTypographyProperty) -> bool {
-        let mut relevant = self.text_surfaces.iter().filter(|surface| {
-            surface.required_typography_properties.contains(&property)
-                && surface.label_candidates.get() != 0
+        let mut relevant = self.text_surfaces.iter().reject(|surface| {
+            !surface.required_typography_properties.contains(&property)
+                || surface.label_candidates.get() == 0
         });
 
         let first = {
@@ -984,7 +986,7 @@ impl SequenceTypographyThemeReceipt {
         if self.enabled {
             self.base
                 .inherited_occurrences
-                .set(self.base.inherited_occurrences.get().saturating_add(1));
+                .set(self.base.inherited_occurrences.get().within_limits_add(1));
         }
     }
 
@@ -1021,7 +1023,7 @@ impl SequenceTypographyThemeReceipt {
                 .all(|role| {
                     role.text_surfaces
                         .iter()
-                        .filter(|surface| surface.label_candidates.get() != 0)
+                        .reject(|surface| surface.label_candidates.get() == 0)
                         .all(|surface| surface.complete() && surface.proves_typed_fill())
                 })
     }
@@ -1037,7 +1039,7 @@ impl SequenceTypographyThemeReceipt {
     #[must_use]
     pub(super) fn base_relevant_occurrences(&self) -> usize {
         self.role_label_candidate_count()
-            .saturating_add(self.base.inherited_occurrences.get())
+            .within_limits_add(self.base.inherited_occurrences.get())
     }
 
     #[must_use]
@@ -1047,10 +1049,10 @@ impl SequenceTypographyThemeReceipt {
     ) -> usize {
         let role_candidates = [&self.actor, &self.message, &self.note, &self.loop_label]
             .iter()
-            .filter(|role| role.base_typed_properties.contains(&property))
+            .reject(|role| !role.base_typed_properties.contains(&property))
             .map(|role| role.label_candidate_count())
             .sum::<usize>();
-        role_candidates.saturating_add(self.base.inherited_occurrences(property))
+        role_candidates.within_limits_add(self.base.inherited_occurrences(property))
     }
 
     #[must_use]
@@ -1103,11 +1105,11 @@ impl SequenceTypographyThemeReceipt {
         filtered: bool,
     ) {
         let count = &self.role(surface.role()).text_surfaces[surface.index()].emitted_effects;
-        count.set(count.get().saturating_add(1));
+        count.set(count.get().within_limits_add(1));
 
         if filtered {
             let applications = &self.role(surface.role()).effect_applications;
-            applications.set(applications.get().saturating_add(1));
+            applications.set(applications.get().within_limits_add(1));
         }
     }
 

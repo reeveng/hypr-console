@@ -60,6 +60,7 @@
 //! ## No compile-time atoms
 //!
 //! ```
+//! use console_core_iteration::Reject;
 //! use string_cache::DefaultAtom;
 //!
 //! # fn main() {
@@ -72,7 +73,7 @@
 //!         // to compare to interned strings to either other interned strings,
 //!         // or actual strings  Comparing two interned strings is very fast
 //!         // (normally a single cpu operation).
-//!         .filter(|interned_word| interned_word == &word)
+//!         .reject(|interned_word| interned_word != &word)
 //!         .count();
 //!     if seen_before > 0 {
 //!         println!(r#"Seen the word "{}" {} times"#, word, seen_before);

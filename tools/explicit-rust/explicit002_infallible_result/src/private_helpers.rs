@@ -1,4 +1,6 @@
 //! Migrate a private helper together with every caller inside its closed module.
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use clippy_utils::visitors::for_each_expr_without_closures;
 use rustc_hir::{
     BindingMode, Body, ExprKind, FnDecl, FnRetTy, HirId, ItemKind, MatchSource, Node, PatKind,
@@ -134,7 +136,7 @@ fn scope_names(cx: &LateContext<'_>, span: Span) -> Option<Scope> {
                     }
                     "mod" => {
                         let mut after = tokenize(remainder, FrontmatterAllowed::No)
-                            .filter(|t| !trivia(t.kind));
+                            .reject(|t| trivia(t.kind));
                         if !after.next().is_some_and(|t| {
                             matches!(t.kind, TokenKind::Ident | TokenKind::RawIdent)
                         }) || !after.next().is_some_and(|t| t.kind == TokenKind::OpenBrace)
@@ -378,7 +380,7 @@ impl Helpers {
                 close.shrink_to_lo(),
                 format!(
                     "{}{ok}(())\n{}",
-                    " ".repeat(indent.saturating_sub(outer)),
+                    " ".repeat(indent.within_limits_subtract(outer)),
                     " ".repeat(outer)
                 ),
             ));

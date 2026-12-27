@@ -273,23 +273,15 @@ impl Font {
     id: console_core_font_database::ID,
     weight: console_core_font_database::Weight,
   ) -> Result<Option<Self>, console_core_never::Never> {
-    let Ok(face) = db.face(id);
-    let info = match face {
-      Some(info) => info,
+    let Ok(source) = open_font_bytes(db, id);
+    let opened = match source {
+      Some(bytes) => bytes,
       None => return Ok(None),
     };
-    let Ok(opened) = FontBytes::open(&info.source);
-    let data = match opened {
-      Some(data) => data,
+    let Ok(parsed) = parse_opened_font(&opened.data, opened.index);
+    let font = match parsed {
+      Some(face) => face,
       None => return Ok(None),
-    };
-    let Ok(bytes) = data.bytes();
-    let font = match FontRef::from_index(bytes, info.index) {
-      Ok(font) => font,
-      Err(fault) => {
-        console_core_logging::debug!("Font metadata unavailable: {fault:?}");
-        return Ok(None);
-      }
     };
     let Ok(weight_tag) = Tag::new(b"wght");
     let Ok(location) = font.axes().location([(weight_tag, f32::from(weight.0))]);
@@ -300,45 +292,126 @@ impl Font {
     let Ok(monospace_fallback) = monospace_data(
       &font,
       &font.glyph_metrics(size, &location),
-      info.pitch,
+      opened.pitch,
       metrics.units_per_em,
     );
     #[cfg(not(feature = "monospace_fallback"))]
     let monospace_fallback = None;
 
-    let Ok(coords) = location.coords();
-    let Ok(shaper_instance) =
-      console_core_text_shaping::ShaperInstance::from_coords(&font, coords.iter().copied());
-    let Ok(shaper_data) = console_core_text_shaping::ShaperData::new(&font);
-    let source = OwnedFaceData {
-      data,
-      shaper_data,
-      shaper_instance,
-      metrics,
-    };
-    let harfrust = match OwnedFace::try_new(source, |owner| {
-      let Ok(font_bytes) = owner.data.bytes();
-      let parsed = FontRef::from_index(font_bytes, info.index)?;
-      let Ok(shaper_builder) = owner.shaper_data.shaper(&parsed);
-      let Ok(instanced_builder) = shaper_builder.instance(Some(&owner.shaper_instance));
-      let Ok(shaper) = instanced_builder.build();
-      Ok::<_, ReadError>(shaper)
-    }) {
-      Ok(dep) => dep,
-      Err(fault) => {
-        console_core_logging::debug!("Font metadata unavailable: {fault:?}");
-        return Ok(None);
-      }
-    };
+    let Ok(coordinates) = location.coords();
+    let coords: Vec<_> = coordinates.iter().copied().collect();
 
-    Ok(Some(Self {
-      id: info.id,
-      monospace_fallback,
-      index: info.index,
-      harfrust,
-      italic_or_oblique: info.style == Style::Italic || info.style == Style::Oblique,
-    }))
+    finish_font(opened, metrics, coords, monospace_fallback)
   }
+}
+
+fn finish_font(
+  opened: OpenedFont,
+  metrics: Metrics,
+  coords: Vec<console_core_font_metrics::instance::NormalizedCoord>,
+  monospace_fallback: Option<FontMonospaceFallback>,
+) -> Result<Option<Font>, console_core_never::Never> {
+  let Ok(parsed) = parse_opened_font(&opened.data, opened.index);
+  let font = match parsed {
+    Some(font) => font,
+    None => return Ok(None),
+  };
+  let Ok(shaper_instance) =
+    console_core_text_shaping::ShaperInstance::from_coords(&font, coords.iter().copied());
+  let Ok(shaper_data) = console_core_text_shaping::ShaperData::new(&font);
+  let source = OwnedFaceData {
+    data: opened.data,
+    shaper_data,
+    shaper_instance,
+    metrics,
+  };
+  let Ok(harfrust) = owned_shaper(source, opened.index);
+
+  match harfrust {
+    Some(dep) => {
+      let italic_or_oblique = matches!(opened.style, Style::Italic | Style::Oblique);
+
+      Ok(Some(Font {
+        id: opened.id,
+        monospace_fallback,
+        index: opened.index,
+        harfrust: dep,
+        italic_or_oblique,
+      }))
+    }
+    None => Ok(None),
+  }
+}
+
+struct OpenedFont {
+  id: console_core_font_database::ID,
+  index: u32,
+  #[cfg(feature = "monospace_fallback")]
+  pitch: console_core_font_database::Pitch,
+  style: Style,
+  data: FontBytes,
+}
+
+fn open_font_bytes(
+  db: &console_core_font_database::Database,
+  id: console_core_font_database::ID,
+) -> Result<Option<OpenedFont>, console_core_never::Never> {
+  let Ok(face) = db.face(id);
+  let info = match face {
+    Some(info) => info,
+    None => return Ok(None),
+  };
+  let Ok(opened) = FontBytes::open(&info.source);
+
+  Ok(match opened {
+    Some(data) => Some(OpenedFont {
+      id: info.id,
+      index: info.index,
+      #[cfg(feature = "monospace_fallback")]
+      pitch: info.pitch,
+      style: info.style,
+      data,
+    }),
+    None => None,
+  })
+}
+
+fn parse_opened_font(
+  data: &FontBytes,
+  index: u32,
+) -> Result<Option<FontRef<'_>>, console_core_never::Never> {
+  let Ok(bytes) = data.bytes();
+
+  Ok(match FontRef::from_index(bytes, index) {
+    Ok(font) => Some(font),
+    Err(fault) => {
+      console_core_logging::debug!("Font metadata unavailable: {fault:?}");
+      None
+    }
+  })
+}
+
+fn owned_shaper(
+  source: OwnedFaceData,
+  index: u32,
+) -> Result<Option<OwnedFace>, console_core_never::Never> {
+  Ok(match OwnedFace::try_new(source, move |owner| build_owned_shaper(owner, index)) {
+    Ok(dep) => Some(dep),
+    Err(fault) => {
+      console_core_logging::debug!("Font metadata unavailable: {fault:?}");
+      None
+    }
+  })
+}
+
+fn build_owned_shaper(owner: &OwnedFaceData, index: u32) -> Result<Shaper<'_>, ReadError> {
+  let Ok(font_bytes) = owner.data.bytes();
+  let parsed = FontRef::from_index(font_bytes, index)?;
+  let Ok(shaper_builder) = owner.shaper_data.shaper(&parsed);
+  let Ok(instanced_builder) = shaper_builder.instance(Some(&owner.shaper_instance));
+  let Ok(shaper) = instanced_builder.build();
+
+  Ok(shaper)
 }
 
 #[cfg(feature = "monospace_fallback")]
@@ -349,20 +422,31 @@ fn monospace_data(
   units_per_em: u16,
 ) -> Result<Option<FontMonospaceFallback>, console_core_never::Never> {
   let charmap = font.charmap();
-  let monospace_em_width = match pitch {
-    Pitch::Fixed => match ({
-      let Ok(explicit_value) = charmap.map(' ');
-      explicit_value
-    })
-    .and_then(|space| {
-      let Ok(explicit_value) = glyph_metrics.advance_width(space);
-      explicit_value
-    }) {
-      Some(advance) => Some(advance / f32::from(units_per_em)),
-      None => return Ok(None),
-    },
+  let width = match pitch {
+    Pitch::Fixed => {
+      let Ok(space) = charmap.map(' ');
+      let advance = space.and_then(|glyph| {
+        let Ok(value) = glyph_metrics.advance_width(glyph);
+        value
+      });
+
+      match advance {
+        Some(value) => Some(value / f32::from(units_per_em)),
+        None => return Ok(None),
+      }
+    }
     Pitch::Proportional => None,
   };
+
+  finish_monospace_fallback(font, &charmap, width)
+}
+
+#[cfg(feature = "monospace_fallback")]
+fn finish_monospace_fallback(
+  font: &FontRef<'_>,
+  charmap: &console_core_font_metrics::charmap::Charmap<'_>,
+  monospace_em_width: Option<f32>,
+) -> Result<Option<FontMonospaceFallback>, console_core_never::Never> {
   let scripts = match font_scripts(font) {
     Ok(scripts) => scripts,
     Err(fault) => {

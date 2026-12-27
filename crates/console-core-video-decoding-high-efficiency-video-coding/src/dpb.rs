@@ -1,6 +1,7 @@
 //! Decoded picture buffer: POC derivation (8.3.1), reference picture set (8.3.2), missing
 //! reference generation (8.3.3), reference picture lists (8.3.4) and output / bumping (C.5.2).
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 
 use console_core_never::Never;
@@ -116,7 +117,7 @@ impl Dpb {
     let entry = match self
       .entries
       .iter_mut()
-      .filter(|entry| entry.output == OutputSelection::Queue)
+      .reject(|entry| entry.output != OutputSelection::Queue)
       .min_by_key(|entry| entry.poc)
     {
       Some(entry) => entry,
@@ -143,7 +144,7 @@ impl Dpb {
     let queued = self
       .entries
       .iter()
-      .filter(|entry| entry.output == OutputSelection::Queue);
+      .reject(|entry| entry.output != OutputSelection::Queue);
     let Ok(count) = fixed_index(queued.clone().count());
     let latency = self.max_latency != 0
       && queued
@@ -451,7 +452,7 @@ fn mark_references<'a>(
   references: impl Iterator<Item = &'a Reference>,
   marking: Marking,
 ) -> core::result::Result<(), Never> {
-  for entry in references.filter_map(|reference| match reference.location {
+  for entry in references.flat_map(|reference| match reference.location {
     ReferenceLocation::Buffered(place) => Some(place),
     ReferenceLocation::Absent(_) => None,
   }) {
@@ -476,7 +477,7 @@ fn add_references(
 ) -> core::result::Result<(), Never> {
   for reference in references
     .iter()
-    .filter(|reference| reference.used == ReferenceUse::Current)
+    .reject(|reference| reference.used != ReferenceUse::Current)
   {
     let (frame, poc) = match reference.location {
       ReferenceLocation::Buffered(place) => {

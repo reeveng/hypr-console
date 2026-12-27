@@ -216,6 +216,7 @@ impl<T> RwLock<T> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use core::cell::Cell;
   use std::panic::catch_unwind;
@@ -245,7 +246,7 @@ mod tests {
       });
       let checks = Cell::new(0_u32);
       let ready_guard = wait_while(&changed, guard, |state| {
-        checks.set(checks.get().saturating_add(1));
+        checks.set(checks.get().within_limits_add(1));
         !*state
       });
 

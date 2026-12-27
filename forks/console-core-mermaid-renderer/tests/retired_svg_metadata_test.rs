@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::ManagedJson;
 use merman_model::presentation::PresentationConfig;
@@ -40,7 +42,7 @@ fn assert_live_ids_and_references(svg: &str) {
     let mut ids = BTreeSet::new();
     for id in document
         .descendants()
-        .filter_map(|node| node.attribute("id"))
+        .flat_map(|node| node.attribute("id"))
     {
         assert!(ids.insert(id), "duplicate live SVG id: {id}");
     }
@@ -90,7 +92,7 @@ fn ishikawa_omits_retired_text_bbox_metadata_but_keeps_layout_and_text_geometry(
         let document = roxmltree::Document::parse(&svg).unwrap();
         let texts = document
             .descendants()
-            .filter(|node| node.has_tag_name("text"))
+            .reject(|node| !node.has_tag_name("text"))
             .collect::<Vec<_>>();
         assert_eq!(texts.len(), labels.len());
         for (text, label) in texts.iter().zip(&labels) {
@@ -98,12 +100,12 @@ fn ishikawa_omits_retired_text_bbox_metadata_but_keeps_layout_and_text_geometry(
             assert_eq!(text.attribute("text-anchor"), Some(label.anchor.as_str()));
             let content = text
                 .descendants()
-                .filter(roxmltree::Node::is_text)
-                .filter_map(|node| node.text())
+                .reject(|item| !roxmltree::Node::is_text(item))
+                .flat_map(|node| node.text())
                 .collect::<String>();
             assert_eq!(content, label.lines.join(""));
             let first_line_offset =
-                -(label.lines.len().saturating_sub(1) as f64 * label.line_height) / 2.0;
+                -(label.lines.len().within_limits_subtract(1) as f64 * label.line_height) / 2.0;
             let (expected_x, expected_y) = if label.class_name == "ishikawa-head-label" {
                 let transform = text.attribute("transform").unwrap();
                 let translation = transform
@@ -164,7 +166,7 @@ fn tree_view_omits_retired_edge_ids_but_keeps_line_geometry_and_paint() {
     let document = roxmltree::Document::parse(&svg).unwrap();
     let lines = document
         .descendants()
-        .filter(|node| node.has_tag_name("line"))
+        .reject(|node| !node.has_tag_name("line"))
         .collect::<Vec<_>>();
     assert!(!lines.is_empty());
     assert_eq!(lines.len(), layout.lines.len());
@@ -219,7 +221,7 @@ fn hand_drawn_clusters_omit_retired_path_ids_but_keep_authored_paint_and_live_id
         assert_eq!(cluster.attribute("data-look"), Some("handDrawn"));
         let paths = cluster
             .descendants()
-            .filter(|node| node.has_tag_name("path"))
+            .reject(|node| !node.has_tag_name("path"))
             .collect::<Vec<_>>();
         assert!(paths.iter().any(|path| {
             path.attribute("style")

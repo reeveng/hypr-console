@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::{Document, IdOverflow, NodeId, NodeType};
 use alloc::vec::Vec;
 
@@ -146,7 +147,7 @@ fn deeply_nested_elements_walk_and_drop_without_recursion()
 
   {
     let left = &(count);
-    let right = &(depth.saturating_add(1));
+    let right = &(depth.within_limits_add(1));
 
     crate::test_support::equal(left, right, line!())?;
   };

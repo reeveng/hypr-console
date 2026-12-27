@@ -1,5 +1,6 @@
 //! Validated input for the compositor compute shader.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_geometry::{Bounds, Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fixed_index, index};
@@ -56,8 +57,8 @@ impl Image<'_> {
     Ok(Bounds {
       x0: first.x.min(last.x),
       y0: first.y.min(last.y),
-      x1: first.x.max(last.x).saturating_add(1),
-      y1: first.y.max(last.y).saturating_add(1),
+      x1: first.x.max(last.x).within_limits_add(1),
+      y1: first.y.max(last.y).within_limits_add(1),
     })
   }
 }
@@ -113,7 +114,7 @@ impl Scene {
     let Ok(uploaded) = extent.area();
     let Ok(columns) = fixed_index(image.columns.len());
     let Ok(rows) = fixed_index(image.rows.len());
-    let additional = u32::try_from(uploaded.saturating_add(columns).saturating_add(rows))
+    let additional = u32::try_from(uploaded.within_limits_add(columns).within_limits_add(rows))
       .map_err(io::Error::other)?;
     self.reserve(additional)?;
     let start = u32::try_from(self.data.len()).map_err(io::Error::other)?;
@@ -177,10 +178,10 @@ impl Scene {
     let Ok(words) = fixed_index(self.data.len());
     let Ok(layers) = fixed_index(self.layers.len());
     let required = layers
-      .saturating_add(1)
-      .saturating_mul(u64::from(WORDS_PER_LAYER))
-      .saturating_add(words)
-      .saturating_add(u64::from(additional));
+      .within_limits_add(1)
+      .within_limits_multiply(u64::from(WORDS_PER_LAYER))
+      .within_limits_add(words)
+      .within_limits_add(u64::from(additional));
     (required <= u64::from(self.limit))
       .then_some(())
       .ok_or_else(|| io::Error::other("Vulkan scene exceeds the device storage limit"))?;
@@ -200,7 +201,7 @@ impl Scene {
 
   pub(super) fn write(&self, output: &mut Vec<u32>) -> io::Result<[u32; 5]> {
     let layers = u32::try_from(self.layers.len()).map_err(io::Error::other)?;
-    let prefix = layers.saturating_mul(WORDS_PER_LAYER);
+    let prefix = layers.within_limits_multiply(WORDS_PER_LAYER);
     output.clear();
     output
       .try_reserve(
@@ -208,7 +209,7 @@ impl Scene {
           .layers
           .as_flattened()
           .len()
-          .saturating_add(self.data.len()),
+          .within_limits_add(self.data.len()),
       )
       .map_err(io::Error::other)?;
 
@@ -233,9 +234,9 @@ impl Scene {
       let pointers = match operation {
         0 => [first, 0, 0],
         _ => [
-          prefix.saturating_add(first),
-          prefix.saturating_add(columns),
-          prefix.saturating_add(rows),
+          prefix.within_limits_add(first),
+          prefix.within_limits_add(columns),
+          prefix.within_limits_add(rows),
         ],
       };
       let [pixels, horizontal, vertical] = pointers;

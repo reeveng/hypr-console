@@ -50,6 +50,7 @@
 #![cfg_attr(not(feature = "unchecked"), forbid(unsafe_code))]
 #![cfg_attr(feature = "unchecked", deny(unsafe_code))]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(target_arch = "aarch64")]
 use core::arch::aarch64::*;
 
@@ -569,7 +570,7 @@ pub fn cdef_dir_dispatch<BD: BitDepth>(
   let direction = match BD::BPC {
     BPC::BPC8 => cdef_find_dir_8bpc_neon(token, destination, variance)?,
     BPC::BPC16 => {
-      let reduced_bitdepth = bitdepth.bitdepth().saturating_sub(8);
+      let reduced_bitdepth = bitdepth.bitdepth().within_limits_subtract(8);
       let found = cdef_find_dir_16bpc_neon(token, destination, variance, reduced_bitdepth)?;
       found
     }
@@ -580,6 +581,8 @@ pub fn cdef_dir_dispatch<BD: BitDepth>(
 
 #[cfg(all(test, target_arch = "aarch64"))]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use crate::src::cdef::CdefEdgeFlags;
   use crate::src::tables::dav1d_cdef_directions;
@@ -652,7 +655,7 @@ mod tests {
     let limit = input
       .threshold
       .cast_unsigned()
-      .saturating_sub(magnitude.wrapping_shr(input.shift));
+      .within_limits_subtract(magnitude.wrapping_shr(input.shift));
     let limited = magnitude.min(limit).cast_signed();
 
     Ok(match input.difference.cmp(&0) {
@@ -736,7 +739,7 @@ mod tests {
     let mut minimum = pixel.cast_unsigned();
     let mut maximum = pixel;
 
-    for group in groups.iter().filter(|group| group.threshold > 0) {
+    for group in groups.iter().reject(|group| !(group.threshold > 0)) {
       for (distance, weight) in group.distances.into_iter().zip(group.weights) {
         let delta = i32::from(distance);
 
@@ -854,7 +857,7 @@ mod tests {
   fn assert_neutral_sentinel(space: &ParameterSpace, maximum: i32) -> Result<(), Never> {
     for &damping in &space.damping {
       for threshold in
-        (1..=space.primary_maximum).chain(space.secondary.into_iter().filter(|&value| value != 0))
+        (1..=space.primary_maximum).chain(space.secondary.into_iter().reject(|&value| value == 0))
       {
         let log = match threshold.checked_ilog2() {
           ::core::option::Option::Some(option_value) => option_value,
@@ -872,7 +875,7 @@ mod tests {
             shift,
           });
           let absolute = 32768_u32.wrapping_sub(pixel.cast_unsigned());
-          let vector = threshold.saturating_sub(absolute.wrapping_shr(shift.min(15)));
+          let vector = threshold.within_limits_subtract(absolute.wrapping_shr(shift.min(15)));
           assert_eq!(
             scalar, 0,
             "scalar sentinel threshold={threshold} damping={damping} pixel={pixel}"

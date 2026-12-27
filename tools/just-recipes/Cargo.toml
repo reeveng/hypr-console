@@ -8,6 +8,8 @@ license = "AGPL-3.0-or-later"
 [workspace]
 
 [dependencies]
+console-core-iteration = { path = "../../crates/console-core-iteration" }
+console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }
 console-core-arguments = { path = "../../crates/console-core-arguments" }
 console-core-atomic-writes = { path = "../../crates/console-core-atomic-writes" }
 console-core-external-programs = { path = "../../crates/console-core-external-programs" }
@@ -15,3 +17,6 @@ console-core-never = { path = "../../crates/console-core-never" }
 console-core-temporary-directories = { path = "../../crates/console-core-temporary-directories" }
 console-program-lifetime = { path = "../../crates/console-program-lifetime" }
 console-repository = { path = "../../crates/console-repository" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }

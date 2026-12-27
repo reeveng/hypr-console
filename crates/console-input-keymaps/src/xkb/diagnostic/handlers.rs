@@ -7,7 +7,7 @@ use crate::xkb::diagnostic::Severity;
 use console_core_never::Never;
 
 impl DiagnosticHandler for Vec<Diagnostic> {
-  fn filter(&self, _kind: DiagnosticKind, _fatality: Fatality) -> Result<Relevance, Never> {
+  fn relevance(&self, _kind: DiagnosticKind, _fatality: Fatality) -> Result<Relevance, Never> {
     Ok(Relevance::Relevant)
   }
 
@@ -20,8 +20,8 @@ impl<T> DiagnosticHandler for &'_ mut T
 where
   T: ?Sized + DiagnosticHandler,
 {
-  fn filter(&self, kind: DiagnosticKind, fatality: Fatality) -> Result<Relevance, Never> {
-    T::filter(*self, kind, fatality)
+  fn relevance(&self, kind: DiagnosticKind, fatality: Fatality) -> Result<Relevance, Never> {
+    T::relevance(*self, kind, fatality)
   }
 
   fn handle(&mut self, diag: Diagnostic) {
@@ -34,9 +34,9 @@ where
   T: DiagnosticHandler,
   F: Fn(DiagnosticKind, Fatality) -> Relevance,
 {
-  fn filter(&self, kind: DiagnosticKind, fatality: Fatality) -> Result<Relevance, Never> {
+  fn relevance(&self, kind: DiagnosticKind, fatality: Fatality) -> Result<Relevance, Never> {
     match self.1(kind, fatality) {
-      Relevance::Relevant => self.0.filter(kind, fatality),
+      Relevance::Relevant => self.0.relevance(kind, fatality),
       Relevance::Irrelevant => Ok(Relevance::Irrelevant),
     }
   }
@@ -50,12 +50,12 @@ impl<T> DiagnosticHandler for (T, Severity)
 where
   T: DiagnosticHandler,
 {
-  fn filter(&self, kind: DiagnosticKind, fatality: Fatality) -> Result<Relevance, Never> {
+  fn relevance(&self, kind: DiagnosticKind, fatality: Fatality) -> Result<Relevance, Never> {
     let Ok(severity) = kind.severity();
 
     match ::core::cmp::PartialOrd::partial_cmp(&(severity), &(self.1)) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        self.0.filter(kind, fatality)
+        self.0.relevance(kind, fatality)
       }
       Some(::core::cmp::Ordering::Less) | None => Ok(Relevance::Irrelevant),
     }

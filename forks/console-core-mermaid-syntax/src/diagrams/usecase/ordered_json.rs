@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::{ParseIssue, UsecaseJsonInfinity, UsecaseJsonStringEncoding, json_string};
 use crate::SourceSpan;
 use serde::de::IgnoredAny;
@@ -83,14 +84,14 @@ pub(super) fn parse(source: &str, offset: usize) -> Result<ParsedJson, ParseIssu
 fn json_error(source: &str, offset: usize, error: serde_json::Error) -> ParseIssue {
     let line_start = source
         .split_inclusive('\n')
-        .take(error.line().saturating_sub(1))
+        .take(error.line().within_limits_subtract(1))
         .map(str::len)
         .sum::<usize>();
     let mut local = if error.is_eof() {
         source.len()
     } else {
         line_start
-            .saturating_add(error.column().saturating_sub(1))
+            .within_limits_add(error.column().within_limits_subtract(1))
             .min(source.len())
     };
 

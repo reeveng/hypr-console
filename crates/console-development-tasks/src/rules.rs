@@ -3,6 +3,7 @@
 //! Dylint's `--all` succeeds when discovery finds nothing. Requiring each library by name makes
 //! missing libraries a failed run instead, including when only part of the suite was built.
 
+use console_core_iteration::reject::*;
 use cargo_metadata::{Metadata, MetadataCommand};
 use console_core_never::Never;
 
@@ -32,7 +33,7 @@ pub fn libraries(metadata: &str) -> Result<Vec<String>, LibrariesFault> {
     .packages
     .into_iter()
     .map(|package| package.name.to_string())
-    .filter(|name| name.starts_with("explicit"))
+    .reject(|name| !name.starts_with("explicit"))
     .collect();
 
   names.sort();

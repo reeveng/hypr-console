@@ -1,5 +1,6 @@
 //! Flowchart v2 tagged wave edged rectangle (Tagged document).
 
+use console_core_iteration::reject::*;
 use crate::svg::parity::flowchart::escape_attr;
 use crate::svg::parity::util;
 
@@ -30,7 +31,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_tagged_wave_docume
                 common.hand_drawn_seed,
             )
         })
-        .filter(|(fill_d, stroke_d)| !fill_d.is_empty() && !stroke_d.is_empty());
+        .reject(|(fill_d, stroke_d)| fill_d.is_empty() || stroke_d.is_empty());
 
         match (wave_paths, tag_paths) {
             (Some((wave_fill_d, wave_stroke_d)), Some((tag_fill_d, tag_stroke_d))) => {

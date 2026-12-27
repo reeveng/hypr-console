@@ -2,10 +2,11 @@
 # Keep this parser deliberately strict: a new section requires a port decision.
 file:
 let
+  reject = import ./reject.nix;
   trim = line:
     let matched = builtins.match "[[:space:]]*(.*[^[:space:]])[[:space:]]*" line;
     in if matched == null then "" else builtins.head matched;
-  lines = builtins.filter builtins.isString (builtins.split "\n" (builtins.readFile file));
+  lines = reject (line: !builtins.isString line) (builtins.split "\n" (builtins.readFile file));
   sections = [ "packages" "build" "files" "services" "masked" ];
   initial = { section = ""; values = builtins.listToAttrs
     (map (name: { inherit name; value = []; }) sections); };

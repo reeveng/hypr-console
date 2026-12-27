@@ -1,3 +1,6 @@
+#[cfg(feature = "editor-facts")]
+use console_core_iteration::RejectSome;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::diagrams::scan::{LineCursor, leading_whitespace_len};
@@ -731,7 +734,7 @@ fn parse_direction_stmt_facts_c4(
 
     if value.is_empty() {
         #[cfg(feature = "editor-facts")]
-        if let Some(facts) = facts.as_mut().filter(|_| editor_demand.captures_rich()) {
+        if let Some(facts) = facts.as_mut().reject(|_| !editor_demand.captures_rich()) {
             facts.push_expected_syntax(EditorExpectedSyntax::new(
                 EditorExpectedSyntaxKind::CardinalDirectionValue,
                 SourceSpan::new(keyword_end, keyword_end),
@@ -746,7 +749,7 @@ fn parse_direction_stmt_facts_c4(
     #[cfg(feature = "editor-facts")]
     let value_span = SourceSpan::new(value_start, value_start + token.len());
     #[cfg(feature = "editor-facts")]
-    if let Some(facts) = facts.as_mut().filter(|_| editor_demand.captures_rich()) {
+    if let Some(facts) = facts.as_mut().reject(|_| !editor_demand.captures_rich()) {
         facts.push_expected_syntax(EditorExpectedSyntax::new(
             EditorExpectedSyntaxKind::CardinalDirectionValue,
             value_span,
@@ -2261,7 +2264,7 @@ fn parse_c4_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("title");
                 }
@@ -2295,7 +2298,7 @@ fn parse_c4_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accTitle");
                 }
@@ -2328,7 +2331,7 @@ fn parse_c4_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accDescription");
                 }
@@ -2367,7 +2370,7 @@ fn parse_c4_semantic_source(
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
                     .as_mut()
-                    .filter(|_| editor_demand.captures_rich())
+                    .reject(|_| !editor_demand.captures_rich())
                 {
                     facts.push_directive_prefix("accDescr");
                 }
@@ -2462,7 +2465,7 @@ fn parse_c4_semantic_source(
         }
 
         if stmt.has_lbrace && !is_boundary_macro(&stmt.name) {
-            let lbrace = SourceSpan::new(stmt.span.end.saturating_sub(1), stmt.span.end);
+            let lbrace = SourceSpan::new(stmt.span.end.within_limits_subtract(1), stmt.span.end);
             issues.push(c4_parse_issue(
                 Error::diagram_parse_exact(
                     diagram_type.to_string(),
@@ -2975,6 +2978,7 @@ mod semantic_tests {
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::{EditorSemanticCompleteness, EditorSemanticRole};
@@ -4562,7 +4566,7 @@ UpdateRelStyle(customer, system, $lineColor="blue")
             facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == name)
+                .reject(|symbol| symbol.name != name)
                 .map(|symbol| symbol.role)
                 .collect::<Vec<_>>()
         };
@@ -4588,8 +4592,8 @@ UpdateRelStyle(customer, system, $lineColor="blue")
         let system_refs = facts
             .symbols
             .iter()
-            .filter(|symbol| {
-                symbol.name == "system" && symbol.role == EditorSemanticRole::Reference
+            .reject(|symbol| {
+                symbol.name != "system" || symbol.role != EditorSemanticRole::Reference
             })
             .count();
         assert_eq!(
@@ -4625,7 +4629,7 @@ UpdateRelStyle(customer, system, $lineColor="blue")
             facts
                 .symbols
                 .iter()
-                .filter(|symbol| symbol.name == name)
+                .reject(|symbol| symbol.name != name)
                 .map(|symbol| symbol.role)
                 .collect::<Vec<_>>()
         };

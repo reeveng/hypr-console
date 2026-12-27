@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use clippy_utils::macros::root_macro_call;
 use rustc_hir::{
   Attribute, ItemKind, Node, Pat, QPath,
@@ -14,7 +15,7 @@ use super::local_type_path::{identifier, local_path};
 
 fn tokens(text: &str) -> impl Iterator<Item = (TokenKind, &str)> {
   let mut offset = 0;
-  tokenize(text, FrontmatterAllowed::No).filter_map(move |token| {
+  tokenize(text, FrontmatterAllowed::No).flat_map(move |token| {
     let start = offset;
     offset += token.len as usize;
     (!matches!(
@@ -76,7 +77,7 @@ fn literal_include(cx: &LateContext<'_>, module: Span, declaration: Span) -> Opt
   let mut includes = source
     .windows(2)
     .enumerate()
-    .filter_map(|(index, pair)| matches!(pair, [(_, "include"), (_, "!")]).then_some(index));
+    .flat_map(|(index, pair)| matches!(pair, [(_, "include"), (_, "!")]).then_some(index));
   let index = includes.next()?;
   if includes.next().is_some()
     || matches!(
@@ -214,7 +215,7 @@ pub(super) fn siblings(
     adt
       .variants()
       .iter()
-      .filter(|entry| entry.def_id != matched.def_id)
+      .reject(|entry| entry.def_id == matched.def_id)
       .map(|entry| {
         let name = identifier(cx, entry.name);
         let fields = match entry.ctor_kind() {

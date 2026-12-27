@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::presentation::PresentationConfig;
 use merman_render::LayoutOptions;
@@ -209,7 +210,7 @@ fn explicit_label_weight(svg: &str, label: &str) -> String {
         .descendants()
         .find(|node| node.is_text() && node.text() == Some(label))
         .unwrap_or_else(|| panic!("missing label {label}: {svg}"));
-    for node in text.ancestors().filter(roxmltree::Node::is_element) {
+    for node in text.ancestors().reject(|item| !roxmltree::Node::is_element(item)) {
         if let Some(style) = node.attribute("style") {
             for declaration in style.split(';').rev() {
                 if let Some(("font-weight", value)) = declaration.trim().split_once(':') {
@@ -438,7 +439,7 @@ fn partial_dark_xychart_title_override_preserves_the_rendered_palette() {
                 .find(|node| node.attribute("class") == Some("plot"))
                 .unwrap();
             plot.descendants()
-                .filter_map(|node| node.attribute("fill"))
+                .flat_map(|node| node.attribute("fill"))
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         };
@@ -501,8 +502,8 @@ fn source_and_host_fonts_are_xml_encoded_once_at_the_stylesheet_boundary() {
                     .unwrap_or_else(|error| panic!("{name}/{origin}/{font}: {error}"));
                 let css = document
                     .descendants()
-                    .filter(|node| node.has_tag_name("style"))
-                    .filter_map(|node| node.text())
+                    .reject(|node| !node.has_tag_name("style"))
+                    .flat_map(|node| node.text())
                     .collect::<String>();
                 let has_font = css.match_indices("font-family:").any(|(offset, _)| {
                     let mut parser = cssparser::Parser::new(&css[offset + "font-family:".len()..]);

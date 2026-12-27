@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -675,8 +676,8 @@ impl<'a> PaintAccounting<'a> {
             .family_mechanism_routes()
             .iter()
             .copied()
-            .filter(|route| {
-                matches!(
+            .reject(|route| {
+                !matches!(
                     route.mechanism(),
                     FamilyThemeMechanism::RuleFacet {
                         target: ThemeTarget::Text
@@ -710,7 +711,7 @@ impl<'a> PaintAccounting<'a> {
             .collect::<Vec<_>>();
         let observations = routes
             .iter()
-            .filter_map(|route| {
+            .flat_map(|route| {
                 if let FamilyThemeMechanism::RuleFacet {
                     target, rule_index, ..
                 } = route.mechanism()

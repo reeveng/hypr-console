@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_places::session::LocalSessions;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_time::Duration;
@@ -14,20 +16,23 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use console_browser_renderer::privacy::{self, Browsing, Retention};
 use console_browser_renderer::{
-  Effect, LocalRenderer, MAX_SIDE, RendererChannel, invalid, validate,
+  Effect, LocalRenderer, MAX_SIDE, Packet, RendererChannel, invalid, validate,
 };
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_byte_sources::{ByteSource, resize_read_buffer};
-use console_core_geometry::{Point, Size};
+use console_core_external_programs::{LocalPrograms, Programs};
+use console_core_geometry::{Containment, Point, Rectangle, Size};
 use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_state_machine::portable::run_shared;
 use console_core_state_machine::{Machine, refresh};
 use console_core_time::MonotonicClock;
 use console_core_web_engine::{
-  DownloadState, Event, FindDirection, FrameLayout, Request, decoded_event,
+  DownloadState, Event, FindDirection, FrameLayout, LoadEvent, PageCommand, PageInput,
+  PageUpdate, Request, TabCommand, TextRequest, decoded_event,
 };
 use console_default_applications::engines;
 use console_input_key_symbols::Keysym;
@@ -53,8 +58,9 @@ use crate::reader::{Article, Mode, Reader, ReaderText, TextSize};
 use crate::renderer::{PrivateChromium, Renderer, RendererProcesses, Worker};
 use crate::settings;
 use crate::toolbar::{
-  self, Action, ButtonAvailability, Direction, DownloadsPanel, EntryMode, MAX_TABS, PageLoad,
-  Status, TabLabel, TextPrompt, Toolbar, ToolbarChange,
+  self, Action, ButtonAvailability, Direction, DownloadsPanel, Edit, EntryMode, MAX_TABS,
+  Navigation, NewTab, PageLoad, PageTool, Status, TabLabel, TextPrompt, Toolbar, ToolbarChange,
+  WindowCommand,
 };
 use console_panel_user_interface::scrolling::LogicalPixels;
 
@@ -62,6 +68,11 @@ use console_panel_user_interface::scrolling::LogicalPixels;
 mod session_writer;
 
 use session_writer::SessionWriter;
+
+#[path = "smoke.rs"]
+mod smoke;
+
+use smoke::{CheckProgress, SmokeCheck, SmokeConfiguration};
 
 const WINDOW: Size<u32> = Size {
   width: 1100,
@@ -114,6 +125,11 @@ const RESUME: Flag = Flag {
   takes: Takes::Value("STATE"),
   about: "reopen tabs kept by the desktop session",
 };
+const PRIVATE: Flag = Flag {
+  spelling: "--private",
+  takes: Takes::None,
+  about: "open a private window with no saved tabs or download URLs",
+};
 const COMMAND: Command = Command {
   name: APP_ID,
   about: "open a page in the Console browser window",
@@ -122,6 +138,7 @@ const COMMAND: Command = Command {
     SERVO_WORKER,
     WEBKIT_WORKER,
     ENGINE,
+    PRIVATE,
     SMOKE,
     SERVO_TEST,
     WEBKIT_TEST,
@@ -185,8 +202,25 @@ fn interrupt_download(notice: &mut Option<DownloadNotice>, tab: u32) -> Result<(
 enum ClipboardSelection {
   #[default]
   Idle,
-  Waiting,
+  Waiting(u64),
   Ready(String),
+}
+
+impl ClipboardSelection {
+  fn accept(&mut self, id: u64, text: String) -> Result<(), Never> {
+    let expected = match self {
+      Self::Waiting(pending) => *pending,
+      Self::Idle | Self::Ready(_) => return Ok(()),
+    };
+
+    match (expected.cmp(&id), text.as_str()) {
+      (std::cmp::Ordering::Equal, "") => *self = Self::Idle,
+      (std::cmp::Ordering::Equal, _) => *self = Self::Ready(text),
+      (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _) => {}
+    }
+
+    Ok(())
+  }
 }
 
 enum FindStatus {
@@ -230,9 +264,11 @@ enum PreviousTab {
 
 struct Tab {
   id: u32,
+  mode: Browsing,
   renderer: Renderer,
   opener: Option<String>,
   upload: Option<u64>,
+  local_selection: Option<PathBuf>,
   selection: ClipboardSelection,
   find: String,
   find_status: FindStatus,
@@ -242,7 +278,7 @@ struct Tab {
   title: String,
   page: PageFrame,
   loading: PageLoad,
-  reader_id: u64,
+  tool_id: u64,
   reader_text_size: u32,
 }
 
@@ -257,6 +293,7 @@ impl RendererPrograms {
   fn start<Services: RendererProcesses>(
     &mut self,
     renderer: Renderer,
+    mode: Browsing,
   ) -> impl Effect<Worker, io::Error, Services> {
     move |services: &mut Services| match renderer {
       Renderer::Chromium => {
@@ -264,7 +301,7 @@ impl RendererPrograms {
           .chromium
           .as_deref()
           .ok_or_else(|| io::Error::other("Chromium worker is not configured"))?;
-        self.private.tab(executable).run(services)
+        self.private.tab(executable, mode).run(services)
       }
       Renderer::Servo | Renderer::WebKit => {
         let worker = self.for_renderer(renderer)?;
@@ -282,33 +319,36 @@ impl RendererPrograms {
       }
     }
 
-    Err(io::Error::other("no browser engine worker is configured"))
+    Err(io::Error::other(
+      "No browser engine installed. Choose WebKit, Servo or Chromium in Console Setup.",
+    ))
   }
 
-  fn available(&self) -> Result<&'static [Renderer], Never> {
-    use Renderer::{Chromium, Servo, WebKit};
-
+  fn available(&self) -> Result<Vec<Renderer>, Never> {
     Ok(
-      match (
-        self.chromium.is_some(),
-        self.webkit.is_some(),
-        self.servo.is_some(),
-      ) {
-        (false, false, false) => &[],
-        (true, false, false) => &[Chromium],
-        (false, true, false) => &[WebKit],
-        (false, false, true) => &[Servo],
-        (true, true, false) => &[Chromium, WebKit],
-        (true, false, true) => &[Chromium, Servo],
-        (false, true, true) => &[WebKit, Servo],
-        (true, true, true) => &[Chromium, WebKit, Servo],
-      },
+      Renderer::ALL
+        .into_iter()
+        .reject(|renderer| {
+          let Ok(path) = self.path(*renderer);
+          path.is_none()
+        })
+        .collect(),
     )
   }
 
   fn for_renderer(&self, renderer: Renderer) -> io::Result<&Path> {
     let Ok(path) = self.path(renderer);
-    path.ok_or_else(|| io::Error::other(format!("{renderer} worker is not configured")))
+    path.ok_or_else(|| {
+      let Ok(worker) = renderer.worker_name();
+      let flag = match renderer {
+        Renderer::Chromium => CHROMIUM_WORKER,
+        Renderer::Servo => SERVO_WORKER,
+        Renderer::WebKit => WEBKIT_WORKER,
+      };
+      io::Error::new(io::ErrorKind::NotFound, format!(
+        "Cannot start {renderer}. Install {worker} beside console-application-browser or pass {} PATH", flag.spelling
+      ))
+    })
   }
 
   fn path(&self, renderer: Renderer) -> Result<Option<&Path>, Never> {
@@ -347,17 +387,27 @@ fn launch_arguments(mut args: Vec<OsString>) -> Result<Vec<String>, OsString> {
   };
 
   match operand {
-    Some(operand_2) => match LocalAddress::from(Path::new(&*operand_2).is_absolute()) {
-      LocalAddress::Absolute => {
-        let Ok(url) = console_core_file_uniform_resource_locators::url(Path::new(&*operand_2));
-        *operand_2 = OsString::from(url);
-      }
-      LocalAddress::Relative => {}
-    },
+    Some(argument) => {
+      let Ok(()) = launch_path(argument);
+    }
     None => {}
   }
 
   args.into_iter().map(OsString::into_string).collect()
+}
+
+fn launch_path(argument: &mut OsString) -> Result<(), Never> {
+  let path = Path::new(&*argument);
+
+  match LocalAddress::from(path.is_absolute()) {
+    LocalAddress::Absolute => {
+      let Ok(url) = console_core_file_uniform_resource_locators::url(path);
+      *argument = OsString::from(url);
+    }
+    LocalAddress::Relative => {}
+  }
+
+  Ok(())
 }
 
 fn resolve(typed: &str) -> Result<Option<String>, Never> {
@@ -377,37 +427,40 @@ fn resolve(typed: &str) -> Result<Option<String>, Never> {
     NavigationAddress::Resolve => {}
   }
 
+  resolve_external(address)
+}
+
+fn resolve_external(address: &str) -> Result<Option<String>, Never> {
   let file = address
     .split_once(':')
-    .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("file"));
+    .reject(|(scheme, _)| !scheme.eq_ignore_ascii_case("file"));
 
   match file {
     Some((_, rest)) => {
-      let absolute = match rest.strip_prefix("//") {
-        Some(authority_and_path) => authority_and_path
-          .split_once('/')
-          .is_some_and(|(host, _)| host.is_empty() || host.eq_ignore_ascii_case("localhost")),
-        None => rest.starts_with('/'),
-      };
-
-      return Ok(absolute.then(|| address.to_owned()));
+      let Ok(local) = crate::session::local_file(rest);
+      return Ok(local.map(|_| address.to_owned()));
     }
     None => {}
   }
 
+  resolve_web(address)
+}
+
+fn resolve_web(address: &str) -> Result<Option<String>, Never> {
   let Ok(current) = engines::LocalDefaults::run(engines::current());
-  let Ok(engine) = engines::one(&current);
-  let engine_3 = match engine {
-    Some(engine_2) => engine_2,
+  let Ok(configured) = engines::one(&current);
+  let selected = match configured {
+    Some(engine) => engine,
     None => return Ok(None),
   };
-  let Ok(address_2) = engines::address(address, engine_3);
+  let Ok(destination) = engines::address(address, selected);
 
-  Ok(address_2.filter(|address_3| {
-    address_3.split_once("://").is_some_and(|(scheme, _)| {
+  let web = destination.reject(|url| {
+    !url.split_once("://").is_some_and(|(scheme, _)| {
       scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
     })
-  }))
+  });
+  web.map(privacy::clean_web_address).transpose()
 }
 
 fn available_worker(
@@ -428,39 +481,38 @@ fn available_worker(
 }
 
 #[must_use]
-fn page_key(
-  key: Keysym,
-) -> core::result::Result<Option<&'static str>, console_core_never::Never> {
-  Ok(Some(match key {
-    Keysym::Return | Keysym::KP_Enter => "Return",
-    Keysym::Tab | Keysym::ISO_Left_Tab => "Tab",
-    Keysym::BackSpace => "BackSpace",
-    Keysym::Delete => "Delete",
-    Keysym::Escape => "Escape",
-    Keysym::Home => "Home",
-    Keysym::End => "End",
-    Keysym::Page_Up => "Page_Up",
-    Keysym::Page_Down => "Page_Down",
-    Keysym::Left => "Left",
-    Keysym::Right => "Right",
-    Keysym::Up => "Up",
-    Keysym::Down => "Down",
-    _ => return Ok(None),
+fn page_key(key: Keysym) -> Result<Option<&'static str>, Never> {
+  let Ok(name) = key.name();
+  Ok(name.and_then(|symbol| {
+    let Ok(named) = console_browser_renderer::keys::PageKey::named(symbol);
+    named.map(|entry| entry.symbol)
   }))
+}
+
+impl NewTab {
+  fn mode(self, current: Browsing) -> Result<Browsing, Never> {
+    Ok(match self {
+      Self::Inherit => current,
+      Self::Private => Browsing::Private,
+    })
+  }
 }
 
 impl Tab {
   #[must_use]
   fn new(
     id: u32,
+    mode: Browsing,
     renderer: Renderer,
     address: String,
   ) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self {
       id,
+      mode,
       renderer,
       opener: None,
       upload: None,
+      local_selection: None,
       selection: ClipboardSelection::Idle,
       find: String::new(),
       find_status: FindStatus::Unreported,
@@ -475,7 +527,7 @@ impl Tab {
         reader: Reader::Hidden,
       },
       loading: PageLoad::Ready,
-      reader_id: 0,
+      tool_id: 0,
       reader_text_size: crate::reader::DEFAULT_TEXT_SIZE,
     })
   }
@@ -496,24 +548,10 @@ impl Tab {
     viewport: Size<u32>,
     services: &mut impl RendererProcesses,
   ) -> io::Result<()> {
-    let worker = programs.start(renderer).run(services)?;
-    let Ok(content) = content_viewport(viewport);
-    worker.request(&Request::Resize(content)).run(services)?;
-    let address = match &self.opener {
-      Some(opener) => opener.clone(),
-      None => self.address.clone(),
-    };
-    worker
-      .request(&Request::Open(address.clone()))
-      .run(services)?;
+    let worker = programs.start(renderer, self.mode).run(services)?;
+    let address = self.open_in_worker(&worker, viewport, services)?;
 
-    match self.zoom {
-      100 => {}
-      _ => {
-        worker.request(&Request::Zoom(self.zoom)).run(services)?;
-      }
-    }
-
+    self.local_selection = None;
     self.worker = Some(worker);
     self.address = address;
     self.renderer = renderer;
@@ -528,6 +566,40 @@ impl Tab {
     Ok(())
   }
 
+  fn worker_address(&self, worker: &Worker) -> io::Result<String> {
+    match &self.local_selection {
+      Some(path) => worker.share(path),
+      None => Ok(
+        self
+          .opener
+          .as_ref()
+          .map_or_else(|| self.address.clone(), String::clone),
+      ),
+    }
+  }
+
+  fn open_in_worker(
+    &self,
+    worker: &Worker,
+    viewport: Size<u32>,
+    services: &mut impl RendererChannel,
+  ) -> io::Result<String> {
+    let Ok(content) = content_viewport(viewport);
+    worker.request(&Request::Resize(content)).run(services)?;
+    let address = self.worker_address(worker)?;
+    worker
+      .request(&Request::Open(address.clone()))
+      .run(services)?;
+
+    match self.zoom {
+      100 => Ok(address),
+      _ => worker
+        .request(&Request::Command(PageCommand::Zoom(self.zoom)))
+        .run(services)
+        .map(|()| address),
+    }
+  }
+
   #[must_use = "this effect does nothing until it is run"]
   fn request<Channel: RendererChannel>(
     &self,
@@ -540,30 +612,45 @@ impl Tab {
   }
 
   #[must_use]
-  fn label(&self) -> core::result::Result<TabLabel, console_core_never::Never> {
-    let title = match self.title.as_str() {
-      "" | TITLE => match self.address.as_str() {
-        BLANK => "New tab",
-        address => address,
-      },
-      named => named,
+  fn label(&self) -> Result<TabLabel, Never> {
+    let prefix = match (self.mode, self.opener.is_some()) {
+      (Browsing::Standard, false) => "",
+      (Browsing::Standard, true) => "Popup — ",
+      (Browsing::Private, false) => "Private — ",
+      (Browsing::Private, true) => "Private popup — ",
     };
-    let title_2: String = title.chars().take(160).collect();
-    let title_3 = match self.find_status {
-      FindStatus::NoMatches => format!("No matches · {title}", title = title_2),
-      FindStatus::Unreported | FindStatus::Found => title_2,
-    };
-    let title_4 = match TabKind::from(self.opener.is_some()) {
-      TabKind::Popup => {
-        format!("Popup · {title}", title = title_3)
-      }
-      TabKind::Tab => title_3,
-    };
-
+    let Ok(title) = self.display_title();
     Ok(TabLabel {
       id: self.id,
-      title: title_4,
+      title: format!("{prefix}{title}"),
     })
+  }
+
+  fn display_title(&self) -> Result<String, Never> {
+    let text = match (self.title.as_str(), self.address.as_str()) {
+      ("" | TITLE, BLANK) => "New tab",
+      ("" | TITLE, address) => address,
+      (named, _) => named,
+    };
+    let title: String = text.chars().take(160).collect();
+
+    Ok(match self.find_status {
+      FindStatus::NoMatches => format!("No matches — {title}"),
+      FindStatus::Unreported | FindStatus::Found => title,
+    })
+  }
+
+  fn desktop_title(&self) -> Result<&str, Never> {
+    match self.mode {
+      Browsing::Private => Ok("Private — Console Browser"),
+      Browsing::Standard => {
+        let Ok(retention) = privacy::retention(&self.address);
+        Ok(match retention {
+          Retention::Restore => &self.title,
+          Retention::Omit => TITLE,
+        })
+      }
+    }
   }
 
   fn hide_reader(&mut self) -> core::result::Result<(), console_core_never::Never> {
@@ -573,6 +660,16 @@ impl Tab {
     };
 
     Ok(())
+  }
+
+  fn next_tool(&mut self) -> io::Result<u64> {
+    let next = self
+      .tool_id
+      .checked_add(1)
+      .ok_or_else(|| io::Error::other("page request numbers exhausted"))?;
+    self.tool_id = next;
+
+    Ok(next)
   }
 
   fn read(&mut self, mode: Mode) -> io::Result<()> {
@@ -590,31 +687,25 @@ impl Tab {
       Reader::Open { mode: current, .. } | Reader::Pending { mode: current, .. } => {
         *current = mode;
       }
-      Reader::Hidden => {
-        let checked_value = self
-          .reader_id
-          .checked_add(1)
-          .ok_or_else(|| io::Error::other("reader request numbers exhausted"))?;
-        self.reader_id = checked_value;
-
-        match WorkerAvailability::from(self.worker.is_some()) {
-          WorkerAvailability::Ready => {
-            LocalRenderer::run(self.request(Request::Read(self.reader_id)))?;
-            self.page.reader = Reader::Pending {
-              id: self.reader_id,
-              mode,
-            };
-          }
-          WorkerAvailability::Absent => {
-            let Ok(show_article) = self.show_article(mode, String::new());
-
-            show_article
-          }
-        }
-      }
+      Reader::Hidden => self.request_article(mode)?,
     }
 
     self.page.redraw = Redraw::Requested;
+    Ok(())
+  }
+
+  fn request_article(&mut self, mode: Mode) -> io::Result<()> {
+    match WorkerAvailability::from(self.worker.is_some()) {
+      WorkerAvailability::Ready => {
+        let id = self.next_tool()?;
+        LocalRenderer::run(self.request(Request::from(TextRequest::Article(id))))?;
+        self.page.reader = Reader::Pending { id, mode };
+      }
+      WorkerAvailability::Absent => {
+        let Ok(()) = self.show_article(mode, String::new());
+      }
+    }
+
     Ok(())
   }
 
@@ -643,6 +734,7 @@ impl Tab {
     {
       console_core_logging::debug!("{} tab {} stopped: {fault}", self.renderer, self.id);
       self.worker = None;
+      self.selection = ClipboardSelection::Idle;
       self.loading = PageLoad::Ready;
 
       match self.page.reader {
@@ -664,117 +756,194 @@ impl Tab {
     let mut changed = TabUpdate::Unchanged;
 
     for _ in 0..32 {
-      let worker = match &self.worker {
-        Some(worker) => worker,
+      let next = self.next_packet()?;
+
+      match next {
+        Some(packet) => {
+          let update = self.apply_packet(packet, notice, changed)?;
+          changed = update;
+        }
         None => break,
-      };
-      let packet = match LocalRenderer::run(worker.receive()) {
-        Ok(packet) => packet,
-        Err(error) => match error.kind().cmp(&io::ErrorKind::WouldBlock) {
-          ::core::cmp::Ordering::Equal => break,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(error),
-        },
-      };
-      let Ok(event) = decoded_event(&packet.line);
-
-      match (event, packet.frame) {
-        (Some(Event::Frame(size)), Some(fd)) => {
-          match self.address.as_str() {
-            BLANK => {}
-            _ => self.page.receive(size, fd)?,
-          }
-
-          LocalRenderer::run(worker.release_frame())?;
-        }
-        (Some(Event::Address(address)), None) => {
-          match address.cmp(&self.address) {
-            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-              let Ok(cancel_pending_reader) = self.cancel_pending_reader();
-
-              cancel_pending_reader
-            }
-            std::cmp::Ordering::Equal => {}
-          }
-
-          let Ok(()) = self.clear_blank_page(&address);
-          self.address = address;
-          changed = TabUpdate::Modified;
-        }
-        (Some(Event::Title(title)), None) => {
-          self.title = title;
-          changed = TabUpdate::Modified;
-        }
-        (Some(Event::Started), None) => {
-          self.upload = None;
-
-          match self.selection {
-            ClipboardSelection::Waiting => self.selection = ClipboardSelection::Idle,
-            ClipboardSelection::Ready(_) | ClipboardSelection::Idle => {}
-          }
-
-          self.find_status = FindStatus::Unreported;
-          let Ok(()) = self.cancel_pending_reader();
-          self.loading = PageLoad::Loading;
-          changed = TabUpdate::Modified;
-        }
-        (Some(Event::Finished), None) => {
-          self.loading = PageLoad::Ready;
-          changed = TabUpdate::Modified;
-        }
-        (Some(Event::Download(state, name)), None) => {
-          *notice = Some(DownloadNotice {
-            tab: self.id,
-            state,
-            name,
-          });
-          changed = TabUpdate::Modified;
-        }
-        (Some(Event::FileChooser(chooser)), None) => {
-          self.upload = Some(chooser);
-          changed = TabUpdate::Modified;
-        }
-        (Some(Event::Popup(open)), None) => {
-          match PopupGroup::from(open) {
-            PopupGroup::Open => {
-              self.opener.get_or_insert_with(|| self.address.clone());
-            }
-            PopupGroup::Closed => {
-              self.opener = None;
-            }
-          }
-
-          let Ok(()) = self.hide_reader();
-          self.page.picture = None;
-          changed = TabUpdate::Modified;
-        }
-        (Some(Event::Selection(text)), None) => {
-          match (&self.selection, text.is_empty().then_some(())) {
-            (ClipboardSelection::Waiting, Some(())) => self.selection = ClipboardSelection::Idle,
-            (ClipboardSelection::Waiting, None) => {
-              self.selection = ClipboardSelection::Ready(text)
-            }
-            (ClipboardSelection::Idle | ClipboardSelection::Ready(_), _) => {}
-          }
-        }
-        (Some(Event::FindResult(found)), None) => {
-          self.find_status = FindStatus::from(found);
-          changed = TabUpdate::Modified;
-        }
-        (Some(Event::Reader(id, text)), None) => match self.page.reader {
-          Reader::Pending { id: pending, mode } => match pending.cmp(&id) {
-            std::cmp::Ordering::Equal => {
-              let Ok(()) = self.show_article(mode, text);
-              changed = TabUpdate::Modified;
-            }
-            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-          },
-          Reader::Hidden | Reader::Open { .. } => {}
-        },
-        _ => return Err(invalid("unexpected renderer message")),
       }
     }
 
     Ok(changed)
+  }
+
+  fn next_packet(&self) -> io::Result<Option<Packet>> {
+    let next = self
+      .worker
+      .as_ref()
+      .map(|worker| LocalRenderer::run(worker.receive()))
+      .transpose();
+
+    match next {
+      Ok(packet) => Ok(packet),
+      Err(error) => match error.kind().cmp(&io::ErrorKind::WouldBlock) {
+        std::cmp::Ordering::Equal => Ok(None),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(error),
+      },
+    }
+  }
+
+  fn apply_packet(
+    &mut self,
+    packet: Packet,
+    notice: &mut Option<DownloadNotice>,
+    changed: TabUpdate,
+  ) -> io::Result<TabUpdate> {
+    let Ok(event) = decoded_event(&packet.line);
+
+    match (event, packet.frame) {
+      (Some(Event::Frame(size)), Some(fd)) => {
+        self.receive_frame(size, fd)?;
+
+        Ok(changed)
+      }
+      (Some(message), None) => self.observe(message, notice, changed),
+      _ => Err(invalid("unexpected renderer message")),
+    }
+  }
+
+  fn receive_frame(
+    &mut self,
+    size: Size<u32>,
+    descriptor: std::os::fd::OwnedFd,
+  ) -> io::Result<()> {
+    match self.address.as_str() {
+      BLANK => {}
+      _ => self.page.receive(size, descriptor)?,
+    }
+
+    let worker = self
+      .worker
+      .as_ref()
+      .ok_or_else(|| invalid("renderer frame without worker"))?;
+    LocalRenderer::run(worker.release_frame())
+  }
+
+  fn observe(
+    &mut self,
+    event: Event,
+    notice: &mut Option<DownloadNotice>,
+    changed: TabUpdate,
+  ) -> io::Result<TabUpdate> {
+    match event {
+      Event::Address(address) => {
+        let Ok(()) = self.observe_address(address);
+      }
+      Event::Title(title) => self.title = title,
+      Event::Load(load) => {
+        let Ok(()) = self.observe_load(load);
+      }
+      Event::Update(update) => {
+        let Ok(result) = self.page_update(update, notice, changed);
+        return Ok(result);
+      }
+      Event::Frame(_) => return Err(invalid("renderer frame without pixels")),
+    }
+
+    Ok(TabUpdate::Modified)
+  }
+
+  fn observe_address(&mut self, address: String) -> Result<(), Never> {
+    match address.cmp(&self.address) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        self.selection = ClipboardSelection::Idle;
+        let Ok(()) = self.cancel_pending_reader();
+      }
+      std::cmp::Ordering::Equal => {}
+    }
+
+    let Ok(()) = self.clear_blank_page(&address);
+    self.address = address;
+    Ok(())
+  }
+
+  fn observe_load(&mut self, event: LoadEvent) -> Result<(), Never> {
+    self.loading = match event {
+      LoadEvent::Started => {
+        self.upload = None;
+        self.selection = ClipboardSelection::Idle;
+        self.find_status = FindStatus::Unreported;
+        let Ok(()) = self.cancel_pending_reader();
+        PageLoad::Loading
+      }
+      LoadEvent::Finished => PageLoad::Ready,
+    };
+    Ok(())
+  }
+
+  fn page_update(
+    &mut self,
+    update: PageUpdate,
+    notice: &mut Option<DownloadNotice>,
+    changed: TabUpdate,
+  ) -> Result<TabUpdate, Never> {
+    match update {
+      PageUpdate::Download(state, name) => {
+        *notice = Some(DownloadNotice {
+          tab: self.id,
+          state,
+          name,
+        });
+      }
+      PageUpdate::FileChooser(chooser) => self.upload = Some(chooser),
+      PageUpdate::Popup(open) => {
+        let Ok(()) = self.popup(PopupGroup::from(open));
+      }
+      PageUpdate::FindResult(found) => self.find_status = FindStatus::from(found),
+      PageUpdate::Text(request, text) => return self.text_reply(request, text, changed),
+    }
+
+    Ok(TabUpdate::Modified)
+  }
+
+  fn popup(&mut self, group: PopupGroup) -> Result<(), Never> {
+    match group {
+      PopupGroup::Open => {
+        self.opener.get_or_insert_with(|| self.address.clone());
+      }
+      PopupGroup::Closed => self.opener = None,
+    }
+
+    let Ok(()) = self.hide_reader();
+    self.page.picture = None;
+    Ok(())
+  }
+
+  fn text_reply(
+    &mut self,
+    request: TextRequest,
+    text: String,
+    changed: TabUpdate,
+  ) -> Result<TabUpdate, Never> {
+    match request {
+      TextRequest::Selection(id) => {
+        let Ok(()) = self.selection.accept(id, text);
+
+        Ok(changed)
+      }
+      TextRequest::Article(id) => self.article_reply(id, text, changed),
+    }
+  }
+
+  fn article_reply(
+    &mut self,
+    id: u64,
+    text: String,
+    changed: TabUpdate,
+  ) -> Result<TabUpdate, Never> {
+    match self.page.reader {
+      Reader::Pending { id: pending, mode } => match pending.cmp(&id) {
+        std::cmp::Ordering::Equal => {
+          let Ok(()) = self.show_article(mode, text);
+          Ok(TabUpdate::Modified)
+        }
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(changed),
+      },
+      Reader::Hidden | Reader::Open { .. } => Ok(changed),
+    }
   }
 
   fn cancel_pending_reader(&mut self) -> core::result::Result<(), console_core_never::Never> {
@@ -812,7 +981,7 @@ impl Tab {
         self.selection = ClipboardSelection::Idle;
         Ok(Some(selected))
       }
-      ClipboardSelection::Waiting | ClipboardSelection::Idle => Ok(None),
+      ClipboardSelection::Waiting(_) | ClipboardSelection::Idle => Ok(None),
     }
   }
 
@@ -837,7 +1006,7 @@ impl Browser {
   fn controls(&mut self) -> Result<(), Never> {
     let workers = std::iter::once(&self.active)
       .chain(&self.background)
-      .filter_map(|tab| tab.worker.as_ref());
+      .flat_map(|tab| tab.worker.as_ref());
     let Ok(()) = self.programs.private.retain(workers);
     let navigation = self
       .active
@@ -890,7 +1059,8 @@ impl Browser {
       }
     }
 
-    self.surface.set_window_title(&self.active.title)
+    let Ok(title) = self.active.desktop_title();
+    self.surface.set_window_title(title)
   }
 
   fn switch(&mut self, renderer: Renderer) -> io::Result<()> {
@@ -932,80 +1102,88 @@ impl Browser {
     }
   }
 
-  fn receive(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    {
-      let previous = self.active.address.clone();
-      let Ok(mut changed) = self.active.update(&mut self.download_notice);
+  fn receive(&mut self) -> Result<(), Never> {
+    let previous = self.active.address.clone();
+    let Ok(changed) = self.receive_tabs();
+    let Ok(selected) = self.active.selected_text();
 
-      for tab in &mut self.background {
-        match tab.update(&mut self.download_notice) {
-          Ok(TabUpdate::Modified) => changed = TabUpdate::Modified,
-          Ok(TabUpdate::Unchanged) => {}
-        }
-
-        let Ok(_background_selection) = tab.selected_text();
+    match selected {
+      Some(text) => {
+        let Ok(()) = self.copy(text);
       }
+      None => {}
+    }
 
-      let Ok(selected) = self.active.selected_text();
+    let Ok(()) = self.update_picker(&previous);
 
-      match selected {
-        Some(text) => {
-          let Ok(()) = self.copy(text);
-        }
-        ::core::option::Option::None => {}
+    match changed {
+      TabUpdate::Modified => self.controls(),
+      TabUpdate::Unchanged => Ok(()),
+    }
+  }
+
+  fn receive_tabs(&mut self) -> Result<TabUpdate, Never> {
+    let Ok(mut changed) = self.active.update(&mut self.download_notice);
+
+    for tab in &mut self.background {
+      match tab.update(&mut self.download_notice) {
+        Ok(TabUpdate::Modified) => changed = TabUpdate::Modified,
+        Ok(TabUpdate::Unchanged) => {}
       }
+    }
 
-      match previous.cmp(&self.active.address) {
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          self.file_picker = None;
+    Ok(changed)
+  }
 
-          match self.prompt {
-            Some(Prompt::Upload { .. }) => {
-              self.prompt = None;
-              let Ok(()) = self.toolbar.blur(&self.active.address);
-              let Ok(()) = self.dirty_toolbar();
-            }
-            Some(Prompt::Find) | None => {}
-          }
-        }
-        std::cmp::Ordering::Equal => {}
+  fn update_picker(&mut self, previous: &str) -> Result<(), Never> {
+    match previous.cmp(&self.active.address) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        let Ok(()) = self.clear_upload();
       }
+      std::cmp::Ordering::Equal => {}
+    }
 
-      match self.active.upload.take() {
-        Some(chooser) => {
-          let Ok(()) = self.close_downloads();
-          let Ok(()) = self.toolbar.dismiss_settings();
-          let Ok(()) = self.toolbar.blur(&self.active.address);
-          let Ok(()) = self.dirty_toolbar();
+    match self.active.upload.take() {
+      Some(chooser) => self.open_picker(chooser),
+      None => Ok(()),
+    }
+  }
 
-          match downloads::LocalDownloads::run(Picker::new(self.active.id, chooser)) {
-            Ok(picker) => self.file_picker = Some(picker),
-            Err(fault) => {
-              console_core_logging::debug!("opening file chooser: {fault}");
-              let Ok(()) = self.upload_prompt(self.active.id, chooser);
-            }
-          }
+  fn clear_upload(&mut self) -> Result<(), Never> {
+    self.file_picker = None;
 
-          self.active.page.redraw = Redraw::Requested;
-        }
-        ::core::option::Option::None => {}
+    match self.prompt {
+      Some(Prompt::Upload { .. }) => {
+        self.prompt = None;
+        let Ok(()) = self.toolbar.blur(&self.active.address);
+        self.dirty_toolbar()
       }
+      Some(Prompt::Find) | None => Ok(()),
+    }
+  }
 
-      match changed {
-        TabUpdate::Modified => {
-          let Ok(()) = self.controls();
-        }
-        TabUpdate::Unchanged => {}
+  fn open_picker(&mut self, chooser: u64) -> Result<(), Never> {
+    let Ok(()) = self.close_downloads();
+    let Ok(()) = self.toolbar.dismiss_settings();
+    let Ok(()) = self.toolbar.blur(&self.active.address);
+    let Ok(()) = self.dirty_toolbar();
+
+    match downloads::LocalDownloads::run(Picker::new(self.active.id, chooser)) {
+      Ok(picker) => self.file_picker = Some(picker),
+      Err(fault) => {
+        console_core_logging::debug!("opening file chooser: {fault}");
+        let Ok(()) = self.upload_prompt(self.active.id, chooser);
       }
-    };
+    }
 
+    self.active.page.redraw = Redraw::Requested;
     Ok(())
   }
 
-  fn new_tab(&mut self) -> io::Result<()> {
+  fn new_tab(&mut self, request: NewTab) -> io::Result<()> {
     let Ok(background) = console_core_number_conversion::fixed_index(self.background.len());
 
-    match background.saturating_add(1).cmp(&MAX_TABS) {
+    match background.within_limits_add(1).cmp(&MAX_TABS) {
       std::cmp::Ordering::Less => {}
       std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => return Ok(()),
     }
@@ -1014,7 +1192,8 @@ impl Browser {
       .next_tab
       .checked_add(1)
       .ok_or_else(|| io::Error::other("tab numbers exhausted"))?;
-    let Ok(mut tab) = Tab::new(self.next_tab, self.default_engine, BLANK.to_owned());
+    let Ok(mode) = request.mode(self.active.mode);
+    let Ok(mut tab) = Tab::new(self.next_tab, mode, self.default_engine, BLANK.to_owned());
     LocalRenderer::run(tab.switch(self.default_engine, &mut self.programs, self.viewport))?;
     self.next_tab = next;
     let previous = std::mem::replace(&mut self.active, tab);
@@ -1029,7 +1208,9 @@ impl Browser {
     mut tab: Tab,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      match LocalRenderer::run(tab.request(Request::Visible(false))) {
+      tab.selection = ClipboardSelection::Idle;
+
+      match LocalRenderer::run(tab.request(Request::from(TabCommand::Visible(false)))) {
         Err(fault) => {
           let Ok(()) = tab.stopped(fault);
           let Ok(()) = interrupt_download(&mut self.download_notice, tab.id);
@@ -1043,64 +1224,62 @@ impl Browser {
     Ok(())
   }
 
-  fn select_tab(
-    &mut self,
-    id: u32,
-    disposition: PreviousTab,
-  ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      let ::core::result::Result::Ok(index) = ::console_core_number_conversion::fixed_index(
-        match self.background.iter().position(|tab| tab.id == id) {
-          Some(index) => index,
-          None => return Ok(()),
-        },
-      );
-      let mut tab = match self.background.pop() {
-        Some(last) => {
-          match self
-            .background
-            .get_mut(match ::console_core_number_conversion::index(index) {
-              ::core::result::Result::Ok(native_position) => native_position,
-            }) {
-            Some(slot) => std::mem::replace(slot, last),
-            None => last,
-          }
-        }
-        None => return Ok(()),
-      };
+  fn select_tab(&mut self, id: u32, disposition: PreviousTab) -> Result<(), Never> {
+    let Ok(selected) = self.take_tab(id);
+    let mut tab = match selected {
+      Some(tab) => tab,
+      None => return Ok(()),
+    };
+    let Ok(()) = self.reveal_tab(&mut tab);
+    let previous = std::mem::replace(&mut self.active, tab);
 
-      let ready = match WorkerAvailability::from(tab.worker.is_some()) {
-        WorkerAvailability::Ready => {
-          let Ok(content) = content_viewport(self.viewport);
-          LocalRenderer::run(tab.request(Request::Resize(content)))
-            .and_then(|()| LocalRenderer::run(tab.request(Request::Visible(true))))
-        }
-        WorkerAvailability::Absent => {
-          LocalRenderer::run(tab.switch(tab.renderer, &mut self.programs, self.viewport))
-        }
-      };
-
-      match ready {
-        Ok(()) => {}
-        Err(fault) => {
-          let Ok(()) = tab.stopped(fault);
-          let Ok(()) = interrupt_download(&mut self.download_notice, tab.id);
-        }
+    match disposition {
+      PreviousTab::Retain => {
+        let Ok(()) = self.background_tab(previous);
       }
+      PreviousTab::Close => {}
+    }
 
-      let previous = std::mem::replace(&mut self.active, tab);
+    self.tab_changed()
+  }
 
-      match disposition {
-        PreviousTab::Retain => {
-          let Ok(()) = self.background_tab(previous);
-        }
-        PreviousTab::Close => {}
+  fn take_tab(&mut self, id: u32) -> Result<Option<Tab>, Never> {
+    let last = match self.background.pop() {
+      Some(tab) => tab,
+      None => return Ok(None),
+    };
+    let target = self.background.iter_mut().find(|tab| tab.id == id);
+
+    Ok(match (last.id == id, target) {
+      (true, _) => Some(last),
+      (false, Some(slot)) => Some(std::mem::replace(slot, last)),
+      (false, None) => {
+        self.background.push(last);
+        None
       }
+    })
+  }
 
-      let Ok(()) = self.tab_changed();
+  fn reveal_tab(&mut self, tab: &mut Tab) -> Result<(), Never> {
+    let ready = match WorkerAvailability::from(tab.worker.is_some()) {
+      WorkerAvailability::Ready => {
+        let Ok(content) = content_viewport(self.viewport);
+        LocalRenderer::run(tab.request(Request::Resize(content))).and_then(|()| {
+          LocalRenderer::run(tab.request(Request::from(TabCommand::Visible(true))))
+        })
+      }
+      WorkerAvailability::Absent => {
+        LocalRenderer::run(tab.switch(tab.renderer, &mut self.programs, self.viewport))
+      }
     };
 
-    Ok(())
+    match ready {
+      Ok(()) => Ok(()),
+      Err(fault) => {
+        let Ok(()) = tab.stopped(fault);
+        interrupt_download(&mut self.download_notice, tab.id)
+      }
+    }
   }
 
   #[must_use]
@@ -1114,12 +1293,12 @@ impl Browser {
     Ok(match direction {
       Direction::Previous => ids
         .clone()
-        .filter(|candidate| *candidate < id)
+        .reject(|candidate| *candidate >= id)
         .max()
         .or_else(|| ids.max()),
       Direction::Next => ids
         .clone()
-        .filter(|candidate| *candidate > id)
+        .reject(|candidate| *candidate <= id)
         .min()
         .or_else(|| ids.min()),
     })
@@ -1134,177 +1313,248 @@ impl Browser {
   }
 
   fn action(&mut self, action: Action) -> io::Result<Closed> {
-    match self.download_view.visibility() {
-      Ok(download_view::Visibility::Visible) => match action {
-        Action::Back | Action::Downloads => {
-          return self.download_action(download_view::Action::Dismiss);
-        }
-        Action::Reload => return self.download_action(download_view::Action::Refresh),
-        Action::CloseTab
-        | Action::NewTab
-        | Action::SelectTab(_)
-        | Action::CycleTab(_)
-        | Action::Open(_)
-        | Action::SettingsChanged => {
-          let Ok(()) = self.close_downloads();
-        }
-        Action::Pass
-        | Action::Handled
-        | Action::Compose
-        | Action::Forward
-        | Action::Stop
-        | Action::Close
-        | Action::Reader(_)
-        | Action::PageView
-        | Action::ReaderText(_)
-        | Action::Switch(_)
-        | Action::FocusPage
-        | Action::Copy(_)
-        | Action::Paste => {}
-      },
-      Ok(download_view::Visibility::Hidden) => {}
+    let Ok(download) = self.download_command(&action);
+
+    match download {
+      Some(command) => return self.download_action(command),
+      None => {}
     }
 
+    let closed = self.apply_action(action)?;
+
+    match closed {
+      Closed::Yes => {}
+      Closed::No => {
+        let Ok(()) = self.controls();
+        let Ok(()) = self.dirty_toolbar();
+      }
+    }
+
+    Ok(closed)
+  }
+
+  fn download_command(
+    &mut self,
+    action: &Action,
+  ) -> Result<Option<download_view::Action>, Never> {
+    let Ok(visible) = self.download_view.visibility();
+
+    match visible {
+      download_view::Visibility::Visible => self.download_overlay(action),
+      download_view::Visibility::Hidden => Ok(None),
+    }
+  }
+
+  fn download_overlay(
+    &mut self,
+    action: &Action,
+  ) -> Result<Option<download_view::Action>, Never> {
+    Ok(match action {
+      Action::Page(Navigation::History(Direction::Previous))
+      | Action::View(PageTool::Downloads) => Some(download_view::Action::Dismiss),
+      Action::Page(Navigation::Reload) => Some(download_view::Action::Refresh),
+      Action::Window(
+        WindowCommand::CloseTab
+        | WindowCommand::NewTab(_)
+        | WindowCommand::SelectTab(_)
+        | WindowCommand::CycleTab(_),
+      )
+      | Action::Page(Navigation::Open(_))
+      | Action::View(PageTool::SettingsChanged) => {
+        let Ok(()) = self.close_downloads();
+        None
+      }
+      Action::Pass
+      | Action::Handled
+      | Action::Edit(_)
+      | Action::Window(WindowCommand::Close)
+      | Action::Page(
+        Navigation::History(Direction::Next) | Navigation::Stop | Navigation::Switch(_),
+      )
+      | Action::View(PageTool::Reader(_) | PageTool::PageView | PageTool::ReaderText(_)) => None,
+    })
+  }
+
+  fn apply_action(&mut self, action: Action) -> io::Result<Closed> {
     match action {
-      Action::Pass => return Ok(Closed::No),
-      Action::Close => return Ok(Closed::Yes),
-      Action::CloseTab => {
-        match TabKind::from(self.active.opener.is_some()) {
-          TabKind::Popup => {
-            LocalRenderer::run(self.request(Request::ClosePopup))?;
-            return Ok(Closed::No);
-          }
-          TabKind::Tab => {}
-        }
-
-        let Ok(()) = interrupt_download(&mut self.download_notice, self.active.id);
-
-        let Ok(adjacent_tab) = self.adjacent_tab(Direction::Next);
-
-        match adjacent_tab {
-          Some(id) => {
-            let Ok(select_tab) = self.select_tab(id, PreviousTab::Close);
-
-            select_tab
-          }
-          None => return Ok(Closed::Yes),
-        }
+      Action::Window(command) => self.window_command(command),
+      Action::Page(page) => self.navigate(page).map(|()| Closed::No),
+      Action::View(tool) => self.view_tool(tool).map(|()| Closed::No),
+      Action::Edit(edit) => {
+        let Ok(()) = self.edit_action(edit);
+        Ok(Closed::No)
       }
-      Action::NewTab => match self.new_tab() {
-        Ok(()) => {}
-        Err(fault) => {
-          let Ok(()) = self.report_action(fault);
-        }
-      },
-      Action::Downloads => {
-        let Ok(()) = self.show_downloads();
-      }
-      Action::SelectTab(id) => {
-        let Ok(select_tab) = self.select_tab(id, PreviousTab::Retain);
+      Action::Pass | Action::Handled => Ok(Closed::No),
+    }
+  }
 
-        select_tab
+  fn window_command(&mut self, command: WindowCommand) -> io::Result<Closed> {
+    match command {
+      WindowCommand::Close => return Ok(Closed::Yes),
+      WindowCommand::CloseTab => return self.close_tab(),
+      WindowCommand::NewTab(request) => {
+        let result = self.new_tab(request);
+        let Ok(()) = self.report_result(result);
       }
-      Action::CycleTab(direction) => {
-        let Ok(adjacent_tab) = self.adjacent_tab(direction);
-
-        match adjacent_tab {
-          Some(id) => {
-            let Ok(select_tab) = self.select_tab(id, PreviousTab::Retain);
-
-            select_tab
-          }
-          None => {}
-        }
+      WindowCommand::SelectTab(id) => {
+        let Ok(()) = self.select_tab(id, PreviousTab::Retain);
       }
-      Action::Reader(mode) => {
-        match mode {
-          Mode::Desktop => {
-            let Ok(font) = crate::reader::desktop_font().run(&mut (LocalPlaces, LocalFiles));
-            self.desktop_font = font;
-            let Ok(()) = self.toolbar.refresh_palette();
-          }
-          Mode::Dark => {}
-        }
-
-        let result = self.active.read(mode);
-        self.handle_worker_result(result)?;
-        let Ok(()) = self.toolbar.blur(&self.active.address);
-      }
-      Action::PageView => {
-        let Ok(hide_reader) = self.active.hide_reader();
-
-        hide_reader
-      }
-      Action::SettingsChanged => self.active.page.redraw = Redraw::Requested,
-      Action::ReaderText(size) => {
-        let height = self.active.reader_text_size;
-        self.active.reader_text_size = match size {
-          TextSize::Smaller => height.saturating_sub(2).max(14),
-          TextSize::Larger => height.saturating_add(2).min(34),
-        };
-        self.active.page.redraw = Redraw::Requested;
-      }
-      Action::Handled | Action::FocusPage | Action::Compose => {}
-      Action::Back | Action::Forward | Action::Reload => self.navigate(action)?,
-      Action::Stop => LocalRenderer::run(self.request(Request::Stop))?,
-      Action::Switch(renderer) => {
-        match WorkerAvailability::from(
-          self.active.renderer == renderer && self.active.worker.is_some(),
-        ) {
-          WorkerAvailability::Ready => {}
-          WorkerAvailability::Absent => match self.switch(renderer) {
-            Ok(()) => {}
-            Err(fault) => {
-              let Ok(()) = self.report_action(fault);
-            }
-          },
-        }
-      }
-      Action::Open(text) => self.submit(&text)?,
-      Action::Copy(text) => {
-        let Ok(copy) = self.copy(text);
-
-        copy
-      }
-      Action::Paste => {
-        let text = match crate::clipboard::paste().run(&mut LocalClipboard) {
-          Ok(Some(text)) => text,
-          Ok(None) => String::new(),
-          Err(fault) => {
-            console_core_logging::debug!("reading the system clipboard: {}", fault.kind());
-            self.clipboard.clone()
-          }
-        };
-        let Ok(()) = match self.download_view.visibility() {
-          Ok(download_view::Visibility::Visible) => self.download_view.paste(&text),
-          Ok(download_view::Visibility::Hidden) => self.toolbar.text(&text),
-        };
+      WindowCommand::CycleTab(direction) => {
+        let Ok(()) = self.cycle_tab(direction);
       }
     }
 
-    let Ok(()) = self.controls();
-    let Ok(()) = self.dirty_toolbar();
     Ok(Closed::No)
   }
 
-  fn navigate(&mut self, action: Action) -> io::Result<()> {
-    let Ok(()) = self.active.hide_reader();
+  fn cycle_tab(&mut self, direction: Direction) -> Result<(), Never> {
+    let Ok(adjacent) = self.adjacent_tab(direction);
 
-    match (action, &self.active.worker) {
-      (Action::Back, _) => LocalRenderer::run(self.request(Request::Back)),
-      (Action::Forward, _) => LocalRenderer::run(self.request(Request::Forward)),
-      (Action::Reload, Some(_)) => LocalRenderer::run(self.request(Request::Reload)),
-      (Action::Reload, None) => {
-        match self.switch(self.active.renderer) {
-          Ok(()) => {}
-          Err(fault) => {
-            let Ok(()) = self.report_action(fault);
-          }
-        }
+    match adjacent {
+      Some(id) => self.select_tab(id, PreviousTab::Retain),
+      None => Ok(()),
+    }
+  }
 
+  fn close_tab(&mut self) -> io::Result<Closed> {
+    match TabKind::from(self.active.opener.is_some()) {
+      TabKind::Popup => {
+        LocalRenderer::run(self.request(Request::from(TabCommand::ClosePopup)))?;
+        return Ok(Closed::No);
+      }
+      TabKind::Tab => {}
+    }
+
+    let Ok(()) = interrupt_download(&mut self.download_notice, self.active.id);
+    let Ok(adjacent) = self.adjacent_tab(Direction::Next);
+
+    match adjacent {
+      Some(id) => {
+        let Ok(()) = self.select_tab(id, PreviousTab::Close);
+        Ok(Closed::No)
+      }
+      None => Ok(Closed::Yes),
+    }
+  }
+
+  fn view_tool(&mut self, tool: PageTool) -> io::Result<()> {
+    let Ok(()) = match tool {
+      PageTool::Downloads => self.show_downloads(),
+      PageTool::Reader(mode) => return self.enter_reader(mode),
+      PageTool::PageView => self.active.hide_reader(),
+      PageTool::ReaderText(size) => self.resize_reader(size),
+      PageTool::SettingsChanged => {
+        self.active.page.redraw = Redraw::Requested;
         Ok(())
       }
-      _ => Ok(()),
+    };
+
+    Ok(())
+  }
+
+  fn enter_reader(&mut self, mode: Mode) -> io::Result<()> {
+    match mode {
+      Mode::Desktop => {
+        let Ok(font) = crate::reader::desktop_font().run(&mut (LocalPlaces, LocalFiles));
+        self.desktop_font = font;
+      }
+      Mode::Dark => {}
+    }
+
+    let Ok(()) = self.toolbar.refresh_palette();
+    let result = self.active.read(mode);
+    self.handle_worker_result(result)?;
+    let Ok(()) = self.toolbar.blur(&self.active.address);
+    Ok(())
+  }
+
+  fn resize_reader(&mut self, size: TextSize) -> Result<(), Never> {
+    let height = self.active.reader_text_size;
+    self.active.reader_text_size = match size {
+      TextSize::Smaller => height.within_limits_subtract(2).max(14),
+      TextSize::Larger => height.within_limits_add(2).min(34),
+    };
+    self.active.page.redraw = Redraw::Requested;
+    Ok(())
+  }
+
+  fn edit_action(&mut self, edit: Edit) -> Result<(), Never> {
+    match edit {
+      Edit::Copy(text) => self.copy(text),
+      Edit::Paste => self.paste(),
+      Edit::Compose | Edit::FocusPage => Ok(()),
+    }
+  }
+
+  fn paste(&mut self) -> Result<(), Never> {
+    let text = match crate::clipboard::paste().run(&mut LocalClipboard) {
+      Ok(Some(text)) => text,
+      Ok(None) => String::new(),
+      Err(fault) => {
+        console_core_logging::debug!("reading the system clipboard: {}", fault.kind());
+        self.clipboard.clone()
+      }
+    };
+    let Ok(()) = match self.download_view.visibility() {
+      Ok(download_view::Visibility::Visible) => self.download_view.paste(&text),
+      Ok(download_view::Visibility::Hidden) => self.toolbar.text(&text),
+    };
+
+    Ok(())
+  }
+
+  fn navigate(&mut self, navigation: Navigation) -> io::Result<()> {
+    match navigation {
+      Navigation::History(direction) => self.history(direction),
+      Navigation::Reload => self.reload(),
+      Navigation::Stop => LocalRenderer::run(self.request(Request::from(TabCommand::Stop))),
+      Navigation::Open(text) => self.submit(&text),
+      Navigation::Switch(renderer) => {
+        let Ok(()) = self.choose_engine(renderer);
+        Ok(())
+      }
+    }
+  }
+
+  fn choose_engine(&mut self, renderer: Renderer) -> Result<(), Never> {
+    match WorkerAvailability::from(
+      self.active.renderer == renderer && self.active.worker.is_some(),
+    ) {
+      WorkerAvailability::Ready => Ok(()),
+      WorkerAvailability::Absent => {
+        let result = self.switch(renderer);
+        self.report_result(result)
+      }
+    }
+  }
+
+  fn history(&mut self, direction: Direction) -> io::Result<()> {
+    let Ok(()) = self.active.hide_reader();
+    let command = match direction {
+      Direction::Previous => TabCommand::Back,
+      Direction::Next => TabCommand::Forward,
+    };
+
+    LocalRenderer::run(self.request(Request::from(command)))
+  }
+
+  fn reload(&mut self) -> io::Result<()> {
+    let Ok(()) = self.active.hide_reader();
+
+    match WorkerAvailability::from(self.active.worker.is_some()) {
+      WorkerAvailability::Ready => LocalRenderer::run(self.request(Request::Reload)),
+      WorkerAvailability::Absent => {
+        let result = self.switch(self.active.renderer);
+        let Ok(()) = self.report_result(result);
+        Ok(())
+      }
+    }
+  }
+
+  fn report_result(&mut self, result: io::Result<()>) -> Result<(), Never> {
+    match result {
+      Ok(()) => Ok(()),
+      Err(fault) => self.report_action(fault),
     }
   }
 
@@ -1366,13 +1616,7 @@ impl Browser {
   fn start_download_scan(&mut self) -> Result<(), Never> {
     let result = match &self.download_scanner {
       Some(scanner) => run_shared(Scanner::refresh(), scanner),
-      None => match started_scanner() {
-        Ok(scanner) => {
-          self.download_scanner = Some(scanner);
-          Ok(())
-        }
-        Err(fault) => Err(fault),
-      },
+      None => self.install_scanner(),
     };
 
     match result {
@@ -1388,158 +1632,140 @@ impl Browser {
     }
   }
 
-  fn receive_downloads(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    {
-      let scanner = match self.download_scanner.as_mut() {
-        Some(scanner) => scanner,
-        None => return Ok(()),
-      };
-      let Ok(changed) = Scanner::changed().run(scanner);
-      let Ok(update) = run_shared(Scanner::result(), scanner);
-      let trashed = matches!(
-        update,
-        Some(download_catalog::Update::File {
-          action: FileAction::Trash,
-          result: Ok(()),
-          ..
-        })
-      );
-
-      match CatalogRefresh::from(
-        trashed
-          || (changed == WatchChange::Pending
-            && matches!(
-              self.download_view.visibility(),
-              Ok(download_view::Visibility::Visible)
-            )),
-      ) {
-        CatalogRefresh::Needed => {
-          let Ok(()) = self.refresh_downloads();
-        }
-        CatalogRefresh::Current => {}
-      }
-
-      match update {
-        Some(download_catalog::Update::Catalog(result)) => {
-          let Ok(()) = self.advance_download_refresh(refresh::Request::Completed(result));
-        }
-        Some(download_catalog::Update::File { id, action, result }) => {
-          let Ok(message) = file_action_message(&id, action, result);
-          let Ok(()) = self.download_view.file_finished(message);
-        }
-        None => {}
-      }
-    };
-
+  fn install_scanner(&mut self) -> io::Result<()> {
+    let scanner = started_scanner()?;
+    self.download_scanner = Some(scanner);
     Ok(())
   }
 
-  fn queue_file_action(
-    &mut self,
-    id: downloads::Id,
-    action: FileAction,
-  ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      match self.download_view.file_busy() {
-        Ok(FileProgress::Working) => {
-          return Ok(());
-        }
-        Ok(FileProgress::Idle) => {}
+  fn receive_downloads(&mut self) -> Result<(), Never> {
+    let scanner = match self.download_scanner.as_mut() {
+      Some(scanner) => scanner,
+      None => return Ok(()),
+    };
+    let Ok(changed) = Scanner::changed().run(scanner);
+    let Ok(update) = run_shared(Scanner::result(), scanner);
+    let Ok(()) = self.refresh_after_update(changed, update.as_ref());
+
+    match update {
+      Some(download_catalog::Update::Catalog(result)) => {
+        self.advance_download_refresh(refresh::Request::Completed(result))
       }
+      Some(download_catalog::Update::File { id, action, result }) => {
+        let Ok(message) = file_action_message(&id, action, result);
+        self.download_view.file_finished(message)
+      }
+      None => Ok(()),
+    }
+  }
 
-      let result = self
-        .download_scanner
-        .as_ref()
-        .ok_or_else(|| io::Error::other("the download catalog is unavailable"))
-        .and_then(|scanner| run_shared(Scanner::file_action(id, action), scanner));
+  fn refresh_after_update(
+    &mut self,
+    changed: WatchChange,
+    update: Option<&download_catalog::Update>,
+  ) -> Result<(), Never> {
+    let trashed = matches!(
+      update,
+      Some(download_catalog::Update::File {
+        action: FileAction::Trash,
+        result: Ok(()),
+        ..
+      })
+    );
+    let Ok(visible) = self.download_view.visibility();
 
-      match result {
-        Ok(()) => {
-          let Ok(()) = self.download_view.file_started(action);
-        }
-        Err(fault) => {
-          let message = match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-            std::cmp::Ordering::Equal => "Downloads are busy. Try again.",
-            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-              console_core_logging::warn!("starting download file action: {fault}");
-              "Couldn’t start this file action"
-            }
-          };
-          let Ok(()) = self.download_view.file_finished(Some(message));
-        }
+    match CatalogRefresh::from(
+      trashed
+        || (changed == WatchChange::Pending && visible == download_view::Visibility::Visible),
+    ) {
+      CatalogRefresh::Needed => self.refresh_downloads(),
+      CatalogRefresh::Current => Ok(()),
+    }
+  }
+
+  fn queue_file_action(&mut self, id: downloads::Id, action: FileAction) -> Result<(), Never> {
+    match self.download_view.file_busy() {
+      Ok(FileProgress::Working) => return Ok(()),
+      Ok(FileProgress::Idle) => {}
+    }
+
+    let result = self
+      .download_scanner
+      .as_ref()
+      .ok_or_else(|| io::Error::other("the download catalog is unavailable"))
+      .and_then(|scanner| run_shared(Scanner::file_action(id, action), scanner));
+
+    match result {
+      Ok(()) => self.download_view.file_started(action),
+      Err(fault) => self.file_start_failed(fault),
+    }
+  }
+
+  fn file_start_failed(&mut self, fault: io::Error) -> Result<(), Never> {
+    let message = match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      std::cmp::Ordering::Equal => "Downloads are busy. Try again.",
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        console_core_logging::warn!("starting download file action: {fault}");
+        "Couldn’t start this file action"
       }
     };
-
-    Ok(())
+    self.download_view.file_finished(Some(message))
   }
 
   fn download_action(&mut self, action: download_view::Action) -> io::Result<Closed> {
-    match action {
-      download_view::Action::Handled => {}
-      download_view::Action::Dismiss => {
-        let Ok(()) = self.close_downloads();
-      }
-      download_view::Action::Refresh => {
-        let Ok(()) = self.refresh_downloads();
-      }
+    let Ok(()) = match action {
+      download_view::Action::Handled => Ok(()),
+      download_view::Action::Dismiss => self.close_downloads(),
+      download_view::Action::Refresh => self.refresh_downloads(),
       download_view::Action::File {
         id,
-        action: action_2,
-      } => {
-        let Ok(queue_file_action) = self.queue_file_action(id, action_2);
-
-        queue_file_action
-      }
-      download_view::Action::Folder => {
-        match downloads::LocalDownloads::run(downloads::folder())
-          .and_then(|path| LocalDownloadActions::run(open_in_desktop(path)))
-        {
-          Err(fault) => {
-            console_core_logging::warn!("could not open the downloads folder: {fault}");
-            let Ok(()) = self
-              .download_view
-              .report("Couldn’t open the downloads folder");
-          }
-          ::core::result::Result::Ok(_) => {}
-        };
-      }
-      download_view::Action::Open(id) => {
-        match self
-          .download_view
-          .file(&id)
-          .and_then(|path| LocalDownloadActions::run(open_in_desktop(path)))
-        {
-          Ok(()) => {}
-          Err(fault) => {
-            let Ok(id_text) = id.as_str();
-            console_core_logging::warn!("opening download {id_text}: {fault}");
-            let Ok(message) = download_open_error(fault.kind());
-            let Ok(()) = self.download_view.report(message);
-          }
-        }
-      }
-    }
+        action: command,
+      } => self.queue_file_action(id, command),
+      download_view::Action::Open(target) => self.open_download(target),
+    };
 
     Ok(Closed::No)
+  }
+
+  fn open_download(&mut self, target: download_view::Target) -> Result<(), Never> {
+    let item = match &target {
+      download_view::Target::Folder => downloads::LocalDownloads::run(downloads::folder()),
+      download_view::Target::File(id) => {
+        return self.queue_file_action(id.clone(), FileAction::Reveal);
+      }
+    };
+
+    match item.and_then(|path| LocalDownloadActions::run(open_in_desktop(path))) {
+      Ok(()) => Ok(()),
+      Err(fault) => self.download_failed(target, fault),
+    }
+  }
+
+  fn download_failed(
+    &mut self,
+    target: download_view::Target,
+    fault: io::Error,
+  ) -> Result<(), Never> {
+    let message = match target {
+      download_view::Target::Folder => {
+        console_core_logging::warn!("could not open the downloads folder: {fault}");
+        "Couldn’t open the downloads folder"
+      }
+      download_view::Target::File(id) => {
+        let Ok(id_text) = id.as_str();
+        console_core_logging::warn!("opening download {id_text}: {fault}");
+        let Ok(problem) = download_open_error(fault.kind());
+        problem
+      }
+    };
+    self.download_view.report(message)
   }
 
   fn open(&mut self, typed: &str) -> io::Result<()> {
     let Ok(address) = resolve(typed);
 
     match address {
-      Some(address_2) => {
-        let Ok(()) = self.active.hide_reader();
-        let Ok(()) = self.active.clear_blank_page(&address_2);
-        self.active.address = address_2;
-        let Ok(()) = self.toolbar.blur(&self.active.address);
-
-        match WorkerAvailability::from(self.active.worker.is_some()) {
-          WorkerAvailability::Ready => {
-            LocalRenderer::run(self.request(Request::Open(self.active.address.clone())))
-          }
-          WorkerAvailability::Absent => self.navigate(Action::Reload),
-        }
-      }
+      Some(destination) => self.open_address(destination),
       None => {
         self.active.title = "Enter a web address or search term".to_owned();
         Ok(())
@@ -1547,11 +1773,37 @@ impl Browser {
     }
   }
 
+  fn open_address(&mut self, address: String) -> io::Result<()> {
+    let Ok(local) = console_core_file_uniform_resource_locators::path(&address);
+    let destination = match (local, &self.active.worker) {
+      (Some(path), Some(worker)) => worker.share(&path)?,
+      (selection, None) => {
+        self.active.local_selection = selection;
+        address
+      }
+      (None, Some(_)) => address,
+    };
+    let Ok(()) = self.active.hide_reader();
+    let Ok(()) = self.active.clear_blank_page(&destination);
+    let Ok(()) = self.toolbar.blur(&destination);
+    self.active.address = destination;
+    self.load_address()
+  }
+
+  fn load_address(&mut self) -> io::Result<()> {
+    match WorkerAvailability::from(self.active.worker.is_some()) {
+      WorkerAvailability::Ready => {
+        LocalRenderer::run(self.request(Request::Open(self.active.address.clone())))
+      }
+      WorkerAvailability::Absent => self.reload(),
+    }
+  }
+
   fn submit(&mut self, text: &str) -> io::Result<()> {
     let prompt = self
       .prompt
       .take()
-      .filter(|_| matches!(self.toolbar.entry_mode(), Ok(EntryMode::Prompt)));
+      .reject(|_| !matches!(self.toolbar.entry_mode(), Ok(EntryMode::Prompt)));
 
     match prompt {
       None => self.open(text),
@@ -1570,36 +1822,54 @@ impl Browser {
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(()),
     }
 
-    let Ok(url) = resolve(text);
-    let path = url.as_deref().and_then(|address| {
-      let Ok(path) = console_core_file_uniform_resource_locators::path(address);
-      path.filter(|candidate| candidate.is_absolute())
-    });
-    let usable =
-      path.filter(
-        |candidate| match LocalFiles::run(filesystem::metadata(candidate)) {
-          Ok(metadata) => metadata.is_file(),
-          Err(fault) => {
-            console_core_logging::debug!("cannot select {candidate:?} for upload: {fault}");
-            false
-          }
-        },
-      );
+    let Ok(usable) = Self::upload_path(text);
 
-    let file = match usable {
-      Some(known) => known,
+    match usable {
+      Some(path) => {
+        let Ok(()) = self.toolbar.blur(&self.active.address);
+        self.upload(chooser, &path)
+      }
       None => {
         self.prompt = Some(Prompt::Upload { tab, chooser });
         let Ok(()) = self.toolbar.prompt(TextPrompt {
           placeholder: "Choose an existing local file",
           value: "",
         });
-        return Ok(());
+        Ok(())
       }
-    };
-    let Ok(location) = console_core_file_uniform_resource_locators::url(&file);
-    let Ok(()) = self.toolbar.blur(&self.active.address);
-    LocalRenderer::run(self.request(Request::Upload { chooser, location }))
+    }
+  }
+
+  fn upload(&mut self, chooser: u64, path: &Path) -> io::Result<()> {
+    let worker = self
+      .active
+      .worker
+      .as_ref()
+      .ok_or(io::ErrorKind::NotConnected)?;
+    let location = worker.share(path)?;
+    LocalRenderer::run(self.request(Request::Command(PageCommand::Upload { chooser, location })))
+  }
+
+  fn upload_path(text: &str) -> Result<Option<PathBuf>, Never> {
+    let Ok(url) = resolve(text);
+    let path = url.as_deref().and_then(|address| {
+      let Ok(path) = console_core_file_uniform_resource_locators::path(address);
+      path.reject(|candidate| !candidate.is_absolute())
+    });
+    let usable = path.and_then(|candidate| {
+      let checked =
+        console_operating_system::files::access::selected(&candidate).run(&mut ());
+
+      match checked {
+        Ok(_file) => Some(candidate),
+        Err(fault) => {
+          console_core_logging::debug!("upload selection unavailable: {}", fault.kind());
+          None
+        }
+      }
+    });
+
+    Ok(usable)
   }
 
   fn upload_prompt(&mut self, tab: u32, chooser: u64) -> Result<(), Never> {
@@ -1619,40 +1889,45 @@ impl Browser {
         let Ok(()) = self.report_action(fault);
       }
       Ok(file_picker::Choice::Waiting) => {}
-      Ok(choice_2) => {
-        let picker = {
-          let optional_picker = self.file_picker.take();
-
-          match optional_picker {
-            Some(matched_picker) => matched_picker,
-            ::core::option::Option::None => return Ok(Closed::No),
-          }
-        };
-
-        let Ok(request) = picker.request();
-
-        match request.tab.cmp(&self.active.id) {
-          std::cmp::Ordering::Equal => {}
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(Closed::No),
-        }
-
-        match choice_2 {
-          file_picker::Choice::PathEntry => {
-            let Ok(()) = self.upload_prompt(request.tab, request.chooser);
-          }
-          file_picker::Choice::Selected(path) => {
-            let Ok(location) = console_core_file_uniform_resource_locators::url(&path);
-            LocalRenderer::run(self.request(Request::Upload {
-              chooser: request.chooser,
-              location,
-            }))?;
-          }
-          file_picker::Choice::Waiting | file_picker::Choice::Cancelled => {}
-        }
+      Ok(completed) => {
+        let picker = self.file_picker.take();
+        self.complete_picker(picker, completed)?;
       }
     }
 
     Ok(Closed::No)
+  }
+
+  fn complete_picker(
+    &mut self,
+    picker: Option<Picker>,
+    choice: file_picker::Choice,
+  ) -> io::Result<()> {
+    let completed = match picker {
+      Some(current) => current,
+      None => return Ok(()),
+    };
+    let Ok(request) = completed.request();
+
+    match request.tab.cmp(&self.active.id) {
+      std::cmp::Ordering::Equal => self.pick_file(choice, request),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(()),
+    }
+  }
+
+  fn pick_file(
+    &mut self,
+    choice: file_picker::Choice,
+    request: &file_picker::PickRequest,
+  ) -> io::Result<()> {
+    match choice {
+      file_picker::Choice::PathEntry => {
+        let Ok(()) = self.upload_prompt(request.tab, request.chooser);
+        Ok(())
+      }
+      file_picker::Choice::Selected(path) => self.upload(request.chooser, &path),
+      file_picker::Choice::Waiting | file_picker::Choice::Cancelled => Ok(()),
+    }
   }
 
   fn find(&mut self, direction: Direction) -> io::Result<()> {
@@ -1663,10 +1938,10 @@ impl Browser {
           Direction::Next => FindDirection::Next,
           Direction::Previous => FindDirection::Previous,
         };
-        LocalRenderer::run(self.request(Request::Find {
+        LocalRenderer::run(self.request(Request::Command(PageCommand::Find {
           text: query.to_owned(),
           direction: search,
-        }))?;
+        })))?;
       }
     }
 
@@ -1720,7 +1995,7 @@ impl Browser {
         let Ok(top) = console_core_number_conversion::fitted::<_, i32>(toolbar::HEIGHT);
         Ok(place.map(|at| Point {
           x: at.x,
-          y: at.y.saturating_add(top),
+          y: at.y.within_limits_add(top),
         }))
       }
     }
@@ -1742,7 +2017,7 @@ impl Browser {
         let Ok(top) = console_core_number_conversion::fitted::<_, i32>(toolbar::HEIGHT);
         self.download_view.context_search(Point {
           x: at.x,
-          y: at.y.saturating_sub(top),
+          y: at.y.within_limits_subtract(top),
         })
       }
       (_, Ok(download_view::Visibility::Hidden)) => Ok(address),
@@ -1760,108 +2035,99 @@ impl Browser {
       .focused_key(press.translated, place.zip(room));
 
     match command {
-      Some(effect) => return self.perform_edit(effect),
-      None => {}
+      Some(effect) => self.perform_edit(effect),
+      None => self.physical_shortcut(press),
     }
+  }
 
+  fn physical_shortcut(&mut self, press: PhysicalKeyPress) -> io::Result<Closed> {
     let Ok(downloads) = self.download_view.visibility();
+    let Ok(action) = match (&self.file_picker, downloads) {
+      (None, download_view::Visibility::Hidden) => self.toolbar.tab_shortcut(press),
+      (Some(_), _) | (_, download_view::Visibility::Visible) => Ok(None),
+    };
 
-    match (&self.file_picker, downloads) {
-      (None, download_view::Visibility::Hidden) => {
-        let Ok(action) = self.toolbar.tab_shortcut(press);
-
-        match action {
-          Some(shortcut) => {
-            let closed = self.action(shortcut)?;
-            let Ok(()) = self.toolbar.focus();
-            return Ok(closed);
-          }
-          None => {}
-        }
+    match action {
+      Some(shortcut) => {
+        let closed = self.action(shortcut)?;
+        let Ok(()) = self.toolbar.focus();
+        Ok(closed)
       }
-      (Some(_), _) | (_, download_view::Visibility::Visible) => {}
+      None => self.keyboard(press.translated),
     }
-
-    self.keyboard(press.translated)
   }
 
   fn keyboard(&mut self, press: KeyPress) -> io::Result<Closed> {
-    let control =
-      u32::from(press.modifiers & ::core::primitive::u32::wrapping_shl(1, 2_u32) != 0);
-    let shift = ::core::primitive::u32::wrapping_shl(u32::from(press.modifiers & 1 != 0), 1_u32);
-    let alt = ::core::primitive::u32::wrapping_shl(
-      u32::from(press.modifiers & ::core::primitive::u32::wrapping_shl(1, 3_u32) != 0),
-      2_u32,
-    );
-    let super_key = ::core::primitive::u32::wrapping_shl(
-      u32::from(press.modifiers & ::core::primitive::u32::wrapping_shl(1, 6_u32) != 0),
-      3_u32,
-    );
-    let Ok(character) = press.key.char();
-    let character_2 = character.filter(|letter| !letter.is_control());
-    let mods = control | shift | alt | super_key;
+    let Ok(mods) = toolbar::modifiers(press);
 
     match &mut self.file_picker {
       Some(picker) => {
         let choice = match (mods, press.key) {
-          (crate::toolbar::CONTROL, Keysym::l) => Ok(file_picker::Choice::PathEntry),
+          (toolbar::CONTROL, Keysym::l) => Ok(file_picker::Choice::PathEntry),
           _ => LocalFiles::run(picker.key(press.key, self.viewport.height)),
         };
-        return self.choose(choice);
-      }
-      ::core::option::Option::None => {}
-    }
 
-    match PromptShortcut::from(
-      (mods, press.key) == (crate::toolbar::CONTROL, Keysym::l)
-        && matches!(self.toolbar.entry_mode(), Ok(EntryMode::Prompt)),
-    ) {
-      PromptShortcut::FocusAddress => {
+        self.choose(choice)
+      }
+      None => self.window_key(press, mods),
+    }
+  }
+
+  fn window_key(&mut self, press: KeyPress, mods: u32) -> io::Result<Closed> {
+    let Ok(entry) = self.toolbar.entry_mode();
+
+    match (entry, mods, press.key) {
+      (EntryMode::Prompt, toolbar::CONTROL, Keysym::l) => {
         let Ok(()) = self.toolbar.blur(&self.active.address);
         self.prompt = None;
       }
-      PromptShortcut::Other => {}
+      _ => {}
     }
 
+    self.dispatch_key(press, mods)
+  }
+
+  fn dispatch_key(&mut self, press: KeyPress, mods: u32) -> io::Result<Closed> {
     let shortcut = self.page_shortcut(press.key, mods)?;
+    let Ok(downloads) = self.download_view.visibility();
 
-    match shortcut {
-      Shortcut::Handled => return Ok(Closed::No),
-      Shortcut::Unclaimed => {}
-    }
-
-    match self.download_view.visibility() {
-      Ok(download_view::Visibility::Visible) => {
-        const CONTROL_SHIFT: u32 = crate::toolbar::CONTROL | crate::toolbar::SHIFT;
-
-        match (mods, press.key, press.kind) {
-          (
-            0,
-            Keysym::Escape,
-            console_panel_user_interface::ui::surface::KeyPressKind::Repeated,
-          ) => {
-            return Ok(Closed::No);
-          }
-          (crate::toolbar::CONTROL, Keysym::l | Keysym::t | Keysym::Tab, _)
-          | (CONTROL_SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab, _) => {
-            let Ok(()) = self.close_downloads();
-          }
-          _ => {
-            let Ok(action) = self.download_view.key(press.key, mods);
-            return self.download_action(action);
-          }
-        }
+    match (shortcut, downloads) {
+      (Shortcut::Handled, _) => Ok(Closed::No),
+      (Shortcut::Unclaimed, download_view::Visibility::Visible) => self.download_key(press, mods),
+      (Shortcut::Unclaimed, download_view::Visibility::Hidden) => {
+        self.toolbar_key(press.key, mods)
       }
-      Ok(download_view::Visibility::Hidden) => {}
     }
+  }
 
-    let Ok(action) = self.toolbar.key(press.key, mods, &self.active.address);
+  fn download_key(&mut self, press: KeyPress, mods: u32) -> io::Result<Closed> {
+    use console_panel_user_interface::ui::surface::KeyPressKind;
+
+    match (mods, press.key, press.kind) {
+      (0, Keysym::Escape, KeyPressKind::Repeated) => Ok(Closed::No),
+      (toolbar::CONTROL, Keysym::l | Keysym::t | Keysym::Tab, _)
+      | (toolbar::CONTROL_SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab | Keysym::p | Keysym::P, _) =>
+      {
+        let Ok(()) = self.close_downloads();
+        self.toolbar_key(press.key, mods)
+      }
+      _ => {
+        let Ok(action) = self.download_view.key(press.key, mods);
+        self.download_action(action)
+      }
+    }
+  }
+
+  fn toolbar_key(&mut self, key: Keysym, mods: u32) -> io::Result<Closed> {
+    let Ok(action) = self.toolbar.key(key, mods, &self.active.address);
+    let Ok(letter) = key.char();
+    let character = letter.reject(|value| value.is_control());
 
     match action {
-      Action::Compose => {
-        match character_2 {
-          Some(character_3) => {
-            let Ok(()) = self.toolbar.text(&character_3.to_string());
+      Action::Edit(Edit::Compose) => {
+        match character {
+          Some(value) => {
+            let Ok(()) = self.toolbar.text(&value.to_string());
           }
           None => {}
         }
@@ -1869,46 +2135,31 @@ impl Browser {
         let Ok(()) = self.dirty_toolbar();
         Ok(Closed::No)
       }
-      Action::Pass => self.page_keyboard(press.key, mods, character_2),
+      Action::Pass => self.page_keyboard(key, mods, character),
       remaining @ (Action::Handled
-      | Action::Back
-      | Action::Forward
-      | Action::Reload
-      | Action::Stop
-      | Action::Close
-      | Action::CloseTab
-      | Action::NewTab
-      | Action::Downloads
-      | Action::SelectTab(_)
-      | Action::CycleTab(_)
-      | Action::Reader(_)
-      | Action::PageView
-      | Action::ReaderText(_)
-      | Action::SettingsChanged
-      | Action::Open(_)
-      | Action::Switch(_)
-      | Action::FocusPage
-      | Action::Copy(_)
-      | Action::Paste) => self.action(remaining),
+      | Action::Page(_)
+      | Action::Window(_)
+      | Action::View(_)
+      | Action::Edit(Edit::Copy(_) | Edit::Paste | Edit::FocusPage)) => self.action(remaining),
     }
   }
 
   fn page_shortcut(&mut self, key: Keysym, mods: u32) -> io::Result<Shortcut> {
-    let blocked = matches!(
-      self.download_view.visibility(),
-      Ok(download_view::Visibility::Visible)
-    ) || matches!(
-      self.toolbar.settings_visibility(),
-      Ok(settings::Visibility::Visible)
-    ) || matches!(self.toolbar.entry_mode(), Ok(EntryMode::Prompt));
+    let Ok(downloads) = self.download_view.visibility();
+    let Ok(settings) = self.toolbar.settings_visibility();
+    let Ok(entry) = self.toolbar.entry_mode();
 
-    match PageShortcut::from(blocked) {
-      PageShortcut::Blocked => return Ok(Shortcut::Unclaimed),
-      PageShortcut::Available => {}
+    match (downloads, settings, entry) {
+      (download_view::Visibility::Hidden, settings::Visibility::Hidden, EntryMode::Address) => {
+        self.page_command(key, mods)
+      }
+      _ => Ok(Shortcut::Unclaimed),
     }
+  }
 
+  fn page_command(&mut self, key: Keysym, mods: u32) -> io::Result<Shortcut> {
     match (mods, key) {
-      (crate::toolbar::CONTROL, Keysym::f) => {
+      (toolbar::CONTROL, Keysym::f) => {
         let Ok(()) = self.active.hide_reader();
         self.active.find_status = FindStatus::Unreported;
         self.prompt = Some(Prompt::Find);
@@ -1917,31 +2168,29 @@ impl Browser {
           value: &self.active.find,
         });
         let Ok(()) = self.dirty_toolbar();
+        Ok(Shortcut::Handled)
       }
-      (0 | crate::toolbar::SHIFT, Keysym::F3) => {
-        let direction = match mods {
-          crate::toolbar::SHIFT => Direction::Previous,
-          _ => Direction::Next,
-        };
-        self.find(direction)?;
-      }
-      (crate::toolbar::CONTROL, Keysym::minus | Keysym::equal | Keysym::_0) => {
-        match self.active.page.reader {
-          Reader::Hidden => {}
-          Reader::Pending { .. } | Reader::Open { .. } => return Ok(Shortcut::Unclaimed),
-        }
+      (0, Keysym::F3) => self.find(Direction::Next).map(|()| Shortcut::Handled),
+      (toolbar::SHIFT, Keysym::F3) => self.find(Direction::Previous).map(|()| Shortcut::Handled),
+      (toolbar::CONTROL, Keysym::minus | Keysym::equal | Keysym::_0) => self.zoom(key),
+      _ => Ok(Shortcut::Unclaimed),
+    }
+  }
 
-        self.active.zoom = match key {
-          Keysym::minus => self.active.zoom.saturating_sub(10).max(50),
-          Keysym::equal => self.active.zoom.saturating_add(10).min(200),
-          _ => 100,
-        };
-        LocalRenderer::run(self.request(Request::Zoom(self.active.zoom)))?;
-      }
-      _ => return Ok(Shortcut::Unclaimed),
+  fn zoom(&mut self, key: Keysym) -> io::Result<Shortcut> {
+    match self.active.page.reader {
+      Reader::Hidden => {}
+      Reader::Pending { .. } | Reader::Open { .. } => return Ok(Shortcut::Unclaimed),
     }
 
-    Ok(Shortcut::Handled)
+    self.active.zoom = match key {
+      Keysym::minus => self.active.zoom.within_limits_subtract(10).max(50),
+      Keysym::equal => self.active.zoom.within_limits_add(10).min(200),
+      _ => 100,
+    };
+
+    LocalRenderer::run(self.request(Request::Command(PageCommand::Zoom(self.active.zoom))))
+      .map(|()| Shortcut::Handled)
   }
 
   fn page_keyboard(
@@ -1968,131 +2217,144 @@ impl Browser {
     mods: u32,
     character: Option<char>,
   ) -> io::Result<()> {
-    match (mods, key, self.active.renderer) {
-      (crate::toolbar::CONTROL, Keysym::v, _) => {
-        match crate::clipboard::paste().run(&mut LocalClipboard) {
-          Ok(Some(text)) => LocalRenderer::run(self.request(Request::Paste(text)))?,
-          Ok(None) => {}
-          Err(fault) => {
-            console_core_logging::debug!("reading the system clipboard: {}", fault.kind());
-          }
-        }
-
-        return Ok(());
-      }
-      (crate::toolbar::CONTROL, Keysym::c, Renderer::Chromium) => {
-        self.active.selection = ClipboardSelection::Waiting;
-        return LocalRenderer::run(self.request(Request::CopySelection));
-      }
-      _ => {}
+    match (mods, key) {
+      (toolbar::CONTROL, Keysym::v) => self.paste_to_page(),
+      (toolbar::CONTROL, Keysym::c) => self.copy_from_page(),
+      _ => self.type_on_page(key, mods, character),
     }
+  }
 
+  fn paste_to_page(&mut self) -> io::Result<()> {
+    match crate::clipboard::paste().run(&mut LocalClipboard) {
+      Ok(Some(text)) => LocalRenderer::run(self.request(Request::Input(PageInput::Paste(text)))),
+      Ok(None) => Ok(()),
+      Err(fault) => {
+        console_core_logging::debug!("reading the system clipboard: {}", fault.kind());
+        Ok(())
+      }
+    }
+  }
+
+  fn copy_from_page(&mut self) -> io::Result<()> {
+    let id = self.active.next_tool()?;
+    LocalRenderer::run(self.request(Request::from(TextRequest::Selection(id))))?;
+    self.active.selection = self
+      .active
+      .worker
+      .as_ref()
+      .map_or(ClipboardSelection::Idle, |_| {
+        ClipboardSelection::Waiting(id)
+      });
+    Ok(())
+  }
+
+  fn type_on_page(&mut self, key: Keysym, mods: u32, character: Option<char>) -> io::Result<()> {
     let page_mods = mods & !crate::toolbar::SHIFT;
     let Ok(special) = page_key(key);
 
     match (page_mods, character, special) {
-      (0, Some(text), _) => LocalRenderer::run(self.request(Request::Text(text.to_string()))),
+      (0, Some(text), _) => {
+        LocalRenderer::run(self.request(Request::Input(PageInput::Text(text.to_string()))))
+      }
       (0, None, Some(known_key)) => {
-        LocalRenderer::run(self.request(Request::Key(known_key.to_owned())))
+        LocalRenderer::run(self.request(Request::Input(PageInput::Key(known_key.to_owned()))))
       }
       _ => Ok(()),
     }
   }
 
   fn pointer(&mut self, pointer: PointerEvent) -> io::Result<Closed> {
-    let toolbar_height = f64::from(toolbar::HEIGHT);
-
     match &mut self.file_picker {
-      Some(picker) => {
-        return match picker_pointer(picker, self.viewport.height, pointer) {
-          Ok(PickerPointer::Interacted(choice)) => self.choose(Ok(choice)),
-          Ok(PickerPointer::Ignored) => Ok(Closed::No),
-          Err(fault) => self.choose(Err(fault)),
-        };
-      }
-      None => {}
+      Some(picker) => match picker_pointer(picker, self.viewport.height, pointer) {
+        Ok(PickerPointer::Interacted(choice)) => self.choose(Ok(choice)),
+        Ok(PickerPointer::Ignored) => Ok(Closed::No),
+        Err(fault) => self.choose(Err(fault)),
+      },
+      None => self.window_pointer(pointer),
     }
+  }
 
-    match (self.toolbar.edit_menu.is_open(), pointer) {
-      (Ok(Some(())), PointerEvent::Down { at: (x, y) }) => {
+  fn window_pointer(&mut self, pointer: PointerEvent) -> io::Result<Closed> {
+    let Ok(edit) = self.toolbar.edit_menu.is_open();
+
+    match (edit, pointer) {
+      (Some(()), PointerEvent::Down { at: (x, y) }) => {
         let Ok(at) = toolbar_point(Point { x, y });
         let Ok(input) = self.toolbar.edit_menu.click(at);
 
         match input {
-          Some(action) => return self.perform_edit(action),
-          None => {}
+          Some(action) => self.perform_edit(action),
+          None => self.press(Point { x, y }),
         }
       }
-      (Ok(Some(())), _) => return Ok(Closed::No),
-      (Ok(None), _) => {}
+      (Some(()), _) => Ok(Closed::No),
+      (None, _) => self.content_pointer(pointer),
     }
+  }
 
-    match (self.download_view.visibility(), pointer) {
-      (Ok(download_view::Visibility::Visible), PointerEvent::Down { at: (x, y) }) => {
-        match y.partial_cmp(&toolbar_height) {
-          Some(std::cmp::Ordering::Greater) | Some(std::cmp::Ordering::Equal) => {
-            let Ok(at) = toolbar_point(Point {
-              x,
-              y: y - toolbar_height,
-            });
-            let Ok(action) = self.download_view.click(at);
-            return self.download_action(action);
-          }
-          Some(std::cmp::Ordering::Less) | None => {}
-        }
-      }
-      (Ok(download_view::Visibility::Visible), PointerEvent::Scrolled { by }) => {
-        let Ok(()) = self.download_view.scroll(LogicalPixels(by));
-        return Ok(Closed::No);
-      }
-      (Ok(download_view::Visibility::Hidden), _)
-      | (
-        Ok(download_view::Visibility::Visible),
-        PointerEvent::Moved { .. }
-        | PointerEvent::Pinched { .. }
-        | PointerEvent::Up
-        | PointerEvent::Cancelled
-        | PointerEvent::Left,
-      ) => {}
-    }
-
+  fn content_pointer(&mut self, pointer: PointerEvent) -> io::Result<Closed> {
     match pointer {
-      PointerEvent::Down { at: (x, y) } => {
-        match ClickRegion::from(
-          y < toolbar_height
-            || matches!(
-              self.toolbar.settings_visibility(),
-              Ok(settings::Visibility::Visible)
-            ),
-        ) {
-          ClickRegion::Toolbar => self.press_toolbar(Point { x, y }),
-          ClickRegion::Page => self.press_page(Point { x, y }),
-        }
-      }
-      PointerEvent::Scrolled { by } => {
-        match self.toolbar.settings_visibility() {
-          Ok(settings::Visibility::Visible) => return Ok(Closed::No),
-          Ok(settings::Visibility::Hidden) => {}
-        }
-
-        match &mut self.active.page.reader {
-          Reader::Open { article, .. } => {
-            let Ok(()) = article.scroll(LogicalPixels(by), self.viewport.height);
-            self.active.page.redraw = Redraw::Requested;
-          }
-          Reader::Pending { .. } => {}
-          Reader::Hidden => {
-            LocalRenderer::run(self.request(Request::Scroll(Point { x: 0.0, y: by })))?
-          }
-        }
-
-        Ok(Closed::No)
-      }
+      PointerEvent::Down { at: (x, y) } => self.press(Point { x, y }),
+      PointerEvent::Scrolled { by } => self.scroll(LogicalPixels(by)),
       PointerEvent::Moved { .. }
       | PointerEvent::Cancelled
       | PointerEvent::Left
       | PointerEvent::Pinched { .. }
       | PointerEvent::Up => Ok(Closed::No),
+    }
+  }
+
+  fn press(&mut self, point: Point<f64>) -> io::Result<Closed> {
+    let height = f64::from(toolbar::HEIGHT);
+    let Ok(downloads) = self.download_view.visibility();
+    let Ok(settings) = self.toolbar.settings_visibility();
+
+    match (ClickRegion::from(point.y < height), settings, downloads) {
+      (ClickRegion::Toolbar, _, _) | (_, settings::Visibility::Visible, _) => {
+        self.press_toolbar(point)
+      }
+      (ClickRegion::Page, settings::Visibility::Hidden, download_view::Visibility::Visible) => {
+        let Ok(at) = toolbar_point(Point {
+          x: point.x,
+          y: point.y - height,
+        });
+        let Ok(action) = self.download_view.click(at);
+        self.download_action(action)
+      }
+      (ClickRegion::Page, settings::Visibility::Hidden, download_view::Visibility::Hidden) => {
+        self.press_page(point)
+      }
+    }
+  }
+
+  fn scroll(&mut self, by: LogicalPixels) -> io::Result<Closed> {
+    let Ok(downloads) = self.download_view.visibility();
+    let Ok(settings) = self.toolbar.settings_visibility();
+
+    match (downloads, settings) {
+      (_, settings::Visibility::Visible) => {}
+      (download_view::Visibility::Visible, settings::Visibility::Hidden) => {
+        let Ok(()) = self.download_view.scroll(by);
+      }
+      (download_view::Visibility::Hidden, settings::Visibility::Hidden) => {
+        self.scroll_page(by)?
+      }
+    }
+
+    Ok(Closed::No)
+  }
+
+  fn scroll_page(&mut self, by: LogicalPixels) -> io::Result<()> {
+    match &mut self.active.page.reader {
+      Reader::Open { article, .. } => {
+        let Ok(()) = article.scroll(by, self.viewport.height);
+        self.active.page.redraw = Redraw::Requested;
+        Ok(())
+      }
+      Reader::Pending { .. } => Ok(()),
+      Reader::Hidden => LocalRenderer::run(
+        self.request(Request::Input(PageInput::Scroll(Point { x: 0.0, y: by.0 }))),
+      ),
     }
   }
 
@@ -2105,37 +2367,21 @@ impl Browser {
       Reader::Pending { .. } | Reader::Open { .. } => return Ok(Closed::No),
     }
 
-    let Ok(content) = content_viewport(self.viewport);
-    let Ok(visible) = fitted_page(self.viewport, content);
-    let x = at.x - f64::from(visible.at.x);
-    let y = at.y - f64::from(toolbar::HEIGHT) - f64::from(visible.at.y);
-    let size = Size {
-      width: f64::from(visible.size.width),
-      height: f64::from(visible.size.height),
-    };
-    let within = x >= 0.0 && x < size.width && y >= 0.0 && y < size.height;
+    let Ok(mapped) = page_position(self.viewport, at);
 
-    match ContentClick::from(within) {
-      ContentClick::Inside => {
-        LocalRenderer::run(self.request(Request::Click(Point {
-          x: x * f64::from(content.width) / size.width,
-          y: y * f64::from(content.height) / size.height,
-        })))?;
+    match mapped {
+      Some(position) => {
+        LocalRenderer::run(self.request(Request::Input(PageInput::Click(position))))?;
       }
-      ContentClick::Outside => {}
+      None => {}
     }
 
     Ok(Closed::No)
   }
 
   fn press_toolbar(&mut self, at: Point<f64>) -> io::Result<Closed> {
-    let Ok(action) = self.toolbar.tap(
-      {
-        let Ok(explicit_value) = toolbar_point(at);
-        explicit_value
-      },
-      &self.active.address,
-    );
+    let Ok(point) = toolbar_point(at);
+    let Ok(action) = self.toolbar.tap(point, &self.active.address);
 
     match action {
       Action::Pass => {
@@ -2144,26 +2390,10 @@ impl Browser {
         Ok(Closed::No)
       }
       remaining @ (Action::Handled
-      | Action::Compose
-      | Action::Back
-      | Action::Forward
-      | Action::Reload
-      | Action::Stop
-      | Action::Close
-      | Action::CloseTab
-      | Action::NewTab
-      | Action::Downloads
-      | Action::SelectTab(_)
-      | Action::CycleTab(_)
-      | Action::Reader(_)
-      | Action::PageView
-      | Action::ReaderText(_)
-      | Action::SettingsChanged
-      | Action::Open(_)
-      | Action::Switch(_)
-      | Action::FocusPage
-      | Action::Copy(_)
-      | Action::Paste) => self.action(remaining),
+      | Action::Page(_)
+      | Action::Window(_)
+      | Action::View(_)
+      | Action::Edit(_)) => self.action(remaining),
     }
   }
 
@@ -2199,120 +2429,133 @@ impl Browser {
 
   fn refresh(&mut self) -> Result<(), Box<dyn Error>> {
     let Ok(logical) = self.surface.logical();
-    let logical_3 = match logical {
-      Some(logical_2) => logical_2,
+    let window = match logical {
+      Some(size) => size,
       None => return Ok(()),
     };
     let Ok(pointer) = self.surface.pointer_pixel();
-    let Ok(()) = self.hover_toolbar(pointer.filter(|_| self.file_picker.is_none()));
-    let bar_height = logical_3.height.min(toolbar::HEIGHT);
-    let viewport = Size {
-      width: logical_3.width.max(1),
-      height: logical_3.height.saturating_sub(bar_height).max(1),
-    };
+    let Ok(()) = self.hover_toolbar(pointer.reject(|_| self.file_picker.is_some()));
+    let Ok(layout) = PageLayout::new(window);
+    self.resize(layout.viewport)?;
+    let Ok(()) = self.prepare_reader();
+    self.paint_window(layout)?;
+    let Ok(cursor) = self.toolbar.pointer_cursor();
+    let Ok(()) = self.surface.set_pointer_cursor(cursor);
+    Ok(())
+  }
 
-    match TabUpdate::from(viewport == self.viewport) {
-      TabUpdate::Unchanged => {}
-      TabUpdate::Modified => {
-        let Ok(previous) = content_viewport(self.viewport);
-        let Ok(content) = content_viewport(viewport);
-        self.viewport = viewport;
-        self.active.page.redraw = Redraw::Requested;
+  fn resize(&mut self, viewport: Size<u32>) -> io::Result<()> {
+    let Ok(change) = viewport_change(self.viewport, viewport);
 
-        match TabUpdate::from(previous != content) {
-          TabUpdate::Modified => {
-            LocalRenderer::run(self.request(Request::Resize(content)))?;
-          }
-          TabUpdate::Unchanged => {}
-        }
-
-        let Ok(()) = self.dirty_toolbar();
+    match change {
+      ViewportChange::Unchanged => return Ok(()),
+      ViewportChange::Refit => {}
+      ViewportChange::Resize(content) => {
+        LocalRenderer::run(self.request(Request::Resize(content)))?;
       }
     }
 
+    self.viewport = viewport;
+    self.active.page.redraw = Redraw::Requested;
+    let Ok(()) = self.dirty_toolbar();
+    Ok(())
+  }
+
+  fn prepare_reader(&mut self) -> Result<(), Never> {
     match &mut self.active.page.reader {
       Reader::Open { mode, article } => {
         let (family, size) = match mode {
           Mode::Dark => (console_core_fonts::SERIF, self.active.reader_text_size),
           Mode::Desktop => (self.desktop_font.family.as_str(), self.desktop_font.height),
         };
-        let Ok(()) = article.prepare(viewport, family, size);
-      }
-      Reader::Hidden | Reader::Pending { .. } => {}
-    }
 
-    let Ok(desktop_colors) = self.toolbar.reader_colors();
-    let Ok(bar_frame) = self.toolbar_frame(logical_3);
-    let (frame, layout) = match bar_frame {
+        article.prepare(self.viewport, family, size)
+      }
+      Reader::Hidden | Reader::Pending { .. } => Ok(()),
+    }
+  }
+
+  fn paint_window(&mut self, layout: PageLayout) -> Result<(), Box<dyn Error>> {
+    let Ok(bar_frame) = self.toolbar_frame(layout.entire);
+    let (frame, buffer) = match bar_frame {
       Some(ready) => ready,
       None => return Ok(()),
     };
-    let Ok(geometry) = self.bar.geometry(frame);
-    let bar_changed = self.bar.redraw == Redraw::Requested || geometry == Redraw::Requested;
-    let page_changed = match self.download_view.visibility() {
-      Ok(download_view::Visibility::Visible) => {
-        matches!(
-          self.download_view.drawing(),
-          Ok(download_view::Drawing::Pending)
-        )
-      }
-      Ok(download_view::Visibility::Hidden) => self.active.page.redraw == Redraw::Requested,
-    } || geometry == Redraw::Requested;
+    self.paint_frame(layout, frame, buffer)
+  }
 
-    match Redraw::from(bar_changed) {
-      Redraw::Requested => {
-        self.bar.paint(&mut self.toolbar, frame, layout)?;
+  fn paint_frame(
+    &mut self,
+    layout: PageLayout,
+    frame: Frame,
+    buffer: FrameLayout,
+  ) -> Result<(), Box<dyn Error>> {
+    let Ok(repaint) = self.repaint(layout, frame);
+
+    match (repaint.toolbar, repaint.page) {
+      (Redraw::Current, Redraw::Current) => return Ok(()),
+      (Redraw::Requested, _) => {
+        self.bar.paint(&mut self.toolbar, frame, buffer)?;
         let Ok(()) = self.toolbar_text_input();
       }
-      Redraw::Current => {}
+      (Redraw::Current, Redraw::Requested) => {}
     }
 
-    match Redraw::from(bar_changed || page_changed) {
-      Redraw::Requested => {}
-      Redraw::Current => {
-        let Ok(cursor) = self.toolbar.pointer_cursor();
-        let Ok(()) = self.surface.set_pointer_cursor(cursor);
+    self.repaint_window(&repaint, layout)
+  }
 
-        return Ok(());
+  fn repaint(&self, layout: PageLayout, frame: Frame) -> Result<presentation::Repaint, Never> {
+    let Ok(geometry) = self.bar.geometry(frame);
+    let Ok(downloads) = self.download_view.visibility();
+    let page = match downloads {
+      download_view::Visibility::Visible => {
+        let Ok(drawing) = self.download_view.drawing();
+        Redraw::from(drawing == download_view::Drawing::Pending)
       }
-    }
-
-    let Ok(layers) = self.surface.layer_support();
-
-    let overlay = (self.file_picker.is_some()
-      || matches!(self.toolbar.edit_menu.is_open(), Ok(Some(())))
-      || matches!(
-        self.download_view.visibility(),
-        Ok(download_view::Visibility::Visible)
-      )
-      || matches!(
-        self.toolbar.settings_visibility(),
-        Ok(settings::Visibility::Visible)
-      ))
-    .then_some(());
-
-    let page_layout = PageLayout {
-      viewport,
-      entire: logical_3,
-      bar_height,
+      download_view::Visibility::Hidden => self.active.page.redraw,
     };
-    let repaint = presentation::Repaint {
+    let Ok(layers) = self.layers(downloads);
+    Ok(presentation::Repaint {
       before: self.backdrop,
       geometry: presentation::Geometry {
-        window: logical_3,
+        window: layout.entire,
         toolbar: frame,
       },
-      layers: match (layers, overlay) {
-        (LayerSupport::Available, None) => presentation::Layers::Available,
-        (LayerSupport::Available, Some(())) | (LayerSupport::Unavailable, _) => {
-          presentation::Layers::Combined
-        }
+      layers,
+      toolbar: Redraw::from(
+        self.bar.redraw == Redraw::Requested || geometry == Redraw::Requested,
+      ),
+      page: Redraw::from(page == Redraw::Requested || geometry == Redraw::Requested),
+    })
+  }
+
+  fn layers(&self, downloads: download_view::Visibility) -> Result<presentation::Layers, Never> {
+    let Ok(support) = self.surface.layer_support();
+    let Ok(menu) = self.toolbar.edit_menu.is_open();
+    let Ok(settings) = self.toolbar.settings_visibility();
+
+    Ok(
+      match (support, &self.file_picker, menu, downloads, settings) {
+        (
+          LayerSupport::Available,
+          None,
+          None,
+          download_view::Visibility::Hidden,
+          settings::Visibility::Hidden,
+        ) => presentation::Layers::Available,
+        _ => presentation::Layers::Combined,
       },
-      toolbar: Redraw::from(bar_changed),
-      page: Redraw::from(page_changed),
-    };
-    let backdrop = Presentation::paint(&repaint, self, |browser, effect| {
-      browser.present(effect, page_layout, desktop_colors)
+    )
+  }
+
+  fn repaint_window(
+    &mut self,
+    repaint: &presentation::Repaint,
+    layout: PageLayout,
+  ) -> Result<(), Box<dyn Error>> {
+    let Ok(colors) = self.toolbar.reader_colors();
+    let backdrop = Presentation::paint(repaint, self, |browser, effect| {
+      browser.present(effect, layout, colors)
     })?;
     self.backdrop = backdrop;
 
@@ -2320,9 +2563,6 @@ impl Browser {
       Ok(download_view::Visibility::Visible) => {}
       Ok(download_view::Visibility::Hidden) => self.active.page.redraw = Redraw::Current,
     }
-
-    let Ok(cursor) = self.toolbar.pointer_cursor();
-    let Ok(()) = self.surface.set_pointer_cursor(cursor);
 
     Ok(())
   }
@@ -2343,24 +2583,19 @@ impl Browser {
       presentation::Effect::DrawPageLayer => {
         draw_page_layer(&mut self.surface, &self.active.page, layout, colors)
       }
-      presentation::Effect::PatchToolbar => match bar.changed.as_ref() {
-        Some(patch) => self
-          .surface
-          .perform(Surface::draw_patch(patch))
-          .map_err(Into::into),
-        None => Ok(Visible::Yes),
-      },
+      presentation::Effect::PatchToolbar => bar.patch(&mut self.surface),
       presentation::Effect::DrawCombined => {
-        draw_combined(
-          &mut self.surface,
+        let mut frame = CombinedFrame {
           bar,
-          &self.active.page,
           layout,
           colors,
-          (&mut self.toolbar, &mut self.download_view),
-          self.file_picker.as_ref(),
-        )?;
-        Ok(Visible::Yes)
+          page: &self.active.page,
+          toolbar: &mut self.toolbar,
+          downloads: &mut self.download_view,
+          picker: self.file_picker.as_ref(),
+        };
+
+        frame.draw(&mut self.surface)
       }
       presentation::Effect::ClearPageLayer => {
         let Ok(()) = self.surface.perform(Surface::clear_layer());
@@ -2421,25 +2656,51 @@ fn picker_pointer(
       }
       Some(std::cmp::Ordering::Less) | None => Ok(PickerPointer::Ignored),
     },
-    PointerEvent::Scrolled { by } => match by.classify() {
-      core::num::FpCategory::Zero => Ok(PickerPointer::Ignored),
-      core::num::FpCategory::Nan
-      | core::num::FpCategory::Infinite
-      | core::num::FpCategory::Subnormal
-      | core::num::FpCategory::Normal => {
-        let key = match by.partial_cmp(&0.0) {
-          Some(std::cmp::Ordering::Greater) => Keysym::Down,
-          Some(std::cmp::Ordering::Less) | Some(std::cmp::Ordering::Equal) | None => Keysym::Up,
-        };
-        LocalFiles::run(picker.key(key, viewport_height)).map(PickerPointer::Interacted)
-      }
-    },
+    PointerEvent::Scrolled { by } => picker_scroll(picker, viewport_height, LogicalPixels(by)),
     PointerEvent::Moved { .. }
     | PointerEvent::Pinched { .. }
     | PointerEvent::Up
     | PointerEvent::Cancelled
     | PointerEvent::Left => Ok(PickerPointer::Ignored),
   }
+}
+
+fn picker_scroll(
+  picker: &mut Picker,
+  height: u32,
+  LogicalPixels(by): LogicalPixels,
+) -> io::Result<PickerPointer> {
+  let key = match by.partial_cmp(&0.0) {
+    Some(std::cmp::Ordering::Greater) => Keysym::Down,
+    Some(std::cmp::Ordering::Less) => Keysym::Up,
+    Some(std::cmp::Ordering::Equal) | None => return Ok(PickerPointer::Ignored),
+  };
+
+  LocalFiles::run(picker.key(key, height)).map(PickerPointer::Interacted)
+}
+
+fn page_position(viewport: Size<u32>, at: Point<f64>) -> Result<Option<Point<f64>>, Never> {
+  let Ok(content) = content_viewport(viewport);
+  let Ok(visible) = fitted_page(viewport, content);
+  let area = Rectangle {
+    origin: Point {
+      x: f64::from(visible.at.x),
+      y: f64::from(toolbar::HEIGHT) + f64::from(visible.at.y),
+    },
+    size: Size {
+      width: f64::from(visible.size.width),
+      height: f64::from(visible.size.height),
+    },
+  };
+  let Ok(hit) = area.contains(at);
+
+  Ok(match hit {
+    Containment::Inside => Some(Point {
+      x: (at.x - area.origin.x) * f64::from(content.width) / area.size.width,
+      y: (at.y - area.origin.y) * f64::from(content.height) / area.size.height,
+    }),
+    Containment::Outside => None,
+  })
 }
 
 fn toolbar_point(at: Point<f64>) -> core::result::Result<Point<i32>, console_core_never::Never> {
@@ -2456,23 +2717,7 @@ impl PageFrame {
     frame: Frame,
     desktop_colors: ReaderColors,
   ) -> Result<(), Never> {
-    let result = match (&self.reader, &self.picture) {
-      (Reader::Open { mode, article }, _) => {
-        let colors = match mode {
-          Mode::Dark => crate::reader::DARK,
-          Mode::Desktop => desktop_colors,
-        };
-        article.paint(pixels, frame, colors)
-      }
-      (Reader::Hidden | Reader::Pending { .. }, Some(picture)) => {
-        let Ok(()) = paint_page(pixels, frame, picture, desktop_colors.0);
-        return Ok(());
-      }
-      (Reader::Hidden | Reader::Pending { .. }, None) => {
-        let Ok(background) = crate::reader::background(frame.points, crate::reader::DARK.0);
-        painting::onto(pixels, frame, &[background])
-      }
-    };
+    let result = self.paint_content(pixels, frame, desktop_colors);
 
     match result {
       Ok(()) => {}
@@ -2482,23 +2727,52 @@ impl PageFrame {
     Ok(())
   }
 
-  fn receive(&mut self, size: Size<u32>, descriptor: std::os::fd::OwnedFd) -> io::Result<()> {
+  fn paint_content(
+    &self,
+    pixels: &mut [u8],
+    frame: Frame,
+    desktop_colors: ReaderColors,
+  ) -> Result<(), painting::Cannot> {
+    match (&self.reader, &self.picture) {
+      (Reader::Open { mode, article }, _) => {
+        let Ok(colors) = mode.colors(desktop_colors);
+
+        article.paint(pixels, frame, colors)
+      }
+      (Reader::Hidden | Reader::Pending { .. }, Some(picture)) => {
+        paint_page(pixels, frame, picture, desktop_colors.0)
+      }
+      (Reader::Hidden | Reader::Pending { .. }, None) => {
+        let Ok(background) = crate::reader::background(frame.points, desktop_colors.0);
+        painting::onto(pixels, frame, &[background])
+      }
+    }
+  }
+
+  fn validated_layout(
+    size: Size<u32>,
+    descriptor: &std::os::fd::OwnedFd,
+  ) -> io::Result<FrameLayout> {
     let () = (size.width <= MAX_SIDE && size.height <= MAX_SIDE)
       .then_some(())
       .ok_or_else(|| invalid("oversized viewport frame"))?;
-
     let layout =
       FrameLayout::rgba(size).map_err(|_invalid_layout| invalid("invalid viewport frame"))?;
-    console_browser_renderer::LocalRenderer::run(validate(&descriptor, layout))?;
+    LocalRenderer::run(validate(descriptor, layout))?;
+    Ok(layout)
+  }
+
+  fn receive(&mut self, size: Size<u32>, descriptor: std::os::fd::OwnedFd) -> io::Result<()> {
+    let layout = Self::validated_layout(size, &descriptor)?;
     resize_pixels(&mut self.receiving, layout)?;
     File::from(descriptor).read_at(0, &mut self.receiving)?;
     let bytes = std::mem::take(&mut self.receiving);
     let Ok(picture) = Pixels::packed(size, bytes);
 
-    match self.picture.replace(picture) {
-      Some(previous) => self.receiving = previous.bytes,
-      None => {}
-    }
+    self.receiving = self
+      .picture
+      .replace(picture)
+      .map_or_else(Vec::new, |previous| previous.bytes);
 
     match self.reader {
       Reader::Open { .. } => {}
@@ -2506,6 +2780,29 @@ impl PageFrame {
     }
 
     Ok(())
+  }
+}
+
+impl PaintedToolbar {
+  fn patch(&self, surface: &mut Surface) -> Result<Visible, Box<dyn Error>> {
+    match self.changed.as_ref() {
+      Some(patch) => surface
+        .perform(Surface::draw_patch(patch))
+        .map_err(Into::into),
+      None => Ok(Visible::Yes),
+    }
+  }
+
+  fn changes(&self, pixels: &[u8]) -> Result<Option<Patch>, Box<dyn Error>> {
+    let Ok(changed) = Area::between(self.frame.device, &self.pixels, pixels);
+
+    match changed {
+      Some(area) => {
+        let patch = Patch::extract(self.frame.device, pixels, area)?;
+        Ok(Some(patch))
+      }
+      None => Ok(None),
+    }
   }
 }
 
@@ -2526,30 +2823,22 @@ impl ToolbarFrame {
     let mut pixels = std::mem::take(&mut self.spare);
     resize_pixels(&mut pixels, layout)?;
     toolbar.paint(&mut pixels, frame)?;
-    let changing = match self.visible.as_ref().filter(|prior| prior.frame == frame) {
-      Some(previous) => {
-        let Ok(area) = Area::between(frame.device, &previous.pixels, &pixels);
-        area
-      }
-      None => None,
-    };
-    let changed = match changing {
-      Some(area) => {
-        let patch = Patch::extract(frame.device, &pixels, area)?;
-        Some(patch)
-      }
-      None => None,
-    };
+    let area = self
+      .visible
+      .as_ref()
+      .reject(|prior| prior.frame != frame)
+      .map(|prior| prior.changes(&pixels))
+      .transpose()?;
+    let changed = area.flatten();
 
-    match self.visible.replace(PaintedToolbar {
-      frame,
-      pixels,
-      changed,
-    }) {
-      Some(previous) => self.spare = previous.pixels,
-      None => {}
-    }
-
+    self.spare = self
+      .visible
+      .replace(PaintedToolbar {
+        frame,
+        pixels,
+        changed,
+      })
+      .map_or_else(Vec::new, |previous| previous.pixels);
     self.redraw = Redraw::Current;
 
     Ok(())
@@ -2592,6 +2881,40 @@ struct PageLayout {
   bar_height: u32,
 }
 
+impl PageLayout {
+  fn new(entire: Size<u32>) -> Result<Self, Never> {
+    let bar_height = entire.height.min(toolbar::HEIGHT);
+    let viewport = Size {
+      width: entire.width.max(1),
+      height: entire.height.within_limits_subtract(bar_height).max(1),
+    };
+
+    Ok(Self {
+      viewport,
+      entire,
+      bar_height,
+    })
+  }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ViewportChange {
+  Unchanged,
+  Refit,
+  Resize(Size<u32>),
+}
+
+fn viewport_change(previous: Size<u32>, next: Size<u32>) -> Result<ViewportChange, Never> {
+  let Ok(before) = content_viewport(previous);
+  let Ok(after) = content_viewport(next);
+
+  Ok(match (previous == next, before == after) {
+    (true, _) => ViewportChange::Unchanged,
+    (false, true) => ViewportChange::Refit,
+    (false, false) => ViewportChange::Resize(after),
+  })
+}
+
 fn draw_page_layer(
   surface: &mut Surface,
   page: &PageFrame,
@@ -2624,80 +2947,73 @@ fn draw_page_layer(
   Ok(shown)
 }
 
-fn draw_combined(
-  surface: &mut Surface,
-  bar: &PaintedToolbar,
-  page: &PageFrame,
+struct CombinedFrame<'a> {
+  bar: &'a PaintedToolbar,
+  page: &'a PageFrame,
   layout: PageLayout,
-  desktop_colors: ReaderColors,
-  mut controls: (&mut Toolbar, &mut download_view::View),
-  file_picker: Option<&Picker>,
-) -> Result<(), Box<dyn Error>> {
-  surface.perform(Surface::draw_with(
-    &mut controls,
-    |(bar_controls, download_overlay), pixels, device, _| {
-      let Ok(rest) = fill_toolbar(pixels, bar);
-      let height = device.height.saturating_sub(bar.frame.device.height);
+  colors: ReaderColors,
+  toolbar: &'a mut Toolbar,
+  downloads: &'a mut download_view::View,
+  picker: Option<&'a Picker>,
+}
 
-      match (rest, height) {
-        (Some(page_pixels), 1..) => {
-          let frame = Frame {
-            points: layout.viewport,
-            device: Size {
-              width: device.width,
-              height,
-            },
-          };
+impl CombinedFrame<'_> {
+  fn draw(&mut self, surface: &mut Surface) -> Result<Visible, Box<dyn Error>> {
+    surface.perform(Surface::draw_with(self, |frame, pixels, device, _| {
+      frame.paint(pixels, device)
+    }))?;
+    Ok(Visible::Yes)
+  }
 
-          match (
-            file_picker,
-            matches!(
-              download_overlay.visibility(),
-              Ok(download_view::Visibility::Visible)
-            ),
-          ) {
-            (Some(picker), _) => {
-              let Ok((palette, font)) = bar_controls.style();
+  fn paint(&mut self, pixels: &mut [u8], device: Size<u32>) -> Result<(), Never> {
+    let Ok(rest) = fill_toolbar(pixels, self.bar);
+    let height = device
+      .height
+      .within_limits_subtract(self.bar.frame.device.height);
 
-              {
-                match picker.paint(page_pixels, frame, palette, font) {
-                  Err(fault) => {
-                    console_core_logging::error!("could not paint the upload chooser: {fault}");
-                  }
-                  ::core::result::Result::Ok(_) => {}
-                };
-              }
-            }
-            (None, true) => {
-              let Ok((palette, font)) = bar_controls.style();
-
-              {
-                match download_overlay.paint(page_pixels, frame, palette, font) {
-                  Err(fault) => {
-                    console_core_logging::error!("could not paint browser downloads: {fault}");
-                  }
-                  ::core::result::Result::Ok(_) => {}
-                };
-              }
-            }
-            (None, false) => {
-              let Ok(()) = page.paint(page_pixels, frame, desktop_colors);
-            }
-          }
-        }
-        (None, _) | (Some(_), 0) => {}
+    match (rest, height) {
+      (Some(page_pixels), 1..) => {
+        let frame = Frame {
+          points: self.layout.viewport,
+          device: Size {
+            width: device.width,
+            height,
+          },
+        };
+        let Ok(()) = self.paint_content(page_pixels, frame);
       }
+      (None, _) | (Some(_), 0) => {}
+    }
 
-      bar_controls.paint_settings(
-        pixels,
-        Frame {
-          points: layout.entire,
-          device,
-        },
-      )
-    },
-  ))?;
-  Ok(())
+    self.toolbar.paint_settings(
+      pixels,
+      Frame {
+        points: self.layout.entire,
+        device,
+      },
+    )
+  }
+
+  fn paint_content(&mut self, pixels: &mut [u8], frame: Frame) -> Result<(), Never> {
+    let Ok(visibility) = self.downloads.visibility();
+    let Ok((palette, font)) = self.toolbar.style();
+    let result = match (self.picker, visibility) {
+      (Some(picker), _) => picker.paint(pixels, frame, palette, font),
+      (None, download_view::Visibility::Visible) => {
+        self.downloads.paint(pixels, frame, palette, font)
+      }
+      (None, download_view::Visibility::Hidden) => {
+        return self.page.paint(pixels, frame, self.colors);
+      }
+    };
+
+    match result {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::error!("could not paint the browser overlay: {fault}"),
+    }
+
+    Ok(())
+  }
 }
 
 fn paint_page(
@@ -2705,34 +3021,20 @@ fn paint_page(
   frame: Frame,
   picture: &Pixels,
   background: console_core_color::Oklch,
-) -> Result<(), Never> {
+) -> Result<(), painting::Cannot> {
   let Ok(content) = picture.size();
   let Ok(visible) = fitted_page(frame.points, content);
 
   match TabUpdate::from(visible.size != frame.points) {
     TabUpdate::Modified => {
       let Ok(backdrop) = crate::reader::background(frame.points, background);
-
-      {
-        match painting::onto(pixels, frame, &[backdrop]) {
-          Err(fault) => {
-            console_core_logging::error!("could not paint browser background: {fault}");
-          }
-          ::core::result::Result::Ok(_) => {}
-        };
-      }
+      painting::onto(pixels, frame, &[backdrop])?;
     }
     TabUpdate::Unchanged => {}
   }
 
   let Ok(image) = Picture::rectangular(visible.at, visible.size, picture);
-
-  match painting::over_picture(pixels, frame, image, &[]) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::error!("could not paint browser page: {fault}"),
-  }
-
-  Ok(())
+  painting::over_picture(pixels, frame, image, &[])
 }
 
 fn content_viewport(available: Size<u32>) -> Result<Size<u32>, Never> {
@@ -2744,7 +3046,7 @@ fn content_viewport(available: Size<u32>) -> Result<Size<u32>, Never> {
       ::core::option::Option::None => 0,
     };
 
-    Ok(bounded.saturating_sub(remainder).max(STEP))
+    Ok(bounded.within_limits_subtract(remainder).max(STEP))
   }
 
   let Ok(width) = bucket::<{ VIEWPORT_BUCKET.width }>(available.width);
@@ -2765,488 +3067,17 @@ fn fitted_page(available: Size<u32>, content: Size<u32>) -> Result<Part, Never> 
     height: height.clamp(1, available.height.max(1)),
   };
   let Ok(x) = console_core_number_conversion::fitted(::core::primitive::u32::wrapping_div(
-    available.width.saturating_sub(size.width),
+    available.width.within_limits_subtract(size.width),
     2,
   ));
   let Ok(y) = console_core_number_conversion::fitted(::core::primitive::u32::wrapping_div(
-    available.height.saturating_sub(size.height),
+    available.height.within_limits_subtract(size.height),
     2,
   ));
   Ok(Part {
     at: Point { x, y },
     size,
   })
-}
-
-enum CheckProgress {
-  Pending,
-  Complete,
-}
-
-enum DownloadCheck {
-  Render,
-  Link(String),
-  Address(String),
-  Catalog,
-  Trashing {
-    removed: downloads::Id,
-    kept: downloads::Id,
-  },
-}
-
-struct CheckedDownloads {
-  first: downloads::Id,
-  second: downloads::Id,
-  paths: [PathBuf; 2],
-}
-
-fn open_download(view: &mut download_view::View) -> io::Result<downloads::Id> {
-  let Ok(_focused) = view.key(Keysym::Down, 0);
-  let Ok(action) = view.key(Keysym::Return, 0);
-
-  match action {
-    download_view::Action::Open(id) => Ok(id),
-    download_view::Action::Handled
-    | download_view::Action::Dismiss
-    | download_view::Action::Refresh
-    | download_view::Action::Folder
-    | download_view::Action::File { .. } => {
-      Err(invalid("download catalog did not open the focused file"))
-    }
-  }
-}
-
-fn checked_downloads(browser: &mut Browser) -> io::Result<CheckedDownloads> {
-  for character in "report 127.0.0.1".chars() {
-    let Ok(key) = Keysym::from_char(character);
-    let Ok(press) = KeyPress::unmodified(key);
-    browser.keyboard(press)?;
-  }
-
-  let view = &mut browser.download_view;
-  let Ok(count) = view.count();
-
-  match count {
-    2 => {}
-    _ => {
-      return Err(invalid(
-        "catalog search did not find both fixture downloads",
-      ));
-    }
-  }
-
-  let first = open_download(view)?;
-  let second = open_download(view)?;
-
-  let () = (first != second)
-    .then_some(())
-    .ok_or_else(|| invalid("download catalog did not resolve separate files by ID"))?;
-
-  let first_path = view.file(&first)?;
-  let second_path = view.file(&second)?;
-  let expected = first_path.file_name() == Some(std::ffi::OsStr::new("report.txt"))
-    && second_path.file_name() == first_path.file_name();
-
-  let () = (expected)
-    .then_some(())
-    .ok_or_else(|| invalid("catalog did not open the expected fixture paths"))?;
-
-  let Ok(_menu) = view.key(Keysym::Right, 0);
-  let Ok(reveal) = view.key(Keysym::Return, 0);
-  let correct = matches!(reveal, download_view::Action::File { id, action: FileAction::Reveal } if id == second);
-
-  let () = (correct)
-    .then_some(())
-    .ok_or_else(|| invalid("Reveal in Folder did not select the focused ID"))?;
-
-  println!("The native download catalog found and resolved both IDs.");
-  Ok(CheckedDownloads {
-    first,
-    second,
-    paths: [first_path, second_path],
-  })
-}
-
-impl DownloadCheck {
-  fn begin(&mut self, browser: &mut Browser) -> io::Result<()> {
-    let page = browser.active.address.clone();
-    browser.pointer({
-      let Ok(explicit_value) = page_press(browser.viewport, Point { x: 40, y: 96 });
-      explicit_value
-    })?;
-    *self = Self::Link(page);
-    Ok(())
-  }
-
-  fn advance(
-    &mut self,
-    browser: &mut Browser,
-    trash_root: Option<&Path>,
-  ) -> io::Result<CheckProgress> {
-    match self {
-      Self::Catalog => return self.catalog(browser, trash_root),
-      Self::Trashing { removed, kept } => {
-        let view = &browser.download_view;
-
-        match (view.file_busy(), view.availability()) {
-          (Ok(FileProgress::Idle), Ok(download_view::Availability::Ready)) => {}
-          (Ok(FileProgress::Working), _) | (_, Ok(download_view::Availability::Pending)) => {
-            return Ok(CheckProgress::Pending);
-          }
-        }
-
-        let Ok(count) = view.count();
-        let consistent = match count {
-          1 => {
-            matches!(view.file(removed), Err(_removed)) && matches!(view.file(kept), Ok(_kept))
-          }
-          _wrong_count => false,
-        };
-
-        let () = consistent.then_some(()).ok_or_else(|| {
-          invalid("moving one fixture download to Trash affected the wrong IDs")
-        })?;
-
-        return Self::verify_icon(browser);
-      }
-      Self::Render | Self::Link(_) | Self::Address(_) => {}
-    }
-
-    match browser.download_notice.as_ref() {
-      Some(DownloadNotice {
-        state: DownloadState::Failed,
-        name,
-        ..
-      }) => {
-        return Err(io::Error::other(format!("fixture download failed: {name}")));
-      }
-      Some(DownloadNotice {
-        state: DownloadState::Saved,
-        name,
-        ..
-      }) => match name.as_str() {
-        "report.txt" => {}
-        _ => return Ok(CheckProgress::Pending),
-      },
-      Some(DownloadNotice {
-        state: DownloadState::Started,
-        ..
-      })
-      | None => {
-        return Ok(CheckProgress::Pending);
-      }
-    }
-
-    match self {
-      Self::Link(page) => {
-        let host = page
-          .strip_suffix("/page")
-          .ok_or_else(|| invalid("unexpected fixture URL"))?;
-        browser.download_notice = None;
-        browser.open(&format!("{host}/download/second"))?;
-        *self = Self::Address(std::mem::take(page));
-      }
-      Self::Address(page) => {
-        match (
-          page.as_str().cmp(browser.active.address.as_str()),
-          browser.active.loading,
-        ) {
-          (std::cmp::Ordering::Equal, PageLoad::Ready) => {
-            let Ok(press) = KeyPress::with_modifiers(Keysym::j, KeyPress::CONTROL);
-            browser.keyboard(press)?;
-            *self = Self::Catalog;
-          }
-          (std::cmp::Ordering::Equal, PageLoad::Loading)
-          | (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _) => {}
-        }
-      }
-      Self::Render | Self::Catalog | Self::Trashing { .. } => {}
-    }
-
-    Ok(CheckProgress::Pending)
-  }
-
-  fn catalog(
-    &mut self,
-    browser: &mut Browser,
-    trash_root: Option<&Path>,
-  ) -> io::Result<CheckProgress> {
-    let () = matches!(
-      browser.download_view.visibility(),
-      Ok(download_view::Visibility::Visible)
-    )
-    .then_some(())
-    .ok_or_else(|| invalid("Ctrl+J did not open the download catalog"))?;
-
-    match browser.download_view.availability() {
-      Ok(download_view::Availability::Pending) => {
-        return Ok(CheckProgress::Pending);
-      }
-      Ok(download_view::Availability::Ready) => {}
-    }
-
-    let CheckedDownloads {
-      first,
-      second,
-      paths,
-    } = checked_downloads(browser)?;
-
-    let root = match trash_root {
-      Some(path) => path,
-      None => return Self::verify_icon(browser),
-    };
-
-    for path in paths {
-      let () = (path.parent().and_then(Path::parent) == Some(root))
-        .then_some(())
-        .ok_or_else(|| invalid("trash check needs paths in its private fixture"))?;
-    }
-
-    let view = &mut browser.download_view;
-    let Ok(_menu) = view.key(Keysym::Right, 0);
-    let Ok(_select) = view.key(Keysym::Down, 0);
-    let Ok(trash) = view.key(Keysym::Return, 0);
-
-    let () = matches!(&trash, download_view::Action::File { id, action: FileAction::Trash } if id == &second).then_some(()).ok_or_else(|| invalid("Move to Trash did not select the focused ID"))?;
-
-    browser.download_action(trash)?;
-
-    let () = matches!(browser.download_view.file_busy(), Ok(FileProgress::Working))
-      .then_some(())
-      .ok_or_else(|| invalid("the catalog did not queue Move to Trash"))?;
-
-    *self = Self::Trashing {
-      removed: second,
-      kept: first,
-    };
-    Ok(CheckProgress::Pending)
-  }
-
-  fn verify_icon(browser: &mut Browser) -> io::Result<CheckProgress> {
-    let icon = (f64::from(browser.viewport.width.saturating_sub(27)), 64.0);
-    browser.pointer(PointerEvent::Down { at: icon })?;
-
-    let () = matches!(
-      browser.download_view.visibility(),
-      Ok(download_view::Visibility::Hidden)
-    )
-    .then_some(())
-    .ok_or_else(|| invalid("the download icon did not close the catalog"))?;
-
-    browser.pointer(PointerEvent::Down { at: icon })?;
-
-    let () = matches!(
-      browser.download_view.visibility(),
-      Ok(download_view::Visibility::Visible)
-    )
-    .then_some(())
-    .ok_or_else(|| invalid("the download icon did not open the catalog"))?;
-
-    Ok(CheckProgress::Complete)
-  }
-}
-
-enum WebKitCheck {
-  Page,
-  Click,
-  Text,
-  Scroll,
-}
-
-impl WebKitCheck {
-  fn advance(&mut self, browser: &mut Browser) -> io::Result<CheckProgress> {
-    match (&self, browser.active.title.as_str()) {
-      (Self::Page, "Console browser test") => {
-        browser.pointer({
-          let Ok(explicit_value) = page_press(browser.viewport, Point { x: 40, y: 40 });
-          explicit_value
-        })?;
-        *self = Self::Click;
-      }
-      (Self::Click, "Console browser input focused") => {
-        LocalRenderer::run(browser.request(Request::Text("z".to_owned())))?;
-        *self = Self::Text;
-      }
-      (Self::Text, "Console browser input typed") => {
-        browser.pointer(PointerEvent::Scrolled { by: 120.0 })?;
-        *self = Self::Scroll;
-      }
-      (Self::Scroll, "Console browser scrolled down") => return Ok(CheckProgress::Complete),
-      _ => {}
-    }
-
-    Ok(CheckProgress::Pending)
-  }
-}
-
-#[must_use]
-fn page_press(
-  viewport: Size<u32>,
-  at: Point<u32>,
-) -> core::result::Result<PointerEvent, console_core_never::Never> {
-  let Ok(content) = content_viewport(viewport);
-  let Ok(visible) = fitted_page(viewport, content);
-
-  Ok(PointerEvent::Down {
-    at: (
-      f64::from(visible.at.x)
-        + f64::from(at.x) * f64::from(visible.size.width) / f64::from(content.width),
-      f64::from(toolbar::HEIGHT)
-        + f64::from(visible.at.y)
-        + f64::from(at.y) * f64::from(visible.size.height) / f64::from(content.height),
-    ),
-  })
-}
-
-struct SmokeCheck {
-  engine: Renderer,
-  deadline: Instant,
-  completed: u32,
-  webkit: WebKitCheck,
-  downloads: DownloadCheck,
-  trash_root: Option<PathBuf>,
-}
-
-struct SmokeConfiguration {
-  duration: Duration,
-  trash_root: Option<PathBuf>,
-}
-
-impl SmokeConfiguration {
-  #[must_use = "this effect does nothing until it is run"]
-  fn read<Dependency: Locations>(engine: Renderer) -> impl Effect<Self, Never, Dependency> {
-    move |locations: &mut Dependency| {
-      let default = match engine {
-        Renderer::WebKit => 100,
-        Renderer::Chromium | Renderer::Servo => 40,
-      };
-      let Ok(timeout) = locations.variable_text("CONSOLE_BROWSER_CHECK_TIMEOUT");
-      let seconds = match timeout {
-        Some(text) => match text.parse::<u64>() {
-          Ok(seconds) => seconds,
-          Err(fault) => {
-            console_core_logging::debug!("invalid browser check timeout {text:?}: {fault}");
-
-            default
-          }
-        },
-        None => default,
-      };
-      let Ok(trash) = locations.variable("CONSOLE_BROWSER_CHECK_TRASH_ROOT");
-
-      Ok(Self {
-        duration: Duration::from_secs(seconds),
-        trash_root: trash.map(PathBuf::from),
-      })
-    }
-  }
-}
-
-impl SmokeCheck {
-  fn new(engine: Renderer, now: Instant, configuration: SmokeConfiguration) -> io::Result<Self> {
-    let SmokeConfiguration {
-      duration,
-      trash_root,
-    } = configuration;
-    let deadline = now
-      .checked_add(duration)
-      .ok_or_else(|| io::Error::other("browser check deadline is too far away"))?;
-
-    Ok(Self {
-      engine,
-      deadline,
-      completed: 0,
-      webkit: WebKitCheck::Page,
-      downloads: DownloadCheck::Render,
-      trash_root,
-    })
-  }
-
-  fn advance(&mut self, browser: &mut Browser) -> io::Result<CheckProgress> {
-    let _worker = browser
-      .active
-      .worker
-      .as_ref()
-      .ok_or_else(|| io::Error::other(browser.active.title.clone()))?;
-
-    match self.downloads {
-      DownloadCheck::Render => {}
-      DownloadCheck::Link(_)
-      | DownloadCheck::Address(_)
-      | DownloadCheck::Catalog
-      | DownloadCheck::Trashing { .. } => {
-        return self.downloads.advance(browser, self.trash_root.as_deref());
-      }
-    }
-
-    let Ok(first_pixel) = browser.first_pixel();
-    let rendered = matches!(
-      (browser.active.loading, first_pixel),
-      (PageLoad::Ready, Some([12, 34, 56, 255]))
-    );
-
-    match CheckFrame::from(rendered) {
-      CheckFrame::Rendered => {}
-      CheckFrame::Pending => return Ok(CheckProgress::Pending),
-    }
-
-    let progress = match (self.engine, browser.active.renderer) {
-      (Renderer::WebKit, Renderer::WebKit) => self.webkit.advance(browser)?,
-      _ => match browser.active.title.as_str() {
-        "Console browser test" => CheckProgress::Complete,
-        _ => CheckProgress::Pending,
-      },
-    };
-
-    match progress {
-      CheckProgress::Pending => return Ok(CheckProgress::Pending),
-      CheckProgress::Complete => {}
-    }
-
-    println!(
-      "{} rendered HTML, CSS and JavaScript in the Console window",
-      browser.active.renderer
-    );
-    self.completed = self.completed.saturating_add(1);
-
-    match (self.engine, self.completed) {
-      (_, 1) => browser.switch(self.engine)?,
-      (Renderer::WebKit, 2) => {
-        println!("WebKit handled a click, text input and scrolling down");
-        browser.switch(Renderer::Chromium)?;
-      }
-      (Renderer::Servo, 2) => browser.switch(Renderer::Chromium)?,
-      (Renderer::Chromium, 2) | (Renderer::WebKit | Renderer::Servo, 3) => {
-        let address = browser.active.address.clone();
-        browser.default_engine = Renderer::Chromium;
-        browser.new_tab()?;
-        browser.open(&address)?;
-      }
-      _ => self.downloads.begin(browser)?,
-    }
-
-    Ok(CheckProgress::Pending)
-  }
-
-  fn remaining(&self, browser: &Browser, now: Instant) -> io::Result<Duration> {
-    let remaining = self.deadline.saturating_duration_since(now);
-
-    match remaining {
-      Duration::ZERO => {
-        let Ok(first) = browser.first_pixel();
-
-        Err(io::Error::other(format!(
-          "{} check timed out after {} completed loads. Current title {:?}, pending load {}, first pixel {:?}",
-          browser.active.renderer,
-          self.completed,
-          browser.active.title,
-          browser.active.loading == PageLoad::Loading,
-          first
-        )))
-      }
-      _ => Ok(remaining),
-    }
-  }
 }
 
 impl Browser {
@@ -3280,10 +3111,21 @@ impl Browser {
 
   fn read_input(&mut self) -> io::Result<Closed> {
     let Ok(presses) = self.surface.physical_key_presses();
-    let Ok(pointers) = self.surface.pointer_events();
+    let closed = self.dispatch_inputs(presses, Self::physical_keyboard)?;
 
-    for press in presses {
-      let closed = self.physical_keyboard(press)?;
+    match closed {
+      Closed::Yes => Ok(Closed::Yes),
+      Closed::No => self.read_text_and_pointers(),
+    }
+  }
+
+  fn dispatch_inputs<Input>(
+    &mut self,
+    events: Vec<Input>,
+    handle: fn(&mut Self, Input) -> io::Result<Closed>,
+  ) -> io::Result<Closed> {
+    for input in events {
+      let closed = handle(self, input)?;
 
       match closed {
         Closed::Yes => return Ok(Closed::Yes),
@@ -3291,6 +3133,10 @@ impl Browser {
       }
     }
 
+    Ok(Closed::No)
+  }
+
+  fn read_text_and_pointers(&mut self) -> io::Result<Closed> {
     let Ok(changes) = self.surface.text_input_changes();
 
     for change in changes {
@@ -3298,15 +3144,19 @@ impl Browser {
       let Ok(()) = self.dirty_toolbar();
     }
 
-    for pointer in pointers {
-      let closed = self.pointer(pointer)?;
+    let Ok(pointers) = self.surface.pointer_events();
+    let closed = self.dispatch_inputs(pointers, Self::pointer)?;
 
-      match closed {
-        Closed::Yes => return Ok(Closed::Yes),
-        Closed::No => {}
+    match closed {
+      Closed::Yes => Ok(Closed::Yes),
+      Closed::No => {
+        let Ok(()) = self.context_menu();
+        Ok(Closed::No)
       }
     }
+  }
 
+  fn context_menu(&mut self) -> Result<(), Never> {
     let Ok(context) = self.surface.context_presses();
     let Ok(logical) = self.surface.logical();
 
@@ -3329,7 +3179,7 @@ impl Browser {
       _ => {}
     }
 
-    Ok(Closed::No)
+    Ok(())
   }
 }
 
@@ -3338,86 +3188,120 @@ enum WaitPlan {
   Waiting(Option<Duration>),
 }
 
+enum BrowserRun {
+  Interactive(Option<SessionWriter>),
+  SmokeTest(SmokeCheck),
+}
+
+impl BrowserRun {
+  fn start(
+    programs: &RendererPrograms,
+    test: Option<Renderer>,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> io::Result<Self> {
+    match test {
+      Some(engine) => {
+        let Ok(now) = clock.now();
+        let Ok(configuration) = LocalPlaces::run(SmokeConfiguration::read(engine));
+        SmokeCheck::new(engine, now, configuration).map(Self::SmokeTest)
+      }
+      None => {
+        let Ok(session) = Self::session(programs);
+        Ok(Self::Interactive(session))
+      }
+    }
+  }
+
+  fn session(programs: &RendererPrograms) -> Result<Option<SessionWriter>, Never> {
+    let started =
+      SessionWriter::start(programs, LocalSessions).run(&mut console_concurrency::HostWorkers);
+
+    Ok(match started {
+      Ok(writer) => Some(writer),
+      Err(fault) => {
+        console_core_logging::warn!(
+          "console-application-browser: starting the session writer: {fault}"
+        );
+        None
+      }
+    })
+  }
+
+  fn close(self) -> Result<(), Never> {
+    match self {
+      Self::Interactive(Some(writer)) => console_concurrency::HostWorkers::run(writer.close()),
+      Self::Interactive(None) | Self::SmokeTest(_) => Ok(()),
+    }
+  }
+}
+
 struct WindowRun<'clock> {
   clock: &'clock dyn MonotonicClock<Instant = Instant>,
   browser: Browser,
-  check: Option<SmokeCheck>,
+  mode: BrowserRun,
   closed: Closed,
-  session: Option<SessionWriter>,
 }
 
 impl WindowRun<'_> {
   fn run(mut self) -> Result<(), Box<dyn Error>> {
     let result = self.try_for_each(|step| step);
     let Ok(()) = self.browser.surface.perform(Surface::hide());
-    let Self {
-      browser, session, ..
-    } = self;
+    let Self { browser, mode, .. } = self;
     drop(browser);
-
-    match session {
-      Some(writer) => {
-        let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
-      }
-      None => {}
-    }
-
+    let Ok(()) = mode.close();
     result
   }
 
   fn step(&mut self) -> Result<Closed, Box<dyn Error>> {
     let Ok(closed) = self.browser.surface.closed();
 
-    match (closed, self.check.as_ref()) {
-      (Closed::Yes, Some(_)) => {
-        return Err(Box::from(io::Error::other(
-          "the browser window closed before its check finished",
-        )));
-      }
-      (Closed::Yes, None) => return Ok(Closed::Yes),
-      (Closed::No, _) => {}
+    match (closed, &self.mode) {
+      (Closed::Yes, BrowserRun::SmokeTest(_)) => Err(Box::from(io::Error::other(
+        "the browser window closed before its check finished",
+      ))),
+      (Closed::Yes, BrowserRun::Interactive(_)) => Ok(Closed::Yes),
+      (Closed::No, _) => self.update(),
     }
+  }
 
+  fn update(&mut self) -> Result<Closed, Box<dyn Error>> {
     let Ok(()) = self.browser.receive();
     let Ok(()) = self.browser.receive_downloads();
-
-    match BrowserRun::from(self.check.is_some()) {
-      BrowserRun::SmokeTest => {
+    let input = match self.mode {
+      BrowserRun::SmokeTest(_) => {
         let Ok(_) = self.browser.surface.key_presses();
         let Ok(_) = self.browser.surface.pointer_events();
+        Closed::No
       }
-      BrowserRun::Interactive => {
-        let input = self.browser.read_input()?;
+      BrowserRun::Interactive(_) => self.browser.read_input()?,
+    };
 
-        match input {
-          Closed::Yes => return Ok(Closed::Yes),
-          Closed::No => {}
-        }
-      }
+    match input {
+      Closed::Yes => Ok(Closed::Yes),
+      Closed::No => self.present(),
     }
+  }
 
+  fn present(&mut self) -> Result<Closed, Box<dyn Error>> {
     let Ok(()) = self.remember();
     self.browser.refresh()?;
     let plan = self.wait_plan()?;
-    let remaining = match plan {
-      WaitPlan::Finished => return Ok(Closed::Yes),
-      WaitPlan::Waiting(remaining) => remaining,
-    };
 
+    match plan {
+      WaitPlan::Finished => Ok(Closed::Yes),
+      WaitPlan::Waiting(remaining) => self.wait(remaining),
+    }
+  }
+
+  fn wait(&mut self, remaining: Option<Duration>) -> Result<Closed, Box<dyn Error>> {
     let channels: Vec<_> = std::iter::once(&self.browser.active)
       .chain(&self.browser.background)
-      .filter_map(|tab| tab.worker.as_ref().map(|worker| worker.channel.as_fd()))
-      .chain(
-        self
-          .browser
-          .download_scanner
-          .iter()
-          .flat_map(|explicit_argument_0| {
-            let Ok(descriptors) = Scanner::descriptors(explicit_argument_0);
+      .flat_map(|tab| tab.worker.as_ref().map(|worker| worker.channel.as_fd()))
+      .chain(self.browser.download_scanner.iter().flat_map(|scanner| {
+        let Ok(descriptors) = scanner.descriptors();
 
-            descriptors
-          }),
-      )
+        descriptors
+      }))
       .collect();
     self
       .browser
@@ -3428,16 +3312,16 @@ impl WindowRun<'_> {
   }
 
   fn remember(&mut self) -> Result<(), Never> {
-    let writer = match &mut self.session {
-      Some(writer) => writer,
-      None => return Ok(()),
+    let writer = match &mut self.mode {
+      BrowserRun::Interactive(Some(writer)) => writer,
+      BrowserRun::Interactive(None) | BrowserRun::SmokeTest(_) => return Ok(()),
     };
 
     match SessionWriter::remember(&self.browser).run(writer) {
       Ok(()) => {}
       Err(_stopped) => {
         console_core_logging::warn!("console-application-browser: session writer stopped");
-        self.session = None;
+        self.mode = BrowserRun::Interactive(None);
       }
     }
 
@@ -3445,21 +3329,20 @@ impl WindowRun<'_> {
   }
 
   fn wait_plan(&mut self) -> io::Result<WaitPlan> {
-    match self.check.as_mut() {
-      Some(check) => {
-        let progress = check.advance(&mut self.browser)?;
+    let check = match &mut self.mode {
+      BrowserRun::SmokeTest(check) => check,
+      BrowserRun::Interactive(_) => return Ok(WaitPlan::Waiting(None)),
+    };
+    let progress = check.advance(&mut self.browser)?;
 
-        match progress {
-          CheckProgress::Complete => Ok(WaitPlan::Finished),
-          CheckProgress::Pending => {
-            let Ok(now) = self.clock.now();
-            let duration = check.remaining(&self.browser, now)?;
-
-            Ok(WaitPlan::Waiting(Some(duration)))
-          }
-        }
+    match progress {
+      CheckProgress::Complete => Ok(WaitPlan::Finished),
+      CheckProgress::Pending => {
+        let Ok(now) = self.clock.now();
+        check
+          .remaining(&self.browser, now)
+          .map(|duration| WaitPlan::Waiting(Some(duration)))
       }
-      None => Ok(WaitPlan::Waiting(None)),
     }
   }
 }
@@ -3489,73 +3372,50 @@ impl Iterator for WindowRun<'_> {
   }
 }
 
-fn show(
-  mut browser: Browser,
-  test: Option<Renderer>,
-  retry_with: &'static [Renderer],
-  clock: &impl MonotonicClock<Instant = Instant>,
-) -> Result<(), Box<dyn Error>> {
-  let initial = browser.active.renderer;
-  let launched = EngineStart::open(
-    &engine_start::Launch {
-      first: initial,
-      retry_with,
-    },
-    &mut browser,
-    |window, effect| {
-      match effect.previous_failure {
-        Some((previous, fault)) => {
-          let renderer = effect.renderer;
-          console_core_logging::warn!("could not start {previous}, opening {renderer}: {fault}");
-        }
-        None => {}
-      }
+fn launch_engine(browser: &mut Browser, retry_with: Vec<Renderer>) -> io::Result<()> {
+  let first = browser.active.renderer;
+  let launch = engine_start::Launch { first, retry_with };
+  let launched = EngineStart::open(&launch, browser, try_engine)?;
 
-      window.switch(effect.renderer)
-    },
-  )?;
-
-  match RendererChoice::from(launched != initial) {
+  match RendererChoice::from(launched != first) {
     RendererChoice::Modified => browser.default_engine = launched,
     RendererChoice::Unchanged => {}
   }
 
-  let check = match test {
-    Some(engine) => {
-      let Ok(now) = clock.now();
-      let Ok(configuration) = LocalPlaces::run(SmokeConfiguration::read(engine));
-      let started = SmokeCheck::new(engine, now, configuration)?;
+  Ok(())
+}
 
-      Some(started)
+fn try_engine(window: &mut Browser, effect: engine_start::Start) -> io::Result<()> {
+  let renderer = effect.renderer;
+
+  match effect.previous_failure {
+    Some((previous, fault)) => {
+      console_core_logging::warn!("could not start {previous}, opening {renderer}: {fault}");
     }
-    None => None,
-  };
+    None => {}
+  }
 
-  let session = match BrowserRun::from(test.is_some()) {
-    BrowserRun::SmokeTest => None,
-    BrowserRun::Interactive => match SessionWriter::start(&browser.programs, LocalSessions)
-      .run(&mut console_concurrency::HostWorkers)
-    {
-      Ok(writer) => Some(writer),
-      Err(fault) => {
-        console_core_logging::warn!(
-          "console-application-browser: starting the session writer: {fault}"
-        );
+  window.switch(renderer)
+}
 
-        None
-      }
-    },
-  };
+fn show(
+  mut browser: Browser,
+  test: Option<Renderer>,
+  retry_with: Vec<Renderer>,
+  clock: &impl MonotonicClock<Instant = Instant>,
+) -> Result<(), Box<dyn Error>> {
+  launch_engine(&mut browser, retry_with)?;
+  let mode = BrowserRun::start(&browser.programs, test, clock)?;
   WindowRun {
     clock,
     browser,
-    check,
+    mode,
     closed: Closed::No,
-    session,
   }
   .run()
 }
 
+#[derive(Clone, Copy)]
 struct RendererOverrides<'a> {
   chromium: Option<&'a str>,
   servo: Option<&'a str>,
@@ -3568,10 +3428,96 @@ enum WorkerPaths {
   Restored,
 }
 
+enum WorkerDirectory {
+  Packaged(PathBuf),
+  System(PathBuf),
+}
+
+impl WorkerDirectory {
+  fn locate(locations: &impl WorkerLocations) -> io::Result<Self> {
+    let executable = locations.current_executable()?;
+    let directory = executable
+      .parent()
+      .ok_or_else(|| io::Error::other("missing browser directory"))?;
+    match directory.strip_prefix("/usr/local") {
+      Ok(relative) if relative == Path::new("bin") => {
+        let Ok(home) = locations.home();
+        let selected = home
+          .map(|path| path.join(".local/state/console-setup/browser-engines/bin"))
+          .reject(|path| !locations.metadata(path).is_ok_and(|entry| entry.is_dir()));
+        Ok(match selected {
+          Some(path) => Self::Packaged(path),
+          None => Self::System(directory.to_owned()),
+        })
+      }
+      _ => Ok(Self::Packaged(directory.to_owned())),
+    }
+  }
+
+  fn worker(
+    &self,
+    renderer: Renderer,
+    locations: &impl WorkerLocations,
+  ) -> Result<Option<PathBuf>, Never> {
+    let directory = match (self, renderer) {
+      (Self::System(path), Renderer::Chromium) => {
+        let Ok(browser) = console_core_external_programs::Program::Chromium.name();
+        let Ok(installed) = available_worker(Path::new("/usr/bin").join(browser), locations);
+        installed.map(|_| path)
+      }
+      (Self::System(path), Renderer::Servo | Renderer::WebKit)
+      | (Self::Packaged(path), _) => Some(path),
+    };
+    let Ok(name) = renderer.worker_name();
+    Ok(directory.and_then(|path| {
+      let Ok(found) = available_worker(path.join(name), locations);
+      found
+    }))
+  }
+}
+
+impl WorkerPaths {
+  fn find(
+    self,
+    requested: Option<&str>,
+    renderer: Renderer,
+    directory: &WorkerDirectory,
+    locations: &impl WorkerLocations,
+  ) -> Result<Option<PathBuf>, Never> {
+    let worker = match (self, requested) {
+      (Self::Requested, Some(path)) => Some(PathBuf::from(path)),
+      (Self::Restored, Some(path)) => {
+        let Ok(existing) = available_worker(PathBuf::from(path), locations);
+        existing
+      }
+      (_, None) => None,
+    };
+
+    Ok(
+      worker
+        .or_else(|| {
+          let Ok(staged) = locations.staged_worker(renderer);
+          staged.and_then(|path| {
+            let Ok(found) = available_worker(path, locations);
+            found
+          })
+        })
+        .or_else(|| {
+          let Ok(nearby) = directory.worker(renderer, locations);
+          nearby
+        }),
+    )
+  }
+}
+
 trait WorkerLocations: Sync {
   fn current_executable(&self) -> io::Result<PathBuf>;
 
-  fn staged_servo_worker(&self) -> Result<Option<PathBuf>, Never>;
+  fn home(&self) -> Result<Option<PathBuf>, Never>;
+
+  fn absolute(&self, worker: &Path) -> io::Result<PathBuf>;
+
+  fn staged_worker(&self, renderer: Renderer) -> Result<Option<PathBuf>, Never>;
 
   fn metadata(&self, at: &Path) -> io::Result<std::fs::Metadata>;
 }
@@ -3579,12 +3525,25 @@ trait WorkerLocations: Sync {
 struct LocalWorkerLocations;
 
 impl WorkerLocations for LocalWorkerLocations {
+  fn home(&self) -> Result<Option<PathBuf>, Never> {
+    LocalPlaces::run(console_core_places::home())
+  }
+
   fn current_executable(&self) -> io::Result<PathBuf> {
     LocalInternalPrograms.current_executable()
   }
 
-  fn staged_servo_worker(&self) -> Result<Option<PathBuf>, Never> {
-    let Ok(path) = LocalPlaces.variable("CONSOLE_BROWSER_SERVO_WORKER");
+  fn absolute(&self, worker: &Path) -> io::Result<PathBuf> {
+    LocalPrograms.absolute(worker)
+  }
+
+  fn staged_worker(&self, renderer: Renderer) -> Result<Option<PathBuf>, Never> {
+    let variable = match renderer {
+      Renderer::Chromium => "CONSOLE_BROWSER_CHROMIUM_WORKER",
+      Renderer::Servo => "CONSOLE_BROWSER_SERVO_WORKER",
+      Renderer::WebKit => "CONSOLE_BROWSER_WEBKIT_WORKER",
+    };
+    let Ok(path) = LocalPlaces.variable(variable);
     Ok(path.map(PathBuf::from))
   }
 
@@ -3607,47 +3566,23 @@ impl RendererPrograms {
     paths: WorkerPaths,
     locations: &impl WorkerLocations,
   ) -> io::Result<Self> {
-    let executable = locations.current_executable()?;
-    let Ok(staged_servo) = locations.staged_servo_worker();
+    let directory = WorkerDirectory::locate(locations)?;
     let candidates = [
-      (
-        overrides.chromium,
-        "console-browser-renderer-chromium",
-        None,
-      ),
-      (
-        overrides.servo,
-        "console-browser-renderer-servo",
-        staged_servo.as_deref(),
-      ),
-      (overrides.webkit, "console-browser-renderer-webkit", None),
+      (overrides.chromium, Renderer::Chromium),
+      (overrides.servo, Renderer::Servo),
+      (overrides.webkit, Renderer::WebKit),
     ];
     let discovered =
-      console_concurrency::map_with_threads(3, &candidates, |&(requested, name, staged)| {
-        let worker = match (paths, requested) {
-          (WorkerPaths::Requested, Some(path)) => Some(PathBuf::from(path)),
-          (WorkerPaths::Restored, Some(path)) => {
-            let Ok(existing) = available_worker(PathBuf::from(path), locations);
-
-            existing
-          }
-          (_, None) => None,
-        };
-
-        worker
-          .or_else(|| {
-            staged.and_then(|path| {
-              let Ok(found) = available_worker(path.to_owned(), locations);
-              found
-            })
-          })
-          .or_else(|| {
-            let Ok(nearby) = available_worker(executable.with_file_name(name), locations);
-            nearby
-          })
+      console_concurrency::map_with_threads(3, &candidates, |&(requested, renderer)| {
+        let Ok(found) = paths.find(requested, renderer, &directory, locations);
+        found
+          .as_deref()
+          .map(|worker| locations.absolute(worker))
+          .transpose()
       })
       .map_err(|_worker_panicked| io::Error::other("browser worker discovery failed"))?;
-    let [chromium, servo, webkit] = <[Option<PathBuf>; 3]>::try_from(discovered)
+    let resolved = discovered.into_iter().collect::<io::Result<Vec<_>>>()?;
+    let [chromium, servo, webkit] = <[Option<PathBuf>; 3]>::try_from(resolved)
       .map_err(|_| io::Error::other("incomplete browser worker discovery"))?;
 
     Ok(Self {
@@ -3671,6 +3606,7 @@ impl RendererPrograms {
 
 struct BrowserLaunch<'a> {
   address: String,
+  mode: Browsing,
   restored: Option<crate::session::Window>,
   engine: Option<&'a str>,
   test: Option<Renderer>,
@@ -3690,14 +3626,14 @@ impl OpenTabs {
     default_engine: Renderer,
   ) -> io::Result<Self> {
     let Ok(next_tab) =
-      console_core_number_conversion::fitted::<_, u32>(window.tabs.len().saturating_add(1));
+      console_core_number_conversion::fitted::<_, u32>(window.tabs.len().within_limits_add(1));
     let mut background = Vec::new();
     let mut selected = None;
 
     for (position, (tab, id)) in (0u64..).zip(window.tabs.into_iter().zip(1..)) {
       let Ok(program) = programs.path(tab.renderer);
       let renderer = program.map_or(default_engine, |_| tab.renderer);
-      let Ok(restored) = Tab::new(id, renderer, tab.address);
+      let Ok(restored) = Tab::new(id, Browsing::Standard, renderer, tab.address);
 
       match position.cmp(&window.active) {
         std::cmp::Ordering::Equal => selected = Some(restored),
@@ -3713,8 +3649,10 @@ impl OpenTabs {
     })
   }
 
-  fn single(address: String, renderer: Renderer) -> Result<Self, Never> {
-    let Ok(active) = Tab::new(1, renderer, address);
+  fn single(address: String, renderer: Renderer, mode: Browsing) -> Result<Self, Never> {
+    let Ok(local) = console_core_file_uniform_resource_locators::path(&address);
+    let Ok(mut active) = Tab::new(1, mode, renderer, address);
+    active.local_selection = local;
     Ok(Self {
       active,
       background: Vec::new(),
@@ -3723,50 +3661,130 @@ impl OpenTabs {
   }
 }
 
-fn start_browser(
-  BrowserLaunch {
-    address,
-    restored,
-    engine,
-    test,
-    workers,
-  }: BrowserLaunch<'_>,
-) -> Result<(), Box<dyn Error>> {
-  let paths = match restored.as_ref() {
-    Some(_window) => WorkerPaths::Restored,
-    None => WorkerPaths::Requested,
-  };
-  let programs = RendererPrograms::discover(workers, paths).run(&mut LocalWorkerLocations)?;
-  let chosen = programs.initial_engine(engine)?;
-  let Ok(available) = programs.available();
-  let saved_engine = restored
-    .as_ref()
-    .map(|window| window.default_engine)
-    .filter(|renderer| available.contains(renderer));
-  let default_engine = match saved_engine {
-    Some(saved) => saved,
-    None => chosen,
-  };
-  let _executable = programs.for_renderer(default_engine)?;
+type LaunchArguments = console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>;
 
-  let tabs = match (restored, test) {
-    (_, Some(checking)) => {
-      let _worker = programs.for_renderer(checking)?;
-      let Ok(tabs) = OpenTabs::single(address, Renderer::Chromium);
-      tabs
-    }
-    (Some(window), None) => OpenTabs::restore(window, &programs, default_engine)?,
-    (None, None) => {
-      let Ok(tabs) = OpenTabs::single(address, default_engine);
-      tabs
-    }
-  };
-  let browser = open_window(programs, default_engine, tabs)?;
-  let retry_with = match (engine, test) {
-    (None, None) => available,
-    _ => &[],
-  };
+impl<'a> BrowserLaunch<'a> {
+  fn read(line: &'a LaunchArguments) -> io::Result<Self> {
+    let Ok(operands) = line.operands();
+    let Ok(private) = line.presence(PRIVATE);
+    let mode = match private {
+      Presence::Present => Browsing::Private,
+      Presence::Absent => Browsing::Standard,
+    };
+    let Ok(restored) = Self::restore(line, mode, operands);
+    let typed = operands.first().map_or(BLANK, String::as_str);
+    let Ok(resolved) = resolve(typed);
+    let address =
+      resolved.ok_or_else(|| invalid("enter a web address, local file path, or search term"))?;
+    let Ok(engine) = line.value(ENGINE);
+    let Ok(workers) = RendererOverrides::read(line);
+    let Ok(test) = Self::test_engine(line);
+    Ok(Self {
+      address,
+      mode,
+      restored,
+      engine,
+      test,
+      workers,
+    })
+  }
 
+  fn restore(
+    line: &LaunchArguments,
+    mode: Browsing,
+    operands: &[String],
+  ) -> Result<Option<crate::session::Window>, Never> {
+    let Ok(saved) = line.value(RESUME);
+
+    match (mode, operands, saved) {
+      (Browsing::Standard, [], Some(encoded)) => crate::session::Window::parse(encoded),
+      _ => Ok(None),
+    }
+  }
+
+  fn test_engine(line: &LaunchArguments) -> Result<Option<Renderer>, Never> {
+    let Ok(smoke) = line.presence(SMOKE);
+    let Ok(servo_test) = line.presence(SERVO_TEST);
+    let Ok(webkit_test) = line.presence(WEBKIT_TEST);
+
+    Ok(match (webkit_test, servo_test, smoke) {
+      (Presence::Present, _, _) => Some(Renderer::WebKit),
+      (_, Presence::Present, _) => Some(Renderer::Servo),
+      (_, _, Presence::Present) => Some(Renderer::Chromium),
+      (Presence::Absent, Presence::Absent, Presence::Absent) => None,
+    })
+  }
+
+  fn programs(&self) -> io::Result<RendererPrograms> {
+    let paths = self
+      .restored
+      .as_ref()
+      .map_or(WorkerPaths::Requested, |_| WorkerPaths::Restored);
+    RendererPrograms::discover(self.workers, paths).run(&mut LocalWorkerLocations)
+  }
+
+  fn default_engine(&self, programs: &RendererPrograms) -> io::Result<Renderer> {
+    let fallback = programs.initial_engine(self.engine)?;
+    let Ok(available) = programs.available();
+    let saved = self
+      .restored
+      .as_ref()
+      .map(|window| window.default_engine)
+      .reject(|renderer| !available.contains(renderer));
+    let selected = match (self.engine, saved) {
+      (None, Some(renderer)) => renderer,
+      _ => fallback,
+    };
+    let _executable = programs.for_renderer(selected)?;
+
+    Ok(selected)
+  }
+
+  fn tabs(self, programs: &RendererPrograms, engine: Renderer) -> io::Result<OpenTabs> {
+    match (self.restored, self.test) {
+      (_, Some(checking)) => {
+        let _worker = programs.for_renderer(checking)?;
+        let Ok(tabs) = OpenTabs::single(self.address, Renderer::Chromium, self.mode);
+        Ok(tabs)
+      }
+      (Some(window), None) => OpenTabs::restore(window, programs, engine),
+      (None, None) => {
+        let Ok(tabs) = OpenTabs::single(self.address, engine, self.mode);
+        Ok(tabs)
+      }
+    }
+  }
+
+  fn retry_with(&self, programs: &RendererPrograms) -> Result<Vec<Renderer>, Never> {
+    match (self.engine, self.test) {
+      (None, None) => programs.available(),
+      _ => Ok(Vec::new()),
+    }
+  }
+}
+
+impl<'a> RendererOverrides<'a> {
+  fn read(line: &'a LaunchArguments) -> Result<Self, Never> {
+    let Ok(chromium) = line.value(CHROMIUM_WORKER);
+    let Ok(servo) = line.value(SERVO_WORKER);
+    let Ok(webkit) = line.value(WEBKIT_WORKER);
+
+    Ok(Self {
+      chromium,
+      servo,
+      webkit,
+    })
+  }
+}
+
+fn start_browser(line: &LaunchArguments) -> Result<(), Box<dyn Error>> {
+  let launch = BrowserLaunch::read(line)?;
+  let programs = launch.programs()?;
+  let engine = launch.default_engine(&programs)?;
+  let Ok(retry_with) = launch.retry_with(&programs);
+  let test = launch.test;
+  let tabs = launch.tabs(&programs, engine)?;
+  let browser = open_window(programs, engine, tabs)?;
   show(browser, test, retry_with, &SystemMonotonicClock)
 }
 
@@ -3789,11 +3807,12 @@ fn open_window(
     WINDOW,
   ))?;
   let Ok(available) = programs.available();
-  let mut toolbar = Toolbar::with_renderers(available)?;
+  let mut toolbar = Toolbar::with_renderers(&available)?;
   let Ok(_) = toolbar.address(&active.address);
   let Ok(download_refresh) = DownloadRefresh::initial_transition(&download_refresh::POLICY, None);
   let Ok(desktop_font) = crate::reader::desktop_font().run(&mut (LocalPlaces, LocalFiles));
   surface.perform(Surface::configured())?;
+  let Ok(layout) = PageLayout::new(WINDOW);
   Ok(Browser {
     surface,
     toolbar,
@@ -3803,10 +3822,7 @@ fn open_window(
     background,
     next_tab,
     desktop_font,
-    viewport: Size {
-      width: WINDOW.width,
-      height: WINDOW.height.saturating_sub(toolbar::HEIGHT),
-    },
+    viewport: layout.viewport,
     clipboard: String::new(),
     prompt: None,
     file_picker: None,
@@ -3841,56 +3857,11 @@ pub fn run(arguments: Vec<OsString>) -> Result<ExitCode, Never> {
       return Ok(ExitCode::from(code));
     }
   };
-  let Ok(operands) = line.operands();
-  let Ok(saved) = line.value(RESUME);
-  let saved_2 = saved
-    .and_then(|explicit_argument_0| {
-      let Ok(parse) = crate::session::Window::parse(explicit_argument_0);
+  launch_window(&line)
+}
 
-      parse
-    })
-    .filter(|_| operands.is_empty());
-
-  let typed = match operands.first() {
-    Some(typed) => typed.as_str(),
-    None => BLANK,
-  };
-  let Ok(address) = resolve(typed);
-  let address_3 = match address {
-    Some(address_2) => address_2,
-    None => {
-      console_core_logging::warn!(
-        "console-application-browser: enter a web address, local file path, or search term"
-      );
-
-      return Ok(ExitCode::FAILURE);
-    }
-  };
-
-  let Ok(engine) = line.value(ENGINE);
-  let Ok(servo_worker) = line.value(SERVO_WORKER);
-  let Ok(chromium_worker) = line.value(CHROMIUM_WORKER);
-  let Ok(webkit_worker) = line.value(WEBKIT_WORKER);
-  let Ok(smoke) = line.presence(SMOKE);
-  let Ok(servo_test) = line.presence(SERVO_TEST);
-  let Ok(webkit_test) = line.presence(WEBKIT_TEST);
-  let test = match (webkit_test, servo_test, smoke) {
-    (Presence::Present, _, _) => Some(Renderer::WebKit),
-    (_, Presence::Present, _) => Some(Renderer::Servo),
-    (_, _, Presence::Present) => Some(Renderer::Chromium),
-    (Presence::Absent, Presence::Absent, Presence::Absent) => None,
-  };
-  let result = start_browser(BrowserLaunch {
-    address: address_3,
-    restored: saved_2,
-    engine,
-    test,
-    workers: RendererOverrides {
-      chromium: chromium_worker,
-      servo: servo_worker,
-      webkit: webkit_worker,
-    },
-  });
+fn launch_window(line: &LaunchArguments) -> Result<ExitCode, Never> {
+  let result = start_browser(line);
   let Ok(()) = LocalSessions::run(console_core_places::session::forget());
   Ok(match result {
     Ok(()) => ExitCode::SUCCESS,
@@ -4020,34 +3991,6 @@ impl From<bool> for CatalogRefresh {
   }
 }
 
-enum PromptShortcut {
-  FocusAddress,
-  Other,
-}
-
-impl From<bool> for PromptShortcut {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::FocusAddress,
-      false => Self::Other,
-    }
-  }
-}
-
-enum PageShortcut {
-  Blocked,
-  Available,
-}
-
-impl From<bool> for PageShortcut {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Blocked,
-      false => Self::Available,
-    }
-  }
-}
-
 enum ClickRegion {
   Toolbar,
   Page,
@@ -4062,34 +4005,6 @@ impl From<bool> for ClickRegion {
   }
 }
 
-enum ContentClick {
-  Inside,
-  Outside,
-}
-
-impl From<bool> for ContentClick {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Inside,
-      false => Self::Outside,
-    }
-  }
-}
-
-enum CheckFrame {
-  Rendered,
-  Pending,
-}
-
-impl From<bool> for CheckFrame {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Rendered,
-      false => Self::Pending,
-    }
-  }
-}
-
 enum AddressInput {
   Obstructed,
   Available,
@@ -4100,20 +4015,6 @@ impl From<bool> for AddressInput {
     match value {
       true => Self::Obstructed,
       false => Self::Available,
-    }
-  }
-}
-
-enum BrowserRun {
-  SmokeTest,
-  Interactive,
-}
-
-impl From<bool> for BrowserRun {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::SmokeTest,
-      false => Self::Interactive,
     }
   }
 }
@@ -4136,6 +4037,112 @@ impl From<bool> for RendererChoice {
 mod tests {
   use super::*;
   use std::os::unix::ffi::OsStringExt;
+
+  #[test]
+  fn only_the_outstanding_copy_request_can_supply_clipboard_text() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+    let first = tab.next_tool()?;
+    let second = tab.next_tool()?;
+    tab.selection = ClipboardSelection::Waiting(second);
+    let Ok(()) = tab.selection.accept(first, "old page".to_owned());
+    assert_eq!(tab.selected_text(), Ok(None));
+    let Ok(()) = tab.selection.accept(second, "chosen".to_owned());
+    let Ok(()) = tab.selection.accept(second, "duplicate".to_owned());
+    assert_eq!(tab.selected_text(), Ok(Some("chosen".to_owned())));
+    assert_eq!(tab.selected_text(), Ok(None));
+
+    let third = tab.next_tool()?;
+    tab.selection = ClipboardSelection::Waiting(third);
+    let Ok(()) = tab.selection.accept(third, String::new());
+    let Ok(()) = tab.selection.accept(third, "late".to_owned());
+    assert_eq!(tab.selected_text(), Ok(None));
+    Ok(())
+  }
+
+  #[test]
+  fn resizing_only_informs_the_renderer_when_the_rounded_size_changes() {
+    let old = Size {
+      width: 1100,
+      height: 675,
+    };
+    let near = Size {
+      width: 1199,
+      height: 600,
+    };
+    let new = Size {
+      width: 1200,
+      height: 650,
+    };
+    let rounded = Size {
+      width: 1200,
+      height: 600,
+    };
+    assert_eq!(viewport_change(old, old), Ok(ViewportChange::Unchanged));
+    assert_eq!(viewport_change(old, near), Ok(ViewportChange::Refit));
+    assert_eq!(
+      viewport_change(near, new),
+      Ok(ViewportChange::Resize(rounded))
+    );
+    assert_eq!(
+      viewport_change(new, old),
+      Ok(ViewportChange::Resize(Size {
+        width: 1000,
+        height: 600
+      }))
+    );
+  }
+
+  #[test]
+  fn page_clicks_follow_the_visible_area_after_a_resize() {
+    let height = f64::from(toolbar::HEIGHT);
+    let viewport = Size {
+      width: 1199,
+      height: 600,
+    };
+    let center = Point {
+      x: 599.0,
+      y: height + 300.0,
+    };
+    assert_eq!(
+      page_position(viewport, center),
+      Ok(Some(Point { x: 500.0, y: 300.0 }))
+    );
+
+    for outside in [
+      Point { x: 98.0, y: height },
+      Point {
+        x: 1099.0,
+        y: height,
+      },
+      Point {
+        x: 99.0,
+        y: height - 1.0,
+      },
+      Point {
+        x: 99.0,
+        y: height + 600.0,
+      },
+      Point {
+        x: f64::NAN,
+        y: height,
+      },
+    ] {
+      assert_eq!(page_position(viewport, outside), Ok(None));
+    }
+
+    let taller = Size {
+      width: 1100,
+      height: 675,
+    };
+    let middle = Point {
+      x: 550.0,
+      y: height + 337.0,
+    };
+    assert_eq!(
+      page_position(taller, middle),
+      Ok(Some(Point { x: 500.0, y: 300.0 }))
+    );
+  }
 
   #[test]
   fn nearby_window_sizes_share_a_viewport_and_keep_the_page_proportions() {
@@ -4195,31 +4202,64 @@ mod tests {
     assert!(matches!(programs.preferred(), Ok(Renderer::WebKit)));
   }
 
-  #[test]
-  fn restored_worker_paths_can_fall_back_to_the_current_installation() -> io::Result<()> {
-    struct Installation(PathBuf);
+  struct Installation(PathBuf, Option<PathBuf>);
 
-    impl WorkerLocations for Installation {
-      fn current_executable(&self) -> io::Result<PathBuf> {
-        Ok(self.0.join("console-application-browser"))
-      }
-
-      fn staged_servo_worker(&self) -> Result<Option<PathBuf>, Never> {
-        Ok(None)
-      }
-
-      fn metadata(&self, at: &Path) -> io::Result<std::fs::Metadata> {
-        LocalFiles::run(filesystem::metadata(at))
-      }
+  impl WorkerLocations for Installation {
+    fn home(&self) -> Result<Option<PathBuf>, Never> {
+      Ok(self.1.clone())
     }
 
+    fn current_executable(&self) -> io::Result<PathBuf> {
+      Ok(self.0.join("console-application-browser"))
+    }
+
+    fn absolute(&self, worker: &Path) -> io::Result<PathBuf> {
+      LocalPrograms.absolute(worker)
+    }
+
+    fn staged_worker(&self, _: Renderer) -> Result<Option<PathBuf>, Never> {
+      Ok(None)
+    }
+
+    fn metadata(&self, at: &Path) -> io::Result<std::fs::Metadata> {
+      LocalFiles::run(filesystem::metadata(at))
+    }
+  }
+
+  #[test]
+  fn sandboxed_workers_keep_the_launch_directory_for_relative_paths() -> io::Result<()> {
+    let mut installation = Installation(PathBuf::from("/build"), None);
+    let programs = RendererPrograms::discover(
+      RendererOverrides {
+        chromium: Some("/installed/chromium"),
+        servo: Some("crates/servo/target/debug/worker"),
+        webkit: None,
+      },
+      WorkerPaths::Requested,
+    )
+    .run(&mut installation)?;
+
+    assert_eq!(
+      programs.chromium.as_deref(),
+      Some(Path::new("/installed/chromium"))
+    );
+    let launch = LocalPrograms.absolute(Path::new("."))?;
+    assert_eq!(
+      programs.servo,
+      Some(launch.join("crates/servo/target/debug/worker"))
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn restored_worker_paths_can_fall_back_to_the_current_installation() -> io::Result<()> {
     let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("browser-restored-worker"),
     )
     .map_err(io::Error::other)?;
     let worker = at.join("console-browser-renderer-chromium");
     LocalFiles::run(console_core_atomic_writes::whole(&worker, b"")).map_err(io::Error::other)?;
-    let mut installation = Installation(at);
+    let mut installation = Installation(at, None);
     let programs = RendererPrograms::discover(
       RendererOverrides {
         chromium: Some("missing-browser-worker"),
@@ -4235,31 +4275,84 @@ mod tests {
   }
 
   #[test]
+  fn selected_engines_replace_system_workers_and_survive_session_restore() -> io::Result<()> {
+    use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+
+    let home = LocalTemporaryDirectories::run(private("browser-engine-selection"))
+      .map_err(io::Error::other)?;
+    let Ok(tree) = filesystem::TemporaryPath::directory(home, |path, failure| {
+      eprintln!("{} — {failure}", path.display());
+    });
+    let bin = tree.join(".local/state/console-setup/browser-engines/bin");
+    for engine in ["webkit", "servo"] {
+      let worker = bin.join(format!("console-browser-renderer-{engine}"));
+      LocalFiles::run(console_core_atomic_writes::whole_with_folders(&worker, b""))
+        .map_err(io::Error::other)?;
+    }
+    let mut installation = Installation("/usr/local/bin".into(), Some(tree.to_path_buf()));
+    let programs = RendererPrograms::discover(
+      RendererOverrides {
+        chromium: Some("missing-browser-worker"),
+        servo: None,
+        webkit: None,
+      },
+      WorkerPaths::Restored,
+    )
+    .run(&mut installation)?;
+    assert_eq!(programs.available(), Ok(vec![Renderer::WebKit, Renderer::Servo]));
+    assert!(matches!(programs.preferred(), Ok(Renderer::Servo)));
+    Ok(())
+  }
+
+  #[test]
   fn page_keys_carry_logical_input() {
-    assert_eq!(
-      ({
-        let Ok(explicit_value) = page_key(Keysym::KP_Enter);
-        explicit_value
-      }),
-      ({
-        let Ok(explicit_value) = page_key(Keysym::Return);
-        explicit_value
-      })
-    );
-    assert_eq!(
-      ({
-        let Ok(explicit_value) = page_key(Keysym::XF86Launch9);
-        explicit_value
-      }),
-      None
-    );
-    assert_eq!(
-      ({
-        let Ok(explicit_value) = page_key(Keysym::F9);
-        explicit_value
-      }),
-      None
-    );
+    for (key, name) in [
+      (Keysym::KP_Enter, "Return"),
+      (Keysym::Return, "Return"),
+      (Keysym::ISO_Left_Tab, "Tab"),
+      (Keysym::Tab, "Tab"),
+      (Keysym::BackSpace, "BackSpace"),
+      (Keysym::Delete, "Delete"),
+      (Keysym::Escape, "Escape"),
+      (Keysym::Home, "Home"),
+      (Keysym::End, "End"),
+      (Keysym::Page_Up, "Page_Up"),
+      (Keysym::Page_Down, "Page_Down"),
+      (Keysym::Left, "Left"),
+      (Keysym::Right, "Right"),
+      (Keysym::Up, "Up"),
+      (Keysym::Down, "Down"),
+    ] {
+      assert_eq!(page_key(key), Ok(Some(name)));
+    }
+
+    assert_eq!(page_key(Keysym::XF86Launch9), Ok(None));
+    assert_eq!(page_key(Keysym::F9), Ok(None));
+  }
+
+  #[test]
+  fn desktop_links_drop_tracking_without_reencoding_the_destination() {
+    for (url, expected) in [
+      (
+        "https://example.org/?fbclid=1&gclid=2#top",
+        "https://example.org/#top",
+      ),
+      (
+        "example.org/?q=a+b&UtM_Source=x&q=%2f&&msclkid=3#?gclid=4",
+        "https://example.org/?q=a+b&q=%2f&#?gclid=4",
+      ),
+      (
+        "http://example.org/?utm_medium&ref=home",
+        "http://example.org/?ref=home",
+      ),
+      (
+        "https://example.org/?%66bclid=abc&%75tm_content=xyz&next=a%26b",
+        "https://example.org/?next=a%26b",
+      ),
+    ] {
+      let Ok(resolved) = resolve(url);
+      assert_eq!(resolved.as_deref(), Some(expected));
+    }
   }
 
   #[test]
@@ -4267,6 +4360,12 @@ mod tests {
     for url in [
       "http://127.0.0.1:8080/start?next=%2Fa%20b&keep=yes#top",
       "https://example.org/path?key=%23#heading",
+      "https://example.org/?utm_source=x&X-Amz-Signature=abc",
+      "https://example.org/?sig=xyz&fbclid=1",
+      "https://example.org/?utm_medium=abc&%73ig=xyz",
+      "https://example.org/?utm%zz_source=x&q=1",
+      "https://example.org/?next=utm_source&gclid_extra=2#?utm_campaign=x",
+      "data:text/plain,hello?gclid=1",
     ] {
       let Ok(resolved) = resolve(url);
       assert_eq!(resolved.as_deref(), Some(url));

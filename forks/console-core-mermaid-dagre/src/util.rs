@@ -4,6 +4,8 @@
 //! behavior (no panics on user-controlled input) so downstream libraries can render diagrams
 //! without crashing.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::graphlib::{Graph, GraphOptions};
 use crate::{EdgeLabel, GraphLabel, NodeLabel, Point};
 use std::collections::BTreeMap;
@@ -340,7 +342,7 @@ where
 
 pub fn remove_empty_ranks(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
     let factor = {
-        let optional_factor = g.graph().node_rank_factor.filter(|&f| f > 0);
+        let optional_factor = g.graph().node_rank_factor.reject(|&f| !(f > 0));
 
         match optional_factor {
             Some(matched_factor) => matched_factor,
@@ -409,8 +411,8 @@ pub fn remove_empty_ranks(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
 
         match previous_rank {
             Some(previous_rank_2) => {
-                let start = previous_rank_2.saturating_add(1);
-                let end = rank_index.saturating_sub(1);
+                let start = previous_rank_2.within_limits_add(1);
+                let end = rank_index.within_limits_subtract(1);
 
                 match {
                     ::core::primitive::bool::then_some(start <= end, ())

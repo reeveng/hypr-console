@@ -7,9 +7,11 @@ license.workspace = true
 
 [features]
 default = ["host"]
-host = ["console-core-reconnect/host", "console-program-lifetime/host", "dep:console-core-number-conversion", "dep:console-core-synchronization", "dep:console-waiting"]
+host = ["dep:console-core-tracing", "console-core-reconnect/host", "console-program-lifetime/host", "dep:console-core-number-conversion", "dep:console-core-synchronization", "dep:console-waiting"]
 
 [dependencies]
+console-core-tracing = { workspace = true, optional = true }
+console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-core-failures.workspace = true
 console-core-iteration.workspace = true
@@ -21,6 +23,9 @@ console-core-state-machine = { path = "../console-core-state-machine", default-f
 console-core-synchronization = { workspace = true, optional = true }
 console-program-lifetime = { path = "../console-program-lifetime", default-features = false }
 console-waiting = { workspace = true, optional = true }
+
+[dev-dependencies]
+console-core-number-conversion.workspace = true
 
 [lints]
 workspace = true

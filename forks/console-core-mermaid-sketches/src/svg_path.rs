@@ -861,7 +861,7 @@ mod tests {
         let path = "M -31.4 -31.5 H 31.4 A 0.1 0.1 0 0 1 31.5 -31.4 V 31.4 A 0.1 0.1 0 0 1 31.4 31.5 H -31.4 A 0.1 0.1 0 0 1 -31.5 31.4 V -31.4 A 0.1 0.1 0 0 1 -31.4 -31.5 Z";
         let segments: Vec<_> = PathParser::from(path).map(Result::unwrap).collect();
         let curves: Vec<_> = normalize(absolutize(segments.iter()))
-            .filter_map(|segment| match segment {
+            .flat_map(|segment| match segment {
                 PathSegment::CurveTo {
                     x1,
                     y1,

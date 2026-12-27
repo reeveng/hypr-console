@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::thread::Builder;
 
-use console_operating_system_linux::unix_stream::{self, LocalSocket};
+use console_operating_system::unix_stream::{self, LocalSocket};
 use console_panel_user_interface::completion;
 use console_panel_user_interface::handoff::{self, DrawnBy};
 use console_program_lifetime::threads::{self, LocalThreads, let_go};
@@ -59,8 +59,8 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
   let at = here.join("panels.sock");
   let completion = here.join("request.progress");
 
-  let listening = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::bind(&at),
+  let listening = console_operating_system::unix_stream::LocalSocket::run(
+    console_operating_system::unix_stream::bind(&at),
   )?;
   let (advance, permitted) = mpsc::sync_channel(1);
   let (host_done, host_result) = mpsc::sync_channel(1);

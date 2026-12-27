@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -127,8 +128,8 @@ fn usecase_html_markdown_measures_visible_inline_literals_without_added_spaces()
             .unwrap();
         let visible: String = paragraph
             .descendants()
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect();
         assert_eq!(visible, text);
         let requests = measurer.0.lock().unwrap();
@@ -285,7 +286,7 @@ Plain approved@-- "Approved" --> Business
                 assert!(
                     positioned
                         .descendants()
-                        .filter(|child| child.has_tag_name("text"))
+                        .reject(|child| !child.has_tag_name("text"))
                         .all(|text| text.attribute("text-anchor").is_none())
                 );
             }
@@ -445,7 +446,7 @@ fn usecase_svg_labels_preserve_actual_create_text_groups_and_classic_markers() {
                 .children()
                 .find(|node| node.attribute("class") == Some("label"))
                 .expect("node label");
-            let children: Vec<_> = label.children().filter(|node| node.is_element()).collect();
+            let children: Vec<_> = label.children().reject(|node| !node.is_element()).collect();
             assert_eq!(children.len(), 2);
             assert!(children[0].has_tag_name("rect"));
             assert!(children[1].has_tag_name("g"));
@@ -464,7 +465,7 @@ fn usecase_svg_labels_preserve_actual_create_text_groups_and_classic_markers() {
             .descendants()
             .find(|node| node.attribute("class") == Some("edgeLabels"))
             .expect("edge labels");
-        let children: Vec<_> = labels.children().filter(|node| node.is_element()).collect();
+        let children: Vec<_> = labels.children().reject(|node| !node.is_element()).collect();
         assert_eq!(children.len(), 2, "ELK omits the unlabeled relationship");
         for label in children {
             let background = label
@@ -496,9 +497,9 @@ fn usecase_svg_labels_preserve_actual_create_text_groups_and_classic_markers() {
         }
         let paths: Vec<_> = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("path")
-                    && node.attribute("data-usecase-kind") == Some("relationship")
+            .reject(|node| {
+                !node.has_tag_name("path")
+                    || node.attribute("data-usecase-kind") != Some("relationship")
             })
             .collect();
         assert_eq!(paths.len(), 3);
@@ -513,9 +514,9 @@ fn usecase_svg_labels_preserve_actual_create_text_groups_and_classic_markers() {
     assert!(
         document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("path")
-                    && node.attribute("data-usecase-kind") == Some("relationship")
+            .reject(|node| {
+                !node.has_tag_name("path")
+                    || node.attribute("data-usecase-kind") != Some("relationship")
             })
             .all(|path| path
                 .attribute("marker-end")
@@ -702,7 +703,7 @@ fn usecase_dagre_respects_shared_curve_selection() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         document
             .descendants()
-            .filter(|node| node.attribute("data-usecase-kind") == Some("relationship"))
+            .reject(|node| node.attribute("data-usecase-kind") != Some("relationship"))
             .map(|node| node.attribute("d").unwrap().to_owned())
             .collect::<Vec<_>>()
     };
@@ -752,8 +753,8 @@ fn usecase_palette_separates_containers_and_participants_and_preserves_edge_clas
     assert!(classes.contains(&"custom"));
     let css: String = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect();
     assert!(css.contains("stroke:#405060;fill:#abcdef"), "{css}");
 }
@@ -1191,7 +1192,7 @@ fn usecase_dagre_extracts_only_boundaries_without_external_connections() {
             b[axis].as_f64().unwrap() > a[axis].as_f64().unwrap(),
             "{input}: {nodes:?}"
         );
-        assert_eq!(nodes.iter().filter(|node| node["id"] == "S").count(), 1);
+        assert_eq!(nodes.iter().reject(|node| node["id"] != "S").count(), 1);
     }
 }
 
@@ -1206,9 +1207,9 @@ fn usecase_dagre_keeps_self_loop_segments_and_helper_labels() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         let paths: Vec<_> = document
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("path")
-                    && node
+            .reject(|node| {
+                !node.has_tag_name("path")
+                    || !node
                         .attribute("data-id")
                         .is_some_and(|id| id.contains("cyclic-special"))
             })
@@ -1222,15 +1223,15 @@ fn usecase_dagre_keeps_self_loop_segments_and_helper_labels() {
         assert!(paths.iter().all(|path| path.attribute("data-id").is_some()));
         let labels: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("g") && node.attribute("class") == Some("edgeLabel"))
+            .reject(|node| !node.has_tag_name("g") || node.attribute("class") != Some("edgeLabel"))
             .collect();
         assert_eq!(
             labels
                 .iter()
-                .filter(|label| {
-                    label
+                .reject(|label| {
+                    !label
                         .descendants()
-                        .filter_map(|node| node.text())
+                        .flat_map(|node| node.text())
                         .collect::<String>()
                         .contains("first loop")
                 })
@@ -1262,8 +1263,8 @@ A edge@-- "g<br/>h" --> B
         let document = roxmltree::Document::parse(&svg).expect("valid SVG");
         let text_content = |node: roxmltree::Node<'_, '_>| {
             node.descendants()
-                .filter(|child| child.is_text())
-                .filter_map(|child| child.text())
+                .reject(|child| !child.is_text())
+                .flat_map(|child| child.text())
                 .collect::<String>()
         };
         for (id, expected) in [("A", "a<br>b"), ("B", "c<br>d &lt; e &amp; f")] {
@@ -1277,7 +1278,7 @@ A edge@-- "g<br/>h" --> B
                 .unwrap();
             assert_eq!(text_content(label), expected, "{id}, htmlLabels={html}");
             if !html {
-                assert_eq!(label.children().filter(|node| node.is_element()).count(), 1);
+                assert_eq!(label.children().reject(|node| !node.is_element()).count(), 1);
             }
         }
         let edge_label = document
@@ -1297,13 +1298,13 @@ fn usecase_html_labels_reset_paragraph_margins_and_match_the_measured_line_heigh
     let document = roxmltree::Document::parse(&svg).unwrap();
     let css: String = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect();
     assert!(css.contains("#usecase-test p{margin:0;}"), "{css}");
     let labels: Vec<_> = document
         .descendants()
-        .filter(|node| node.has_tag_name("foreignObject"))
+        .reject(|node| !node.has_tag_name("foreignObject"))
         .collect();
     assert!(!labels.is_empty());
     for label in labels {
@@ -1351,23 +1352,23 @@ A("first\nsecond")"#,
             assert_eq!(
                 label
                     .children()
-                    .filter(|node| node.has_tag_name("br"))
+                    .reject(|node| !node.has_tag_name("br"))
                     .count(),
                 1
             );
             label
                 .children()
-                .filter_map(|node| node.text())
+                .flat_map(|node| node.text())
                 .map(str::to_owned)
                 .collect()
         } else {
             label
                 .children()
-                .filter(|node| node.has_tag_name("tspan"))
+                .reject(|node| !node.has_tag_name("tspan"))
                 .map(|row| {
                     row.descendants()
-                        .filter(|node| node.is_text())
-                        .filter_map(|node| node.text())
+                        .reject(|node| !node.is_text())
+                        .flat_map(|node| node.text())
                         .collect::<String>()
                 })
                 .collect()
@@ -1469,12 +1470,12 @@ json Data@{"positive":1e309,"negative":-1e309,"actualNull":null,"nested":[1e400,
             let doc = roxmltree::Document::parse(&svg).expect("valid Usecase SVG");
             let text = doc
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<Vec<_>>();
             for (value, count) in [("Infinity", 2), ("-Infinity", 2), ("null", 1)] {
                 assert_eq!(
-                    text.iter().filter(|text| **text == value).count(),
+                    text.iter().reject(|text| **text != value).count(),
                     count,
                     "{layout}, htmlLabels={html_labels}: {value}"
                 );
@@ -1497,8 +1498,8 @@ json Data@{"\ud800":"high","\udc00":"low","�":"replacement","\\ud800":"literal
             let doc = roxmltree::Document::parse(&svg).expect("valid UTF-8 SVG");
             let texts = doc
                 .descendants()
-                .filter(|node| node.is_text())
-                .filter_map(|node| node.text())
+                .reject(|node| !node.is_text())
+                .flat_map(|node| node.text())
                 .collect::<Vec<_>>();
             for expected in [
                 "high",
@@ -1515,7 +1516,7 @@ json Data@{"\ud800":"high","\udc00":"low","�":"replacement","\\ud800":"literal
                     "{backend}/{html_labels}: {expected}: {texts:?}"
                 );
             }
-            assert_eq!(texts.iter().filter(|text| **text == "�").count(), 3);
+            assert_eq!(texts.iter().reject(|text| **text != "�").count(), 3);
             assert!(
                 texts.contains(&r"\ud800"),
                 "authored escape text is not a surrogate"
@@ -1573,8 +1574,8 @@ fn usecase_neo_applies_shared_shadow_and_stroke_rules_without_overriding_roles()
     let document = roxmltree::Document::parse(&svg).unwrap();
     let css: String = document
         .descendants()
-        .filter(|node| node.has_tag_name("style"))
-        .filter_map(|node| node.text())
+        .reject(|node| !node.has_tag_name("style"))
+        .flat_map(|node| node.text())
         .collect();
     assert!(
         css.contains(
@@ -1657,8 +1658,8 @@ fn usecase_raw_palette_preserves_public_appearance_normalization() {
         assert_eq!(edge.attribute("data-look"), Some(edge_look));
         let css: String = doc
             .descendants()
-            .filter(|node| node.has_tag_name("style"))
-            .filter_map(|node| node.text())
+            .reject(|node| !node.has_tag_name("style"))
+            .flat_map(|node| node.text())
             .collect();
         assert!(css.contains("stroke:17;fill:var(--surface);"));
         assert!(css.contains("stroke:false;fill:var(--surface);"));
@@ -1687,14 +1688,14 @@ fn usecase_neo_gradient_paint_references_have_scoped_resources() {
             .expect("common neo gradient resource");
         let stops: Vec<_> = gradient
             .children()
-            .filter(|node| node.has_tag_name("stop"))
+            .reject(|node| !node.has_tag_name("stop"))
             .map(|node| node.attribute("stop-color").unwrap())
             .collect();
         assert_eq!(stops, ["#102030", "#405060"]);
         let css: String = document
             .descendants()
-            .filter(|node| node.has_tag_name("style"))
-            .filter_map(|node| node.text())
+            .reject(|node| !node.has_tag_name("style"))
+            .flat_map(|node| node.text())
             .collect();
         assert!(
             css.contains("stroke:url(#usecase-test-gradient)"),
@@ -1770,7 +1771,7 @@ fn usecase_elk_hops_rewrite_explicit_masks_without_moving_markers() {
         let document = roxmltree::Document::parse(&svg).unwrap();
         document
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
             .map(|node| {
                 (
                     node.attribute("data-id").unwrap().to_owned(),
@@ -1819,6 +1820,7 @@ fn usecase_elk_hops_rewrite_explicit_masks_without_moving_markers() {
 }
 
 mod compiled_theme {
+    use console_core_iteration::reject::*;
     use super::*;
     use merman_render::DiagramFamilyId;
     use merman_render::diagram_theme::{
@@ -1949,14 +1951,14 @@ Data -- Login
     ) -> Option<String> {
         document
             .descendants()
-            .filter(|node| node.has_tag_name("style"))
-            .filter_map(|node| node.text())
+            .reject(|node| !node.has_tag_name("style"))
+            .flat_map(|node| node.text())
             .flat_map(|css| css.split('}'))
-            .filter_map(|rule| rule.split_once('{'))
-            .filter(|(selectors, _)| selectors.split(',').any(|value| value.trim() == selector))
+            .flat_map(|rule| rule.split_once('{'))
+            .reject(|(selectors, _)| !selectors.split(',').any(|value| value.trim() == selector))
             .flat_map(|(_, declarations)| declarations.split(';'))
-            .filter_map(|declaration| declaration.split_once(':'))
-            .filter(|(name, _)| name.trim() == key)
+            .flat_map(|declaration| declaration.split_once(':'))
+            .reject(|(name, _)| name.trim() != key)
             .map(|(_, value)| value.trim().to_owned())
             .next_back()
     }
@@ -2057,15 +2059,15 @@ Data -- Login
                 .unwrap();
             assert_eq!(property(actor, "fill").as_deref(), Some("#445566"));
             assert_eq!(property(actor, "stroke").as_deref(), Some("#556677"));
-            for boundary in owner(&document, "Auth").descendants().filter(|node| {
-                has_class(*node, "boundary-body") || has_class(*node, "boundary-tab")
+            for boundary in owner(&document, "Auth").descendants().reject(|node| {
+                !has_class(*node, "boundary-body") && !has_class(*node, "boundary-tab")
             }) {
                 assert_eq!(property(boundary, "fill").as_deref(), Some("#aa1122"));
                 assert_eq!(property(boundary, "stroke").as_deref(), Some("#bb2233"));
             }
             let paths: Vec<_> = owner(&document, "note-0")
                 .descendants()
-                .filter(|node| node.has_tag_name("path"))
+                .reject(|node| !node.has_tag_name("path"))
                 .collect();
             assert_eq!(paths.len(), 2);
             assert_eq!(property(paths[0], "fill").as_deref(), Some("#778899"));
@@ -2412,7 +2414,7 @@ Data -- Login
                         let measurements = fonts.0.lock().unwrap();
                         let labels: Vec<_> = measurements
                             .iter()
-                            .filter(|(text, _)| text == "Alpha")
+                            .reject(|(text, _)| text != "Alpha")
                             .collect();
                         assert!(!labels.is_empty(), "{context}");
                         assert!(
@@ -2539,8 +2541,8 @@ Data -- Login
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let paths: Vec<_> = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                .reject(|node| {
+                    !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                 })
                 .collect();
             assert_eq!(paths.len(), 3);
@@ -2625,8 +2627,8 @@ Data -- Login
             let document = roxmltree::Document::parse(rendered.svg()).unwrap();
             let paths: BTreeMap<_, _> = document
                 .descendants()
-                .filter(|node| {
-                    node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
+                .reject(|node| {
+                    !node.has_tag_name("path") || node.attribute("data-edge") != Some("true")
                 })
                 .map(|node| {
                     assert_eq!(
@@ -2885,10 +2887,10 @@ Data -- Login
                 assert!(has_class(glyph, &format!("usecase-actor-{variant}")));
                 let glyph_shapes: Vec<_> = glyph
                     .children()
-                    .filter(|node| {
-                        node.has_tag_name("path")
-                            || node.has_tag_name("rect")
-                            || node.has_tag_name("circle")
+                    .reject(|node| {
+                        !node.has_tag_name("path")
+                            && !node.has_tag_name("rect")
+                            && !node.has_tag_name("circle")
                     })
                     .collect();
                 assert!(!glyph_shapes.is_empty(), "{look}/{variant}");
@@ -2902,7 +2904,7 @@ Data -- Login
                 assert_eq!(
                     document
                         .descendants()
-                        .filter(|node| node.attribute("data-edge") == Some("true"))
+                        .reject(|node| node.attribute("data-edge") != Some("true"))
                         .count(),
                     4
                 );
@@ -2927,11 +2929,11 @@ Data -- Login
                     }
                     let children: Vec<_> = marker
                         .children()
-                        .filter(roxmltree::Node::is_element)
+                        .reject(|item| !roxmltree::Node::is_element(item))
                         .collect();
                     let baseline_children: Vec<_> = baseline_marker
                         .children()
-                        .filter(roxmltree::Node::is_element)
+                        .reject(|item| !roxmltree::Node::is_element(item))
                         .collect();
                     assert!(!children.is_empty());
                     assert_eq!(children.len(), baseline_children.len());
@@ -3063,7 +3065,7 @@ Data -- Login
         let baseline_document = roxmltree::Document::parse(&baseline_svg).unwrap();
         let baseline_filters: std::collections::BTreeSet<_> = baseline_document
             .descendants()
-            .filter(|node| node.has_tag_name("filter"))
+            .reject(|node| !node.has_tag_name("filter"))
             .map(|node| node.attribute("id").unwrap())
             .collect();
         assert_eq!(
@@ -3076,7 +3078,7 @@ Data -- Login
         let document = roxmltree::Document::parse(rendered.svg()).unwrap();
         let filters: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("filter"))
+            .reject(|node| !node.has_tag_name("filter"))
             .collect();
         let filter_ids: std::collections::BTreeSet<_> = filters
             .iter()
@@ -3109,7 +3111,7 @@ Data -- Login
         assert_eq!(theme_filters.len(), 1);
         let bodies: Vec<_> = document
             .descendants()
-            .filter(|node| has_class(*node, "usecase-theme-body-effect"))
+            .reject(|node| !has_class(*node, "usecase-theme-body-effect"))
             .collect();
         assert_eq!(bodies.len(), 1);
         let body = bodies[0];

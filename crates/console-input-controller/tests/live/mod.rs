@@ -14,6 +14,8 @@
 //! grabbed the moment it appears, and a grabbed device delivers to the one that
 //! grabbed it and to nothing else.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_time::Duration;
@@ -33,9 +35,9 @@ use console_input_gamepad::devices::Devices;
 use console_input_gamepad::go::LegionGo;
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::uinput::Uinput;
-use console_operating_system_linux::input::Device;
-use console_operating_system_linux::input::{LocalInput, run_shared};
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system::input::Device;
+use console_operating_system::input::{LocalInput, run_shared};
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_program_lifetime::threads;
 use console_waiting::clock::TestClock;
 use console_waiting::{Outcome, Ready, Schedule, until, until_handed, until_some};
@@ -85,7 +87,7 @@ fn wait_for(name: &str, since: &BTreeSet<PathBuf>) -> Result<Option<Device>, Nev
     Ok(
       every
         .into_iter()
-        .filter(|device| !since.contains(&device.path))
+        .reject(|device| since.contains(&device.path))
         .find(|device| device.name.as_deref() == Some(name)),
     )
   }))
@@ -138,8 +140,8 @@ struct Recording {
 impl Recording {
   fn stop(&mut self) -> Result<(), Never> {
     match self.socket.take() {
-      Some(socket) => match console_operating_system_linux::unix_stream::LocalSocket::run(
-        console_operating_system_linux::unix_stream::connect(socket.as_ref()),
+      Some(socket) => match console_operating_system::unix_stream::LocalSocket::run(
+        console_operating_system::unix_stream::connect(socket.as_ref()),
       ) {
         Ok(wake) => drop(wake),
         Err(fault) => eprintln!("the test compositor did not receive its stop signal: {fault}"),
@@ -170,73 +172,12 @@ fn a_compositor_that_writes_down(here: &Path) -> Result<Recording, Failure> {
     &at,
     filesystem::AppendFile::Existing,
   ))?;
-  let listener = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::bind(&socket),
+  let listener = console_operating_system::unix_stream::LocalSocket::run(
+    console_operating_system::unix_stream::bind(&socket),
   )?;
 
   let compositor = threads::LocalThreads::run(threads::spawn(Builder::new(), move || {
-    for asking in listener.incoming() {
-      let mut stream = match asking {
-        Ok(stream) => stream,
-        Err(fault) => {
-          eprintln!("the test compositor could not accept a connection: {fault}");
-
-          return;
-        }
-      };
-      let mut reading = BufReader::new(&stream);
-      let line = match reading.fill_buf() {
-        Ok([]) => return,
-        Ok(bytes) => match std::str::from_utf8(bytes) {
-          Ok(line) => line,
-          Err(fault) => {
-            eprintln!("the test compositor received invalid UTF-8: {fault}");
-
-            continue;
-          }
-        },
-        Err(fault) => {
-          eprintln!("the test compositor could not read a request: {fault}");
-
-          continue;
-        }
-      };
-      let told = match line.strip_prefix('/') {
-        Some(rest) => rest.replacen(' ', "\t", 1),
-        None => line.replacen(' ', "\t", 1),
-      };
-      let reply = match told.as_str() {
-        "j/devices" => r#"{"mice":[],"keyboards":[],"tablets":[],"touch":[]}"#,
-        "j/layers" | "j/activewindow" => "{}",
-        "j/binds" | "j/clients" | "j/workspaces" | "j/monitors" => "[]",
-        request => {
-          let mut words = request.split('\t');
-
-          match (words.next(), words.next().and_then(|word| word.strip_prefix("hl.bind("))) {
-            (Some("eval"), Some(_binding)) => {}
-            _ => {
-              let entry = format!("hyprctl\t{told}\n");
-
-              match recording.write_all(entry.as_bytes()) {
-                Ok(()) => {}
-                Err(fault) => {
-                  eprintln!("the test compositor could not record a request: {fault}");
-
-                  continue;
-                }
-              }
-            }
-          }
-
-          "ok"
-        }
-      };
-
-      match stream.write_all(reply.as_bytes()) {
-        Ok(()) => {}
-        Err(fault) => eprintln!("the test compositor could not answer a request: {fault}"),
-      }
-    }
+    let Ok(()) = serve_asks(listener, &mut recording);
   }))?;
   let Ok(()) = threads::let_go(compositor);
 
@@ -244,6 +185,338 @@ fn a_compositor_that_writes_down(here: &Path) -> Result<Recording, Failure> {
     socket: Some(socket),
     at,
   })
+}
+
+fn serve_asks(
+  listener: std::os::unix::net::UnixListener,
+  recording: &mut std::fs::File,
+) -> Result<(), Never> {
+  for asking in listener.incoming() {
+    let Ok(keep) = answer_ask(asking, recording);
+
+    match keep {
+      Keep::Going => {}
+      Keep::Stop => return Ok(()),
+    }
+  }
+
+  Ok(())
+}
+
+enum Keep {
+  Going,
+  Stop,
+}
+
+fn answer_ask(
+  asking: std::io::Result<std::os::unix::net::UnixStream>,
+  recording: &mut std::fs::File,
+) -> Result<Keep, Never> {
+  let mut stream = match asking {
+    Ok(stream) => stream,
+    Err(fault) => {
+      eprintln!("the test compositor could not accept a connection: {fault}");
+
+      return Ok(Keep::Stop);
+    }
+  };
+  let Ok(ask) = read_ask(&stream);
+
+  match ask {
+    Ask::Line(line) => {
+      let Ok(()) = reply_ask(&mut stream, recording, &line);
+
+      Ok(Keep::Going)
+    }
+    Ask::Skip => Ok(Keep::Going),
+    Ask::Stop => Ok(Keep::Stop),
+  }
+}
+
+enum Ask {
+  Line(String),
+  Skip,
+  Stop,
+}
+
+fn read_ask(stream: &std::os::unix::net::UnixStream) -> Result<Ask, Never> {
+  let mut reading = BufReader::new(stream);
+
+  Ok(match reading.fill_buf() {
+    Ok([]) => Ask::Stop,
+    Ok(bytes) => match std::str::from_utf8(bytes) {
+      Ok(line) => Ask::Line(line.to_string()),
+      Err(fault) => {
+        eprintln!("the test compositor received invalid UTF-8: {fault}");
+
+        Ask::Skip
+      }
+    },
+    Err(fault) => {
+      eprintln!("the test compositor could not read a request: {fault}");
+
+      Ask::Skip
+    }
+  })
+}
+
+fn reply_ask(
+  stream: &mut std::os::unix::net::UnixStream,
+  recording: &mut std::fs::File,
+  line: &str,
+) -> Result<(), Never> {
+  let told = match line.strip_prefix('/') {
+    Some(rest) => rest.replacen(' ', "\t", 1),
+    None => line.replacen(' ', "\t", 1),
+  };
+  let Ok(reply) = reply_for(&told, recording);
+
+  match stream.write_all(reply.as_bytes()) {
+    Ok(()) => Ok(()),
+    Err(fault) => {
+      eprintln!("the test compositor could not answer a request: {fault}");
+
+      Ok(())
+    }
+  }
+}
+
+fn reply_for(told: &str, recording: &mut std::fs::File) -> Result<&'static str, Never> {
+  Ok(match told {
+    "j/devices" => r#"{"mice":[],"keyboards":[],"tablets":[],"touch":[]}"#,
+    "j/layers" | "j/activewindow" => "{}",
+    "j/binds" | "j/clients" | "j/workspaces" | "j/monitors" => "[]",
+    request => {
+      let Ok(()) = maybe_record(request, recording);
+
+      "ok"
+    }
+  })
+}
+
+fn maybe_record(request: &str, recording: &mut std::fs::File) -> Result<(), Never> {
+  let mut words = request.split('\t');
+
+  match (
+    words.next(),
+    words.next().and_then(|word| word.strip_prefix("hl.bind(")),
+  ) {
+    (Some("eval"), Some(_binding)) => Ok(()),
+    _ => write_record(request, recording),
+  }
+}
+
+fn write_record(told: &str, recording: &mut std::fs::File) -> Result<(), Never> {
+  let entry = format!("hyprctl\t{told}\n");
+
+  match recording.write_all(entry.as_bytes()) {
+    Ok(()) => Ok(()),
+    Err(fault) => {
+      eprintln!("the test compositor could not record a request: {fault}");
+
+      Ok(())
+    }
+  }
+}
+
+struct Start {
+  here: TemporaryPath,
+  ran_at: PathBuf,
+  said_at: PathBuf,
+  voice: std::fs::File,
+  paths: std::collections::BTreeMap<String, String>,
+  go: LegionGo<Uinput, TestClock>,
+  asked: Recording,
+}
+
+fn prepared() -> Result<Start, Failure> {
+  let Ok(root) = root();
+  let location = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::private("controller-live"),
+  )?;
+  let Ok(here) = TemporaryPath::directory(location, |_, fault| {
+    eprintln!("removing test directory: {fault}")
+  });
+  let ran_at = here.join("ran");
+  let said_at = here.join("stderr");
+
+  let voice = written_logs(&ran_at, &said_at)?;
+  let (go, paths) = emulated(&root)?;
+  let asked = a_compositor_that_writes_down(&here)?;
+
+  Ok(Start {
+    here,
+    ran_at,
+    said_at,
+    voice,
+    paths,
+    go,
+    asked,
+  })
+}
+
+fn written_logs(ran_at: &Path, said_at: &Path) -> Result<std::fs::File, Failure> {
+  LocalFiles::run(console_core_atomic_writes::whole(ran_at, b""))?;
+  LocalFiles::run(console_core_atomic_writes::whole(said_at, b""))?;
+
+  let voice = LocalFiles::run(filesystem::open_append(
+    said_at,
+    filesystem::AppendFile::Existing,
+  ))?;
+
+  Ok(voice)
+}
+
+fn emulated(
+  root: &Path,
+) -> Result<
+  (
+    LegionGo<Uinput, TestClock>,
+    std::collections::BTreeMap<String, String>,
+  ),
+  Failure,
+> {
+  let seen = load_capture()?;
+  let world = load_capture()?;
+  let uinput = Uinput::of(&seen)?;
+  let Ok(devices) = Devices::new(world, uinput);
+  let Ok(paths) = devices.paths();
+  let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(root))?;
+  let go = LegionGo::new(
+    profiles,
+    devices,
+    TestClock::default(),
+    console_input_gamepad::router::NAME,
+  )?;
+
+  Ok((go, paths))
+}
+
+fn start_desktop(start: Start) -> Result<Running, Failure> {
+  let Ok(was) = every_device();
+  let process = launched(&start)?;
+  let Ok(out) = wait_for(PUBLISHED, &was);
+
+  match &out {
+    Some(published) => run_shared(Device::grab(), published)?,
+    None => {}
+  }
+
+  let running = Running {
+    go: start.go,
+    out,
+    said_at: start.said_at,
+    process: Some(process),
+    ran_at: start.ran_at,
+    asked: start.asked,
+    _here: start.here,
+  };
+  let Ok(_) = running.reading();
+
+  Ok(running)
+}
+
+fn launched(start: &Start) -> Result<BoundToParent, Failure> {
+  let path = search_path(&start.here)?;
+  let named = named_devices(&start.paths)?;
+  let voice = start.voice.try_clone()?;
+
+  spawn_desktop(start, path, named, voice)
+}
+
+fn search_path(here: &Path) -> Result<std::ffi::OsString, Failure> {
+  let Ok(search) = LocalPrograms::run(path_entries());
+  let entries = search.ok_or("PATH is missing")?;
+  let instead = instead_of_the_desktop(here)?;
+
+  let path = std::env::join_paths(std::iter::once(instead).chain(entries))?;
+  Ok(path)
+}
+
+fn spawn_desktop(
+  start: &Start,
+  path: std::ffi::OsString,
+  named: (String, String, String),
+  voice: std::fs::File,
+) -> Result<BoundToParent, Failure> {
+  let process = console_operating_system::Effect::run(
+    alongside(),
+    {
+      let Ok(prepared_command) =
+        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_controller-desktop"));
+      prepared_command
+    }
+    .env("PATH", path)
+    .env("CONSOLE_RAN", &start.ran_at)
+    .env("XDG_RUNTIME_DIR", &start.here)
+    .env(console_compositor::session::SIGNATURE, INSTANCE)
+    .env("CONSOLE_PAD", named.0)
+    .env("CONSOLE_KEYS", named.1)
+    .env("CONSOLE_TOUCHPAD", named.2)
+    .stderr(Stdio::from(voice)),
+  )?;
+
+  Ok(process)
+}
+
+fn named_devices(
+  paths: &std::collections::BTreeMap<String, String>,
+) -> Result<(String, String, String), Failure> {
+  let pad = path_for(paths, "pad")?;
+  let keys = path_for(paths, "keyboard")?;
+  let touchpad = path_for(paths, "touchpad")?;
+
+  Ok((pad, keys, touchpad))
+}
+
+fn gathered(out: &mut Device, duration: Duration) -> Result<Vec<InputEvent>, Failure> {
+  run_shared(Device::nonblocking(), out)?;
+  let mut every: Vec<InputEvent> = Vec::new();
+  let mut failure = None;
+  let Ok(window) = Schedule::asking_every(duration, Duration::from_millis(10));
+  let Ok(_) = console_waiting::clock::LiveClock::run(until_handed(
+    window,
+    &mut (out, &mut every, &mut failure),
+    |(out_2, every_2, fault_slot)| read_once(out_2, every_2, fault_slot),
+  ));
+
+  match failure {
+    Some(fault) => Err(Failure::from(fault)),
+    None => Ok(every),
+  }
+}
+
+fn read_once(
+  out: &mut Device,
+  every: &mut Vec<InputEvent>,
+  fault_slot: &mut Option<std::io::Error>,
+) -> Result<Ready, Never> {
+  match console_operating_system::Effect::run(Device::read_events(), out) {
+    Ok(arrived) => {
+      every.extend(
+        arrived
+          .into_iter()
+          .reject(|event| event.kind == EventType::SYNCHRONIZATION),
+      );
+
+      Ok(Ready::NotYet)
+    }
+    Err(fault) => read_fault(fault, fault_slot),
+  }
+}
+
+fn read_fault(
+  fault: std::io::Error,
+  fault_slot: &mut Option<std::io::Error>,
+) -> Result<Ready, Never> {
+  match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
+    ::core::cmp::Ordering::Equal => Ok(Ready::NotYet),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      *fault_slot = Some(fault);
+
+      Ok(Ready::Yes)
+    }
+  }
 }
 
 pub struct Running {
@@ -258,78 +531,9 @@ pub struct Running {
 
 impl Running {
   pub fn new() -> Result<Self, Failure> {
-    let Ok(root) = root();
-    let location = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("controller-live"),
-    )?;
-    let Ok(here) = TemporaryPath::directory(location, |_, fault| {
-      eprintln!("removing test directory: {fault}")
-    });
-    let ran_at = here.join("ran");
-    let said_at = here.join("stderr");
+    let start = prepared()?;
 
-    LocalFiles::run(console_core_atomic_writes::whole(&ran_at, b""))?;
-    LocalFiles::run(console_core_atomic_writes::whole(&said_at, b""))?;
-    let voice = LocalFiles::run(filesystem::open_append(
-      &said_at,
-      filesystem::AppendFile::Existing,
-    ))?;
-    let seen = load_capture()?;
-    let world = load_capture()?;
-    let uinput = Uinput::of(&seen)?;
-    let Ok(devices) = Devices::new(world, uinput);
-    let Ok(paths) = devices.paths();
-    let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
-    let go = LegionGo::new(
-      profiles,
-      devices,
-      TestClock::default(),
-      console_input_gamepad::router::NAME,
-    )?;
-    let asked = a_compositor_that_writes_down(&here)?;
-    let Ok(was) = every_device();
-    let Ok(search) = LocalPrograms::run(path_entries());
-    let entries = search.ok_or("PATH is missing")?;
-    let instead = instead_of_the_desktop(&here)?;
-    let path = std::env::join_paths(std::iter::once(instead).chain(entries))?;
-    let pad = path_for(&paths, "pad")?;
-    let keys = path_for(&paths, "keyboard")?;
-    let touchpad = path_for(&paths, "touchpad")?;
-    let process = console_operating_system_linux::Effect::run(
-      alongside(),
-      {
-        let Ok(prepared_command) =
-          console_core_external_programs::command_for(env!("CARGO_BIN_EXE_controller-desktop"));
-        prepared_command
-      }
-      .env("PATH", path)
-      .env("CONSOLE_RAN", &ran_at)
-      .env("XDG_RUNTIME_DIR", &here)
-      .env(console_compositor::session::SIGNATURE, INSTANCE)
-      .env("CONSOLE_PAD", pad)
-      .env("CONSOLE_KEYS", keys)
-      .env("CONSOLE_TOUCHPAD", touchpad)
-      .stderr(Stdio::from(voice)),
-    )?;
-    let Ok(out) = wait_for(PUBLISHED, &was);
-
-    match &out {
-      Some(published) => run_shared(Device::grab(), published)?,
-      None => {}
-    }
-
-    let running = Running {
-      go,
-      out,
-      said_at,
-      process: Some(process),
-      ran_at,
-      asked,
-      _here: here,
-    };
-    let Ok(_) = running.reading();
-
-    Ok(running)
+    start_desktop(start)
   }
 
   fn reading(&self) -> Result<Outcome, Never> {
@@ -368,38 +572,7 @@ impl Running {
       None => return Ok(Vec::new()),
     };
 
-    run_shared(Device::nonblocking(), out)?;
-    let mut every: Vec<InputEvent> = Vec::new();
-    let mut failure = None;
-    let Ok(window) = Schedule::asking_every(duration, Duration::from_millis(10));
-    let Ok(_) = console_waiting::clock::LiveClock::run(until_handed(
-      window,
-      &mut (out, &mut every, &mut failure),
-      |(out_2, every_2, fault_slot)| {
-        match console_operating_system_linux::Effect::run(Device::read_events(), out_2) {
-          Ok(arrived) => every_2.extend(
-            arrived
-              .into_iter()
-              .filter(|event| event.kind != EventType::SYNCHRONIZATION),
-          ),
-          Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
-            ::core::cmp::Ordering::Equal => return Ok(Ready::NotYet),
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-              **fault_slot = Some(fault);
-
-              return Ok(Ready::Yes);
-            }
-          },
-        }
-
-        Ok(Ready::NotYet)
-      },
-    ));
-
-    match failure {
-      Some(fault) => Err(Failure::from(fault)),
-      None => Ok(every),
-    }
+    gathered(out, duration)
   }
 
   pub fn total(
@@ -412,8 +585,8 @@ impl Running {
     Ok(
       events
         .iter()
-        .filter(|event| event.kind == kind && event.code == code)
-        .fold(0, |sum, event| sum.saturating_add(event.value)),
+        .reject(|event| event.kind != kind || event.code != code)
+        .fold(0, |sum, event| sum.within_limits_add(event.value)),
     )
   }
 
@@ -429,8 +602,8 @@ impl Running {
       recorded
         .split_inclusive('\n')
         .chain(asked.split_inclusive('\n'))
-        .filter_map(|line| line.strip_suffix('\n'))
-        .filter(|line| !line.is_empty())
+        .flat_map(|line| line.strip_suffix('\n'))
+        .reject(|line| line.is_empty())
         .map(|line| line.split('\t').map(str::to_string).collect())
         .collect(),
     )
@@ -442,7 +615,7 @@ impl Running {
     Ok(
       ran
         .into_iter()
-        .filter_map(|arguments| arguments.into_iter().next())
+        .flat_map(|arguments| arguments.into_iter().next())
         .collect(),
     )
   }

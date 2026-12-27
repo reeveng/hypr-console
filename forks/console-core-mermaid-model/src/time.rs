@@ -286,7 +286,7 @@ fn utc_timestamp_candidates(utc: CivilDateTime) -> impl Iterator<Item = jiff::Ti
     jiff_year_candidates(utc.year())
         .into_iter()
         .flatten()
-        .filter_map(move |year| {
+        .flat_map(move |year| {
             let mapped = CivilDate::new(year, utc.month(), utc.day())?.at_hms_milli(
                 utc.hour(),
                 utc.minute(),

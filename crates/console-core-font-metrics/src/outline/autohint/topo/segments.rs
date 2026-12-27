@@ -6,6 +6,8 @@
 //! The linking stage associates pairs of segments to form stems and
 //! identifies serifs with a post-process pass.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::explicit_answers::{
   Alternatives, AxisComparison, CurvePosition, Flag, LowerBound, Minimum, PatternMatch,
   Requirements, SegmentBuild, UpperBound,
@@ -880,13 +882,13 @@ impl SegmentBuilder {
     major_dir: Direction,
   ) -> Result<(), ReadError> {
     let Ok(range) = contour.range();
-    let single = Flag::from(range.end.saturating_sub(range.start) == 1);
+    let single = Flag::from(range.end.within_limits_subtract(range.start) == 1);
     let start = contour_start(points, contour, major_dir)?;
     let mut point_ix = start;
     let mut on_edge = Flag::Clear;
     let mut visited_start = false;
 
-    for _step in 0..=points.len().saturating_mul(2) {
+    for _step in 0..=points.len().within_limits_multiply(2) {
       let point = points.font_record(point_ix)?;
 
       match on_edge {
@@ -1060,9 +1062,9 @@ impl SegmentBuilder {
       Some(item) => item.first_ix,
       None => return Err(ReadError::OutOfBounds),
     };
-    self.prev_segment_ix = self.prev_segment_ix.filter(|idx| {
+    self.prev_segment_ix = self.prev_segment_ix.reject(|idx| {
       let Ok(previous) = console_core_number_conversion::index(*idx);
-      axis
+      !axis
         .segments
         .get(previous)
         .is_some_and(|item| first_ix == item.last_ix)

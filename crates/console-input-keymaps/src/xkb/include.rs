@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 mod error;
@@ -59,7 +60,7 @@ pub(crate) fn parse_include(
     s,
     interner,
     pos: 0,
-    span_lo: include.span.lo.saturating_add(1),
+    span_lo: include.span.lo.within_limits_add(1),
     position: IncludePosition::First,
   })
 }
@@ -99,7 +100,7 @@ impl Iterator for IncludeIter<'_> {
       (IncludePosition::Following, None) => {
         let span = Span {
           lo: written_file.span.lo,
-          hi: written_file.span.lo.saturating_add(1),
+          hi: written_file.span.lo.within_limits_add(1),
         };
         let Ok(missing_merge_mode) = missing_merge_mode(span);
         return Some(Err(missing_merge_mode));
@@ -188,7 +189,7 @@ impl<'a> Written<'a> {
   }
 
   fn at(self, offset: u32) -> Result<SpanUnit, Never> {
-    Ok(self.lo.saturating_add(offset))
+    Ok(self.lo.within_limits_add(offset))
   }
 
   fn part(self, range: Range<u32>) -> Result<Spanned<CodeSlice<'a>>, Never> {
@@ -209,14 +210,14 @@ fn capture(written: Written<'_>, from: u32) -> Result<Capture<'_>, Spanned<Parse
       let Ok(at) = written.at(file_start);
       let Ok(missing_file_name) = missing_file_name(Span {
         lo: at,
-        hi: at.saturating_add(1),
+        hi: at.within_limits_add(1),
       });
       return Err(missing_file_name);
     }
     Some(_) => {}
   }
 
-  let Ok(file_end) = first_from(bytes, file_start.saturating_add(1), |byte| {
+  let Ok(file_end) = first_from(bytes, file_start.within_limits_add(1), |byte| {
     matches!(byte, b'(' | b'|' | b'+' | b'^' | b':')
   });
   let Ok(after_file) = byte_at(bytes, file_end);
@@ -261,8 +262,8 @@ fn merge_mode_at(
 
   Ok(match found {
     Some(mode) => (
-      Some(mode.spanned(mm_lo, mm_lo.saturating_add(1))),
-      at.saturating_add(1),
+      Some(mode.spanned(mm_lo, mm_lo.within_limits_add(1))),
+      at.within_limits_add(1),
     ),
     None => (None, at),
   })
@@ -271,7 +272,7 @@ fn merge_mode_at(
 fn map_at(written: Written<'_>, open: u32) -> Result<Part<'_>, Spanned<ParseIncludeError>> {
   let Ok(bytes) = written.bytes();
   let Ok(end) = fitted::<_, u32>(bytes.len());
-  let map_start = open.saturating_add(1);
+  let map_start = open.within_limits_add(1);
   let Ok(map_end) = first_from(bytes, map_start, |byte| byte == b')');
 
   match ::core::cmp::PartialOrd::partial_cmp(&(map_end), &(end)) {
@@ -279,7 +280,7 @@ fn map_at(written: Written<'_>, open: u32) -> Result<Part<'_>, Spanned<ParseIncl
       let Ok(at) = written.at(map_end);
       let Ok(unterminated_map_name) = unterminated_map_name(Span {
         lo: at,
-        hi: at.saturating_add(1),
+        hi: at.within_limits_add(1),
       });
       return Err(unterminated_map_name);
     }
@@ -289,32 +290,32 @@ fn map_at(written: Written<'_>, open: u32) -> Result<Part<'_>, Spanned<ParseIncl
   let Ok(map) = written.part(map_start..map_end);
   Ok(Part {
     written: Some(map),
-    after: map_end.saturating_add(1),
+    after: map_end.within_limits_add(1),
   })
 }
 
 fn group_at(written: Written<'_>, colon: u32) -> Result<Part<'_>, Spanned<ParseIncludeError>> {
   let Ok(bytes) = written.bytes();
-  let group_start = colon.saturating_add(1);
+  let group_start = colon.within_limits_add(1);
   let Ok(first) = byte_at(bytes, group_start);
 
   match first {
     Some(b'0'..=b'9') => {}
     Some(_) | None => {
-      let Ok(digit) = part_of(written.slice, group_start..group_start.saturating_add(1));
+      let Ok(digit) = part_of(written.slice, group_start..group_start.within_limits_add(1));
       let Ok(at) = written.at(group_start);
       let Ok(invalid_group) = invalid_group(
         &digit,
         Span {
           lo: at,
-          hi: at.saturating_add(1),
+          hi: at.within_limits_add(1),
         },
       );
       return Err(invalid_group);
     }
   }
 
-  let Ok(group_end) = first_from(bytes, group_start.saturating_add(1), |byte| {
+  let Ok(group_end) = first_from(bytes, group_start.within_limits_add(1), |byte| {
     !byte.is_ascii_digit()
   });
   let Ok(group) = written.part(group_start..group_end);

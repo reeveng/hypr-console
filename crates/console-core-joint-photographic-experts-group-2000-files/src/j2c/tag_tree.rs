@@ -3,6 +3,7 @@
 //! Each leaf stores an integer value. Each intermediate node stores the smallest
 //! value of its children. Levels are stored from root to leaves in row-major order.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec::Vec;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -25,7 +26,7 @@ fn root_level(size: Size<u32>) -> core::result::Result<u32, Never> {
       size
         .width
         .max(size.height)
-        .saturating_sub(1)
+        .within_limits_subtract(1)
         .leading_zeros(),
     ),
   )

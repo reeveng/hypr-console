@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_cascading_style_sheets::{
   AttributeOperator, Declaration, DeclarationImportance, DeclarationTokenizer, Element, Matching,
   PseudoClass, StyleSheet,
@@ -147,7 +148,7 @@ fn applied(sheets: &[&str]) -> Result<String, console_core_never::Never> {
 
   for entry in &TREE {
     let mut line = format!("{}{}:", entry.name, at);
-    at = at.saturating_add(1);
+    at = at.within_limits_add(1);
 
     for rule in &sheet.rules {
       let Ok(matching) = rule.selector.matches(&Node(entry));
@@ -293,7 +294,7 @@ fn sheets_apply_as_they_always_did() {
     let Ok(applied) = applied(sheets);
 
     all.push_str(&format!("== {at}\n{applied}"));
-    at = at.saturating_add(1);
+    at = at.within_limits_add(1);
   }
 
   assert_eq!(all, include_str!("sheets.golden"));

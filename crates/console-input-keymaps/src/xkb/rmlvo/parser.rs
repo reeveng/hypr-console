@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 pub(crate) mod error;
@@ -175,7 +176,7 @@ fn expand_escapes(
     match escape {
       Escape::AfterPercent => {
         escape = Escape::Plain;
-        let lo = ident.span.lo.saturating_add(offset).saturating_sub(1);
+        let lo = ident.span.lo.within_limits_add(offset).within_limits_subtract(1);
         let Ok(()) = expand_escape(map, diagnostics, lo, c, &mut res);
       }
       Escape::Plain => match c {
@@ -199,7 +200,7 @@ fn expand_escape(
   c: u8,
   res: &mut Vec<u8>,
 ) -> Result<(), Never> {
-  let hi = lo.saturating_add(2);
+  let hi = lo.within_limits_add(2);
 
   match c {
     b'%' => res.extend_from_slice(b"%"),
@@ -372,9 +373,9 @@ impl Parser<'_, '_, '_> {
 
     let Ok(val) = self.interner.get(ident.val);
 
-    match Membership::from(val.contains(&b'%')) {
-      Membership::Included => {}
-      Membership::Excluded => {
+    match val.iter().find(|byte| **byte == b'%') {
+      Some(b'%') => {}
+      _ => {
         let Ok(map) = ident.map(Line::Include);
         return Ok(map);
       }
@@ -570,19 +571,5 @@ impl Parser<'_, '_, '_> {
     }
 
     Ok(Line::Rule(&cache.rule_keys, &cache.rule_values).spanned(lo, hi))
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

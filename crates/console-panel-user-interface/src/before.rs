@@ -42,7 +42,7 @@ use console_core_atomic_writes::{Effect, filesystem};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_places::Base;
-use console_operating_system_linux::program_runtime::commands::Linux;
+use console_operating_system::program_runtime::commands::Linux;
 use console_program_contract::{Command, ExitStatus};
 use console_program_runtime::commands::{self, Platform, Streams};
 
@@ -74,8 +74,16 @@ impl LocalObservations {
   }
 
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    let Ok(mut observations) = Self::new();
-    effect.run(&mut observations)
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| {
+      let Ok(observations) = Self::new();
+
+      Ok(observations)
+    }
   }
 }
 

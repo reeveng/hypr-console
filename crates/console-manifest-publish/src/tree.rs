@@ -34,6 +34,9 @@
 //! `papers/forks.md` names upstream, which is the part that actually matters to
 //! whoever wrote it.
 
+use console_core_iteration::reject::*;
+use std::collections::BTreeSet;
+
 use crate::papers::NOT_PUBLISHED;
 use console_core_never::Never;
 
@@ -79,10 +82,10 @@ fn binary_forks_in(
   Ok(
     tracked
       .into_iter()
-      .filter(|name| {
+      .reject(|name| {
         let Ok(fork) = among(forks, name);
 
-        fork == Fork::No
+        fork != Fork::No
       })
       .collect(),
   )
@@ -93,16 +96,10 @@ pub fn manifest(held: &str) -> Result<String, Never> {
 }
 
 fn strip_forks(forks: &[&str], held: &str) -> Result<String, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit028_no_search_in_a_loop",
-    allow(
-      explicit028_no_search_in_a_loop,
-      reason = "the forks are the paths carried as binaries rather than source, which is a list short enough to read in one screen"
-    )
-  )]
+  let held_back: BTreeSet<&str> = forks.iter().copied().collect();
   let kept: Vec<&str> = held
     .lines()
-    .filter(|line| !forks.contains(&line.trim()))
+    .reject(|line| held_back.contains(line.trim()))
     .collect();
   Ok(format!(
     "{}\n\n\n{NOT_PUBLISHED}",
@@ -151,8 +148,8 @@ mod tests {
   fn the_keyboard_is_not_a_fork_on_either_half() {
     let Ok(under_files) = is_fork("files/usr/local/bin/console-keyboard");
     let Ok(installed) = is_fork("usr/local/bin/console-keyboard");
-    let Ok(source) = is_fork("crates/console-input-keyboard/src/palette.rs");
-    let Ok(manifest) = is_fork("crates/console-input-keyboard/Cargo.toml");
+    let Ok(source) = is_fork("crates/console-input-keyboard-service/src/palette.rs");
+    let Ok(manifest) = is_fork("crates/console-input-keyboard-service/Cargo.toml");
 
     assert_eq!(under_files, Fork::No);
     assert_eq!(installed, Fork::No);
@@ -177,7 +174,7 @@ mod tests {
       "justfile",
       "files/usr/local/bin/kew",
       "crates/console-resume/src/session.rs",
-      "crates/console-input-keyboard/src/palette.rs",
+      "crates/console-input-keyboard-service/src/palette.rs",
       "docs/architecture/map.dot",
     ];
     let Ok(carried) = binary_forks_in(&ONE, tracked.map(String::from));
@@ -187,7 +184,7 @@ mod tests {
       [
         "justfile".to_string(),
         "crates/console-resume/src/session.rs".to_string(),
-        "crates/console-input-keyboard/src/palette.rs".to_string(),
+        "crates/console-input-keyboard-service/src/palette.rs".to_string(),
         "docs/architecture/map.dot".to_string(),
       ]
     );

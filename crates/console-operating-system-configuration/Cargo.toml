@@ -1,0 +1,26 @@
+[package]
+name = "console-operating-system-configuration"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Open an application's configuration record."
+
+[dependencies]
+console-core-iteration.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-effect.workspace = true
+console-core-never.workspace = true
+console-core-places.workspace = true
+console-program-runtime.workspace = true
+
+[dev-dependencies]
+console-application-calculator-configuration.workspace = true
+console-core-atomic-writes = { workspace = true, features = ["fault-injection"] }
+console-core-external-programs.workspace = true
+console-core-processes.workspace = true
+console-core-temporary-directories.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

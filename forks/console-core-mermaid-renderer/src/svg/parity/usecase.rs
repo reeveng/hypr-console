@@ -1,5 +1,7 @@
 //! Mermaid 12 Usecase paint over its prepared graph and measured labels.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::usecase::{
     UsecaseLabelPlan, UsecaseNodePlan, UsecasePreparedArtifact, UsecaseThemeReceipt,
@@ -373,7 +375,7 @@ pub(crate) fn render_usecase_diagram_svg_model(
         .title
         .as_deref()
         .or(diagram_title)
-        .filter(|text| !text.is_empty());
+        .reject(|text| text.is_empty());
     let title_x = (bounds.min_x + bounds.max_x) / 2.0;
     let mut viewport_bounds = bounds.clone();
     let shadows = theme::prepare_body_shadows(
@@ -506,7 +508,7 @@ pub(crate) fn render_usecase_diagram_svg_model(
     for (color_index, plan) in prepared
         .nodes
         .iter()
-        .filter(|plan| plan.is_boundary)
+        .reject(|plan| !plan.is_boundary)
         .enumerate()
     {
         options.checkpoint_emit()?;
@@ -600,11 +602,11 @@ pub(crate) fn render_usecase_diagram_svg_model(
         == crate::layout_backend::GraphLayoutBackend::Elk;
     let hop_points = if elk && config_bool(cfg, &["elk", "lineHops"]) != Some(false) {
         let clone_work = prepared.edges.iter().fold(0usize, |total, plan| {
-            total.saturating_add(
+            total.within_limits_add(
                 edge_geometry[plan.id.as_str()]
                     .points
                     .len()
-                    .saturating_add(3),
+                    .within_limits_add(3),
             )
         });
         options.work_meter().charge(clone_work)?;
@@ -836,7 +838,7 @@ pub(crate) fn render_usecase_diagram_svg_model(
     for (color_index, plan) in prepared
         .nodes
         .iter()
-        .filter(|plan| !plan.is_boundary)
+        .reject(|plan| plan.is_boundary)
         .enumerate()
     {
         options.checkpoint_emit()?;

@@ -1,5 +1,7 @@
 //! Flowchart hierarchy helpers (clusters, LCA, edge selection).
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::node_inventory::FlowchartNodeInventoryInput;
 use super::*;
 
@@ -20,7 +22,7 @@ pub(super) fn flowchart_node_dom_indices<'a>(
     }
 
     let mut out: FixedMap<&'a str, usize> = FixedMap::default();
-    out.reserve(model.edges.len().saturating_mul(2).wrapping_add(model.nodes.len()));
+    out.reserve(model.edges.len().within_limits_multiply(2).wrapping_add(model.nodes.len()));
     let mut vertex_counter: usize = 0;
 
 
@@ -131,7 +133,7 @@ fn flowchart_node_hierarchy_key_with<'a, E>(
         };
 
         if counts_toward_depth {
-            nesting_depth = nesting_depth.saturating_add(1);
+            nesting_depth = nesting_depth.within_limits_add(1);
         }
 
         if nearest_cluster_id.is_none() && is_nearest_candidate {
@@ -620,7 +622,7 @@ fn flowchart_prepare_root_offsets<'a>(
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0,
         }
-            .saturating_sub(usize::from(empty_subgraphs.contains(cid)));
+            .within_limits_subtract(usize::from(empty_subgraphs.contains(cid)));
 
         let abs_left = if cluster.diff > 0.0 {
             (cluster.x + cluster.diff - cluster.width / 2.0) + ctx.tx
@@ -997,8 +999,8 @@ impl<'a> FlowchartAncestryIndex<'a> {
         let roots = identities_by_id
             .iter()
             .copied()
-            .filter(|id| {
-                !physical_parent_by_id
+            .reject(|id| {
+                physical_parent_by_id
                     .get(id)
                     .is_some_and(|parent| identities_by_id.contains(parent))
             })
@@ -1167,7 +1169,7 @@ impl FlowchartEffectiveParentIndex {
                 work_meter.charge(1)?;
                 path.push(current);
 
-                if path.len() > parent_by_id.len().saturating_add(1) {
+                if path.len() > parent_by_id.len().within_limits_add(1) {
                     return Err(flowchart_parent_cycle_error());
                 }
 

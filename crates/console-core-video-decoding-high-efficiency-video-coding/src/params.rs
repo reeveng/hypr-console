@@ -1,6 +1,8 @@
 //! Parameter sets: VPS (7.3.2.1), SPS (7.3.2.2), PPS (7.3.2.3), profile/tier/level, scaling lists
 //! (7.3.4), short-term reference picture sets (7.3.7) and VUI (E.2.1).
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::error::{Error, Result, ensure, invalid, unsupported};
 use crate::places::{read, write};
 use crate::spec_tables::{DEFAULT_SCALING_INTER, DEFAULT_SCALING_INTRA};
@@ -866,7 +868,7 @@ fn parse_relative_rps(r: &mut BitReader, source: &StRps) -> Result<StRps> {
     .rev()
     .chain([&zero])
     .chain(&negative)
-    .filter_map(|picture| match picture {
+    .flat_map(|picture| match picture {
       Some((poc, used)) => (*poc < 0).then_some((*poc, *used)),
       None => None,
     })
@@ -876,7 +878,7 @@ fn parse_relative_rps(r: &mut BitReader, source: &StRps) -> Result<StRps> {
     .rev()
     .chain([&zero])
     .chain(&positive)
-    .filter_map(|picture| match picture {
+    .flat_map(|picture| match picture {
       Some((poc, used)) => (*poc > 0).then_some((*poc, *used)),
       None => None,
     })
@@ -1426,11 +1428,11 @@ impl Sps {
     let y = u32::wrapping_mul(t, sh).min(u32::wrapping_sub(self.height, 1));
     let w = self
       .width
-      .saturating_sub(u32::wrapping_add(x, u32::wrapping_mul(r, sw)))
+      .within_limits_subtract(u32::wrapping_add(x, u32::wrapping_mul(r, sw)))
       .max(1);
     let h = self
       .height
-      .saturating_sub(u32::wrapping_add(y, u32::wrapping_mul(b, sh)))
+      .within_limits_subtract(u32::wrapping_add(y, u32::wrapping_mul(b, sh)))
       .max(1);
 
     Ok((x, y, w, h))
@@ -1710,7 +1712,7 @@ fn read_tile_spans(r: &mut BitReader, count: u32) -> Result<Vec<u32>> {
 
   for _ in 1..count {
     let extent = r.read_ue()?;
-    spans.push(extent.saturating_add(1));
+    spans.push(extent.within_limits_add(1));
   }
 
   Ok(spans)
@@ -2058,7 +2060,7 @@ fn tile_boundaries(axis: TileAxis<'_>, spacing: TileSpacing) -> Result<Vec<u32>>
 
       for &extent in axis.explicit {
         let checked_value = u32::checked_add(boundary, extent)
-          .filter(|&boundary_2| boundary_2 < axis.extent)
+          .reject(|&boundary_2| boundary_2 >= axis.extent)
           .ok_or_else(|| {
             Error::Invalid(<::std::string::String as ::core::convert::From<
               &::core::primitive::str,
@@ -2078,7 +2080,7 @@ fn tile_boundaries(axis: TileAxis<'_>, spacing: TileSpacing) -> Result<Vec<u32>>
 fn tile_spans(
   boundaries: &[u32],
 ) -> core::result::Result<impl Iterator<Item = Range<u32>> + '_, Never> {
-  Ok(boundaries.windows(2).filter_map(|range| match range {
+  Ok(boundaries.windows(2).flat_map(|range| match range {
     [start, end] => Some(*start..*end),
     _ => None,
   }))

@@ -25,6 +25,7 @@ pub struct AddressResolutionProtocolPacket<T: AsRef<[u8]>> {
 }
 
 mod field {
+  use console_core_arithmetic::WithinLimitsAdd;
   use crate::wire::field::*;
 
   pub const HTYPE: Field = 0..2;
@@ -41,22 +42,22 @@ mod field {
 
   impl Lengths {
     pub fn sha(self) -> core::result::Result<Field, console_core_never::Never> {
-      Ok(OPER.end..OPER.end.saturating_add(u32::from(self.hardware_len)))
+      Ok(OPER.end..OPER.end.within_limits_add(u32::from(self.hardware_len)))
     }
 
     pub fn spa(self) -> core::result::Result<Field, console_core_never::Never> {
       let Ok(previous) = self.sha();
-      Ok(previous.end..previous.end.saturating_add(u32::from(self.protocol_len)))
+      Ok(previous.end..previous.end.within_limits_add(u32::from(self.protocol_len)))
     }
 
     pub fn tha(self) -> core::result::Result<Field, console_core_never::Never> {
       let Ok(previous) = self.spa();
-      Ok(previous.end..previous.end.saturating_add(u32::from(self.hardware_len)))
+      Ok(previous.end..previous.end.within_limits_add(u32::from(self.hardware_len)))
     }
 
     pub fn tpa(self) -> core::result::Result<Field, console_core_never::Never> {
       let Ok(previous) = self.tha();
-      Ok(previous.end..previous.end.saturating_add(u32::from(self.protocol_len)))
+      Ok(previous.end..previous.end.within_limits_add(u32::from(self.protocol_len)))
     }
   }
 }

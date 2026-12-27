@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::sync::OnceLock;
 
 use merman_model::presentation::PresentationConfig;
@@ -267,7 +268,7 @@ impl<'a> JourneyTypographyThemeReceipt<'a> {
 
         match expected {
             ::core::option::Option::Some(_) => {
-                self.next_text_run = self.next_text_run.saturating_add(1);
+                self.next_text_run = self.next_text_run.within_limits_add(1);
             },
             ::core::option::Option::None => {},
         }

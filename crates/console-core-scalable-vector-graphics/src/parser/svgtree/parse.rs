@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use std::collections::HashMap;
 
@@ -90,12 +92,9 @@ fn parse<'input>(
     let Ok(attribute) = node.attribute("id");
 
     match attribute {
-      Some(id) => match Membership::from(id_map.contains_key(id)) {
-        Membership::Excluded => {
-          id_map.insert(id, node);
-        }
-        Membership::Included => {}
-      },
+      Some(id) => {
+        id_map.entry(id).or_insert(node);
+      }
       None => {}
     }
   }
@@ -289,7 +288,7 @@ fn xml_child_frame<'a, 'input: 'a>(
   style_sheet: &console_core_cascading_style_sheets::StyleSheet,
   doc: &mut Document<'input>,
 ) -> Result<Option<XmlFrame<'a, 'input>>, Error> {
-  let depth = parent.depth.saturating_add(1);
+  let depth = parent.depth.within_limits_add(1);
 
   match tag {
     EId::Text => {
@@ -304,7 +303,7 @@ fn xml_child_frame<'a, 'input: 'a>(
         origin: node,
         parent_id,
         ids: IdPolicy::Omit,
-        depth: depth.saturating_add(1),
+        depth: depth.within_limits_add(1),
       }))
     }
     _ => {
@@ -862,10 +861,10 @@ fn resolve_css<'a>(
 
   let Ok(descendants) = xml.descendants();
 
-  for node in descendants.filter(|n| {
+  for node in descendants.reject(|n| {
     let Ok(has_tag_name) = n.has_tag_name("style");
 
-    has_tag_name == console_core_extensible_markup::NodeMatch::Matches
+    has_tag_name != console_core_extensible_markup::NodeMatch::Matches
   }) {
     let Ok(attribute) = node.attribute("type");
 
@@ -896,10 +895,10 @@ impl console_core_cascading_style_sheets::Element for XmlNode<'_, '_> {
 
     ancestors
       .skip(1)
-      .filter(|node| {
+      .reject(|node| {
         let Ok(element) = node.is_element();
 
-        element == console_core_extensible_markup::NodeMatch::Matches
+        element != console_core_extensible_markup::NodeMatch::Matches
       })
       .map(XmlNode)
   }
@@ -1067,7 +1066,7 @@ fn find_recursive_pattern(
   let Ok(root) = doc.root();
   let Ok(descendants) = root.descendants();
 
-  for pattern in descendants.filter(|node| matches!(node.tag_name(), Ok(Some(EId::Pattern)))) {
+  for pattern in descendants.reject(|node| !matches!(node.tag_name(), Ok(Some(EId::Pattern)))) {
     let Ok(children) = pattern.descendants();
 
     for child in children {
@@ -1113,7 +1112,7 @@ fn find_recursive_link(
 ) -> Result<Option<NodeId>, console_core_never::Never> {
   let Ok(nodes) = doc.descendants();
 
-  for node in nodes.filter(|candidate| candidate.tag_name() == Ok(Some(element))) {
+  for node in nodes.reject(|candidate| candidate.tag_name() != Ok(Some(element))) {
     let Ok(children) = node.descendants();
 
     'over_child_2: for child in children {
@@ -1147,7 +1146,7 @@ fn fix_recursive_fe_image(doc: &mut Document) -> Result<(), console_core_never::
   let mut recursive_images = Vec::new();
   let Ok(nodes) = doc.descendants();
 
-  for image in nodes.filter(|node| node.tag_name() == Ok(Some(EId::FeImage))) {
+  for image in nodes.reject(|node| node.tag_name() != Ok(Some(EId::FeImage))) {
     let source = match image.node_attribute(AId::Href) {
       Ok(Some(source)) => source,
       Ok(None) => continue,
@@ -1181,18 +1180,4 @@ fn fix_recursive_fe_image(doc: &mut Document) -> Result<(), console_core_never::
   }
 
   Ok(())
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

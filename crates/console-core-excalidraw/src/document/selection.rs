@@ -1,6 +1,7 @@
 //! Selection belongs to the session. A mutation prepares one reversible change,
 //! including the dependent labels and both sides of each connection.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use super::relationships::{set, translate};
 use super::{
   Change, Document, Drawing, Error, Fields, Operation, Record, object, optional, required,
@@ -32,7 +33,7 @@ impl Document {
     &'a self,
     slots: &'a BTreeSet<u32>,
   ) -> Result<impl Iterator<Item = (u32, &'a Record)> + 'a, Never> {
-    Ok(slots.iter().filter_map(|slot| {
+    Ok(slots.iter().flat_map(|slot| {
       let Ok(position) = index(*slot);
       self.elements.get(position).map(|record| (*slot, record))
     }))
@@ -89,7 +90,7 @@ impl Document {
     slots: &BTreeSet<u32>,
   ) -> Result<Option<[Point<i32>; 2]>, Never> {
     let Ok(records) = self.selected(slots);
-    let paths = records.filter_map(|(_, record)| match &record.drawing {
+    let paths = records.flat_map(|(_, record)| match &record.drawing {
       Drawing::Editable(path) => Some(path),
       Drawing::Fixed(_) | Drawing::Deleted | Drawing::Unsupported => None,
     });
@@ -331,7 +332,7 @@ impl Document {
       remap(&mut fields, &ids)?;
       let record = Record::revised(fields)?;
       let Ok(offset) = fitted::<_, u32>(copies.len());
-      let _ = picked.insert(first.saturating_add(offset));
+      let _ = picked.insert(first.within_limits_add(offset));
       copies.push(record);
     }
 

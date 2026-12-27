@@ -16,6 +16,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 extern crate alloc;
 
 pub mod elements;
@@ -94,7 +95,7 @@ impl BlockHeader {
           track,
           relative_timestamp: i16::from_be_bytes([high, low]),
           flags,
-          header_len: width.saturating_add(HEADER_TAIL),
+          header_len: width.within_limits_add(HEADER_TAIL),
         }))
       }
       None => Ok(None),
@@ -142,9 +143,9 @@ fn xiph_size(data: &[u8], at: u64) -> Result<(u64, u64), LacingError> {
   let Ok(run) = fitted::<_, u64>(rest_2.iter().take_while(|byte| **byte == 255).count());
   let Ok(last) = index(run);
   let last_2 = rest_2.get(last).ok_or(LacingError::TruncatedXiph)?;
-  let size = run.saturating_mul(255).saturating_add(u64::from(*last_2));
+  let size = run.within_limits_multiply(255).within_limits_add(u64::from(*last_2));
 
-  Ok((size, at.saturating_add(run).saturating_add(1)))
+  Ok((size, at.within_limits_add(run).within_limits_add(1)))
 }
 
 fn xiph_sizes(data: &[u8], count: u64) -> Result<Sizes, LacingError> {
@@ -173,12 +174,12 @@ fn ebml_deltas(data: &[u8], lead: Lead, count: u64) -> Result<Sizes, LacingError
       let tail_2 = tail.ok_or(LacingError::BadEbmlDelta)?;
       let Ok(read) = read_svint(tail_2);
       let (delta, width) = read.ok_or(LacingError::BadEbmlDelta)?;
-      let size = previous.saturating_add(delta);
+      let size = previous.within_limits_add(delta);
       let held = u64::try_from(size).map_err(|_negative| LacingError::NegativeEbmlSize)?;
 
       stored.push(held);
 
-      Ok((at.saturating_add(u64::from(width)), size, stored))
+      Ok((at.within_limits_add(u64::from(width)), size, stored))
     },
   )?;
 
@@ -197,7 +198,7 @@ fn ebml_sizes(data: &[u8], count: u64) -> Result<Sizes, LacingError> {
         data,
         Lead {
           first,
-          next: 1u64.saturating_add(u64::from(width)),
+          next: 1u64.within_limits_add(u64::from(width)),
         },
         count,
       )
@@ -211,11 +212,11 @@ fn ebml_sizes(data: &[u8], count: u64) -> Result<Sizes, LacingError> {
 
 fn fixed_sizes(data: &[u8], count: u64) -> Result<Sizes, LacingError> {
   let Ok(whole) = length(data);
-  let rest = whole.saturating_sub(1);
+  let rest = whole.within_limits_subtract(1);
 
   match (rest.checked_rem(count), rest.checked_div(count)) {
     (Some(0), Some(each)) => {
-      let Ok(others) = index(count.saturating_sub(1));
+      let Ok(others) = index(count.within_limits_subtract(1));
 
       Ok(Sizes {
         stored: core::iter::repeat_n(each, others).collect(),
@@ -245,7 +246,7 @@ fn frames_of(whole: u64, sizes: Sizes) -> Result<Vec<Frame>, LacingError> {
       .scan(sizes.next, |at, len| {
         let frame = Frame { offset: *at, len };
 
-        *at = at.saturating_add(len);
+        *at = at.within_limits_add(len);
 
         Some(frame)
       })
@@ -271,7 +272,7 @@ pub fn parse_lacing(lacing: Lacing, data: &[u8]) -> Result<Vec<Frame>, LacingErr
 }
 
 fn sizes_for(lacing: Lacing, data: &[u8], stored: u8) -> Result<Sizes, LacingError> {
-  let count = u64::from(stored).saturating_add(1);
+  let count = u64::from(stored).within_limits_add(1);
 
   match lacing {
     Lacing::None => Ok(Sizes {

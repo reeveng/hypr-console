@@ -2,6 +2,7 @@
   non_upper_case_globals,
   reason = "generated state tables keep their original symbol names and transition structure"
 )]
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 
@@ -135,9 +136,9 @@ fn transition_index(
   match single_keys.binary_search(&key) {
     Ok(position) => {
       let offset = u16::try_from(position).map_err(|_too_large| ReadError::OutOfBounds)?;
-      return Ok(Some(index.saturating_add(offset)));
+      return Ok(Some(index.within_limits_add(offset)));
     }
-    Err(_insertion_point) => index = index.saturating_add(u16::from(singles)),
+    Err(_insertion_point) => index = index.within_limits_add(u16::from(singles)),
   }
 
   let Ok(limit) = console_core_number_conversion::index(ranges);
@@ -148,9 +149,9 @@ fn transition_index(
       _ => return Err(ReadError::OutOfBounds),
     };
 
-    match crate::explicit_answers::Membership::from((lower..=upper).contains(&key)) {
-      crate::explicit_answers::Membership::Included => break,
-      crate::explicit_answers::Membership::Excluded => index = index.saturating_add(1),
+    match console_core_arithmetic::checked_in(key, lower..=upper) {
+      Ok(_) => break,
+      Err(_) => index = index.within_limits_add(1),
     }
   }
 
@@ -160,7 +161,7 @@ fn transition_index(
 fn transition_action(offset: u8) -> Result<u8, console_core_font_reading::ReadError> {
   let count =
     ::core::result::Result::<&_, _>::copied(_khmer_syllable_machine_actions.font_record(offset))?;
-  let last = offset.saturating_add(count);
+  let last = offset.within_limits_add(count);
   let action =
     ::core::result::Result::<&_, _>::copied(_khmer_syllable_machine_actions.font_record(last))?;
   Ok(action)

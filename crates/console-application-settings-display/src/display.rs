@@ -1,5 +1,7 @@
 //! Choices and geometry shared by the Display tab and its settings command.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_compositor::setup::{Mode, ModeMatch, Output, OutputScale};
@@ -68,7 +70,7 @@ pub fn outputs_for_layout<'a>(
   Ok(
     outputs
       .iter()
-      .filter(move |other| other.id != id && other.mirror.is_none()),
+      .reject(move |other| other.id == id || other.mirror.is_some()),
   )
 }
 
@@ -79,7 +81,7 @@ pub fn mirror_sources<'a>(
 ) -> Result<impl Iterator<Item = &'a Output>, Never> {
   let can_mirror = !outputs.iter().any(|other| other.mirror == Some(display.id));
   let Ok(candidates) = outputs_for_layout(display, outputs);
-  Ok(candidates.filter(move |_| can_mirror))
+  Ok(candidates.reject(move |_| !can_mirror))
 }
 
 #[must_use]
@@ -105,10 +107,10 @@ pub fn placed(display: &Output, anchor: &Output, side: Side) -> Result<(i64, i64
   let Ok((our_width, our_height)) = extent(display);
 
   Ok(match side {
-    Side::Left => (x.saturating_sub(our_width), y),
-    Side::Right => (x.saturating_add(its_width), y),
-    Side::Above => (x, y.saturating_sub(our_height)),
-    Side::Below => (x, y.saturating_add(its_height)),
+    Side::Left => (x.within_limits_subtract(our_width), y),
+    Side::Right => (x.within_limits_add(its_width), y),
+    Side::Above => (x, y.within_limits_subtract(our_height)),
+    Side::Below => (x, y.within_limits_add(its_height)),
   })
 }
 
@@ -129,10 +131,10 @@ pub fn placement(
   let overlap = candidates.find(|other| {
     let (x, y) = other.position;
     let Ok((its_width, its_height)) = extent(other);
-    at.0 < x.saturating_add(its_width)
-      && x < at.0.saturating_add(wide)
-      && at.1 < y.saturating_add(its_height)
-      && y < at.1.saturating_add(tall)
+    at.0 < x.within_limits_add(its_width)
+      && x < at.0.within_limits_add(wide)
+      && at.1 < y.within_limits_add(its_height)
+      && y < at.1.within_limits_add(tall)
   });
   Ok(overlap.map_or(Placement::Available, |_| Placement::Overlapping))
 }
@@ -141,7 +143,7 @@ pub fn placement(
 pub fn extend(display: &Output, outputs: &[Output]) -> Result<Option<(i64, i64)>, Never> {
   let Ok(candidates) = outputs_for_layout(display, outputs);
   let anchor = candidates.max_by_key(|other| {
-    other.position.0.saturating_add(
+    other.position.0.within_limits_add(
       ({
         let Ok(explicit_value) = extent(other);
         explicit_value
@@ -187,7 +189,7 @@ fn mode_at_resolution(
     modes
       .iter()
       .copied()
-      .filter(|mode| mode.size == resolution)
+      .reject(|mode| mode.size != resolution)
       .min_by(|a, b| {
         (a.refresh.0 - display.refresh.0)
           .abs()
@@ -219,7 +221,7 @@ pub fn pixel_aligned_scale(mode: (i64, i64), wanted: OutputScale) -> Result<Outp
   Ok(
     match (0..90)
       .flat_map(|step| [at + f64::from(step), at - f64::from(step)])
-      .filter(|step| *step >= 120.0)
+      .reject(|step| !(*step >= 120.0))
       .map(|step| step / 120.0)
       .find(|scale| {
         ::core::matches!(

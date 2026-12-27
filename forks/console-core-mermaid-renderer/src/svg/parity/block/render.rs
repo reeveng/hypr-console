@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::super::*;
 use crate::block::{
     BlockLabelBackgroundPlan, BlockNodeLabelPaintPlan, BlockNodePaintThemePlan, BlockRectangleKind,
@@ -356,7 +358,7 @@ pub(crate) fn render_block_diagram_svg_model_with_theme(
             end_deg: f64,
         ) -> Vec<LayoutPoint> {
             let start = start_deg.to_radians();
-            let step = (end_deg.to_radians() - start) / (count.saturating_sub(1).max(1) as f64);
+            let step = (end_deg.to_radians() - start) / (count.within_limits_subtract(1).max(1) as f64);
             (0..count)
                 .map(|index| {
                     let angle = start + index as f64 * step;
@@ -1095,8 +1097,8 @@ pub(crate) fn render_block_diagram_svg_model_with_theme(
                 &label_text,
                 node_svg_text_style,
             );
-            emitted_label_color = typed_label_color.filter(|color| {
-                emitted_style.is_some_and(|style| style.ends_with(&format!("fill:{color};")))
+            emitted_label_color = typed_label_color.reject(|color| {
+                !emitted_style.is_some_and(|style| style.ends_with(&format!("fill:{color};")))
             });
             out.push_str("</g>");
         }
@@ -1203,7 +1205,7 @@ pub(crate) fn render_block_diagram_svg_model_with_theme(
         };
 
         let lbl = {
-            let optional_lbl = le.label.as_ref().filter(|_| !e.label.trim().is_empty());
+            let optional_lbl = le.label.as_ref().reject(|_| e.label.trim().is_empty());
 
             match optional_lbl {
                 Some(matched_lbl) => matched_lbl,
@@ -1250,7 +1252,7 @@ pub(crate) fn render_block_diagram_svg_model_with_theme(
             );
             options
                 .work_meter()
-                .charge_emit_work(1usize.saturating_add(label_text.len().div_ceil(64)))?;
+                .charge_emit_work(1usize.within_limits_add(label_text.len().div_ceil(64)))?;
             let text_y = options
                 .text_measurer()
                 .measure_svg_create_text_bbox_y_offset_px(

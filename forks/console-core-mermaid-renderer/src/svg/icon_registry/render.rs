@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::ingest::ResolvedIcon;
 use super::xml::ValidatedIconBody;
 use super::{IconCurrentColorUse, IconRenderRequest, RenderedIcon};
@@ -99,7 +100,7 @@ impl SanitizeOutputSink for BoundedSanitizeSink<'_> {
             .and_then(|work| work.checked_add(ceil_div(input_bytes, WORK_BYTES_PER_UNIT)))
             .and_then(|work| work.checked_add(ceil_div(retained_bytes, WORK_BYTES_PER_UNIT)))
             .ok_or_else(|| BoundedSanitizeError::Control(self.work_meter.arithmetic_overflow()))?;
-        let additional = work.saturating_sub(self.parse_work.get());
+        let additional = work.within_limits_subtract(self.parse_work.get());
         self.work_meter
             .charge_emit_work(additional)
             .map_err(BoundedSanitizeError::Control)?;

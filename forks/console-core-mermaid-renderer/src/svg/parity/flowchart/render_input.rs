@@ -1,5 +1,6 @@
 //! Flowchart render-time edge and helper-node preparation.
 
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -53,9 +54,9 @@ pub(super) fn flowchart_helper_node_ids(
 
     owners
         .iter()
-        .filter_map(|owner| model.edges.get(owner.semantic_index()))
-        .filter_map(|edge| crate::flowchart::project_flowchart_edge_endpoints(edge, render_context))
-        .filter(|(from, to)| from == to)
+        .flat_map(|owner| model.edges.get(owner.semantic_index()))
+        .flat_map(|edge| crate::flowchart::project_flowchart_edge_endpoints(edge, render_context))
+        .reject(|(from, to)| from != to)
         .flat_map(|(from, _)| {
             [
                 format!("{from}---{from}---1"),
@@ -80,16 +81,16 @@ pub(in crate::svg::parity::flowchart) fn prepare_flowchart_render_inputs<'a>(
         .collect();
     let renderable_self_loop_nodes: FixedSet<&str> = layout_edge_owners
         .iter()
-        .filter_map(|owner| model.edges.get(owner.semantic_index()))
-        .filter_map(|edge| crate::flowchart::project_flowchart_edge_endpoints(edge, render_context))
-        .filter(|(from, to)| from == to)
+        .flat_map(|owner| model.edges.get(owner.semantic_index()))
+        .flat_map(|edge| crate::flowchart::project_flowchart_edge_endpoints(edge, render_context))
+        .reject(|(from, to)| from != to)
         .map(|(from, _)| from)
         .collect();
     let semantic_edges = model
         .edges
         .iter()
         .enumerate()
-        .filter_map(|(semantic_index, edge)| {
+        .flat_map(|(semantic_index, edge)| {
             let projected = crate::flowchart::project_flowchart_edge(edge, render_context)?;
 
 
@@ -172,12 +173,12 @@ pub(in crate::svg::parity::flowchart) fn prepare_flowchart_render_inputs<'a>(
     let cluster_ids_with_children: FixedSet<&str> = model
         .subgraphs
         .iter()
-        .filter(|sg| !sg.nodes.is_empty())
-        .filter(|sg| !render_context.is_subgraph_collapsed(sg.id.as_str()))
-        .filter(|sg| {
+        .reject(|sg| sg.nodes.is_empty())
+        .reject(|sg| render_context.is_subgraph_collapsed(sg.id.as_str()))
+        .reject(|sg| {
             render_context
                 .collapsed_replacement(sg.id.as_str())
-                .is_none()
+                .is_some()
         })
         .map(|sg| sg.id.as_str())
         .collect();

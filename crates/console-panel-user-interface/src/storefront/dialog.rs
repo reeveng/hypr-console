@@ -1,5 +1,6 @@
 //! Standalone layouts for package details, confirmation, and reports.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Insets, Point, Size};
 use console_core_never::Never;
@@ -65,7 +66,7 @@ pub fn dialog<A: Copy + PartialEq>(
   let Ok(()) = crate::strip::header_control(
     &mut components.canvas,
     Point {
-      x: right.saturating_sub(crate::strip::HEIGHT),
+      x: right.within_limits_subtract(crate::strip::HEIGHT),
       y: content.origin.y,
     },
     crate::marks::SHUT,
@@ -92,7 +93,7 @@ impl<A: Copy + PartialEq> Components<A> {
         height: 42,
       },
     };
-    let controls = y.saturating_add(157);
+    let controls = y.within_limits_add(157);
     let colors = self.colors;
 
     match body {
@@ -108,7 +109,7 @@ impl<A: Copy + PartialEq> Components<A> {
         let version = Area {
           origin: Point {
             x,
-            y: y.saturating_add(44),
+            y: y.within_limits_add(44),
           },
           size: Size { width, height: 22 },
         };
@@ -116,7 +117,7 @@ impl<A: Copy + PartialEq> Components<A> {
         let detail = Area {
           origin: Point {
             x,
-            y: y.saturating_add(76),
+            y: y.within_limits_add(76),
           },
           size: Size { width, height: 74 },
         };
@@ -124,7 +125,7 @@ impl<A: Copy + PartialEq> Components<A> {
         let size = Area {
           origin: Point {
             x,
-            y: y.saturating_add(150),
+            y: y.within_limits_add(150),
           },
           size: Size { width, height: 32 },
         };
@@ -132,7 +133,7 @@ impl<A: Copy + PartialEq> Components<A> {
         let buttons = Area {
           origin: Point {
             x,
-            y: y.saturating_add(190),
+            y: y.within_limits_add(190),
           },
           size: Size { width, height: 41 },
         };
@@ -203,7 +204,7 @@ impl<A: Copy + PartialEq> Components<A> {
   fn detail_feedback(&mut self, area: Area, message: Message<'_>) -> Result<(), Never> {
     let title = Area {
       origin: Point {
-        y: area.origin.y.saturating_add(240),
+        y: area.origin.y.within_limits_add(240),
         ..area.origin
       },
       size: Size {
@@ -224,7 +225,7 @@ impl<A: Copy + PartialEq> Components<A> {
       Some(detail) => {
         let text = Area {
           origin: Point {
-            y: title.origin.y.saturating_add(25),
+            y: title.origin.y.within_limits_add(25),
             ..title.origin
           },
           size: Size {

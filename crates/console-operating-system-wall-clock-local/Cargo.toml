@@ -9,10 +9,10 @@ description = "Select the Console wall-clock provider for the Cargo target."
 [target.'cfg(any(unix, windows))'.dependencies]
 console-core-never.workspace = true
 console-operating-system-wall-clock.workspace = true
-console-operating-system-wall-clock-standard-library.workspace = true
+console-operating-system-standard-library-wall-clock.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-wall-clock-linux.workspace = true
+console-operating-system-linux-wall-clock.workspace = true
 
 [lints]
 workspace = true

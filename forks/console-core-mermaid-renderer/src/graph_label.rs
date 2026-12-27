@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::math::MathRenderer;
 use crate::model::{Bounds, LayoutEdge, LayoutNode};
 #[cfg(all(
@@ -166,13 +168,13 @@ pub(crate) fn flowchart_svg_source_word_lines_plain_text(lines: &[Vec<String>]) 
         .flatten()
         .map(String::len)
         .sum::<usize>()
-        .saturating_add(
+        .within_limits_add(
             lines
                 .iter()
-                .map(|line| line.len().saturating_sub(1))
+                .map(|line| line.len().within_limits_subtract(1))
                 .sum::<usize>(),
         )
-        .saturating_add(lines.len().saturating_sub(1));
+        .within_limits_add(lines.len().within_limits_subtract(1));
     let mut out = String::with_capacity(capacity);
 
     for (line_index, line) in lines.iter().enumerate() {
@@ -590,7 +592,7 @@ pub(crate) fn flowchart_wrap_svg_source_word_lines(
         chunks
     }
 
-    let Some(max_width_px_2) = max_width_px.filter(|width| width.is_finite() && *width > 0.0) else {
+    let Some(max_width_px_2) = max_width_px.reject(|width| !width.is_finite() || !(*width > 0.0)) else {
         if measurer.cancellation_requested() {
             return Vec::new();
         }
@@ -853,7 +855,7 @@ pub(crate) fn flowchart_html_label_metrics_for_layout(
         let mut metrics = measurer.measure_wrapped(&plain_2, style, max_width_px, WrapMode::HtmlLike);
 
         if label_type == "markdown" {
-            let max_width = max_width_px.filter(|width| width.is_finite() && *width > 0.0);
+            let max_width = max_width_px.reject(|width| !width.is_finite() || !(*width > 0.0));
 
             if let Some(max_width_2) = max_width
                 && measurer
@@ -955,10 +957,10 @@ pub(crate) fn flowchart_html_label_metrics_for_layout(
                     markdown_has_unwrapped_text |= element_depth == 0 && has_text;
                 }
                 Ok(quick_xml::events::Event::End(tag)) => {
-                    element_depth = element_depth.saturating_sub(1);
+                    element_depth = element_depth.within_limits_subtract(1);
 
                     if tag.name().as_ref() == "p" {
-                        paragraph_depth = paragraph_depth.saturating_sub(1);
+                        paragraph_depth = paragraph_depth.within_limits_subtract(1);
 
                         if paragraph_depth == 0 && paragraph_images > 0 && !paragraph_has_text {
                             image_only_paragraphs = image_only_paragraphs.wrapping_add(1);
@@ -973,7 +975,7 @@ pub(crate) fn flowchart_html_label_metrics_for_layout(
         extra_lines = if lower.contains("<img") {
             image_only_paragraphs
         } else {
-            paragraphs.saturating_sub(1)
+            paragraphs.within_limits_subtract(1)
         };
     }
 
@@ -1025,7 +1027,7 @@ pub(crate) fn flowchart_html_label_metrics_for_layout(
         && !markdown_has_unwrapped_text
         && !lower.contains("<img")
         && !lower.contains("<i ")
-        && let Some(max_width) = max_width_px.filter(|width| width.is_finite() && *width > 0.0)
+        && let Some(max_width) = max_width_px.reject(|width| !width.is_finite() || !(*width > 0.0))
         && metrics.width > max_width
         && !crate::text::mermaid_markdown_contains_html_tags(raw_label)
         && !crate::text::mermaid_markdown_contains_raw_blocks(raw_label)
@@ -1900,6 +1902,7 @@ pub(crate) fn flowchart_label_html_source(
     )
 ))]
 mod tests {
+    use console_core_arithmetic::WithinLimitsAdd;
     use super::*;
     use crate::math::MathRenderer;
     use crate::model::{LayoutLabel, LayoutPoint};
@@ -2839,7 +2842,7 @@ mod tests {
             }
 
             fn measure_svg_text_computed_length_px(&self, text: &str, _style: &TextStyle) -> f64 {
-                let calls = self.calls.get().saturating_add(1);
+                let calls = self.calls.get().within_limits_add(1);
                 self.calls.set(calls);
                 self.cancelled.set(true);
                 text.chars().count() as f64

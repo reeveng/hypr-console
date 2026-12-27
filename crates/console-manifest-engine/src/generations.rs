@@ -36,6 +36,7 @@
 //! yet good, which is the same answer a machine that has not rebooted since
 //! gives.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
@@ -160,7 +161,7 @@ pub fn next(
   };
 
   Ok(Generation {
-    number: highest.saturating_add(1),
+    number: highest.within_limits_add(1),
     commit: named.to_string(),
     state: State::Started,
     before,

@@ -1,5 +1,6 @@
 //! Node effects must reach shape terminals without changing label or source ownership.
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::diagram_theme::{
@@ -103,8 +104,8 @@ fn applications(svg: &str) -> usize {
     roxmltree::Document::parse(svg)
         .unwrap()
         .descendants()
-        .filter(|node| {
-            filter_reference(*node).is_some_and(|value| value.contains("-theme-effect-"))
+        .reject(|node| {
+            !filter_reference(*node).is_some_and(|value| value.contains("-theme-effect-"))
         })
         .count()
 }
@@ -122,8 +123,8 @@ fn classic_shapes_receive_ordered_shadows_without_filtering_their_labels() {
     let svg = rendered.svg();
     assert_eq!(applications(svg), 5);
     let xml = roxmltree::Document::parse(svg).unwrap();
-    for group in xml.descendants().filter(|node| {
-        node.attribute("filter")
+    for group in xml.descendants().reject(|node| {
+        !node.attribute("filter")
             .is_some_and(|value| value.contains("-theme-effect-"))
     }) {
         assert!(["g", "rect", "polygon", "circle"].contains(&group.tag_name().name()));
@@ -145,7 +146,7 @@ fn classic_shapes_receive_ordered_shadows_without_filtering_their_labels() {
     }
     assert_eq!(
         xml.descendants()
-            .filter(|node| node.has_tag_name("feGaussianBlur"))
+            .reject(|node| !node.has_tag_name("feGaussianBlur"))
             .count(),
         10
     );
@@ -164,8 +165,8 @@ fn neo_body_effects_replace_look_filters_without_filtering_labels_or_double_circ
     let svg = rendered.svg();
     assert_eq!(applications(svg), 5);
     let xml = roxmltree::Document::parse(svg).unwrap();
-    for body in xml.descendants().filter(|node| {
-        filter_reference(*node).is_some_and(|value| value.contains("-theme-effect-"))
+    for body in xml.descendants().reject(|node| {
+        !filter_reference(*node).is_some_and(|value| value.contains("-theme-effect-"))
     }) {
         assert!(body.attribute("style").unwrap().contains("!important"));
         assert!(
@@ -176,7 +177,7 @@ fn neo_body_effects_replace_look_filters_without_filtering_labels_or_double_circ
         if body.has_tag_name("g") {
             let circles: Vec<_> = body
                 .children()
-                .filter(|node| node.has_tag_name("circle"))
+                .reject(|node| !node.has_tag_name("circle"))
                 .collect();
             assert_eq!(circles.len(), 2);
             assert!(circles.iter().all(|circle| {
@@ -218,7 +219,7 @@ fn neo_body_clear_removes_look_shadow_and_keeps_sibling_effects() {
     );
     assert!(
         body.children()
-            .filter(|node| node.has_tag_name("circle"))
+            .reject(|node| !node.has_tag_name("circle"))
             .all(|node| {
                 node.attribute("style")
                     .unwrap()
@@ -400,7 +401,7 @@ fn glow_expands_viewport_without_moving_layout_nodes_and_survives_nested_roots()
         assert!(after[3] >= before[3]);
         let positions = |xml: &roxmltree::Document<'_>| {
             xml.descendants()
-                .filter(|node| node.has_tag_name("g") && node.attribute("data-id").is_some())
+                .reject(|node| !node.has_tag_name("g") || node.attribute("data-id").is_none())
                 .map(|node| {
                     (
                         node.attribute("data-id").unwrap().to_owned(),
@@ -460,7 +461,7 @@ fn public_cyberpunk_recipe_exchange_retains_shape_edge_and_text_glow() {
                 .unwrap();
             let deviations: Vec<_> = filter
                 .descendants()
-                .filter(|node| node.has_tag_name("feGaussianBlur"))
+                .reject(|node| !node.has_tag_name("feGaussianBlur"))
                 .map(|node| node.attribute("stdDeviation").unwrap())
                 .collect();
             assert_eq!(
@@ -480,7 +481,7 @@ fn public_cyberpunk_recipe_exchange_retains_shape_edge_and_text_glow() {
         assert_eq!(applications(direct.svg()), 6);
         let mut deviations = document
             .descendants()
-            .filter(|node| node.has_tag_name("feGaussianBlur"))
+            .reject(|node| !node.has_tag_name("feGaussianBlur"))
             .map(|node| node.attribute("stdDeviation").unwrap())
             .collect::<Vec<_>>();
         deviations.sort_unstable();
@@ -661,7 +662,7 @@ fn swimlane_glow_reaches_real_nodes_without_filtering_lane_or_edge_labels() {
     );
     for shape in xml
         .descendants()
-        .filter(|node| node.attribute("filter").is_some())
+        .reject(|node| node.attribute("filter").is_none())
     {
         assert!(shape.has_tag_name("rect"));
         assert!(
@@ -785,8 +786,8 @@ fn public_cyberpunk_recipe_exchange_keeps_flowchart_widths_and_applicable_corner
         let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
         let nodes: Vec<_> = xml
             .descendants()
-            .filter(|node| {
-                node.attribute("class").is_some_and(|classes| {
+            .reject(|node| {
+                !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_whitespace()
                         .any(|class| class == "label-container")
@@ -797,14 +798,14 @@ fn public_cyberpunk_recipe_exchange_keeps_flowchart_widths_and_applicable_corner
         assert_eq!(
             nodes
                 .iter()
-                .filter(|node| node.has_tag_name("polygon"))
+                .reject(|node| !node.has_tag_name("polygon"))
                 .count(),
             1
         );
         assert_eq!(
             nodes
                 .iter()
-                .filter(|node| node.has_tag_name("rect"))
+                .reject(|node| !node.has_tag_name("rect"))
                 .count(),
             3
         );
@@ -824,7 +825,7 @@ fn public_cyberpunk_recipe_exchange_keeps_flowchart_widths_and_applicable_corner
         }
         let edges: Vec<_> = xml
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .collect();
         assert_eq!(edges.len(), 3);
         for edge in edges {
@@ -1024,9 +1025,9 @@ fn node_radius_applies_only_to_verified_corner_channels() {
         let xml = roxmltree::Document::parse(result.svg()).unwrap();
         let rectangles = xml
             .descendants()
-            .filter(|node| {
-                node.has_tag_name("rect")
-                    && node.attribute("class") == Some("basic label-container")
+            .reject(|node| {
+                !node.has_tag_name("rect")
+                    || node.attribute("class") != Some("basic label-container")
             })
             .collect::<Vec<_>>();
         assert_eq!(rectangles.len(), 2);
@@ -1221,7 +1222,7 @@ fn edge_glow_static_rule_owns_its_filter_and_preserves_path_geometry() {
     let glow_xml = roxmltree::Document::parse(glow.svg()).unwrap();
     let paths = |xml: &roxmltree::Document<'_>| {
         xml.descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .map(|node| node.attribute("d").unwrap().to_owned())
             .collect::<Vec<_>>()
     };
@@ -1271,8 +1272,8 @@ fn edge_glow_preserves_multiple_binding_ownership_in_nested_roots() {
     let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
     assert_eq!(
         xml.descendants()
-            .filter(|node| node.has_tag_name("filter")
-                && node.attribute("filterUnits") == Some("userSpaceOnUse"))
+            .reject(|node| !node.has_tag_name("filter")
+                || node.attribute("filterUnits") != Some("userSpaceOnUse"))
             .count(),
         2
     );
@@ -1389,7 +1390,7 @@ fn html_node_glow_filters_only_plain_label_content() {
     let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
     let filtered: Vec<_> = xml
         .descendants()
-        .filter(|n| n.attribute("filter").is_some())
+        .reject(|n| n.attribute("filter").is_none())
         .collect();
     assert_eq!(filtered.len(), 6);
     for terminal in filtered {
@@ -1519,7 +1520,7 @@ fn html_edge_label_glow_keeps_the_composited_background_outside_the_filter() {
                 let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
                 let filtered: Vec<_> = xml
                     .descendants()
-                    .filter(|n| filter_reference(*n).is_some())
+                    .reject(|n| filter_reference(*n).is_none())
                     .collect();
                 assert_eq!(filtered.len(), 1, "{source}");
                 let text = filtered[0];
@@ -1630,14 +1631,14 @@ fn label_glow_clear_preserves_other_terminals_and_nested_viewport() {
         let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
         let filtered: Vec<_> = xml
             .descendants()
-            .filter(|node| filter_reference(*node).is_some())
+            .reject(|node| filter_reference(*node).is_none())
             .collect();
         assert_eq!(filtered.len(), 2);
         let visible: Vec<_> = filtered
             .iter()
             .flat_map(|node| node.descendants())
-            .filter(|node| node.is_text())
-            .filter_map(|node| node.text())
+            .reject(|node| !node.is_text())
+            .flat_map(|node| node.text())
             .collect();
         assert!(!visible.contains(&"Alpha"));
         assert!(visible.contains(&"Beta"));
@@ -1663,7 +1664,7 @@ fn label_glow_clear_preserves_other_terminals_and_nested_viewport() {
             let mut translation = (0.0, 0.0);
             for transform in terminal
                 .ancestors()
-                .filter_map(|node| node.attribute("transform"))
+                .flat_map(|node| node.attribute("transform"))
             {
                 for token in svgtypes::TransformListParser::from(transform) {
                     let svgtypes::TransformListToken::Translate { tx, ty } = token.unwrap() else {
@@ -1716,7 +1717,7 @@ fn label_glow_clear_preserves_other_terminals_and_nested_viewport() {
         );
         let positions = |xml: &roxmltree::Document<'_>| {
             xml.descendants()
-                .filter(|node| node.has_tag_name("g") && node.attribute("data-id").is_some())
+                .reject(|node| !node.has_tag_name("g") || node.attribute("data-id").is_none())
                 .map(|node| {
                     (
                         node.attribute("data-id").unwrap().to_owned(),
@@ -1766,7 +1767,7 @@ fn native_label_glow_keeps_shape_only_source_strokes_separate() {
         let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
         assert_eq!(
             xml.descendants()
-                .filter(|node| node.attribute("filter").is_some())
+                .reject(|node| node.attribute("filter").is_none())
                 .count(),
             3
         );
@@ -1787,7 +1788,7 @@ fn ordinary_native_label_glow_uses_prepared_host_metrics_without_font_assets() {
         let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
         let filtered: Vec<_> = xml
             .descendants()
-            .filter(|node| node.attribute("filter").is_some())
+            .reject(|node| node.attribute("filter").is_none())
             .collect();
         assert_eq!(filtered.len(), 3);
         for terminal in filtered {

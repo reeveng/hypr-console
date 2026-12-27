@@ -1,3 +1,5 @@
+#[cfg(test)]
+use console_core_iteration::Reject;
 use crate::DiagramFamilyId;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -588,7 +590,7 @@ impl ResolvedThemeStyle {
             (ResolvedStyleProperty::Effect, self.effect.winner()),
         ]
         .into_iter()
-        .filter_map(|(property, origin)| origin.map(|origin_2| (property, origin_2)))
+        .flat_map(|(property, origin)| origin.map(|origin_2| (property, origin_2)))
         .chain(
             [
                 ThemeTypographyProperty::FontStack,
@@ -605,7 +607,7 @@ impl ResolvedThemeStyle {
                 ThemeTypographyProperty::Wrap,
             ]
             .into_iter()
-            .filter_map(|property| {
+            .flat_map(|property| {
                 self.typography
                     .winner(property)
                     .map(|origin| (ResolvedStyleProperty::Typography(property), origin))
@@ -982,10 +984,10 @@ pub(crate) fn resolve_style(
             .rules()
             .iter()
             .enumerate()
-            .filter(|(_, rule)| {
-                target.valid_for(family)
-                    && rule.target() == target
-                    && rule.applies_to(family, variant, ordinal)
+            .reject(|(_, rule)| {
+                !target.valid_for(family)
+                    || rule.target() != target
+                    || !rule.applies_to(family, variant, ordinal)
             }),
     )
 }

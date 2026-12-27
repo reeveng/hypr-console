@@ -83,21 +83,21 @@ impl<'a> Name<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn storage_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -107,7 +107,7 @@ impl<'a> Name<'a> {
         let start = previous.end;
         let Ok(value_2) = transforms::to_u64(count);
 
-        let end = start.saturating_add(value_2.saturating_mul(NameRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_2.within_limits_multiply(NameRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -119,7 +119,7 @@ impl<'a> Name<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(u16::RAW_BYTE_LEN)
+                start.within_limits_add(u16::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -141,7 +141,7 @@ impl<'a> Name<'a> {
             Compatibility::Compatible => {
                 let Ok(value_5) = transforms::to_u64(lang_tag_count);
 
-            start.saturating_add(value_5.saturating_mul(LangTagRecord::RAW_BYTE_LEN))
+            start.within_limits_add(value_5.within_limits_multiply(LangTagRecord::RAW_BYTE_LEN))
             }
             Compatibility::Incompatible => start,
         };

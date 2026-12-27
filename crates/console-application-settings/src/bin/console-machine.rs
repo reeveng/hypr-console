@@ -26,15 +26,17 @@
 //! panel is drawing a row that says the same.
 
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{ExitCode, Output};
 
 use console_application_settings::languages::{self, LOCALE_CONF, LOCALE_GEN, SUPPORTED};
 use console_application_settings::machine::MachineSetting;
 use console_application_settings::named::{self, Allowed};
-use console_core_arguments::{Operands, ValidationError, read_with};
+use console_core_arguments::{CommandLine, Operands, ValidationError, read_with};
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
+
+use console_core_never::Never;
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-machine",
@@ -53,68 +55,72 @@ enum Setting {
 fn setting(words: &[String]) -> Result<Setting, ValidationError> {
   let read = read_with::<MachineSetting, String>(&COMMAND, words);
   let line = read?;
-  let required = line.require_subcommand();
-  let chosen = required?;
+  let chosen = line.require_subcommand()?;
 
+  chosen_setting(&line, chosen)
+}
+
+fn chosen_setting(
+  line: &CommandLine<MachineSetting>,
+  chosen: MachineSetting,
+) -> Result<Setting, ValidationError> {
   match chosen {
-    MachineSetting::Language => {
-      let operands = line.exactly(["NAME", "CHARSET"]);
-      let [name, charset] = operands?;
-
-      Ok(Setting::Language {
-        name: name.clone(),
-        charset: charset.clone(),
-      })
-    }
-    MachineSetting::Hour => {
-      let operands = line.exactly(["ZONE"]);
-      let [zone] = operands?;
-
-      Ok(Setting::Hour(zone.clone()))
-    }
-    MachineSetting::Name => {
-      let operands = line.exactly(["NAME"]);
-      let [name] = operands?;
-
-      Ok(Setting::Name(name.clone()))
-    }
+    MachineSetting::Language => language_setting(line),
+    MachineSetting::Hour => hour_setting(line),
+    MachineSetting::Name => name_setting(line),
   }
 }
 
+fn language_setting(line: &CommandLine<MachineSetting>) -> Result<Setting, ValidationError> {
+  let operands = line.exactly(["NAME", "CHARSET"]);
+  let [name, charset] = operands?;
+
+  Ok(Setting::Language {
+    name: name.clone(),
+    charset: charset.clone(),
+  })
+}
+
+fn hour_setting(line: &CommandLine<MachineSetting>) -> Result<Setting, ValidationError> {
+  let operands = line.exactly(["ZONE"]);
+  let [zone] = operands?;
+
+  Ok(Setting::Hour(zone.clone()))
+}
+
+fn name_setting(line: &CommandLine<MachineSetting>) -> Result<Setting, ValidationError> {
+  let operands = line.exactly(["NAME"]);
+  let [name] = operands?;
+
+  Ok(Setting::Name(name.clone()))
+}
+
 fn main() -> ExitCode {
-  let words: Vec<String> = std::env::args().skip(1).collect();
+  let Ok(code) =
+    console_application_settings::command::run(std::env::args(), &COMMAND, setting, |asked| apply(&asked));
 
-  let chosen = match setting(&words) {
-    Ok(chosen) => chosen,
-    Err(refusal) => {
-      let Ok(code) = refusal.print();
+  code
+}
 
-      return ExitCode::from(code);
-    }
-  };
-
-  let done = match &chosen {
+fn apply(chosen: &Setting) -> Result<(), Unset> {
+  match chosen {
     Setting::Language { name, charset } => language(Locale { name, charset }),
     Setting::Hour(zone) => hour(zone),
     Setting::Name(name) => called(name),
-  };
-
-  match done {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(why) => {
-      eprintln!("console-machine: {why}");
-
-      ExitCode::FAILURE
-    }
   }
 }
 
 #[derive(Debug)]
-enum Unset {
+enum CommandFailure {
   NoProgram(&'static str),
   WouldNotRun(&'static str, std::io::Error),
   SaidNo(&'static str, String),
   InvalidText(&'static str, std::string::FromUtf8Error),
+}
+
+#[derive(Debug)]
+enum Unset {
+  Command(CommandFailure),
   Read(String, String),
   NotSupported(String),
   NoSuchZone(String),
@@ -125,23 +131,29 @@ enum Unset {
 impl std::fmt::Display for Unset {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Unset::NoProgram(name) => write!(to, "there is no {name} on this machine"),
-      Unset::WouldNotRun(name, fault) => write!(to, "{name} would not run: {fault}"),
-      Unset::SaidNo(name, said) => write!(to, "{name} said no: {said}"),
-      Unset::InvalidText(name, fault) => write!(to, "{name} returned invalid UTF-8: {fault}"),
+      Unset::Command(fault) => fault.fmt(to),
       Unset::Read(at, fault) => write!(to, "{at} will not be read: {fault}"),
-      Unset::NotSupported(line) => {
-        write!(to, "{line} is not a language {SUPPORTED} names")
-      }
-      Unset::NoSuchZone(zone) => {
-        write!(to, "{zone} is not a zone this machine has heard of")
-      }
+      Unset::NotSupported(line) => write!(to, "{line} is not a language {SUPPORTED} names"),
+      Unset::NoSuchZone(zone) => write!(to, "{zone} is not a zone this machine has heard of"),
       Unset::NotAName(name) => write!(
         to,
         "{name} is not a name a network can look up: letters, digits and hyphens, not \
                  starting or ending with one"
       ),
-      Unset::Writing(fault) => write!(to, "{fault}"),
+      Unset::Writing(fault) => fault.fmt(to),
+    }
+  }
+}
+
+impl std::fmt::Display for CommandFailure {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      CommandFailure::NoProgram(name) => write!(to, "there is no {name} on this machine"),
+      CommandFailure::WouldNotRun(name, fault) => write!(to, "{name} would not run: {fault}"),
+      CommandFailure::SaidNo(name, said) => write!(to, "{name} said no: {said}"),
+      CommandFailure::InvalidText(name, fault) => {
+        write!(to, "{name} returned invalid UTF-8: {fault}")
+      }
     }
   }
 }
@@ -170,23 +182,33 @@ fn output_with(
   let Ok(name) = program.name();
   let mut command = match program.command() {
     Ok(command) => command,
-    Err(_) => return Err(Unset::NoProgram(name)),
+    Err(_missing) => return Err(Unset::Command(CommandFailure::NoProgram(name))),
   };
-
   let out = programs
     .capture(command.args(arguments))
-    .map_err(|fault| Unset::WouldNotRun(name, fault))?;
+    .map_err(|fault| Unset::Command(CommandFailure::WouldNotRun(name, fault)))?;
 
+  text_of(name, out).map_err(Unset::Command)
+}
+
+fn text_of(name: &'static str, out: Output) -> Result<String, CommandFailure> {
   match out.status.code() {
-    Some(0) => String::from_utf8(out.stdout).map_err(|fault| Unset::InvalidText(name, fault)),
+    Some(0) => {
+      String::from_utf8(out.stdout).map_err(|fault| CommandFailure::InvalidText(name, fault))
+    }
     Some(_) | None => {
-      let details = match std::str::from_utf8(&out.stderr) {
-        Ok(message) => message.trim().to_string(),
-        Err(fault) => format!("stderr was not UTF-8: {fault}"),
-      };
-      Err(Unset::SaidNo(name, details))
+      let Ok(details) = stderr_of(&out.stderr);
+
+      Err(CommandFailure::SaidNo(name, details))
     }
   }
+}
+
+fn stderr_of(stderr: &[u8]) -> Result<String, Never> {
+  Ok(match std::str::from_utf8(stderr) {
+    Ok(message) => message.trim().to_string(),
+    Err(fault) => format!("stderr was not UTF-8: {fault}"),
+  })
 }
 
 fn read_file(at: &Path) -> Result<String, Unset> {
@@ -205,62 +227,95 @@ struct Locale<'a> {
   charset: &'a str,
 }
 
+struct Generation<'a> {
+  was: &'a str,
+  written: &'a str,
+}
+
 fn language(locale: Locale<'_>) -> Result<(), Unset> {
   let Locale { name, charset } = locale;
   let line = format!("{name} {charset}");
+  require_supported(&line)?;
+
+  let recipes = Path::new(LOCALE_GEN);
+  let was = read_file(recipes)?;
+  let Ok(written) = languages::generating(&was, languages::Line(&line));
+  write_generation(
+    name,
+    recipes,
+    Generation {
+      was: &was,
+      written: &written,
+    },
+  )?;
+
+  let lang = chosen_lang(locale)?;
+  write_conf(&lang)?;
+
+  println!("{lang}");
+
+  Ok(())
+}
+
+fn require_supported(line: &str) -> Result<(), Unset> {
   let listed = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(SUPPORTED),
   )
   .map_err(|fault| Unset::Read(SUPPORTED.to_string(), fault.to_string()))?;
-
   let Ok(supported) = languages::supported(&listed);
-
   let known = supported.iter().any(|locale_2| {
     let Ok(said) = locale_2.line();
 
     said == line
   });
-
   let () = known
     .then_some(())
-    .ok_or_else(|| Unset::NotSupported(line.clone()))?;
+    .ok_or_else(|| Unset::NotSupported(line.to_string()))?;
 
-  let recipes = Path::new(LOCALE_GEN);
-  let was = read_file(recipes)?;
+  Ok(())
+}
 
-  let Ok(written) = languages::generating(&was, languages::Line(&line));
-
-  match written.cmp(&was) {
-    std::cmp::Ordering::Equal => {}
-    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-      LocalFiles::run(console_core_atomic_writes::whole(
-        recipes,
-        written.as_bytes(),
-      ))?;
-
-      println!("making {name}");
-
-      LocalPrograms::run(run_output(Program::LocaleGen, &[]))?;
-    }
+fn write_generation(name: &str, recipes: &Path, generation: Generation<'_>) -> Result<(), Unset> {
+  match generation.written.cmp(generation.was) {
+    std::cmp::Ordering::Equal => Ok(()),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => generate(name, recipes, generation),
   }
+}
 
-  let read = languages::read(languages::Named { name, charset });
+fn generate(name: &str, recipes: &Path, generation: Generation<'_>) -> Result<(), Unset> {
+  LocalFiles::run(console_core_atomic_writes::whole(
+    recipes,
+    generation.written.as_bytes(),
+  ))?;
 
-  let lang = match read {
+  println!("making {name}");
+
+  LocalPrograms::run(run_output(Program::LocaleGen, &[]))?;
+
+  Ok(())
+}
+
+fn chosen_lang(locale: Locale<'_>) -> Result<String, Unset> {
+  let read = languages::read(languages::Named {
+    name: locale.name,
+    charset: locale.charset,
+  });
+
+  Ok(match read {
     Ok(Some(locale_3)) => {
       let Ok(lang) = locale_3.lang();
 
       lang
     }
-    Ok(None) | Err(_) => name.to_string(),
-  };
+    Ok(None) | Err(_) => locale.name.to_string(),
+  })
+}
 
+fn write_conf(lang: &str) -> Result<(), Unset> {
   LocalFiles::run(console_core_atomic_writes::whole(
     Path::new(LOCALE_CONF),
     format!("LANG={lang}\n").as_bytes(),
   ))?;
-
-  println!("{lang}");
 
   Ok(())
 }

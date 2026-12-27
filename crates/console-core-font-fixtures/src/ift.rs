@@ -3,6 +3,7 @@
 //! Used for incremental font transfer. Specification:
 //! <https://w3c.github.io/IFT/Overview.html>
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use core::iter;
@@ -813,7 +814,7 @@ pub fn table_keyed_patch() -> Result<BeBuffer, crate::bebuffer::BufferError> {
   buffer.write_at("patch_off[2]", patch_off_2_value)?;
 
   let end_position = buffer.offset_for("end")?;
-  let Ok(patch_off_3_value) = fitted::<_, u32>(end_position.saturating_add(4));
+  let Ok(patch_off_3_value) = fitted::<_, u32>(end_position.within_limits_add(4));
   buffer.write_at("patch_off[3]", patch_off_3_value)?;
 
   Ok(buffer)
@@ -908,7 +909,7 @@ pub fn glyf_u16_glyph_patches() -> Result<BeBuffer, crate::bebuffer::BufferError
   let gid_13_data_position = buffer.offset_for("gid_13_data")?;
   let Ok(gid_13_offset_value) = fitted::<_, u32>(gid_13_data_position);
   buffer.write_at("gid_13_offset", gid_13_offset_value)?;
-  buffer.write_at("end_offset", gid_13_offset_value.saturating_add(2))?;
+  buffer.write_at("end_offset", gid_13_offset_value.within_limits_add(2))?;
 
   Ok(buffer)
 }
@@ -952,7 +953,7 @@ pub fn glyf_u16_glyph_patches_2() -> Result<BeBuffer, crate::bebuffer::BufferErr
   let gid_14_data_position = buffer.offset_for("gid_14_data")?;
   let Ok(gid_14_offset_value) = fitted::<_, u32>(gid_14_data_position);
   buffer.write_at("gid_14_offset", gid_14_offset_value)?;
-  buffer.write_at("end_offset", gid_14_offset_value.saturating_add(1))?;
+  buffer.write_at("end_offset", gid_14_offset_value.within_limits_add(1))?;
 
   Ok(buffer)
 }
@@ -1005,7 +1006,7 @@ pub fn glyf_u24_glyph_patches() -> Result<BeBuffer, crate::bebuffer::BufferError
   let gid_13_data_position = buffer.offset_for("gid_13_data")?;
   let Ok(gid_13_offset_value) = fitted::<_, u32>(gid_13_data_position);
   buffer.write_at("gid_13_offset", gid_13_offset_value)?;
-  buffer.write_at("end_offset", gid_13_offset_value.saturating_add(2))?;
+  buffer.write_at("end_offset", gid_13_offset_value.within_limits_add(2))?;
 
   Ok(buffer)
 }
@@ -1065,7 +1066,7 @@ pub fn glyf_and_gvar_u16_glyph_patches() -> Result<BeBuffer, crate::bebuffer::Bu
   let gvar_gid_8_data_position = buffer.offset_for("gvar_gid_8_data")?;
   let Ok(gvar_gid_8_offset_value) = fitted::<_, u32>(gvar_gid_8_data_position);
   buffer.write_at("gvar_gid_8_offset", gvar_gid_8_offset_value)?;
-  buffer.write_at("end_offset", gvar_gid_8_offset_value.saturating_add(1))?;
+  buffer.write_at("end_offset", gvar_gid_8_offset_value.within_limits_add(1))?;
 
   Ok(buffer)
 }
@@ -1119,7 +1120,7 @@ pub fn cff_u16_glyph_patches() -> Result<BeBuffer, crate::bebuffer::BufferError>
   let gid_59_data_position = buffer.offset_for("gid_59_data")?;
   let Ok(gid_59_offset_value) = fitted::<_, u32>(gid_59_data_position);
   buffer.write_at("gid_59_offset", gid_59_offset_value)?;
-  buffer.write_at("end_offset", gid_59_offset_value.saturating_add(2))?;
+  buffer.write_at("end_offset", gid_59_offset_value.within_limits_add(2))?;
 
   Ok(buffer)
 }
@@ -1249,12 +1250,12 @@ pub fn long_gvar_with_shared_tuples() -> Result<BeBuffer, crate::bebuffer::Buffe
   buffer.write_at("glyph_variation_data_offset", encoded_data_offset)?;
 
   let glyph_0_position = buffer.offset_for("glyph_0")?;
-  let Ok(glyph0_offset) = fitted::<_, u32>(glyph_0_position.saturating_sub(data_offset));
+  let Ok(glyph0_offset) = fitted::<_, u32>(glyph_0_position.within_limits_subtract(data_offset));
   let glyph_8_position = buffer.offset_for("glyph_8")?;
-  let Ok(glyph8_offset) = fitted::<_, u32>(glyph_8_position.saturating_sub(data_offset));
+  let Ok(glyph8_offset) = fitted::<_, u32>(glyph_8_position.within_limits_subtract(data_offset));
   let end_position = buffer.offset_for("end")?;
   let Ok(end_offset) =
-    fitted::<_, u32>(end_position.saturating_add(1).saturating_sub(data_offset));
+    fitted::<_, u32>(end_position.within_limits_add(1).within_limits_subtract(data_offset));
 
   buffer.write_at("glyph_offset[0]", glyph0_offset)?;
   buffer.write_at("glyph_offset[1]", glyph8_offset)?;
@@ -1318,15 +1319,15 @@ pub fn short_gvar_with_no_shared_tuples() -> Result<BeBuffer, crate::bebuffer::B
 
   let glyph_0_position = buffer.offset_for("glyph_0")?;
   let Ok(glyph0_offset) =
-    fitted::<_, u16>(glyph_0_position.saturating_sub(data_offset).wrapping_div(2));
+    fitted::<_, u16>(glyph_0_position.within_limits_subtract(data_offset).wrapping_div(2));
   let glyph_8_position = buffer.offset_for("glyph_8")?;
   let Ok(glyph8_offset) =
-    fitted::<_, u16>(glyph_8_position.saturating_sub(data_offset).wrapping_div(2));
+    fitted::<_, u16>(glyph_8_position.within_limits_subtract(data_offset).wrapping_div(2));
   let end_position = buffer.offset_for("end")?;
   let Ok(end_offset) = fitted::<_, u16>(
     end_position
-      .saturating_add(1)
-      .saturating_sub(data_offset)
+      .within_limits_add(1)
+      .within_limits_subtract(data_offset)
       .wrapping_div(2),
   );
 
@@ -1424,15 +1425,15 @@ fn populate_short_gvar_offsets(
 
   let glyph_0_position = buffer.offset_for("glyph_0")?;
   let Ok(glyph0_offset) =
-    fitted::<_, u16>(glyph_0_position.saturating_sub(data_offset).wrapping_div(2));
+    fitted::<_, u16>(glyph_0_position.within_limits_subtract(data_offset).wrapping_div(2));
   let glyph_8_position = buffer.offset_for("glyph_8")?;
   let Ok(glyph8_offset) =
-    fitted::<_, u16>(glyph_8_position.saturating_sub(data_offset).wrapping_div(2));
+    fitted::<_, u16>(glyph_8_position.within_limits_subtract(data_offset).wrapping_div(2));
   let end_position = buffer.offset_for("end")?;
   let Ok(end_offset) = fitted::<_, u16>(
     end_position
-      .saturating_add(1)
-      .saturating_sub(data_offset)
+      .within_limits_add(1)
+      .within_limits_subtract(data_offset)
       .wrapping_div(2),
   );
 

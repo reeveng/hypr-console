@@ -37,6 +37,8 @@
 //! valid reply replaces the saved devices. When the call fails the tab labels
 //! the last known devices and offers a retry.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{SignedValue, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::Bus;
@@ -109,10 +111,10 @@ pub fn shown(objects: &Objects) -> Result<Vec<Device>, Never> {
     objects
       .devices
       .iter()
-      .filter(|device| {
+      .reject(|device| {
         let Ok(listed) = listed(device);
 
-        listed == Listed::Shown
+        listed != Listed::Shown
       })
       .cloned()
       .collect(),
@@ -145,9 +147,9 @@ pub const FAINTEST: i16 = -100;
 pub const LOUDEST: i16 = -50;
 
 pub fn share(heard: i16) -> Result<i32, Never> {
-  let over = i32::from(heard).saturating_sub(i32::from(FAINTEST));
-  let whole = i32::from(LOUDEST).saturating_sub(i32::from(FAINTEST));
-  let share = match over.saturating_mul(100).checked_div(whole) {
+  let over = i32::from(heard).within_limits_subtract(i32::from(FAINTEST));
+  let whole = i32::from(LOUDEST).within_limits_subtract(i32::from(FAINTEST));
+  let share = match over.within_limits_multiply(100).checked_div(whole) {
     Some(share) => share,
     None => NONE_OF_IT,
   };
@@ -160,13 +162,25 @@ fn place(device: &Device) -> Result<u32, Never> {
 
   Ok(match device.connection {
     Connection::Connected => 0,
-    Connection::NotConnected => match device.pairing {
-      Pairing::Paired => 1,
-      Pairing::NotPaired => match named {
-        Named::Alias => 2,
-        Named::Itself => 3,
-      },
+    Connection::NotConnected => {
+      let Ok(returned) = waiting_place(device.pairing, named);
+
+      returned
     },
+  })
+}
+
+fn waiting_place(pairing: Pairing, named: Named) -> Result<u32, Never> {
+  match pairing {
+    Pairing::Paired => Ok(1),
+    Pairing::NotPaired => unnamed_place(named),
+  }
+}
+
+fn unnamed_place(named: Named) -> Result<u32, Never> {
+  Ok(match named {
+    Named::Alias => 2,
+    Named::Itself => 3,
   })
 }
 
@@ -178,7 +192,7 @@ pub fn in_order(mut devices: Vec<Device>) -> Result<Vec<Device>, Never> {
       None => FAINTEST,
     };
 
-    let loud = heard.saturating_neg();
+    let loud = heard.within_limits_reverse_sign();
 
     (place, loud, one.alias.clone())
   });

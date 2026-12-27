@@ -82,6 +82,7 @@
 //! to. The `button-contract.md` note in Orbit carries the rest of that argument
 //! and what it now rests on instead.
 
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 
 use console_input_event_devices::{KeyCode, RelativeAxisCode};
@@ -916,134 +917,150 @@ pub fn every() -> Result<impl Iterator<Item = &'static Task>, Never> {
   Ok(JOBS.iter())
 }
 
-impl Action {
-  pub fn says(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Action::Menu => "open the menu",
-      Action::Dictate => "start dictation",
-      Action::PutAway => "close the panel or the window",
-      Action::Screenshot => "take a screenshot",
-      Action::ScreenshotArea => "take a screenshot of an area",
-      Action::Settings => "open Settings",
-      Action::SettingsAt("Sound") => "open Sound settings",
-      Action::SettingsAt("Bluetooth") => "open Bluetooth settings",
-      Action::SettingsAt("Wi-Fi") => "open Wi-Fi settings",
-      Action::SettingsAt("Display") => "open Display settings",
-      Action::SettingsAt(_) => "open Battery settings",
-      Action::Brighter => "increase brightness",
-      Action::Dimmer => "decrease brightness",
-      Action::Louder => "volume up",
-      Action::Quieter => "volume down",
-      Action::Mute => "mute and unmute",
-      Action::MicMute => "mute and unmute the microphone",
-      Action::PowerProfile => "cycle power modes",
-      Action::Media(Media::PlayPause) => "play or pause media",
-      Action::Media(Media::Next) => "play the next track",
-      Action::Media(Media::Previous) => "play the previous track",
-      Action::Touchpad => "enable or disable the touchpad",
-      Action::Wake => "wake the screen",
-      Action::GameMode => "switch to Steam Game Mode",
-      Action::Browser => "open the browser",
-      Action::Overview => "show every desktop",
-      Action::ButtonGuide => "show the button guide",
-      Action::Keyboard => "show or hide the keyboard",
-      Action::Language(-1) => "previous keyboard",
-      Action::Language(_) => "next keyboard",
-      Action::Terminal => "open Terminal",
-      Action::Files => "open Files",
-      Action::Music => "open Music",
-      Action::QuickWorkspace => "show or hide Quick Workspace",
-      Action::Downloads => "open Downloads",
-      Action::Notifications => "show notifications",
-      Action::Clipboard => "open clipboard history",
-      Action::TaskManager => "open Task Manager",
-      Action::FocusBar => "focus the desktop bar",
-      Action::FocusPopups => "focus notification popups",
-      Action::CloseWindow => "close the window",
-      Action::Fullscreen => "full screen on or off",
-      Action::Focus(RequestedDirection::Left) => "switch to the window on the left",
-      Action::Focus(RequestedDirection::Right) => "switch to the window on the right",
-      Action::Focus(RequestedDirection::Up) => "switch to the window above",
-      Action::Focus(RequestedDirection::Down) => "switch to the window below",
-      Action::Tile(TileChange::Swap(RequestedDirection::Left)) => {
-        "swap with the window on the left"
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  allow(
+    explicit080_macro_budget,
+    reason = "Each controller action has one row pairing its guide text with its effect. Keys send both edges and other actions run only on press."
+  )
+)]
+macro_rules! actions {
+  (
+    keys { $($key:pat => $label:literal, $code:expr;)+ }
+    on_press { $($action:pat => $description:expr, $operation:expr;)+ }
+  ) => {
+    impl Action {
+      pub fn says(self) -> Result<&'static str, Never> {
+        match self {
+          $($key => Ok($label),)+
+          $($action => $description,)+
+        }
       }
-      Action::Tile(TileChange::Swap(RequestedDirection::Right)) => {
-        "swap with the window on the right"
-      }
-      Action::Tile(TileChange::Swap(RequestedDirection::Up)) => "swap with the window above",
-      Action::Tile(TileChange::Swap(RequestedDirection::Down)) => "swap with the window below",
-      Action::Tile(TileChange::Resize(RequestedDirection::Left)) => "make the window narrower",
-      Action::Tile(TileChange::Resize(RequestedDirection::Right)) => "make the window wider",
-      Action::Tile(TileChange::Resize(RequestedDirection::Up)) => "make the window shorter",
-      Action::Tile(TileChange::Resize(RequestedDirection::Down)) => "make the window taller",
-      Action::Tile(TileChange::Place {
-        column: TileColumn::Left,
-        edge: TileEdge::Above,
-      }) => "move the window to the top of the left stack",
-      Action::Tile(TileChange::Place {
-        column: TileColumn::Left,
-        edge: TileEdge::Below,
-      }) => "move the window to the bottom of the left stack",
-      Action::Tile(TileChange::Place {
-        column: TileColumn::Right,
-        edge: TileEdge::Above,
-      }) => "move the window to the top of the right stack",
-      Action::Tile(TileChange::Place {
-        column: TileColumn::Right,
-        edge: TileEdge::Below,
-      }) => "move the window to the bottom of the right stack",
-      Action::Tile(TileChange::MoveToRoot) => "move the window out of its stack",
-      Action::Tile(TileChange::ToggleSplit) => "switch between side-by-side and stacked tiles",
-      Action::Workspace(-1) => "previous desktop",
-      Action::Workspace(_) => "next desktop",
-      Action::Place(1) => "go to desktop 1",
-      Action::Place(2) => "go to desktop 2",
-      Action::Place(3) => "go to desktop 3",
-      Action::Place(4) => "go to desktop 4",
-      Action::Place(5) => "go to desktop 5",
-      Action::Place(6) => "go to desktop 6",
-      Action::Place(7) => "go to desktop 7",
-      Action::Place(8) => "go to desktop 8",
-      Action::Place(9) => "go to desktop 9",
-      Action::Place(_) => "go to desktop 10",
-      Action::Payload(-1) => "move the window to the previous desktop",
-      Action::Payload(_) => "move the window to the next desktop",
-      Action::CarryTo(1) => "move the window to desktop 1",
-      Action::CarryTo(2) => "move the window to desktop 2",
-      Action::CarryTo(3) => "move the window to desktop 3",
-      Action::CarryTo(4) => "move the window to desktop 4",
-      Action::CarryTo(5) => "move the window to desktop 5",
-      Action::CarryTo(6) => "move the window to desktop 6",
-      Action::CarryTo(7) => "move the window to desktop 7",
-      Action::CarryTo(8) => "move the window to desktop 8",
-      Action::CarryTo(9) => "move the window to desktop 9",
-      Action::CarryTo(_) => "move the window to desktop 10",
-      Action::Click => "click",
-      Action::MoreOptions => "secondary click",
-      Action::Back => "go back",
-      Action::Up => "move up",
-      Action::Down => "move down",
-      Action::Left => "move left",
-      Action::Right => "move right",
-      Action::ScrollDown => "scroll down",
-      Action::Choose => "select",
-      Action::More => "more options",
-      Action::Tell(PadInput::Up) => "move up on the Home Screen",
-      Action::Tell(PadInput::Down) => "move down on the Home Screen",
-      Action::Tell(PadInput::Left) => "move left on the Home Screen",
-      Action::Tell(PadInput::Right) => "move right on the Home Screen",
-      Action::Tell(PadInput::More) => "options for this app",
-      Action::Tell(PadInput::Back) => "cancel",
-      Action::Tell(PadInput::Pressed) => "open the app",
-      Action::Tell(PadInput::Again) => "reload the Home Screen layout",
-      Action::Tell(PadInput::Payload) => "pick up the app to move it",
-      Action::Tell(PadInput::Off) => "remove the app from the Home Screen",
-      Action::Tab(-1) => "previous tab",
-      Action::Tab(_) => "next tab",
-    })
-  }
 
+      pub fn does(self, down: ButtonPress) -> Result<Option<Effect>, Never> {
+        match self {
+          $($key => pressed($code, down),)+
+          $($action => match down {
+            ButtonPress::Down => $operation,
+            ButtonPress::Up => Ok(None),
+          },)+
+        }
+      }
+    }
+  };
+}
+
+actions! {
+  keys {
+    Action::Click => "click", KeyCode::BTN_LEFT;
+    Action::MoreOptions => "secondary click", KeyCode::BTN_RIGHT;
+    Action::Back => "go back", KeyCode::KEY_ESC;
+    Action::Up => "move up", KeyCode::KEY_UP;
+    Action::Down => "move down", KeyCode::KEY_DOWN;
+    Action::Left => "move left", KeyCode::KEY_LEFT;
+    Action::Right => "move right", KeyCode::KEY_RIGHT;
+    Action::Choose => "select", KeyCode::KEY_ENTER;
+    Action::More => "more options", KeyCode::KEY_F18;
+    Action::Tab(-1) => "previous tab", KeyCode::KEY_PAGEUP;
+    Action::Tab(_) => "next tab", KeyCode::KEY_PAGEDOWN;
+  }
+  on_press {
+    Action::Tell(PadInput::Up) => Ok("move up on the Home Screen"), Ok(Some(Effect::Tell(PadInput::Up)));
+    Action::Tell(PadInput::Down) => Ok("move down on the Home Screen"), Ok(Some(Effect::Tell(PadInput::Down)));
+    Action::Tell(PadInput::Left) => Ok("move left on the Home Screen"), Ok(Some(Effect::Tell(PadInput::Left)));
+    Action::Tell(PadInput::Right) => Ok("move right on the Home Screen"), Ok(Some(Effect::Tell(PadInput::Right)));
+    Action::Tell(PadInput::More) => Ok("options for this app"), Ok(Some(Effect::Tell(PadInput::More)));
+    Action::Tell(PadInput::Back) => Ok("cancel"), Ok(Some(Effect::Tell(PadInput::Back)));
+    Action::Tell(PadInput::Pressed) => Ok("open the app"), Ok(Some(Effect::Tell(PadInput::Pressed)));
+    Action::Tell(PadInput::Again) => Ok("reload the Home Screen layout"), Ok(Some(Effect::Tell(PadInput::Again)));
+    Action::Tell(PadInput::Payload) => Ok("pick up the app to move it"), Ok(Some(Effect::Tell(PadInput::Payload)));
+    Action::Tell(PadInput::Off) => Ok("remove the app from the Home Screen"), Ok(Some(Effect::Tell(PadInput::Off)));
+    Action::ScrollDown => Ok("scroll down"), scrolled();
+    Action::Menu => Ok("open the menu"),
+      run_by_name(InternalProgram::Launcher, &[LAUNCHER_KEEP.spelling]);
+    Action::Dictate => Ok("start dictation"), run_by_name(InternalProgram::Dictate, &[]);
+    Action::PutAway => Ok("close the panel or the window"),
+      run_by_name(InternalProgram::PutAway, &[]);
+    Action::Screenshot => Ok("take a screenshot"), run_by_path(InternalProgram::Screenshot, &[]);
+    Action::ScreenshotArea => Ok("take a screenshot of an area"), run_by_path(
+      InternalProgram::ControlCenter,
+      &[SELECT_SCREENSHOT_AREA.spelling],
+    );
+    Action::Settings => Ok("open Settings"), run_by_name(InternalProgram::SettingsPanel, &[]);
+    Action::SettingsAt(tab) => says_tab(tab), run_by_name(InternalProgram::SettingsPanel, &[tab]);
+    Action::Brighter => Ok("increase brightness"),
+      run_by_path(InternalProgram::Brightness, &["up"]);
+    Action::Dimmer => Ok("decrease brightness"),
+      run_by_path(InternalProgram::Brightness, &["down"]);
+    Action::Louder => Ok("volume up"), run_by_path(InternalProgram::Volume, &["up"]);
+    Action::Quieter => Ok("volume down"), run_by_path(InternalProgram::Volume, &["down"]);
+    Action::Mute => Ok("mute and unmute"), run_by_path(InternalProgram::Volume, &["mute"]);
+    Action::MicMute => Ok("mute and unmute the microphone"),
+      run_by_path(InternalProgram::Volume, &["mic-mute"]);
+    Action::PowerProfile => Ok("cycle power modes"),
+      run_by_path(InternalProgram::Hotkey, &["power-profile"]);
+    Action::Media(Media::PlayPause) => Ok("play or pause media"),
+      run_by_path(InternalProgram::Hotkey, &["play-pause"]);
+    Action::Media(Media::Next) => Ok("play the next track"),
+      run_by_path(InternalProgram::Hotkey, &["next-track"]);
+    Action::Media(Media::Previous) => Ok("play the previous track"),
+      run_by_path(InternalProgram::Hotkey, &["previous-track"]);
+    Action::Touchpad => Ok("enable or disable the touchpad"),
+      run_by_path(InternalProgram::Hotkey, &["toggle-touchpad"]);
+    Action::Wake => Ok("wake the screen"), run_by_path(InternalProgram::Brightness, &["undim"]);
+    Action::GameMode => Ok("switch to Steam Game Mode"),
+      run_by_name(InternalProgram::SessionGame, &[]);
+    Action::Browser => Ok("open the browser"), run_by_path(InternalProgram::Browser, &[]);
+    Action::Overview => Ok("show every desktop"),
+      run_by_name(InternalProgram::Overview, &[OVERVIEW_SHOW.spelling]);
+    Action::ButtonGuide => Ok("show the button guide"),
+      run_by_path(InternalProgram::MappingPanel, &[]);
+    Action::Keyboard => Ok("show or hide the keyboard"),
+      run_by_name(InternalProgram::KeyboardToggle, &[]);
+    Action::Language(-1) => Ok("previous keyboard"), run_by_name(
+      InternalProgram::LanguageSwitch,
+      &[console_input_language::BACK.spelling],
+    );
+    Action::Language(_) => Ok("next keyboard"), run_by_name(InternalProgram::LanguageSwitch, &[]);
+    Action::Terminal => Ok("open Terminal"),
+      run_by_path(InternalProgram::Resume, &["open-terminal"]);
+    Action::Files => Ok("open Files"), run_by_path(InternalProgram::Files, &[]);
+    Action::Music => Ok("open Music"), {
+      let Ok(library) = InternalProgram::Music.path();
+      let Ok(panel) = InternalProgram::MusicPanel.path();
+      run_by_path(
+        InternalProgram::Compositor,
+        &["quick-music", library, panel],
+      )
+    };
+    Action::QuickWorkspace => Ok("show or hide Quick Workspace"),
+      run_by_path(InternalProgram::Compositor, &["quick-workspace"]);
+    Action::Downloads => Ok("open Downloads"), run_by_path(InternalProgram::Downloads, &[]);
+    Action::Notifications => Ok("show notifications"),
+      run_by_path(InternalProgram::NotificationsPanel, &[]);
+    Action::Clipboard => Ok("open clipboard history"), run_by_path(InternalProgram::Clipboard, &[]);
+    Action::TaskManager => Ok("open Task Manager"), run_by_path(InternalProgram::TaskManager, &[]);
+    Action::FocusBar => Ok("focus the desktop bar"),
+      run_by_path(InternalProgram::Bar, &[console_onscreen::focus::FLAG]);
+    Action::FocusPopups => Ok("focus notification popups"), {
+      run_by_path(InternalProgram::Notify, &[console_onscreen::focus::FLAG])
+    };
+    Action::CloseWindow => Ok("close the window"),
+      Ok(Some(Effect::Dispatch(CompositorAction::CloseWindow)));
+    Action::Fullscreen => Ok("full screen on or off"),
+      Ok(Some(Effect::Dispatch(CompositorAction::ToggleFullscreen)));
+    Action::Focus(way) => says_focus_way(way),
+      Ok(Some(Effect::Dispatch(CompositorAction::Focus(way))));
+    Action::Tile(change) => says_tile(change),
+      Ok(Some(Effect::Dispatch(CompositorAction::Tile(change))));
+    Action::Workspace(step) => says_workspace(step), moved(step, Payload::None);
+    Action::Place(number) => says_place(number), at(number, Payload::None);
+    Action::Payload(step) => says_payload(step), moved(step, Payload::Window);
+    Action::CarryTo(number) => says_carry_to(number), at(number, Payload::Window);
+  }
+}
+
+impl Action {
   pub fn repeats(self) -> Result<RepeatMode, Never> {
     let goes_on = matches!(
       self,
@@ -1075,144 +1092,146 @@ impl Action {
 
     Ok(LockBehavior::from(in_the_dark))
   }
+}
 
-  pub fn does(self, down: ButtonPress) -> Result<Option<Effect>, Never> {
-    match self {
-      Action::Click => pressed(KeyCode::BTN_LEFT, down),
-      Action::MoreOptions => pressed(KeyCode::BTN_RIGHT, down),
-      Action::Back => pressed(KeyCode::KEY_ESC, down),
-      Action::Up => pressed(KeyCode::KEY_UP, down),
-      Action::Down => pressed(KeyCode::KEY_DOWN, down),
-      Action::Left => pressed(KeyCode::KEY_LEFT, down),
-      Action::Right => pressed(KeyCode::KEY_RIGHT, down),
-      Action::Choose => pressed(KeyCode::KEY_ENTER, down),
-      Action::More => pressed(KeyCode::KEY_F18, down),
-      Action::Tab(-1) => pressed(KeyCode::KEY_PAGEUP, down),
-      Action::Tab(_) => pressed(KeyCode::KEY_PAGEDOWN, down),
-      Action::Tell(_)
-      | Action::ScrollDown
-      | Action::Menu
-      | Action::Dictate
-      | Action::PutAway
-      | Action::Screenshot
-      | Action::ScreenshotArea
-      | Action::Settings
-      | Action::SettingsAt(_)
-      | Action::Brighter
-      | Action::Dimmer
-      | Action::Louder
-      | Action::Quieter
-      | Action::Mute
-      | Action::MicMute
-      | Action::PowerProfile
-      | Action::Media(_)
-      | Action::Touchpad
-      | Action::Wake
-      | Action::GameMode
-      | Action::Browser
-      | Action::ButtonGuide
-      | Action::Keyboard
-      | Action::Language(_)
-      | Action::Terminal
-      | Action::Files
-      | Action::Music
-      | Action::QuickWorkspace
-      | Action::Downloads
-      | Action::Notifications
-      | Action::Clipboard
-      | Action::TaskManager
-      | Action::FocusBar
-      | Action::FocusPopups
-      | Action::CloseWindow
-      | Action::Fullscreen
-      | Action::Focus(_)
-      | Action::Tile(_)
-      | Action::Workspace(_)
-      | Action::Place(_)
-      | Action::Payload(_)
-      | Action::CarryTo(_)
-      | Action::Overview => match down {
-        ButtonPress::Up => Ok(None),
-        ButtonPress::Down => self.once(),
+fn says_tab(tab: &str) -> Result<&'static str, Never> {
+  Ok(match tab {
+    "Sound" => "open Sound settings",
+    "Bluetooth" => "open Bluetooth settings",
+    "Wi-Fi" => "open Wi-Fi settings",
+    "Display" => "open Display settings",
+    _ => "open Battery settings",
+  })
+}
+
+fn says_focus_way(way: RequestedDirection) -> Result<&'static str, Never> {
+  Ok(match way {
+    RequestedDirection::Left => "switch to the window on the left",
+    RequestedDirection::Right => "switch to the window on the right",
+    RequestedDirection::Up => "switch to the window above",
+    RequestedDirection::Down => "switch to the window below",
+  })
+}
+
+fn says_workspace(step: i32) -> Result<&'static str, Never> {
+  Ok(match step {
+    -1 => "previous desktop",
+    _ => "next desktop",
+  })
+}
+
+fn says_payload(step: i32) -> Result<&'static str, Never> {
+  Ok(match step {
+    -1 => "move the window to the previous desktop",
+    _ => "move the window to the next desktop",
+  })
+}
+
+fn says_place(number: i64) -> Result<&'static str, Never> {
+  Ok(match number {
+    1 => "go to desktop 1",
+    2 => "go to desktop 2",
+    3 => "go to desktop 3",
+    4 => "go to desktop 4",
+    5 | 6 | 7 | 8 | 9 | _ => {
+        let Ok(word) = says_place_late(number);
+
+        word
       },
-    }
-  }
+  })
+}
 
-  fn once(self) -> Result<Option<Effect>, Never> {
-    match self {
-      Action::Click
-      | Action::MoreOptions
-      | Action::Back
-      | Action::Up
-      | Action::Down
-      | Action::Left
-      | Action::Right
-      | Action::Choose
-      | Action::More
-      | Action::Tab(_) => Ok(None),
-      Action::Tell(said) => Ok(Some(Effect::Tell(said))),
-      Action::ScrollDown => scrolled(),
-      Action::Menu => run_by_name(InternalProgram::Launcher, &[LAUNCHER_KEEP.spelling]),
-      Action::Dictate => run_by_name(InternalProgram::Dictate, &[]),
-      Action::PutAway => run_by_name(InternalProgram::PutAway, &[]),
-      Action::Screenshot => run_by_path(InternalProgram::Screenshot, &[]),
-      Action::ScreenshotArea => run_by_path(
-        InternalProgram::ControlCenter,
-        &[SELECT_SCREENSHOT_AREA.spelling],
-      ),
-      Action::Settings => run_by_name(InternalProgram::SettingsPanel, &[]),
-      Action::SettingsAt(tab) => run_by_name(InternalProgram::SettingsPanel, &[tab]),
-      Action::Brighter => run_by_path(InternalProgram::Brightness, &["up"]),
-      Action::Dimmer => run_by_path(InternalProgram::Brightness, &["down"]),
-      Action::Louder => run_by_path(InternalProgram::Volume, &["up"]),
-      Action::Quieter => run_by_path(InternalProgram::Volume, &["down"]),
-      Action::Mute => run_by_path(InternalProgram::Volume, &["mute"]),
-      Action::MicMute => run_by_path(InternalProgram::Volume, &["mic-mute"]),
-      Action::PowerProfile => run_by_path(InternalProgram::Hotkey, &["power-profile"]),
-      Action::Media(Media::PlayPause) => run_by_path(InternalProgram::Hotkey, &["play-pause"]),
-      Action::Media(Media::Next) => run_by_path(InternalProgram::Hotkey, &["next-track"]),
-      Action::Media(Media::Previous) => run_by_path(InternalProgram::Hotkey, &["previous-track"]),
-      Action::Touchpad => run_by_path(InternalProgram::Hotkey, &["toggle-touchpad"]),
-      Action::Wake => run_by_path(InternalProgram::Brightness, &["undim"]),
-      Action::GameMode => run_by_name(InternalProgram::SessionGame, &[]),
-      Action::Browser => run_by_path(InternalProgram::Browser, &[]),
-      Action::Overview => run_by_name(InternalProgram::Overview, &[OVERVIEW_SHOW.spelling]),
-      Action::ButtonGuide => run_by_path(InternalProgram::MappingPanel, &[]),
-      Action::Keyboard => run_by_name(InternalProgram::KeyboardToggle, &[]),
-      Action::Language(-1) => run_by_name(
-        InternalProgram::LanguageSwitch,
-        &[console_input_language::BACK.spelling],
-      ),
-      Action::Language(_) => run_by_name(InternalProgram::LanguageSwitch, &[]),
-      Action::Terminal => run_by_path(InternalProgram::Resume, &["open-terminal"]),
-      Action::Files => run_by_path(InternalProgram::Files, &[]),
-      Action::Music => {
-        let Ok(library) = InternalProgram::Music.path();
-        let Ok(panel) = InternalProgram::MusicPanel.path();
-        run_by_path(
-          InternalProgram::Compositor,
-          &["quick-music", library, panel],
-        )
-      }
-      Action::QuickWorkspace => run_by_path(InternalProgram::Compositor, &["quick-workspace"]),
-      Action::Downloads => run_by_path(InternalProgram::Downloads, &[]),
-      Action::Notifications => run_by_path(InternalProgram::NotificationsPanel, &[]),
-      Action::Clipboard => run_by_path(InternalProgram::Clipboard, &[]),
-      Action::TaskManager => run_by_path(InternalProgram::TaskManager, &[]),
-      Action::FocusBar => run_by_path(InternalProgram::Bar, &[console_onscreen::focus::FLAG]),
-      Action::FocusPopups => {
-        run_by_path(InternalProgram::Notify, &[console_onscreen::focus::FLAG])
-      }
-      Action::CloseWindow => Ok(Some(Effect::Dispatch(CompositorAction::CloseWindow))),
-      Action::Fullscreen => Ok(Some(Effect::Dispatch(CompositorAction::ToggleFullscreen))),
-      Action::Focus(way) => Ok(Some(Effect::Dispatch(CompositorAction::Focus(way)))),
-      Action::Tile(change) => Ok(Some(Effect::Dispatch(CompositorAction::Tile(change)))),
-      Action::Workspace(step) => moved(step, Payload::None),
-      Action::Place(number) => at(number, Payload::None),
-      Action::Payload(step) => moved(step, Payload::Window),
-      Action::CarryTo(number) => at(number, Payload::Window),
-    }
+fn says_place_late(number: i64) -> Result<&'static str, Never> {
+  Ok(match number {
+    5 => "go to desktop 5",
+    6 => "go to desktop 6",
+    7 => "go to desktop 7",
+    8 => "go to desktop 8",
+    9 | _ => {
+        let Ok(word) = says_place_last(number);
+
+        word
+      },
+  })
+}
+
+fn says_place_last(number: i64) -> Result<&'static str, Never> {
+  Ok(match number {
+    9 => "go to desktop 9",
+    _ => "go to desktop 10",
+  })
+}
+
+fn says_carry_to(number: i64) -> Result<&'static str, Never> {
+  Ok(match number {
+    1 => "move the window to desktop 1",
+    2 => "move the window to desktop 2",
+    3 => "move the window to desktop 3",
+    4 => "move the window to desktop 4",
+    5 | 6 | 7 | 8 | 9 | _ => {
+        let Ok(word) = says_carry_late(number);
+
+        word
+      },
+  })
+}
+
+fn says_carry_late(number: i64) -> Result<&'static str, Never> {
+  Ok(match number {
+    5 => "move the window to desktop 5",
+    6 => "move the window to desktop 6",
+    7 => "move the window to desktop 7",
+    8 => "move the window to desktop 8",
+    9 | _ => {
+        let Ok(word) = says_carry_last(number);
+
+        word
+      },
+  })
+}
+
+fn says_carry_last(number: i64) -> Result<&'static str, Never> {
+  Ok(match number {
+    9 => "move the window to desktop 9",
+    _ => "move the window to desktop 10",
+  })
+}
+
+fn says_tile(change: TileChange) -> Result<&'static str, Never> {
+  match change {
+    TileChange::Swap(way) => says_swap(way),
+    TileChange::Resize(way) => says_resize(way),
+    TileChange::Place { column, edge } => says_stack(column, edge),
+    TileChange::MoveToRoot => Ok("move the window out of its stack"),
+    TileChange::ToggleSplit => Ok("switch between side-by-side and stacked tiles"),
   }
+}
+
+fn says_swap(way: RequestedDirection) -> Result<&'static str, Never> {
+  Ok(match way {
+    RequestedDirection::Left => "swap with the window on the left",
+    RequestedDirection::Right => "swap with the window on the right",
+    RequestedDirection::Up => "swap with the window above",
+    RequestedDirection::Down => "swap with the window below",
+  })
+}
+
+fn says_resize(way: RequestedDirection) -> Result<&'static str, Never> {
+  Ok(match way {
+    RequestedDirection::Left => "make the window narrower",
+    RequestedDirection::Right => "make the window wider",
+    RequestedDirection::Up => "make the window shorter",
+    RequestedDirection::Down => "make the window taller",
+  })
+}
+
+fn says_stack(column: TileColumn, edge: TileEdge) -> Result<&'static str, Never> {
+  Ok(match (column, edge) {
+    (TileColumn::Left, TileEdge::Above) => "move the window to the top of the left stack",
+    (TileColumn::Left, TileEdge::Below) => "move the window to the bottom of the left stack",
+    (TileColumn::Right, TileEdge::Above) => "move the window to the top of the right stack",
+    (TileColumn::Right, TileEdge::Below) => "move the window to the bottom of the right stack",
+  })
 }
 
 fn pressed(code: KeyCode, down: ButtonPress) -> Result<Option<Effect>, Never> {
@@ -1273,7 +1292,7 @@ pub fn sends() -> Result<Vec<KeyCode>, Never> {
   let Ok(jobs) = every();
 
   let mut every: Vec<KeyCode> = jobs
-    .filter_map(|job| {
+    .flat_map(|job| {
       let Ok(does) = job.action.does(ButtonPress::Down);
 
       match does {
@@ -1422,7 +1441,7 @@ impl Table {
         bound,
       )
     });
-    let special = said.moved.iter().filter_map(|(slug, bindings)| {
+    let special = said.moved.iter().flat_map(|(slug, bindings)| {
       let suffix = slug.strip_prefix(SPECIAL_WORKSPACE_PREFIX);
       let name = suffix?;
       let Ok(valid) = special_name(name);
@@ -1474,39 +1493,77 @@ impl Table {
     let Ok(every) = self.every();
 
     for (job, bound) in every {
-      let Ok(applicability) = job.context.availability(mode);
+      let Ok(found_2) = consider(
+        found,
+        job,
+        bound,
+        Asked {
+          on,
+          held,
+          pressed,
+          mode,
+        },
+      );
 
-      match applicability {
-        Availability::Unavailable => continue,
-        Availability::Available => {}
-      }
-
-      let Ok(deepest) = deepest(bound, on, held, pressed);
-
-      let depth = match deepest {
-        Some(depth) => depth,
-        None => continue,
-      };
-
-      match found {
-        Some((already, was)) => {
-          let Ok(beats) = already.context.beats(job.context);
-
-          match (was.cmp(&depth), beats) {
-            (core::cmp::Ordering::Greater, _)
-            | (core::cmp::Ordering::Equal, Availability::Available) => continue,
-            (core::cmp::Ordering::Less, _)
-            | (core::cmp::Ordering::Equal, Availability::Unavailable) => {}
-          }
-        }
-        None => {}
-      }
-
-      found = Some((job, depth));
+      found = found_2;
     }
 
     Ok(found.map(|(job, _)| job))
   }
+}
+
+struct Asked<'a> {
+  on: Input,
+  held: &'a [&'a str],
+  pressed: &'a str,
+  mode: Mode,
+}
+
+fn consider<'a>(
+  found: Option<(&'a MappedTask, u32)>,
+  job: &'a MappedTask,
+  bound: &'a [Binding],
+  asked: Asked<'_>,
+) -> Result<Option<(&'a MappedTask, u32)>, Never> {
+  let Ok(applicability) = job.context.availability(asked.mode);
+
+  match applicability {
+    Availability::Unavailable => Ok(found),
+    Availability::Available => deeper(found, job, bound, asked),
+  }
+}
+
+fn deeper<'a>(
+  found: Option<(&'a MappedTask, u32)>,
+  job: &'a MappedTask,
+  bound: &'a [Binding],
+  asked: Asked<'_>,
+) -> Result<Option<(&'a MappedTask, u32)>, Never> {
+  let Ok(deepest) = deepest(bound, asked.on, asked.held, asked.pressed);
+
+  match deepest {
+    Some(depth) => keep_better(found, job, depth),
+    None => Ok(found),
+  }
+}
+
+fn keep_better<'a>(
+  found: Option<(&'a MappedTask, u32)>,
+  job: &'a MappedTask,
+  depth: u32,
+) -> Result<Option<(&'a MappedTask, u32)>, Never> {
+  let (already, was) = match found {
+    Some(previous) => previous,
+    None => return Ok(Some((job, depth))),
+  };
+  let Ok(beats) = already.context.beats(job.context);
+
+  Ok(match (was.cmp(&depth), beats) {
+    (core::cmp::Ordering::Greater, _)
+    | (core::cmp::Ordering::Equal, Availability::Available) => Some((already, was)),
+    (core::cmp::Ordering::Less, _)
+    | (core::cmp::Ordering::Equal, Availability::Unavailable) => Some((job, depth)),
+  })
 }
 
 pub fn ours(job: &Task) -> Result<Vec<Binding>, Never> {
@@ -1535,10 +1592,10 @@ fn deepest(
   Ok(
     bound
       .iter()
-      .filter(|one| {
+      .reject(|one| {
         let Ok(fits) = one.fits(on, held, pressed);
 
-        fits == Fits::Yes
+        fits != Fits::Yes
       })
       .map(|one| {
         let Ok(depth) = one.depth();
@@ -1551,6 +1608,7 @@ fn deepest(
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use console_input_bindings::bound::Played;
   use console_input_gamepad::vocabulary::button_name;
@@ -1613,38 +1671,44 @@ mod tests {
   #[test]
   fn nothing_is_bound_twice_in_one_place() {
     for mode in [Mode::Desktop, Mode::Tabs, Mode::App, Mode::HomeScreen] {
-      let mut places: Vec<String> = Vec::new();
-
-      let Ok(every) = every();
-
-      for job in every.filter(|job| job.context.availability(mode) == Ok(Availability::Available))
-      {
-        let Ok(rank) = job.context.rank();
-
-        for (on, held, pressed) in job.bound {
-          let Ok(word) = on.word();
-
-          places.push(format!("{word} {held:?} {pressed} {rank}"));
-        }
-      }
-
-      let mut seen = BTreeSet::new();
-      let mut twice: Vec<String> = Vec::new();
-
-      for place in places {
-        match Membership::from(seen.contains(&place)) {
-          Membership::Included => twice.push(place),
-          Membership::Excluded => {
-            seen.insert(place);
-          }
-        }
-      }
+      let Ok(places) = places_in(mode);
+      let Ok(twice) = twice_named(places);
 
       assert!(
         twice.is_empty(),
         "two jobs in one place in {mode:?}: {twice:?}"
       );
     }
+  }
+
+  fn places_in(mode: Mode) -> Result<Vec<String>, Never> {
+    let mut places: Vec<String> = Vec::new();
+    let Ok(every) = every();
+
+    for job in every.reject(|job| job.context.availability(mode) != Ok(Availability::Available)) {
+      let Ok(()) = note_places(job, &mut places);
+    }
+
+    Ok(places)
+  }
+
+  fn note_places(job: &Task, places: &mut Vec<String>) -> Result<(), Never> {
+    let Ok(rank) = job.context.rank();
+
+    for (on, held, pressed) in job.bound {
+      let Ok(word) = on.word();
+
+      places.push(format!("{word} {held:?} {pressed} {rank}"));
+    }
+
+    Ok(())
+  }
+
+  fn twice_named(places: Vec<String>) -> Result<Vec<String>, Never> {
+    let mut seen = BTreeSet::new();
+    let twice = places.iter().reject(|place| seen.insert(*place)).cloned().collect();
+
+    Ok(twice)
   }
 
   #[test]
@@ -1667,7 +1731,7 @@ mod tests {
     let Ok(every) = every();
 
     for job in every {
-      for (_, _, pressed) in job.bound.iter().filter(|(on, _, _)| *on == Input::Pad) {
+      for (_, _, pressed) in job.bound.iter().reject(|(on, _, _)| *on != Input::Pad) {
         let named = button_name(pressed)?;
 
         assert_ne!(
@@ -1688,7 +1752,7 @@ mod tests {
 
     let on_a_key = every
       .flat_map(|job| job.bound.iter().map(move |(on, _, _)| (job, on)))
-      .filter(|(_, on)| **on == Input::Keyboard)
+      .reject(|(_, on)| **on != Input::Keyboard)
       .map(|(job, _)| job);
 
     for job in on_a_key {
@@ -2314,17 +2378,4 @@ mod tests {
     }
   }
 
-  enum Membership {
-    Included,
-    Excluded,
-  }
-
-  impl ::core::convert::From<bool> for Membership {
-    fn from(included: bool) -> Self {
-      match included {
-        true => Self::Included,
-        false => Self::Excluded,
-      }
-    }
-  }
 }

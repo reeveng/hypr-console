@@ -884,7 +884,7 @@ fn update_group_resources(
   for primitive in group
     .filters
     .iter_mut()
-    .filter_map(Arc::get_mut)
+    .flat_map(Arc::get_mut)
     .flat_map(|filter| &mut filter.primitives)
   {
     match &mut primitive.kind {

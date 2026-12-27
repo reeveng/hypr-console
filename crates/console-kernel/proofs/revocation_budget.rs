@@ -2,6 +2,7 @@
 //! unavailable before it lets other tasks run between slices. Each work item
 //! covers one record or link. Newly discovered cleanup must also be counted.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use core::num::NonZeroU8;
 
 use console_core_never::Never;
@@ -46,17 +47,24 @@ impl WorkBudget {
 
 impl Pending {
   fn next(&mut self) -> Result<Option<Work>, Never> {
-    let [edges, handles, children, releases, messages, jobs] = &mut self.0;
-    let (remaining, work) = match (*edges, *handles, *children, *releases, *messages, *jobs) {
-      (1.., _, _, _, _, _) => (edges, Work::VisitEdge),
-      (0, 1.., _, _, _, _) => (handles, Work::DetachHandle),
-      (0, 0, 1.., _, _, _) => (children, Work::RelinkChild),
-      (0, 0, 0, 1.., _, _) => (releases, Work::ReleaseHandle),
-      (0, 0, 0, 0, 1.., _) => (messages, Work::DrainMessage),
-      (0, 0, 0, 0, 0, 1..) => (jobs, Work::ReapJob),
-      (0, 0, 0, 0, 0, 0) => return Ok(None),
+    let priorities = [
+      Work::VisitEdge,
+      Work::DetachHandle,
+      Work::RelinkChild,
+      Work::ReleaseHandle,
+      Work::DrainMessage,
+      Work::ReapJob,
+    ];
+    let (remaining, work) = match self
+      .0
+      .iter_mut()
+      .zip(priorities)
+      .find(|(count, _)| **count != 0)
+    {
+      Some(next) => next,
+      None => return Ok(None),
     };
-    *remaining = remaining.saturating_sub(1);
+    *remaining = remaining.within_limits_subtract(1);
 
     Ok(Some(work))
   }
@@ -142,9 +150,11 @@ mod verification {
       result == Progress::Complete,
       pending.0.into_iter().all(|count| count == 0)
     );
+
     if result == Progress::Yield {
       assert_eq!(consumed, limit);
     }
+
     kani::cover!(result == Progress::Yield);
   }
 }

@@ -1,5 +1,6 @@
 //! Muxers: progressive MP4/MOV ([`Mp4Writer`], optional faststart) and fragmented MP4 ([`FragmentedWriter`]).
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::bytes::BoxBuf;
 use crate::codec::{CodecConfig, SampleEntry, TimecodeConfig};
 use crate::demux::Edit;
@@ -181,7 +182,7 @@ fn effective_edits(t: &WTrack, movie_ts: u32) -> Vec<Edit> {
     if let Some(start) = t.cfg.media_start {
         // presentation runs from `start` to the end of the last sample in composition order (with
         // B-frame reordering that is past the end of the decode timeline)
-        let rest = t.t.comp_end.max(t.t.media_duration).saturating_sub(start.max(0) as u64);
+        let rest = t.t.comp_end.max(t.t.media_duration).within_limits_subtract(start.max(0) as u64);
         return vec![Edit { segment_duration: rescale(rest, t.cfg.timescale, movie_ts), media_time: start, media_rate: 0x10000 }];
     }
     Vec::new()
@@ -464,7 +465,7 @@ fn write_trak(b: &mut BoxBuf, t: &WTrack, movie_ts: u32, qt: bool, shift: u64, f
 fn write_udta(b: &mut BoxBuf, md: &[(String, String)]) {
     let items: Vec<([u8; 4], &str)> = md
         .iter()
-        .filter_map(|(k, v)| {
+        .flat_map(|(k, v)| {
             let mut chars = k.chars();
             if chars.next()? != '©' {
                 return None;

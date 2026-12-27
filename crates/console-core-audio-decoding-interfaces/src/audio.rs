@@ -13,6 +13,7 @@
 //! is an empty slice, as `get` on a list would say; a render past the capacity
 //! is a limit that was reached.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fmt;
@@ -324,7 +325,7 @@ impl<S: Sample> AudioBuffer<S> {
     Ok(
       match self
         .buf
-        .get(at.saturating_mul(stride)..)
+        .get(at.within_limits_multiply(stride)..)
         .and_then(|plane| plane.get(..len))
       {
         Some(lane) => lane,
@@ -341,7 +342,7 @@ impl<S: Sample> AudioBuffer<S> {
     Ok(
       match self
         .buf
-        .get_mut(at.saturating_mul(stride)..)
+        .get_mut(at.within_limits_multiply(stride)..)
         .and_then(|plane| plane.get_mut(..len))
       {
         Some(lane) => lane,
@@ -357,10 +358,10 @@ impl<S: Sample> AudioBuffer<S> {
     let Ok(len) = index(self.n_frames);
 
     Ok(
-      match self.buf.split_at_mut_checked(high_2.saturating_mul(stride)) {
+      match self.buf.split_at_mut_checked(high_2.within_limits_multiply(stride)) {
         Some((head, tail)) => match (
           head
-            .get_mut(low_2.saturating_mul(stride)..)
+            .get_mut(low_2.within_limits_multiply(stride)..)
             .and_then(|plane| plane.get_mut(..len)),
           tail.get_mut(..len),
         ) {
@@ -623,7 +624,7 @@ pub trait Signal<S: Sample> {
 
   fn trim(&mut self, start: u32, end: u32) -> std::result::Result<(), console_core_never::Never> {
     let Ok(frames) = self.frames();
-    let Ok(()) = self.truncate(frames.saturating_sub(end));
+    let Ok(()) = self.truncate(frames.within_limits_subtract(end));
 
     let Ok(()) = self.shift(start);
 
@@ -634,7 +635,7 @@ pub trait Signal<S: Sample> {
 fn rendered_end([have, capacity]: [u32; 2], asked: Option<u32>) -> Result<u32> {
   let wanted = match asked {
     Some(wanted) => wanted,
-    None => capacity.saturating_sub(have),
+    None => capacity.within_limits_subtract(have),
   };
 
   match have.checked_add(wanted) {
@@ -734,13 +735,13 @@ impl<S: Sample> Signal<S> for AudioBuffer<S> {
       planes: self
         .buf
         .chunks_exact_mut(stride.max(1))
-        .filter_map(|plane| plane.get_mut(first..last))
+        .flat_map(|plane| plane.get_mut(first..last))
         .collect(),
     };
 
     for frame in self.n_frames..end {
       render(&mut planes, frame)?;
-      self.n_frames = frame.saturating_add(1);
+      self.n_frames = frame.within_limits_add(1);
     }
 
     Ok(())
@@ -788,7 +789,7 @@ impl<S: Sample> Signal<S> for AudioBuffer<S> {
           }
         }
 
-        self.n_frames = self.n_frames.saturating_sub(shift);
+        self.n_frames = self.n_frames.within_limits_subtract(shift);
       }
       (Ordering::Less, 0) => {}
     };
@@ -854,7 +855,7 @@ impl<S: Sample> SampleBuffer<S> {
     F: Sample + IntoSample<S>,
   {
     let Ok(channels) = src.spec.channel_count();
-    let samples = src.n_frames.saturating_mul(channels);
+    let samples = src.n_frames.within_limits_multiply(channels);
     let Ok(stride) = index(channels);
     let Ok(wanted) = index(samples);
 

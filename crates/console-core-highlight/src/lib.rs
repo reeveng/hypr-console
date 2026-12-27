@@ -50,6 +50,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 #[cfg(test)]
 extern crate alloc;
 
@@ -286,9 +290,9 @@ impl Edges {
 
     Ok(Edges {
       left,
-      right: left.saturating_add(wide),
+      right: left.within_limits_add(wide),
       top,
-      bottom: top.saturating_add(tall),
+      bottom: top.within_limits_add(tall),
     })
   }
 }
@@ -304,8 +308,8 @@ fn along(frame: Rectangle<i32>, compass: Compass) -> Result<Along, Never> {
       high: edges.bottom,
     },
     Compass::Left => Along {
-      lead: edges.left.saturating_neg(),
-      trail: edges.right.saturating_neg(),
+      lead: edges.left.within_limits_reverse_sign(),
+      trail: edges.right.within_limits_reverse_sign(),
       low: edges.top,
       high: edges.bottom,
     },
@@ -316,8 +320,8 @@ fn along(frame: Rectangle<i32>, compass: Compass) -> Result<Along, Never> {
       high: edges.right,
     },
     Compass::Up => Along {
-      lead: edges.top.saturating_neg(),
-      trail: edges.bottom.saturating_neg(),
+      lead: edges.top.within_limits_reverse_sign(),
+      trail: edges.bottom.within_limits_reverse_sign(),
       low: edges.left,
       high: edges.right,
     },
@@ -325,16 +329,16 @@ fn along(frame: Rectangle<i32>, compass: Compass) -> Result<Along, Never> {
 }
 
 fn squared(many: u64) -> Result<u128, Never> {
-  Ok(u128::from(many).saturating_mul(u128::from(many)))
+  Ok(u128::from(many).within_limits_multiply(u128::from(many)))
 }
 
 fn rank(from: Along, to: Along, at: u32) -> Result<Rank, Never> {
-  let gap = to.trail.saturating_sub(from.lead).max(0);
-  let ahead = gap.unsigned_abs().saturating_mul(2);
+  let gap = to.trail.within_limits_subtract(from.lead).max(0);
+  let ahead = gap.unsigned_abs().within_limits_multiply(2);
   let across = to
     .low
-    .saturating_add(to.high)
-    .saturating_sub(from.low.saturating_add(from.high))
+    .within_limits_add(to.high)
+    .within_limits_subtract(from.low.within_limits_add(from.high))
     .unsigned_abs();
   let Ok(ahead_squared) = squared(ahead);
   let Ok(across_squared) = squared(across);
@@ -344,8 +348,8 @@ fn rank(from: Along, to: Along, at: u32) -> Result<Rank, Never> {
   Ok(Rank {
     line,
     distance: ahead_squared
-      .saturating_mul(IN_LINE_WEIGHT)
-      .saturating_add(across_squared),
+      .within_limits_multiply(IN_LINE_WEIGHT)
+      .within_limits_add(across_squared),
     at,
   })
 }
@@ -391,13 +395,13 @@ fn nearest(
     frames
       .iter()
       .enumerate()
-      .filter_map(|(at, frame)| {
+      .flat_map(|(at, frame)| {
         let Ok(position) = fitted::<_, u32>(at);
         let Ok(ranked) = candidate(start, compass, (position, *frame));
 
         ranked
       })
-      .filter(|ranked| ranked.at != highlighted)
+      .reject(|ranked| ranked.at == highlighted)
       .min()
       .map(|best| best.at),
   )
@@ -412,7 +416,7 @@ fn in_order(placed: Placed<'_>, heading: Heading) -> Result<Option<u32>, Never> 
     Heading::Up | Heading::Down | Heading::Left | Heading::Right => None,
   };
 
-  Ok(stepped.filter(|landed| *landed < many))
+  Ok(stepped.reject(|landed| *landed >= many))
 }
 
 pub fn moved(placed: Placed<'_>, heading: Heading) -> Result<Option<u32>, Never> {
@@ -489,6 +493,7 @@ pub fn pressed(press: Press, placed: Placed<'_>) -> Result<Answer<u32>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use alloc::vec::Vec;
 
@@ -532,8 +537,8 @@ mod tests {
   }
 
   fn square(cell: Cell) -> Result<Rectangle<i32>, Never> {
-    let across = cell.column.saturating_mul(SIDE.saturating_add(GAP));
-    let down = cell.row.saturating_mul(SIDE.saturating_add(GAP));
+    let across = cell.column.within_limits_multiply(SIDE.within_limits_add(GAP));
+    let down = cell.row.within_limits_multiply(SIDE.within_limits_add(GAP));
 
     Ok(Rectangle {
       origin: Point { x: across, y: down },
@@ -758,11 +763,11 @@ mod tests {
   fn a_pointer_over_a_square_highlights_it_and_over_a_gap_says_nothing() {
     let Ok(frames) = grid();
     let on_four = Point {
-      x: SIDE.saturating_add(GAP).saturating_add(5),
-      y: SIDE.saturating_add(GAP).saturating_add(5),
+      x: SIDE.within_limits_add(GAP).within_limits_add(5),
+      y: SIDE.within_limits_add(GAP).within_limits_add(5),
     };
     let in_a_gap = Point {
-      x: SIDE.saturating_add(2),
+      x: SIDE.within_limits_add(2),
       y: 5,
     };
 
@@ -828,8 +833,8 @@ mod tests {
     assert_eq!(
       under(
         Point {
-          x: SIDE.saturating_sub(1),
-          y: SIDE.saturating_sub(1)
+          x: SIDE.within_limits_subtract(1),
+          y: SIDE.within_limits_subtract(1)
         },
         &frames
       ),

@@ -29,7 +29,7 @@ impl std::error::Error for FixtureError {}
 fn key(rows: &[Row], label: &str) -> Result<ButtonPress, FixtureError> {
   rows
     .iter()
-    .filter_map(|row| row.buttons.as_ref())
+    .flat_map(|row| row.buttons.as_ref())
     .flat_map(|buttons| &buttons.presses)
     .find(|button| matches!(button.face, Face::Written(text) if text == label))
     .cloned()

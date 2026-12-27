@@ -88,7 +88,7 @@ impl<'a> BaseArray<'a> {
 
     pub fn base_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -100,7 +100,7 @@ impl<'a> BaseArray<'a> {
 
         let Ok(mark_class_count) = self.mark_class_count();
         let Ok(size_or_zero) = transforms::size_or_zero(<BaseRecord as ComputeSize>::compute_size(&mark_class_count));
-        let end = start.saturating_add(value_2.saturating_mul(
+        let end = start.within_limits_add(value_2.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -109,7 +109,7 @@ impl<'a> BaseArray<'a> {
     pub fn face_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.base_records_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -121,7 +121,7 @@ impl<'a> BaseArray<'a> {
 
         let Ok(mark_class_count) = self.mark_class_count();
         let Ok(size_or_zero) = transforms::size_or_zero(<FaceRecord as ComputeSize>::compute_size(&mark_class_count));
-        let end = start.saturating_add(value_3.saturating_mul(
+        let end = start.within_limits_add(value_3.within_limits_multiply(
                 size_or_zero,
             ));
         Ok(start..end)
@@ -206,7 +206,7 @@ impl ComputeSize for BaseRecord<'_> {
         let mark_class_count = *args;
         let Ok(value_7) = transforms::to_u64(mark_class_count);
 
-        Ok(value_7.saturating_mul(u16::RAW_BYTE_LEN))
+        Ok(value_7.within_limits_multiply(u16::RAW_BYTE_LEN))
     }
 }
 
@@ -276,7 +276,7 @@ impl ComputeSize for FaceRecord<'_> {
         let mark_class_count = *args;
         let Ok(value_10) = transforms::to_u64(mark_class_count);
 
-        Ok(value_10.saturating_mul(Offset16::RAW_BYTE_LEN))
+        Ok(value_10.within_limits_multiply(Offset16::RAW_BYTE_LEN))
     }
 }
 
@@ -369,7 +369,7 @@ impl<'a> Face<'a> {
 
     pub fn field_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }

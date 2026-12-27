@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::super::*;
 use crate::c4::{C4_DEFAULT_FONT_FAMILY, C4_ELEMENT_TYPES, C4_FRAMED_FRAME_WIDTH, C4ConfigView};
 use crate::svg::parity::roughjs_common::closed_path_d_from_points;
@@ -49,7 +51,7 @@ fn c4_paint_order(layout: &crate::model::C4DiagramLayout) -> Result<Vec<C4PaintI
         .boundaries
         .iter()
         .enumerate()
-        .filter_map(|(index, boundary)| (boundary.alias == "global").then_some(index));
+        .flat_map(|(index, boundary)| (boundary.alias == "global").then_some(index));
 
     let Some(global_boundary) = global_boundaries.next() else {
         return Err(crate::Error::InvalidModel {
@@ -850,7 +852,7 @@ pub(crate) fn render_c4_diagram_svg_typed(
         .or_else(|| layout.title.clone())
         .or_else(|| model.title.clone())
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .reject(|s| s.is_empty());
     let mut typography_receipt = typography_theme.begin_terminal_receipt();
     let mut text_paint_receipt = text_paint.begin_terminal_receipt();
     let extra_vert_for_title = match title {
@@ -870,13 +872,13 @@ pub(crate) fn render_c4_diagram_svg_typed(
         .acc_descr
         .as_ref()
         .map(|s| s.trim_end_matches('\n'))
-        .filter(|s| !s.trim().is_empty())
+        .reject(|s| s.trim().is_empty())
         .map(|_| format!("chart-desc-{diagram_id}"));
     let aria_labelledby = model
         .acc_title
         .as_ref()
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
         .map(|_| format!("chart-title-{diagram_id}"));
 
     let mut out = BoundedSvgOutput::new(options.work_meter());
@@ -900,7 +902,7 @@ pub(crate) fn render_c4_diagram_svg_typed(
         .acc_title
         .as_deref()
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
     {
         let _ = write!(
             &mut out,
@@ -915,7 +917,7 @@ pub(crate) fn render_c4_diagram_svg_typed(
         .acc_descr
         .as_deref()
         .map(|s| s.trim_end_matches('\n'))
-        .filter(|s| !s.trim().is_empty())
+        .reject(|s| s.trim().is_empty())
     {
         let _ = write!(
             &mut out,
@@ -1075,20 +1077,20 @@ pub(crate) fn render_c4_diagram_svg_typed(
                 ];
                 let total_width = sections
                     .iter()
-                    .filter_map(|(_, block)| block.as_ref())
+                    .flat_map(|(_, block)| block.as_ref())
                     .map(|block| block.width)
                     .fold(0.0, f64::max);
                 let total_height = sections
                     .iter()
-                    .filter_map(|(_, block)| block.as_ref())
+                    .flat_map(|(_, block)| block.as_ref())
                     .map(|block| block.height)
                     .sum::<f64>()
                     + 3.0
                         * sections
                             .iter()
-                            .filter(|(_, block)| block.is_some())
+                            .reject(|(_, block)| block.is_none())
                             .count()
-                            .saturating_sub(1) as f64;
+                            .within_limits_subtract(1) as f64;
                 let padding = c4_cfg.shape_padding();
                 let label_transform = match node_shape {
                     crate::c4::C4NodeShape::Person => {
@@ -1218,7 +1220,7 @@ pub(crate) fn render_c4_diagram_svg_typed(
                     );
                 }
 
-                boundary_emission_ordinal = boundary_emission_ordinal.saturating_add(1);
+                boundary_emission_ordinal = boundary_emission_ordinal.within_limits_add(1);
 
                 let boundary_font = typography_theme.boundary_font();
                 let boundary_family = boundary_font

@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+
 #[must_use]
 pub(super) fn resolve_icon_key(icon_name: &str, fallback_prefix: Option<&str>) -> Option<String> {
     if icon_name.is_empty() || icon_name.trim() != icon_name {
@@ -57,7 +59,7 @@ pub(super) fn resolve_icon_key(icon_name: &str, fallback_prefix: Option<&str>) -
         return None;
     }
 
-    let fallback_prefix_2 = fallback_prefix.filter(|prefix| valid_identifier(prefix))?;
+    let fallback_prefix_2 = fallback_prefix.reject(|prefix| !valid_identifier(prefix))?;
     valid_identifier(icon_name_2).then(|| canonical_key(fallback_prefix_2, icon_name_2))
 }
 

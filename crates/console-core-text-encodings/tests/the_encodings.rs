@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 
 use console_core_never::Never;
@@ -299,10 +300,10 @@ fn holds(unit: &[u8]) -> Result<(), Never> {
   let Ok(decoded) = decode(unit);
   let ascii_in: String = unit
     .iter()
-    .filter(|byte| byte.is_ascii())
+    .reject(|byte| !byte.is_ascii())
     .map(|byte| char::from(*byte))
     .collect();
-  let ascii_out: String = decoded.text.chars().filter(char::is_ascii).collect();
+  let ascii_out: String = decoded.text.chars().reject(|item| !char::is_ascii(item)).collect();
 
   assert_eq!(
     ascii_out, ascii_in,

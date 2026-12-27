@@ -224,6 +224,7 @@ pub fn load_embedded(name: CMapName<'_>) -> Result<Option<&'static [u8]>, Never>
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::{CMap, CidFamily};
   use console_core_number_conversion::index;
@@ -233,7 +234,7 @@ mod tests {
     let data = decompressed_bundle()?;
     let Ok(mut head) = Reader::new(&data);
     let tables_length = head.u32()?;
-    let Ok(first_file) = index(tables_length.saturating_add(4));
+    let Ok(first_file) = index(tables_length.within_limits_add(4));
     let bytes = data.get(first_file..).ok_or(ParseError::BadBundle)?;
     let map = CMap::parse(bytes, |_name| None)?;
 

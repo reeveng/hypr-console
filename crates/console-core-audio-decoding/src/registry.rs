@@ -21,6 +21,7 @@
 //! MPL-2.0, whose text is the `LICENSE` beside it. Upstream chose its formats
 //! by feature; this desktop builds one player, which opens all of them.
 
+use console_core_iteration::reject::*;
 use console_core_audio_decoding_advanced_audio_coding::{AacDecoder, AdtsReader};
 use console_core_audio_decoding_apple_lossless::AlacDecoder;
 use console_core_audio_decoding_base_media_container::IsoMp4Reader;
@@ -36,7 +37,7 @@ use console_core_audio_decoding_vorbis::VorbisDecoder;
 use console_core_audio_decoding_wave_container::{AiffReader, WavReader};
 use console_core_never::Never;
 
-use crate::opus;
+use crate::opus_registry;
 
 pub fn codec_registry() -> Result<CodecRegistry, Never> {
   let Ok(mut registry) = CodecRegistry::new();
@@ -48,12 +49,12 @@ pub fn codec_registry() -> Result<CodecRegistry, Never> {
 
   for descriptor in mpeg_codecs
     .iter()
-    .filter(|entry| entry.codec == CODEC_TYPE_MP3)
+    .reject(|entry| entry.codec != CODEC_TYPE_MP3)
   {
     let Ok(()) = registry.register(descriptor);
   }
 
-  let Ok(()) = registry.register_all::<opus::OpusDecoder>();
+  let Ok(()) = registry.register_all::<opus_registry::OpusDecoder>();
   let Ok(()) = registry.register_all::<PcmDecoder>();
   let Ok(()) = registry.register_all::<VorbisDecoder>();
 

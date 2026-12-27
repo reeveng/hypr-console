@@ -19,6 +19,7 @@
 //! child that decodes and fits -- and for a Cluster, a Timestamp among its
 //! first children once a CRC-32 or a Void is stepped over.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -61,14 +62,14 @@ pub(crate) struct Header {
 
 impl Header {
   pub(crate) fn data_start(&self) -> Result<u64, Never> {
-    Ok(self.at.saturating_add(self.header_len))
+    Ok(self.at.within_limits_add(self.header_len))
   }
 
   pub(crate) fn end(&self, limit: u64) -> Result<u64, Never> {
     let Ok(start) = self.data_start();
 
     Ok(match self.size {
-      Size::Known(size) => start.saturating_add(size).min(limit),
+      Size::Known(size) => start.within_limits_add(size).min(limit),
       Size::Unknown => limit,
     })
   }
@@ -85,7 +86,7 @@ impl Header {
 
     Ok(match self.size {
       Size::Known(size) => {
-        match ::core::cmp::PartialOrd::partial_cmp(&(start.saturating_add(size)), &(limit)) {
+        match ::core::cmp::PartialOrd::partial_cmp(&(start.within_limits_add(size)), &(limit)) {
           Some(::core::cmp::Ordering::Greater) => ElementBounds::Overrun,
           Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
             ElementBounds::Within
@@ -141,7 +142,7 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
   }
 
   fn fill(&mut self, at: u64) -> Result<(), Error> {
-    let wanted = self.len.saturating_sub(at).min(WINDOW);
+    let wanted = self.len.within_limits_subtract(at).min(WINDOW);
     let mut held = core::mem::take(&mut self.held);
 
     resize_read_buffer(&mut held, wanted)?;
@@ -155,7 +156,7 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
   pub(crate) fn peek(&mut self, span: Span) -> Result<&[u8], Error> {
     let end = span
       .end
-      .min(span.start.saturating_add(WINDOW))
+      .min(span.start.within_limits_add(WINDOW))
       .min(self.len);
 
     match ::core::cmp::PartialOrd::partial_cmp(&(span.start), &(end)) {
@@ -166,7 +167,7 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
     }
 
     let Ok(held_len) = width(&self.held);
-    let held_end = self.start.saturating_add(held_len);
+    let held_end = self.start.within_limits_add(held_len);
 
     match (span.start.cmp(&self.start), end.cmp(&held_end)) {
       (
@@ -178,8 +179,8 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
       }
     }
 
-    let Ok(from) = index(span.start.saturating_sub(self.start));
-    let Ok(to) = index(end.saturating_sub(self.start));
+    let Ok(from) = index(span.start.within_limits_subtract(self.start));
+    let Ok(to) = index(end.within_limits_subtract(self.start));
 
     Ok(match self.held.get(from..to) {
       Some(bytes) => bytes,
@@ -195,7 +196,7 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    let wanted = span.end.saturating_sub(span.start);
+    let wanted = span.end.within_limits_subtract(span.start);
 
     match ::core::cmp::PartialOrd::partial_cmp(&(wanted), &(HALF_WINDOW)) {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
@@ -230,7 +231,7 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
 
     let bytes = self.peek(Span {
       start: span.start,
-      end: span.start.saturating_add(LONGEST_HEADER),
+      end: span.start.within_limits_add(LONGEST_HEADER),
     })?;
     let Ok(identified) = read_id(bytes);
     let (id, id_len) = match identified {
@@ -246,11 +247,11 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
       Some(sized_2) => sized_2,
       None => return Ok(None),
     };
-    let header_len = u64::from(id_len.saturating_add(size_len));
+    let header_len = u64::from(id_len.within_limits_add(size_len));
 
     Ok(
       match ::core::cmp::PartialOrd::partial_cmp(
-        &(span.start.saturating_add(header_len)),
+        &(span.start.within_limits_add(header_len)),
         &(span.end),
       ) {
         Some(::core::cmp::Ordering::Greater) => None,
@@ -265,14 +266,14 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
   }
 
   pub(crate) fn resync(&mut self, span: Span) -> Result<Option<u64>, Error> {
-    let Ok(stride) = index(WINDOW.saturating_sub(ID_WIDTH.saturating_sub(1)));
+    let Ok(stride) = index(WINDOW.within_limits_subtract(ID_WIDTH.within_limits_subtract(1)));
 
     for chunk_at in
-      (span.start..span.end.saturating_sub(ID_WIDTH.saturating_sub(1))).step_by(stride.max(1))
+      (span.start..span.end.within_limits_subtract(ID_WIDTH.within_limits_subtract(1))).step_by(stride.max(1))
     {
       let peeked = self.peek(Span {
         start: chunk_at,
-        end: chunk_at.saturating_add(WINDOW),
+        end: chunk_at.within_limits_add(WINDOW),
       })?;
       let chunk = peeked.to_vec();
       let Ok(chunk_len) = width(&chunk);
@@ -312,7 +313,7 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
         (Level::Top, _) => {}
       }
 
-      let at = span.start.saturating_add(offset);
+      let at = span.start.within_limits_add(offset);
       let candidate = self.plausible(
         Span {
           start: at,

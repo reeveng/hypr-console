@@ -4,7 +4,7 @@ use console_core_time::Duration;
 use std::error::Error;
 use std::io::{self, BufReader, Write};
 
-use console_operating_system_process_supervision_local::alongside;
+use console_operating_system::program_lifetime::alongside;
 use console_panel_user_interface::handoff::{self, Request};
 use console_waiting::clock::LiveClock;
 use console_waiting::{Schedule, until_some_handed_result};
@@ -29,21 +29,19 @@ fn an_accepted_request_that_cannot_draw_reports_failure_instead_of_drawn()
     .env("XDG_STATE_HOME", here.join("state"))
     .env("WAYLAND_DISPLAY", here.join("missing-compositor"));
 
-  let _host = console_operating_system_linux::Effect::run(alongside(), &mut starting)?;
+  let _host = console_operating_system::Effect::run(alongside(), &mut starting)?;
   let mut socket = runtime.join("console").join(handoff::SOCKET);
   let Ok(patience) = Schedule::of(Duration::from_secs(5));
   let Ok(mut clock) = LiveClock::started();
   let connected = console_waiting::Effect::run(
     until_some_handed_result(patience, &mut socket, |at| {
-      match console_operating_system_linux::unix_stream::LocalSocket::run(
-        console_operating_system_linux::unix_stream::connect((at).as_ref()),
+      match console_operating_system::unix_stream::LocalSocket::run(
+        console_operating_system::unix_stream::connect((at).as_ref()),
       ) {
         Ok(stream) => Ok(Some(stream)),
-        Err(fault) => match Membership::from(
-          [io::ErrorKind::NotFound, io::ErrorKind::ConnectionRefused].contains(&fault.kind()),
-        ) {
-          Membership::Included => Ok(None),
-          Membership::Excluded => Err(fault),
+        Err(fault) => match fault.kind() {
+          io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Ok(None),
+          _ => Err(fault),
         },
       }
     }),
@@ -78,18 +76,4 @@ fn an_accepted_request_that_cannot_draw_reports_failure_instead_of_drawn()
   }
 
   Ok(())
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }

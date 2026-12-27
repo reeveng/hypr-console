@@ -20,6 +20,9 @@
 //! most sixteen, four or two colours; an index past the end of the palette is
 //! transparent black.
 
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -117,13 +120,13 @@ fn modes(blocks: &Blocks, row: u32) -> Result<&[u32], WebpError> {
   let Ok(from) = index(
     row
       .wrapping_shr(blocks.shift)
-      .saturating_mul(blocks.columns),
+      .within_limits_multiply(blocks.columns),
   );
   let Ok(past) = index(
     row
       .wrapping_shr(blocks.shift)
-      .saturating_add(1)
-      .saturating_mul(blocks.columns),
+      .within_limits_add(1)
+      .within_limits_multiply(blocks.columns),
   );
 
   match blocks.data.get(from..past) {
@@ -264,10 +267,10 @@ fn selected(around: Around) -> Result<u32, Never> {
       .iter()
       .zip(corner.to_be_bytes())
       .fold(0i32, |sum, (channel, under)| {
-        sum.saturating_add(
+        sum.within_limits_add(
           i32::from(*channel)
-            .saturating_sub(i32::from(under))
-            .saturating_abs(),
+            .within_limits_subtract(i32::from(under))
+            .within_limits_absolute_value(),
         )
       });
 
@@ -276,10 +279,10 @@ fn selected(around: Around) -> Result<u32, Never> {
       .iter()
       .zip(corner.to_be_bytes())
       .fold(0i32, |sum, (channel, under)| {
-        sum.saturating_add(
+        sum.within_limits_add(
           i32::from(*channel)
-            .saturating_sub(i32::from(under))
-            .saturating_abs(),
+            .within_limits_subtract(i32::from(under))
+            .within_limits_absolute_value(),
         )
       });
 
@@ -302,8 +305,8 @@ fn full_gradient(around: Around) -> Result<u32, Never> {
     .zip(corner.to_be_bytes())
   {
     let guess = i32::from(left_2)
-      .saturating_add(i32::from(up_2))
-      .saturating_sub(i32::from(corner_2));
+      .within_limits_add(i32::from(up_2))
+      .within_limits_subtract(i32::from(corner_2));
     let Ok(bounded) = fitted::<i32, u8>(guess);
 
     *channel = bounded;
@@ -323,7 +326,7 @@ fn half_gradient(around: (u32, u32)) -> Result<u32, Never> {
   {
     let middle_3 = i32::from(middle_2);
     let guess =
-      middle_3.saturating_add(middle_3.saturating_sub(i32::from(corner_2)).wrapping_div(2));
+      middle_3.within_limits_add(middle_3.within_limits_subtract(i32::from(corner_2)).wrapping_div(2));
     let Ok(bounded) = fitted::<i32, u8>(guess);
 
     *channel = bounded;
@@ -415,14 +418,14 @@ fn unpacked(mut pixels: Vec<u32>, palette: &Palette) -> Result<Vec<u32>, WebpErr
       let mask = 1u32.wrapping_shl(each).wrapping_sub(1);
       let Ok(width) = index(palette.size.width);
       let Ok(packed) = index(palette.size.width.div_ceil(per));
-      let area = u64::from(palette.size.width).saturating_mul(u64::from(palette.size.height));
+      let area = u64::from(palette.size.width).within_limits_multiply(u64::from(palette.size.height));
       let mut unpacked = crate::reserved(area)?;
 
       for row in pixels.chunks_exact(packed.max(1)) {
         let indices = row.iter().flat_map(|argb| {
           let indices = argb.wrapping_shr(8) & 0xFF;
 
-          (0..per).map(move |slot| colour(indices.wrapping_shr(slot.saturating_mul(each)) & mask))
+          (0..per).map(move |slot| colour(indices.wrapping_shr(slot.within_limits_multiply(each)) & mask))
         });
 
         unpacked.extend(indices.take(width));

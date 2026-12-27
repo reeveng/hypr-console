@@ -1,5 +1,6 @@
 //! The [meta (Metadata)](https://docs.microsoft.com/en-us/typography/opentype/spec/meta) table
 
+use console_core_arithmetic::WithinLimitsAdd;
 include!("../../../../generated/console-core-font-reading/generated_meta.rs");
 
 pub const DLNG: Tag = {
@@ -32,9 +33,9 @@ impl<'a> FontReadWithArgs<'a> for Metadata<'a> {
 
     let data_2 = value_1.ok_or(ReadError::OutOfBounds)?;
 
-    match Membership::from([DLNG, SLNG].contains(&tag)) {
-      Membership::Included => VarLenArray::read(data_2).map(Metadata::ScriptLangTags),
-      Membership::Excluded => {
+    match tag {
+      DLNG | SLNG => VarLenArray::read(data_2).map(Metadata::ScriptLangTags),
+      _ => {
         let Ok(value_2) = data_2.as_bytes();
 
         Ok(Metadata::Other(value_2))
@@ -82,7 +83,7 @@ impl VarSize for ScriptLangTag<'_> {
     let Ok(bytes) = tail_2.as_bytes();
     let ::core::result::Result::Ok(size) = ::console_core_number_conversion::fixed_index(
       match bytes.iter().position(|byte| *byte == b',') {
-        Some(position) => position.saturating_add(1),
+        Some(position) => position.within_limits_add(1),
         None => bytes.len(),
       },
     );
@@ -103,20 +104,6 @@ impl<'a> FontRead<'a> for ScriptLangTag<'a> {
     core::str::from_utf8(value_3)
       .map_err(|_| ReadError::MalformedData("LangScriptTag must be utf8"))
       .map(|s| ScriptLangTag(s.trim_matches(|c| c == ' ' || c == ',')))
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }
 

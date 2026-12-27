@@ -6,6 +6,8 @@
 //! into a space and every newline kept -- so an offset found in it is an
 //! offset in the file, and a line counted in it is a line of the file.
 
+use console_core_iteration::reject::*;
+
 fn continues_a_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
@@ -32,7 +34,7 @@ fn raw_string(bytes: &[u8], at: usize) -> Option<usize> {
     }
     i += 1;
     while i < bytes.len() {
-        if bytes[i] == b'"' && bytes[i + 1..].iter().take(hashes).filter(|b| **b == b'#').count() == hashes {
+        if bytes[i] == b'"' && bytes[i + 1..].iter().take(hashes).reject(|b| **b != b'#').count() == hashes {
             return Some(i + 1 + hashes);
         }
         i += 1;
@@ -149,6 +151,7 @@ pub fn identifiers(code: &str) -> impl Iterator<Item = (usize, &str)> {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::{blank, identifiers};
 
     #[test]
@@ -157,7 +160,7 @@ mod tests {
         let code = blank(src);
 
         assert_eq!(code.len(), src.len());
-        assert_eq!(identifiers(&code).filter(|(_, word)| *word == "Held").count(), 1);
+        assert_eq!(identifiers(&code).reject(|(_, word)| *word != "Held").count(), 1);
         assert!(code.contains("'a"), "a lifetime is code");
     }
 }

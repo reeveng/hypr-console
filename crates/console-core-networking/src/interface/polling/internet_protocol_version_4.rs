@@ -48,7 +48,7 @@ impl Context {
       self
         .internet_addresses
         .iter()
-        .filter_map(|own_cidr| match own_cidr {
+        .flat_map(|own_cidr| match own_cidr {
           InternetSubnet::InternetProtocolVersion4(own_ip) => {
             let Ok(broadcast) = own_ip.broadcast();
 

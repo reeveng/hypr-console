@@ -21,6 +21,7 @@
 //! row of them is set straight from the averages rather than a block at a time
 //! through the inverse DCT.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec::Vec;
 
 #[cfg(not(feature = "std"))]
@@ -203,8 +204,8 @@ fn row_drawn(strip: &mut [u8], read: &Read, drawing: &Drawing) -> Result<(), Jpe
 
         let at = Point {
           x: unit
-            .saturating_mul(drawing.each.width)
-            .saturating_add(across),
+            .within_limits_multiply(drawing.each.width)
+            .within_limits_add(across),
           y: down,
         };
 
@@ -233,11 +234,11 @@ fn averages_drawn(strip: &mut [u8], read: &Read, drawing: &Drawing) -> Result<()
   }
 
   let mut lines: Vec<&mut [u8]> = strip.chunks_mut(stride.max(1)).take(tall).collect();
-  let units = read.values.chunks(wide.saturating_mul(tall).max(1));
+  let units = read.values.chunks(wide.within_limits_multiply(tall).max(1));
 
   for (unit, averages) in units.enumerate() {
     for (line, averages_2) in lines.iter_mut().zip(averages.chunks(wide.max(1))) {
-      let pixels = match line.get_mut(unit.saturating_mul(wide)..) {
+      let pixels = match line.get_mut(unit.within_limits_multiply(wide)..) {
         Some(pixels) => pixels,
         None => return Err(JpegError::Corrupt),
       };
@@ -311,8 +312,8 @@ fn drawn(
     plane: strip,
     stride: size.width,
     at: Point {
-      x: at.x.saturating_mul(layout.drawn.width),
-      y: at.y.saturating_mul(layout.drawn.height),
+      x: at.x.within_limits_multiply(layout.drawn.width),
+      y: at.y.within_limits_multiply(layout.drawn.height),
     },
     drawn: layout.drawn,
   };
@@ -349,14 +350,14 @@ fn drawn(
 
 fn held_from(plane: &mut Plane, layout: Layout, blocks: u32) -> Result<&mut [u8], JpegError> {
   let Ok(size) = frame::plane(layout);
-  let row = blocks.saturating_mul(layout.drawn.height);
+  let row = blocks.within_limits_multiply(layout.drawn.height);
 
   let held = match row.checked_sub(plane.top) {
     Some(held) => held,
     None => return Err(JpegError::Corrupt),
   };
 
-  let Ok(at) = index(u64::from(held).saturating_mul(u64::from(size.width)));
+  let Ok(at) = index(u64::from(held).within_limits_multiply(u64::from(size.width)));
 
   match plane.samples.get_mut(at..) {
     Some(held_2) => Ok(held_2),
@@ -368,8 +369,8 @@ fn strip_length(layout: Layout, tall: u32) -> Result<u64, JpegError> {
   let Ok(size) = frame::plane(layout);
 
   match u64::from(size.width)
-    .saturating_mul(u64::from(tall))
-    .saturating_mul(u64::from(layout.drawn.height))
+    .within_limits_multiply(u64::from(tall))
+    .within_limits_multiply(u64::from(layout.drawn.height))
   {
     0 => Err(JpegError::Corrupt),
     length => Ok(length),
@@ -408,7 +409,7 @@ pub(crate) fn parted(
     None => return Err(JpegError::Corrupt),
   };
 
-  let Ok(at) = index(u64::from(held).saturating_mul(u64::from(size.width)));
+  let Ok(at) = index(u64::from(held).within_limits_multiply(u64::from(size.width)));
 
   match plane.samples.split_at_mut_checked(at) {
     Some((above, below)) => Ok((
@@ -439,7 +440,7 @@ pub(crate) fn drawing<'a>(
       None => return Err(JpegError::Corrupt),
     };
 
-    let strip = match held.get_mut(..length_2.saturating_mul(rows.len()).min(held.len())) {
+    let strip = match held.get_mut(..length_2.within_limits_multiply(rows.len()).min(held.len())) {
       Some([]) | None => return Err(JpegError::Corrupt),
       Some(strip) => strip,
     };
@@ -471,15 +472,15 @@ pub(crate) fn gathered<'a>(
   let Ok(length_2) = index(length);
   let Ok(wide) = index(drawing.layout.grid.width);
   let tall = drawing.layout.sampling.height;
-  let Ok(from) = index(first.saturating_mul(tall));
-  let Ok(rows) = index(last.saturating_sub(first).saturating_mul(tall));
+  let Ok(from) = index(first.within_limits_multiply(tall));
+  let Ok(rows) = index(last.within_limits_subtract(first).within_limits_multiply(tall));
 
   match wide {
     0 => return Err(JpegError::Corrupt),
     _ => {}
   }
 
-  let held = held_from(plane, drawing.layout, first.saturating_mul(tall))?;
+  let held = held_from(plane, drawing.layout, first.within_limits_multiply(tall))?;
 
   for (coefficients, strip) in blocks
     .chunks(wide.max(1))

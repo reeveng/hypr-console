@@ -52,6 +52,13 @@ mod restoration_edges {
 }
 
 pub(crate) use restoration_edges::LrEdgeFlags;
+use crate::src::intra_edge::EdgeAvailability;
+
+impl LrEdgeFlags {
+  fn availability(self, edge: Self) -> Result<EdgeAvailability, console_core_never::Never> {
+    Ok(EdgeAvailability::from(self.contains(edge)))
+  }
+}
 
 #[derive(FromBytes, IntoBytes, KnownLayout, Immutable)]
 #[repr(C)]
@@ -213,9 +220,10 @@ fn finish_padding_row<BD: BitDepth>(
 ) -> Rav1dResult {
   let Ok(end) = index(layout.columns.end);
 
-  match Membership::from(edges.contains(LrEdgeFlags::RIGHT)) {
-    Membership::Included => {}
-    Membership::Excluded => {
+  let Ok(available) = edges.availability(LrEdgeFlags::RIGHT);
+  match available {
+    EdgeAvailability::Present => {}
+    EdgeAvailability::Absent => {
       let Ok(last) = index(layout.columns.end.wrapping_sub(1));
       let Ok(padded) = index(layout.columns.end.wrapping_add(3));
       let &edge = row.get(last).ok_or(EINVAL)?;
@@ -224,9 +232,10 @@ fn finish_padding_row<BD: BitDepth>(
     }
   }
 
-  match Membership::from(edges.contains(LrEdgeFlags::LEFT)) {
-    Membership::Included => {}
-    Membership::Excluded => {
+  let Ok(available) = edges.availability(LrEdgeFlags::LEFT);
+  match available {
+    EdgeAvailability::Present => {}
+    EdgeAvailability::Absent => {
       let [first, second, third, edge] = row.first_chunk_mut::<4>().ok_or(EINVAL)?;
       [*first, *second, *third] = [*edge; 3];
     }
@@ -306,12 +315,13 @@ fn repeat_picture_padding<BD: BitDepth>(
   for row in rows {
     copy_padding_row::<BD>(row, &source, layout.columns)?;
 
-    match Membership::from(request.edges.contains(LrEdgeFlags::LEFT)) {
-      Membership::Included => {
+    let Ok(available) = request.edges.availability(LrEdgeFlags::LEFT);
+    match available {
+      EdgeAvailability::Present => {
         let [a, b, c, ..] = row;
         [*a, *b, *c] = [first, second, third];
       }
-      Membership::Excluded => {}
+      EdgeAvailability::Absent => {}
     }
 
     finish_padding_row::<BD>(row, layout, request.edges)?;
@@ -336,9 +346,10 @@ fn pad_restoration_boundary<BD: BitDepth>(
     PaddingEdge::Bottom => LrEdgeFlags::BOTTOM,
   };
 
-  match Membership::from(request.edges.contains(flag)) {
-    Membership::Included => copy_lpf_padding(rows, request, layout, edge),
-    Membership::Excluded => repeat_picture_padding(rows, request, layout, edge),
+  let Ok(available) = request.edges.availability(flag);
+  match available {
+    EdgeAvailability::Present => copy_lpf_padding(rows, request, layout, edge),
+    EdgeAvailability::Absent => repeat_picture_padding(rows, request, layout, edge),
   }
 }
 
@@ -393,12 +404,13 @@ pub(crate) fn padding<BD: BitDepth>(
     let source = (request.picture + offset).slice::<BD>(length);
     copy_padding_row::<BD>(row, &source, PaddingColumns { start: 3, end })?;
 
-    match Membership::from(request.edges.contains(LrEdgeFlags::LEFT)) {
-      Membership::Included => {
+    let Ok(available) = request.edges.availability(LrEdgeFlags::LEFT);
+    match available {
+      EdgeAvailability::Present => {
         let [a, b, c, ..] = row;
         [*a, *b, *c] = [first, second, third];
       }
-      Membership::Excluded => {}
+      EdgeAvailability::Absent => {}
     }
 
     finish_padding_row::<BD>(row, &layout, request.edges)?;
@@ -1223,19 +1235,5 @@ impl Rav1dLoopRestorationDSPContext {
 
       init
     })
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

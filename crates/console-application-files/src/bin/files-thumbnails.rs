@@ -15,7 +15,7 @@
 //! so the second visit to a folder is the listing and the pictures together.
 
 use console_core_atomic_writes::{Effect, LocalFiles};
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -68,26 +68,30 @@ fn make(folder: &str) -> Result<(), Never> {
   };
 
   let Ok(store) = thumbnails::store(&cache_3);
+  let Ok(()) = prepare(&store);
 
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    &store,
-  )) {
-    Ok(()) => {}
+  render(folder, &store)
+}
+
+fn prepare(store: &Path) -> Result<(), Never> {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(store)) {
+    Ok(()) => Ok(()),
     Err(fault) => {
       eprintln!(
         "files-thumbnails: {}: making the store the pictures go in: {fault}",
         store.display()
       );
 
-      return Ok(());
+      Ok(())
     }
   }
+}
 
-  let Ok(wanting) = wanting(Path::new(&folder), &store);
-
+fn render(folder: &str, store: &Path) -> Result<(), Never> {
+  let Ok(wanting) = wanting(Path::new(folder), store);
   let Ok(cores) = SystemProcessorBudget::run(cores());
   let every = console_concurrency::for_each(cores, &wanting, |(thing, kind)| {
-    make_thumbnail(thing, kind, &store)
+    make_thumbnail(thing, kind, store)
   });
 
   match every {
@@ -99,75 +103,110 @@ fn make(folder: &str) -> Result<(), Never> {
 }
 
 fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, MimeType)>, Never> {
-  let kinds = match LocalFiles::run(Table::here()) {
-    Ok(kinds) => kinds,
-    Err(why) => {
-      eprintln!("files-thumbnails: nothing says what a file is: {why}");
-
-      Table::default()
-    }
-  };
-
+  let Ok(kinds) = load_kinds();
   let children = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_directory(folder),
   ) {
     Ok(children) => children,
     Err(_nothing_to_walk) => return Ok(Vec::new()),
   };
-
   let mut wanting: Vec<(PathBuf, MimeType)> = Vec::new();
 
   for about in children.flatten() {
-    let path = about.path();
-    let Ok(detected) = console_content_types::mime_at(&kinds, &path);
-    let mime = match detected {
-      Some(mime) => mime,
-      None => continue,
-    };
-
-    let location = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&path))
-    {
-      Ok(metadata) => console_application_files::places::Is::from(metadata.is_dir()),
-      Err(_unavailable) => console_application_files::places::Is::AFile,
-    };
-
-    match location {
-      console_application_files::places::Is::AFolder => continue,
-      console_application_files::places::Is::AFile => {}
-    }
-
-    match Worth::of_mime(mime) {
-      Ok(Worth::APicture) => {}
-      Ok(Worth::ItsNameAlone) => continue,
-    }
-
-    match LocalFiles::run(thumbnails::find_thumbnail(store, &path)) {
-      Ok(Some(_existing_thumbnail)) => {}
-      Ok(None) => wanting.push((path, mime.clone())),
-    }
+    let Ok(()) = consider(&kinds, store, &mut wanting, about.path());
   }
 
   Ok(wanting)
 }
 
+fn load_kinds() -> Result<Table, Never> {
+  Ok(match LocalFiles::run(Table::here()) {
+    Ok(kinds) => kinds,
+    Err(why) => {
+      eprintln!("files-thumbnails: nothing says what a file is: {why}");
+
+      Table::default()
+    }
+  })
+}
+
+fn consider(
+  kinds: &Table,
+  store: &Path,
+  wanting: &mut Vec<(PathBuf, MimeType)>,
+  path: PathBuf,
+) -> Result<(), Never> {
+  let Ok(picture) = picture_mime(kinds, &path);
+
+  match picture {
+    Some(mime) => record(store, wanting, path, mime),
+    None => Ok(()),
+  }
+}
+
+fn picture_mime(kinds: &Table, path: &Path) -> Result<Option<MimeType>, Never> {
+  let Ok(detected) = console_content_types::mime_at(kinds, path);
+
+  match detected {
+    Some(mime) => file_picture(path, mime),
+    None => Ok(None),
+  }
+}
+
+fn file_picture(path: &Path, mime: &MimeType) -> Result<Option<MimeType>, Never> {
+  let location = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path)) {
+    Ok(metadata) => console_application_files::places::Is::from(metadata.is_dir()),
+    Err(_unavailable) => console_application_files::places::Is::AFile,
+  };
+
+  match location {
+    console_application_files::places::Is::AFolder => Ok(None),
+    console_application_files::places::Is::AFile => worth(mime),
+  }
+}
+
+fn worth(mime: &MimeType) -> Result<Option<MimeType>, Never> {
+  match Worth::of_mime(mime) {
+    Ok(Worth::APicture) => Ok(Some(mime.clone())),
+    Ok(Worth::ItsNameAlone) => Ok(None),
+  }
+}
+
+fn record(
+  store: &Path,
+  wanting: &mut Vec<(PathBuf, MimeType)>,
+  path: PathBuf,
+  mime: MimeType,
+) -> Result<(), Never> {
+  match LocalFiles::run(thumbnails::find_thumbnail(store, &path)) {
+    Ok(Some(_existing_thumbnail)) => Ok(()),
+    Ok(None) => {
+      wanting.push((path, mime));
+
+      Ok(())
+    }
+  }
+}
+
 fn make_thumbnail(thing: &Path, kind: &MimeType, store: &Path) -> Result<(), Never> {
   let Ok(address) = LocalFiles::run(thumbnails::address(thing));
-
   let address_3 = match address {
     Some(address_2) => address_2,
     None => return Ok(()),
   };
-
   let kept = thumbnails::of(store, &address_3)?;
-
   let kept_3 = match kept {
     Some(kept_2) => kept_2,
     None => return Ok(()),
   };
 
+  write_thumbnail(thing, kind, &address_3, &kept_3)
+}
+
+fn write_thumbnail(thing: &Path, kind: &MimeType, address: &str, kept: &Path) -> Result<(), Never> {
   let Ok(changed) = changed_at(thing);
   let stamp = thumbnails::Stamp {
-    address: &address_3,
+    address,
     changed: &changed,
   };
   let Ok(cores) = console_concurrency::Cores::one();
@@ -182,11 +221,11 @@ fn make_thumbnail(thing: &Path, kind: &MimeType, store: &Path) -> Result<(), Nev
     }
   };
 
-  match LocalFiles::run(console_core_atomic_writes::whole(&kept_3, &png)) {
+  match LocalFiles::run(console_core_atomic_writes::whole(kept, &png)) {
     Ok(()) => {}
     Err(fault) => eprintln!(
       "files-thumbnails: {}: writing the picture: {fault}",
-      kept_3.display()
+      kept.display()
     ),
   }
 
@@ -194,20 +233,26 @@ fn make_thumbnail(thing: &Path, kind: &MimeType, store: &Path) -> Result<(), Nev
 }
 
 fn changed_at(thing: &Path) -> Result<String, Never> {
-  let about = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&thing)) {
+  let about = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(thing)) {
     Ok(about) => about,
     Err(_unreadable) => return Ok(String::new()),
   };
 
+  stamped(about)
+}
+
+fn stamped(about: std::fs::Metadata) -> Result<String, Never> {
   let when = match about.modified() {
     Ok(when) => when,
     Err(_unstamped) => return Ok(String::new()),
   };
 
-  let since = match when.duration_since(std::time::UNIX_EPOCH) {
-    Ok(since) => since,
-    Err(_the_clock_is_before_the_epoch) => return Ok(String::new()),
-  };
+  since(when)
+}
 
-  Ok(since.as_secs().to_string())
+fn since(when: std::time::SystemTime) -> Result<String, Never> {
+  match when.duration_since(std::time::UNIX_EPOCH) {
+    Ok(since) => Ok(since.as_secs().to_string()),
+    Err(_the_clock_is_before_the_epoch) => Ok(String::new()),
+  }
 }

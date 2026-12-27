@@ -14,8 +14,10 @@ name = "surface-spike"
 path = "src/bin/surface-spike.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-time.workspace = true
-console-wayland = { path = "../console-wayland", features = ["surface"] }
+console-operating-system = { workspace = true, features = ["wayland-surface"] }
 console-core-arguments.workspace = true
 console-core-geometry.workspace = true
 console-screen.workspace = true

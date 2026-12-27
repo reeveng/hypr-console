@@ -158,7 +158,7 @@ impl<NetworkHost: Host> Driver<'_, '_, NetworkHost> {
   ) -> Result<(), ServiceError<NetworkHost::Error>> {
     let settled = iterate((self, transition), |(driver, turn)| {
       Ok(
-        match NetworkMachine::run_portable_effects(turn, 1, driver, Self::interpret) {
+        match NetworkMachine::resume(turn, 1, Self::interpret).run(driver) {
           Ok(state) => Step::Halt(state),
           Err(pending) => Step::Again((driver, pending)),
         },

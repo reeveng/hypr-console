@@ -37,11 +37,11 @@ use console_login_greeter::picture::{RenderedFrame, Worn, in_the_room, on_the_ba
 use console_login_greeter::turn::{changed, drawn_at, laid_into, on_the_picture};
 use console_login_pattern::Touch;
 use console_login_window::protocol::{
-  Buffered, REPLY_BYTES, Reader, ToGreeter, line_from_greeter, to_greeter,
+  Buffered, FromGreeter, REPLY_BYTES, Reader, ToGreeter, line_from_greeter, to_greeter,
 };
 use console_login_window::way_in::FELL;
-use console_operating_system_linux::input::LocalInput;
-use console_operating_system_linux::input::devices::{Devices, Ready};
+use console_operating_system::input::LocalInput;
+use console_operating_system::input::devices::{Devices, Ready};
 use console_program_contract::{Effect, Event, Exit};
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::lock_screen::LockScreenBarEvent;
@@ -131,14 +131,16 @@ fn main() -> ExitCode {
     Presence::Present => Status::Fell,
     Presence::Absent => Status::Waiting,
   };
-  let mut host = Host {
+  use console_operating_system::Effect;
+
+  let host = Host {
     palette: LocalPalette,
     input: LocalInput,
     clock: clock::LocalClock,
     bar: bar::LocalBar,
     display: Display::open,
   };
-  let ended = console_operating_system_linux::Effect::run(run(&opening), &mut host);
+  let ended = run(&opening).provide_service(host).run(&mut ());
 
   match ended {
     Ok(()) => ExitCode::SUCCESS,
@@ -151,7 +153,7 @@ fn main() -> ExitCode {
 }
 
 fn worn(palette: &mut LocalPalette) -> Result<(Wearing, showing::Wearing), WearingError> {
-  let spent = console_operating_system_linux::Effect::run(spent(), palette)?;
+  let spent = console_operating_system::Effect::run(spent(), palette)?;
   let ring = Wearing::out_of(&spent)?;
   let bar = showing::Wearing::out_of(&spent)?;
 
@@ -161,7 +163,7 @@ fn worn(palette: &mut LocalPalette) -> Result<(Wearing, showing::Wearing), Weari
 #[must_use = "this effect does nothing until it is run"]
 fn run<B: bar::GreeterBar>(
   opening: &Status,
-) -> impl console_operating_system_linux::Effect<(), GreeterError, Host<B>> {
+) -> impl console_operating_system::Effect<(), GreeterError, Host<B>> {
   move |host: &mut Host<B>| {
     let (ring, bar) = worn(&mut host.palette).map_err(GreeterError::Palette)?;
     let worn = Worn {
@@ -169,16 +171,16 @@ fn run<B: bar::GreeterBar>(
       bar: &bar,
     };
     let mut display = (host.display)().map_err(GreeterError::Display)?;
-    let devices = console_operating_system_linux::Effect::run(Devices::open(), &mut host.input)
+    let devices = console_operating_system::Effect::run(Devices::open(), &mut host.input)
       .map_err(GreeterError::Watching)?;
     let Ok(Transition {
       state: initial,
       effects: _,
     }) = Greeter::initial_transition(opening, None);
     let Ok(standing) =
-      console_operating_system_linux::Effect::run(clock::current(), &mut host.clock);
+      console_operating_system::Effect::run(clock::current(), &mut host.clock);
     let Ok(read_out) =
-      console_operating_system_linux::Effect::run(bar::read_all(), &mut host.bar);
+      console_operating_system::Effect::run(bar::read_all(), &mut host.bar);
     let stdin = io::stdin();
     let from_window = Reader::new(stdin.lock(), REPLY_BYTES).map_err(GreeterError::Receiving)?;
 
@@ -211,6 +213,7 @@ fn run<B: bar::GreeterBar>(
       worn,
     )?;
 
+    send(&FromGreeter::Ready).map_err(GreeterError::Sending)?;
     let running = Running {
       devices,
       display,
@@ -250,13 +253,13 @@ fn advance<'a>(
     mut from_window,
   } = running;
   let Ok(patience) =
-    console_operating_system_linux::Effect::run(clock::until_the_minute_turns(), &mut host.clock);
+    console_operating_system::Effect::run(clock::until_the_minute_turns(), &mut host.clock);
   let Ok(buffered) = from_window.buffered();
   let wait = match buffered {
     Buffered::Ready => console_core_time::Duration::ZERO,
     Buffered::Empty => patience,
   };
-  let woke = match console_operating_system_linux::Effect::run(
+  let woke = match console_operating_system::Effect::run(
     Devices::wait(Some(stdin), Some(wait)),
     &mut devices,
   ) {
@@ -289,7 +292,7 @@ fn advance<'a>(
   }
 
   let Ok((next_standing, readings)) =
-    console_operating_system_linux::Effect::run(bar::again(standing), &mut host.bar);
+    console_operating_system::Effect::run(bar::again(standing), &mut host.bar);
 
   queue.extend(readings.into_iter().map(Event::Custom));
 
@@ -319,6 +322,13 @@ fn advance<'a>(
   }))
 }
 
+fn send(message: &FromGreeter) -> io::Result<()> {
+  let Ok(line) = line_from_greeter(message);
+  let mut out = io::stdout().lock();
+  out.write_all(line.as_bytes())?;
+  out.flush()
+}
+
 fn handled(
   provider: &mut impl bar::GreeterBar,
   state: GreeterState,
@@ -340,22 +350,14 @@ fn handled(
       for effect in effects {
         match effect {
           Effect::Custom(GreeterEffect::Send(message)) => {
-            let Ok(line) = line_from_greeter(&message);
-            let mut out = io::stdout().lock();
-            let wrote = out.write_all(line.as_bytes());
-            let flushed = match wrote {
-              Ok(()) => out.flush(),
-              Err(why) => Err(why),
-            };
-
-            match flushed {
+            match send(&message) {
               Ok(()) => {}
               Err(why) => return Ok(Step::Halt(Err(GreeterError::Sending(why)))),
             }
           }
           Effect::Custom(GreeterEffect::Bar(asked)) => {
             let Ok(heard) =
-              console_operating_system_linux::Effect::run(bar::carried(asked), service);
+              console_operating_system::Effect::run(bar::carried(asked), service);
 
             later.extend(heard.into_iter().map(Event::Custom));
           }

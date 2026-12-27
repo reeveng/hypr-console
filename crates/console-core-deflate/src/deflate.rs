@@ -28,6 +28,8 @@
 //! own. All three are counted before anything is written, so the choice is
 //! exact rather than guessed.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::{vec, vec::Vec};
 use console_core_computer_concepts::Equality;
 
@@ -252,7 +254,7 @@ fn advanced(
 
   tokens.push(chosen.token);
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(held.saturating_add(1)), &(SYMBOLS_A_BLOCK)) {
+  match ::core::cmp::PartialOrd::partial_cmp(&(held.within_limits_add(1)), &(SYMBOLS_A_BLOCK)) {
     Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       let raw = span(bytes, (from, chosen.past))?;
 
@@ -286,7 +288,7 @@ fn chosen(
     None => return Err(DeflateError::Corrupt),
   };
 
-  let next = at.saturating_add(1);
+  let next = at.within_limits_add(1);
 
   let found_3 = match found {
     Some(found_2) => found_2,
@@ -305,7 +307,7 @@ fn chosen(
         let Ok(ahead) = window.longest(bytes, next);
         let Ok(()) = window.inserted(bytes, next);
 
-        (ahead, next.saturating_add(1))
+        (ahead, next.within_limits_add(1))
       }
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => (None, next),
     };
@@ -321,7 +323,7 @@ fn chosen(
     Some(false) | None => {}
   }
 
-  let past = at.saturating_add(found_3.length);
+  let past = at.within_limits_add(found_3.length);
 
   for skipped in unfiled..past {
     let Ok(()) = window.inserted(bytes, skipped);
@@ -372,9 +374,9 @@ fn reach(pair: (&[u8], &[u8]), beat: u32) -> Result<Option<u32>, Never> {
       .take_while(|(one, other)| one == other)
       .count(),
   );
-  let compared = same_words.saturating_mul(8);
+  let compared = same_words.within_limits_multiply(8);
   let Ok(from) = index(compared);
-  let Ok(left) = index(LONGEST.saturating_sub(compared));
+  let Ok(left) = index(LONGEST.within_limits_subtract(compared));
 
   let same = match (ahead.get(from..), behind.get(from..)) {
     (Some(ahead_2), Some(behind_2)) => {
@@ -392,7 +394,7 @@ fn reach(pair: (&[u8], &[u8]), beat: u32) -> Result<Option<u32>, Never> {
     (Some(_), None) | (None, _) => 0,
   };
 
-  Ok(Some(compared.saturating_add(same).min(LONGEST)))
+  Ok(Some(compared.within_limits_add(same).min(LONGEST)))
 }
 
 impl Window {
@@ -480,7 +482,7 @@ impl Window {
         None => break,
       };
 
-      match at.saturating_sub(place) {
+      match at.within_limits_subtract(place) {
         1..=WINDOW => {}
         _distance => break,
       }
@@ -500,7 +502,7 @@ impl Window {
       candidate = previous;
     }
 
-    Ok(best.filter(|best_2| best_2.length > SHORTEST || best_2.distance <= TOO_FAR))
+    Ok(best.reject(|best_2| best_2.length <= SHORTEST && best_2.distance > TOO_FAR))
   }
 }
 
@@ -516,7 +518,7 @@ fn better(
 
   let beat = match best {
     Some(best_2) => best_2.length,
-    None => SHORTEST.saturating_sub(1),
+    None => SHORTEST.within_limits_subtract(1),
   };
 
   let behind = match bytes.get(from..) {
@@ -529,7 +531,7 @@ fn better(
   Ok(match reached {
     Some(length) => match ::core::cmp::PartialOrd::partial_cmp(&(length), &(beat)) {
       Some(::core::cmp::Ordering::Greater) => Some(BackReference {
-        distance: at.saturating_sub(place),
+        distance: at.within_limits_subtract(place),
         length,
       }),
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => best,
@@ -564,7 +566,7 @@ fn book<Fault>(made: Result<Codebook, Fault>) -> Result<Codebook, DeflateError> 
 
 fn codes(table: (&[u16], &[u8]), most: u32) -> Result<Vec<u8>, Never> {
   let (bases, extras) = table;
-  let Ok(room) = index(most.saturating_add(1));
+  let Ok(room) = index(most.within_limits_add(1));
   #[cfg_attr(
     dylint_lib = "explicit088_no_arriving_length",
     expect(
@@ -601,7 +603,7 @@ fn coded(codes: &[u8], table: (&[u16], &[u8]), value: u32) -> Result<Coded, Defl
     (Some(base), Some(extra)) => Ok(Coded {
       symbol: u16::from(code),
       extra: Field {
-        value: value.saturating_sub(u32::from(*base)),
+        value: value.within_limits_subtract(u32::from(*base)),
         width: u32::from(*extra),
       },
     }),
@@ -621,7 +623,7 @@ fn copy_coded(alphabet: &Alphabet, reference: BackReference) -> Result<[Coded; 2
     reference.distance,
   )?;
 
-  length.symbol = length.symbol.saturating_add(FIRST_LENGTH);
+  length.symbol = length.symbol.within_limits_add(FIRST_LENGTH);
 
   Ok([length, distance])
 }
@@ -631,7 +633,7 @@ fn tallied(counts: &mut [u32], symbol: u16) -> Result<(), DeflateError> {
 
   match counts.get_mut(at) {
     Some(count) => {
-      *count = count.saturating_add(1);
+      *count = count.within_limits_add(1);
 
       Ok(())
     }
@@ -665,8 +667,8 @@ fn counted(tokens: &[Token], alphabet: &Alphabet) -> Result<Counts, DeflateError
         tallied(&mut counts.distances, distance.symbol)?;
         counts.extra = counts
           .extra
-          .saturating_add(u64::from(length.extra.width))
-          .saturating_add(u64::from(distance.extra.width));
+          .within_limits_add(u64::from(length.extra.width))
+          .within_limits_add(u64::from(distance.extra.width));
       }
     }
   }
@@ -819,8 +821,8 @@ fn zeros(said: &mut Vec<(u8, u8)>, long: u32) -> Result<(), Never> {
 
   match rest_2 {
     0..=2 => said.extend(core::iter::repeat_n((0, 0), left)),
-    3..=10 => said.push((REPEAT_ZERO, rest_2.saturating_sub(3))),
-    11.. => said.push((REPEAT_ZERO_LONG, rest_2.saturating_sub(11))),
+    3..=10 => said.push((REPEAT_ZERO, rest_2.within_limits_subtract(3))),
+    11.. => said.push((REPEAT_ZERO_LONG, rest_2.within_limits_subtract(11))),
   }
 
   Ok(())
@@ -828,7 +830,7 @@ fn zeros(said: &mut Vec<(u8, u8)>, long: u32) -> Result<(), Never> {
 
 fn repeated(said: &mut Vec<(u8, u8)>, run: (u8, u32)) -> Result<(), Never> {
   let (length, long) = run;
-  let more = long.saturating_sub(1);
+  let more = long.within_limits_subtract(1);
   let Ok(full) = index(more.div_euclid(6));
 
   said.push((length, 0));
@@ -840,7 +842,7 @@ fn repeated(said: &mut Vec<(u8, u8)>, run: (u8, u32)) -> Result<(), Never> {
 
   match rest_2 {
     0..=2 => said.extend(core::iter::repeat_n((length, 0), left)),
-    3.. => said.push((REPEAT_LAST, rest_2.saturating_sub(3))),
+    3.. => said.push((REPEAT_LAST, rest_2.within_limits_subtract(3))),
   }
 
   Ok(())
@@ -868,14 +870,14 @@ fn header_cost(header: &Header) -> Result<u64, Never> {
     };
 
     bits
-      .saturating_add(u64::from(length))
-      .saturating_add(u64::from(extra))
+      .within_limits_add(u64::from(length))
+      .within_limits_add(u64::from(extra))
   });
 
   Ok(
     CODE_COUNTS
-      .saturating_add(u64::from(header.shorts).saturating_mul(u64::from(LENGTH_CODE_WIDTH)))
-      .saturating_add(said),
+      .within_limits_add(u64::from(header.shorts).within_limits_multiply(u64::from(LENGTH_CODE_WIDTH)))
+      .within_limits_add(said),
   )
 }
 
@@ -885,11 +887,11 @@ fn header_put(writer: &mut BitWriter, header: &Header) -> Result<(), DeflateErro
 
   for value in [
     (
-      header.literals.saturating_sub(FEWEST_LITERALS_AND_LENGTHS),
+      header.literals.within_limits_subtract(FEWEST_LITERALS_AND_LENGTHS),
       5,
     ),
-    (header.distances.saturating_sub(1), 5),
-    (header.shorts.saturating_sub(FEWEST_LENGTH_CODES), 4),
+    (header.distances.within_limits_subtract(1), 5),
+    (header.shorts.within_limits_subtract(FEWEST_LENGTH_CODES), 4),
   ] {
     let (value_2, width) = value;
     let Ok(()) = writer.put(Field {
@@ -933,8 +935,8 @@ fn stored_cost(raw: &[u8]) -> Result<Option<u64>, Never> {
     0 => None,
     1.. => Some(
       pieces
-        .saturating_mul(STORED_AROUND)
-        .saturating_add(long.saturating_mul(8)),
+        .within_limits_multiply(STORED_AROUND)
+        .within_limits_add(long.within_limits_multiply(8)),
     ),
   })
 }
@@ -948,13 +950,13 @@ fn kind(counts: &Counts, raw: &[u8], alphabet: &Alphabet) -> Result<Kind, Deflat
   let Ok(fixed_distances) = alphabet.fixed.distances.cost(&counts.distances);
   let Ok(stored) = stored_cost(raw);
   let own = header_bits
-    .saturating_add(own_lengths)
-    .saturating_add(own_distances);
-  let fixed = fixed_lengths.saturating_add(fixed_distances);
+    .within_limits_add(own_lengths)
+    .within_limits_add(own_distances);
+  let fixed = fixed_lengths.within_limits_add(fixed_distances);
   let coded = own
     .min(fixed)
-    .saturating_add(counts.extra)
-    .saturating_add(BLOCK_HEADER);
+    .within_limits_add(counts.extra)
+    .within_limits_add(BLOCK_HEADER);
 
   Ok(
     match (stored.map(|stored_2| stored_2 <= coded), own <= fixed) {
@@ -1036,6 +1038,7 @@ fn stored(writer: &mut BitWriter, raw: &[u8], last: Block) -> Result<(), Never> 
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use crate::inflate::inflate;
   use alloc::boxed::Box;
@@ -1087,7 +1090,7 @@ mod tests {
     let packed = round_trip(words)?;
 
     assert!(
-      packed.len().saturating_mul(2) < words.len(),
+      packed.len().within_limits_multiply(2) < words.len(),
       "{} bytes from {}",
       packed.len(),
       words.len()
@@ -1120,7 +1123,7 @@ mod tests {
     let packed = round_trip(&noise)?;
 
     assert!(
-      packed.len() <= noise.len().saturating_add(100),
+      packed.len() <= noise.len().within_limits_add(100),
       "{} bytes from {}",
       packed.len(),
       noise.len()

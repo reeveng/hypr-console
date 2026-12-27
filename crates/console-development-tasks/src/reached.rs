@@ -42,6 +42,7 @@
 //! `.cargo/` and the toolchain, and everything when there is no pass to measure
 //! from.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
@@ -160,7 +161,7 @@ fn value<'a>(block: &'a str, key: Key<'_>) -> Result<Option<&'a str>, Never> {
 
         found.is_none()
       })
-      .filter_map(|line| line.split_once('='))
+      .flat_map(|line| line.split_once('='))
       .find(|(found, _value)| found.trim() == key.0)
       .map(|(_key, said)| said.trim().trim_matches('"')),
   )
@@ -171,7 +172,7 @@ fn fetched(lock: &str) -> Result<BTreeSet<Fetched>, Never> {
     lock
       .split(LOCKED_PACKAGE)
       .skip(1)
-      .filter_map(|block| {
+      .flat_map(|block| {
         let Ok(name) = value(block, NAME);
         let Ok(version) = value(block, VERSION);
         let Ok(source) = value(block, SOURCE);
@@ -217,7 +218,7 @@ fn tables(said: &str) -> Result<Option<Vec<Table<'_>>>, Never> {
   let every = said
     .lines()
     .map(str::trim)
-    .filter(|line| !line.is_empty() && !line.starts_with(COMMENT))
+    .reject(|line| line.is_empty() || line.starts_with(COMMENT))
     .map(str::to_string);
   Ok(match TableCoverage::from(again.eq(every)) {
     TableCoverage::Complete => Some(read),
@@ -235,7 +236,7 @@ fn entries<'a>(said: &[&'a str]) -> Result<Option<BTreeMap<&'a str, &'a str>>, N
     })
     .collect();
 
-  Ok(keyed.filter(|distinct| distinct.len() == said.len()))
+  Ok(keyed.reject(|distinct| distinct.len() != said.len()))
 }
 
 fn shared<'a>(read: &[Table<'a>]) -> Result<Option<BTreeMap<&'a str, &'a str>>, Never> {
@@ -274,8 +275,8 @@ fn affected_by_tables(
   let same_elsewhere = read
     .before
     .iter()
-    .filter(elsewhere)
-    .eq(read.after.iter().filter(elsewhere));
+    .reject(|item| !elsewhere(item))
+    .eq(read.after.iter().reject(|item| !elsewhere(item)));
   let Ok(was) = shared(read.before);
   let Ok(is) = shared(read.after);
 
@@ -305,7 +306,7 @@ fn affected_by_entries(
     .map(|package| package.name.as_str())
     .collect();
   let keys: BTreeSet<&str> = was.keys().chain(is.keys()).copied().collect();
-  let moved = keys.into_iter().filter(|key| was.get(key) != is.get(key));
+  let moved = keys.into_iter().reject(|key| was.get(key) == is.get(key));
 
   Ok(moved.fold(Affected::Only(BTreeSet::new()), |so_far, key| {
     let named = match (with_a_path.contains(key), is.contains_key(key)) {
@@ -350,10 +351,7 @@ fn read_by(path: &str, sources: &BTreeSet<&str>) -> Result<ReadBy, Never> {
   Ok(match (path, folder) {
     (MANIFEST | LOCK, None) => ReadBy::TheBuild,
     (_beside_the_manifest, None) => ReadBy::ThePrograms,
-    (_in_a_folder, Some(top)) => match Membership::from(sources.contains(top)) {
-      Membership::Included => ReadBy::TheBuild,
-      Membership::Excluded => ReadBy::ThePrograms,
-    },
+    (_in_a_folder, Some(top)) => sources.get(top).map_or(ReadBy::ThePrograms, |_| ReadBy::TheBuild),
   })
 }
 
@@ -380,7 +378,7 @@ fn beneath<'a>(path: &str, owners: &Owners<'a>) -> Result<Vec<&'a str>, Never> {
   let parent = Path::new(path)
     .parent()
     .and_then(Path::to_str)
-    .filter(|folder| !folder.is_empty());
+    .reject(|folder| folder.is_empty());
 
   Ok(match parent {
     Some(folder) => {
@@ -404,7 +402,7 @@ fn started(
 ) -> Result<Vec<String>, Never> {
   let sources: BTreeSet<&str> = owners
     .keys()
-    .filter_map(|directory| directory.split_once('/').map(|(top, _rest)| top))
+    .flat_map(|directory| directory.split_once('/').map(|(top, _rest)| top))
     .collect();
   let owned: Vec<Option<&str>> = changed
     .iter()
@@ -417,7 +415,7 @@ fn started(
   let outside = changed
     .iter()
     .zip(&owned)
-    .filter(|(_path, owner)| owner.is_none())
+    .reject(|(_path, owner)| owner.is_some())
     .any(|(path, _owner)| {
       let Ok(read) = read_by(path, &sources);
 
@@ -426,7 +424,7 @@ fn started(
   let unowned = changed
     .iter()
     .zip(&owned)
-    .filter(|(_path, owner)| owner.is_none())
+    .reject(|(_path, owner)| owner.is_some())
     .flat_map(|(path, _owner)| {
       let Ok(under) = beneath(path, owners);
 
@@ -440,10 +438,7 @@ fn started(
     .map(str::to_string)
     .chain(seeded.iter().cloned());
 
-  Ok(match Membership::from(outside) {
-    Membership::Included => named.chain(readers.iter().cloned()).collect(),
-    Membership::Excluded => named.collect(),
-  })
+  Ok(named.chain(readers.iter().take_while(|_| outside).cloned()).collect())
 }
 
 pub fn readers(
@@ -459,11 +454,11 @@ pub fn readers(
         .iter()
         .map(|dependency| (package.name.as_str(), dependency.name.as_str()))
     })
-    .filter(|(_user, used)| *used == REPOSITORY)
+    .reject(|(_user, used)| *used != REPOSITORY)
     .map(|(user, _used)| user.to_string());
   let walkers = packages
     .iter()
-    .filter(|package| walking_out.contains(&package.directory))
+    .reject(|package| !walking_out.contains(&package.directory))
     .map(|package| package.name.clone());
 
   Ok(repository.chain(its_users).chain(walkers).collect())
@@ -488,7 +483,7 @@ fn graph(packages: &[Package]) -> Result<Graph, Never> {
     })
     .collect();
   let gathered = |wanted: Kind| -> BTreeMap<String, Vec<String>> {
-    edges.iter().filter(|(_, _, kind)| *kind == wanted).fold(
+    edges.iter().reject(|(_, _, kind)| *kind != wanted).fold(
       BTreeMap::new(),
       |mut all, (used, user, _)| {
         all
@@ -571,7 +566,7 @@ pub fn reached(
   let ended = iterate(start, |walk| walked(&graph, walk));
   let members: BTreeSet<&str> = packages
     .iter()
-    .filter(|package| package.member == Member::Yes)
+    .reject(|package| package.member != Member::Yes)
     .map(|package| package.name.as_str())
     .collect();
 
@@ -582,16 +577,11 @@ pub fn reached(
       reached
         .into_iter()
         .chain(tested)
-        .filter(|name| members.contains(name.as_str()))
+        .reject(|name| !members.contains(name.as_str()))
         .collect(),
     ),
     Err(Endless) => Scope::Workspace,
   })
-}
-
-enum Membership {
-  Included,
-  Excluded,
 }
 
 enum TableCoverage {
@@ -618,15 +608,6 @@ impl From<bool> for Visit {
     match inserted {
       true => Self::First,
       false => Self::Repeated,
-    }
-  }
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

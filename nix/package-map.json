@@ -20,6 +20,13 @@
     ],
     "explanation": "External runtime dependency declared by the desktop manifest."
   },
+  "bubblewrap": {
+    "role": "runtime",
+    "nix": [
+      "bubblewrap"
+    ],
+    "explanation": "Isolate browser workers and restricted commands in Linux namespaces."
+  },
   "hyprland-guiutils": {
     "role": "runtime",
     "nix": [
@@ -207,7 +214,7 @@
     "nix": [
       "chromium"
     ],
-    "explanation": "Optional user application; chosen by the host rather than required to compile the Rust desktop."
+    "explanation": "Selecting the Chromium worker adds its pinned executable to the sandbox. The host chooses whether to expose Chromium as a separate application."
   },
   "librewolf": {
     "role": "application",
@@ -264,13 +271,6 @@
       "flatpak"
     ],
     "explanation": "Optional user application; chosen by the host rather than required to compile the Rust desktop."
-  },
-  "python-mutagen": {
-    "role": "application",
-    "nix": [
-      "python3Packages.mutagen"
-    ],
-    "explanation": "Optional Python media library; not part of the Rust toolchain."
   },
   "cmake": {
     "role": "build-tool",
@@ -341,6 +341,11 @@
     "role": "system",
     "nix": [],
     "explanation": "Configure through NixOS modules; do not install Arch services or snapshot hooks."
+  },
+  "pacman-contrib": {
+    "role": "system",
+    "nix": [],
+    "explanation": "Only the Arch system updater uses paccache. NixOS manages its own store."
   },
   "noto-fonts": {
     "role": "font",

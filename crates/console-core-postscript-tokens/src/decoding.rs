@@ -16,6 +16,8 @@
 //! a string is written into is the caller's, so each takes anything a byte
 //! can be added to rather than a vector of its own.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -141,7 +143,7 @@ pub fn hexadecimal(body: &[u8], out: &mut impl Extend<u8>) -> Result<(), ScanErr
 
   for byte in body
     .iter()
-    .filter(|byte| class(**byte) != Ok(Class::WhiteSpace))
+    .reject(|byte| class(**byte) == Ok(Class::WhiteSpace))
   {
     let digit = hex_digit(*byte)?;
 
@@ -182,7 +184,7 @@ impl Group {
         .value
         .wrapping_mul(BASE_85)
         .wrapping_add(u64::from(digit.wrapping_sub(b'!'))),
-      count: self.count.saturating_add(1),
+      count: self.count.within_limits_add(1),
     })
   }
 
@@ -195,7 +197,7 @@ impl Group {
           value.wrapping_mul(BASE_85).wrapping_add(LARGEST_85)
         });
         let word = u32::try_from(padded).map_err(|_past_four_bytes| ScanError::SyntaxError)?;
-        let Ok(kept) = index(written.saturating_sub(1));
+        let Ok(kept) = index(written.within_limits_subtract(1));
 
         out.extend(word.to_be_bytes().into_iter().take(kept));
 
@@ -210,7 +212,7 @@ pub fn ascii85(body: &[u8], out: &mut impl Extend<u8>) -> Result<(), ScanError> 
 
   for byte in body
     .iter()
-    .filter(|byte| class(**byte) != Ok(Class::WhiteSpace))
+    .reject(|byte| class(**byte) == Ok(Class::WhiteSpace))
   {
     match byte {
       b'!'..=b'u' => {

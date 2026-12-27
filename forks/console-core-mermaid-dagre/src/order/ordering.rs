@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::cross_count::cross_count_ix_controlled;
 use super::workspace::OrderWorkspace;
 use super::{EMPTY_LAYER_SLOT, OrderEdgeWeight, OrderNodeLabel, Relationship, init_order};
@@ -359,7 +360,7 @@ where
     let mut node_slots = 0usize;
     let mut simple_nodes = Ok(0usize);
     g.for_each_node_ix(|node_ix, id, _node| {
-        node_slots = node_slots.max(node_ix.saturating_add(1));
+        node_slots = node_slots.max(node_ix.within_limits_add(1));
 
         match {
             ::core::primitive::bool::then_some(g.children_iter(id).next().is_none(), ())

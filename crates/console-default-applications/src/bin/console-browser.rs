@@ -9,11 +9,11 @@ use std::ffi::OsStr;
 use std::process::ExitCode;
 
 use console_default_applications::{LocalDesktopPreferences, browsers, opening};
-use console_operating_system_linux::gio;
+use console_operating_system::gio;
 
 const ANYWHERE: &str = "https://duckduckgo.com";
 
-fn main() -> ExitCode {
+fn launch_command() -> Result<std::process::Command, console_core_never::Never> {
   let found = match LocalDesktopPreferences::run(browsers::current_entry()) {
     Ok(entry) => entry,
     Err(fault) => {
@@ -23,10 +23,14 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(mut command) = match found {
+  match found {
     Some(at) => gio::launch_command(&at),
     None => opening::command(OsStr::new(ANYWHERE)),
-  };
+  }
+}
+
+fn main() -> ExitCode {
+  let Ok(mut command) = launch_command();
   let launched = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     &mut command,
@@ -114,16 +118,19 @@ mod tests {
     );
   }
 
-  #[test]
-  fn the_persons_own_copy_is_found_before_the_machines() -> Result<(), Box<dyn Error>> {
-    let mine = somewhere("mine")?;
-    let everyones = somewhere("everyones")?;
-
-    LocalFiles::run(whole(&mine.join("firefox.desktop"), b"[Desktop Entry]\n"))?;
+  fn with_browser(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let directory = somewhere(name)?;
     LocalFiles::run(whole(
-      &everyones.join("firefox.desktop"),
+      &directory.join("firefox.desktop"),
       b"[Desktop Entry]\n",
     ))?;
+    Ok(directory)
+  }
+
+  #[test]
+  fn the_persons_own_copy_is_found_before_the_machines() -> Result<(), Box<dyn Error>> {
+    let mine = with_browser("mine")?;
+    let everyones = with_browser("everyones")?;
 
     assert_eq!(
       console_core_atomic_writes::LocalFiles::run(find_desktop_file(

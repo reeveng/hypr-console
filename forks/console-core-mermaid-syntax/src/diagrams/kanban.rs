@@ -1,3 +1,7 @@
+use console_core_iteration::reject::*;
+
+#[cfg(feature = "editor-facts")]
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "presentation")]
 use crate::SourcePresentationMetadata;
 use crate::diagrams::scan::{split_indent, starts_with_case_insensitive, strip_line_ending};
@@ -988,7 +992,7 @@ impl<'a> KanbanMetadataCursor<'a> {
     fn trimmed_token_span(&mut self, end: usize) -> Option<SourceSpan> {
         let start = self.token_start.take()?;
         let raw = &self.source[start..end];
-        let leading = raw.len().saturating_sub(raw.trim_start().len());
+        let leading = raw.len().within_limits_subtract(raw.trim_start().len());
         let trailing = raw.trim_end().len();
         (leading < trailing).then(|| SourceSpan::new(start + leading, start + trailing))
     }
@@ -1264,9 +1268,9 @@ fn construct_kanban_semantic_source_controlled(
         let trimmed_start = line.start.wrapping_add(visible_start);
         let after_keyword = trimmed
             .get("kanban".len()..)
-            .filter(|_| starts_with_case_insensitive(trimmed, "kanban"))
-            .filter(|after| {
-                after.is_empty() || after.chars().next().is_some_and(char::is_whitespace)
+            .reject(|_| !starts_with_case_insensitive(trimmed, "kanban"))
+            .reject(|after| {
+                !after.is_empty() && !after.chars().next().is_some_and(char::is_whitespace)
             });
 
         match after_keyword {
@@ -1808,7 +1812,7 @@ fn into_render_model(
         nodes_2.extend(
             cards
                 .iter()
-                .filter(|card| card.parent_id.as_deref() == Some(section_id.as_str()))
+                .reject(|card| card.parent_id.as_deref() != Some(section_id.as_str()))
                 .cloned(),
         );
     }
@@ -1939,6 +1943,7 @@ mod presentation_data_tests {
 
 #[cfg(all(test, feature = "compat-json"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "editor-facts")]
     use crate::EditorSemanticCompleteness;
@@ -2201,7 +2206,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0]["label"].as_str().unwrap(), "root");
@@ -2225,7 +2230,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(sections.len(), 1);
         assert_eq!(children.len(), 3);
@@ -2267,7 +2272,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(sections[0]["label"].as_str().unwrap(), "root");
         assert_eq!(children.len(), 1);
@@ -2283,7 +2288,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(sections[0]["label"].as_str().unwrap(), "root");
         assert_eq!(children.len(), 1);
@@ -2364,7 +2369,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(sections[0]["id"].as_str().unwrap(), "root");
         assert_eq!(
@@ -2388,7 +2393,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(sections[0]["id"].as_str().unwrap(), "root");
         assert_eq!(sections[0]["label"].as_str().unwrap(), "Root");
@@ -2407,7 +2412,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(sections[0]["id"].as_str().unwrap(), "root");
         assert_eq!(sections[0]["label"].as_str().unwrap(), "Root");
@@ -2427,7 +2432,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(sections[0]["id"].as_str().unwrap(), "root");
         assert_eq!(children.len(), 3);
@@ -2444,7 +2449,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(children.len(), 2);
         assert_eq!(children[0]["id"].as_str().unwrap(), "A");
@@ -2459,7 +2464,7 @@ mod tests {
         let section_id = sections[0]["id"].as_str().unwrap();
         let children: Vec<Value> = nodes
             .into_iter()
-            .filter(|n| n["parentId"].as_str() == Some(section_id))
+            .reject(|n| n["parentId"].as_str() != Some(section_id))
             .collect();
         assert_eq!(children.len(), 2);
         assert_eq!(children[0]["id"].as_str().unwrap(), "A");

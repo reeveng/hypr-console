@@ -3,10 +3,10 @@
 //! Session discovery can inspect another account's runtime directory. It opens
 //! the lock relative to the instance directory and refuses symlinks and FIFOs.
 
-use rustix::fs::FileType;
+use console_core_iteration::reject::*;
+use std::os::unix::fs::FileTypeExt;
 use std::collections::BTreeSet;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -106,7 +106,7 @@ pub trait Sessions {
 
   fn display(&mut self, directory: &Path) -> io::Result<Option<String>>;
 
-  fn connect(&mut self, at: &Path) -> rustix::io::Result<()>;
+  fn connect(&mut self, at: &Path) -> io::Result<()>;
 }
 
 impl Sessions for LocalCompositor {
@@ -122,7 +122,7 @@ impl Sessions for LocalCompositor {
     local_display(directory)
   }
 
-  fn connect(&mut self, at: &Path) -> rustix::io::Result<()> {
+  fn connect(&mut self, at: &Path) -> io::Result<()> {
     connect_locally(at)
   }
 }
@@ -136,115 +136,9 @@ impl Session {
   }
 
   fn discover_local(runtime: &Path) -> io::Result<Self> {
-    let root = open_directory_no_follow(runtime)
-      .and_then(|runtime_fd| {
-        open_directory_at_no_follow(&runtime_fd, Path::new(socket::DIRECTORY))
-      })
-      .map_err(|fault| {
-        io::Error::new(
-          io::Error::from(fault).kind(),
-          format!(
-            "looking for a Hyprland session in {}: {fault}",
-            runtime.display()
-          ),
-        )
-      })?;
-    let mut candidates = Vec::new();
-    let entries = LocalFiles::run(filesystem::read_directory(runtime.join(socket::DIRECTORY)))
-      .map_err(|fault| {
-        io::Error::new(
-          fault.kind(),
-          format!(
-            "looking for a Hyprland session in {}: {fault}",
-            runtime.display()
-          ),
-        )
-      })?;
-
-    for entry in entries.flatten() {
-      let signature = match entry.file_name().into_string() {
-        Ok(signature) => signature,
-        Err(_non_unicode_signature) => continue,
-      };
-      let metadata = match entry.metadata() {
-        Ok(metadata) => metadata,
-        Err(_unavailable) => continue,
-      };
-
-      candidates.extend(metadata.is_dir().then(|| {
-        let modified = match metadata.modified() {
-          Ok(modified) => Some(modified),
-          Err(_modification_time_unavailable) => None,
-        };
-        (modified, signature)
-      }));
-    }
-
-    candidates.sort_unstable();
-
-    for (_, signature) in candidates.into_iter().rev() {
-      let directory = match socket::instance_directory(runtime, &signature) {
-        Ok(directory) => directory,
-        Err(_invalid_signature) => continue,
-      };
-      let instance = match open_directory_at_no_follow(&root, Path::new(&signature)) {
-        Ok(instance) => instance,
-        Err(_instance_unavailable) => continue,
-      };
-      let display = match display_at(&instance) {
-        Ok(Some(name)) => name,
-        Ok(None) => continue,
-        Err(fault) => {
-          console_core_logging::debug!("reading compositor instance {signature}: {fault}");
-
-          continue;
-        }
-      };
-      #[cfg_attr(
-        dylint_lib = "explicit086_no_climbing_join",
-        expect(
-          explicit086_no_climbing_join,
-          reason = "display_at only returns wayland- followed by ASCII digits"
-        )
-      )]
-      let display_path = runtime.join(&display);
-      let display_metadata = match LocalFiles::run(filesystem::link_metadata(&display_path)) {
-        Ok(metadata) => metadata,
-        Err(_display_unavailable) => continue,
-      };
-
-      match FileType::from_raw_mode(display_metadata.mode()) {
-        FileType::Socket => {}
-        FileType::RegularFile
-        | FileType::Directory
-        | FileType::Symlink
-        | FileType::Fifo
-        | FileType::CharacterDevice
-        | FileType::BlockDevice
-        | FileType::Unknown => continue,
-      }
-
-      match connect_locally(&directory.join(Socket::Requests)) {
-        Ok(()) => {
-          return Ok(Self {
-            runtime: runtime.to_owned(),
-            signature,
-            display,
-          });
-        }
-        Err(fault) => {
-          console_core_logging::debug!("connecting to compositor instance {signature}: {fault}")
-        }
-      }
-    }
-
-    Err(io::Error::new(
-      io::ErrorKind::NotFound,
-      format!(
-        "no Hyprland session with a Wayland socket in {}",
-        runtime.display()
-      ),
-    ))
+    let root = session_root(runtime)?;
+    let candidates = session_candidates(runtime)?;
+    found_session(runtime, &root, candidates)
   }
 
   pub fn apply(&self, command: &mut Command) -> Result<(), Never> {
@@ -255,6 +149,221 @@ impl Session {
 
     Ok(())
   }
+}
+
+fn session_root(runtime: &Path) -> io::Result<std::os::fd::OwnedFd> {
+  open_directory_no_follow(runtime)
+    .and_then(|runtime_fd| {
+      open_directory_at_no_follow(&runtime_fd, Path::new(socket::DIRECTORY))
+    })
+    .map_err(|fault| {
+      io::Error::new(
+        io::Error::from(fault).kind(),
+        format!(
+          "looking for a Hyprland session in {}: {fault}",
+          runtime.display()
+        ),
+      )
+    })
+}
+
+fn session_candidates(runtime: &Path) -> io::Result<Vec<(Option<std::time::SystemTime>, String)>> {
+  let mut candidates = Vec::new();
+  let entries = LocalFiles::run(filesystem::read_directory(runtime.join(socket::DIRECTORY)))
+    .map_err(|fault| {
+      io::Error::new(
+        fault.kind(),
+        format!(
+          "looking for a Hyprland session in {}: {fault}",
+          runtime.display()
+        ),
+      )
+    })?;
+
+  for entry in entries.flatten() {
+    let Ok(()) = candidate_entry(&mut candidates, entry);
+  }
+
+  candidates.sort_unstable();
+
+  Ok(candidates)
+}
+
+fn candidate_entry(
+  candidates: &mut Vec<(Option<std::time::SystemTime>, String)>,
+  entry: console_core_atomic_writes::filesystem::DirectoryEntry,
+) -> Result<(), Never> {
+  let signature = match entry.file_name().into_string() {
+    Ok(signature) => signature,
+    Err(_non_unicode_signature) => return Ok(()),
+  };
+  let metadata = match entry.metadata() {
+    Ok(metadata) => metadata,
+    Err(_unavailable) => return Ok(()),
+  };
+
+  candidates.extend(metadata.is_dir().then(|| {
+    let modified = match metadata.modified() {
+      Ok(modified) => Some(modified),
+      Err(_modification_time_unavailable) => None,
+    };
+    (modified, signature)
+  }));
+
+  Ok(())
+}
+
+fn found_session(
+  runtime: &Path,
+  root: &std::os::fd::OwnedFd,
+  candidates: Vec<(Option<std::time::SystemTime>, String)>,
+) -> io::Result<Session> {
+  for (_, signature) in candidates.into_iter().rev() {
+    let Ok(found) = tried_session(runtime, root, &signature);
+
+    match found {
+      Some(session) => return Ok(session),
+      None => {}
+    }
+  }
+
+  Err(io::Error::new(
+    io::ErrorKind::NotFound,
+    format!(
+      "no Hyprland session with a Wayland socket in {}",
+      runtime.display()
+    ),
+  ))
+}
+
+fn tried_session(
+  runtime: &Path,
+  root: &std::os::fd::OwnedFd,
+  signature: &str,
+) -> Result<Option<Session>, Never> {
+  let Ok(directory) = named_directory(runtime, signature);
+
+  match directory {
+    Some(directory_2) => {
+      let Ok(ready) = opened_tried(runtime, root, signature, &directory_2);
+
+      Ok(ready)
+    }
+    None => Ok(None),
+  }
+}
+
+fn opened_tried(
+  runtime: &Path,
+  root: &std::os::fd::OwnedFd,
+  signature: &str,
+  directory: &Path,
+) -> Result<Option<Session>, Never> {
+  let Ok(instance) = opened_instance(root, signature);
+
+  match instance {
+    Some(instance_2) => {
+      let Ok(ready) = displayed_tried(runtime, signature, directory, &instance_2);
+
+      Ok(ready)
+    }
+    None => Ok(None),
+  }
+}
+
+fn displayed_tried(
+  runtime: &Path,
+  signature: &str,
+  directory: &Path,
+  instance: &std::os::fd::OwnedFd,
+) -> Result<Option<Session>, Never> {
+  let Ok(display) = named_display(instance, signature);
+
+  match display {
+    Some(display_2) => displayed_session(runtime, signature, directory, display_2),
+    None => Ok(None),
+  }
+}
+
+fn named_directory(runtime: &Path, signature: &str) -> Result<Option<PathBuf>, Never> {
+  Ok(match socket::instance_directory(runtime, signature) {
+    Ok(directory) => Some(directory),
+    Err(_invalid_signature) => None,
+  })
+}
+
+fn opened_instance(
+  root: &std::os::fd::OwnedFd,
+  signature: &str,
+) -> Result<Option<std::os::fd::OwnedFd>, Never> {
+  Ok(match open_directory_at_no_follow(root, Path::new(signature)) {
+    Ok(instance) => Some(instance),
+    Err(_instance_unavailable) => None,
+  })
+}
+
+fn named_display(
+  instance: &std::os::fd::OwnedFd,
+  signature: &str,
+) -> Result<Option<String>, Never> {
+  Ok(match display_at(instance) {
+    Ok(Some(name)) => Some(name),
+    Ok(None) => None,
+    Err(fault) => {
+      console_core_logging::debug!("reading compositor instance {signature}: {fault}");
+
+      None
+    }
+  })
+}
+
+fn displayed_session(
+  runtime: &Path,
+  signature: &str,
+  directory: &Path,
+  display: String,
+) -> Result<Option<Session>, Never> {
+  #[cfg_attr(
+    dylint_lib = "explicit086_no_climbing_join",
+    expect(
+      explicit086_no_climbing_join,
+      reason = "display_at only returns wayland- followed by ASCII digits"
+    )
+  )]
+  let display_path = runtime.join(&display);
+  let display_metadata = match LocalFiles::run(filesystem::link_metadata(&display_path)) {
+    Ok(metadata) => metadata,
+    Err(_display_unavailable) => return Ok(None),
+  };
+
+  match display_metadata.file_type().is_socket().then_some(()) {
+    Some(()) => {
+      let Ok(connected) = connected_session(runtime, signature, directory, display);
+
+      Ok(connected)
+    }
+    None => Ok(None),
+  }
+}
+
+fn connected_session(
+  runtime: &Path,
+  signature: &str,
+  directory: &Path,
+  display: String,
+) -> Result<Option<Session>, Never> {
+  Ok(match connect_locally(&directory.join(Socket::Requests)) {
+    Ok(()) => Some(Session {
+      runtime: runtime.to_owned(),
+      signature: signature.to_owned(),
+      display,
+    }),
+    Err(fault) => {
+      console_core_logging::debug!("connecting to compositor instance {signature}: {fault}");
+
+      None
+    }
+  })
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -270,8 +379,8 @@ fn local_signatures(runtime: &Path) -> io::Result<BTreeSet<String>> {
   Ok(
     entries
       .flatten()
-      .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-      .filter_map(|entry| match entry.file_name().into_string() {
+      .reject(|entry| !entry.file_type().is_ok_and(|kind| kind.is_dir()))
+      .flat_map(|entry| match entry.file_name().into_string() {
         Ok(signature) => Some(signature),
         Err(_non_unicode_signature) => None,
       })
@@ -313,24 +422,13 @@ fn display_at(directory: impl std::os::fd::AsFd) -> io::Result<Option<String>> {
 #[must_use = "this effect does nothing until it is run"]
 pub fn connects<SessionService: Sessions>(
   at: &Path,
-) -> impl Effect<(), rustix::io::Errno, SessionService> {
+) -> impl Effect<(), io::Error, SessionService> {
   move |sessions: &mut SessionService| sessions.connect(at)
 }
 
-fn connect_locally(at: &Path) -> rustix::io::Result<()> {
-  use rustix::net::{
-    AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with,
-  };
-
-  let address = SocketAddrUnix::new(at)?;
-  let socket = socket_with(
-    AddressFamily::UNIX,
-    SocketType::STREAM,
-    SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
-    None,
-  )?;
-
-  connect(&socket, &address)
+fn connect_locally(at: &Path) -> io::Result<()> {
+  use console_operating_system::unix_stream::{LocalSocket, connect_nonblocking};
+  LocalSocket::run(connect_nonblocking(at)).map(|_stream| ())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,34 +487,8 @@ mod tests {
   #[test]
   fn discovery_pairs_the_instance_with_its_own_display() -> Result<(), Box<dyn std::error::Error>>
   {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("hyprland-discovery"),
-    )?;
+    let (directory, control, _display, _other) = prepared_discovery()?;
     let runtime = directory.as_path();
-    let instance = runtime.join(socket::DIRECTORY).join("mine");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&instance),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(
-        runtime.join(socket::DIRECTORY).join("incomplete"),
-      ),
-    )?;
-    let record = instance.join(LOCK_FILE);
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &record,
-      b"42\nwayland-8\n",
-    ))?;
-    let control = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::bind(instance.join(Socket::Requests)),
-    )?;
-    let _display = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::bind(runtime.join("wayland-8")),
-    )?;
-    let _other = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::bind(runtime.join("wayland-9")),
-    )?;
-
     let discover = LocalCompositor::run(Session::discover(runtime))?;
     assert_eq!(
       discover,
@@ -440,6 +512,68 @@ mod tests {
       console_core_atomic_writes::filesystem::remove_folder_tree(runtime),
     )?;
     Ok(())
+  }
+
+  fn prepared_discovery() -> Result<
+    (
+      std::path::PathBuf,
+      std::os::unix::net::UnixListener,
+      std::os::unix::net::UnixListener,
+      std::os::unix::net::UnixListener,
+    ),
+    Box<dyn std::error::Error>,
+  > {
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("hyprland-discovery"),
+    )?;
+    let runtime = directory.as_path();
+    written_discovery_instance(runtime)?;
+    let (control, display, other) = bound_discovery_sockets(runtime)?;
+
+    Ok((directory, control, display, other))
+  }
+
+  fn written_discovery_instance(runtime: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let instance = runtime.join(socket::DIRECTORY).join("mine");
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&instance),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(
+        runtime.join(socket::DIRECTORY).join("incomplete"),
+      ),
+    )?;
+    let record = instance.join(LOCK_FILE);
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &record,
+      b"42\nwayland-8\n",
+    ))?;
+
+    Ok(())
+  }
+
+  fn bound_discovery_sockets(
+    runtime: &Path,
+  ) -> Result<
+    (
+      std::os::unix::net::UnixListener,
+      std::os::unix::net::UnixListener,
+      std::os::unix::net::UnixListener,
+    ),
+    Box<dyn std::error::Error>,
+  > {
+    let instance = runtime.join(socket::DIRECTORY).join("mine");
+    let control = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(instance.join(Socket::Requests)),
+    )?;
+    let display = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(runtime.join("wayland-8")),
+    )?;
+    let other = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(runtime.join("wayland-9")),
+    )?;
+
+    Ok((control, display, other))
   }
 
   #[test]

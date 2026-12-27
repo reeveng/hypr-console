@@ -54,11 +54,7 @@ pub enum DirectionRelation {
   Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
+pub use console_core_iteration::Emptiness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlyphAssignment {
@@ -120,11 +116,7 @@ pub enum LongClass {
   Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Membership {
-  Included,
-  Excluded,
-}
+pub use console_core_computer_concepts::Membership;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeutralClass {
@@ -336,15 +328,6 @@ impl From<bool> for DirectionRelation {
   }
 }
 
-impl From<bool> for Emptiness {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Empty,
-      false => Self::NonEmpty,
-    }
-  }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Flag {
   Set,
@@ -476,15 +459,6 @@ impl From<bool> for Maximum {
     match value {
       true => Self::Within,
       false => Self::Outside,
-    }
-  }
-}
-
-impl From<bool> for Membership {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

@@ -23,6 +23,8 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_iteration::reject::*;
+
 extern crate rustc_hir;
 extern crate rustc_span;
 
@@ -57,7 +59,7 @@ fn lines_in_arms<'tcx>(cx: &LateContext<'tcx>, body: &Body<'tcx>) -> BTreeSet<us
 
     let _ = for_each_expr(cx, body.value, |expr| {
         if let ExprKind::Match(_, arms, _) = expr.kind {
-            for arm in arms.iter().filter(|arm| !arm.span.from_expansion()) {
+            for arm in arms.iter().reject(|arm| arm.span.from_expansion()) {
                 let first = source.lookup_char_pos(arm.span.lo()).line;
                 let last = source.lookup_char_pos(arm.span.hi()).line;
 
@@ -81,7 +83,7 @@ fn lines_written<'tcx>(cx: &LateContext<'tcx>, body: &Body<'tcx>) -> Option<usiz
     let counted = written
         .lines()
         .enumerate()
-        .filter(|(offset, line)| !line.trim().is_empty() && !in_arms.contains(&(first + offset)))
+        .reject(|(offset, line)| line.trim().is_empty() || in_arms.contains(&(first + offset)))
         .count();
 
     Some(counted)

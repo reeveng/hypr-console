@@ -1,5 +1,6 @@
 //! Shared Mermaid `createText` SVG label emission.
 
+use console_core_iteration::reject::*;
 use super::*;
 use crate::svg::parity::util::escape_xml_serialized_text_into;
 
@@ -354,7 +355,7 @@ fn write_svg_text_markdown_lines_with_style<'a>(
 
     for (index, words) in lines.iter().enumerate() {
         let start = index == 0 && row_style.is_some_and(|style_2| style_2.first_row_start);
-        let word_style = row_style.filter(|_| index == 0).map(|style_3| style_3.style);
+        let word_style = row_style.reject(|_| index != 0).map(|style_3| style_3.style);
         open_tspan(out, index, center_text, include_row_class, 1.1, start);
 
         for (word_index, (word, kind)) in words.iter().enumerate() {
@@ -374,7 +375,7 @@ fn write_svg_text_markdown_lines_with_style<'a>(
                 font_style, font_weight
             );
 
-            if let Some(word_style_2) = word_style.filter(|style_4| !style_4.is_empty()) {
+            if let Some(word_style_2) = word_style.reject(|style_4| style_4.is_empty()) {
                 let _ = write!(out, r#" style="{}""#, escape_attr_display(word_style_2));
             }
 

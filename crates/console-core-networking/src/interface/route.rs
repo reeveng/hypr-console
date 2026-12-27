@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use console_core_fixed_capacity_vectors::FixedVec;
 
 use crate::capacity::INTERFACE_ROUTE_CAPACITY;
@@ -213,25 +214,11 @@ impl Routes {
       self
         .storage
         .iter()
-        .filter(|route| {
-          match route.expires_at {
-            Some(expires_at) => {
-              match crate::explicit_answers::Flag::from(timestamp > expires_at) {
-                crate::explicit_answers::Flag::Set => {
-                  return false;
-                }
-                crate::explicit_answers::Flag::Clear => {}
-              }
-            }
-            None => {}
-          }
-
+        .reject(|route| route.expires_at.is_some_and(|expiry| timestamp > expiry))
+        .reject(|route| {
           let Ok(contains_addr) = route.cidr.contains_addr(addr);
 
-          matches!(
-            contains_addr,
-            crate::explicit_answers::Membership::Contained
-          )
+          !matches!(contains_addr, crate::explicit_answers::Membership::Contained)
         })
         .max_by_key(|route| {
           let Ok(prefix_len) = route.cidr.prefix_len();
@@ -350,5 +337,11 @@ mod test {
         );
       }
     }
+
+    let Ok(after_expiration) = Instant::from_millis(11);
+    assert_eq!(
+      routes.lookup(&InternetAddress::from(ADDR_2A), after_expiration),
+      Ok(None)
+    );
   }
 }

@@ -4,6 +4,7 @@
 //! device loads, so a test that passes here is a statement about the profile
 //! as much as about the emulator.
 
+use console_core_arithmetic::SignedValue;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use std::collections::BTreeMap;
@@ -208,7 +209,7 @@ fn a_stick_is_one_frame_of_two_numbers() -> Result<(), Box<dyn Error>> {
       Written {
         kind: EventType::ABSOLUTE,
         code: 1,
-        value: span.saturating_neg()
+        value: span.within_limits_reverse_sign()
       },
     ]
   );

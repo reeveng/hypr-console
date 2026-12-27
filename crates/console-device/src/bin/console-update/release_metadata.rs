@@ -1,6 +1,7 @@
 //! The fields used by the release updater are read once from a GitHub response bounded to 1 MiB.
 //! Remaining fields, including release notes and author information, are consumed as ignored metadata.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::fmt;
 
 use console_core_never::Never;
@@ -64,7 +65,7 @@ fn rate_limit(output: &str, now: u64) -> Result<Option<String>, Never> {
   let Ok(retry_seconds) = seconds(retry);
   let Ok(reset_time) = seconds(reset);
   let until_reset = match remaining {
-    "0" => reset_time.map(|timestamp| timestamp.saturating_sub(now)),
+    "0" => reset_time.map(|timestamp| timestamp.within_limits_subtract(now)),
     _ => None,
   };
 

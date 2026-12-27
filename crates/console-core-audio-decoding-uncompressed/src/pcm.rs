@@ -5,6 +5,7 @@
 //! also the one that reads it. Decoding a packet never asks which of two
 //! things it was handed, because the answer is the variant.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::io;
 use std::num::NonZeroU32;
 
@@ -173,7 +174,7 @@ impl<S: Sample> Lane<S> {
     let shift = self.shift;
     let Ok(spec) = self.buffer.spec();
     let Ok(channels) = spec.channels.count();
-    let frame_bytes = u64::from(channels).saturating_mul(u64::from(width.0));
+    let frame_bytes = u64::from(channels).within_limits_multiply(u64::from(width.0));
     let available = reader.bytes_available();
     let whole = available
       .checked_div(frame_bytes)
@@ -181,7 +182,7 @@ impl<S: Sample> Lane<S> {
     let remainder = available
       .checked_rem(frame_bytes)
       .ok_or(Error::DecodeError("pcm: frame width is zero"))?;
-    let Ok(frames) = fitted::<_, u32>(whole.saturating_add(u64::from(remainder != 0)));
+    let Ok(frames) = fitted::<_, u32>(whole.within_limits_add(u64::from(remainder != 0)));
     let Ok(()) = self.buffer.clear();
 
     self.buffer.render(Some(frames), |planes, frame| {

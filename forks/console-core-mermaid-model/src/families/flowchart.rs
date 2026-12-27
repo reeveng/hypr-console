@@ -1,5 +1,7 @@
 //! Canonical Flowchart data shared by Flowchart, Swimlane, and Agentflow consumers.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "compat-json")]
 pub mod compat;
 
@@ -72,7 +74,7 @@ impl FlowchartSubgraphStyles {
         self.sources
             .as_deref()
             .and_then(|sources| sources.get(&subgraph.id))
-            .filter(|source| source.declaration_ordinal == declaration_ordinal)
+            .reject(|source| source.declaration_ordinal != declaration_ordinal)
             .map_or_else(
                 || (subgraph.classes.as_slice(), subgraph.styles.as_slice()),
                 |source| {
@@ -153,8 +155,8 @@ impl FlowchartSubgraphStyles {
                     .classes
                     .iter()
                     .chain(&source.style.styles)
-                    .fold(total.saturating_add(id.len()), |subtotal, value| {
-                        subtotal.saturating_add(value.len())
+                    .fold(total.within_limits_add(id.len()), |subtotal, value| {
+                        subtotal.within_limits_add(value.len())
                     })
             },
         )
@@ -179,8 +181,8 @@ impl FlowchartModel {
     pub fn step_count(&self) -> f64 {
         self.edges
             .iter()
-            .filter_map(|edge| edge.step)
-            .filter(|step| FlowEdge::is_valid_step(*step))
+            .flat_map(|edge| edge.step)
+            .reject(|step| !FlowEdge::is_valid_step(*step))
             .fold(0.0, f64::max)
     }
 
@@ -436,7 +438,7 @@ impl<'de> Deserialize<'de> for FlowEdge {
                 .step
                 .as_ref()
                 .and_then(serde_json::Value::as_f64)
-                .filter(|step| Self::is_valid_step(*step)),
+                .reject(|step| !Self::is_valid_step(*step)),
             length: wire.length,
         })
     }

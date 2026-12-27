@@ -12,13 +12,13 @@ use console_compositor::native::{self, WorkspaceUpdate};
 use console_core_effect::{Cause, Clock, Exit, Fiber};
 use console_core_never::Never;
 use console_core_reconnect::retry_with;
-use console_events::again::{self, Worthwhile};
-use console_events::subscription::{Delivery, Subscriptions};
-use console_operating_system_linux::latch::{self, Ready, Wakeups};
-use console_operating_system_linux::resource_usage::{LocalResources, Sample, capture_power};
-use console_operating_system_linux::unix_stream::LocalSocket;
+use console_events_client::again::{self, Worthwhile};
+use console_events_client::subscription::{Delivery, Subscriptions};
+use console_logind_client::{SleepSignal, sleep_match, sleep_signal};
+use console_operating_system::latch::{self, Ready, Wakeups};
+use console_operating_system::resource_usage::{LocalResources, Sample, capture_power};
+use console_operating_system::unix_stream::LocalSocket;
 use console_program_contract::EventGroup;
-use rustix::io::Errno;
 
 use super::{Woke, host::Services};
 
@@ -50,7 +50,7 @@ pub(super) fn subscribed(
   let writer = pipe.saying;
   let Ok(subscription) = again::refresh_on(group, worth, move || match pulse(&writer) {
     Ok(()) => Delivery::Sent,
-    Err(Errno::PIPE) => Delivery::Closed,
+    Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe => Delivery::Closed,
     Err(fault) => {
       console_core_logging::warn!("console-bar: could not signal a changed reading: {fault}");
       Delivery::Closed
@@ -67,13 +67,6 @@ pub(super) fn subscribed(
   })
 }
 
-const LOGIN_PATH: &str = "/org/freedesktop/login1";
-const LOGIN_MANAGER: &str = "org.freedesktop.login1.Manager";
-const PREPARE_FOR_SLEEP: &str = "PrepareForSleep";
-const SLEEP_MATCH: &str = concat!(
-  "type='signal',sender='org.freedesktop.login1',path='/org/freedesktop/login1',",
-  "interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"
-);
 const POWER_PATH: &str = "/org/freedesktop/UPower";
 const POWER_INTERFACE: &str = "org.freedesktop.UPower";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
@@ -206,7 +199,8 @@ fn watch_resume(
   connection: &mut impl Connector,
 ) -> Result<(), ConnectionError> {
   let mut bus = Bus::system_until(stopped).run(connection)?;
-  Bus::subscribe(SLEEP_MATCH).run(&mut bus)?;
+  let Ok(rule) = sleep_match();
+  Bus::subscribe(&rule).run(&mut bus)?;
   Bus::subscribe(POWER_MATCH).run(&mut bus)?;
   pulse(wake).map_err(io::Error::from)?;
 
@@ -219,64 +213,38 @@ fn watch_resume(
   )]
   loop {
     let message = Bus::receive().run(&mut bus)?;
-    let Ok(activity) = resumed(&message);
+    let Ok(sleep) = sleep_signal(&message);
+    let sample = match sleep {
+      Some(signal) => {
+        let sample = sleep_sample(signal, wake)?;
 
-    match activity {
-      Resume::Suspending => {
-        let Ok(()) = record_power(Sample::BeforeSleep);
+        Some(sample)
       }
-      Resume::Woke => {
-        pulse(wake).map_err(io::Error::from)?;
-        let Ok(()) = record_power(Sample::AfterSleep);
-      }
-      Resume::Other => {
-        let Ok(changed) = power_edge(&message);
+      None => {
+        let Ok(edge) = power_edge(&message);
 
-        match changed {
-          Some(edge) => {
-            let Ok(()) = record_power(edge);
-          }
-          None => {}
-        }
+        edge
       }
+    };
+
+    match sample {
+      Some(edge) => {
+        let Ok(()) = record_power(edge);
+      }
+      None => {}
     }
   }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Resume {
-  Suspending,
-  Woke,
-  Other,
-}
+fn sleep_sample(signal: SleepSignal, wake: &File) -> io::Result<Sample> {
+  match signal {
+    SleepSignal::Preparing => Ok(Sample::BeforeSleep),
+    SleepSignal::Resumed => {
+      pulse(wake)?;
 
-#[must_use]
-fn resumed(message: &Message) -> Result<Resume, Never> {
-  Ok(
-    match (
-      message.kind,
-      message.path.as_deref(),
-      message.interface.as_deref(),
-      message.member.as_deref(),
-      message.values.as_slice(),
-    ) {
-      (
-        Kind::Signal,
-        Some(LOGIN_PATH),
-        Some(LOGIN_MANAGER),
-        Some(PREPARE_FOR_SLEEP),
-        [Value::Truth(Truth::No)],
-      ) => Resume::Woke,
-      (
-        Kind::Signal,
-        Some(LOGIN_PATH),
-        Some(LOGIN_MANAGER),
-        Some(PREPARE_FOR_SLEEP),
-        [Value::Truth(Truth::Yes)],
-      ) => Resume::Suspending,
-      _ => Resume::Other,
-    },
-  )
+      Ok(Sample::AfterSleep)
+    }
+  }
 }
 
 fn power_edge(message: &Message) -> Result<Option<Sample>, Never> {
@@ -381,17 +349,18 @@ fn output_refresh() -> Result<Option<u32>, console_compositor::HyprctlError> {
   })
 }
 
-pub(super) fn pulse(output: &File) -> rustix::io::Result<()> {
+pub(super) fn pulse(output: &File) -> std::io::Result<()> {
   for _ in 0..16 {
-    match rustix::io::write(output, &[1]) {
-      Ok(1) | Err(Errno::AGAIN) => return Ok(()),
-      Ok(_short) => return Err(Errno::IO),
-      Err(Errno::INTR) => continue,
+    match console_operating_system_descriptors::write_available(output, &[1]) {
+      Ok(1) => return Ok(()),
+      Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+      Ok(_short) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+      Err(fault) if fault.kind() == io::ErrorKind::Interrupted => continue,
       Err(fault) => return Err(fault),
     }
   }
 
-  Err(Errno::INTR)
+  Err(io::Error::from(io::ErrorKind::Interrupted))
 }
 
 enum Reading {
@@ -405,14 +374,14 @@ fn reading(one: &Source) -> Result<Reading, Never> {
   let mut pending = Reading::Idle;
 
   for _ in 0..16 {
-    match rustix::io::read(&one.reading, &mut incoming) {
+    match console_operating_system_descriptors::read_available(&one.reading, &mut incoming) {
       Ok(0) => match pending {
         Reading::Different => return Ok(Reading::Different),
         Reading::Idle | Reading::Ended => return Ok(Reading::Ended),
       },
       Ok(_bytes) => pending = Reading::Different,
-      Err(Errno::AGAIN) => return Ok(pending),
-      Err(Errno::INTR) => continue,
+      Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => return Ok(pending),
+      Err(fault) if fault.kind() == io::ErrorKind::Interrupted => continue,
       Err(fault) => {
         eprintln!("console-bar: {:?} wake source failed: {fault}", one.from);
 
@@ -452,7 +421,7 @@ pub(super) fn take_woken(sources: &mut Vec<Source>) -> Result<BTreeSet<Woke>, Ne
 mod tests {
   use super::*;
   use console_bus::messages::Signal;
-  use console_events::subscription::{LocalSubscriptions, connect_at};
+  use console_events_client::subscription::{LocalSubscriptions, connect_at};
   use std::path::Path;
 
   fn source(from: Woke, reading: OwnedFd) -> Result<Source, Never> {
@@ -472,8 +441,10 @@ mod tests {
   fn a_full_wake_pipe_keeps_the_pending_signal_and_accepts_the_next_one()
   -> Result<(), Box<dyn std::error::Error>> {
     let pipe = latch::LocalWakeups::run(latch::pipe())?;
-    let _capacity = rustix::pipe::fcntl_setpipe_size(&pipe.saying, 4096)?;
-    let _filled = rustix::io::write(&pipe.saying, &[1; 4096])?;
+    let full = (0..4096).find_map(|_| {
+      console_operating_system_descriptors::write_available(&pipe.saying, &[1; 4096]).err()
+    });
+    assert_eq!(full.map(|fault| fault.kind()), Some(io::ErrorKind::WouldBlock));
     let Ok(sound) = source(Woke::Sound, pipe.waiting);
     let mut sources = vec![sound];
 
@@ -495,8 +466,8 @@ mod tests {
     let Ok(sound_ready) = source(Woke::Sound, sound.waiting);
     let Ok(network_ready) = source(Woke::Network, network.waiting);
     let mut sources = vec![sound_ready, network_ready];
-    let _sound = rustix::io::write(&sound.saying, &[1; 64])?;
-    let _network = rustix::io::write(&network.saying, &[1])?;
+    let _sound = console_operating_system_descriptors::write_available(&sound.saying, &[1; 64])?;
+    let _network = console_operating_system_descriptors::write_available(&network.saying, &[1])?;
 
     let Ok(seen) = take_woken(&mut sources);
     assert_eq!(seen, BTreeSet::from([Woke::Sound, Woke::Network]));
@@ -505,7 +476,7 @@ mod tests {
     let Ok(quiet) = take_woken(&mut sources);
     assert!(quiet.is_empty());
     assert_eq!(sources.len(), 1);
-    let _once_more = rustix::io::write(&network.saying, &[1])?;
+    let _once_more = console_operating_system_descriptors::write_available(&network.saying, &[1])?;
     let Ok(later) = take_woken(&mut sources);
     assert_eq!(later, BTreeSet::from([Woke::Network]));
 
@@ -513,17 +484,22 @@ mod tests {
   }
 
   #[test]
-  fn only_the_resume_edge_invalidates_status_readings() {
-    let Ok(signal) = Message::signal(&Signal {
-      at: LOGIN_PATH,
-      on: LOGIN_MANAGER,
-      name: PREPARE_FOR_SLEEP,
-    });
-    let Ok(suspending) = signal.clone().carrying("b", vec![Value::Truth(Truth::Yes)]);
-    let Ok(resuming) = signal.carrying("b", vec![Value::Truth(Truth::No)]);
+  fn only_the_resume_edge_invalidates_status_readings() -> io::Result<()> {
+    let wake = latch::LocalWakeups::run(latch::pipe())?;
+    let Ok(resume) = source(Woke::Resume, wake.waiting);
+    let mut sources = vec![resume];
 
-    assert_eq!(resumed(&suspending), Ok(Resume::Suspending));
-    assert_eq!(resumed(&resuming), Ok(Resume::Woke));
+    let before = sleep_sample(SleepSignal::Preparing, &wake.saying)?;
+    assert_eq!(before, Sample::BeforeSleep);
+    let Ok(quiet) = take_woken(&mut sources);
+    assert!(quiet.is_empty());
+
+    let after = sleep_sample(SleepSignal::Resumed, &wake.saying)?;
+    assert_eq!(after, Sample::AfterSleep);
+    let Ok(seen) = take_woken(&mut sources);
+    assert_eq!(seen, BTreeSet::from([Woke::Resume]));
+
+    Ok(())
   }
 
   #[test]

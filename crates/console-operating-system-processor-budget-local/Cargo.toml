@@ -12,10 +12,10 @@ console-core-never.workspace = true
 console-operating-system-processor-budget.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-processor-budget-linux.workspace = true
+console-operating-system-linux-processor-budget.workspace = true
 
 [target.'cfg(all(any(unix, windows), not(target_os = "linux")))'.dependencies]
-console-operating-system-processor-budget-standard-library.workspace = true
+console-operating-system-standard-library-processor-budget.workspace = true
 
 [lints]
 workspace = true

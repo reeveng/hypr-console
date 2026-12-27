@@ -16,6 +16,7 @@
 //! that the table can find it again, and `the_binds_the_compositor_is_given`
 //! is where the other end is held to it.
 
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_input_bindings::bound::Input;
 use console_input_bindings::moved::Tasks;
@@ -45,11 +46,11 @@ fn mode_of(when: Context) -> Result<Mode, Never> {
 #[test]
 fn every_job_is_on_a_button_that_reaches_the_daemon() -> Result<(), Failure> {
   for job in JOBS {
-    for (_, held, pressed) in job.bound.iter().filter(|(on, _, _)| *on == Input::Pad) {
+    for (_, held, pressed) in job.bound.iter().reject(|(on, _, _)| *on != Input::Pad) {
       let buttons = held
         .iter()
         .chain([pressed])
-        .filter(|button| is_trigger(button) == Ok(Names::AButton));
+        .reject(|button| is_trigger(button) != Ok(Names::AButton));
 
       for button in buttons {
         let named = button_name(button)?;
@@ -92,7 +93,7 @@ fn the_keyboard_keeps_the_pad_while_it_is_up() {
   let Ok(table) = unmoved();
 
   for job in JOBS {
-    for (_, held, pressed) in job.bound.iter().filter(|(on, _, _)| *on == Input::Pad) {
+    for (_, held, pressed) in job.bound.iter().reject(|(on, _, _)| *on != Input::Pad) {
       assert_eq!(
         console_input_controller::buttons::job_for(&table, Mode::Keyboard, held, pressed),
         Ok(None),

@@ -45,7 +45,7 @@ fn requested_tab(arguments: &[String]) -> Result<Option<std::borrow::Cow<'_, str
   use std::borrow::Cow;
   Ok(match arguments.first().map(String::as_str) {
     Some("Battery") => {
-      let Ok(title) = console_status_bar::settings::SettingsTab::Battery.title();
+      let Ok(title) = console_panel_user_interface::settings::SettingsTab::Battery.title();
       Some(Cow::Owned(title))
     }
     Some(tab) => Some(Cow::Borrowed(tab)),

@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::super::*;
 use super::SequenceEmitCheckpoints;
 use super::geometry::node_left_top;
@@ -612,7 +613,7 @@ fn actor_custom_class(actor: &SequenceActor) -> Option<&str> {
         .get("class")
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .reject(|s| s.is_empty())
 }
 
 fn write_actor_label(

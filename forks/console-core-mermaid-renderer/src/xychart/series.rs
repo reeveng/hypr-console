@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -177,7 +179,7 @@ impl XyChartSeriesPaintPlan {
                             plot.point_labels
                                 .iter()
                                 .take(plot.data.len())
-                                .filter(|label| !label.is_empty())
+                                .reject(|label| label.is_empty())
                                 .count()
                         } else {
                             0
@@ -204,8 +206,8 @@ impl XyChartSeriesPaintPlan {
             .family_mechanism_routes()
             .iter()
             .copied()
-            .filter(|route| {
-                matches!(
+            .reject(|route| {
+                !matches!(
                     route.mechanism(),
                     FamilyThemeMechanism::RuleFacet {
                         target: ThemeTarget::ChartSeries,
@@ -555,7 +557,7 @@ impl XyChartSeriesPaintPlan {
             ("stroke-opacity", paint.stroke_opacity),
         ]
         .into_iter()
-        .filter_map(|(name, value)| value.map(|value_2| (name, value_2.to_string())))
+        .flat_map(|(name, value)| value.map(|value_2| (name, value_2.to_string())))
     }
 
     #[must_use]
@@ -739,7 +741,7 @@ impl XyChartSeriesPaintReceipt {
             receipt.legend = true;
         } else {
             self.attributes_match &= receipt.marks == mark && mark < paint.expected_marks;
-            receipt.marks = receipt.marks.saturating_add(1);
+            receipt.marks = receipt.marks.within_limits_add(1);
         }
 
         self.attributes_match &= attribute("fill") == Some((*match &*css { [element, ..] => element }).as_str())
@@ -777,7 +779,7 @@ impl XyChartSeriesPaintReceipt {
             && receipt.labels == label
             && label < paint.expected_labels
             && fill == Some((*match &*css { [_, _, element, ..] => element }).as_str());
-        receipt.labels = receipt.labels.saturating_add(1);
+        receipt.labels = receipt.labels.within_limits_add(1);
     }
 
     #[must_use]

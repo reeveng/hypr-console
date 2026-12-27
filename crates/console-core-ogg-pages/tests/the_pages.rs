@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use std::cmp::Ordering;
 use std::io::{Cursor, Seek};
 
@@ -231,7 +232,7 @@ fn a_long_packet_is_cut_into_numbered_pages_that_say_it_goes_on() -> Result<(), 
 
 #[test]
 fn a_packet_that_fills_its_pages_exactly_is_ended_by_an_empty_one() -> Result<(), Failure> {
-  let packet = (0..WRITTEN_PAGE.saturating_mul(20)).map(|_| 0).collect();
+  let packet = (0..WRITTEN_PAGE.within_limits_multiply(20)).map(|_| 0).collect();
   let bytes = written(vec![packet], Placement::InsideStream)?;
   let read = pages(&bytes)?;
 
@@ -248,12 +249,12 @@ fn a_packet_that_fills_its_pages_exactly_is_ended_by_an_empty_one() -> Result<()
 
     total = laced
       .into_iter()
-      .fold(total, |sum, segment| sum.saturating_add(u64::from(segment)));
+      .fold(total, |sum, segment| sum.within_limits_add(u64::from(segment)));
   }
 
-  assert_eq!(total, WRITTEN_PAGE.saturating_mul(20));
+  assert_eq!(total, WRITTEN_PAGE.within_limits_multiply(20));
 
-  let whole_segments = (0..17u64.saturating_mul(255)).map(|_| 0).collect();
+  let whole_segments = (0..17u64.within_limits_multiply(255)).map(|_| 0).collect();
   let short = written(vec![whole_segments], Placement::InsideStream)?;
   let one = pages(&short)?;
   let first = one.first().map(segments);

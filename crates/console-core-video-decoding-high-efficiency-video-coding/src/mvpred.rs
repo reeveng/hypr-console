@@ -1,5 +1,7 @@
 //! Spatial merge, AMVP and collocated prediction (8.5.3.2).
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use std::num::NonZeroI32;
 
@@ -177,9 +179,9 @@ fn distinct(
     let [u, v] = field.mv;
     [(a >= 0).then_some((a, u)), (b >= 0).then_some((b, v))]
   };
-  Ok(candidate.filter(|entry| {
+  Ok(candidate.reject(|entry| {
     let key = matching(entry);
-    earlier.iter().flatten().all(|other| matching(other) != key)
+    !earlier.iter().flatten().all(|other| matching(other) != key)
   }))
 }
 
@@ -362,7 +364,7 @@ impl SliceDecoder<'_> {
     let Ok(found_3) = candidates.at(merge_index);
     let Ok(selected) = match found_3 {
       Some(entry) => Ok(entry),
-      None => self.merge_zero(merge_index.saturating_sub(candidates.len)),
+      None => self.merge_zero(merge_index.within_limits_subtract(candidates.len)),
     };
     finish_merge(selected, original.size)
   }
@@ -663,7 +665,7 @@ impl SliceDecoder<'_> {
     let mut candidates = [[0i16; 2]; 2];
     let mut length = 0u64;
 
-    for vector in [primary, secondary.filter(|v| Some(*v) != primary)]
+    for vector in [primary, secondary.reject(|v| Some(*v) == primary)]
       .into_iter()
       .flatten()
     {

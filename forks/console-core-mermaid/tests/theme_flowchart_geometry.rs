@@ -2,6 +2,7 @@
 
 #![cfg(all(feature = "svg", feature = "png"))]
 
+use console_core_iteration::reject::*;
 use merman::svg::{
     CanvasPaint, CanvasSpec, DiagramThemeCompiler, DiagramThemeSpec, Specified, ThemeRule,
     ThemeRuleSet, ThemeStylePatch, ThemeTarget,
@@ -76,7 +77,7 @@ fn rounded_rectangle_width_and_radius_change_native_pixels() {
                     .as_chunks::<4>()
                     .0
                     .iter()
-                    .filter(|p| p[0] < 60 && p[1] > 200 && p[2] > 200 && p[3] > 200)
+                    .reject(|p| !(p[0] < 60) || !(p[1] > 200) || !(p[2] > 200) || !(p[3] > 200))
                     .count()
             };
             assert!(
@@ -88,7 +89,7 @@ fn rounded_rectangle_width_and_radius_change_native_pixels() {
                     .as_chunks::<4>()
                     .0
                     .iter()
-                    .filter(|p| p[0] > 240 && p[1] > 240 && p[2] > 240 && p[3] > 200)
+                    .reject(|p| !(p[0] > 240) || !(p[1] > 240) || !(p[2] > 240) || !(p[3] > 200))
                     .count()
             };
             assert!(
@@ -101,7 +102,7 @@ fn rounded_rectangle_width_and_radius_change_native_pixels() {
                     .0
                     .iter()
                     .zip(rounded.as_chunks::<4>().0.iter())
-                    .filter(|(a, b)| a != b)
+                    .reject(|(a, b)| a == b)
                     .count()
             );
         }
@@ -195,7 +196,7 @@ fn exported_cyberpunk_corners_change_rectangle_pixels_and_preserve_diamonds() {
                 .0
                 .iter()
                 .zip(square.2.as_chunks::<4>().0.iter())
-                .filter(|(a, b)| a != b)
+                .reject(|(a, b)| a == b)
                 .count();
             assert!(
                 changed_pixels > 100,
@@ -227,9 +228,9 @@ fn exported_cyberpunk_label_weights_match_source_owned_native_paint() {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|rule| rule["family"] == "flowchart"
-                && matches!(rule["target"].as_str(), Some("node-label" | "edge-label"))
-                && rule["style"]["typography"]["font_weight"]["ref"] == "label-weight")
+            .reject(|rule| rule["family"] != "flowchart"
+                || !matches!(rule["target"].as_str(), Some("node-label" | "edge-label"))
+                || rule["style"]["typography"]["font_weight"]["ref"] != "label-weight")
             .count(),
         2,
         "both public label rules must reference the edited shared label weight",

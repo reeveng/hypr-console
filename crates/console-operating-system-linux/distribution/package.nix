@@ -1,9 +1,16 @@
-{ lib, rustPlatform, rustc, pkg-config, hyprlandPlugins
+{ lib, rustPlatform, rustc, pkg-config, hyprlandPlugins, bubblewrap, pkgs
 , wayland, pam, libxcrypt, seatd, isocodes, xkeyboard_config, shared-mime-info
-, tzdata, runtimeShell, src, vulkan-loader, withRustCompositor ? false }:
+, tzdata, runtimeShell, src, vulkan-loader, withRustCompositor ? false
+, browserEngines ? [ "webkit" ] }:
 let
   source = import ../../../nix/source.nix { inherit lib src; };
   manifest = import ../../../nix/manifest.nix (src + "/desktop.conf");
+  workers = import ../../../nix/browser-engines.nix {
+    inherit src pkgs;
+    engines = browserEngines;
+  };
+  reject = import ../../../nix/reject.nix;
+  programs = reject (name: builtins.elem name [ "console-browser-renderer-chromium" "console-setup" ]) manifest.build;
   minimum = (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml")))
     .workspace.package.rust-version;
   cursor = hyprlandPlugins.mkHyprlandPlugin {
@@ -34,9 +41,9 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [ pkg-config ];
   buildInputs = [ wayland pam libxcrypt seatd ] ++ lib.optional withRustCompositor vulkan-loader;
   CONSOLE_CURSOR_NATIVE_PLUGIN = "${cursor}/lib/console-cursor.so";
-  cargoBuildFlags = lib.concatMap (name: [ "--bin" name ]) manifest.build
+  cargoBuildFlags = lib.concatMap (name: [ "--bin" name ]) programs
     ++ lib.optionals withRustCompositor [
-      "--features" "console-compositor-service-wayland/vulkan"
+      "--features" "console-compositor-wayland-service/vulkan"
     ];
   # `just ready` runs the test suites in disposable NixOS guests.
   doCheck = false;
@@ -44,7 +51,7 @@ rustPlatform.buildRustPackage {
   # Prevent the checkout's target-cpu=native from producing machine-specific
   # artifacts under a shared Nix derivation identity.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C target-cpu=x86-64";
-  RUSTC_BOOTSTRAP = "console_operating_system_process_supervision_linux";
+  RUSTC_BOOTSTRAP = "console_operating_system_linux_process_supervision";
   preBuild = lib.optionalString (lib.versionOlder rustc.version minimum) ''
     echo "Console needs Rust >= ${minimum}; selected Nixpkgs provides ${rustc.version}." >&2
     exit 1
@@ -52,6 +59,8 @@ rustPlatform.buildRustPackage {
 
   postPatch = ''
     # Transform only the build sandbox, never the development checkout.
+    substituteInPlace crates/console-operating-system-linux-processes/src/sandbox.rs \
+      --replace-fail 'Path::new("/usr/bin")' 'Path::new("${lib.getBin bubblewrap}/bin")'
     find crates -name '*.rs' -exec sed -i \
       -e "s|/usr/local/bin|$out/bin|g" \
       -e 's|"/usr/local/lib/console|"${source}/files/usr/local/lib/console|g' \
@@ -64,12 +73,21 @@ rustPlatform.buildRustPackage {
       -e 's|/usr/lib/signal-desktop/signal-desktop|signal-desktop|g' {} +
   '';
 
+  postFixup = ''
+    ln -s ${workers}/bin/* "$out/bin/"
+  '';
+
   postInstall = ''
     mkdir -p "$out/libexec/arch-only" "$out/share/console"
     cp -r theme "$out/share/console/"
     cp -r files/usr/local/share/console/bar-applets "$out/share/console/"
     mkdir -p "$out/share/applications" "$out/share/icons"
-    cp files/usr/share/applications/console-*.desktop "$out/share/applications/"
+    for launcher in files/usr/share/applications/console-*.desktop; do
+      # The host setup script manages Arch packages and the display manager.
+      if [ "$launcher" != files/usr/share/applications/console-setup.desktop ]; then
+        cp "$launcher" "$out/share/applications/"
+      fi
+    done
     cp files/usr/share/icons/console-placeholder.svg "$out/share/icons/"
     sed -i \
       -e "s|/usr/local/bin/|$out/bin/|g" \

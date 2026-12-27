@@ -1,5 +1,6 @@
 //! Semantic-only parsing without resolving Mermaid themes or creating render state.
 
+use console_core_iteration::reject::*;
 use crate::preprocess::preprocess_builtin_semantic_controlled;
 use crate::{Error, MermaidConfig, OperationControl, OperationControlResult, Result};
 
@@ -356,7 +357,7 @@ impl SemanticParser {
         let explicit_secure = overrides
             .as_value()
             .get("secure")
-            .filter(|value| value.is_array())
+            .reject(|value| !value.is_array())
             .map(crate::json_value::clone_value_nonrecursive);
 
         self.site_config_overrides.deep_merge(overrides.as_value());
@@ -376,7 +377,7 @@ impl SemanticParser {
             .site_config_overrides
             .as_value()
             .get("secure")
-            .filter(|value| value.is_array()) {
+            .reject(|value| !value.is_array()) {
             Some(secure) => {
                 self.site_config.set_value(
                     "secure",

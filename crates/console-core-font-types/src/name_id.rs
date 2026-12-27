@@ -7,6 +7,7 @@
 //! names. Anything above 32767 is not a name identifier at all, which is why stepping past it
 //! answers `None`. The default is `0xFFFF`, the identifier no name can have.
 
+use console_core_arithmetic::WithinLimits;
 use console_core_never::Never;
 use core::fmt;
 
@@ -81,7 +82,8 @@ impl NameId {
 
   #[inline]
   pub const fn checked_add(self, rhs: u16) -> Result<Option<Self>, Never> {
-    let stepped = Self(self.0.saturating_add(rhs));
+    let Ok(value) = WithinLimits(self.0).add(rhs);
+    let stepped = Self(value);
 
     Ok(match stepped.0 {
       ..=Self::LAST_ALLOWED_ID => Some(stepped),

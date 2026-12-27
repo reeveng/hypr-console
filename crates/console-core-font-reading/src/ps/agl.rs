@@ -3,6 +3,7 @@
 //! Handles mapping between glyph names and characters.
 //! Both directions traverse a static trie with two-byte child offsets.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{index, indices_to};
 use core::ops::Range;
@@ -61,30 +62,43 @@ pub fn name_to_char(name: &str) -> Option<char> {
 )]
 pub fn name_to_chars(name: &str) -> impl Iterator<Item = char> + '_ {
   let Ok(name_2) = trim_variant(name);
-  name_2.split('_').flat_map(|name_3| {
-    let Ok(explicit_value) = lookup_multi_char(name_3);
+  name_2.split('_').flat_map(|component| {
+    let Ok(chars) = chars_for_component(component);
+    chars
+  })
+}
 
-    match explicit_value {
-      Some(multi) => CharIter::Multi(multi, 0),
-      None => match ({
-        let Ok(explicit_value_2) = lookup_char(name_3);
-        explicit_value_2
-      })
-      .or_else(|| {
-        let Ok(explicit_value_3) = u_to_unicode(name_3);
-        explicit_value_3
-      }) {
-        Some(single) => CharIter::Single(single),
-        None => {
-          let Ok(explicit_value_4) = uni_to_unicode(name_3, u64::MAX);
+fn chars_for_component(component: &str) -> Result<CharIter<'_>, Never> {
+  let Ok(found) = lookup_multi_char(component);
 
-          match explicit_value_4 {
-            Some(iter) => iter,
-            None => CharIter::None,
-          }
-        }
-      },
+  match found {
+    Some(multi) => Ok(CharIter::Multi(multi, 0)),
+    None => chars_for_single_or_uni(component),
+  }
+}
+
+fn chars_for_single_or_uni(name_3: &str) -> Result<CharIter<'_>, Never> {
+  let Ok(explicit_value_2) = lookup_char(name_3);
+  let single = match explicit_value_2 {
+    Some(character) => Some(character),
+    None => {
+      let Ok(explicit_value_3) = u_to_unicode(name_3);
+      explicit_value_3
     }
+  };
+
+  match single {
+    Some(character) => Ok(CharIter::Single(character)),
+    None => chars_for_uni(name_3),
+  }
+}
+
+fn chars_for_uni(name_3: &str) -> Result<CharIter<'_>, Never> {
+  let Ok(explicit_value_4) = uni_to_unicode(name_3, u64::MAX);
+
+  Ok(match explicit_value_4 {
+    Some(iter) => iter,
+    None => CharIter::None,
   })
 }
 
@@ -465,7 +479,7 @@ impl Iterator for CharIter<'_> {
 
         let checked_value_3 = src.get({
           let Ok(range) = console_core_number_conversion::indices(
-            i.saturating_mul(4)..i.saturating_mul(4).saturating_add(4),
+            i.within_limits_multiply(4)..i.within_limits_multiply(4).within_limits_add(4),
           );
           range
         })?;
@@ -601,7 +615,7 @@ impl<'a> Node<'a> {
       self
         .name_chars_range
         .end
-        .saturating_sub(self.name_chars_range.start),
+        .within_limits_subtract(self.name_chars_range.start),
     )
   }
 

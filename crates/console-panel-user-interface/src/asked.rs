@@ -23,10 +23,10 @@ mod tests {
   -> Result<(), Box<dyn std::error::Error>> {
     let Ok(heard) = signal_pipe();
     let hear = heard.ok_or("no pipe to hear a signal on")?;
-    let flags = rustix::io::fcntl_getfd(&hear)?;
+    let closed_on_exec = console_operating_system_descriptors::closes_on_exec(&hear)?;
 
     assert!(
-      flags.contains(rustix::io::FdFlags::CLOEXEC),
+      closed_on_exec,
       "every app a panel starts would keep this pipe open for its whole life"
     );
 

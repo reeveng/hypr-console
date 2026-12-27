@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -110,8 +111,8 @@ impl FlowchartTextSurfacePaintPlan {
         let background = crate::family::EdgeLabelBackgroundPlan::resolve(theme, config, work)?;
         let generic_text =
             super::FlowchartTextPaintPlan::resolve(theme, config, node_config_owned, work)?;
-        let theme_3 = theme.filter(|theme_2| {
-            theme_2.family_mechanism_routes().iter().any(|route| {
+        let theme_3 = theme.reject(|theme_2| {
+            !theme_2.family_mechanism_routes().iter().any(|route| {
                 matches!(
                     route.mechanism(),
                     FamilyThemeMechanism::RuleFacet {
@@ -138,7 +139,7 @@ impl FlowchartTextSurfacePaintPlan {
             )
         });
         let document_title = theme_3
-            .filter(|theme_6| theme_6.family_id() == crate::DiagramFamilyId::AGENTFLOW)
+            .reject(|theme_6| theme_6.family_id() != crate::DiagramFamilyId::AGENTFLOW)
             .map(|theme_7| {
                 let style_3 = resolve_document_title_style(theme_7, Some(1), work)?;
                 let fill_2 = resolve_direct_static_fill(
@@ -632,6 +633,7 @@ struct FlowchartTextSurfacePaintReceipt {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use crate::diagram_theme::{
         CanvasPaint, DiagramThemeCompiler, DiagramThemeSpec, ThemeRule, ThemeRuleSet,
@@ -699,7 +701,7 @@ mod tests {
                 family.not_applicable_mechanisms().len(),
                 targets
                     .iter()
-                    .filter(|target| CLUSTER_TEXT_ROLES.contains(target))
+                    .reject(|target| !CLUSTER_TEXT_ROLES.contains(target))
                     .count()
             );
         }

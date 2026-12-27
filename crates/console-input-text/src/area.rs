@@ -20,6 +20,8 @@
 //! separator, and a wrapped row never cuts an accent or joined emoji in half.
 //! Row bounds include their start and exclude their end.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -96,7 +98,7 @@ impl TextArea {
     let lines = text.replace("\r\n", "\n").replace('\r', "\n");
     let inserted: String = lines
       .chars()
-      .filter(|letter| !letter.is_control() || matches!(letter, '\n' | '\t'))
+      .reject(|letter| letter.is_control() && !matches!(letter, '\n' | '\t'))
       .collect();
 
     self.field.insert_text(&inserted)
@@ -153,13 +155,13 @@ impl TextArea {
       None => return Ok(Typed::None),
     };
 
-    let into = caret.saturating_sub(row.start);
+    let into = caret.within_limits_subtract(row.start);
     let Ok(count) = fitted::<_, u32>(rows.len());
     let Ok(last) = self.field.letters();
 
     let landing = match way {
       Way::Up => at_3.checked_sub(by),
-      Way::Down => at_3.checked_add(by).filter(|landing| *landing < count),
+      Way::Down => at_3.checked_add(by).reject(|landing| *landing >= count),
     };
 
     let Ok(landing_3) = console_core_number_conversion::index(match landing {
@@ -180,7 +182,7 @@ impl TextArea {
 
     self
       .field
-      .move_caret(to.start.saturating_add(into).min(to.end), movement)
+      .move_caret(to.start.within_limits_add(into).min(to.end), movement)
   }
 
   pub fn row(&self, rows: &[Row]) -> Result<Option<Row>, Never> {
@@ -213,7 +215,7 @@ pub fn row_at(rows: &[Row], caret: u32) -> Result<Option<(u32, Row)>, Never> {
   Ok(
     (0_u32..)
       .zip(rows.iter().copied())
-      .filter(|(_, row)| row.start <= caret)
+      .reject(|(_, row)| row.start > caret)
       .last(),
   )
 }
@@ -239,13 +241,13 @@ pub fn rows(text: &str, wrap: Wrap<'_>) -> Result<Vec<Row>, Never> {
 
     for (start, end) in starts.iter().copied().zip(ends) {
       found.push(Row {
-        start: from.saturating_add(start),
-        end: from.saturating_add(end),
+        start: from.within_limits_add(start),
+        end: from.within_limits_add(end),
         paragraph,
       });
     }
 
-    from = from.saturating_add(long).saturating_add(1);
+    from = from.within_limits_add(long).within_limits_add(1);
   }
 
   Ok(found)
@@ -267,7 +269,7 @@ fn starts(said: &str, pieces: &[String], long: u32) -> Result<Vec<u32>, Never> {
     };
 
     let Ok(after) = match rest.find(piece.as_str()) {
-      Some(at) => fitted::<_, u32>(at).map(|at_2| past.saturating_add(at_2)),
+      Some(at) => fitted::<_, u32>(at).map(|at_2| past.within_limits_add(at_2)),
       None => Ok(past),
     };
 
@@ -275,10 +277,10 @@ fn starts(said: &str, pieces: &[String], long: u32) -> Result<Vec<u32>, Never> {
     let Ok(wide) = fitted::<_, u32>(piece.len());
 
     let start = Some(letters)
-      .filter(|letter| *letter < long && found.last().is_some_and(|previous| previous < letter));
+      .reject(|letter| *letter >= long || !found.last().is_some_and(|previous| previous < letter));
     found.extend(start);
 
-    past = after.saturating_add(wide);
+    past = after.within_limits_add(wide);
   }
 
   Ok(found)
@@ -287,13 +289,23 @@ fn starts(said: &str, pieces: &[String], long: u32) -> Result<Vec<u32>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_arithmetic::WithinLimits;
   use alloc::string::ToString;
   use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
   use core::num::{NonZero, NonZeroU8};
 
-  const TWO: NonZeroU8 = NonZeroU8::MIN.saturating_add(1);
-  const FOUR: NonZeroU8 = NonZeroU8::MIN.saturating_add(3);
-  const TEN: NonZeroU8 = NonZeroU8::MIN.saturating_add(9);
+  const TWO: NonZeroU8 = {
+    let Ok(value) = WithinLimits(NonZeroU8::MIN).add(1);
+    value
+  };
+  const FOUR: NonZeroU8 = {
+    let Ok(value) = WithinLimits(NonZeroU8::MIN).add(3);
+    value
+  };
+  const TEN: NonZeroU8 = {
+    let Ok(value) = WithinLimits(NonZeroU8::MIN).add(9);
+    value
+  };
 
   fn every(letters: NonZeroU8) -> Result<impl Fn(u32, &str) -> Vec<String>, Never> {
     Ok(move |_paragraph: u32, said: &str| -> Vec<String> {

@@ -5,6 +5,7 @@
 //! estimated from the average size of the frames in a few places in the file,
 //! which is as right as the bitrate is constant.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::io::{Seek, SeekFrom};
 
 use core::cmp::Ordering;
@@ -150,7 +151,7 @@ impl AdtsHeader {
       1 => Ok(AdtsHeader {
         channels,
         sample_rate: frame_2.sample_rate,
-        frame_len: frame_2.bytes.saturating_sub(HEADER_SIZE),
+        frame_len: frame_2.bytes.within_limits_subtract(HEADER_SIZE),
       }),
       _ => unsupported_error("adts: only 1 aac frame per adts packet is supported"),
     }
@@ -209,7 +210,7 @@ impl FormatReader for AdtsReader {
     let ts = self.next_packet_ts;
     let length = u64::from(header.frame_len);
 
-    self.next_packet_ts = self.next_packet_ts.saturating_add(SAMPLES_PER_AAC_PACKET);
+    self.next_packet_ts = self.next_packet_ts.within_limits_add(SAMPLES_PER_AAC_PACKET);
 
     let body = self.reader.read_boxed_slice_exact(length)?;
 
@@ -298,13 +299,13 @@ impl AdtsReader {
 
   fn skip_to(&mut self, required_ts: u64) -> Result<()> {
     let remaining = required_ts
-      .saturating_sub(self.next_packet_ts)
+      .within_limits_subtract(self.next_packet_ts)
       .wrapping_div(SAMPLES_PER_AAC_PACKET);
 
     for _ in 0..=remaining {
       let header = AdtsHeader::read(&mut self.reader)?;
 
-      let next_ts = self.next_packet_ts.saturating_add(SAMPLES_PER_AAC_PACKET);
+      let next_ts = self.next_packet_ts.within_limits_add(SAMPLES_PER_AAC_PACKET);
 
       match next_ts.cmp(&required_ts) {
         Ordering::Greater => {
@@ -316,7 +317,7 @@ impl AdtsReader {
       }
 
       self.reader.ignore_bytes(u64::from(header.frame_len))?;
-      self.next_packet_ts = self.next_packet_ts.saturating_add(SAMPLES_PER_AAC_PACKET);
+      self.next_packet_ts = self.next_packet_ts.within_limits_add(SAMPLES_PER_AAC_PACKET);
     }
 
     invalid()
@@ -336,7 +337,7 @@ struct Sampled {
 fn approximate_frame_count(source: &mut MediaSourceStream) -> Result<Option<u64>> {
   let original_pos = source.pos();
   let total_len = match source.byte_len() {
-    Some(len) => len.saturating_sub(original_pos),
+    Some(len) => len.within_limits_subtract(original_pos),
     None => return Ok(None),
   };
   let sampled = match source.seeking() {
@@ -355,7 +356,7 @@ fn approximate_frame_count(source: &mut MediaSourceStream) -> Result<Option<u64>
     Some(average) => Ok(
       total_len
         .checked_div(average)
-        .map(|frames| frames.saturating_mul(SAMPLES_PER_AAC_PACKET)),
+        .map(|frames| frames.within_limits_multiply(SAMPLES_PER_AAC_PACKET)),
     ),
   }
 }
@@ -395,7 +396,7 @@ fn sample_file(source: &mut MediaSourceStream, extent: Extent) -> Result<Sampled
     total_len,
   } = extent;
   let step = total_len
-    .saturating_sub(original_pos)
+    .within_limits_subtract(original_pos)
     .wrapping_div(SAMPLE_POINTS);
   let mut sampled = Sampled {
     frames: 0,
@@ -407,7 +408,7 @@ fn sample_file(source: &mut MediaSourceStream, extent: Extent) -> Result<Sampled
     _ => {
       let Ok(stride) = index(step);
 
-      for new_pos in (original_pos..total_len.saturating_sub(step))
+      for new_pos in (original_pos..total_len.within_limits_subtract(step))
         .step_by(stride.max(1))
         .skip(1)
       {
@@ -446,10 +447,10 @@ fn sample_run(source: &mut MediaSourceStream, sampled: &mut Sampled) -> Sure<()>
 
 impl Sampled {
   fn count(&mut self, header: &AdtsHeader) -> Sure<()> {
-    self.frames = self.frames.saturating_add(1);
+    self.frames = self.frames.within_limits_add(1);
     self.bytes = self
       .bytes
-      .saturating_add(u64::from(header.frame_len).saturating_add(u64::from(HEADER_SIZE)));
+      .within_limits_add(u64::from(header.frame_len).within_limits_add(u64::from(HEADER_SIZE)));
 
     Ok(())
   }

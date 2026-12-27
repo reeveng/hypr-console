@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{config_css_number_or_string, config_string};
 use serde_json::Value;
 
@@ -58,7 +59,7 @@ impl FlowchartCompatibilityBinding {
         let rounded_rect_radius = config
             .get("themeVariables")
             .and_then(|theme| theme.get("radius"))
-            .filter(|radius| !radius.is_null())
+            .reject(|radius| radius.is_null())
             .cloned()
             .unwrap_or_else(|| serde_json::json!(5));
         let rounded_rect_radius_truthy = crate::config::json_value_is_truthy(&rounded_rect_radius);
@@ -127,9 +128,9 @@ impl FlowchartCompatibilityBinding {
             palette_look: config
                 .get("look")
                 .and_then(Value::as_str)
-                .filter(|look| {
-                    !look.is_empty()
-                        && look
+                .reject(|look| {
+                    look.is_empty()
+                        || !look
                             .bytes()
                             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
                 })
@@ -140,7 +141,7 @@ impl FlowchartCompatibilityBinding {
                 config,
                 &["themeVariables", "strokeWidth"],
             )
-            .filter(|value| value.is_finite() && *value >= 0.0 && *value <= <f64 as ::core::convert::From<::core::primitive::f32>>::from(f32::MAX))
+            .reject(|value| !value.is_finite() || !(*value >= 0.0) || !(*value <= <f64 as ::core::convert::From<::core::primitive::f32>>::from(f32::MAX)))
             .map(|value| value as f32) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 1.3,

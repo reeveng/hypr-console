@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -338,7 +339,7 @@ impl RequirementRelationPaintReceipt {
 
     pub(crate) fn record_path(&mut self, index: usize) {
         self.values_match &= index == self.emitted_path_count && index < self.expected_path_count;
-        self.emitted_path_count = self.emitted_path_count.saturating_add(1);
+        self.emitted_path_count = self.emitted_path_count.within_limits_add(1);
     }
 
     #[must_use]

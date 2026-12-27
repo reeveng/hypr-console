@@ -24,5 +24,16 @@ LL | |         }
    |
    = help: match on an enum that names the outcomes
 
-error: aborting due to 2 previous errors
+error: this match only renames the outcomes of a boolean conversion
+  --> $DIR/enum_conversion.rs:47:5
+   |
+LL | /     match Presence::from(present) {
+LL | |         Presence::Present => Destination::Stay,
+LL | |         Presence::Missing => Destination::Leave,
+LL | |     }
+   | |_____^
+   |
+   = help: return the domain outcome directly where the decision is made
+
+error: aborting due to 3 previous errors
 

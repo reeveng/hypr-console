@@ -7,21 +7,21 @@ mod host;
 use std::path::Path;
 use std::process::ExitCode;
 
-use console_core_arguments::{Presence, read};
+use console_core_arguments::{CommandLine, NoSubcommand, Presence, read};
 use console_core_atomic_writes::Reader;
 use console_core_external_programs::Effect;
 use console_core_never::Never;
 use console_core_time::monotonic_time;
 use console_location::timezone::CachedLocation;
-use console_operating_system_linux::program_runtime::{self, Clock, Interpreter};
-use console_operating_system_linux::run_shared;
+use console_operating_system::program_runtime::{self, Clock, Interpreter};
+use console_operating_system::run_shared;
 use console_operating_system_wall_clock::UnixTime;
-use console_paper::{Motion, Request};
-use console_program_contract::{Answer, Event, ExitStatus};
+use console_paper_client::{Motion, Request};
+use console_program_contract::{Answer, Elapsed, Event, ExitStatus, JobId};
 use console_repository::WorkingDirectory;
 use console_wallpaper::choose::{Selection, Set, Wanted};
 use console_wallpaper::keeping::{
-  self, Chosen, Going, Input, Observation, PinnedFile, Rendered, SceneOutcome, Sun,
+  self, Chosen, Going, Input, Observation, PinnedFile, Rendered, SceneAction, SceneOutcome, Sun,
   WallpaperEffect, WallpaperEvent,
 };
 use console_wallpaper::place::WallpaperFiles;
@@ -32,37 +32,70 @@ use host::{Host, LocalHost};
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
+  let Ok(spoken) = spoken_command(&words);
 
-  let line = match read(&keeping::COMMAND, &words) {
+  match spoken {
+    Some(code) => code,
+    None => {
+      let Ok(returned) = follow_command(&words);
+
+      returned
+    }
+  }
+}
+
+fn spoken_command(words: &[String]) -> Result<Option<ExitCode>, Never> {
+  let word = match words.first() {
+    Some(word) => word,
+    None => return Ok(None),
+  };
+  let Ok(spoken) = console_wallpaper::command::spoken(word);
+
+  match spoken {
+    console_wallpaper::command::Spoken::Yes => {
+      let Ok(code) = chosen(words);
+
+      Ok(Some(code))
+    }
+    console_wallpaper::command::Spoken::No => Ok(None),
+  }
+}
+
+fn follow_command(words: &[String]) -> Result<ExitCode, Never> {
+  let line = match read(&keeping::COMMAND, words) {
     Ok(line) => line,
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return ExitCode::from(code);
+      return Ok(ExitCode::from(code));
     }
   };
+
+  launched(&line)
+}
+
+fn launched(line: &CommandLine<NoSubcommand>) -> Result<ExitCode, Never> {
   let Ok(launch) = line.presence(keeping::RUN_SCENE);
-  let mut host = LocalHost::default();
 
   match launch {
-    Presence::Present => {
-      let Ok(code) = run_scene().run(&mut host);
-
-      return code;
-    }
-    Presence::Absent => {}
+    Presence::Present => run_scene::<LocalHost>().provide_default().run(&mut ()),
+    Presence::Absent => follow_sky(line),
   }
+}
 
+fn follow_sky(line: &CommandLine<NoSubcommand>) -> Result<ExitCode, Never> {
   let Ok(now) = line.presence(keeping::NOW);
   let Ok(going) = Going::of(now);
 
-  match run(going).run(&mut host) {
-    Ok(code) => code,
-    Err(fault) => {
-      console_core_logging::warn!("{fault}");
-      ExitCode::FAILURE
-    }
-  }
+  Ok(
+    match run::<LocalHost>(going).provide_default().run(&mut ()) {
+      Ok(code) => code,
+      Err(fault) => {
+        console_core_logging::warn!("{fault}");
+        ExitCode::FAILURE
+      }
+    },
+  )
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -140,80 +173,28 @@ impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
     acts: &WallpaperEffect,
     clock: &Clock,
   ) -> Result<Vec<Event<WallpaperEvent>>, Never> {
-    let event = match acts {
-      WallpaperEffect::Observe => {
-        let Ok(observed) = self.observe(clock);
-
-        WallpaperEvent::Observed(observed)
-      }
+    match acts {
+      WallpaperEffect::Observe => observed_events(self, clock),
       WallpaperEffect::Resolve {
         name,
         elapsed,
         covered,
-      } => {
-        let Ok(found) = place::picture(name).run(self.host.storage());
-        let chosen = match found {
-          Some((moving, still)) => {
-            let Ok(status) = place::file_status(&still).run(self.host.storage().files());
-
-            Some(Chosen {
-              still: (status == place::FileStatus::File).then_some(still),
-              moving,
-            })
-          }
-          None => None,
-        };
-
-        WallpaperEvent::Looked {
-          elapsed: *elapsed,
-          covered: *covered,
-          chosen,
-        }
-      }
-      WallpaperEffect::WeatherLocation => {
-        let Ok(now) = run_shared(monotonic_time(), clock);
-        let Ok(at) = self.host.coordinates(&mut self.location, now);
-
-        WallpaperEvent::WeatherLocation(at)
-      }
-      WallpaperEffect::ReadWeather(answer) => {
-        let Ok(said) = self.read_weather(answer);
-
-        WallpaperEvent::Weather(said)
-      }
-      WallpaperEffect::PublishWeather(weather) => {
-        match scene::publish_weather(*weather).run(self.host.storage()) {
-          Ok(()) => {}
-          Err(fault) => {
-            console_core_logging::warn!("could not share weather with live wallpapers: {fault}");
-          }
-        }
-
-        return Ok(Vec::new());
-      }
+      } => looked_events(self, name, *elapsed, *covered),
+      WallpaperEffect::WeatherLocation => location_events(self, clock),
+      WallpaperEffect::ReadWeather(answer) => weather_events(self, answer),
+      WallpaperEffect::PublishWeather(weather) => published(self, *weather),
       WallpaperEffect::Paint(picture) => {
         let Ok(event) = self.paint(picture, Motion::Play);
-        event
+
+        custom_event(event)
       }
       WallpaperEffect::Freeze(picture) => {
         let Ok(event) = self.paint(picture, Motion::Freeze);
-        event
-      }
-      WallpaperEffect::ChangeScene { id, action } => {
-        let Ok(action_word) = action.argument();
-        let outcome = match self.host.change_scene(*action) {
-          Ok(()) => SceneOutcome::Applied,
-          Err(fault) => {
-            console_core_logging::warn!("could not {action_word} the live wallpaper: {fault}");
-            SceneOutcome::Failed
-          }
-        };
 
-        WallpaperEvent::SceneChanged { id: *id, outcome }
+        custom_event(event)
       }
-    };
-
-    Ok(vec![Event::Custom(event)])
+      WallpaperEffect::ChangeScene { id, action } => changed_events(self, *id, *action),
+    }
   }
 }
 
@@ -230,35 +211,11 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
 
   fn observe(&mut self, clock: &Clock) -> Result<Observation, Never> {
     let Ok(time) = run_shared(clock.sample(), self.host.calendar());
-    let seconds = match time.wall {
-      UnixTime::SinceEpoch(since) => since.as_secs_f64(),
-      UnixTime::BeforeEpoch(before) => {
-        console_core_logging::warn!(
-          "console-wallpaper: the clock is before 1970 ({before:?}), using the epoch"
-        );
-
-        0.0
-      }
-    };
+    let Ok(seconds) = seconds_of(time.wall);
     let Ok(at) = self.host.coordinates(&mut self.location, time.monotonic);
     let Ok(wanted) = Wanted::load().run(self.host.storage());
-    let Ok(selected_scene) = scene::selected(&wanted).run(self.host.storage());
-    let (scene, covered) = match selected_scene {
-      Some(path) => (Some(path), covered::Covered::Yes),
-      None => {
-        let Ok(covered) = covered::now(&mut self.compositor).run(self.host.compositor());
-
-        (None, covered)
-      }
-    };
-    let pinned_file = match wanted.selection {
-      Selection::Following => PinnedFile::Absent,
-      Selection::Still | Selection::Live(_) => {
-        let Ok(found) = place::picture(&wanted.picture).run(self.host.storage());
-
-        PinnedFile::from(found.is_some())
-      }
-    };
+    let Ok((scene, covered)) = self.scene_cover(&wanted);
+    let Ok(pinned_file) = self.pinned(&wanted);
     let Ok(rules) = rules::installed().run(self.host.storage());
 
     Ok(Observation {
@@ -273,42 +230,45 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
     })
   }
 
-  fn read_weather(&mut self, answer: &Answer) -> Result<Option<Weather>, Never> {
-    let said = match answer.status {
-      ExitStatus::Success => conditions::read(&answer.output)?,
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        match self.forecast {
-          conditions::Notified::NotYet => {
-            console_core_logging::warn!(
-              "console-wallpaper: Open-Meteo request failed ({:?}) {}",
-              answer.status,
-              answer.error_output.trim()
-            );
-          }
-          conditions::Notified::Already => {}
-        }
+  fn scene_cover(
+    &mut self,
+    wanted: &Wanted,
+  ) -> Result<(Option<std::path::PathBuf>, covered::Covered), Never> {
+    let Ok(selected_scene) = scene::selected(wanted).run(self.host.storage());
 
-        None
-      }
-    };
-
-    match said {
-      Some(weather) => {
-        self.forecast = conditions::Notified::NotYet;
-
-        Ok(Some(weather))
-      }
+    match selected_scene {
+      Some(path) => Ok((Some(path), covered::Covered::Yes)),
       None => {
-        self.forecast = conditions::Notified::Already;
+        let Ok(covered) = covered::now(&mut self.compositor).run(self.host.compositor());
 
-        Ok(None)
+        Ok((None, covered))
       }
     }
   }
 
+  fn pinned(&mut self, wanted: &Wanted) -> Result<PinnedFile, Never> {
+    match wanted.selection {
+      Selection::Following => Ok(PinnedFile::Absent),
+      Selection::Still | Selection::Live(_) => {
+        let Ok(found) = place::picture(&wanted.picture).run(self.host.storage());
+
+        Ok(PinnedFile::from(found.is_some()))
+      }
+    }
+  }
+
+  fn read_weather(&mut self, answer: &Answer) -> Result<Option<Weather>, Never> {
+    let said = match answer.status {
+      ExitStatus::Success => conditions::read(&answer.output)?,
+      ExitStatus::Failure(_) | ExitStatus::Interrupt => failed_forecast(self, answer)?,
+    };
+
+    remember_forecast(self, said)
+  }
+
   fn paint(&mut self, picture: &Path, motion: Motion) -> Result<WallpaperEvent, Never> {
     let displayed = match self.host.absolute(picture) {
-      Ok(path) => console_paper::ask(&Request::Show(path, motion)).run(self.host.renderer()),
+      Ok(path) => console_paper_client::ask(&Request::Show(path, motion)).run(self.host.renderer()),
       Err(fault) => Err(fault),
     };
 
@@ -328,6 +288,180 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
       at: picture.to_path_buf(),
       went,
     })
+  }
+}
+
+fn seconds_of(wall: UnixTime) -> Result<f64, Never> {
+  Ok(match wall {
+    UnixTime::SinceEpoch(since) => since.as_secs_f64(),
+    UnixTime::BeforeEpoch(before) => {
+      console_core_logging::warn!(
+        "console-wallpaper: the clock is before 1970 ({before:?}), using the epoch"
+      );
+
+      0.0
+    }
+  })
+}
+
+fn failed_forecast<Dependency: Host>(
+  desktop: &Desktop<'_, Dependency>,
+  answer: &Answer,
+) -> Result<Option<Weather>, Never> {
+  match desktop.forecast {
+    conditions::Notified::NotYet => {
+      console_core_logging::warn!(
+        "console-wallpaper: Open-Meteo request failed ({:?}) {}",
+        answer.status,
+        answer.error_output.trim()
+      );
+
+      Ok(None)
+    }
+    conditions::Notified::Already => Ok(None),
+  }
+}
+
+fn remember_forecast<Dependency: Host>(
+  desktop: &mut Desktop<'_, Dependency>,
+  said: Option<Weather>,
+) -> Result<Option<Weather>, Never> {
+  match said {
+    Some(weather) => {
+      desktop.forecast = conditions::Notified::NotYet;
+
+      Ok(Some(weather))
+    }
+    None => {
+      desktop.forecast = conditions::Notified::Already;
+
+      Ok(None)
+    }
+  }
+}
+
+fn observed_events<Dependency: Host>(
+  desktop: &mut Desktop<'_, Dependency>,
+  clock: &Clock,
+) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+  let Ok(observed) = desktop.observe(clock);
+
+  custom_event(WallpaperEvent::Observed(observed))
+}
+
+fn looked_events<Dependency: Host>(
+  desktop: &mut Desktop<'_, Dependency>,
+  name: &str,
+  elapsed: Elapsed,
+  covered: covered::Covered,
+) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+  let Ok(found) = place::picture(name).run(desktop.host.storage());
+  let Ok(chosen) = still_choice(desktop, found);
+
+  custom_event(WallpaperEvent::Looked {
+    elapsed,
+    covered,
+    chosen,
+  })
+}
+
+fn still_choice<Dependency: Host>(
+  desktop: &mut Desktop<'_, Dependency>,
+  found: Option<(std::path::PathBuf, std::path::PathBuf)>,
+) -> Result<Option<Chosen>, Never> {
+  match found {
+    Some((moving, still)) => {
+      let Ok(status) = place::file_status(&still).run(desktop.host.storage().files());
+
+      Ok(Some(Chosen {
+        still: (status == place::FileStatus::File).then_some(still),
+        moving,
+      }))
+    }
+    None => Ok(None),
+  }
+}
+
+fn location_events<Dependency: Host>(
+  desktop: &mut Desktop<'_, Dependency>,
+  clock: &Clock,
+) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+  let Ok(now) = run_shared(monotonic_time(), clock);
+  let Ok(at) = desktop.host.coordinates(&mut desktop.location, now);
+
+  custom_event(WallpaperEvent::WeatherLocation(at))
+}
+
+fn weather_events<Dependency: Host>(
+  desktop: &mut Desktop<'_, Dependency>,
+  answer: &Answer,
+) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+  let Ok(said) = desktop.read_weather(answer);
+
+  custom_event(WallpaperEvent::Weather(said))
+}
+
+fn published<Dependency: Host>(
+  desktop: &mut Desktop<'_, Dependency>,
+  weather: Weather,
+) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+  match scene::publish_weather(weather).run(desktop.host.storage()) {
+    Ok(()) => Ok(Vec::new()),
+    Err(fault) => {
+      console_core_logging::warn!("could not share weather with live wallpapers: {fault}");
+
+      Ok(Vec::new())
+    }
+  }
+}
+
+fn changed_events<Dependency: Host>(
+  desktop: &mut Desktop<'_, Dependency>,
+  id: JobId,
+  action: SceneAction,
+) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+  let Ok(action_word) = action.argument();
+  let outcome = match desktop.host.change_scene(action) {
+    Ok(()) => SceneOutcome::Applied,
+    Err(fault) => {
+      console_core_logging::warn!("could not {action_word} the live wallpaper: {fault}");
+
+      SceneOutcome::Failed
+    }
+  };
+
+  custom_event(WallpaperEvent::SceneChanged { id, outcome })
+}
+
+fn custom_event(event: WallpaperEvent) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+  Ok(vec![Event::Custom(event)])
+}
+
+fn chosen(words: &[String]) -> Result<ExitCode, Never> {
+  match console_wallpaper::command::request(words) {
+    Ok(request) => carried(&request),
+    Err(refusal) => {
+      let Ok(code) = refusal.print();
+
+      Ok(ExitCode::from(code))
+    }
+  }
+}
+
+fn carried(request: &console_wallpaper::command::Request) -> Result<ExitCode, Never> {
+  match console_wallpaper::command::carry(request) {
+    Ok(lines) => {
+      for line in lines {
+        println!("{line}");
+      }
+
+      Ok(ExitCode::SUCCESS)
+    }
+    Err(fault) => {
+      console_core_logging::warn!("{fault}");
+
+      Ok(ExitCode::FAILURE)
+    }
   }
 }
 

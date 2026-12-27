@@ -5,6 +5,7 @@
 //! The samples are in these buffers for as many frames as the element said it
 //! held, and the decoder copies them out to the channels the layout assigns.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_byte_streams::ReadBitsLtr;
@@ -170,7 +171,7 @@ fn compressed_single<B: ReadBitsLtr>(
   out: &mut [i32],
   tails: &mut [u16],
 ) -> Result<(), DecodeError> {
-  let pred_bits = u32::from(config.bit_depth).saturating_sub(header.shift);
+  let pred_bits = u32::from(config.bit_depth).within_limits_subtract(header.shift);
   let mid_side_shift = bs.read_bits_leq32(8)?;
   let mid_side_weight = bs.read_bits_leq32_signed(8)?;
 
@@ -198,8 +199,8 @@ fn compressed_pair<B: ReadBitsLtr>(
   tails: &mut [u16],
 ) -> Result<(), DecodeError> {
   let pred_bits = u32::from(config.bit_depth)
-    .saturating_sub(header.shift)
-    .saturating_add(1);
+    .within_limits_subtract(header.shift)
+    .within_limits_add(1);
   let mid_side_shift = bs.read_bits_leq32(8)?;
   let mid_side_weight = bs.read_bits_leq32_signed(8)?;
   let mut predictor0 = Predictor::read(bs, config, pred_bits)?;
@@ -257,7 +258,7 @@ fn uncompressed_pair<B: ReadBitsLtr>(
 impl Scratch {
   pub(crate) fn new(config: &MagicCookie) -> Result<Scratch, Never> {
     let frame_length = config.frame_length.min(MAX_FRAME_LENGTH);
-    let tail_length = frame_length.saturating_mul(u32::from(config.num_channels.min(2)));
+    let tail_length = frame_length.within_limits_multiply(u32::from(config.num_channels.min(2)));
     let Ok(frame) = index(frame_length);
     let Ok(tails) = index(tail_length);
 
@@ -298,7 +299,7 @@ impl Scratch {
     let header = Header::read(bs, config)?;
     let Ok(channels) = coupling.channels();
     let Ok(count) = index(header.samples);
-    let Ok(tail_count) = index(header.samples.saturating_mul(channels));
+    let Ok(tail_count) = index(header.samples.within_limits_multiply(channels));
 
     let decoded = match (
       coupling,

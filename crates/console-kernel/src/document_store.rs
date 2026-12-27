@@ -1,6 +1,7 @@
 //! The native milestone's single-document publication store. The supervisor
 //! owns it so both a published document and its receipt outlive the service.
-//! Assigning the whole record is the publication point on the scheduler CPU.
+//! In memory the supervisor assigns the whole record at once. On disk it
+//! acknowledges a publication only after the provider confirms durability.
 
 #![forbid(unsafe_code)]
 
@@ -85,5 +86,44 @@ impl Store {
 
   pub fn published(&self) -> Result<Option<Document>, Never> {
     Ok(self.published)
+  }
+}
+
+#[doc = "Exclusive access to one durable publication slot. The provider owns the grant and serializes access for the entire effect. Reopening must validate the record and confirm durability, even after an interrupted flush. Missing, damaged and unavailable storage are different from a fresh slot."]
+pub trait Publication {
+  type Error;
+
+  fn reopen(&mut self) -> Result<Option<Document>, Self::Error>;
+
+  #[doc = "Publish the body and its operation together. Return success only after both are durable. An error can also mean the acknowledgement was lost."]
+  fn persist(&mut self, document: Document) -> Result<(), Self::Error>;
+}
+
+#[must_use]
+pub fn reopen<P: Publication>()
+-> impl console_core_state_machine::portable::Effect<Store, P::Error, P> {
+  |provider: &mut P| {
+    let published = provider.reopen()?;
+    Ok(Store { published })
+  }
+}
+
+#[doc = "Every attempt starts by observing the owner. A retry cannot reissue a write from an outdated in-memory view after an ambiguous failure."]
+#[must_use]
+pub fn publish<P: Publication>(
+  document: Document,
+) -> impl console_core_state_machine::portable::Effect<Commit, P::Error, P> {
+  use console_core_state_machine::portable::Effect;
+
+  move |provider: &mut P| {
+    let mut store = reopen().run(provider)?;
+    let Ok(result) = store.commit(document);
+
+    match result {
+      Commit::Published => provider.persist(document)?,
+      Commit::Recovered | Commit::Conflict => {}
+    }
+
+    Ok(result)
   }
 }

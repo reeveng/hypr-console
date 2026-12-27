@@ -318,6 +318,15 @@ kernel-hibernation:
 kernel-task-scheduling:
     @{{ runner }} kernel-task-scheduling
 
+# Restart the VirtIO network service with two waiting clients on isolated QEMU Ethernet.
+kernel-network:
+    @{{ runner }} kernel-network
+
+# Boot an installed Rust service, replace it, reopen its work and reject corruption.
+[positional-arguments]
+kernel-session mode="test":
+    @{{ runner }} kernel-session "$@"
+
 # Time ring-3 handoffs, capability channels and shared rings on one QEMU processor.
 [positional-arguments]
 kernel-ipc-benchmark acceleration="kvm":
@@ -427,15 +436,15 @@ browser-servo-build:
 
 [positional-arguments]
 browser-servo *arguments: browser-servo-build
-    @{{ runner }} browser-servo "$@"
+    @{{ runner }} browser --engine servo "$@"
 
 # Run the experimental Servo fixture inside a VM.
 browser-servo-check: (test "browser-servo")
 
-# Run the packaged Chromium and WPE renderers in the Console window.
+# Open the packaged browser with WebKit selected.
 [positional-arguments]
 browser-webkit *arguments:
-    @nix run .#browser -- "$@"
+    @nix run --file nix/browser.nix --arg engines '[ "webkit" ]' -- --engine webkit "$@"
 
 # Run the Chromium and WebKit renderer switch inside a VM.
 browser-webkit-check: (test "browser")

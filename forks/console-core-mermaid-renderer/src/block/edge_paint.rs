@@ -141,7 +141,7 @@ impl BlockEdgePaintPlan {
             winners.extend(
                 style
                     .winner_rule_properties()
-                    .filter_map(|(property, origin)| {
+                    .flat_map(|(property, origin)| {
                         (!invisible
                             && !(property == ResolvedStyleProperty::Fill
                                 && (!fill_fallback || source_owned))

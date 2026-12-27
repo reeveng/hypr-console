@@ -15,7 +15,7 @@ pub struct Playback {
   pub night: Option<Switch>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Band {
   Bass,
   Midrange,
@@ -29,7 +29,7 @@ pub trait MicrophoneSettings: 'static {
 }
 
 pub trait Sound: 'static {
-  fn changed(line: &str) -> Result<console_events::again::Worth, Never>;
+  fn changed(line: &str) -> Result<console_events_client::again::Worth, Never>;
 
   fn playback(reading: Reading) -> Result<Playback, Never>;
 

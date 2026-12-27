@@ -43,6 +43,8 @@
 
 #![no_std]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -213,7 +215,7 @@ impl<D: Digest + Clone> Files<D> {
     Ok(
       claims
         .into_iter()
-        .filter(|(_, claimed_by)| claimed_by.get(1).is_some())
+        .reject(|(_, claimed_by)| claimed_by.get(1).is_none())
         .map(|(at, claimed_by)| Collision {
           at: at.clone(),
           claimed_by,

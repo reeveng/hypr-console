@@ -6,6 +6,7 @@
 //! byte, so a field is one load and two shifts rather than a walk a bit at a
 //! time.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_computer_concepts::{Bit, BitPosition, BytePosition};
@@ -42,7 +43,7 @@ impl<'a> BitReader<'a> {
     Ok(BitReader {
       data,
       at: 0,
-      end: bytes.saturating_mul(BYTE),
+      end: bytes.within_limits_multiply(BYTE),
     })
   }
 
@@ -55,11 +56,11 @@ impl<'a> BitReader<'a> {
   }
 
   pub fn bits_left(&self) -> Result<u64, Never> {
-    Ok(self.end.saturating_sub(self.at))
+    Ok(self.end.within_limits_subtract(self.at))
   }
 
   pub fn byte_align(&mut self) -> Result<(), Never> {
-    let Ok(BitPosition(aligned)) = BitPosition(self.at).saturating_align_to_byte();
+    let Ok(BitPosition(aligned)) = BitPosition(self.at).round_up_to_byte_or_last_position();
     self.at = aligned;
 
     Ok(())
@@ -98,7 +99,7 @@ impl<'a> BitReader<'a> {
     let Ok(into) = fitted::<u64, u32>(offset);
     let lined_up = u64::from_be_bytes(window).wrapping_shl(into);
 
-    let field = match lined_up.checked_shr(WORD.saturating_sub(wanted)) {
+    let field = match lined_up.checked_shr(WORD.within_limits_subtract(wanted)) {
       Some(field) => field,
       None => 0,
     };
@@ -117,7 +118,7 @@ impl<'a> BitReader<'a> {
 
         let Ok(field) = self.peek(width);
 
-        self.at = self.at.saturating_add(u64::from(width));
+        self.at = self.at.within_limits_add(u64::from(width));
 
         Ok(field)
       }
@@ -127,7 +128,7 @@ impl<'a> BitReader<'a> {
   pub fn read_bits_u64(&mut self, width: u32) -> Result<u64, BitError> {
     self.room_for(u64::from(width))?;
 
-    let high = self.read_bits(width.saturating_sub(WIDEST))?;
+    let high = self.read_bits(width.within_limits_subtract(WIDEST))?;
     let low = self.read_bits(width.min(WIDEST))?;
 
     Ok(u64::from(high).wrapping_shl(width.min(WIDEST)) | u64::from(low))
@@ -150,7 +151,7 @@ impl<'a> BitReader<'a> {
   pub fn skip(&mut self, count: u64) -> Result<(), BitError> {
     self.room_for(count)?;
 
-    self.at = self.at.saturating_add(count);
+    self.at = self.at.within_limits_add(count);
 
     Ok(())
   }
@@ -172,7 +173,7 @@ impl<'a> BitReader<'a> {
 
     let signed = match code & 1 {
       0 => i32::try_from(half).map(i32::wrapping_neg),
-      _ => i32::try_from(half.saturating_add(1)),
+      _ => i32::try_from(half.within_limits_add(1)),
     };
 
     match signed {
@@ -193,9 +194,9 @@ impl<'a> BitReader<'a> {
         Some((at, byte)) => {
           let Ok(before) = fitted::<_, u64>(at);
           let stop = before
-            .saturating_mul(BYTE)
-            .saturating_add(7)
-            .saturating_sub(u64::from(byte.trailing_zeros()));
+            .within_limits_multiply(BYTE)
+            .within_limits_add(7)
+            .within_limits_subtract(u64::from(byte.trailing_zeros()));
 
           match self.at.cmp(&stop) {
             Ordering::Less => Remaining::Payload,

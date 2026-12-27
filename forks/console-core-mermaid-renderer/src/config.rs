@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use serde_json::Value;
 
 pub(crate) const MERMAID_DEFAULT_FONT_FAMILY_CSS: &str =
@@ -46,7 +47,7 @@ pub(crate) fn json_string_vec(value: &Value) -> Vec<String> {
         .map(|values| {
             values
                 .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
+                .flat_map(|v| v.as_str().map(str::to_string))
                 .collect::<Vec<_>>()
         }) {
         ::core::option::Option::Some(option_value) => option_value,
@@ -111,7 +112,7 @@ impl<'a> DiagramLook<'a> {
     pub(crate) fn from_raw(raw: Option<&'a str>) -> Self {
         let serialized_value = raw
             .map(str::trim)
-            .filter(|look| matches!(*look, "classic" | "handDrawn" | "neo" | "default"))
+            .reject(|look| !matches!(*look, "classic" | "handDrawn" | "neo" | "default"))
             .unwrap_or(DEFAULT_DIAGRAM_LOOK);
         let value = match serialized_value {
             "default" => DEFAULT_DIAGRAM_LOOK,

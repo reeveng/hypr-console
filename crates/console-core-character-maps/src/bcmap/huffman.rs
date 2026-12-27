@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec::Vec;
 
 use console_core_number_conversion::index;
@@ -27,19 +29,19 @@ impl Huffman {
       let bit = bits.bit()?;
       let wanted = u32::from(*count);
 
-      code = code.saturating_mul(2).saturating_add(bit);
+      code = code.within_limits_multiply(2).within_limits_add(bit);
 
-      match code.checked_sub(first).filter(|offset| *offset < wanted) {
+      match code.checked_sub(first).reject(|offset| *offset >= wanted) {
         Some(offset) => {
-          let Ok(at) = index(before.saturating_add(offset));
+          let Ok(at) = index(before.within_limits_add(offset));
 
           return self.symbols.get(at).copied().ok_or(ParseError::BadCode);
         }
         None => {}
       }
 
-      before = before.saturating_add(wanted);
-      first = first.saturating_add(wanted).saturating_mul(2);
+      before = before.within_limits_add(wanted);
+      first = first.within_limits_add(wanted).within_limits_multiply(2);
     }
 
     Err(ParseError::BadCode)

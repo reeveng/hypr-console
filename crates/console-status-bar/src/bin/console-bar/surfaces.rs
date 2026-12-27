@@ -17,8 +17,8 @@ use console_core_state_machine::refresh::{self, Refresh};
 use console_core_state_machine::{
   EffectDependencies, Machine, Never, Queue, Service, Transition,
 };
-use console_events::ipc::Watch;
-use console_operating_system_linux::{Effect, latch};
+use console_events_client::ipc::Watch;
+use console_operating_system::{Effect, latch};
 use console_program_lifetime::threads::ThreadService;
 use console_status_bar::state::FocusUpdate;
 
@@ -104,6 +104,10 @@ impl<T: Send + 'static> Observer<T> {
     let Ok(()) = watcher.refresh();
 
     Ok(watcher)
+  }
+
+  pub(super) fn activity(&self) -> Result<refresh::Activity, Never> {
+    self.state.activity()
   }
 
   pub(super) fn refresh(&mut self) -> Result<(), Never> {
@@ -424,7 +428,7 @@ impl Worker {
     });
 
     match update {
-      Some(console_events::ipc::Workspace::Fresh { snapshot, .. }) => {
+      Some(console_events_client::ipc::Workspace::Fresh { snapshot, .. }) => {
         self.source = WorkspaceSource::Snapshot;
         observed.front = match snapshot.front {
           Some(workspace) => FocusUpdate::Workspace(workspace),
@@ -432,7 +436,7 @@ impl Worker {
         };
         observed.workspaces = Some(snapshot.workspaces);
       }
-      Some(console_events::ipc::Workspace::Stale) => match self.source {
+      Some(console_events_client::ipc::Workspace::Stale) => match self.source {
         WorkspaceSource::Snapshot => {
           self.source = WorkspaceSource::Direct;
           let Ok(()) = self.refresh();
@@ -489,13 +493,6 @@ impl Worker {
   expect(
     explicit055_no_unbounded_loop,
     reason = "shutdown drops the request senders so an idle worker wakes and any dequeued request checks cancellation"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the scoped worker reports interruption or a delivery failure through Exit"
   )
 )]
 fn serve(
@@ -630,6 +627,7 @@ fn reading<Q: console_compositor::Question>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_time::Duration;
   use std::sync::mpsc::RecvTimeoutError;
 
@@ -640,19 +638,16 @@ mod tests {
   use console_program_lifetime::threads::LocalThreads;
   use console_status_bar::panels::{self, Panel, PanelEvent, Panels};
   use console_status_bar::showing::Lit;
-  use rustix::event::{PollFd, PollFlags, Timespec, poll};
+  use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
-  const STARTUP_DEADLINE: Timespec = Timespec {
-    tv_sec: 5,
-    tv_nsec: 0,
-  };
+  const STARTUP_DEADLINE: console_core_time::Duration = console_core_time::Duration::new(5, 0);
 
-  fn wake_flags(fd: &OwnedFd, timeout: &Timespec) -> io::Result<PollFlags> {
-    let mut watched = [PollFd::new(fd, PollFlags::IN)];
-    let _count = poll(&mut watched, Some(timeout))?;
+  fn wake_flags(fd: &OwnedFd, timeout: &console_core_time::Duration) -> io::Result<Conditions> {
+    let mut watched = [WatchSource::new(fd, Conditions::READABLE)];
+    let _count = wait_sources(&mut watched, Some(timeout))?;
     let [descriptor] = watched;
 
-    Ok(descriptor.revents())
+    Ok(descriptor.observed())
   }
 
   fn assert_both_startup_and_cleanup_failures(ended: Exit<(), Cannot>) -> Result<(), Never> {
@@ -683,11 +678,11 @@ mod tests {
     let ended = workspace_feed::scoped(
       &mut opened,
       |acquisitions| {
-        *acquisitions = acquisitions.saturating_add(1);
-        console_events::ipc::LocalEvents::run(Watch::at_with_runtime(
+        *acquisitions = acquisitions.within_limits_add(1);
+        console_events_client::ipc::LocalEvents::run(Watch::at_with_runtime(
           &socket,
           feed.saying,
-          console_events::ipc::Trace::Disabled,
+          console_events_client::ipc::Trace::Disabled,
           Runtime::with_test_clock(clock),
         ))
         .map(Some)
@@ -707,9 +702,9 @@ mod tests {
               Err(RecvTimeoutError::Disconnected)
             );
             let flags =
-              wake_flags(&feed_during_close, &Timespec::default()).map_err(Cause::Fail)?;
+              wake_flags(&feed_during_close, &console_core_time::Duration::default()).map_err(Cause::Fail)?;
             assert!(
-              !flags.contains(PollFlags::HUP),
+              !flags.contains(Conditions::CLOSED),
               "the feed must still be alive while the dependent worker stops"
             );
 
@@ -724,9 +719,9 @@ mod tests {
         let feed_ready = wake_flags(&feed.waiting, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
         let direct_ready =
           wake_flags(&direct.waiting, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
-        assert!(feed_ready.contains(PollFlags::IN));
-        assert!(direct_ready.contains(PollFlags::IN));
-        assert!(!direct_ready.contains(PollFlags::HUP));
+        assert!(feed_ready.contains(Conditions::READABLE));
+        assert!(direct_ready.contains(Conditions::READABLE));
+        assert!(!direct_ready.contains(Conditions::CLOSED));
 
         Err(Cannot::Screenless)
       },
@@ -735,10 +730,10 @@ mod tests {
     assert_eq!(opened, 1);
 
     let Ok(()) = assert_both_startup_and_cleanup_failures(ended);
-    let direct_closed = wake_flags(&direct.waiting, &Timespec::default())?;
-    let feed_closed = wake_flags(&feed.waiting, &Timespec::default())?;
-    assert!(direct_closed.contains(PollFlags::HUP));
-    assert!(feed_closed.contains(PollFlags::HUP));
+    let direct_closed = wake_flags(&direct.waiting, &console_core_time::Duration::default())?;
+    let feed_closed = wake_flags(&feed.waiting, &console_core_time::Duration::default())?;
+    assert!(direct_closed.contains(Conditions::CLOSED));
+    assert!(feed_closed.contains(Conditions::CLOSED));
 
     Ok(())
   }

@@ -44,20 +44,7 @@ use alloc::{borrow::Cow, sync::Arc};
 use console_core_never::Never;
 use table::FaceTable;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Emptiness {
-  Empty,
-  NonEmpty,
-}
-
-impl From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::NonEmpty,
-    }
-  }
-}
+pub use console_core_iteration::Emptiness;
 
 #[derive(Clone, Debug)]
 pub struct Database<S = Vec<FaceSlot>> {
@@ -154,7 +141,7 @@ impl<Storage> Database<Storage> {
   pub fn is_empty(&self) -> Result<Emptiness, Never> {
     let Ok(length) = self.faces.len();
 
-    Ok(Emptiness::from(length == 0))
+    Emptiness::of_count(u64::from(length))
   }
 
   #[allow(
@@ -234,11 +221,11 @@ impl<S: AsRef<[FaceSlot]>> Database<S> {
     }
 
     let Ok(faces) = self.faces.iter();
-    let carried = faces.filter_map(|face| {
+    let carried = faces.flat_map(|face| {
       let earliest = face
         .families
         .iter()
-        .filter_map(|(name, _)| preference.get(name.as_str()).copied())
+        .flat_map(|(name, _)| preference.get(name.as_str()).copied())
         .min();
 
       earliest.map(|place| (place, face))

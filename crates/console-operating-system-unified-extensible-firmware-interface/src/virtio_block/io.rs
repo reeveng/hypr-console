@@ -1,6 +1,7 @@
-//! Virtual block device port and volatile DMA accesses. The boot allocator
+//! Transitional VirtIO port and volatile DMA accesses. The boot allocator
 //! keeps DMA pages reserved until the guest exits.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use core::arch::asm;
 use core::ptr;
@@ -39,7 +40,7 @@ impl LocalDeviceAccess {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.provide_service(Self).run(&mut ())
   }
 }
 
@@ -72,32 +73,55 @@ impl DeviceAccess for LocalDeviceAccess {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Register {
-  DeviceFeatures,
-  GuestFeatures,
-  QueuePage,
-  QueueSize,
-  QueueSelect,
-  QueueNotify,
-  Status,
-  ConfigVector,
-  QueueVector,
+pub(super) struct Register {
+  offset: u16,
+  width: Width,
+}
+
+#[derive(Clone, Copy)]
+enum Width {
+  Byte,
+  Half,
+  Word,
 }
 
 impl Register {
-  fn offset(self) -> Result<u16, Never> {
-    Ok(match self {
-      Self::DeviceFeatures => 0,
-      Self::GuestFeatures => 4,
-      Self::QueuePage => 8,
-      Self::QueueSize => 12,
-      Self::QueueSelect => 14,
-      Self::QueueNotify => 16,
-      Self::Status => 18,
-      Self::ConfigVector => 20,
-      Self::QueueVector => 22,
-    })
-  }
+  pub(super) const DEVICE_FEATURES: Self = Self {
+    offset: 0,
+    width: Width::Word,
+  };
+  pub(super) const GUEST_FEATURES: Self = Self {
+    offset: 4,
+    width: Width::Word,
+  };
+  pub(super) const QUEUE_PAGE: Self = Self {
+    offset: 8,
+    width: Width::Word,
+  };
+  pub(super) const QUEUE_SIZE: Self = Self {
+    offset: 12,
+    width: Width::Half,
+  };
+  pub(super) const QUEUE_SELECT: Self = Self {
+    offset: 14,
+    width: Width::Half,
+  };
+  pub(super) const QUEUE_NOTIFY: Self = Self {
+    offset: 16,
+    width: Width::Half,
+  };
+  pub(super) const STATUS: Self = Self {
+    offset: 18,
+    width: Width::Byte,
+  };
+  pub(super) const CONFIG_VECTOR: Self = Self {
+    offset: 20,
+    width: Width::Half,
+  };
+  pub(super) const QUEUE_VECTOR: Self = Self {
+    offset: 22,
+    width: Width::Half,
+  };
 }
 
 impl Ports {
@@ -128,27 +152,22 @@ impl Ports {
 )]
 impl Ports {
   fn read_local(&self, register: Register) -> Result<u32, Never> {
-    let Ok(offset) = register.offset();
-    let port = self.0.saturating_add(offset);
+    let port = self.0.within_limits_add(register.offset);
 
     // SAFETY: the boot driver validates the device BAR and its usable port range before enabling port access.
     Ok(unsafe {
-      match register {
-        Register::DeviceFeatures | Register::GuestFeatures | Register::QueuePage => {
+      match register.width {
+        Width::Word => {
           let value: u32;
           asm!("in eax, dx", in("dx") port, out("eax") value, options(nostack, preserves_flags));
           value
         }
-        Register::QueueSize
-        | Register::QueueSelect
-        | Register::QueueNotify
-        | Register::ConfigVector
-        | Register::QueueVector => {
+        Width::Half => {
           let value: u16;
           asm!("in ax, dx", in("dx") port, out("ax") value, options(nostack, preserves_flags));
           u32::from(value)
         }
-        Register::Status => {
+        Width::Byte => {
           let value: u8;
           asm!("in al, dx", in("dx") port, out("al") value, options(nostack, preserves_flags));
           u32::from(value)
@@ -158,25 +177,20 @@ impl Ports {
   }
 
   fn write_local(&self, register: Register, value: u32) -> Result<(), Never> {
-    let Ok(offset) = register.offset();
-    let port = self.0.saturating_add(offset);
+    let port = self.0.within_limits_add(register.offset);
     let [low, high, _, _] = value.to_le_bytes();
 
     // SAFETY: the boot driver validates the BAR, and all values supplied fit their register width.
     unsafe {
-      match register {
-        Register::DeviceFeatures | Register::GuestFeatures | Register::QueuePage => {
+      match register.width {
+        Width::Word => {
           asm!("out dx, eax", in("dx") port, in("eax") value, options(nostack, preserves_flags));
         }
-        Register::QueueSize
-        | Register::QueueSelect
-        | Register::QueueNotify
-        | Register::ConfigVector
-        | Register::QueueVector => {
+        Width::Half => {
           let half = u16::from_le_bytes([low, high]);
           asm!("out dx, ax", in("dx") port, in("ax") half, options(nostack, preserves_flags));
         }
-        Register::Status => {
+        Width::Byte => {
           asm!("out dx, al", in("dx") port, in("al") low, options(nostack, preserves_flags));
         }
       }
@@ -198,6 +212,9 @@ impl DmaValue for u32 {}
 
 impl DmaValue for SectorData {}
 
+#[cfg(feature = "native-network")]
+impl DmaValue for crate::virtio_network::Frame {}
+
 impl DmaValue for ReadHeader {}
 
 impl DmaValue for Descriptor {}
@@ -210,7 +227,7 @@ impl Dma {
   ) -> impl Effect<(), Never, Dependency> {
     move |access: &mut Dependency| {
       for word in 0..DMA_BYTES.div_euclid(4) {
-        let Ok(()) = self.write(word.saturating_mul(4), pattern).run(access);
+        let Ok(()) = self.write(word.within_limits_multiply(4), pattern).run(access);
       }
 
       Ok(())
@@ -225,7 +242,7 @@ impl Dma {
     move |access: &mut Dependency| {
       for word in 0..DMA_BYTES.div_euclid(4) {
         let Ok(value) = self
-          .read::<u32, Dependency>(word.saturating_mul(4))
+          .read::<u32, Dependency>(word.within_limits_multiply(4))
           .run(access);
 
         match Equality::from(value == pattern) {
@@ -256,7 +273,7 @@ impl Dma {
   }
 
   pub(super) fn address(&self, offset: u64) -> Result<u64, Never> {
-    Ok(self.0.saturating_add(offset))
+    Ok(self.0.within_limits_add(offset))
   }
 
   #[cfg_attr(

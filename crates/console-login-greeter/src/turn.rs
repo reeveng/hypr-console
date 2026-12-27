@@ -16,6 +16,7 @@
 //! whole picture for it was most of what a frame cost. Pixel-buffer copying
 //! applies the same screen orientation that maps touch onto the picture.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
@@ -67,7 +68,7 @@ pub fn changed(before: &[u8], now: &[u8], drawn: Size<u32>) -> Result<Option<Row
     }
   }
 
-  let Ok(across) = index(drawn.width.saturating_mul(PIXEL));
+  let Ok(across) = index(drawn.width.within_limits_multiply(PIXEL));
   let pairs = || {
     before
       .chunks_exact(across.max(1))
@@ -78,12 +79,12 @@ pub fn changed(before: &[u8], now: &[u8], drawn: Size<u32>) -> Result<Option<Row
     Equality::Unequal => Some(row),
   };
   let first = (0_u32..).zip(pairs()).find_map(differing);
-  let last = (0_u32..).zip(pairs()).filter_map(differing).last();
+  let last = (0_u32..).zip(pairs()).flat_map(differing).last();
 
   Ok(match (first, last) {
     (Some(from), Some(last_2)) => Some(Rows {
       from,
-      to: last_2.saturating_add(1),
+      to: last_2.within_limits_add(1),
     }),
     (None, _) | (_, None) => None,
   })
@@ -130,7 +131,7 @@ fn laid_at(
     origin: Point { x: 0, y: top },
     size: Size {
       width: drawn.width,
-      height: bottom.saturating_sub(top),
+      height: bottom.within_limits_subtract(top),
     },
   };
   let destination = PixelTarget {
@@ -153,7 +154,7 @@ pub fn rotate(picture: &[u8], panel: Size<u32>) -> Result<Vec<u8>, RowLayoutErro
       to: drawn.height,
     },
     &mut laid,
-    panel.width.saturating_mul(PIXEL),
+    panel.width.within_limits_multiply(PIXEL),
   )?;
 
   Ok(laid)
@@ -161,6 +162,7 @@ pub fn rotate(picture: &[u8], panel: Size<u32>) -> Result<Vec<u8>, RowLayoutErro
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
 
   #[test]
@@ -207,7 +209,7 @@ mod tests {
     };
     let Ok(drawn) = drawn_at(panel);
     let Ok(from) = console_core_number_conversion::index(
-      2_u32.saturating_mul(5).saturating_add(1).saturating_mul(4),
+      2_u32.within_limits_multiply(5).within_limits_add(1).within_limits_multiply(4),
     );
     let mut picture = [0_u8; 60];
 
@@ -290,19 +292,19 @@ mod tests {
         let Ok(under) = transform.pixel_on_picture(panel, Point { x: across, y: down });
         let picked = under
           .y
-          .saturating_mul(drawn.width)
-          .saturating_add(under.x)
-          .saturating_mul(PIXEL)
-          .saturating_add(1);
+          .within_limits_multiply(drawn.width)
+          .within_limits_add(under.x)
+          .within_limits_multiply(PIXEL)
+          .within_limits_add(1);
         let Ok(first) = console_core_number_conversion::fitted::<u32, u8>(picked);
 
-        match RangeMembership::from((rows.from..rows.to).contains(&under.y)) {
-          RangeMembership::Within => assert_eq!(
+        match console_core_arithmetic::checked_in(under.y, rows.from..rows.to) {
+          Ok(_) => assert_eq!(
             spot.first(),
             Some(&first),
             "{transform:?} at {across},{down}"
           ),
-          RangeMembership::Outside => assert_eq!(
+          Err(_) => assert_eq!(
             *spot,
             [0, 0, 0, 0],
             "{transform:?} drew outside the band at {across},{down}"
@@ -364,17 +366,4 @@ mod tests {
     Ok(())
   }
 
-  enum RangeMembership {
-    Within,
-    Outside,
-  }
-
-  impl ::core::convert::From<bool> for RangeMembership {
-    fn from(within: bool) -> Self {
-      match within {
-        true => Self::Within,
-        false => Self::Outside,
-      }
-    }
-  }
 }

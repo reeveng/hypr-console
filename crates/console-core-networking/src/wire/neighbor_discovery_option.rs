@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::network_byte_order::NetworkEndian;
 use core::fmt;
 
@@ -662,7 +663,7 @@ impl<'a> NeighborDiscoveryOptionRepresentation<'a> {
                 data: {
                   let Ok(header) = ip_repr.buffer_len();
                   let Ok(range) = console_core_number_conversion::indices(
-                    header..header.saturating_add(ip_repr.payload_len),
+                    header..header.within_limits_add(ip_repr.payload_len),
                   );
 
                   redirected_packet.get(range).ok_or(Error)?

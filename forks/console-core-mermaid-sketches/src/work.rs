@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,8 +102,8 @@ pub(crate) fn sort_by<T: Clone>(
         let stride = width.checked_mul(2).ok_or(WorkError::ArithmeticOverflow)?;
 
         for start in (0..values.len()).step_by(stride) {
-            let middle = start.saturating_add(width).min(values.len());
-            let end = start.saturating_add(stride).min(values.len());
+            let middle = start.within_limits_add(width).min(values.len());
+            let end = start.within_limits_add(stride).min(values.len());
             let (mut left, mut right) = (start, middle);
 
             for output in &mut scratch[start..end] {

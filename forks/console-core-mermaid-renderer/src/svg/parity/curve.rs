@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use kurbo::bezier;
 
 use crate::model::LayoutPoint;
@@ -333,7 +334,7 @@ fn curve_monotone_path_d_impl(
     }
 
     let mut bounds_2 = bounds;
-    let mut out = String::with_capacity(points.len().saturating_mul(64));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(64));
 
     match points {
         [] => {
@@ -440,7 +441,7 @@ pub(super) fn curve_basis_path_d_and_bounds(
 
 #[must_use]
 fn curve_basis_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBuilder>) -> String {
-    let mut out = String::with_capacity(points.len().saturating_mul(64));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(64));
 
     match points {
         [] => {
@@ -530,7 +531,7 @@ pub(super) fn curve_linear_path_d_and_bounds(
 #[must_use]
 fn curve_linear_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBuilder>) -> String {
     let mut bounds_2 = bounds;
-    let mut out = String::with_capacity(points.len().saturating_mul(32));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(32));
 
     let first = {
         let optional_first = points.first();
@@ -584,7 +585,7 @@ fn curve_rounded_path_d_impl(
         return String::new();
     }
 
-    let mut out = String::with_capacity(points.len().saturating_mul(48));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(48));
     let epsilon = 1e-5;
 
     for (idx, curr) in points.iter().enumerate() {
@@ -672,7 +673,7 @@ pub(super) fn curve_natural_path_d_and_bounds(
 #[must_use]
 fn curve_natural_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBuilder>) -> String {
     let mut bounds_2 = bounds;
-    let mut out = String::with_capacity(points.len().saturating_mul(64));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(64));
 
     let first = {
         let optional_first = points.first();
@@ -716,7 +717,7 @@ fn curve_natural_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsB
     let (x1, x2) = bezier::natural_controls(&xs);
     let (y1, y2) = bezier::natural_controls(&ys);
 
-    for i in 0..points.len().saturating_sub(1) {
+    for i in 0..points.len().within_limits_subtract(1) {
         let p = &points[i.wrapping_add(1)];
         let ::core::result::Result::Ok(()) = emit_cmd_cubic_impl(
             &mut out,
@@ -748,7 +749,7 @@ fn curve_step_after_path_d_impl(
     bounds: Option<&mut BoundsBuilder>,
 ) -> String {
     let mut bounds_2 = bounds;
-    let mut out = String::with_capacity(points.len().saturating_mul(32));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(32));
 
     let first = {
         let optional_first = points.first();
@@ -802,7 +803,7 @@ fn curve_step_before_path_d_impl(
     bounds: Option<&mut BoundsBuilder>,
 ) -> String {
     let mut bounds_2 = bounds;
-    let mut out = String::with_capacity(points.len().saturating_mul(32));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(32));
 
     let first = {
         let optional_first = points.first();
@@ -853,7 +854,7 @@ pub(super) fn curve_step_path_d_and_bounds(
 #[must_use]
 fn curve_step_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBuilder>) -> String {
     let mut bounds_2 = bounds;
-    let mut out = String::with_capacity(points.len().saturating_mul(32));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(32));
 
     let first = {
         let optional_first = points.first();
@@ -916,7 +917,7 @@ fn curve_cardinal_path_d_impl(
     bounds: Option<&mut BoundsBuilder>,
 ) -> String {
     let mut bounds_2 = bounds;
-    let mut out = String::with_capacity(points.len().saturating_mul(64));
+    let mut out = String::with_capacity(points.len().within_limits_multiply(64));
 
     match points {
         [] => {

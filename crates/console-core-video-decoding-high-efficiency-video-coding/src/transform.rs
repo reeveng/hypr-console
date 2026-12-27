@@ -1,5 +1,6 @@
 //! Scaling (8.6.3), transform skip and inverse transforms (8.6.4): DCT 4..32 and DST 4x4.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
@@ -78,8 +79,8 @@ fn inverse<const N: usize>(
     kind: terms.kind,
     step: 32u64.wrapping_div(width.max(1)),
   };
-  let x_end = terms.nonzero.x.min(width.saturating_sub(1)).wrapping_add(1);
-  let y_end = terms.nonzero.y.min(width.saturating_sub(1)).wrapping_add(1);
+  let x_end = terms.nonzero.x.min(width.within_limits_subtract(1)).wrapping_add(1);
+  let y_end = terms.nonzero.y.min(width.within_limits_subtract(1)).wrapping_add(1);
   let Ok(cols) = index(x_end);
   let Ok(rows) = index(y_end);
   let mut intermediate = [[0i32; N]; N];

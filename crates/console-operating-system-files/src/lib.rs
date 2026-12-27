@@ -109,3 +109,6 @@ pub fn read_exact_at(file: &File, offset: u64, into: &mut [u8]) -> io::Result<()
 
 #[cfg(windows)]
 mod windows;
+
+#[cfg(all(unix, feature = "transactions"))]
+pub mod listing;

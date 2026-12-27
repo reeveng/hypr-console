@@ -66,6 +66,7 @@ impl Target {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
 
   #[test]
@@ -73,7 +74,7 @@ mod tests {
     for (position, one) in ASKED.iter().copied().enumerate() {
       let Ok(mine) = one.identity();
 
-      for other in ASKED.iter().copied().skip(position.saturating_add(1)) {
+      for other in ASKED.iter().copied().skip(position.within_limits_add(1)) {
         let Ok(theirs) = other.identity();
         assert_ne!(
           mine, theirs,

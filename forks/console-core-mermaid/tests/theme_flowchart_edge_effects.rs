@@ -2,6 +2,7 @@
 
 #![cfg(all(feature = "svg", feature = "png"))]
 
+use console_core_iteration::reject::*;
 use merman::SourcePresentationConfig;
 use merman::svg::{
     CanvasPaint, DiagramEffectSet, DiagramTheme, DiagramThemeCompiler, DiagramThemeSpec,
@@ -50,7 +51,7 @@ fn typed_filter_reference<'a>(node: roxmltree::Node<'a, '_>) -> Option<&'a str> 
                 (property.trim() == "filter").then_some(value.trim())
             })
         })
-        .filter(|value| value.contains("-theme-effect-"))
+        .reject(|value| !value.contains("-theme-effect-"))
 }
 
 fn label_instance<'a, 'input>(
@@ -71,7 +72,7 @@ fn label_instance<'a, 'input>(
     let reference = format!("#{id}");
     let instances: Vec<_> = xml
         .descendants()
-        .filter(|node| node.has_tag_name("use") && node.attribute("href") == Some(&reference))
+        .reject(|node| !node.has_tag_name("use") || node.attribute("href") != Some(&reference))
         .collect();
     assert_eq!(instances.len(), 1, "{text}: one painted label instance");
     instances[0]
@@ -184,15 +185,15 @@ fn neo_node_hard_shadow_and_clear_change_native_pixels_and_application_counts() 
             let xml = roxmltree::Document::parse(document.svg()).unwrap();
             assert_eq!(
                 xml.descendants()
-                    .filter(|node| typed_filter_reference(*node).is_some())
+                    .reject(|node| typed_filter_reference(*node).is_none())
                     .count(),
                 *expected,
                 "{case}, html={html_labels}"
             );
             let nodes: Vec<_> = xml
                 .descendants()
-                .filter(|node| {
-                    node.attribute("class").is_some_and(|classes| {
+                .reject(|node| {
+                    !node.attribute("class").is_some_and(|classes| {
                         classes.split_whitespace().any(|class| class == "node")
                     })
                 })
@@ -206,7 +207,7 @@ fn neo_node_hard_shadow_and_clear_change_native_pixels_and_application_counts() 
                 assert!(body.has_tag_name("g"));
                 let circles: Vec<_> = body
                     .children()
-                    .filter(|child| child.has_tag_name("circle"))
+                    .reject(|child| !child.has_tag_name("circle"))
                     .collect();
                 assert_eq!(circles.len(), 2);
                 assert!(!body.descendants().any(|child| {
@@ -301,7 +302,7 @@ fn neo_edge_hard_shadow_retains_final_paths_markers_and_masks() {
         let after = roxmltree::Document::parse(document.svg()).unwrap();
         let edges = |xml: &roxmltree::Document<'_>| {
             xml.descendants()
-                .filter(|node| node.attribute("data-edge") == Some("true"))
+                .reject(|node| node.attribute("data-edge") != Some("true"))
                 .map(|node| {
                     [
                         "d",
@@ -318,7 +319,7 @@ fn neo_edge_hard_shadow_retains_final_paths_markers_and_masks() {
         assert_eq!(edges(&before), edges(&after), "{layout}");
         let paths: Vec<_> = after
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .collect();
         assert_eq!(paths.len(), 3);
         assert!(
@@ -397,7 +398,7 @@ fn neo_clear_keeps_edge_and_label_terminals_independent() {
             let xml = roxmltree::Document::parse(document.svg()).unwrap();
             assert_eq!(
                 xml.descendants()
-                    .filter(|node| typed_filter_reference(*node).is_some())
+                    .reject(|node| typed_filter_reference(*node).is_none())
                     .count(),
                 expected
             );
@@ -645,7 +646,7 @@ fn edge_glow_survives_native_export_for_line_paths_and_nested_roots() {
         let xml = roxmltree::Document::parse(document.svg()).unwrap();
         let edges: Vec<_> = xml
             .descendants()
-            .filter(|node| node.attribute("data-edge") == Some("true"))
+            .reject(|node| node.attribute("data-edge") != Some("true"))
             .collect();
         for edge in &edges {
             assert!(typed_filter_reference(*edge).is_some(), "{source}");
@@ -762,7 +763,7 @@ fn text_only_glow_survives_native_png_and_pdf() {
             let xml = roxmltree::Document::parse(document.svg()).unwrap();
             let filtered: Vec<_> = xml
                 .descendants()
-                .filter(|node| typed_filter_reference(*node).is_some())
+                .reject(|node| typed_filter_reference(*node).is_none())
                 .collect();
             assert_eq!(filtered.len(), 3, "{source}");
             for terminal in filtered {
@@ -1017,7 +1018,7 @@ fn typed_edge_background_preserves_alpha_in_native_pixels() {
                 assert_eq!(info.color_type, png::ColorType::Rgba);
                 let max_alpha = pixels[..info.buffer_size()]
                     .as_chunks::<4>().0.iter()
-                    .filter(|pixel| pixel[0] >= 250 && pixel[1] <= 2 && pixel[2] <= 2)
+                    .reject(|pixel| !(pixel[0] >= 250) || !(pixel[1] <= 2) || !(pixel[2] <= 2))
                     .map(|pixel| pixel[3])
                     .max()
                     .unwrap_or_else(|| panic!("red background pixels: swimlane={swimlane}, html={html}, padding={padding}"));
@@ -1098,7 +1099,7 @@ fn stateful_host_label_offsets_are_not_replayed_as_verified_geometry() {
         );
         assert!(
             !xml.descendants()
-                .filter(|node| node.attribute("class").is_some_and(|classes| {
+                .reject(|node| !node.attribute("class").is_some_and(|classes| {
                     classes.split_whitespace().any(|class| class == "edgeLabel")
                 }))
                 .any(|label| label

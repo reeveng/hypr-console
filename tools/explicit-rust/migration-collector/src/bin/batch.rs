@@ -1,5 +1,7 @@
 //! Apply Dylint's captured machine-applicable suggestions in verified crate batches.
 
+use console_core_iteration::reject::*;
+
 #[path = "../batch.rs"]
 mod batch;
 #[path = "../edits.rs"]
@@ -109,7 +111,7 @@ fn arguments() -> Outcome<Option<Args>> {
                     .next()
                     .ok_or("--verify needs test,clippy or none")?
                     .split(',')
-                    .filter(|mode| *mode != "none")
+                    .reject(|mode| *mode == "none")
                     .map(str::to_owned)
                     .collect()
             }
@@ -175,7 +177,7 @@ impl Packages {
     fn names(&self, forks: bool) -> Vec<String> {
         self.paths
             .keys()
-            .filter(|name| self.forks.contains(*name) == forks)
+            .reject(|name| self.forks.contains(*name) != forks)
             .cloned()
             .collect()
     }
@@ -237,11 +239,11 @@ fn libraries(root: &Path) -> Outcome<Vec<String>> {
         .as_array()
         .ok_or("lint metadata has no packages")?
         .iter()
-        .filter(|package| members.contains(&package["id"]))
-        .filter_map(|package| {
+        .reject(|package| !members.contains(&package["id"]))
+        .flat_map(|package| {
             package["name"]
                 .as_str()
-                .filter(|name| name.starts_with("explicit"))
+                .reject(|name| !name.starts_with("explicit"))
         })
         .map(str::to_owned)
         .collect();
@@ -282,7 +284,7 @@ fn machine_lock() -> Outcome<Option<fs::File>> {
                 .strip_prefix("exec flock ")
                 .and_then(|rest| rest.split_whitespace().next())
         })
-        .filter(|name| Path::new(name).is_absolute())
+        .reject(|name| !Path::new(name).is_absolute())
     else {
         return Ok(None);
     };
@@ -504,7 +506,7 @@ fn lint_environment() -> BTreeMap<&'static str, String> {
         "CARGO_ENCODED_RUSTFLAGS",
     ]
     .into_iter()
-    .filter_map(|name| {
+    .flat_map(|name| {
         let value = env::var_os(name)?;
         Some((name, edits::fingerprint(value.as_encoded_bytes())))
     })
@@ -543,7 +545,7 @@ fn verify_fork_libraries(
     let expected: BTreeSet<_> = libraries.iter().map(String::as_str).collect();
     for artifact in records
         .iter()
-        .filter(|row| row["reason"] == "compiler-artifact")
+        .reject(|row| row["reason"] != "compiler-artifact")
     {
         let Some(manifest) = artifact["manifest_path"].as_str().map(Path::new) else {
             continue;
@@ -577,7 +579,7 @@ fn verify_fork_libraries(
             let loaded: Vec<String> = serde_json::from_str(loaded)?;
             let named: BTreeSet<_> = loaded
                 .iter()
-                .filter_map(|path| {
+                .flat_map(|path| {
                     Path::new(path)
                         .file_name()?
                         .to_str()?
@@ -754,7 +756,7 @@ fn firmware_scope(packages: &Packages) -> Option<Vec<String>> {
         FIRMWARE_PACKAGE,
     ]
     .into_iter()
-    .filter(|name| packages.paths.contains_key(*name))
+    .reject(|name| !packages.paths.contains_key(*name))
     .map(str::to_owned)
     .collect();
     if names.is_empty() {
@@ -1050,14 +1052,14 @@ fn main_run() -> Outcome<i32> {
         automatic_done = costs.is_empty();
         let eligible = costs
             .iter()
-            .filter(|(name, _)| !rejected.contains(*name))
+            .reject(|(name, _)| rejected.contains(*name))
             .map(|(name, cost)| (name.clone(), *cost))
             .collect();
         let chosen = batch::choose_batch(&eligible, budget);
         let planned: usize = chosen.iter().map(|name| costs[name]).sum();
         let host_packages: Vec<_> = chosen
             .iter()
-            .filter(|name| host.contains_key(*name))
+            .reject(|name| !host.contains_key(*name))
             .cloned()
             .collect();
         let fix_firmware = chosen.iter().any(|name| firmware.contains_key(name));

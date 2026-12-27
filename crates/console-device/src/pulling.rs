@@ -84,23 +84,37 @@ fn decide(
   state: &Pulling,
   event: &Event<console_core_never::Never>,
 ) -> Result<Transition<Pulling, Effect<console_core_never::Never>>, Never> {
-  let Ok(turn) = match (state, event) {
-    (Pulling::Initial(Named::Nowhere), Event::Opened) => Transition::new(
+match (state, event) {
+    (Pulling::Initial(Named::Nowhere), Event::Opened) => {
+      let Ok(turn) = Transition::new(
       state.clone(),
       vec![Effect::Stop(Exit::Failure(
         "CONSOLE_HOST is not set, so there is no device to talk to. Set it to the \
                  device, as in CONSOLE_HOST=root@handheld."
           .to_string(),
       ))],
-    ),
-
+    );
+      Ok(turn)
+    },
     (Pulling::Initial(Named::Device(host)), Event::Opened) => {
+      let Ok(turn) = {
       let Ok(asking) = Command::external(Program::Git, &["status", "--porcelain"]);
 
       Transition::new(Pulling::Querying(host.clone()), vec![Effect::Run(asking)])
-    }
+    };
+      Ok(turn)
+    },
+    split_rest => decide_continued(split_rest.0, split_rest.1),
+  }
+}
 
-    (Pulling::Querying(host), Event::Replied(answer)) => match answer.output.trim().as_bytes() {
+fn decide_continued(
+  state: &Pulling,
+  event: &Event<console_core_never::Never>,
+) -> Result<Transition<Pulling, Effect<console_core_never::Never>>, Never> {
+  match (state, event) {
+    (Pulling::Querying(host), Event::Replied(answer)) => {
+      let Ok(turn) = match answer.output.trim().as_bytes() {
       [] => {
         let Ok(fetching) = fetching(host);
 
@@ -115,9 +129,20 @@ fn decide(
           )),
         ],
       ),
+    };
+      Ok(turn)
     },
+    split_rest => decide_continued_2(split_rest.0, split_rest.1),
+  }
+}
 
-    (Pulling::Fetching(_), Event::Replied(answer)) => match answer.status {
+fn decide_continued_2(
+  state: &Pulling,
+  event: &Event<console_core_never::Never>,
+) -> Result<Transition<Pulling, Effect<console_core_never::Never>>, Never> {
+  match (state, event) {
+    (Pulling::Fetching(_), Event::Replied(answer)) => {
+      let Ok(turn) = match answer.status {
       ExitStatus::Success => {
         let Ok(rebasing) = Command::external(Program::Git, &["rebase", "FETCH_HEAD"]);
 
@@ -126,9 +151,20 @@ fn decide(
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped(state, "the device would not say what it has")
       }
+    };
+      Ok(turn)
     },
+    split_rest => decide_continued_3(split_rest.0, split_rest.1),
+  }
+}
 
-    (Pulling::Rebasing, Event::Replied(answer)) => match answer.status {
+fn decide_continued_3(
+  state: &Pulling,
+  event: &Event<console_core_never::Never>,
+) -> Result<Transition<Pulling, Effect<console_core_never::Never>>, Never> {
+  match (state, event) {
+    (Pulling::Rebasing, Event::Replied(answer)) => {
+      let Ok(turn) = match answer.status {
       ExitStatus::Success => {
         let Ok(telling) = Command::external(Program::Git, &["log", "--oneline", "-5"]);
 
@@ -137,20 +173,33 @@ fn decide(
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped(state, "what the device committed would not go on top")
       }
+    };
+      Ok(turn)
     },
-
-    (Pulling::Logging, Event::Replied(answer)) => Transition::new(
+    (Pulling::Logging, Event::Replied(answer)) => {
+      let Ok(turn) = Transition::new(
       state.clone(),
       vec![
         Effect::Print(answer.output.trim_end().to_string()),
         Effect::Stop(Exit::Success),
       ],
-    ),
+    );
+      Ok(turn)
+    },
+    split_rest => decide_continued_4(split_rest.0, split_rest.1),
+  }
+}
 
-    (_, _) => Transition::without_effects(state.clone()),
-  };
-
-  Ok(turn)
+fn decide_continued_4(
+  state: &Pulling,
+  event: &Event<console_core_never::Never>,
+) -> Result<Transition<Pulling, Effect<console_core_never::Never>>, Never> {
+  match (state, event) {
+    (_, _) => {
+      let Ok(turn) = Transition::without_effects(state.clone());
+      Ok(turn)
+    },
+  }
 }
 
 pub fn fetching(host: &str) -> Result<Command, Never> {
@@ -169,6 +218,7 @@ fn stopped(state: &Pulling, why: &str) -> Result<Transition<Pulling, Effect<Neve
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use console_core_state_machine::run;
   use console_program_contract::Answer;
 
@@ -220,7 +270,7 @@ mod tests {
     assert_eq!(
       effects
         .iter()
-        .filter(|effect| matches!(effect, Effect::Run(_)))
+        .reject(|effect| !matches!(effect, Effect::Run(_)))
         .count(),
       1,
       "it fetched over a tree that had work in it"

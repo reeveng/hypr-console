@@ -64,21 +64,21 @@ impl<'a> Svg<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn svg_document_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.svg_document_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -172,7 +172,7 @@ impl<'a> SVGDocumentList<'a> {
 
     pub fn num_entries_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -182,7 +182,7 @@ impl<'a> SVGDocumentList<'a> {
         let start = previous.end;
         let Ok(value_4) = transforms::to_u64(num_entries);
 
-        let end = start.saturating_add(value_4.saturating_mul(SVGDocumentRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_4.within_limits_multiply(SVGDocumentRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

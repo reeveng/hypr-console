@@ -1,5 +1,7 @@
 //! Mermaid-like Markdown tokenization helpers.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::{is_ecmascript_whitespace, trim_ecmascript_whitespace};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,11 +144,11 @@ fn markdown_to_lines(
                     match it.peek().copied() {
                         Some(' ') => {
                             let _ = it.next();
-                            remaining = remaining.saturating_sub(1);
+                            remaining = remaining.within_limits_subtract(1);
                         }
                         Some('\t') => {
                             let _ = it.next();
-                            remaining = remaining.saturating_sub(4);
+                            remaining = remaining.within_limits_subtract(4);
                         }
                         _ => break 'inner_while_2,
                     }
@@ -583,10 +585,10 @@ fn markdown_to_lines(
 
                     let source_text = markdown
                         .get(range.clone())
-                        .filter(|raw| {
-                            raw.contains('&')
-                                && merman_model::text::decode_html_entities_to_unicode(raw).as_ref()
-                                    == text
+                        .reject(|raw| {
+                            !raw.contains('&')
+                                || merman_model::text::decode_html_entities_to_unicode(raw).as_ref()
+                                    != text
                         })
                         .unwrap_or(text);
                     let word_type = match style_stack

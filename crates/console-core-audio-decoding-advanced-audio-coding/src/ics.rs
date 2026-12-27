@@ -4,6 +4,9 @@
 //! What a channel keeps from one packet to the next is only the tail of its
 //! last window, which the next one overlaps, and the shape that window had.
 
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use core::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error, unsupported_error};
@@ -154,8 +157,8 @@ impl IcsInfo {
         Grouping::NewGroup => {
           self
             .group_starts
-            .put(self.window_groups, window.saturating_add(1))?;
-          self.window_groups = self.window_groups.saturating_add(1);
+            .put(self.window_groups, window.within_limits_add(1))?;
+          self.window_groups = self.window_groups.within_limits_add(1);
         }
       }
     }
@@ -207,8 +210,8 @@ impl Running {
 
     Ok(Self {
       normal: gain,
-      noise: gain.saturating_sub(90).saturating_sub(NORMAL_SCALE_MIN),
-      intensity: INTENSITY_SCALE_MIN.saturating_neg(),
+      noise: gain.within_limits_subtract(90).within_limits_subtract(NORMAL_SCALE_MIN),
+      intensity: INTENSITY_SCALE_MIN.within_limits_reverse_sign(),
       noise_started: NoiseStart::Pending,
     })
   }
@@ -224,14 +227,14 @@ impl Running {
       BandType::Intensity | BandType::IntensityOutOfPhase => {
         let step = scale_step(bs, tables)?;
 
-        self.intensity = self.intensity.saturating_add(step);
+        self.intensity = self.intensity.within_limits_add(step);
 
         scale_at(&tables.intensity_scales, self.intensity)
       }
       BandType::Noise => {
         let step = self.noise_step(bs, tables)?;
 
-        self.noise = self.noise.saturating_add(step);
+        self.noise = self.noise.within_limits_add(step);
 
         scale_at(&tables.normal_scales, self.noise)
       }
@@ -242,7 +245,7 @@ impl Running {
       | BandType::Escape => {
         let step = scale_step(bs, tables)?;
 
-        self.normal = self.normal.saturating_add(step);
+        self.normal = self.normal.within_limits_add(step);
 
         scale_at(&tables.normal_scales, self.normal)
       }
@@ -257,7 +260,7 @@ impl Running {
         let bits = bs.read_bits_leq32(9)?;
         let Ok(raw) = fitted::<u32, i32>(bits);
 
-        Ok(raw.saturating_sub(256))
+        Ok(raw.within_limits_subtract(256))
       }
       NoiseStart::Started => scale_step(bs, tables),
     }
@@ -267,7 +270,7 @@ impl Running {
 fn scale_step<B: ReadBitsLtr>(bs: &mut B, tables: &Tables) -> Result<i32> {
   let (word, _) = bs.read_codebook(&tables.codebooks.scale_factors)?;
 
-  Ok(i32::from(word).saturating_sub(60))
+  Ok(i32::from(word).within_limits_subtract(60))
 }
 
 fn scale_at(table: &[f32], value: i32) -> Result<f32> {
@@ -346,7 +349,7 @@ impl Ics {
       let bits = bs.read_bits_leq32(4)?;
       let kind = BandType::from_bits(bits)?;
       let length = section_length(bs, width)?;
-      let end = covered.saturating_add(length);
+      let end = covered.within_limits_add(length);
 
       Constraint::from(end <= max_sfb).require()?;
 
@@ -391,17 +394,17 @@ impl Ics {
 
     for group in 0..self.info.window_groups {
       let first = self.info.group_start(group)?;
-      let next = self.info.group_start(group.saturating_add(1))?;
+      let next = self.info.group_start(group.within_limits_add(1))?;
 
       for sfb in 0..self.info.max_sfb {
         let start = bands.at(sfb)?;
-        let end = bands.at(sfb.saturating_add(1))?;
+        let end = bands.at(sfb.within_limits_add(1))?;
         let kind = self.band_type((group, sfb))?;
         let scale = self.scales.cell((group, sfb))?;
 
         for window in first..next {
-          let offset = window.saturating_mul(128);
-          let span = start.saturating_add(offset)..end.saturating_add(offset);
+          let offset = window.within_limits_multiply(128);
+          let span = start.within_limits_add(offset)..end.within_limits_add(offset);
           let lines = self.coeffs.between_mut(span)?;
 
           decode_band(bs, lcg, tables, kind, Scale(scale), lines)?;
@@ -476,14 +479,14 @@ impl Ics {
 }
 
 fn section_length<B: ReadBitsLtr>(bs: &mut B, width: u32) -> Result<u32> {
-  let escape = 1u32.wrapping_shl(width).saturating_sub(1);
+  let escape = 1u32.wrapping_shl(width).within_limits_subtract(1);
   let mut length = 0u32;
   let Ok(fields) = Fields::of(bs, width);
 
   for read in fields {
     let increment = read?;
 
-    length = length.saturating_add(increment);
+    length = length.within_limits_add(increment);
 
     match increment.cmp(&escape) {
       Ordering::Less => return Ok(length),

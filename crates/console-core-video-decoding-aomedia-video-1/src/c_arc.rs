@@ -3,6 +3,8 @@
 use crate::src::c_box::CBox;
 use crate::src::error::{Rav1dError::EINVAL, Rav1dResult};
 #[cfg(feature = "c-ffi")]
+use console_core_arithmetic::WithinLimitsAdd;
+#[cfg(feature = "c-ffi")]
 use console_core_number_conversion::checked_index;
 use console_core_number_conversion::fixed_index;
 use core::ops::Range;
@@ -144,7 +146,7 @@ impl<T: ?Sized> AsRef<T> for CArc<T> {
     let Ok(base) = fixed_index(std::ptr::from_ref(allocation).cast::<()>().addr());
     let Ok(address) = fixed_index(self.stable_ref.0.as_ptr().cast::<()>().addr());
     let Ok(length) = fixed_index(size_of_val(allocation));
-    assert!(address >= base && address <= base.saturating_add(length));
+    assert!(address >= base && address <= base.within_limits_add(length));
 
     // SAFETY: Pin preserves the backing allocation and slice_in_place only stores a checked subslice.
     unsafe { self.stable_ref.0.as_ref() }

@@ -8,6 +8,7 @@
 //! is unsynchronised the extended header is unsynchronised with it, so it is
 //! read through the same rule that undoes the rest of the tag.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
 
@@ -46,7 +47,7 @@ impl Header {
   }
 
   pub(crate) fn content_size(&self) -> Result<u64, Never> {
-    Ok(u64::from(self.size.saturating_sub(self.extended_size)))
+    Ok(u64::from(self.size.within_limits_subtract(self.extended_size)))
   }
 }
 

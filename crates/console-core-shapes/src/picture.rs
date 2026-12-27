@@ -4,6 +4,7 @@
 //! return points on the actual shape. `bottom_centered` places a measured
 //! size above the bottom anchor in whole pixels.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use console_core_geometry::LineSegment;
 use console_core_geometry::{Bounds, Circle, Point, Rectangle, Side, Size, Triangle};
 use console_core_never::Never;
@@ -139,8 +140,8 @@ impl<P> Picture<P> {
           pixels,
         );
         let Ok(end) = whole.end();
-        let across = whole.size.width.saturating_sub(width).saturating_div(2);
-        (origin_x.saturating_add(across), end.y)
+        let across = whole.size.width.within_limits_subtract(width).within_limits_divide(2);
+        (origin_x.within_limits_add(across), end.y)
       }
       PictureGeometry::Circle(_) | PictureGeometry::Triangle(_) => {
         let Ok(anchor) = self.bottom_center();
@@ -152,7 +153,7 @@ impl<P> Picture<P> {
 
     Ok(Point {
       x,
-      y: bottom.saturating_sub(height).saturating_sub(inset),
+      y: bottom.within_limits_subtract(height).within_limits_subtract(inset),
     })
   }
 }
@@ -166,6 +167,7 @@ fn pixel_size(bounds: Bounds<f64>) -> Result<Size<u32>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
 
   #[test]
@@ -252,11 +254,11 @@ mod tests {
   }
 
   #[test]
-  fn bottom_placement_centers_an_oversize_caption_and_saturates_before_insetting() {
+  fn bottom_placement_centers_an_oversize_caption_and_stops_at_the_limit_before_insetting() {
     let Ok(picture) = Picture::rectangular(
       Point {
         x: -20,
-        y: i32::MAX.saturating_sub(2),
+        y: i32::MAX.within_limits_subtract(2),
       },
       Size {
         width: 19,
@@ -281,7 +283,7 @@ mod tests {
       ),
       Ok(Point {
         x: -22,
-        y: i32::MAX.saturating_sub(7)
+        y: i32::MAX.within_limits_subtract(7)
       })
     );
   }

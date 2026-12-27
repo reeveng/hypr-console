@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(feature = "layout-elk")]
 use crate::elk_options::layout_options as er_elk_layout_options;
 use crate::layout_work::OperationLayoutWorkControl;
@@ -316,7 +318,7 @@ pub(crate) fn er_box_label_metrics_with_wrap_mode(
                 let line = label
                     .rendered_text()
                     .split(crate::text::is_html_collapsible_ascii_whitespace)
-                    .filter(|part| !part.is_empty())
+                    .reject(|part| part.is_empty())
                     .collect::<Vec<_>>()
                     .join(" ");
 
@@ -608,13 +610,13 @@ pub(crate) fn measure_entity_box(
     if max_keys_col_w <= padding {
         has_key = false;
         max_keys_col_w = 0.0;
-        total_width_sections = total_width_sections.saturating_sub(1);
+        total_width_sections = total_width_sections.within_limits_subtract(1);
     }
 
     if max_comment_col_w <= padding {
         has_comment = false;
         max_comment_col_w = 0.0;
-        total_width_sections = total_width_sections.saturating_sub(1);
+        total_width_sections = total_width_sections.within_limits_subtract(1);
     }
 
 
@@ -1281,7 +1283,7 @@ fn layout_er_diagram_dagre_typed(
         model
             .relationships
             .iter()
-            .filter(|r| r.entity_a == r.entity_b)
+            .reject(|r| r.entity_a != r.entity_b)
             .count(),
         2,
     )?;
@@ -1296,7 +1298,7 @@ fn layout_er_diagram_dagre_typed(
             )?;
 
 
-            let height = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping(slots.saturating_sub(1).leading_zeros() as usize)).0, 1);
+            let height = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping(slots.within_limits_subtract(1).leading_zeros() as usize)).0, 1);
             let parent_work = work_control.checked_mul(
                 work_control.checked_add(slots, parent_count)?,
                 work_control.checked_mul(height, 12)?,
@@ -1887,8 +1889,8 @@ fn layout_er_diagram_dagre_typed(
             ];
             let mut hints = dummy_ids
                 .iter()
-                .filter_map(|id| g.node(id))
-                .filter_map(|node_2| Some(({ let checked_value_2 = node_2.x?; checked_value_2 }, { let checked_value_3 = node_2.y?; checked_value_3 })))
+                .flat_map(|id| g.node(id))
+                .flat_map(|node_2| Some(({ let checked_value_2 = node_2.x?; checked_value_2 }, { let checked_value_3 = node_2.y?; checked_value_3 })))
                 .collect::<Vec<_>>();
 
             if hints.is_empty() {
@@ -2073,7 +2075,7 @@ fn layout_er_diagram_elk_typed(
         .collect::<Vec<_>>();
 
     let mut clusters = Vec::with_capacity(subgraph_by_id.len());
-    for node in out_nodes.iter().filter(|node| node.is_cluster) {
+    for node in out_nodes.iter().reject(|node| !node.is_cluster) {
         let Some(subgraph) = subgraph_by_id.get(node.id.as_str()).copied() else {
             continue;
         };
@@ -2263,7 +2265,7 @@ fn er_elk_graph(
     let mut entities: Vec<&ErEntity> = model
         .entities
         .iter()
-        .filter_map(|(name, entity)| (!subgraph_ids.contains(name.as_str())).then_some(entity))
+        .flat_map(|(name, entity)| (!subgraph_ids.contains(name.as_str())).then_some(entity))
         .collect();
     entities.sort_by(|left, right| {
         fn counter(id: &str) -> Option<usize> {
@@ -2379,6 +2381,7 @@ fn er_elk_direction(direction: &str) -> Option<elk::Direction> {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use crate::text::{DeterministicTextMeasurer, TextMeasurer, TextMetrics, TextStyle, WrapMode};
 
     #[cfg(feature = "layout-elk")]
@@ -2503,8 +2506,8 @@ mod tests {
                     let constrained: Vec<_> = graph
                         .nodes
                         .iter()
-                        .filter(|node| {
-                            node.layer_constraint == Some(super::elk::LayerConstraint::First)
+                        .reject(|node| {
+                            node.layer_constraint != Some(super::elk::LayerConstraint::First)
                         })
                         .map(|node| node.id.as_str())
                         .collect();
@@ -2675,7 +2678,7 @@ mod tests {
             ] {
                 let words: Vec<_> = calls
                     .iter()
-                    .filter(|(actual, _)| *actual == operation)
+                    .reject(|(actual, _)| *actual != operation)
                     .map(|(_, text)| text.as_str())
                     .collect();
                 assert_eq!(words, expected_words, "{operation:?}: {comment}");

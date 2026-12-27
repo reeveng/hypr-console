@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 
 #[inline(never)]
@@ -704,7 +705,7 @@ fn prepare_journey_family<'parsed>(
         model
             .title
             .as_deref()
-            .filter(|title| !title.trim().is_empty())
+            .reject(|title| title.trim().is_empty())
             .or(meta.title.as_deref()),
         execution.work_meter_ref(),
     )?;
@@ -1107,8 +1108,8 @@ fn prepare_class_family<'parsed>(
     execution.work_meter_ref().charge(model.notes().len())?;
     let note_attachment_count = model
         .notes()
-        .filter(|note| {
-            note.class_id
+        .reject(|note| {
+            !note.class_id
                 .as_ref()
                 .is_some_and(|id| model.class(id).is_some())
         })
@@ -1205,12 +1206,12 @@ fn prepare_venn_family<'parsed>(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .or_else(|| {
             meta.title
                 .as_deref()
                 .map(str::trim)
-                .filter(|title| !title.is_empty())
+                .reject(|title| title.is_empty())
         });
     let layout = crate::venn::layout_venn_diagram_typed_with_work_meter(
         model,

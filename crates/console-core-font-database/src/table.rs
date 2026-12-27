@@ -5,6 +5,8 @@
 //! has no room for another face.
 //! Removing a face at the last odd version retires its slot.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec::Vec;
 use core::{fmt, num::NonZeroU32};
 
@@ -30,7 +32,7 @@ impl ID {
   }
 
   fn for_slot(index: NonZeroU32, generation: u64) -> Result<Self, Never> {
-    let Ok(version) = fitted(generation.saturating_mul(2).saturating_sub(1));
+    let Ok(version) = fitted(generation.within_limits_multiply(2).within_limits_subtract(1));
 
     Ok(Self {
       index: index.get(),
@@ -39,11 +41,11 @@ impl ID {
   }
 
   fn offset(self) -> Result<Option<u32>, Never> {
-    Ok(NonZeroU32::new(self.index).map(|slot| slot.get().saturating_sub(1)))
+    Ok(NonZeroU32::new(self.index).map(|slot| slot.get().within_limits_subtract(1)))
   }
 
   fn generation(self) -> Result<u64, Never> {
-    Ok(u64::from(self.version).saturating_add(1).wrapping_div(2))
+    Ok(u64::from(self.version).within_limits_add(1).wrapping_div(2))
   }
 }
 
@@ -131,7 +133,7 @@ impl<S: AsRef<[FaceSlot]>> FaceTable<S> {
         .as_ref()
         .iter()
         .take(initialized)
-        .filter_map(|slot| {
+        .flat_map(|slot| {
           let Ok(entry) = slot.0.entry();
 
           match entry {
@@ -148,7 +150,7 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
     let (key, reused) = match self.free {
       Some(free) => (free, SlotUse::Reused),
       None => {
-        let key = self.initialized.saturating_add(1);
+        let key = self.initialized.within_limits_add(1);
 
         match key {
           u32::MAX => return Err(FaceTableFull),
@@ -159,7 +161,7 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
         }
       }
     };
-    let Ok(offset) = index(key.get().saturating_sub(1));
+    let Ok(offset) = index(key.get().within_limits_subtract(1));
     let slot = self.slots.as_mut().get_mut(offset).ok_or(FaceTableFull)?;
     let Ok(entry) = slot.0.entry();
     let next_free = match entry {
@@ -181,7 +183,7 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
       SlotUse::Uninitialized => self.initialized = key.get(),
     }
 
-    self.len = self.len.saturating_add(1);
+    self.len = self.len.within_limits_add(1);
 
     let Ok(id) = ID::for_slot(key, generation);
     Ok(id)
@@ -204,7 +206,7 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
       Some(face) => face,
       None => return Ok(None),
     };
-    self.len = self.len.saturating_sub(1);
+    self.len = self.len.within_limits_subtract(1);
 
     match id.version {
       u32::MAX => {}
@@ -224,7 +226,7 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
         .as_mut()
         .iter_mut()
         .take(initialized)
-        .filter_map(|slot| {
+        .flat_map(|slot| {
           let Ok(face) = slot.0.occupied_mut();
 
           face
@@ -240,7 +242,10 @@ enum SlotStorage {
 
 impl FaceTable<Vec<FaceSlot>> {
   pub(crate) fn insert(&mut self, face: FaceInfo) -> Result<ID, FaceTableFull> {
-    const LAST_INDEX: u32 = u32::MAX.saturating_sub(1);
+    const LAST_INDEX: u32 = {
+      let Ok(value) = WithinLimits(u32::MAX).subtract(1);
+      value
+    };
 
     let appended = match (self.free, self.initialized.cmp(&LAST_INDEX)) {
       (None, core::cmp::Ordering::Less) => {
@@ -277,6 +282,7 @@ enum SlotUse {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use crate::{Database, Pitch, Source, Stretch, Style, Weight, shared_font_data};
 
@@ -348,7 +354,7 @@ mod tests {
   #[test]
   fn the_last_face_id_is_reserved() {
     let Ok(mut table) = FaceTable::new(Vec::new());
-    table.initialized = u32::MAX.saturating_sub(1);
+    table.initialized = u32::MAX.within_limits_subtract(1);
     let Ok(next) = face(0);
 
     assert_eq!(table.insert(next), Err(FaceTableFull));

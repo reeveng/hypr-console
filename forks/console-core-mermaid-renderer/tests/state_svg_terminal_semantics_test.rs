@@ -1,5 +1,6 @@
 #![cfg(feature = "diagram-state")]
 
+use console_core_iteration::reject::*;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::{
@@ -66,8 +67,8 @@ fn render(body: &str) -> RenderedState {
 
 fn visible_text(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
+        .reject(|node| !node.is_text())
+        .flat_map(|node| node.text())
         .collect()
 }
 
@@ -75,9 +76,9 @@ fn rows(svg: &str) -> Vec<String> {
     let document = roxmltree::Document::parse(svg).expect("valid State SVG XML");
     document
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("tspan")
-                && node.attribute("class").is_some_and(|classes| {
+        .reject(|node| {
+            !node.has_tag_name("tspan")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_whitespace()
                         .any(|class| class == "text-outer-tspan")

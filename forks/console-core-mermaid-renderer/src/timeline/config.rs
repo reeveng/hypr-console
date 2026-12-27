@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use crate::config::{
     config_bool, config_f64, config_f64_css_px, config_string, config_theme_or_root_font_size_px,
 };
@@ -128,7 +129,7 @@ impl<'a> TimelineConfigView<'a> {
         config_string(self.effective_config, &["themeVariables", "fontFamily"])
             .or_else(|| config_string(self.effective_config, &["fontFamily"]))
             .map(|s| s.trim().trim_end_matches(';').trim().to_string())
-            .filter(|s| !s.is_empty())
+            .reject(|s| s.is_empty())
     }
 }
 

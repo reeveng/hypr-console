@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::super::config::EPSILON;
 use super::super::work_budget::{LayoutWorkBudget, sorting_work_units, unordered_pair_count};
 use super::super::working::WorkingEdge;
@@ -147,7 +149,7 @@ impl<'a> TrackAssignment<'a> {
     }
 
     fn add_edge(&mut self, edge_index: usize, work_budget: &mut LayoutWorkBudget) -> Result<()> {
-        let segment_count = self.edges[edge_index].points.len().saturating_sub(1);
+        let segment_count = self.edges[edge_index].points.len().within_limits_subtract(1);
         work_budget.charge(segment_count)?;
 
         for segment_index in 0..segment_count {
@@ -211,7 +213,7 @@ impl<'a> TrackAssignment<'a> {
     ) -> Result<Vec<usize>> {
         let segment = self.segments[segment_index];
         let indices = &self.by_edge[segment.edge_index];
-        work_budget.charge(indices.len().saturating_add(2))?;
+        work_budget.charge(indices.len().within_limits_add(2))?;
 
         let position = {
             let optional_position = indices.iter().position(|index| *index == segment_index);
@@ -273,7 +275,7 @@ impl<'a> TrackAssignment<'a> {
 
         let left_adjacent = self.adjacent_segments(left_index, work_budget)?;
         let right_adjacent = self.adjacent_segments(right_index, work_budget)?;
-        work_budget.charge(left_adjacent.len().saturating_mul(right_adjacent.len()))?;
+        work_budget.charge(left_adjacent.len().within_limits_multiply(right_adjacent.len()))?;
         Ok(left_adjacent.iter().any(|left_2| {
             right_adjacent
                 .iter()
@@ -324,11 +326,11 @@ impl<'a> TrackAssignment<'a> {
         work_budget: &mut LayoutWorkBudget,
     ) -> Result<()> {
         let segment = self.segments[segment_index];
-        work_budget.charge(self.by_edge[segment.edge_index].len().saturating_mul(2))?;
+        work_budget.charge(self.by_edge[segment.edge_index].len().within_limits_multiply(2))?;
         let chain: Vec<usize> = self.by_edge[segment.edge_index]
             .iter()
             .copied()
-            .filter(|index| self.segments[*index].pipe_index == segment.pipe_index)
+            .reject(|index| self.segments[*index].pipe_index != segment.pipe_index)
             .collect();
 
         for index in chain {
@@ -358,7 +360,7 @@ impl<'a> TrackAssignment<'a> {
         let tracks = &self.pipes[segment.pipe_index].tracks;
         work_budget.charge(tracks.len())?;
         let candidate_segments = tracks.iter().fold(0usize, |total, track| {
-            total.saturating_add(track.segments.len())
+            total.within_limits_add(track.segments.len())
         });
         work_budget.charge(candidate_segments)?;
         Ok(tracks
@@ -388,7 +390,7 @@ impl<'a> TrackAssignment<'a> {
             self.pipes[left.pipe_index].tracks[left_target]
                 .segments
                 .len()
-                .saturating_add(
+                .within_limits_add(
                     self.pipes[right.pipe_index].tracks[right_target]
                         .segments
                         .len(),
@@ -542,7 +544,7 @@ impl<'a> TrackAssignment<'a> {
     }
 
     fn fix_source_handles(&mut self, work_budget: &mut LayoutWorkBudget) -> Result<usize> {
-        work_budget.charge(self.edges.len().saturating_mul(2))?;
+        work_budget.charge(self.edges.len().within_limits_multiply(2))?;
 
         for index in 0..self.edges.len() {
             if !self.by_edge[index].is_empty() {
@@ -626,7 +628,7 @@ impl<'a> TrackAssignment<'a> {
             work_budget.charge(group.len())?;
             let handles: Vec<usize> = group
                 .into_iter()
-                .filter_map(|edge| self.by_edge[edge].first().copied())
+                .flat_map(|edge| self.by_edge[edge].first().copied())
                 .collect();
 
             let resolve_handles = self.resolve_handles(&handles, true, work_budget)?;
@@ -638,7 +640,7 @@ impl<'a> TrackAssignment<'a> {
     }
 
     fn fix_target_handles(&mut self, work_budget: &mut LayoutWorkBudget) -> Result<usize> {
-        work_budget.charge(self.edges.len().saturating_mul(2))?;
+        work_budget.charge(self.edges.len().within_limits_multiply(2))?;
         let groups = {
             let mut groups: IndexMap<&str, Vec<usize>> = IndexMap::new();
 
@@ -673,7 +675,7 @@ impl<'a> TrackAssignment<'a> {
             work_budget.charge(group.len())?;
             let handles: Vec<usize> = group
                 .into_iter()
-                .filter_map(|edge| self.by_edge[edge].last().copied())
+                .flat_map(|edge| self.by_edge[edge].last().copied())
                 .collect();
 
             let resolve_handles = self.resolve_handles(&handles, true, work_budget)?;
@@ -689,12 +691,12 @@ impl<'a> TrackAssignment<'a> {
         let mut conflicts = 0;
 
         for pipe_index in 0..self.pipes.len() {
-            work_budget.charge(self.segments.len().saturating_mul(2))?;
+            work_budget.charge(self.segments.len().within_limits_multiply(2))?;
             let mut segments: Vec<usize> = self
                 .segments
                 .iter()
                 .enumerate()
-                .filter(|(_, segment)| segment.pipe_index == pipe_index)
+                .reject(|(_, segment)| segment.pipe_index != pipe_index)
                 .map(|(index, _)| index)
                 .collect();
             work_budget.charge(sorting_work_units(segments.len()))?;
@@ -729,8 +731,8 @@ impl<'a> TrackAssignment<'a> {
                 .fix_source_handles(work_budget)?;
             let fix_target_handles = self.fix_target_handles(work_budget)?;
             let changed = fix_source_handles
-                .saturating_add(fix_target_handles)
-                .saturating_add(self.fix_pipe_conflicts(work_budget)?);
+                .within_limits_add(fix_target_handles)
+                .within_limits_add(self.fix_pipe_conflicts(work_budget)?);
 
             match changed {
                 0 => {
@@ -754,9 +756,9 @@ impl<'a> TrackAssignment<'a> {
             let tracks = &self.pipes[pipe_index].tracks;
             work_budget.charge(tracks.len())?;
             let entry_count = tracks.iter().fold(0usize, |total, track| {
-                total.saturating_add(track.segments.len())
+                total.within_limits_add(track.segments.len())
             });
-            work_budget.charge(entry_count.saturating_mul(2))?;
+            work_budget.charge(entry_count.within_limits_multiply(2))?;
             let mut entries: Vec<(usize, SegmentRef)> = tracks
                 .iter()
                 .enumerate()
@@ -798,7 +800,7 @@ impl<'a> TrackAssignment<'a> {
             for cluster in clusters {
 
 
-                work_budget.charge(cluster.len().saturating_mul(2))?;
+                work_budget.charge(cluster.len().within_limits_multiply(2))?;
                 let used: IndexSet<usize> = cluster.iter().map(|(track, _)| *track).collect();
                 let mut scores: HashMap<usize, f64> = HashMap::new();
 
@@ -810,30 +812,30 @@ impl<'a> TrackAssignment<'a> {
                     *scores.entry(*track).or_default() += delta;
                 }
 
-                work_budget.charge(used.len().saturating_mul(6))?;
+                work_budget.charge(used.len().within_limits_multiply(6))?;
                 let mut left: Vec<usize> = used
                     .iter()
                     .copied()
-                    .filter(|track| (match scores.get(track).copied() {
+                    .reject(|track| !((match scores.get(track).copied() {
                         ::core::option::Option::Some(present) => present,
                         ::core::option::Option::None => 0.0,
-                    }) < -1.0)
+                    }) < -1.0))
                     .collect();
                 let mut right: Vec<usize> = used
                     .iter()
                     .copied()
-                    .filter(|track| (match scores.get(track).copied() {
+                    .reject(|track| !((match scores.get(track).copied() {
                         ::core::option::Option::Some(present) => present,
                         ::core::option::Option::None => 0.0,
-                    }) > 1.0)
+                    }) > 1.0))
                     .collect();
                 let mut neutral: Vec<usize> = used
                     .iter()
                     .copied()
-                    .filter(|track| match scores.get(track).copied() {
+                    .reject(|track| !(match scores.get(track).copied() {
                         ::core::option::Option::Some(present) => present,
                         ::core::option::Option::None => 0.0,
-                    }.abs() <= 1.0)
+                    }.abs() <= 1.0))
                     .collect();
                 work_budget.charge(sorting_work_units(left.len()))?;
                 left.sort_by(|a, b| {
@@ -863,7 +865,7 @@ impl<'a> TrackAssignment<'a> {
                 });
 
                 if neutral.is_empty() && !used.is_empty() {
-                    work_budget.charge(used.len().saturating_mul(2))?;
+                    work_budget.charge(used.len().within_limits_multiply(2))?;
                     let mut closest: Vec<usize> = used.iter().copied().collect();
                     work_budget.charge(sorting_work_units(closest.len()))?;
                     closest.sort_by(|a, b| {
@@ -880,7 +882,7 @@ impl<'a> TrackAssignment<'a> {
                             }.abs())
                     });
                     let best = closest[0];
-                    work_budget.charge(left.len().saturating_add(right.len()))?;
+                    work_budget.charge(left.len().within_limits_add(right.len()))?;
                     left.retain(|track| *track != best);
                     right.retain(|track| *track != best);
                     neutral.push(best);
@@ -888,12 +890,12 @@ impl<'a> TrackAssignment<'a> {
 
                 work_budget.charge(
                     used.len()
-                        .saturating_mul(cluster.len())
-                        .saturating_add(cluster.len()),
+                        .within_limits_multiply(cluster.len())
+                        .within_limits_add(cluster.len()),
                 )?;
                 let pipe_coord = self.pipes[pipe_index].coord;
                 let mut assign = |track: usize, coord: f64| {
-                    for (_, segment) in cluster.iter().filter(|(candidate, _)| *candidate == track)
+                    for (_, segment) in cluster.iter().reject(|(candidate, _)| *candidate != track)
                     {
                         coordinates.insert((segment.edge_index, segment.segment_index), coord);
                     }
@@ -941,7 +943,7 @@ impl<'a> TrackAssignment<'a> {
                 continue;
             }
 
-            work_budget.charge(indices.len().saturating_mul(2).saturating_add(2))?;
+            work_budget.charge(indices.len().within_limits_multiply(2).within_limits_add(2))?;
             let source_port = edge.points[0].clone();
             let target_port = edge.points.last().expect("target port").clone();
             let lines: Vec<RoutedLine> = indices
@@ -959,7 +961,7 @@ impl<'a> TrackAssignment<'a> {
                     }
                 })
                 .collect();
-            work_budget.charge(lines.len().saturating_mul(3).saturating_add(2))?;
+            work_budget.charge(lines.len().within_limits_multiply(3).within_limits_add(2))?;
             let mut points = vec![source_port];
 
             for (index, line) in lines.iter().copied().enumerate() {
@@ -1047,7 +1049,7 @@ pub(super) fn assign_tracks(
 
     work_budget.charge(edges.len())?;
     let clone_work = edges.iter().fold(edges.len(), |total, edge| {
-        total.saturating_add(edge.points.len())
+        total.within_limits_add(edge.points.len())
     });
     work_budget.charge(clone_work)?;
     let mut rebuilt = edges.to_vec();

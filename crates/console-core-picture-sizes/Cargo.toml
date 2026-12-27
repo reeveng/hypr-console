@@ -10,6 +10,7 @@ name = "console_core_picture_sizes"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-geometry.workspace = true
 console-core-bytes.workspace = true
 console-core-never.workspace = true
@@ -19,3 +20,6 @@ console-core-words.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+console-core-iteration.workspace = true

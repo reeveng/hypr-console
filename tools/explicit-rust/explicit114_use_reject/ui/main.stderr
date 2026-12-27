@@ -1,0 +1,43 @@
+error: name the items to discard
+  --> $DIR/main.rs:10:20
+   |
+LL |     let _ = (0..5).filter(|n| *n > 1).count();
+   |                    ^^^^^^
+   |
+   = help: import `console_core_iteration::Reject` and use `reject` with the opposite predicate
+   = note: `#[deny(explicit114_use_reject)]` on by default
+
+error: name the items to discard
+  --> $DIR/main.rs:11:21
+   |
+LL |     let _ = Some(3).filter(|n| *n > 1);
+   |                     ^^^^^^
+   |
+   = help: import `console_core_iteration::RejectSome` and use `reject` with the opposite predicate
+
+error: name the items to discard
+  --> $DIR/main.rs:12:13
+   |
+LL |     let _ = Iterator::filter_map(0..5, Some).count();
+   |             ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `flat_map` when mapping to an optional value
+
+error: name the items to discard
+  --> $DIR/main.rs:13:13
+   |
+LL |     let _ = Option::filter(Some(3), |n| *n > 1);
+   |             ^^^^^^^^^^^^^^
+   |
+   = help: import `console_core_iteration::RejectSome` and use `reject` with the opposite predicate
+
+error: name the items to discard
+  --> $DIR/main.rs:14:13
+   |
+LL |     let _ = Iterator::filter(0..5, |n| *n > 1).count();
+   |             ^^^^^^^^^^^^^^^^
+   |
+   = help: import `console_core_iteration::Reject` and use `reject` with the opposite predicate
+
+error: aborting due to 5 previous errors
+

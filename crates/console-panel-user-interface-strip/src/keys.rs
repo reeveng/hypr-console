@@ -18,6 +18,7 @@
 //! compositor hands a surface of our own is the keysym itself, so that is what
 //! is matched on here and the panel still on GTK converts at its own edge.
 
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -28,7 +29,12 @@ use console_core_state_machine::{
 use console_draw_surface::{Keysym, PhysicalKeyPress};
 use console_input_event_devices::KeyCode;
 
-const MORE: [Keysym; 2] = [Keysym::F18, Keysym::XF86Launch9];
+fn more(key: Keysym) -> Result<Meaning, Never> {
+  Ok(match key {
+    Keysym::F18 | Keysym::XF86Launch9 => Meaning::More,
+    _ => Meaning::None,
+  })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meaning {
@@ -178,7 +184,7 @@ impl Navigation {
         let Ok(count) = fitted::<u32, i32>(repeat);
         let step = match Equality::from(code == KeyCode::KEY_J) {
           Equality::Equal => count,
-          Equality::Unequal => count.saturating_neg(),
+          Equality::Unequal => count.within_limits_reverse_sign(),
         };
         Some(NavigationEffect::Apply(Meaning::Step(step)))
       }
@@ -196,7 +202,7 @@ impl Navigation {
             None
           }
           (Self::Count(count), Some(digit)) => {
-            *self = Self::Count(count.saturating_mul(10).saturating_add(digit));
+            *self = Self::Count(count.within_limits_multiply(10).within_limits_add(digit));
             None
           }
         }
@@ -267,10 +273,7 @@ pub fn meaning(key: Keysym, driving: Driving) -> Result<Meaning, Never> {
     Driving::Panel => driven(key),
     Driving::Question => Ok(match key {
       Keysym::Escape => Meaning::Abandon,
-      key_2 => match Membership::from(MORE.contains(&key_2)) {
-        Membership::Included => Meaning::More,
-        Membership::Excluded => Meaning::None,
-      },
+      _ => return more(key),
     }),
     Driving::Search => sought(key),
     Driving::Sure => Ok(match key {
@@ -291,10 +294,7 @@ fn sought(key: Keysym) -> Result<Meaning, Never> {
     Keysym::Up => Meaning::Step(-1),
     Keysym::Page_Down => Meaning::Tab(1),
     Keysym::Page_Up => Meaning::Tab(-1),
-    key_2 => match Membership::from(MORE.contains(&key_2)) {
-      Membership::Included => Meaning::More,
-      Membership::Excluded => Meaning::None,
-    },
+    _ => return more(key),
   })
 }
 
@@ -309,25 +309,8 @@ fn driven(key: Keysym) -> Result<Meaning, Never> {
     Keysym::Right => Meaning::Nudge(1),
     Keysym::Page_Down => Meaning::Tab(1),
     Keysym::Page_Up => Meaning::Tab(-1),
-    key_2 => match Membership::from(MORE.contains(&key_2)) {
-      Membership::Included => Meaning::More,
-      Membership::Excluded => Meaning::None,
-    },
+    _ => return more(key),
   })
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

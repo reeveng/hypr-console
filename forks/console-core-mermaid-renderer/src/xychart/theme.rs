@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -88,15 +90,15 @@ impl XyChartTypographyThemePlan {
                 let admitted = |property| {
                     typography
                         .winner(property)
-                        .filter(|origin| {
-                            matches!(
+                        .reject(|origin| {
+                            !matches!(
                                 origin.target(),
                                 ThemeTarget::Title
                                     | ThemeTarget::AxisTitle
                                     | ThemeTarget::AxisLabel
                                     | ThemeTarget::Legend
-                            ) && origin.ordinal().is_none()
-                                && matches!(origin.variant(), None | Some(ThemeVariant::Default))
+                            ) || origin.ordinal().is_some()
+                                || !matches!(origin.variant(), None | Some(ThemeVariant::Default))
                         })
                         .map(|origin| origin.rule_index())
                 };
@@ -288,7 +290,7 @@ impl XyChartTypographyTerminalReceipt {
     }
 
     pub(crate) fn record_visible_text(&mut self) {
-        self.emitted_visible_text_count = self.emitted_visible_text_count.saturating_add(1);
+        self.emitted_visible_text_count = self.emitted_visible_text_count.within_limits_add(1);
     }
 }
 

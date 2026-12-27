@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 
 #[must_use]
@@ -25,7 +26,7 @@ pub(super) fn state_effective_look<'a>(ctx: &'a StateRenderCtx<'_>) -> &'a str {
 pub(super) fn state_note_owner_id(id: &str) -> &str {
     id.rsplit_once("----parent")
         .map(|(owner, _)| owner)
-        .filter(|owner| !owner.is_empty())
+        .reject(|owner| owner.is_empty())
         .unwrap_or(id)
 }
 
@@ -86,7 +87,7 @@ pub(super) fn state_node_scoped_dom_id<'a, 'b>(
     ctx.nodes_by_id
         .get(node_id)
         .map(|node| node.dom_id.trim())
-        .filter(|dom_id| !dom_id.is_empty())
+        .reject(|dom_id| dom_id.is_empty())
         .map(|dom_id| state_scoped_dom_id(ctx, dom_id))
         .unwrap_or_else(|| state_scoped_dom_id(ctx, node_id))
 }

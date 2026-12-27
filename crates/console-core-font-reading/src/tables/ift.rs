@@ -1,5 +1,7 @@
 //! Incremental Font Transfer [Patch Map](https://w3c.github.io/IFT/Overview.html#font-format-extensions)
 
+use console_core_iteration::reject::*;
+
 include!("../../../../generated/console-core-font-reading/generated_ift.rs");
 
 use core::str;
@@ -326,7 +328,7 @@ impl<'a> PatchMapFormat1<'a> {
         Err(_unavailable_glyph_map) => 0,
       }),
     }
-    .filter(|(_, entry_index)| *entry_index > 0)
+    .reject(|(_, entry_index)| *entry_index <= 0)
   }
 
   #[must_use]

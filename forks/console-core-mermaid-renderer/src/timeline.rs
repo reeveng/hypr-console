@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::Result;
 use crate::model::{
     Bounds, TimelineDiagramLayout, TimelineLineLayout, TimelineNodeLayout, TimelineSectionLayout,
@@ -258,7 +260,7 @@ fn text_bbox_height(lines: &[String], style: &TextStyle, measurer: &dyn TextMeas
 
 
     let font_size = style.font_size.max(1.0);
-    let mut visible_lines = lines.iter().filter(|line| !line.trim().is_empty());
+    let mut visible_lines = lines.iter().reject(|line| line.trim().is_empty());
 
     let first_line = {
         let optional_first_line = visible_lines.next();
@@ -523,7 +525,7 @@ fn layout_timeline_horizontal(
         }
 
         if !task.events.is_empty() {
-            task_event_len += (task.events.len().saturating_sub(1) as f64) * EVENT_GAP_Y;
+            task_event_len += (task.events.len().within_limits_subtract(1) as f64) * EVENT_GAP_Y;
         }
 
         max_event_line_length = max_event_line_length.max(task_event_len);
@@ -748,7 +750,7 @@ fn layout_timeline_horizontal(
         .title
         .as_deref()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .reject(|s| s.is_empty());
     let title_x = if is_neo {
         pre_min_x * 2.0 + left_margin
     } else {
@@ -1005,7 +1007,7 @@ fn layout_timeline_vertical(
 
         if !task.events.is_empty() {
             event_stack_height +=
-                task.events.len().saturating_sub(1) as f64 * VERTICAL_EVENT_SPACING;
+                task.events.len().within_limits_subtract(1) as f64 * VERTICAL_EVENT_SPACING;
         }
 
         max_event_stack_height = max_event_stack_height.max(event_stack_height);
@@ -1124,7 +1126,7 @@ fn layout_timeline_vertical(
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|title| !title.is_empty())
+        .reject(|title| title.is_empty())
         .map(str::to_string);
     let title_x = pre_title_box_width / 2.0 - left_margin;
 

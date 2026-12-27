@@ -78,16 +78,22 @@ impl fmt::Display for InvalidSelector {
 
 fn parse(text: &str) -> Result<WorkspaceId, InvalidSelector> {
   match text {
-    "special" => return Ok(WorkspaceId::Special(SpecialWorkspace::Default)),
-    _ => {}
+    "special" => Ok(WorkspaceId::Special(SpecialWorkspace::Default)),
+    _ => named(text),
   }
+}
 
+fn named(text: &str) -> Result<WorkspaceId, InvalidSelector> {
   let (prefix, name) = text.split_once(':').ok_or(InvalidSelector::Prefix)?;
   let parsed = WorkspaceName::parse(name).map_err(|_| InvalidSelector::Name)?;
 
+  identified(prefix, parsed)
+}
+
+fn identified(prefix: &str, name: WorkspaceName) -> Result<WorkspaceId, InvalidSelector> {
   match prefix {
-    "name" => Ok(WorkspaceId::Named(parsed)),
-    "special" => Ok(WorkspaceId::Special(SpecialWorkspace::Named(parsed))),
+    "name" => Ok(WorkspaceId::Named(name)),
+    "special" => Ok(WorkspaceId::Special(SpecialWorkspace::Named(name))),
     _ => Err(InvalidSelector::Prefix),
   }
 }

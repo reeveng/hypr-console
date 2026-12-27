@@ -7,6 +7,7 @@
 //! is the one difference between a real pad and the one InputPlumber
 //! publishes.
 
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -14,8 +15,8 @@ use console_core_never::Never;
 use console_input_event_devices::AbsoluteAxisCode;
 use console_input_gamepad::capture::{Axis, Capabilities, Descriptor, ROLES};
 use console_input_gamepad::finding;
-use console_operating_system_linux::input::Device;
-use console_operating_system_linux::input::{LocalInput, run_shared};
+use console_operating_system::input::Device;
+use console_operating_system::input::{LocalInput, run_shared};
 
 #[derive(Debug)]
 struct Unread(std::io::Error);
@@ -135,7 +136,7 @@ fn main() -> ExitCode {
 
   let missing: Vec<&str> = (0_u32..)
     .zip(ROLES.iter())
-    .filter(|(at, _)| !found.contains_key(at))
+    .reject(|(at, _)| found.contains_key(at))
     .map(|(_, (name, _))| *name)
     .collect();
 

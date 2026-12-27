@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimits;
 use console_core_never::Never;
 use console_input_keymaps_derive::CloneWithDelta;
 
@@ -7,6 +8,7 @@ pub struct Keycode(pub(crate) u32);
 impl Keycode {
   #[inline]
   pub const fn from_evdev(kc: u32) -> Result<Self, Never> {
-    Ok(Self(kc.saturating_add(8)))
+    let Ok(code) = WithinLimits(kc).add(8);
+    Ok(Self(code))
   }
 }

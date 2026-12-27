@@ -1,5 +1,8 @@
 //! Symbol dictionaries: the bitmaps text regions are made of, decoded a height class at a time.
 
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
@@ -167,7 +170,7 @@ pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeErr
   let exported = reader.u32()?;
   let new = reader.u32()?;
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(exported.saturating_add(new)), &(MAX_SYMBOLS)) {
+  match ::core::cmp::PartialOrd::partial_cmp(&(exported.within_limits_add(new)), &(MAX_SYMBOLS)) {
     Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::Overflow),
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
@@ -435,7 +438,7 @@ impl Dictionary<'_, '_> {
       self.total_width = total_width;
       self.pixels = self
         .pixels
-        .saturating_add(u64::from(width).saturating_mul(u64::from(self.height)));
+        .within_limits_add(u64::from(width).within_limits_multiply(u64::from(self.height)));
 
       match ::core::cmp::PartialOrd::partial_cmp(&(self.pixels), &(MAX_DICTIONARY_PIXELS)) {
         Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::Overflow),
@@ -443,7 +446,7 @@ impl Dictionary<'_, '_> {
       }
 
       self.symbol(width)?;
-      self.decoded = self.decoded.saturating_add(1);
+      self.decoded = self.decoded.within_limits_add(1);
     }
 
     Ok(())
@@ -710,7 +713,7 @@ impl Dictionary<'_, '_> {
       let Ok(()) = symbol.combine(
         &collective,
         Point {
-          x: start.saturating_neg(),
+          x: start.within_limits_reverse_sign(),
           y: 0,
         },
         Operator::Replace,
@@ -743,7 +746,7 @@ impl Dictionary<'_, '_> {
     let mut at = 0u32;
     let mut export_run = ExportRun::Skip;
 
-    for _run in 0..total.saturating_mul(2).saturating_add(2) {
+    for _run in 0..total.within_limits_multiply(2).within_limits_add(2) {
       match ::core::cmp::PartialOrd::partial_cmp(&(at), &(total)) {
         Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
         Some(::core::cmp::Ordering::Less) | None => {}
@@ -790,8 +793,8 @@ fn raw(collective: &mut Bitmap, reader: &mut Reader<'_>) -> Result<(), DecodeErr
       let byte = reader.byte()?;
 
       for bit in 0..8u32 {
-        let x = byte_x.saturating_mul(8).saturating_add(bit);
-        let pixel = u32::from(byte).wrapping_shr(7u32.saturating_sub(bit)) & 1;
+        let x = byte_x.within_limits_multiply(8).within_limits_add(bit);
+        let pixel = u32::from(byte).wrapping_shr(7u32.within_limits_subtract(bit)) & 1;
         let Ok(()) = collective.put(Point { x, y }, pixel);
       }
     }

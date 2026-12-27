@@ -25,6 +25,8 @@
 //! -- what this picture is, how fast the film runs, which words are on it --
 //! so the offer is the list's alone.
 
+use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_time::DurationArithmetic;
 use console_core_internal_programs::InternalProgram;
 use std::path::PathBuf;
 
@@ -242,7 +244,7 @@ fn decide(
 
     ViewerEvent::Scrubbed { by, at } => {
       let Ok(step) = console_core_number_conversion::fitted(playing::STEP);
-      let step_2 = i64::from(*by).saturating_mul(step);
+      let step_2 = i64::from(*by).within_limits_multiply(step);
       let Ok(along) = state.along.moved(step_2);
 
       Transition::without_effects(Watching {
@@ -365,7 +367,7 @@ fn relisted(
 }
 
 pub fn stirred(state: &Watching, now: Since) -> Result<WakeOutcome, Never> {
-  let Ok(awake) = waking::awake(now.saturating_sub(state.stirred));
+  let Ok(awake) = waking::awake(now.within_limits_subtract(state.stirred));
 
   Ok(match awake {
     Wake::Yes => WakeOutcome::AlreadyAwake,
@@ -374,7 +376,7 @@ pub fn stirred(state: &Watching, now: Since) -> Result<WakeOutcome, Never> {
 }
 
 pub fn awake(state: &Watching, now: Since) -> Result<Wake, Never> {
-  waking::awake(now.saturating_sub(state.stirred))
+  waking::awake(now.within_limits_subtract(state.stirred))
 }
 
 pub fn alone(state: &Watching) -> Result<Alone, Never> {
@@ -400,6 +402,8 @@ pub fn plays(state: &Watching) -> Result<Kind, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_time::DurationArithmetic;
   use console_core_state_machine::{Trace, run_from};
 
   use super::*;
@@ -555,7 +559,7 @@ mod tests {
     let Ok(folder) = folder();
     let gone: Vec<(String, MimeType)> = folder
       .into_iter()
-      .filter(|(name, _)| name != "holiday.mp4")
+      .reject(|(name, _)| name == "holiday.mp4")
       .collect();
 
     let Ok(after) = run_events(
@@ -576,7 +580,7 @@ mod tests {
 
   #[test]
   fn the_card_goes_quiet_and_any_press_wakes_it() -> Result<(), Failure> {
-    let quiet = waking::QUIET.saturating_add(Since::from_secs(1));
+    let quiet = waking::QUIET.within_limits_add(Since::from_secs(1));
     let watching = sample_watching()?;
 
     assert_eq!(awake(&watching, quiet), Ok(Wake::No));
@@ -610,7 +614,7 @@ mod tests {
 
   #[test]
   fn where_the_film_is_does_not_wake_the_card() -> Result<(), Failure> {
-    let quiet = waking::QUIET.saturating_add(Since::from_secs(1));
+    let quiet = waking::QUIET.within_limits_add(Since::from_secs(1));
     let watching = sample_watching()?;
     let Ok(after) = run_events(
       &watching,

@@ -93,21 +93,21 @@ impl<'a> Base<'a> {
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(MajorMinor::RAW_BYTE_LEN);
+        let end = start.within_limits_add(MajorMinor::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn horiz_axis_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn vert_axis_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.horiz_axis_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -119,7 +119,7 @@ impl<'a> Base<'a> {
 
         let end = match compatibility {
             Compatibility::Compatible => {
-                start.saturating_add(Offset32::RAW_BYTE_LEN)
+                start.within_limits_add(Offset32::RAW_BYTE_LEN)
             }
             Compatibility::Incompatible => start,
         };
@@ -241,14 +241,14 @@ impl<'a> Axis<'a> {
 
     pub fn base_tag_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn base_script_list_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.base_tag_list_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -342,7 +342,7 @@ impl<'a> BaseTagList<'a> {
 
     pub fn base_tag_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -352,7 +352,7 @@ impl<'a> BaseTagList<'a> {
         let start = previous.end;
         let Ok(value_7) = transforms::to_u64(base_tag_count);
 
-        let end = start.saturating_add(value_7.saturating_mul(Tag::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_7.within_limits_multiply(Tag::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -446,7 +446,7 @@ impl<'a> BaseScriptList<'a> {
 
     pub fn base_script_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -456,8 +456,8 @@ impl<'a> BaseScriptList<'a> {
         let start = previous.end;
         let Ok(value_10) = transforms::to_u64(base_script_count);
 
-        let end = start.saturating_add(value_10
-                .saturating_mul(BaseScriptRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_10
+                .within_limits_multiply(BaseScriptRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -635,21 +635,21 @@ impl<'a> BaseScript<'a> {
 
     pub fn base_values_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn default_min_max_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.base_values_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn base_lang_sys_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.default_min_max_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -659,8 +659,8 @@ impl<'a> BaseScript<'a> {
         let start = previous.end;
         let Ok(value_16) = transforms::to_u64(base_lang_sys_count);
 
-        let end = start.saturating_add(value_16
-                .saturating_mul(BaseLangSysRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_16
+                .within_limits_multiply(BaseLangSysRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -825,14 +825,14 @@ impl<'a> BaseValues<'a> {
 
     pub fn default_baseline_index_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn base_coord_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.default_baseline_index_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -843,7 +843,7 @@ impl<'a> BaseValues<'a> {
         let Ok(value_22) = transforms::to_u64(base_coord_count);
 
         let end =
-            start.saturating_add(value_22.saturating_mul(Offset16::RAW_BYTE_LEN));
+            start.within_limits_add(value_22.within_limits_multiply(Offset16::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -965,21 +965,21 @@ impl<'a> MinMax<'a> {
 
     pub fn min_coord_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn max_coord_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.min_coord_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn feat_min_max_count_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.max_coord_offset_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -989,8 +989,8 @@ impl<'a> MinMax<'a> {
         let start = previous.end;
         let Ok(value_25) = transforms::to_u64(feat_min_max_count);
 
-        let end = start.saturating_add(value_25
-                .saturating_mul(FeatMinMaxRecord::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_25
+                .within_limits_multiply(FeatMinMaxRecord::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }
@@ -1275,14 +1275,14 @@ impl<'a> BaseCoordFormat1<'a> {
 
     pub fn base_coord_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.base_coord_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1395,28 +1395,28 @@ impl<'a> BaseCoordFormat2<'a> {
 
     pub fn base_coord_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.base_coord_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn reference_glyph_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coordinate_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn base_coord_point_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.reference_glyph_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1517,21 +1517,21 @@ impl<'a> BaseCoordFormat3<'a> {
 
     pub fn base_coord_format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn coordinate_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.base_coord_format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(i16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(i16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn device_offset_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.coordinate_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(Offset16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(Offset16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }

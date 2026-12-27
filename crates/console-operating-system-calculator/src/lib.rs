@@ -6,16 +6,19 @@ pub fn settings(request: Request) -> Result<Option<Format>, Error> {
   cfg_select! {
     target_os = "linux" => {
       use console_application_calculator_configuration::{APPLICATION, RECORD, run};
-      use console_operating_system_linux::Effect;
-      use console_operating_system_linux::configuration::{RecordLocation, UserStore, for_user};
+      use console_operating_system::Effect;
+      use console_operating_system::configuration::{RecordLocation, UserStore, for_user};
 
-      let mut file = for_user(RecordLocation {
+      let file = for_user(RecordLocation {
         application: APPLICATION,
         record: RECORD,
-      })
-      .run(&mut UserStore)?;
+      });
 
-      run(request).run(&mut file).map(Some)
+      run(request)
+        .provide_with(file)
+        .provide_service(UserStore)
+        .map(Some)
+        .run(&mut ())
     }
     _ => {
       let _ = request;

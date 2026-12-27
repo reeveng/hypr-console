@@ -145,6 +145,8 @@ impl<Job> Drop for WorkQueue<Job> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::HostWorkers;
   use console_core_time::Duration;
@@ -166,11 +168,11 @@ mod tests {
       type StartError = io::Error;
 
       fn parallelism(&self) -> Result<NonZeroU32, Never> {
-        Ok(NonZeroU32::MIN.saturating_add(1))
+        Ok(NonZeroU32::MIN.within_limits_add(1))
       }
 
       fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-        match self.fail_at.as_ref().filter(|at| **at == name) {
+        match self.fail_at.as_ref().reject(|at| **at != name) {
           Some(failed) => Err(io::Error::other(failed.clone())),
           None => HostWorkers.start(name, work),
         }
@@ -178,7 +180,7 @@ mod tests {
 
       fn join(&self, worker: Worker) -> Result<(), Failed> {
         worker.join()?;
-        self.joins.set(self.joins.get().saturating_add(1));
+        self.joins.set(self.joins.get().within_limits_add(1));
 
         match self.joins.get() {
           1 => Err(Failed),
@@ -199,7 +201,7 @@ mod tests {
       joins: Cell::new(0),
       fail_at: Some(String::from("partial-2")),
     };
-    let start = WorkQueue::start("partial", width.saturating_add(1), NonZeroU32::MIN, |()| {});
+    let start = WorkQueue::start("partial", width.within_limits_add(1), NonZeroU32::MIN, |()| {});
 
     match start.run(&mut partial) {
       Err(fault) => assert_eq!(fault.to_string(), "partial-2"),

@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimits;
 use crate::explicit_answers::Alternatives;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
@@ -126,7 +127,9 @@ impl<const KEY_BITS: u64, const VALUE_BITS: u64, const CACHE_SIZE: usize, T: Ato
     const {
       assert!(CACHE_SIZE.is_power_of_two());
       assert!(KEY_BITS >= Self::CACHE_BITS);
-      assert!(KEY_BITS.saturating_add(VALUE_BITS) <= Self::CACHE_BITS.saturating_add(T::BITS));
+      let Ok(required) = WithinLimits(KEY_BITS).add(VALUE_BITS);
+      let Ok(available) = WithinLimits(Self::CACHE_BITS).add(T::BITS);
+      assert!(required <= available);
     }
 
     Ok(Self {

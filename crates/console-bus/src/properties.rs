@@ -22,6 +22,7 @@
 //! changed, rather than saying the signal itself: a service usually has
 //! something to do about a write before anybody should hear about it.
 
+use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 
@@ -239,10 +240,10 @@ fn get_all(message: &Message, properties: &Properties) -> Result<Response, Never
 
   let listed: Vec<Value> = named
     .values()
-    .filter(|property| {
+    .reject(|property| {
       let Ok(may) = readable(property.declared.access);
 
-      may == May::Yes
+      may != May::Yes
     })
     .map(|property| {
       let Ok(value) = wrapped(property);
@@ -520,7 +521,7 @@ mod tests {
     };
     let names: Vec<&str> = listed
       .iter()
-      .filter_map(|entry| {
+      .flat_map(|entry| {
         let Ok(pair) = entry.pair();
 
         pair.and_then(|(name, _)| {

@@ -1,5 +1,7 @@
 //! Boots Console with an xHCI keyboard and types through the guest's USB path.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
@@ -8,7 +10,7 @@ use console_core_number_conversion::index;
 use console_core_processes::pipe::LocalPipes;
 use console_core_processes::pipe::{TimedPipe, TimedReadPipe};
 use console_core_time::Duration;
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_waiting::clock::{Clock, LiveClock};
 use console_waiting::{Schedule, until_some_handed_result};
 use serde_json::{Value, json, value::RawValue};
@@ -123,7 +125,7 @@ impl Monitor {
       match new_bytes.iter().position(|&byte| byte == b'\n') {
         Some(newline) => {
           let newline_offset = u32::try_from(newline)?;
-          let ending = scanned.saturating_add(newline_offset).saturating_add(1);
+          let ending = scanned.within_limits_add(newline_offset).within_limits_add(1);
           let Ok(end) = index(ending);
           let line = self.received.drain(..end).collect();
           return Ok(line);
@@ -133,7 +135,7 @@ impl Monitor {
 
       let total = u32::try_from(self.received.len())?;
       scanned = total;
-      let remaining = MAX_QMP_LINE_BYTES.saturating_sub(total).min(4096);
+      let remaining = MAX_QMP_LINE_BYTES.within_limits_subtract(total).min(4096);
 
       match remaining {
         0 => break,
@@ -265,14 +267,14 @@ fn serial_occurrences(serial: &Path, expected: &[u8]) -> Result<u32, Failure> {
   };
   let seen = bytes
     .split(|&byte| byte == b'\n')
-    .filter(|line| {
+    .reject(|line| {
       let without_cr = match line.strip_suffix(b"\r") {
         Some(stripped) => stripped,
         None => line,
       };
-      without_cr == expected
+      without_cr != expected
     })
-    .fold(0_u32, |count, _| count.saturating_add(1));
+    .fold(0_u32, |count, _| count.within_limits_add(1));
 
   Ok(seen)
 }
@@ -775,7 +777,7 @@ fn run(esp: &Path, work: &Path, check: Check) -> Result<(), Failure> {
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
-  let mut guest = console_operating_system_linux::Effect::run(alongside(), &mut command)
+  let mut guest = console_operating_system::Effect::run(alongside(), &mut command)
     .map_err(|fault| format!("could not start QEMU: {fault}"))?;
 
   let serial = work.join("serial.log");

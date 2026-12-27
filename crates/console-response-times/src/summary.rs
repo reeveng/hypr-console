@@ -11,6 +11,7 @@
 //! them to take it from, because a tenth of nine is the same lie one place
 //! further along.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, toward_zero_u32};
 use console_core_time::Duration;
@@ -59,7 +60,7 @@ pub fn at_share(sorted: &[Duration], share: Quantile) -> Result<Duration, Never>
   let Ok(many) = sorted.len().float();
   let Ok(rank) = toward_zero_u32((share.0 * many).ceil().max(1.0));
   let Ok(listed) = fitted::<_, u32>(sorted.len());
-  let Ok(at) = index(rank.min(listed).saturating_sub(1));
+  let Ok(at) = index(rank.min(listed).within_limits_subtract(1));
 
   Ok(match sorted.get(at).copied() {
     Some(took) => took,
@@ -203,6 +204,7 @@ pub fn summarize(about: &About) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use super::*;
   use crate::line::UptimeSeconds;
   use std::error::Error;
@@ -349,7 +351,7 @@ mod tests {
 
     for busy in entries
       .iter_mut()
-      .filter(|entry| entry.waited == Duration::from_millis(1007))
+      .reject(|entry| entry.waited != Duration::from_millis(1007))
     {
       busy.load = LoadAverage(5.2);
     }
@@ -382,7 +384,7 @@ mod tests {
 
     for list in entries
       .iter_mut()
-      .filter(|entry| entry.waited == Duration::from_millis(900))
+      .reject(|entry| entry.waited != Duration::from_millis(900))
     {
       list.what = "list".to_string();
     }

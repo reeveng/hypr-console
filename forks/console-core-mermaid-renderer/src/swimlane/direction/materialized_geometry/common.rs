@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use crate::Result;
 pub(super) use crate::model::LayoutPoint;
 pub(super) use crate::swimlane::direction::geometry::{
@@ -45,8 +47,8 @@ pub(super) fn crossing_count_between_segments(
         .map(|first_segment| {
             second
                 .iter()
-                .filter(|second_segment| {
-                    orthogonal_segments_strictly_cross(
+                .reject(|second_segment| {
+                    !orthogonal_segments_strictly_cross(
                         &first_segment.a,
                         &first_segment.b,
                         &second_segment.a,
@@ -168,7 +170,7 @@ pub(super) fn push_orthogonal_candidate(
 ) {
     let candidate = simplify_polyline(&dedupe_consecutive_points(&points, EPSILON));
 
-    if segments_for(&candidate).len() == candidate.len().saturating_sub(1) {
+    if segments_for(&candidate).len() == candidate.len().within_limits_subtract(1) {
         candidates.push(candidate);
     }
 }
@@ -190,6 +192,6 @@ pub(super) fn dedupe_candidate_paths(
     candidates
         .into_iter()
         .map(|candidate| dedupe_consecutive_points(&candidate, EPSILON))
-        .filter(|candidate| candidate.len() >= 2 && seen.insert(candidate_key(candidate)))
+        .reject(|candidate| !(candidate.len() >= 2) || !seen.insert(candidate_key(candidate)))
         .collect()
 }

@@ -3,6 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_color::{
   Oklch,
   palette::{self, Wearing},
@@ -10,6 +13,7 @@ use console_core_color::{
 use console_core_fonts::{Font, TextStyle, Weight};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_highlight::{Actions, Heading, Press, Resolution, under};
+use console_core_iteration::RejectSome;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_web_engine::DownloadState;
@@ -34,18 +38,26 @@ use crate::settings::{self, Alignment, Settings, label_at};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Control {
-  Back,
-  Forward,
-  Reload,
+  Button(Button),
   Address,
-  Settings,
   Close,
-  Tab(u32),
-  PreviousTab,
-  NextTab,
-  NewTab,
-  CloseTab,
+  Tab(TabButton),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Button {
+  Arrow(Direction),
+  Reload,
+  Settings,
   Downloads,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabButton {
+  Select(u32),
+  Step(Direction),
+  New,
+  Close,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,15 +67,14 @@ enum HoverTarget {
 }
 
 const CONTROLS: [Control; 6] = [
-  Control::Back,
-  Control::Forward,
-  Control::Reload,
+  Control::Button(Button::Arrow(Direction::Previous)),
+  Control::Button(Button::Arrow(Direction::Next)),
+  Control::Button(Button::Reload),
   Control::Address,
-  Control::Settings,
+  Control::Button(Button::Settings),
   Control::Close,
 ];
 const ADDRESS: u32 = 3;
-const SETTINGS: u32 = 4;
 const CORNER_RADIUS: u32 = 5;
 const TAB_TOP: i32 = strip::WINDOW_TOP;
 const ADDRESS_TOP: i32 = strip::CONTENT_TOP;
@@ -76,33 +87,70 @@ pub(crate) const SHIFT: u32 = 2;
 const ALT: u32 = 4;
 pub(crate) const CONTROL_SHIFT: u32 = CONTROL | SHIFT;
 
+pub(crate) fn modifiers(press: KeyPress) -> Result<u32, Never> {
+  const XKB_SHIFT: u32 = 1;
+  const XKB_ALT: u32 = 1 << 3;
+  const XKB_SUPER: u32 = 1 << 6;
+  let control = u32::from(press.modifiers & KeyPress::CONTROL != 0);
+  let shift = (press.modifiers & XKB_SHIFT).wrapping_shl(1);
+  let alt = (press.modifiers & XKB_ALT).wrapping_shr(1);
+  let super_key = (press.modifiers & XKB_SUPER).wrapping_shr(3);
+
+  Ok(control | shift | alt | super_key)
+}
+
 pub(crate) fn edit_press(key: Keysym, mods: u32) -> Result<KeyPress, Never> {
-  let modifiers = u32::from(mods & CONTROL != 0).saturating_mul(KeyPress::CONTROL);
+  let modifiers = u32::from(mods & CONTROL != 0).within_limits_multiply(KeyPress::CONTROL);
 
   KeyPress::with_modifiers(key, modifiers)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewTab {
+  Inherit,
+  Private,
+}
+
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub enum Action {
+pub(crate) enum Action {
   Pass,
   Handled,
-  Compose,
-  Back,
-  Forward,
-  Reload,
-  Stop,
+  Window(WindowCommand),
+  Page(Navigation),
+  View(PageTool),
+  Edit(Edit),
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) enum WindowCommand {
   Close,
   CloseTab,
-  NewTab,
-  Downloads,
+  NewTab(NewTab),
   SelectTab(u32),
   CycleTab(Direction),
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) enum Navigation {
+  History(Direction),
+  Reload,
+  Stop,
+  Open(String),
+  Switch(Renderer),
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) enum PageTool {
+  Downloads,
   Reader(Mode),
   PageView,
   ReaderText(TextSize),
   SettingsChanged,
-  Open(String),
-  Switch(Renderer),
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) enum Edit {
+  Compose,
   FocusPage,
   Copy(String),
   Paste,
@@ -138,6 +186,15 @@ pub(crate) enum ButtonAvailability {
 pub(crate) enum ToolbarChange {
   Unchanged,
   Different,
+}
+
+impl Direction {
+  fn step(self) -> Result<i32, Never> {
+    Ok(match self {
+      Self::Previous => -1,
+      Self::Next => 1,
+    })
+  }
 }
 
 impl From<bool> for ToolbarChange {
@@ -199,7 +256,7 @@ pub(crate) enum EntryMode {
 pub struct Toolbar {
   palette: Wearing,
   font: Font,
-  renderers: &'static [Renderer],
+  renderers: Vec<Renderer>,
   address: TextField,
   pub(crate) edit_menu: menu::Menu,
   preedit: Option<Composition>,
@@ -221,7 +278,7 @@ pub struct Toolbar {
 }
 
 impl Toolbar {
-  pub fn with_renderers(renderers: &'static [Renderer]) -> Result<Self, palette::PaletteError> {
+  pub fn with_renderers(renderers: &[Renderer]) -> Result<Self, palette::PaletteError> {
     let wearing = theme::LocalPalette::run(theme::current())?;
     let Ok(toolbar) = Self::with_palette(renderers, wearing);
 
@@ -230,7 +287,7 @@ impl Toolbar {
 
   #[must_use]
   pub(crate) fn with_palette(
-    renderers: &'static [Renderer],
+    renderers: &[Renderer],
     wearing: Wearing,
   ) -> core::result::Result<Self, console_core_never::Never> {
     let Ok(font) = TextStyle::Footnote.font();
@@ -242,7 +299,7 @@ impl Toolbar {
     Ok(Self {
       palette: wearing,
       font,
-      renderers,
+      renderers: renderers.to_vec(),
       address: TextField::default(),
       edit_menu: menu::Menu::default(),
       preedit: None,
@@ -316,19 +373,23 @@ impl Toolbar {
     notice: Option<(DownloadState, &str)>,
   ) -> core::result::Result<ToolbarChange, console_core_never::Never> {
     let state = notice.map(|(state, _)| state);
-    let label = match notice {
-      Some((DownloadState::Started, name)) => format!("Downloading {name}"),
-      Some((DownloadState::Saved, name)) => format!("Saved {name}"),
-      Some((DownloadState::Failed, "")) => "Downloads unavailable".to_owned(),
-      Some((DownloadState::Failed, name)) => format!("Couldn’t save {name}"),
-      None => "Downloads".to_owned(),
-    };
+    let Ok(label) = Self::notice_label(notice);
     let change =
       ToolbarChange::from(self.download_status != state || self.download_tooltip != label);
     self.download_status = state;
     self.download_tooltip = label;
 
     Ok(change)
+  }
+
+  fn notice_label(notice: Option<(DownloadState, &str)>) -> Result<String, Never> {
+    Ok(match notice {
+      Some((DownloadState::Started, name)) => format!("Downloading {name}"),
+      Some((DownloadState::Saved, name)) => format!("Saved {name}"),
+      Some((DownloadState::Failed, "")) => "Downloads unavailable".to_owned(),
+      Some((DownloadState::Failed, name)) => format!("Couldn’t save {name}"),
+      None => "Downloads".to_owned(),
+    })
   }
 
   pub(crate) fn downloads_open(&mut self, open: DownloadsPanel) -> Result<(), Never> {
@@ -474,34 +535,26 @@ impl Toolbar {
       settings::Visibility::Hidden => {}
     }
 
+    self.chrome_target(point)
+  }
+
+  fn chrome_target(&self, point: Point<i32>) -> Result<Option<HoverTarget>, Never> {
     let Ok(tab) = under(point, &self.tab_layout);
-    let (frames, controls, index) = match tab {
-      Some(index) => (
-        self.tab_layout.as_slice(),
-        self.tab_controls.as_slice(),
-        Some(index),
-      ),
+    let (targets, index) = match tab {
+      Some(index) => (self.tab_controls.as_slice(), Some(index)),
       None => {
         let Ok(index) = under(point, &self.layout);
 
-        (self.layout.as_slice(), CONTROLS.as_slice(), index)
+        (CONTROLS.as_slice(), index)
       }
     };
-    let target = index.and_then(|number| {
+    Ok(index.and_then(|number| {
       let Ok(position) = console_core_number_conversion::index(number);
-
-      controls
-        .get(position)
-        .copied()
-        .zip(frames.get(position).copied())
-    });
-
-    Ok(match (target, self.status.back, self.status.forward) {
-      (Some((Control::Back, _)), ButtonAvailability::Disabled, _)
-      | (Some((Control::Forward, _)), _, ButtonAvailability::Disabled)
-      | (None, _, _) => None,
-      (Some((control, area)), _, _) => Some(HoverTarget::Chrome(control, area)),
-    })
+      let control = targets.get(position).copied()?;
+      let Ok(availability) = self.availability(control);
+      let Ok(area) = self.at(control);
+      (availability == ButtonAvailability::Enabled).then_some(HoverTarget::Chrome(control, area))
+    }))
   }
 
   pub(crate) fn pointer_cursor(&self) -> Result<PointerCursor, Never> {
@@ -516,27 +569,22 @@ impl Toolbar {
 
   pub fn paint_settings(&mut self, pixels: &mut [u8], frame: Frame) -> Result<(), Never> {
     match self.edit_menu.is_open() {
-      Ok(Some(())) => {
-        let mut shapes = Vec::new();
-        let Ok(()) = self.edit_menu.paint(&mut shapes, &self.palette);
-
-        match painting::over(pixels, frame, &shapes) {
-          Ok(()) => {}
-          Err(fault) => console_core_logging::error!("could not paint edit menu: {fault}"),
-        }
-
-        return Ok(());
-      }
+      Ok(Some(())) => return self.paint_edit_menu(pixels, frame),
       Ok(None) => {}
     }
 
     match self.settings.paint(
       pixels,
       frame,
-      &self.palette,
-      &self.font,
-      &self.status,
-      (self.renderers, self.pointer),
+      settings::Style {
+        palette: &self.palette,
+        font: &self.font,
+      },
+      settings::MenuState {
+        status: &self.status,
+        renderers: &self.renderers,
+        pointer: self.pointer,
+      },
     ) {
       Ok(()) => {}
       Err(fault) => console_core_logging::error!("could not paint browser settings: {fault}"),
@@ -545,86 +593,106 @@ impl Toolbar {
     Ok(())
   }
 
-  fn at(&self, control: Control) -> Result<Rectangle<i32>, Never> {
-    let [back, forward, reload, address, settings, close] = self.layout;
+  fn paint_edit_menu(&self, pixels: &mut [u8], frame: Frame) -> Result<(), Never> {
+    let mut shapes = Vec::new();
+    let Ok(()) = self.edit_menu.paint(&mut shapes, &self.palette);
 
-    Ok(match (control, self.tab_controls.last()) {
-      (Control::Back, _) => back,
-      (Control::Forward, _) => forward,
-      (Control::Reload, _) => reload,
-      (Control::Address, _) => address,
-      (Control::Settings, _) => settings,
-      (Control::Close, _) => close,
-      (Control::Downloads, Some(Control::Downloads)) => match self.tab_layout.last().copied() {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => {
-          let Ok(explicit_value) = tab_button(TabPlacement { x: 0, width: 0 });
-          explicit_value
-        }
-      },
-      (
-        Control::Tab(_)
-        | Control::PreviousTab
-        | Control::NextTab
-        | Control::NewTab
-        | Control::CloseTab
-        | Control::Downloads,
-        _,
-      ) => {
-        let Ok(explicit_value) = tab_button(TabPlacement { x: 0, width: 0 });
-        explicit_value
-      }
+    match painting::over(pixels, frame, &shapes) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::error!("could not paint edit menu: {fault}"),
+    }
+
+    Ok(())
+  }
+
+  fn at(&self, control: Control) -> Result<Rectangle<i32>, Never> {
+    let found = CONTROLS
+      .iter()
+      .zip(&self.layout)
+      .chain(self.tab_controls.iter().zip(&self.tab_layout))
+      .find_map(|(target, frame)| (*target == control).then_some(*frame));
+
+    match found {
+      Some(frame) => Ok(frame),
+      None => tab_button(TabPlacement { x: 0, width: 0 }),
+    }
+  }
+
+  fn availability(&self, control: Control) -> Result<ButtonAvailability, Never> {
+    Ok(match control {
+      Control::Button(Button::Arrow(Direction::Previous)) => self.status.back,
+      Control::Button(Button::Arrow(Direction::Next)) => self.status.forward,
+      Control::Button(Button::Reload | Button::Settings | Button::Downloads)
+      | Control::Address
+      | Control::Close
+      | Control::Tab(_) => ButtonAvailability::Enabled,
     })
   }
 
   fn activate(&mut self, control: Control) -> Result<Action, Never> {
-    Ok(match control {
-      Control::Back => match self.status.back {
-        ButtonAvailability::Enabled => Action::Back,
-        ButtonAvailability::Disabled => Action::Handled,
-      },
-      Control::Forward => match self.status.forward {
-        ButtonAvailability::Enabled => Action::Forward,
-        ButtonAvailability::Disabled => Action::Handled,
-      },
-      Control::Reload => match self.status.loading {
-        PageLoad::Loading => Action::Stop,
-        PageLoad::Ready => Action::Reload,
-      },
-      Control::Close => Action::Close,
-      Control::Settings => {
-        let Ok(()) = self.settings.open();
-        Action::SettingsChanged
-      }
-      Control::Tab(id) => Action::SelectTab(id),
-      Control::PreviousTab => {
-        let Ok(action) = self.step_tab(-1);
-        action
-      }
-      Control::NextTab => {
-        let Ok(action) = self.step_tab(1);
-        action
-      }
-      Control::NewTab => {
-        let Ok(count) = self.tab_count();
+    match control {
+      Control::Button(button) => self.button_action(button),
+      Control::Address => self.address_action(),
+      Control::Close => Ok(Action::Window(WindowCommand::Close)),
+      Control::Tab(button) => self.tab_action(button),
+    }
+  }
 
-        match count.cmp(&MAX_TABS) {
-          std::cmp::Ordering::Less => Action::NewTab,
-          std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Action::Handled,
-        }
+  fn button_action(&mut self, button: Button) -> Result<Action, Never> {
+    let Ok(availability) = self.availability(Control::Button(button));
+
+    Ok(match (button, availability) {
+      (Button::Arrow(_), ButtonAvailability::Disabled) => Action::Handled,
+      (Button::Arrow(direction), ButtonAvailability::Enabled) => {
+        Action::Page(Navigation::History(direction))
       }
-      Control::CloseTab => Action::CloseTab,
-      Control::Downloads => Action::Downloads,
-      Control::Address => match self.editing {
-        Editing::Draft | Editing::Selected => {
-          let Ok(address) = self.address.text();
-          Action::Open(address.to_owned())
-        }
-        Editing::Inactive => {
-          let Ok(()) = self.edit();
-          Action::Handled
-        }
-      },
+      (Button::Reload, _) => {
+        let Ok(navigation) = Self::reload_action(self.status.loading);
+        Action::Page(navigation)
+      }
+      (Button::Settings, _) => {
+        let Ok(()) = self.settings.open();
+        Action::View(PageTool::SettingsChanged)
+      }
+      (Button::Downloads, _) => Action::View(PageTool::Downloads),
+    })
+  }
+
+  fn reload_action(loading: PageLoad) -> Result<Navigation, Never> {
+    Ok(match loading {
+      PageLoad::Loading => Navigation::Stop,
+      PageLoad::Ready => Navigation::Reload,
+    })
+  }
+
+  fn tab_action(&self, button: TabButton) -> Result<Action, Never> {
+    match button {
+      TabButton::Select(id) => Ok(Action::Window(WindowCommand::SelectTab(id))),
+      TabButton::Step(direction) => self.step_tab(direction),
+      TabButton::New => self.new_tab(),
+      TabButton::Close => Ok(Action::Window(WindowCommand::CloseTab)),
+    }
+  }
+
+  fn new_tab(&self) -> Result<Action, Never> {
+    let Ok(count) = self.tab_count();
+
+    Ok(match count.cmp(&MAX_TABS) {
+      std::cmp::Ordering::Less => Action::Window(WindowCommand::NewTab(NewTab::Inherit)),
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Action::Handled,
+    })
+  }
+
+  fn address_action(&mut self) -> Result<Action, Never> {
+    Ok(match self.editing {
+      Editing::Draft | Editing::Selected => {
+        let Ok(address) = self.address.text();
+        Action::Page(Navigation::Open(address.to_owned()))
+      }
+      Editing::Inactive => {
+        let Ok(()) = self.edit();
+        Action::Handled
+      }
     })
   }
 
@@ -638,6 +706,10 @@ impl Toolbar {
       Ok(settings::Visibility::Hidden) => {}
     }
 
+    self.tap_control(at, committed)
+  }
+
+  fn tap_control(&mut self, at: Point<i32>, committed: &str) -> Result<Action, Never> {
     let press = Press::Tap(at);
     let Ok(resolved) = self.resolve(press);
     let (target, action) = match resolved {
@@ -695,10 +767,7 @@ impl Toolbar {
   }
 
   pub(crate) fn text_input(&mut self, change: TextInputChange) -> Result<(), Never> {
-    let committed = match change.commit.as_deref() {
-      Some(committed) => committed,
-      None => "",
-    };
+    let committed = change.commit.as_deref().map_or("", core::convert::identity);
 
     match (self.editing, committed) {
       (Editing::Inactive, _) => return Ok(()),
@@ -761,98 +830,114 @@ impl Toolbar {
 
     Ok(match (self.focus, self.editing, settings, motion) {
       (Some(_), Editing::Inactive, settings::Visibility::Hidden, Some(TabMotion::Next)) => {
-        Some(Action::CycleTab(Direction::Next))
+        Some(Action::Window(WindowCommand::CycleTab(Direction::Next)))
       }
       (
         Some(_),
         Editing::Inactive,
         settings::Visibility::Hidden,
         Some(TabMotion::Previous(_)),
-      ) => Some(Action::CycleTab(Direction::Previous)),
+      ) => Some(Action::Window(WindowCommand::CycleTab(Direction::Previous))),
       _ => None,
     })
   }
 
   pub fn key(&mut self, key: Keysym, mods: u32, committed: &str) -> Result<Action, Never> {
-    match (mods, key) {
-      (CONTROL, Keysym::j) => return Ok(Action::Downloads),
-      _ => {}
-    }
+    let Ok(settings) = self.settings.visibility();
 
-    match self.settings.visibility() {
-      Ok(settings::Visibility::Visible) => {
-        let Ok(own_key) = self.settings.key(key, mods, &self.status);
-
-        return Ok(own_key);
+    match (mods, key, settings) {
+      (CONTROL, Keysym::j, _) => Ok(Action::View(PageTool::Downloads)),
+      (CONTROL_SHIFT, Keysym::p | Keysym::P, _) => {
+        let Ok(()) = self.dismiss_settings();
+        Ok(Action::Window(WindowCommand::NewTab(NewTab::Private)))
       }
-      Ok(settings::Visibility::Hidden) => {}
+      (_, _, settings::Visibility::Visible) => self.settings.key(key, mods, &self.status),
+      (_, _, settings::Visibility::Hidden) => self.shortcut(key, mods, committed),
     }
+  }
 
+  fn shortcut(&mut self, key: Keysym, mods: u32, committed: &str) -> Result<Action, Never> {
     match (mods, key) {
-      (0, Keysym::F6 | Keysym::F18 | Keysym::XF86Launch9) => {
-        return Ok(match FocusMark::from(self.focus.is_some()) {
-          FocusMark::Focused => {
-            let Ok(()) = self.blur(committed);
-
-            Action::FocusPage
-          }
-          FocusMark::Passive => {
-            let Ok(()) = self.focus();
-
-            Action::Handled
-          }
-        });
-      }
+      (0, Keysym::F6 | Keysym::F18 | Keysym::XF86Launch9) => self.toggle_focus(committed),
       (CONTROL, Keysym::l) => {
         let Ok(()) = self.edit();
-
-        return Ok(Action::Handled);
+        Ok(Action::Handled)
       }
-      (CONTROL, Keysym::r) => return Ok(Action::Reload),
-      (CONTROL, Keysym::w) => return Ok(Action::CloseTab),
-      (CONTROL, Keysym::t) => return Ok(Action::NewTab),
-      (CONTROL, Keysym::Tab) => return Ok(Action::CycleTab(Direction::Next)),
+      (ALT, Keysym::Left) => Ok(Action::Page(Navigation::History(Direction::Previous))),
+      (ALT, Keysym::Right) => Ok(Action::Page(Navigation::History(Direction::Next))),
+      _ => self.tab_key(key, mods, committed),
+    }
+  }
+
+  fn tab_key(&mut self, key: Keysym, mods: u32, committed: &str) -> Result<Action, Never> {
+    match (mods, key) {
+      (CONTROL, Keysym::w) => Ok(Action::Window(WindowCommand::CloseTab)),
+      (CONTROL, Keysym::t) => self.new_tab(),
+      (CONTROL, Keysym::Tab) => Ok(Action::Window(WindowCommand::CycleTab(Direction::Next))),
       (CONTROL_SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab) => {
-        return Ok(Action::CycleTab(Direction::Previous));
+        Ok(Action::Window(WindowCommand::CycleTab(Direction::Previous)))
       }
-      (ALT, Keysym::Left) => return Ok(Action::Back),
-      (ALT, Keysym::Right) => return Ok(Action::Forward),
-      _ => {}
+      _ => self.focused_key(key, mods, committed),
     }
+  }
 
-    match FocusMark::from(self.focus.is_some()) {
-      FocusMark::Focused => {}
-      FocusMark::Passive => return Ok(Action::Pass),
-    }
-
-    let draft = self.editing != Editing::Inactive;
-
-    match (key, draft, mods & SHIFT != 0) {
-      (Keysym::Escape, _, _) => {
+  fn toggle_focus(&mut self, committed: &str) -> Result<Action, Never> {
+    Ok(match FocusMark::from(self.focus.is_some()) {
+      FocusMark::Focused => {
         let Ok(()) = self.blur(committed);
-
-        Ok(Action::FocusPage)
+        Action::Edit(Edit::FocusPage)
       }
-      (Keysym::Page_Up, _, _) => self.step_tab(-1),
-      (Keysym::Page_Down, _, _) => self.step_tab(1),
-      (Keysym::Left, false, _) => self.move_focus(Heading::Left, committed),
-      (Keysym::Right, false, _) => self.move_focus(Heading::Right, committed),
-      (Keysym::Up, false, _) => self.move_focus(Heading::Up, committed),
-      (Keysym::Down, false, _) => self.move_focus(Heading::Down, committed),
-      (Keysym::ISO_Left_Tab, _, _) | (Keysym::Tab, _, true) => {
+      FocusMark::Passive => {
+        let Ok(()) = self.focus();
+        Action::Handled
+      }
+    })
+  }
+
+  fn focused_key(&mut self, key: Keysym, mods: u32, committed: &str) -> Result<Action, Never> {
+    match (mods, self.focus, key) {
+      (CONTROL, _, Keysym::r) => Ok(Action::Page(Navigation::Reload)),
+      (_, None, _) => Ok(Action::Pass),
+      (_, Some(_), Keysym::Escape) => self.toggle_focus(committed),
+      (_, Some(_), Keysym::Return | Keysym::KP_Enter) => self.select(),
+      (_, Some(_), _) => self.focus_navigation(key, mods, committed),
+    }
+  }
+
+  fn focus_navigation(
+    &mut self,
+    key: Keysym,
+    mods: u32,
+    committed: &str,
+  ) -> Result<Action, Never> {
+    match (key, mods & SHIFT) {
+      (Keysym::Page_Up, _) => self.step_tab(Direction::Previous),
+      (Keysym::Page_Down, _) => self.step_tab(Direction::Next),
+      (Keysym::ISO_Left_Tab, _) | (Keysym::Tab, SHIFT) => {
         self.move_focus(Heading::Previous, committed)
       }
-      (Keysym::Tab, _, false) => self.move_focus(Heading::Next, committed),
-      (Keysym::Return | Keysym::KP_Enter, _, _) | (Keysym::space, false, _) => {
-        let Ok(selected) = self.resolve(Press::Select);
+      (Keysym::Tab, _) => self.move_focus(Heading::Next, committed),
+      _ => self.field_key(key, mods, committed),
+    }
+  }
 
-        match selected {
-          Resolution::Activate { action, .. } => self.activate(action),
-          Resolution::Focus(_) | Resolution::Pass => Ok(Action::Pass),
-        }
-      }
-      (_, true, _) => self.edit_key(key, mods),
-      (_, false, _) => Ok(Action::Handled),
+  fn field_key(&mut self, key: Keysym, mods: u32, committed: &str) -> Result<Action, Never> {
+    let Ok(arrow) = settings::arrow(key);
+
+    match (self.editing, key, arrow) {
+      (Editing::Draft | Editing::Selected, _, _) => self.edit_key(key, mods),
+      (Editing::Inactive, Keysym::space, _) => self.select(),
+      (Editing::Inactive, _, Some(heading)) => self.move_focus(heading, committed),
+      (Editing::Inactive, _, None) => Ok(Action::Handled),
+    }
+  }
+
+  fn select(&mut self) -> Result<Action, Never> {
+    let Ok(selected) = self.resolve(Press::Select);
+
+    match selected {
+      Resolution::Activate { action, .. } => self.activate(action),
+      Resolution::Focus(_) | Resolution::Pass => Ok(Action::Pass),
     }
   }
 
@@ -871,7 +956,7 @@ impl Toolbar {
       ) => {
         let Ok(()) = self.blur(committed);
 
-        Action::FocusPage
+        Action::Edit(Edit::FocusPage)
       }
       _ => Action::Handled,
     })
@@ -879,15 +964,11 @@ impl Toolbar {
 
   fn edit_key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
     self.preedit = None;
-    Ok(match (mods, key, self.editing) {
-      (CONTROL, Keysym::a | Keysym::c | Keysym::x | Keysym::v | Keysym::z | Keysym::y, _) => {
-        let Ok(press) = edit_press(key, mods);
-        let Ok(shortcut) = menu::Effect::shortcut(press);
-        return match shortcut {
-          Some(effect) => self.menu_action(effect),
-          None => Ok(Action::Handled),
-        };
-      }
+    let Ok(press) = edit_press(key, mods);
+    let Ok(shortcut) = menu::Effect::shortcut(press);
+
+    match (mods, key, shortcut) {
+      (CONTROL, _, Some(effect)) => self.menu_action(effect),
       (
         0 | SHIFT,
         Keysym::Left
@@ -899,14 +980,13 @@ impl Toolbar {
         _,
       )
       | (CONTROL | CONTROL_SHIFT, Keysym::BackSpace, _) => {
-        let Ok(press) = edit_press(key, mods);
         let Ok(_) = self.address.typed_press(press);
         self.editing = Editing::Draft;
-        Action::Handled
+        Ok(Action::Handled)
       }
-      (0 | SHIFT, _, _) => Action::Compose,
-      _ => Action::Handled,
-    })
+      (0 | SHIFT, _, _) => Ok(Action::Edit(Edit::Compose)),
+      _ => Ok(Action::Handled),
+    }
   }
 
   pub fn paint(&mut self, pixels: &mut [u8], frame: Frame) -> Result<(), painting::Cannot> {
@@ -921,17 +1001,17 @@ impl Toolbar {
     let Ok(ground) = theme::Surface::Window.color(&self.palette);
     let Ok(backdrop) = panel(bounds, 0, ground, Edge::None);
     let mut shapes = vec![backdrop];
-    let Ok(()) = self.paint_button(&mut shapes, Control::Back, self.status.back);
-    let Ok(()) = self.paint_button(&mut shapes, Control::Forward, self.status.forward);
-    let Ok(()) = self.paint_button(&mut shapes, Control::Reload, ButtonAvailability::Enabled);
+    let Ok(()) = self.paint_button(&mut shapes, Button::Arrow(Direction::Previous));
+    let Ok(()) = self.paint_button(&mut shapes, Button::Arrow(Direction::Next));
+    let Ok(()) = self.paint_button(&mut shapes, Button::Reload);
     let Ok(close) = self.at(Control::Close);
-    let close_state = match CloseTabControl::from(self.focus == Some(5)) {
-      CloseTabControl::Focused => strip::Control::Focused,
-      CloseTabControl::Ready => strip::Control::Ready,
+    let close_state = match self.focus {
+      Some(5) => strip::Control::Focused,
+      Some(_) | None => strip::Control::Ready,
     };
     let Ok(()) =
       strip::paint_control(&mut shapes, close, marks::SHUT, close_state, &self.palette);
-    let Ok(()) = self.paint_button(&mut shapes, Control::Settings, ButtonAvailability::Enabled);
+    let Ok(()) = self.paint_button(&mut shapes, Button::Settings);
     let Ok(()) = self.paint_tabs(&mut shapes, width);
     let Ok(()) = self.paint_address(&mut shapes);
     let Ok(()) = self.paint_hover(&mut shapes);
@@ -942,7 +1022,7 @@ impl Toolbar {
         let progressed = frame
           .points
           .width
-          .saturating_mul(self.status.progress)
+          .within_limits_multiply(self.status.progress)
           .wrapping_div(1000);
         let Ok(wide) = positive(progressed);
 
@@ -951,7 +1031,7 @@ impl Toolbar {
             Rectangle {
               origin: Point {
                 x: 0,
-                y: height.saturating_sub(2),
+                y: height.within_limits_subtract(2),
               },
               size: Size {
                 width: wide,
@@ -981,36 +1061,39 @@ impl Toolbar {
     })
   }
 
-  fn paint_button(
-    &self,
-    shapes: &mut Vec<Shape>,
-    control: Control,
-    availability: ButtonAvailability,
-  ) -> Result<(), Never> {
-    let Ok(place) = self.at(control);
-    let focused = match (self.focus, control) {
-      (Some(0), Control::Back)
-      | (Some(1), Control::Forward)
-      | (Some(2), Control::Reload)
-      | (Some(SETTINGS), Control::Settings) => FocusMark::Focused,
-      (_, Control::Settings) => match self.settings.visibility() {
-        Ok(settings::Visibility::Visible) => FocusMark::Focused,
-        Ok(settings::Visibility::Hidden) => FocusMark::Passive,
-      },
-      (_, Control::Downloads) => {
-        let Ok(target) = fitted(
-          self
-            .tab_layout
-            .len()
-            .saturating_sub(1)
-            .saturating_add(CONTROLS.len()),
-        );
+  fn button_focus(&self, button: Button) -> Result<FocusMark, Never> {
+    let focused = self.focus.and_then(|number| {
+      let Ok(index) = console_core_number_conversion::index(number);
+      CONTROLS
+        .iter()
+        .chain(&self.tab_controls)
+        .nth(index)
+        .copied()
+    });
+    let Ok(visibility) = self.settings.visibility();
 
-        FocusMark::from(self.downloads_open == DownloadsPanel::Open || self.focus == Some(target))
+    Ok(match (button, visibility, self.downloads_open) {
+      (Button::Settings, settings::Visibility::Visible, _)
+      | (Button::Downloads, _, DownloadsPanel::Open) => FocusMark::Focused,
+      _ => FocusMark::from(focused == Some(Control::Button(button))),
+    })
+  }
+
+  fn button_ink(&self, button: Button) -> Result<theme::Ink, Never> {
+    let Ok(availability) = self.availability(Control::Button(button));
+    Ok(match (button, self.download_status, availability) {
+      (Button::Downloads, Some(DownloadState::Started | DownloadState::Saved), _) => {
+        theme::Ink::Accent
       }
-      _ => FocusMark::Passive,
-    };
+      (Button::Downloads, Some(DownloadState::Failed), _) => theme::Ink::Error,
+      (_, _, ButtonAvailability::Enabled) => theme::Ink::Text,
+      (_, _, ButtonAvailability::Disabled) => theme::Ink::Disabled,
+    })
+  }
 
+  fn paint_button(&self, shapes: &mut Vec<Shape>, button: Button) -> Result<(), Never> {
+    let Ok(place) = self.at(Control::Button(button));
+    let Ok(focused) = self.button_focus(button);
     let Ok(highlight) = self.focus_edge(FocusMark::Focused);
 
     match focused {
@@ -1021,62 +1104,44 @@ impl Toolbar {
       FocusMark::Passive => {}
     }
 
-    let ink = match (control, availability, self.download_status) {
-      (Control::Downloads, _, Some(DownloadState::Started | DownloadState::Saved)) => {
-        theme::Ink::Accent
-      }
-      (Control::Downloads, _, Some(DownloadState::Failed)) => theme::Ink::Error,
-      (_, ButtonAvailability::Enabled, _) => theme::Ink::Text,
-      (_, ButtonAvailability::Disabled, _) => theme::Ink::Disabled,
-    };
+    let Ok(center) = place.center();
+    self.paint_glyph(shapes, button, center)
+  }
+
+  fn paint_glyph(
+    &self,
+    shapes: &mut Vec<Shape>,
+    button: Button,
+    Point { x, y }: Point<i32>,
+  ) -> Result<(), Never> {
+    let Ok(ink) = self.button_ink(button);
     let Ok(color) = ink.color(&self.palette);
-    let x = place
-      .origin
-      .x
-      .saturating_add(place.size.width.wrapping_div(2));
-    let y = place
-      .origin
-      .y
-      .saturating_add(place.size.height.wrapping_div(2));
     let stroke = |(ax, ay), (bx, by)| {
       Shape::Line(Line {
         from: Point {
-          x: x.saturating_add(ax),
-          y: y.saturating_add(ay),
+          x: x.within_limits_add(ax),
+          y: y.within_limits_add(ay),
         },
         to: Point {
-          x: x.saturating_add(bx),
-          y: y.saturating_add(by),
+          x: x.within_limits_add(bx),
+          y: y.within_limits_add(by),
         },
         width: 2,
         color,
       })
     };
 
-    match (control, self.status.loading) {
-      (Control::Back | Control::Forward, _) => {
-        let direction = match control {
-          Control::Back => -1,
-          Control::Forward
-          | Control::Reload
-          | Control::Address
-          | Control::Settings
-          | Control::Close
-          | Control::Tab(_)
-          | Control::PreviousTab
-          | Control::NextTab
-          | Control::NewTab
-          | Control::CloseTab
-          | Control::Downloads => 1,
-        };
-        let tip = (6i32.saturating_mul(direction), 0);
+    match (button, self.status.loading) {
+      (Button::Arrow(arrow), _) => {
+        let Ok(direction) = arrow.step();
+        let tip = (6i32.within_limits_multiply(direction), 0);
         shapes.extend([
-          stroke(((-6i32).saturating_mul(direction), 0), tip),
+          stroke(((-6i32).within_limits_multiply(direction), 0), tip),
           stroke((direction, -5), tip),
           stroke((direction, 5), tip),
         ]);
       }
-      (Control::Reload, PageLoad::Ready) => {
+      (Button::Reload, PageLoad::Ready) => {
         let mut font = self.font.clone();
         font.height = 20;
         let Ok(size) = measured("↻", &font);
@@ -1088,22 +1153,22 @@ impl Toolbar {
             "↻",
             &font,
             Point {
-              x: x.saturating_sub(wide.wrapping_div(2)),
-              y: y.saturating_sub(tall.wrapping_div(2)),
+              x: x.within_limits_subtract(wide.wrapping_div(2)),
+              y: y.within_limits_subtract(tall.wrapping_div(2)),
             },
-            size.width.saturating_add(2),
+            size.width.within_limits_add(2),
             color,
           );
           shapes.push(shape);
         }
       }
-      (Control::Reload, PageLoad::Loading) => {
+      (Button::Reload, PageLoad::Loading) => {
         shapes.extend([stroke((-5, -5), (5, 5)), stroke((-5, 5), (5, -5))]);
       }
-      (Control::Settings, _) => {
+      (Button::Settings, _) => {
         shapes.extend([-5, 0, 5].map(|row| stroke((-7, row), (7, row))));
       }
-      (Control::Downloads, _) => {
+      (Button::Downloads, _) => {
         let tip = (0, 3);
         shapes.extend([
           stroke((0, -8), tip),
@@ -1114,16 +1179,6 @@ impl Toolbar {
           stroke((7, 8), (7, 4)),
         ]);
       }
-      (
-        Control::Close
-        | Control::Address
-        | Control::Tab(_)
-        | Control::PreviousTab
-        | Control::NextTab
-        | Control::NewTab
-        | Control::CloseTab,
-        _,
-      ) => {}
     }
 
     Ok(())
@@ -1136,40 +1191,31 @@ impl Toolbar {
   ) -> core::result::Result<(), console_core_never::Never> {
     {
       let Ok(target) = self.hover_target();
-      let (control, label) = match target {
-        Some(HoverTarget::Chrome(Control::Settings, _)) => (Control::Settings, "Settings"),
-        Some(HoverTarget::Chrome(Control::Downloads, _)) => {
-          (Control::Downloads, self.download_tooltip.as_str())
+      let (button, label) = match target {
+        Some(HoverTarget::Chrome(Control::Button(Button::Settings), area)) => (area, "Settings"),
+        Some(HoverTarget::Chrome(Control::Button(Button::Downloads), area)) => {
+          (area, self.download_tooltip.as_str())
         }
         Some(HoverTarget::Chrome(
-          Control::Back
-          | Control::Forward
-          | Control::Reload
+          Control::Button(Button::Arrow(_) | Button::Reload)
           | Control::Address
           | Control::Close
-          | Control::Tab(_)
-          | Control::PreviousTab
-          | Control::NextTab
-          | Control::NewTab
-          | Control::CloseTab,
+          | Control::Tab(_),
           _,
         ))
         | Some(HoverTarget::Settings(_))
         | None => return Ok(()),
       };
 
-      let Ok(button) = self.at(control);
       let Ok(measured) = measured(label, &self.font);
-      let Ok(wide) = positive(measured.width.saturating_add(20));
+      let Ok(wide) = positive(measured.width.within_limits_add(20));
       let wide_2 = wide.clamp(84, 248).min(width.max(0));
-      let center = button
-        .origin
-        .x
-        .saturating_add(button.size.width.wrapping_div(2));
+      let Ok(center) = button.center();
       let x = center
-        .saturating_sub(wide_2.wrapping_div(2))
-        .clamp(0, width.saturating_sub(wide_2).max(0));
-      let y = button.origin.y.saturating_sub(29);
+        .x
+        .within_limits_subtract(wide_2.wrapping_div(2))
+        .clamp(0, width.within_limits_subtract(wide_2).max(0));
+      let y = button.origin.y.within_limits_subtract(29);
       let frame = Rectangle {
         origin: Point { x, y },
         size: Size {
@@ -1191,8 +1237,7 @@ impl Toolbar {
         shapes,
         frame,
         label,
-        &self.font,
-        self.palette.text,
+        (&self.font, self.palette.text),
         Alignment::Center,
       );
     };
@@ -1224,27 +1269,29 @@ impl Toolbar {
     )
   }
 
-  fn step_tab(&self, step: i32) -> Result<Action, Never> {
+  fn step_tab(&self, direction: Direction) -> Result<Action, Never> {
     let Ok(active) = self.current_tab();
     let current = match active {
       Some(index) => index,
       None => return Ok(Action::Handled),
     };
     let Ok(many) = fitted::<_, u32>(self.tabs.len());
+    let Ok(step) = direction.step();
     let Ok(next) = strip::along(many, strip::Stop::Tab(current), step);
-    let position = match next {
-      strip::Stop::Tab(index) => match index.cmp(&current) {
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => index,
-        std::cmp::Ordering::Equal => return Ok(Action::Handled),
-      },
-      strip::Stop::Outside => return Ok(Action::Handled),
-    };
-    let Ok(index) = console_core_number_conversion::index(position);
 
-    Ok(match self.tabs.get(index) {
-      Some(tab) => Action::SelectTab(tab.id),
-      None => Action::Handled,
-    })
+    match next {
+      strip::Stop::Tab(position) => self.select_tab(position),
+      strip::Stop::Outside => Ok(Action::Handled),
+    }
+  }
+
+  fn select_tab(&self, position: u32) -> Result<Action, Never> {
+    let Ok(index) = console_core_number_conversion::index(position);
+    let next = self.tabs.get(index).reject(|tab| tab.id == self.active_tab);
+
+    Ok(next.map_or(Action::Handled, |tab| {
+      Action::Window(WindowCommand::SelectTab(tab.id))
+    }))
   }
 
   fn paint_tabs(&mut self, shapes: &mut Vec<Shape>, width: i32) -> Result<(), Never> {
@@ -1271,7 +1318,7 @@ impl Toolbar {
       Some(index) => index,
       None => 0,
     };
-    let Ok(minimum) = fitted::<_, u32>(available.saturating_div(80).max(1));
+    let Ok(minimum) = fitted::<_, u32>(available.within_limits_divide(80).max(1));
     let window = Tabs {
       many,
       here,
@@ -1279,12 +1326,16 @@ impl Toolbar {
       fits: minimum,
     };
     let Ok(visible) = strip::visible_range(window);
-    let Ok(count) = fitted::<_, i32>(visible.end.saturating_sub(visible.start).max(1));
-    let column = available.saturating_div(count);
+    let Ok(count) = fitted::<_, i32>(visible.end.within_limits_subtract(visible.start).max(1));
+    let column = available.within_limits_divide(count);
     let Ok(()) = self.tab_arrow(
       shapes,
       focused,
-      (Control::PreviousTab, marks::BEFORE, BROWSER_MARGIN),
+      (
+        Control::Tab(TabButton::Step(Direction::Previous)),
+        marks::BEFORE,
+        BROWSER_MARGIN,
+      ),
       size,
     );
     let Ok(()) = self.paint_tab_labels(
@@ -1308,13 +1359,13 @@ impl Toolbar {
 
     let Ok(()) = self.place_downloads(right);
     let Ok(()) = self.retain_tab_focus(focused);
-    self.paint_button(shapes, Control::Downloads, ButtonAvailability::Enabled)
+    self.paint_button(shapes, Button::Downloads)
   }
 
   fn place_downloads(&mut self, right: i32) -> Result<(), Never> {
     let downloads = Rectangle {
       origin: Point {
-        x: right.saturating_sub(32),
+        x: right.within_limits_subtract(32),
         y: ADDRESS_TOP,
       },
       size: Size {
@@ -1322,9 +1373,14 @@ impl Toolbar {
         height: ADDRESS_HEIGHT,
       },
     };
-    self.tab_controls.push(Control::Downloads);
+    self.tab_controls.push(Control::Button(Button::Downloads));
     self.tab_layout.push(downloads);
     Ok(())
+  }
+
+  pub(crate) fn downloads_center(&self) -> Result<Point<i32>, Never> {
+    let Ok(button) = self.at(Control::Button(Button::Downloads));
+    button.center()
   }
 
   fn paint_tab_commands(
@@ -1342,21 +1398,21 @@ impl Toolbar {
 
     for (control, label, x, allowed) in [
       (
-        Control::NextTab,
+        Control::Tab(TabButton::Step(Direction::Next)),
         marks::AFTER,
         next,
-        tabs.here.saturating_add(1) < tabs.many,
+        tabs.here.within_limits_add(1) < tabs.many,
       ),
       (
-        Control::NewTab,
+        Control::Tab(TabButton::New),
         marks::MORE,
-        next.saturating_add(size),
+        next.within_limits_add(size),
         tab_count < MAX_TABS,
       ),
       (
-        Control::CloseTab,
+        Control::Tab(TabButton::Close),
         marks::LESS,
-        next.saturating_add(size.saturating_mul(2)),
+        next.within_limits_add(size.within_limits_multiply(2)),
         tabs.many > 1,
       ),
     ] {
@@ -1367,8 +1423,7 @@ impl Toolbar {
       };
       let Ok(()) = self.tab_control(
         shapes,
-        control,
-        label,
+        (control, label),
         TabPlacement { x, width: size },
         state,
       );
@@ -1390,14 +1445,13 @@ impl Toolbar {
       (Some(1..), false) => strip::Control::Ready,
       (Some(0) | None, _) => strip::Control::Unavailable,
     };
-    self.tab_control(shapes, control, label, TabPlacement { x, width }, state)
+    self.tab_control(shapes, (control, label), TabPlacement { x, width }, state)
   }
 
   fn tab_control(
     &mut self,
     shapes: &mut Vec<Shape>,
-    control: Control,
-    label: &str,
+    (control, label): (Control, &str),
     place: TabPlacement,
     state: strip::Control,
   ) -> Result<(), Never> {
@@ -1415,6 +1469,17 @@ impl Toolbar {
     Ok(())
   }
 
+  fn tab_face(&self, tab: &TabLabel, focused: Option<Control>) -> Result<TabFace, Never> {
+    let control = Control::Tab(TabButton::Select(tab.id));
+    Ok(
+      match (self.active_tab == tab.id, focused == Some(control)) {
+        (true, _) => TabFace::Selected,
+        (false, true) => TabFace::Focused,
+        (false, false) => TabFace::Other,
+      },
+    )
+  }
+
   fn paint_tab_labels(
     &mut self,
     shapes: &mut Vec<Shape>,
@@ -1430,17 +1495,13 @@ impl Toolbar {
       };
       let x = placement
         .x
-        .saturating_add(column.saturating_mul(placement.width));
+        .within_limits_add(column.within_limits_multiply(placement.width));
       let Ok(frame) = tab_button(TabPlacement {
         x,
         width: placement.width,
       });
-      let control = Control::Tab(tab.id);
-      let state = match (self.active_tab == tab.id, focused == Some(control)) {
-        (true, _) => TabFace::Selected,
-        (false, true) => TabFace::Focused,
-        (false, false) => TabFace::Other,
-      };
+      let control = Control::Tab(TabButton::Select(tab.id));
+      let Ok(state) = self.tab_face(tab, focused);
       let Ok(()) = strip::paint_tab(shapes, frame, &tab.title, state, &self.palette);
       self.tab_controls.push(control);
       self.tab_layout.push(frame);
@@ -1459,7 +1520,9 @@ impl Toolbar {
           .find_map(|(id, target)| (*target == control).then_some(id))
           .or_else(|| {
             tabs
-              .filter_map(|(id, target)| (*target == Control::Tab(self.active_tab)).then_some(id))
+              .flat_map(|(id, target)| {
+                (*target == Control::Tab(TabButton::Select(self.active_tab))).then_some(id)
+              })
               .next()
           });
       }
@@ -1491,9 +1554,8 @@ impl Toolbar {
     })
   }
 
-  fn paint_address(&self, shapes: &mut Vec<Shape>) -> Result<(), Never> {
-    let Ok(stored) = self.address.text();
-    let draft = match (self.editing, self.preedit.as_ref()) {
+  fn address_draft(&self) -> Result<Option<field::Draft>, Never> {
+    Ok(match (self.editing, self.preedit.as_ref()) {
       (Editing::Draft, _) | (Editing::Selected, Some(_)) => {
         let Ok((before, after)) = self.address_parts();
         let Ok(draft) =
@@ -1501,18 +1563,27 @@ impl Toolbar {
         Some(draft)
       }
       (Editing::Selected, None) | (Editing::Inactive, _) => None,
-    };
+    })
+  }
+
+  fn address_editing(&self) -> Result<field::Editing, Never> {
+    Ok(match (self.editing, self.focus) {
+      (Editing::Selected, _) => field::Editing::Selected,
+      (_, Some(ADDRESS)) => field::Editing::Active {
+        caret: None,
+        preedit: None,
+      },
+      (_, Some(_) | None) => field::Editing::Inactive,
+    })
+  }
+
+  fn paint_address(&self, shapes: &mut Vec<Shape>) -> Result<(), Never> {
+    let Ok(stored) = self.address.text();
+    let Ok(draft) = self.address_draft();
     let (shown, editing) = match draft {
       Some(field::Draft { ref text, editing }) => (text.as_str(), editing),
       None => {
-        let mode = match (self.editing, self.focus) {
-          (Editing::Selected, _) => field::Editing::Selected,
-          (_, Some(ADDRESS)) => field::Editing::Active {
-            caret: None,
-            preedit: None,
-          },
-          (_, Some(_) | None) => field::Editing::Inactive,
-        };
+        let Ok(mode) = self.address_editing();
         (stored, mode)
       }
     };
@@ -1535,35 +1606,43 @@ pub(crate) fn edit_command(
 
   Ok(match effect {
     Effect::Redraw => (Action::Handled, Typed::None),
-    Effect::Paste => (Action::Paste, Typed::None),
+    Effect::Paste => (Action::Edit(Edit::Paste), Typed::None),
     Effect::CopyAll => {
       let Ok(text) = field.text();
-
-      match text {
-        "" => (Action::Handled, Typed::None),
-        _ => (Action::Copy(text.to_owned()), Typed::None),
-      }
+      return copy_text(text);
     }
-    Effect::Copy | Effect::Cut => {
-      let Ok(selected) = field.selected_text();
-      let copied = match selected {
-        Some(text) => text.to_owned(),
-        None => return Ok((Action::Handled, Typed::None)),
-      };
-      let Ok(typed) = match effect {
-        Effect::Cut => field.delete_selection(),
-        Effect::Copy | Effect::CopyAll | Effect::Paste | Effect::Redraw | Effect::Edit(_) => {
-          Ok(Typed::None)
-        }
-      };
-      (Action::Copy(copied), typed)
-    }
+    Effect::Copy | Effect::Cut => return copy_selection(field, effect),
     Effect::Edit(edit) => {
       let Ok(press) = edit.press();
       let Ok(typed) = field.typed_press(press);
       (Action::Handled, typed)
     }
   })
+}
+
+fn copy_text(text: &str) -> Result<(Action, Typed), Never> {
+  Ok(match text {
+    "" => (Action::Handled, Typed::None),
+    _ => (Action::Edit(Edit::Copy(text.to_owned())), Typed::None),
+  })
+}
+
+fn copy_selection(field: &mut TextField, effect: menu::Effect) -> Result<(Action, Typed), Never> {
+  let Ok(selected) = field.selected_text();
+  let text = match selected {
+    Some(text) => text,
+    None => return Ok((Action::Handled, Typed::None)),
+  };
+  let Ok((action, unchanged)) = copy_text(text);
+  let Ok(typed) = match effect {
+    menu::Effect::Cut => field.delete_selection(),
+    menu::Effect::Copy
+    | menu::Effect::CopyAll
+    | menu::Effect::Paste
+    | menu::Effect::Redraw
+    | menu::Effect::Edit(_) => Ok(unchanged),
+  };
+  Ok((action, typed))
 }
 
 fn positive(value: u32) -> Result<i32, Never> {
@@ -1584,19 +1663,22 @@ fn tab_bar(width: i32) -> Result<TabBar, Never> {
   let Ok(right) = console_panel_user_interface::ui::canvas::AreaLayout::right(header);
   let size = 34.min(
     width
-      .saturating_sub(BROWSER_MARGIN.saturating_mul(2))
+      .within_limits_subtract(BROWSER_MARGIN.within_limits_multiply(2))
       .max(0)
-      .saturating_div(7),
+      .within_limits_divide(7),
   );
   let next = close
     .origin
     .x
-    .saturating_sub(size.saturating_mul(3))
-    .saturating_sub(strip::GAP);
+    .within_limits_subtract(size.within_limits_multiply(3))
+    .within_limits_subtract(strip::GAP);
   let start = BROWSER_MARGIN
-    .saturating_add(size)
-    .saturating_add(strip::GAP);
-  let available = next.saturating_sub(start).saturating_sub(strip::GAP).max(0);
+    .within_limits_add(size)
+    .within_limits_add(strip::GAP);
+  let available = next
+    .within_limits_subtract(start)
+    .within_limits_subtract(strip::GAP)
+    .max(0);
   Ok(TabBar {
     right,
     next,
@@ -1628,13 +1710,13 @@ fn layout(size: Size<u32>) -> Result<[Rectangle<i32>; CONTROLS.len()], Never> {
     ..490 => 32,
     _ => 40,
   };
-  let button_width = spacing.saturating_sub(4);
-  let right = width.saturating_sub(BROWSER_MARGIN);
-  let address_left = BROWSER_MARGIN.saturating_add(3i32.saturating_mul(spacing));
+  let button_width = spacing.within_limits_subtract(4);
+  let right = width.within_limits_subtract(BROWSER_MARGIN);
+  let address_left = BROWSER_MARGIN.within_limits_add(3i32.within_limits_multiply(spacing));
   let settings_left = right
-    .saturating_sub(32)
-    .saturating_sub(button_width)
-    .saturating_sub(8);
+    .within_limits_subtract(32)
+    .within_limits_subtract(button_width)
+    .within_limits_subtract(8);
   let placed = |x, width_2| Rectangle {
     origin: Point { x, y: ADDRESS_TOP },
     size: Size {
@@ -1643,8 +1725,8 @@ fn layout(size: Size<u32>) -> Result<[Rectangle<i32>; CONTROLS.len()], Never> {
     },
   };
   let address_width = settings_left
-    .saturating_sub(address_left)
-    .saturating_sub(8)
+    .within_limits_subtract(address_left)
+    .within_limits_subtract(8)
     .max(0);
 
   let Ok(header) = strip::window_area(width);
@@ -1652,9 +1734,9 @@ fn layout(size: Size<u32>) -> Result<[Rectangle<i32>; CONTROLS.len()], Never> {
 
   Ok([
     placed(BROWSER_MARGIN, button_width),
-    placed(BROWSER_MARGIN.saturating_add(spacing), button_width),
+    placed(BROWSER_MARGIN.within_limits_add(spacing), button_width),
     placed(
-      BROWSER_MARGIN.saturating_add(2i32.saturating_mul(spacing)),
+      BROWSER_MARGIN.within_limits_add(2i32.within_limits_multiply(spacing)),
       button_width,
     ),
     placed(address_left, address_width),
@@ -1723,23 +1805,11 @@ impl From<bool> for AddressTap {
   }
 }
 
-enum CloseTabControl {
-  Focused,
-  Ready,
-}
-
-impl From<bool> for CloseTabControl {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Focused,
-      false => Self::Ready,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+  use console_core_iteration::reject::*;
 
   #[test]
   fn shifted_tab_navigation_leaves_typing_to_the_active_editor()
@@ -1759,11 +1829,27 @@ mod tests {
     let Ok(()) = toolbar.focus();
     assert_eq!(
       toolbar.tab_shortcut(press),
-      Ok(Some(Action::CycleTab(Direction::Next)))
+      Ok(Some(Action::Window(WindowCommand::CycleTab(
+        Direction::Next
+      ))))
     );
 
     let Ok(()) = toolbar.edit();
     assert_eq!(toolbar.tab_shortcut(press), Ok(None));
+    Ok(())
+  }
+
+  #[test]
+  fn private_tabs_have_a_dedicated_shortcut() -> Result<(), palette::PaletteError> {
+    let mut toolbar = Toolbar::with_renderers(&[])?;
+    assert_eq!(
+      toolbar.key(Keysym::P, CONTROL_SHIFT, ""),
+      Ok(Action::Window(WindowCommand::NewTab(NewTab::Private)))
+    );
+    assert_eq!(
+      toolbar.key(Keysym::t, CONTROL, ""),
+      Ok(Action::Window(WindowCommand::NewTab(NewTab::Inherit)))
+    );
     Ok(())
   }
 
@@ -1774,42 +1860,42 @@ mod tests {
 
     for (target, distance, loading, availability, expected) in [
       (
-        Control::Back,
+        Control::Button(Button::Arrow(Direction::Previous)),
         3,
         PageLoad::Ready,
         ButtonAvailability::Enabled,
-        Action::Back,
+        Action::Page(Navigation::History(Direction::Previous)),
       ),
       (
-        Control::Forward,
+        Control::Button(Button::Arrow(Direction::Next)),
         2,
         PageLoad::Ready,
         ButtonAvailability::Enabled,
-        Action::Forward,
+        Action::Page(Navigation::History(Direction::Next)),
       ),
       (
-        Control::Reload,
+        Control::Button(Button::Reload),
         1,
         PageLoad::Ready,
         ButtonAvailability::Enabled,
-        Action::Reload,
+        Action::Page(Navigation::Reload),
       ),
       (
-        Control::Reload,
+        Control::Button(Button::Reload),
         1,
         PageLoad::Loading,
         ButtonAvailability::Enabled,
-        Action::Stop,
+        Action::Page(Navigation::Stop),
       ),
       (
-        Control::Back,
+        Control::Button(Button::Arrow(Direction::Previous)),
         3,
         PageLoad::Ready,
         ButtonAvailability::Disabled,
         Action::Handled,
       ),
       (
-        Control::Forward,
+        Control::Button(Button::Arrow(Direction::Next)),
         2,
         PageLoad::Ready,
         ButtonAvailability::Disabled,
@@ -1854,7 +1940,7 @@ mod tests {
     assert_eq!(toolbar.key(Keysym::Right, 0, address), Ok(Action::Handled));
     assert_eq!(
       toolbar.key(Keysym::Return, 0, address),
-      Ok(Action::SettingsChanged)
+      Ok(Action::View(PageTool::SettingsChanged))
     );
     assert_eq!(
       toolbar.settings_visibility(),
@@ -1862,20 +1948,20 @@ mod tests {
     );
     assert_eq!(
       toolbar.key(Keysym::F9, 0, address),
-      Ok(Action::Reader(Mode::Dark))
+      Ok(Action::View(PageTool::Reader(Mode::Dark)))
     );
     assert_eq!(
       toolbar.key(Keysym::F9, SHIFT, address),
-      Ok(Action::Reader(Mode::Desktop)),
+      Ok(Action::View(PageTool::Reader(Mode::Desktop))),
     );
     assert_eq!(
       toolbar.key(Keysym::Escape, 0, address),
-      Ok(Action::SettingsChanged)
+      Ok(Action::View(PageTool::SettingsChanged))
     );
-    let Ok(settings) = toolbar.at(Control::Settings);
+    let Ok(settings) = toolbar.at(Control::Button(Button::Settings));
     assert_eq!(
       toolbar.tap(settings.origin, address),
-      Ok(Action::SettingsChanged)
+      Ok(Action::View(PageTool::SettingsChanged))
     );
     assert_eq!(
       toolbar.settings_visibility(),
@@ -1908,7 +1994,7 @@ mod tests {
 
     let Ok(close) = toolbar.at(Control::Close);
     let Ok(address) = toolbar.at(Control::Address);
-    assert!(close.origin.y.saturating_add(close.size.height) <= address.origin.y);
+    assert!(close.origin.y.within_limits_add(close.size.height) <= address.origin.y);
 
     for mark in [marks::BEFORE, marks::AFTER] {
       assert!(
@@ -1921,13 +2007,16 @@ mod tests {
     let next = toolbar
       .tab_controls
       .iter()
-      .position(|control| *control == Control::NextTab)
+      .position(|control| *control == Control::Tab(TabButton::Step(Direction::Next)))
       .and_then(|index| toolbar.tab_layout.get(index))
       .ok_or("missing next-tab arrow")?;
-    assert_eq!(toolbar.tap(next.origin, ""), Ok(Action::SelectTab(2)));
+    assert_eq!(
+      toolbar.tap(next.origin, ""),
+      Ok(Action::Window(WindowCommand::SelectTab(2)))
+    );
     assert_eq!(
       toolbar.key(Keysym::Page_Down, 0, ""),
-      Ok(Action::SelectTab(2))
+      Ok(Action::Window(WindowCommand::SelectTab(2)))
     );
 
     Ok(())
@@ -1942,10 +2031,10 @@ mod tests {
       let place = toolbar
         .tab_controls
         .iter()
-        .position(|control| *control == Control::Tab(id))
+        .position(|control| *control == Control::Tab(TabButton::Select(id)))
         .and_then(|index| toolbar.tab_layout.get(index))
         .ok_or("missing tab hitbox")?;
-      let right = place.origin.x.saturating_add(place.size.width);
+      let right = place.origin.x.within_limits_add(place.size.width);
       let label = shapes
         .iter()
         .find_map(|shape| match shape {
@@ -1971,17 +2060,23 @@ mod tests {
       let Ok(vertical) = positive(size.height);
       assert_eq!(
         label.at.x,
-        place
-          .origin
-          .x
-          .saturating_add(place.size.width.saturating_sub(horizontal).wrapping_div(2))
+        place.origin.x.within_limits_add(
+          place
+            .size
+            .width
+            .within_limits_subtract(horizontal)
+            .wrapping_div(2)
+        )
       );
       assert_eq!(
         label.at.y,
-        place
-          .origin
-          .y
-          .saturating_add(place.size.height.saturating_sub(vertical).wrapping_div(2))
+        place.origin.y.within_limits_add(
+          place
+            .size
+            .height
+            .within_limits_subtract(vertical)
+            .wrapping_div(2)
+        )
       );
     }
 
@@ -1994,12 +2089,12 @@ mod tests {
     let address = "https://example.org/";
     let mut shapes = Vec::new();
     let Ok(()) = toolbar.paint_tabs(&mut shapes, 1100);
-    let Ok(button) = toolbar.at(Control::Downloads);
+    let Ok(button) = toolbar.at(Control::Button(Button::Downloads));
     assert_eq!(button.size.width, 32);
     assert_eq!(
       shapes
         .iter()
-        .filter(|shape| matches!(shape, Shape::Line(_)))
+        .reject(|shape| !matches!(shape, Shape::Line(_)))
         .count(),
       6
     );
@@ -2011,9 +2106,17 @@ mod tests {
 
     assert_eq!(
       toolbar.key(Keysym::j, CONTROL, address),
-      Ok(Action::Downloads)
+      Ok(Action::View(PageTool::Downloads))
     );
-    assert_eq!(toolbar.tap(button.origin, address), Ok(Action::Downloads));
+    assert_eq!(
+      toolbar.tap(button.origin, address),
+      Ok(Action::View(PageTool::Downloads))
+    );
+    let Ok(center) = toolbar.downloads_center();
+    assert_eq!(
+      toolbar.tap(center, address),
+      Ok(Action::View(PageTool::Downloads))
+    );
     let Ok(download_notice) = toolbar.download_notice(Some((DownloadState::Saved, "report.txt")));
     assert_eq!(download_notice, ToolbarChange::Different,);
     let Ok(hover) = toolbar.hover(Some(button.origin));
@@ -2032,8 +2135,7 @@ mod tests {
   fn the_menu_glyph_has_a_hover_label() -> Result<(), palette::PaletteError> {
     let mut toolbar = Toolbar::with_renderers(Renderer::ALL.as_slice())?;
     let mut shapes = Vec::new();
-    let Ok(()) =
-      toolbar.paint_button(&mut shapes, Control::Settings, ButtonAvailability::Enabled);
+    let Ok(()) = toolbar.paint_button(&mut shapes, Button::Settings);
     assert!(matches!(
       shapes.as_slice(),
       [Shape::Line(_), Shape::Line(_), Shape::Line(_)]
@@ -2041,10 +2143,21 @@ mod tests {
     shapes.clear();
     let Ok(()) = toolbar.paint_tooltip(&mut shapes, 1100);
     assert!(shapes.is_empty());
-    let Ok(button) = toolbar.at(Control::Settings);
+    let Ok(button) = toolbar.at(Control::Button(Button::Settings));
     let Ok(hover) = toolbar.hover(Some(button.origin));
     assert_eq!(hover, ToolbarChange::Different);
     let Ok(()) = toolbar.paint_tooltip(&mut shapes, 1100);
+    let Ok(()) = check_settings_tooltip(&shapes, button);
+    let Ok(toolbar_hover) = toolbar.hover(None);
+    assert_eq!(toolbar_hover, ToolbarChange::Different);
+    shapes.clear();
+    let Ok(()) = toolbar.paint_tooltip(&mut shapes, 1100);
+    assert!(shapes.is_empty());
+
+    Ok(())
+  }
+
+  fn check_settings_tooltip(shapes: &[Shape], button: Rectangle<i32>) -> Result<(), Never> {
     let label = shapes.iter().find_map(|shape| match shape {
       Shape::Text(label) => Some(label.said.as_str()),
       Shape::Panel(_)
@@ -2063,14 +2176,10 @@ mod tests {
     });
     assert!(tooltip.is_some_and(|panel| {
       let Ok(room) = positive(panel.size.height);
-      panel.at.y >= 0 && panel.at.y.saturating_add(room) <= button.origin.y
+      panel.at.y >= 0 && panel.at.y.within_limits_add(room) <= button.origin.y
     }));
     assert_eq!(label, Some("Settings"));
-    let Ok(toolbar_hover) = toolbar.hover(None);
-    assert_eq!(toolbar_hover, ToolbarChange::Different);
-    shapes.clear();
-    let Ok(()) = toolbar.paint_tooltip(&mut shapes, 1100);
-    assert!(shapes.is_empty());
+
     Ok(())
   }
 
@@ -2078,7 +2187,7 @@ mod tests {
   fn the_close_button_uses_the_same_action_for_navigation_and_a_tap()
   -> Result<(), palette::PaletteError> {
     let mut toolbar = Toolbar::with_renderers(&[Renderer::WebKit, Renderer::Chromium])?;
-    let Ok(back) = toolbar.at(Control::Back);
+    let Ok(back) = toolbar.at(Control::Button(Button::Arrow(Direction::Previous)));
     assert_eq!(
       toolbar.hover(Some(back.origin)),
       Ok(ToolbarChange::Unchanged)
@@ -2093,7 +2202,10 @@ mod tests {
     assert_eq!(toolbar.key(Keysym::F6, 0, ""), Ok(Action::Handled));
     assert_eq!(toolbar.key(Keysym::Right, 0, ""), Ok(Action::Handled));
     assert_eq!(toolbar.key(Keysym::Up, 0, ""), Ok(Action::Handled));
-    assert_eq!(toolbar.key(Keysym::Return, 0, ""), Ok(Action::Close));
+    assert_eq!(
+      toolbar.key(Keysym::Return, 0, ""),
+      Ok(Action::Window(WindowCommand::Close))
+    );
     let Ok(close) = toolbar.at(Control::Close);
     assert_eq!(
       toolbar.hover(Some(close.origin)),
@@ -2104,7 +2216,10 @@ mod tests {
       Ok(ToolbarChange::Unchanged)
     );
     assert_eq!(toolbar.pointer_cursor(), Ok(PointerCursor::Hand));
-    assert_eq!(toolbar.tap(close.origin, ""), Ok(Action::Close));
+    assert_eq!(
+      toolbar.tap(close.origin, ""),
+      Ok(Action::Window(WindowCommand::Close))
+    );
     assert_eq!(toolbar.hover(None), Ok(ToolbarChange::Different));
 
     Ok(())
@@ -2146,25 +2261,25 @@ mod tests {
     let mut toolbar = Toolbar::with_renderers(Renderer::ALL.as_slice())?;
     let address = "https://example.org/";
     let Ok(_) = toolbar.address(address);
-    let Ok(back) = toolbar.at(Control::Back);
+    let Ok(back) = toolbar.at(Control::Button(Button::Arrow(Direction::Previous)));
     let Ok(field) = toolbar.at(Control::Address);
     assert_eq!(toolbar.context_address(back.origin), Ok(None));
     assert_eq!(toolbar.context_address(field.origin), Ok(Some(())));
     assert_eq!(
       toolbar.key(Keysym::c, CONTROL, address),
-      Ok(Action::Copy(address.to_owned()))
+      Ok(Action::Edit(Edit::Copy(address.to_owned())))
     );
     let Ok(()) = toolbar.text("draft");
     assert_eq!(toolbar.context_address(field.origin), Ok(Some(())));
     assert_eq!(
       toolbar.menu_action(menu::Effect::CopyAll),
-      Ok(Action::Copy("draft".to_owned()))
+      Ok(Action::Edit(Edit::Copy("draft".to_owned())))
     );
     assert_eq!(toolbar.address.selected_text(), Ok(None));
     let Ok(_) = toolbar.key(Keysym::a, CONTROL, address);
     assert_eq!(
       toolbar.key(Keysym::x, CONTROL, address),
-      Ok(Action::Copy("draft".to_owned()))
+      Ok(Action::Edit(Edit::Copy("draft".to_owned())))
     );
     assert_eq!(toolbar.address.text(), Ok(""));
     let Ok(_) = toolbar.key(Keysym::z, CONTROL, address);
@@ -2189,11 +2304,11 @@ mod tests {
     );
     assert_eq!(
       toolbar.key(Keysym::Return, 0, ""),
-      Ok(Action::Open("café".to_owned()))
+      Ok(Action::Page(Navigation::Open("café".to_owned())))
     );
     assert!(matches!(
       toolbar.key(Keysym::Escape, 0, "https://example.org/redirect"),
-      Ok(Action::FocusPage)
+      Ok(Action::Edit(Edit::FocusPage))
     ));
     assert_eq!(toolbar.address.text(), Ok("https://example.org/redirect"));
 

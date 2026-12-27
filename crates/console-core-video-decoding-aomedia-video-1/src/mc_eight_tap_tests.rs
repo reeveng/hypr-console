@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{Rav1dMCDSPContext, UnscaledBlock, UnscaledSampling};
 use crate::src::cpu::{CpuFlags, flags_for_mask};
 use crate::src::enum_map::EnumKey;
@@ -77,14 +78,14 @@ impl Fixture {
         footprint
           .size
           .height
-          .saturating_sub(1)
-          .saturating_mul(stride)
-          .saturating_add(5),
+          .within_limits_subtract(1)
+          .within_limits_multiply(stride)
+          .within_limits_add(5),
         size
           .height
-          .saturating_sub(1)
-          .saturating_mul(output_stride)
-          .saturating_add(3),
+          .within_limits_subtract(1)
+          .within_limits_multiply(output_stride)
+          .within_limits_add(3),
       ),
     };
     let origin = first
@@ -93,9 +94,9 @@ impl Fixture {
     let input_length = footprint
       .size
       .height
-      .saturating_mul(stride)
-      .saturating_add(10);
-    let output_length = size.height.saturating_mul(output_stride).saturating_add(12);
+      .within_limits_multiply(stride)
+      .within_limits_add(10);
+    let output_length = size.height.within_limits_multiply(output_stride).within_limits_add(12);
     let Ok(first_buffer) = seeded(0x42, input_length);
     let Ok(second_buffer) = seeded(0xa9, input_length);
     let mut input = [first_buffer, second_buffer];

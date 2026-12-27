@@ -1,3 +1,6 @@
+#[cfg(feature = "editor-facts")]
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(any(feature = "editor-facts", test))]
 use crate::SourceSpan;
 #[cfg(feature = "editor-facts")]
@@ -94,7 +97,7 @@ impl ClassSyntax {
         let mut emitted = 0usize;
         let controlled_events = events.into_iter().take_while(|_| {
             let active = !emitted.is_multiple_of(128) || control.checkpoint().is_ok();
-            emitted = emitted.saturating_add(1);
+            emitted = emitted.within_limits_add(1);
             active
         });
         let mut arena = ActionArena::default();
@@ -1204,7 +1207,7 @@ impl<'a> ClassEditorFactCollector<'a> {
                 .map(|offset| cursor + offset)
                 .unwrap_or(value.len());
             let part = &value[cursor..next_comma];
-            let leading = part.len().saturating_sub(part.trim_start().len());
+            let leading = part.len().within_limits_subtract(part.trim_start().len());
             let trailing = part.trim_end().len();
             if leading < trailing {
                 let id_start = cursor + leading;
@@ -1350,7 +1353,7 @@ fn selection_span_for_class_name(code: &str, name: &str, span: SourceSpan) -> So
 
 #[cfg(feature = "editor-facts")]
 fn class_member_selection(member: &str, span: SourceSpan) -> Option<(String, SourceSpan)> {
-    let trimmed_start = member.len().saturating_sub(member.trim_start().len());
+    let trimmed_start = member.len().within_limits_subtract(member.trim_start().len());
     let text = &member[trimmed_start..];
     let trimmed_len = text.trim_end().len();
     if trimmed_len == 0 {
@@ -1373,7 +1376,7 @@ fn class_label_member_selection(label: &str, span: SourceSpan) -> Option<(String
     let colon_offset = usize::from(label.starts_with(':'));
     let leading = after_colon
         .len()
-        .saturating_sub(after_colon.trim_start().len());
+        .within_limits_subtract(after_colon.trim_start().len());
     let text = &after_colon[leading..];
     let trimmed_len = text.trim_end().len();
     if trimmed_len == 0 {

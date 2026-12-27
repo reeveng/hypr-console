@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::Result;
 use crate::svg_security::{MermaidSvgUriRepresentation, admit_mermaid_svg_uri_attribute};
 use cssparser::{Delimiter, Parser};
@@ -58,7 +60,7 @@ pub(crate) fn sanitize_element_attributes_cow_with_checkpoints<'a, E>(
 
     while let Some(tag) = scanner.next_with_checkpoints(checkpoint)? {
         checkpoint_loop(tag_index, checkpoint)?;
-        tag_index = tag_index.saturating_add(1);
+        tag_index = tag_index.within_limits_add(1);
         let raw_tag = tag.raw();
 
         match active_svg_element_name(raw_tag) {
@@ -145,7 +147,7 @@ fn sanitize_tag_attributes<'a, E>(
 
     while let Some(attr) = { let checked_value = next_svg_quoted_attr_with_checkpoints(tag, cursor, checkpoint)?; checked_value } {
         checkpoint_loop(attr_index, checkpoint)?;
-        attr_index = attr_index.saturating_add(1);
+        attr_index = attr_index.within_limits_add(1);
         let name = &tag[attr.name_start..attr.name_end];
         let value = &tag[attr.value_start..attr.value_end];
 
@@ -857,7 +859,7 @@ fn is_invalid_svg_transform(value: &str) -> bool {
         let arguments_text = &after_open[..close];
         let arguments = arguments_text
             .split(|ch: char| ch.is_whitespace() || ch == ',')
-            .filter(|argument| !argument.is_empty())
+            .reject(|argument| argument.is_empty())
             .collect::<Vec<_>>();
 
         if !expected.contains(&arguments.len())

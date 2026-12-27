@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 type FamilyFixture = (
     merman_model::presentation::PresentationDiagram,
     LayoutOptions,
@@ -358,9 +360,9 @@ fn decode_data_points(svg: &str) -> Vec<(String, Vec<(f64, f64)>)> {
 fn decode_edge_label_positions(svg: &str) -> std::collections::HashMap<String, (f64, f64)> {
     let document = crate::xml_dom::Document::parse(svg).expect("valid flowchart SVG");
     let mut positions = std::collections::HashMap::new();
-    for edge_label in document.descendants().filter(|node| {
-        node.has_tag_name("g")
-            && node.attribute("class").is_some_and(|class| {
+    for edge_label in document.descendants().reject(|node| {
+        !node.has_tag_name("g")
+            || !node.attribute("class").is_some_and(|class| {
                 class
                     .split_ascii_whitespace()
                     .any(|part| part == "edgeLabel")
@@ -524,8 +526,8 @@ M -->|back| S
     let layout_edges = layout["layout"]["FlowchartV2"]["edges"]
         .as_array()
         .expect("layout edges");
-    let differed = geometry.iter().filter(|edge| {
-        layout_edges
+    let differed = geometry.iter().reject(|edge| {
+        !layout_edges
             .iter()
             .find(|candidate| candidate["id"] == edge.id.as_str())
             .and_then(|candidate| candidate["points"].as_array())
@@ -1609,7 +1611,7 @@ fn root_theme_evidence_preserves_distinct_layers_with_equal_capabilities() {
     let document = roxmltree::Document::parse(rendered.svg()).expect("valid SVG document");
     let layers = document
         .descendants()
-        .filter_map(|node| {
+        .flat_map(|node| {
             Some((
                 node.attribute("data-merman-theme-canvas-layer")?,
                 node.children().find_map(|child| child.attribute("fill"))?,
@@ -3178,13 +3180,13 @@ note for A "note"
         let document = crate::xml_dom::Document::parse(rendered.svg()).expect("valid Class SVG");
         let paths = document
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-edge") == Some("true"))
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
             .collect::<Vec<_>>();
         assert_eq!(paths.len(), 3, "expected two relations and one note edge");
         let relation_paths = paths
             .iter()
-            .filter(|path| {
-                !path
+            .reject(|path| {
+                path
                     .attribute("data-id")
                     .is_some_and(|id| id.starts_with("edgeNote"))
             })
@@ -8792,7 +8794,7 @@ fn state_explicit_config_typography_outranks_theme_in_measurement_svg_and_eviden
         let measurements = host
             .snapshot()
             .into_iter()
-            .filter(|request| ["Ready", "Done", "Next"].contains(&request.text.as_str()))
+            .reject(|request| !["Ready", "Done", "Next"].contains(&request.text.as_str()))
             .collect::<Vec<_>>();
         assert!(
             !measurements.is_empty(),
@@ -9458,13 +9460,13 @@ fn sidecar_host_measurement(
         + state_delta;
     let max_width = request
         .max_width
-        .filter(|width| width.is_finite() && *width > 0.0);
+        .reject(|width| !width.is_finite() || !(*width > 0.0));
     let line_count = max_width
         .map(|width| (raw_width / width).ceil() as usize)
         .unwrap_or(1)
         .max(request.text.lines().count())
         .max(1)
-        .min(request.text.len().saturating_add(1));
+        .min(request.text.len().within_limits_add(1));
     let metrics = TextMetrics {
         width: max_width.map_or(raw_width, |width| raw_width.min(width)),
         height: line_count as f64 * 20.0 + state_delta,
@@ -9538,7 +9540,7 @@ style A font-size:10px
     let matching = host
         .snapshot()
         .into_iter()
-        .filter(|request| request.text.contains("Important Winner"))
+        .reject(|request| !request.text.contains("Important Winner"))
         .collect::<Vec<_>>();
     assert!(!matching.is_empty(), "expected label measurement requests");
     assert!(
@@ -9732,14 +9734,14 @@ A self-loop-edge@-->|self loop semantic owner keeps wrapped label rows through t
         .expect("logical self-loop label group");
     let text = label_group
         .descendants()
-        .filter_map(|node| node.text().filter(|_| node.is_text()))
+        .flat_map(|node| node.text().reject(|_| !node.is_text()))
         .collect::<String>();
     assert!(text.contains("self loop semantic owner"), "{text:?}");
     let row_count = label_group
         .descendants()
-        .filter(|node| {
-            node.has_tag_name("tspan")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.has_tag_name("tspan")
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|part| part == "text-outer-tspan")
@@ -9860,9 +9862,9 @@ linkStyle 0 font-size:12px,font-style:italic
         .expect("generated labelRect group");
     let visible = label_group
         .descendants()
-        .filter_map(|node| node.text().filter(|_| node.is_text()))
+        .flat_map(|node| node.text().reject(|_| !node.is_text()))
         .flat_map(str::chars)
-        .filter(|ch| !ch.is_whitespace())
+        .reject(|ch| ch.is_whitespace())
         .collect::<String>();
     assert_eq!(
         visible,
@@ -10295,9 +10297,9 @@ A labeled@-->|edge semantic owner wraps alpha beta gamma delta epsilon| B[Second
     let document = crate::xml_dom::Document::parse(&svg).expect("valid Flowchart SVG");
     let visible_text = document
         .descendants()
-        .filter_map(|node| node.text().filter(|_| node.is_text()))
+        .flat_map(|node| node.text().reject(|_| !node.is_text()))
         .flat_map(str::chars)
-        .filter(|character| !character.is_whitespace())
+        .reject(|character| character.is_whitespace())
         .collect::<String>();
     assert!(visible_text.contains("Servicetitle"), "{visible_text}");
     assert!(visible_text.contains("Emptytitle"), "{visible_text}");
@@ -10428,7 +10430,7 @@ D --> P
                 .text_measurement_report()
                 .entries()
                 .iter()
-                .filter(|entry| entry.provenance().operation == operation)
+                .reject(|entry| entry.provenance().operation != operation)
                 .map(|entry| entry.count())
                 .sum::<u64>()
         };
@@ -10490,9 +10492,9 @@ D --> P
     let document = crate::xml_dom::Document::parse(&svg).expect("valid Flowchart SVG");
     let visible_text = document
         .descendants()
-        .filter_map(|node| node.text().filter(|_| node.is_text()))
+        .flat_map(|node| node.text().reject(|_| !node.is_text()))
         .flat_map(str::chars)
-        .filter(|character| !character.is_whitespace())
+        .reject(|character| character.is_whitespace())
         .collect::<String>();
     assert!(visible_text.contains("stadiumlabel"), "{visible_text}");
     assert!(visible_text.contains("hexagonlabel"), "{visible_text}");
@@ -10581,9 +10583,9 @@ A styled@-->|swimlane semantic owner wraps alpha beta gamma delta epsilon| B
     let document = crate::xml_dom::Document::parse(&svg).expect("valid Swimlane SVG");
     let visible_text = document
         .descendants()
-        .filter_map(|node| node.text().filter(|_| node.is_text()))
+        .flat_map(|node| node.text().reject(|_| !node.is_text()))
         .flat_map(str::chars)
-        .filter(|character| !character.is_whitespace())
+        .reject(|character| character.is_whitespace())
         .collect::<String>();
     assert!(
         visible_text.contains("swimlanesemanticowner"),
@@ -10932,9 +10934,9 @@ fn prepared_math_native_glyph_geometry(svg: &str) -> Vec<bool> {
     let document = crate::xml_dom::Document::parse(svg).expect("well-formed native math SVG");
     document
         .descendants()
-        .filter(|node| {
-            (node.has_tag_name("g") || node.has_tag_name("use"))
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !(node.has_tag_name("g") || node.has_tag_name("use"))
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|token| token == "merman-prepared-math-native")
@@ -11113,8 +11115,8 @@ fn compiled_flowchart_math_survives_user_native_class_collisions() {
         let document = crate::xml_dom::Document::parse(svg).expect("well-formed native math SVG");
         let marked: Vec<_> = document
             .descendants()
-            .filter(|node| {
-                node.attribute("class").is_some_and(|class| {
+            .reject(|node| {
+                !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|token| token == "merman-prepared-math-native")
@@ -11124,9 +11126,9 @@ fn compiled_flowchart_math_survives_user_native_class_collisions() {
         assert_eq!(marked.len(), 2, "the user class must survive: {source}");
         let instances: Vec<_> = marked
             .iter()
-            .filter(|node| {
+            .reject(|node| {
                 node.attribute("data-merman-prepared-math-occurrence")
-                    .is_some()
+                    .is_none()
             })
             .collect();
         assert_eq!(instances.len(), 1, "only the formula is owned: {source}");
@@ -11447,7 +11449,7 @@ fn compiled_sequence_actor_man_math_seals_one_occurrence_across_mirrored_emissio
         crate::xml_dom::Document::parse(rendered.svg()).expect("well-formed Sequence SVG");
     let fallback_labels = document
         .descendants()
-        .filter(|node| node.is_text() && node.text() == Some("$$x$$"))
+        .reject(|node| !node.is_text() || node.text() != Some("$$x$$"))
         .collect::<Vec<_>>();
     assert_eq!(fallback_labels.len(), 2);
     assert!(fallback_labels.iter().all(|label| {
@@ -11516,11 +11518,11 @@ fn compiled_sequence_multiline_participant_math_expands_each_terminal_actor_box(
     };
     let actor_boxes = document
         .descendants()
-        .filter(|node| {
-            node.is_element()
-                && node.tag_name().name() == "rect"
-                && node.attribute("name") == Some("A")
-                && node.attribute("class").is_some_and(|class| {
+        .reject(|node| {
+            !node.is_element()
+                || node.tag_name().name() != "rect"
+                || node.attribute("name") != Some("A")
+                || !node.attribute("class").is_some_and(|class| {
                     class
                         .split_ascii_whitespace()
                         .any(|token| token == "actor-top" || token == "actor-bottom")
@@ -11533,10 +11535,10 @@ fn compiled_sequence_multiline_participant_math_expands_each_terminal_actor_box(
         .collect::<Vec<_>>();
     let math_boxes = document
         .descendants()
-        .filter(|node| {
-            node.is_element()
-                && node.tag_name().name() == "foreignObject"
-                && node.descendants().any(|descendant| {
+        .reject(|node| {
+            !node.is_element()
+                || node.tag_name().name() != "foreignObject"
+                || !node.descendants().any(|descendant| {
                     descendant.attribute("data-merman-prepared-math-occurrence")
                         == Some("sequence/actor-label/0")
                 })
@@ -12766,7 +12768,7 @@ fn edge_geometry_json_family_cases_match_actual_svg_coordinates() {
     ];
     fn transform(node: crate::xml_dom::Node<'_, '_>) -> (f64, f64) {
         node.ancestors()
-            .filter_map(|ancestor| {
+            .flat_map(|ancestor| {
                 ancestor
                     .attribute("transform")
                     .and_then(|value| value.strip_prefix("translate("))
@@ -12788,8 +12790,8 @@ fn edge_geometry_json_family_cases_match_actual_svg_coordinates() {
         let Some(root_node) = root(node) else {
             return (0.0, 0.0);
         };
-        for candidate in root_node.descendants().filter(|candidate| {
-            candidate.attribute("data-et") == Some("node") && root(*candidate) == Some(root_node)
+        for candidate in root_node.descendants().reject(|candidate| {
+            candidate.attribute("data-et") != Some("node") || root(*candidate) != Some(root_node)
         }) {
             let Some(layout) = nodes
                 .iter()
@@ -12823,10 +12825,10 @@ fn edge_geometry_json_family_cases_match_actual_svg_coordinates() {
         let document = crate::xml_dom::Document::parse(svg.svg()).unwrap();
         let paths: Vec<_> = document
             .descendants()
-            .filter(|node| node.has_tag_name("path") && node.attribute("data-points").is_some())
+            .reject(|node| !node.has_tag_name("path") || node.attribute("data-points").is_none())
             .collect();
         let points = decode_data_points(svg.svg());
-        for edge in geometry.iter().filter(|edge| edge.points.is_some()) {
+        for edge in geometry.iter().reject(|edge| edge.points.is_none()) {
             let (index, (_, points)) = points
                 .iter()
                 .enumerate()
@@ -12850,9 +12852,9 @@ fn edge_geometry_json_family_cases_match_actual_svg_coordinates() {
             }
         }
         let mut labels = std::collections::HashMap::new();
-        for node in document.descendants().filter(|node| {
-            node.has_tag_name("g")
-                && node.attribute("class").is_some_and(|classes| {
+        for node in document.descendants().reject(|node| {
+            !node.has_tag_name("g")
+                || !node.attribute("class").is_some_and(|classes| {
                     classes
                         .split_ascii_whitespace()
                         .any(|class| class == "edgeLabel")

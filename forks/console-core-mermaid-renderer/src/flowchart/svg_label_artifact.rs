@@ -1,5 +1,7 @@
 //! Operation-local preparation for Flowchart SVG rows and sanitized HTML labels.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -460,7 +462,7 @@ fn canonical_f64_bits(value: f64) -> u64 {
 #[must_use]
 fn normalized_width_bits(width: Option<f64>) -> Option<u64> {
     width
-        .filter(|width_2| width_2.is_finite() && *width_2 > 0.0)
+        .reject(|width_2| !width_2.is_finite() || !(*width_2 > 0.0))
         .map(canonical_f64_bits)
 }
 
@@ -539,7 +541,7 @@ impl PreparedFlowchartSvgLabel {
 
 
         let horizontal_reserve = width.max(em);
-        let last_baseline = em * (1.0 + self.wrapped_lines.len().saturating_sub(1) as f64 * 1.1);
+        let last_baseline = em * (1.0 + self.wrapped_lines.len().within_limits_subtract(1) as f64 * 1.1);
         Some([
             -width / 2.0 - horizontal_reserve,
             -em,
@@ -624,10 +626,10 @@ impl FlowchartNodeSourceTypography {
     #[must_use]
     fn retained_bytes(style: &TextStyle) -> usize {
         std::mem::size_of::<Self>()
-            .saturating_add(style.font_family.as_ref().map_or(0, String::len))
-            .saturating_add(style.font_weight.as_ref().map_or(0, String::len))
-            .saturating_add(style.font_style.as_ref().map_or(0, String::len))
-            .saturating_add(FLOWCHART_PREPARED_OWNER_SLOT_BYTES)
+            .within_limits_add(style.font_family.as_ref().map_or(0, String::len))
+            .within_limits_add(style.font_weight.as_ref().map_or(0, String::len))
+            .within_limits_add(style.font_style.as_ref().map_or(0, String::len))
+            .within_limits_add(FLOWCHART_PREPARED_OWNER_SLOT_BYTES)
     }
 }
 
@@ -691,7 +693,7 @@ impl PreparedFlowchartMathLabel {
             render_id.len(),
             FLOWCHART_PREPARED_OWNER_SLOT_BYTES,
         ] {
-            bytes = bytes.saturating_add(retained);
+            bytes = bytes.within_limits_add(retained);
         }
 
         bytes
@@ -708,8 +710,8 @@ impl PreparedFlowchartMathLabel {
     ) -> usize {
         let owner_bytes = Self::owner_retained_bytes(source, style, foreground, render_id);
         outcome.prepared().map_or_else(
-            || owner_bytes.saturating_add(occurrence_id.as_str().len()),
-            |artifact| owner_bytes.saturating_add(artifact.retained_bytes()),
+            || owner_bytes.within_limits_add(occurrence_id.as_str().len()),
+            |artifact| owner_bytes.within_limits_add(artifact.retained_bytes()),
         )
     }
 
@@ -991,8 +993,8 @@ impl FlowchartSvgLabelSidecarBuilder {
         }
 
         let retained_bytes = FLOWCHART_RENDER_ID_RECORD_BYTES
-            .saturating_add(render_id.len())
-            .saturating_add(FLOWCHART_PREPARED_OWNER_SLOT_BYTES);
+            .within_limits_add(render_id.len())
+            .within_limits_add(FLOWCHART_PREPARED_OWNER_SLOT_BYTES);
         let reservation = match self
             .work_meter
             .as_ref()
@@ -1248,20 +1250,20 @@ impl FlowchartSvgLabelSidecarBuilder {
             let source = pending
                 .render_ids
                 .get(owner)
-                .filter(|pending_render_id| pending_render_id.as_ref() == render_id)
+                .reject(|pending_render_id| pending_render_id.as_ref() != render_id)
                 .and_then(|_| pending.sources.get(owner))
-                .filter(|source| source.matches(request.raw_label));
+                .reject(|source| !source.matches(request.raw_label));
 
             if let (Some(_), Some(binding)) = (source, binding.as_ref())
                 && let Some(metrics) = pending
                     .prepared
                     .get(owner)
-                    .filter(|prepared| prepared.matches(binding))
+                    .reject(|prepared| !prepared.matches(binding))
                     .map(PreparedFlowchartSvgLabel::metrics)
             {
                 #[cfg(test)]
                 self.prepared_hits
-                    .set(self.prepared_hits.get().saturating_add(1));
+                    .set(self.prepared_hits.get().within_limits_add(1));
                 return metrics;
             }
 
@@ -1296,7 +1298,7 @@ impl FlowchartSvgLabelSidecarBuilder {
         if new_source.is_some() {
             let mut source_plans = self.source_plans_by_owner.borrow_mut();
             let owner_plans = source_plans.entry(owner).or_default();
-            *owner_plans = owner_plans.saturating_add(1);
+            *owner_plans = owner_plans.within_limits_add(1);
         }
 
         let mut pending = self.pending.borrow_mut();
@@ -1341,7 +1343,7 @@ impl FlowchartSvgLabelSidecarBuilder {
                 match pending
                     .html
                     .get(owner)
-                    .filter(|prepared| prepared.matches(request.raw_label, request.label_type)) {
+                    .reject(|prepared| !prepared.matches(request.raw_label, request.label_type)) {
                     Some(prepared) => {
                         return crate::graph_label::flowchart_html_label_metrics_for_layout(
                             request,
@@ -1358,9 +1360,9 @@ impl FlowchartSvgLabelSidecarBuilder {
         }
 
         let owner_bytes = std::mem::size_of::<PreparedFlowchartHtmlLabel>()
-            .saturating_add(FLOWCHART_PREPARED_OWNER_SLOT_BYTES)
-            .saturating_add(request.raw_label.len())
-            .saturating_add(request.label_type.len());
+            .within_limits_add(FLOWCHART_PREPARED_OWNER_SLOT_BYTES)
+            .within_limits_add(request.raw_label.len())
+            .within_limits_add(request.label_type.len());
         let trusted_meter;
         let work = match self.work_meter.as_deref() {
             Some(work) => work,
@@ -1380,7 +1382,7 @@ impl FlowchartSvgLabelSidecarBuilder {
             ::core::result::Result::Ok(_) => {},
         }
 
-        match work.charge(1usize.saturating_add(request.raw_label.len().wrapping_div(64))) {
+        match work.charge(1usize.within_limits_add(request.raw_label.len().wrapping_div(64))) {
             Err(error) => {
                 self.record_prepared_work_error(error);
                 return failed_prepared_metrics();
@@ -1391,7 +1393,7 @@ impl FlowchartSvgLabelSidecarBuilder {
         let max = work
             .remaining_prepared_text_retained_bytes()
             .map_or(usize::MAX, |remaining| {
-                remaining.saturating_sub(owner_bytes)
+                remaining.within_limits_subtract(owner_bytes)
             });
         let parse_work = Cell::new(0);
         let sink = crate::html::HtmlSanitizeSink::new(
@@ -1421,7 +1423,7 @@ impl FlowchartSvgLabelSidecarBuilder {
                 crate::html::HtmlOutputError::Limit { attempted },
             )) => {
                 match work
-                    .preflight_prepared_text_retained_bytes(owner_bytes.saturating_add(attempted)) {
+                    .preflight_prepared_text_retained_bytes(owner_bytes.within_limits_add(attempted)) {
                     Err(error) => {
                         self.record_prepared_work_error(error);
                         return failed_prepared_metrics();
@@ -1434,7 +1436,7 @@ impl FlowchartSvgLabelSidecarBuilder {
 
             Err(_) => String::new(),
         };
-        let retained_bytes = owner_bytes.saturating_add(xhtml.len());
+        let retained_bytes = owner_bytes.within_limits_add(xhtml.len());
         let reservation = match self
             .work_meter
             .as_ref()
@@ -1482,8 +1484,8 @@ impl FlowchartSvgLabelSidecarBuilder {
             let pending = self.pending.borrow();
 
             {
-                match pending.math.get(owner).filter(|prepared| {
-                        prepared.matches(
+                match pending.math.get(owner).reject(|prepared| {
+                        !prepared.matches(
                             request.raw_label,
                             metrics_style,
                             foreground.value(),
@@ -1494,7 +1496,7 @@ impl FlowchartSvgLabelSidecarBuilder {
                     Some(prepared) => {
                         #[cfg(test)]
                         self.prepared_hits
-                            .set(self.prepared_hits.get().saturating_add(1));
+                            .set(self.prepared_hits.get().within_limits_add(1));
                         return match prepared.outcome.prepared() {
                             Some(artifact) => PreparedMathMeasurement::Prepared(artifact.metrics()),
                             None => PreparedMathMeasurement::Unavailable,
@@ -1511,7 +1513,7 @@ impl FlowchartSvgLabelSidecarBuilder {
             foreground,
             render_id,
         )
-        .saturating_sub(
+        .within_limits_subtract(
             if self
                 .pending
                 .borrow()
@@ -1519,7 +1521,7 @@ impl FlowchartSvgLabelSidecarBuilder {
                 .get(owner)
                 .is_some()
             {
-                FLOWCHART_RENDER_ID_RECORD_BYTES.saturating_add(render_id.len())
+                FLOWCHART_RENDER_ID_RECORD_BYTES.within_limits_add(render_id.len())
             } else {
                 0
             },
@@ -1560,7 +1562,7 @@ impl FlowchartSvgLabelSidecarBuilder {
             &occurrence_id,
             &outcome,
         )
-        .saturating_sub(
+        .within_limits_subtract(
             if self
                 .pending
                 .borrow()
@@ -1568,7 +1570,7 @@ impl FlowchartSvgLabelSidecarBuilder {
                 .get(owner)
                 .is_some()
             {
-                FLOWCHART_RENDER_ID_RECORD_BYTES.saturating_add(render_id.len())
+                FLOWCHART_RENDER_ID_RECORD_BYTES.within_limits_add(render_id.len())
             } else {
                 0
             },
@@ -1918,7 +1920,7 @@ impl FlowchartSvgLabelSidecar {
         let entries = self
             .math
             .iter()
-            .filter_map(|entry| {
+            .flat_map(|entry| {
                 Some((
                     { let checked_value = entry.terminal_expectation()?; checked_value },
                     entry
@@ -1932,7 +1934,7 @@ impl FlowchartSvgLabelSidecar {
         let reservations = self
             .math
             .iter()
-            .filter_map(PreparedFlowchartMathLabel::take_terminal_reservation)
+            .flat_map(PreparedFlowchartMathLabel::take_terminal_reservation)
             .collect();
         PreparedMathEvidenceLease::with_native_projections(entries, reservations)
     }
@@ -2000,7 +2002,7 @@ impl FlowchartSvgLabelSidecar {
         let Some(prepared) = self
             .math
             .get(owner)
-            .filter(|prepared| prepared.source.as_ref() == raw_source)
+            .reject(|prepared| prepared.source.as_ref() != raw_source)
         else {
             return FlowchartPreparedLabelResolution::NotPrepared;
         };
@@ -2016,7 +2018,7 @@ impl FlowchartSvgLabelSidecar {
         let prepared_math = self
             .math
             .get(owner)
-            .filter(|prepared| prepared.source.as_ref() == raw_source);
+            .reject(|prepared| prepared.source.as_ref() != raw_source);
 
         match prepared_math.and_then(|prepared| prepared.outcome.prepared()) {
             Some(artifact) => {
@@ -2028,7 +2030,7 @@ impl FlowchartSvgLabelSidecar {
         match self
             .html
             .get(owner)
-            .filter(|prepared| prepared.source.as_ref() == raw_source) {
+            .reject(|prepared| prepared.source.as_ref() != raw_source) {
             Some(prepared) => {
                 return FlowchartPreparedLabelResolution::PreparedHtml(&prepared.xhtml);
             },
@@ -2065,7 +2067,7 @@ impl FlowchartSvgLabelSidecar {
     ) -> Option<&Arc<PreparedMathLabel>> {
         self.math
             .get(owner)
-            .filter(|prepared| prepared.source.as_ref() == raw_source)
+            .reject(|prepared| prepared.source.as_ref() != raw_source)
             .and_then(|prepared| match &prepared.outcome {
                 MathPreparationOutcome::Prepared(artifact) => Some(artifact),
                 MathPreparationOutcome::Unavailable(_) => None,
@@ -2082,11 +2084,11 @@ impl FlowchartSvgLabelSidecar {
         let source = self
             .sources
             .get(owner)
-            .filter(|source| source.matches(raw_source));
+            .reject(|source| !source.matches(raw_source));
         let prepared = source.map(|source| &source.source).zip(
             self.prepared
                 .get(owner)
-                .filter(|prepared| prepared.matches(binding)),
+                .reject(|prepared| !prepared.matches(binding)),
         );
         #[cfg(test)]
         if prepared.is_some() {
@@ -2095,7 +2097,7 @@ impl FlowchartSvgLabelSidecar {
                 .lock()
                 .expect("prepared-hit test observer lock");
             let owner_hits = hits.entry(owner).or_default();
-            *owner_hits = owner_hits.saturating_add(1);
+            *owner_hits = owner_hits.within_limits_add(1);
         }
         prepared
     }
@@ -2110,11 +2112,11 @@ impl FlowchartSvgLabelSidecar {
         let source = self
             .sources
             .get(owner)
-            .filter(|source| source.matches(raw_source));
+            .reject(|source| !source.matches(raw_source));
         let prepared = source.map(|source| &source.source).zip(
             self.prepared
                 .get(owner)
-                .filter(|prepared| prepared.matches_wrapping(binding)),
+                .reject(|prepared| !prepared.matches_wrapping(binding)),
         );
         #[cfg(test)]
         if prepared.is_some() {
@@ -2123,7 +2125,7 @@ impl FlowchartSvgLabelSidecar {
                 .lock()
                 .expect("prepared-hit test observer lock");
             let owner_hits = hits.entry(owner).or_default();
-            *owner_hits = owner_hits.saturating_add(1);
+            *owner_hits = owner_hits.within_limits_add(1);
         }
         prepared
     }
@@ -2136,7 +2138,7 @@ impl FlowchartSvgLabelSidecar {
     ) -> Option<&FlowchartSvgLabelSource> {
         self.sources
             .get(owner)
-            .filter(|source| source.matches(raw_source))
+            .reject(|source| !source.matches(raw_source))
             .map(|source| &source.source)
     }
 
@@ -2170,7 +2172,7 @@ impl FlowchartSvgLabelSidecar {
         let source = self
             .sources
             .get(owner)
-            .filter(|source| source.matches(raw_source))?;
+            .reject(|source| !source.matches(raw_source))?;
 
         if source.source.plain_text().trim().is_empty() {
             return None;
@@ -2290,7 +2292,7 @@ impl<'a> FlowchartSvgLabelRenderPlan<'a> {
                 .as_deref()?;
             match checked_value
                 .parse::<u16>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }
-                .filter(|weight| (1..=1000).contains(weight))
+                .reject(|weight| !(1..=1000).contains(weight))
         });
 
 
@@ -2392,6 +2394,7 @@ impl<'a> FlowchartSvgLabelRenderPlan<'a> {
 
 #[cfg(test)]
 mod tests {
+    use console_core_iteration::reject::*;
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2455,7 +2458,7 @@ mod tests {
         assert_eq!(
             document
                 .descendants()
-                .filter(|node| node.has_tag_name("i"))
+                .reject(|node| !node.has_tag_name("i"))
                 .count(),
             2
         );

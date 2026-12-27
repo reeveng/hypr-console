@@ -11,3 +11,5 @@ pub mod latch;
 pub mod shared_memory;
 pub mod unix_datagram;
 pub mod unix_stream;
+
+pub mod sockets;

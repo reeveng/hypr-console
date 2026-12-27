@@ -220,56 +220,10 @@ impl MappingIndex {
   #[doc = " The font should be the same as the one used to construct this object."]
   #[must_use]
   pub fn charmap<'a>(&self, font: &FontRef<'a>) -> Result<Charmap<'a>, Never> {
-    let cmap = match font.cmap() {
-      Ok(cmap) => cmap,
-      Err(_missing_cmap_table) => {
-        return Ok(Default::default());
-      }
-    };
-    let Ok(records) = cmap.encoding_records();
-    let data = cmap.offset_data();
-
-    Ok(Charmap {
-      codepoint_subtable: self.codepoint_subtable.and_then(|record| {
-        let index = match record {
-          MappingRecord::Symbol(index) | MappingRecord::Unicode(index) => index,
-        };
-        let Ok(offsets) = data;
-        let Ok(raw) = get_subtable(offsets, records, index);
-        let selected = raw?;
-        let Ok(subtable) = SupportedSubtable::new(selected);
-        let supported = subtable?;
-        Some(CodepointSubtable {
-          subtable: supported,
-          is_symbol: matches!(record, MappingRecord::Symbol(_)),
-        })
-      }),
-      variant_subtable: self
-        .variant_subtable
-        .and_then(|index| {
-          let Ok(explicit_value) = get_subtable(
-            {
-              let Ok(value) = data;
-              value
-            },
-            records,
-            index,
-          );
-          explicit_value
-        })
-        .and_then(|subtable| match subtable {
-          CmapSubtable::Format14(cmap14) => Some(cmap14),
-          CmapSubtable::Format0(_)
-          | CmapSubtable::Format2(_)
-          | CmapSubtable::Format4(_)
-          | CmapSubtable::Format6(_)
-          | CmapSubtable::Format8(_)
-          | CmapSubtable::Format10(_)
-          | CmapSubtable::Format12(_)
-          | CmapSubtable::Format13(_) => None,
-        }),
-      cmap12_limits: self.cmap12_limits,
-    })
+    match font.cmap() {
+      Ok(cmap) => charmap_from_cmap(self, &cmap),
+      Err(_missing_cmap_table) => Ok(Default::default()),
+    }
   }
 }
 
@@ -316,6 +270,99 @@ impl Iterator for VariantMappings<'_> {
 }
 
 #[must_use]
+fn mapping_index_of(record: MappingRecord) -> Result<u16, Never> {
+  Ok(match record {
+    MappingRecord::Symbol(index) | MappingRecord::Unicode(index) => index,
+  })
+}
+
+fn codepoint_subtable_from_record<'a>(
+  record: MappingRecord,
+  data: FontData<'a>,
+  records: &[EncodingRecord],
+) -> Result<Option<CodepointSubtable<'a>>, Never> {
+  let Ok(index) = mapping_index_of(record);
+  let Ok(raw) = get_subtable(data, records, index);
+
+  match raw {
+    Some(selected) => supported_codepoint_subtable(record, selected),
+    None => Ok(None),
+  }
+}
+
+fn supported_codepoint_subtable<'a>(
+  record: MappingRecord,
+  selected: CmapSubtable<'a>,
+) -> Result<Option<CodepointSubtable<'a>>, Never> {
+  let Ok(subtable) = SupportedSubtable::new(selected);
+
+  Ok(match subtable {
+    Some(supported) => Some(CodepointSubtable {
+      subtable: supported,
+      is_symbol: matches!(record, MappingRecord::Symbol(_)),
+    }),
+    None => None,
+  })
+}
+
+fn variant_subtable_from_index<'a>(
+  index: u16,
+  data: FontData<'a>,
+  records: &[EncodingRecord],
+) -> Result<Option<Cmap14<'a>>, Never> {
+  let Ok(found) = get_subtable(data, records, index);
+
+  Ok(match found {
+    Some(subtable) => {
+      let Ok(found_2) = format14_subtable(subtable);
+      found_2
+    }
+    None => None,
+  })
+}
+
+fn format14_subtable(subtable: CmapSubtable<'_>) -> Result<Option<Cmap14<'_>>, Never> {
+  Ok(match subtable {
+    CmapSubtable::Format14(cmap14) => Some(cmap14),
+    CmapSubtable::Format0(_)
+    | CmapSubtable::Format2(_)
+    | CmapSubtable::Format4(_)
+    | CmapSubtable::Format6(_)
+    | CmapSubtable::Format8(_)
+    | CmapSubtable::Format10(_)
+    | CmapSubtable::Format12(_)
+    | CmapSubtable::Format13(_) => None,
+  })
+}
+
+fn charmap_from_cmap<'a>(
+  index: &MappingIndex,
+  cmap: &Cmap<'a>,
+) -> Result<Charmap<'a>, Never> {
+  let Ok(records) = cmap.encoding_records();
+  let Ok(data) = cmap.offset_data();
+  let codepoint_subtable = match index.codepoint_subtable {
+    Some(record) => {
+      let Ok(found) = codepoint_subtable_from_record(record, data, records);
+      found
+    }
+    None => None,
+  };
+  let variant_subtable = match index.variant_subtable {
+    Some(variant_index) => {
+      let Ok(found) = variant_subtable_from_index(variant_index, data, records);
+      found
+    }
+    None => None,
+  };
+
+  Ok(Charmap {
+    codepoint_subtable,
+    variant_subtable,
+    cmap12_limits: index.cmap12_limits,
+  })
+}
+
 fn get_subtable<'a>(
   data: FontData<'a>,
   records: &[EncodingRecord],
@@ -454,115 +501,185 @@ struct MappingSelection<'a> {
 impl<'a> MappingSelection<'a> {
   #[must_use]
   fn new(font: &FontRef<'a>, cmap: &Cmap<'a>) -> Result<Self, Never> {
-    const ENCODING_MS_SYMBOL: u16 = 0;
-    const ENCODING_MS_UNICODE_CS: u16 = 1;
-    const ENCODING_APPLE_ID_UNICODE_32: u16 = 4;
-    const ENCODING_APPLE_ID_VARIANT_SELECTOR: u16 = 5;
-    const ENCODING_MS_ID_UCS_4: u16 = 10;
     let mut mapping_index = MappingIndex::default();
     let mut chosen = (MappingKind::None, None, None);
     let mut variant_subtable = None;
-    let choose = |current: &mut (MappingKind, Option<u16>, Option<SupportedSubtable<'a>>),
-                  kind,
-                  index,
-                  subtable| {
-      match crate::explicit_answers::UpperBound::from(kind > current.0) {
-        crate::explicit_answers::UpperBound::Above => {
-          let Ok(slot) = console_core_number_conversion::wrapped::<_, u16>(index);
-          *current = (kind, Some(slot), Some(subtable));
-        }
-        crate::explicit_answers::UpperBound::NotAbove => {}
-      }
-    };
-
     let Ok(encoding_records) = cmap.encoding_records();
 
     for (i, record) in encoding_records.iter().enumerate().rev() {
-      let match_value = {
-        let Ok(platform) = record.platform_id();
-        let Ok(encoding) = record.encoding_id();
-        (platform, encoding)
-      };
-
-      match match_value {
-        (PlatformId::Unicode, ENCODING_APPLE_ID_VARIANT_SELECTOR) => {
-          match crate::explicit_answers::Presence::from(variant_subtable.is_some()) {
-            crate::explicit_answers::Presence::Present => continue,
-            crate::explicit_answers::Presence::Absent => {}
-          }
-
-          let Ok(cmap_offset_data) = cmap.offset_data();
-
-          match record.subtable(cmap_offset_data) {
-            Ok(CmapSubtable::Format14(subtable)) => {
-              let Ok(i_u16) = console_core_number_conversion::wrapped::<_, u16>(i);
-              mapping_index.variant_subtable = Some(i_u16);
-              variant_subtable = Some(subtable);
-            }
-            Ok(
-              CmapSubtable::Format0(_)
-              | CmapSubtable::Format2(_)
-              | CmapSubtable::Format4(_)
-              | CmapSubtable::Format6(_)
-              | CmapSubtable::Format8(_)
-              | CmapSubtable::Format10(_)
-              | CmapSubtable::Format12(_)
-              | CmapSubtable::Format13(_),
-            ) => continue,
-            Err(_invalid_variation_record) => continue,
-          }
-        }
-        (PlatformId::Windows, ENCODING_MS_SYMBOL) => {
-          let Ok(explicit_value) = SupportedSubtable::from_cmap_record(cmap, record);
-
-          match explicit_value {
-            Some(subtable) => {
-              choose(&mut chosen, MappingKind::Symbol, i, subtable);
-            }
-            None => {}
-          }
-        }
-        (PlatformId::Windows, ENCODING_MS_ID_UCS_4)
-        | (PlatformId::Unicode, ENCODING_APPLE_ID_UNICODE_32) => {
-          let Ok(explicit_value) = SupportedSubtable::from_cmap_record(cmap, record);
-
-          match explicit_value {
-            Some(subtable) => {
-              choose(&mut chosen, MappingKind::UnicodeFull, i, subtable);
-            }
-            None => {}
-          }
-        }
-        (PlatformId::ISO, _)
-        | (PlatformId::Unicode, _)
-        | (PlatformId::Windows, ENCODING_MS_UNICODE_CS) => {
-          let Ok(explicit_value) = SupportedSubtable::from_cmap_record(cmap, record);
-
-          match explicit_value {
-            Some(subtable) => {
-              choose(&mut chosen, MappingKind::UnicodeBmp, i, subtable);
-            }
-            None => {}
-          }
-        }
-        _ => {}
-      }
+      let Ok(index) = console_core_number_conversion::wrapped::<_, u64>(i);
+      let Ok(()) = consider_encoding_record(
+        cmap,
+        record,
+        index,
+        MappingChoice {
+          mapping_index: &mut mapping_index,
+          chosen: &mut chosen,
+          variant_subtable: &mut variant_subtable,
+        },
+      );
     }
 
-    let (kind, index, codepoint_subtable) = chosen;
-    mapping_index.codepoint_subtable = match kind {
-      MappingKind::None => None,
-      MappingKind::Symbol => index.map(MappingRecord::Symbol),
-      MappingKind::UnicodeFull | MappingKind::UnicodeBmp => index.map(MappingRecord::Unicode),
-    };
-    mapping_index.cmap12_limits = CmapIterLimits::default_for_font(font);
-
-    Ok(Self {
-      mapping_index,
-      codepoint_subtable,
-      variant_subtable,
-    })
+    finish_mapping_selection(font, mapping_index, chosen, variant_subtable)
   }
+}
+
+struct MappingChoice<'a, 'b> {
+  mapping_index: &'b mut MappingIndex,
+  chosen: &'b mut (MappingKind, Option<u16>, Option<SupportedSubtable<'a>>),
+  variant_subtable: &'b mut Option<Cmap14<'a>>,
+}
+
+fn choose_mapping<'a>(
+  current: &mut (MappingKind, Option<u16>, Option<SupportedSubtable<'a>>),
+  kind: MappingKind,
+  index: u64,
+  subtable: SupportedSubtable<'a>,
+) -> Result<(), Never> {
+  match crate::explicit_answers::UpperBound::from(kind > current.0) {
+    crate::explicit_answers::UpperBound::Above => {
+      let Ok(slot) = console_core_number_conversion::wrapped::<_, u16>(index);
+      *current = (kind, Some(slot), Some(subtable));
+    }
+    crate::explicit_answers::UpperBound::NotAbove => {}
+  }
+
+  Ok(())
+}
+
+fn consider_supported_record<'a>(
+  cmap: &Cmap<'a>,
+  record: &EncodingRecord,
+  index: u64,
+  kind: MappingKind,
+  chosen: &mut (MappingKind, Option<u16>, Option<SupportedSubtable<'a>>),
+) -> Result<(), Never> {
+  let Ok(explicit_value) = SupportedSubtable::from_cmap_record(cmap, record);
+
+  match explicit_value {
+    Some(subtable) => choose_mapping(chosen, kind, index, subtable),
+    None => Ok(()),
+  }
+}
+
+fn consider_variant_record<'a>(
+  cmap: &Cmap<'a>,
+  record: &EncodingRecord,
+  index: u64,
+  mapping_index: &mut MappingIndex,
+  variant_subtable: &mut Option<Cmap14<'a>>,
+) -> Result<(), Never> {
+  match crate::explicit_answers::Presence::from(variant_subtable.is_some()) {
+    crate::explicit_answers::Presence::Present => Ok(()),
+    crate::explicit_answers::Presence::Absent => read_variant_record(
+      cmap,
+      record,
+      index,
+      mapping_index,
+      variant_subtable,
+    ),
+  }
+}
+
+fn read_variant_record<'a>(
+  cmap: &Cmap<'a>,
+  record: &EncodingRecord,
+  index: u64,
+  mapping_index: &mut MappingIndex,
+  variant_subtable: &mut Option<Cmap14<'a>>,
+) -> Result<(), Never> {
+  let Ok(cmap_offset_data) = cmap.offset_data();
+
+  match record.subtable(cmap_offset_data) {
+    Ok(subtable) => keep_format14_variant(subtable, index, mapping_index, variant_subtable),
+    Err(_invalid_variation_record) => Ok(()),
+  }
+}
+
+fn keep_format14_variant<'a>(
+  subtable: CmapSubtable<'a>,
+  index: u64,
+  mapping_index: &mut MappingIndex,
+  variant_subtable: &mut Option<Cmap14<'a>>,
+) -> Result<(), Never> {
+  match subtable {
+    CmapSubtable::Format14(found) => {
+      let Ok(i_u16) = console_core_number_conversion::wrapped::<_, u16>(index);
+      mapping_index.variant_subtable = Some(i_u16);
+      *variant_subtable = Some(found);
+      Ok(())
+    }
+    CmapSubtable::Format0(_)
+    | CmapSubtable::Format2(_)
+    | CmapSubtable::Format4(_)
+    | CmapSubtable::Format6(_)
+    | CmapSubtable::Format8(_)
+    | CmapSubtable::Format10(_)
+    | CmapSubtable::Format12(_)
+    | CmapSubtable::Format13(_) => Ok(()),
+  }
+}
+
+fn consider_encoding_record<'a>(
+  cmap: &Cmap<'a>,
+  record: &EncodingRecord,
+  index: u64,
+  MappingChoice {
+    mapping_index,
+    chosen,
+    variant_subtable,
+  }: MappingChoice<'a, '_>,
+) -> Result<(), Never> {
+  const ENCODING_MS_SYMBOL: u16 = 0;
+  const ENCODING_MS_UNICODE_CS: u16 = 1;
+  const ENCODING_APPLE_ID_UNICODE_32: u16 = 4;
+  const ENCODING_APPLE_ID_VARIANT_SELECTOR: u16 = 5;
+  const ENCODING_MS_ID_UCS_4: u16 = 10;
+  let match_value = {
+    let Ok(platform) = record.platform_id();
+    let Ok(encoding) = record.encoding_id();
+    (platform, encoding)
+  };
+
+  match match_value {
+    (PlatformId::Unicode, ENCODING_APPLE_ID_VARIANT_SELECTOR) => {
+      consider_variant_record(cmap, record, index, mapping_index, variant_subtable)
+    }
+    (PlatformId::Windows, ENCODING_MS_SYMBOL) => {
+      consider_supported_record(cmap, record, index, MappingKind::Symbol, chosen)
+    }
+    (PlatformId::Windows, ENCODING_MS_ID_UCS_4)
+    | (PlatformId::Unicode, ENCODING_APPLE_ID_UNICODE_32) => {
+      consider_supported_record(cmap, record, index, MappingKind::UnicodeFull, chosen)
+    }
+    (PlatformId::ISO, _)
+    | (PlatformId::Unicode, _)
+    | (PlatformId::Windows, ENCODING_MS_UNICODE_CS) => {
+      consider_supported_record(cmap, record, index, MappingKind::UnicodeBmp, chosen)
+    }
+    _ => Ok(()),
+  }
+}
+
+fn finish_mapping_selection<'a>(
+  font: &FontRef<'a>,
+  mut mapping_index: MappingIndex,
+  chosen: (MappingKind, Option<u16>, Option<SupportedSubtable<'a>>),
+  variant_subtable: Option<Cmap14<'a>>,
+) -> Result<MappingSelection<'a>, Never> {
+  let (kind, index, codepoint_subtable) = chosen;
+  mapping_index.codepoint_subtable = match kind {
+    MappingKind::None => None,
+    MappingKind::Symbol => index.map(MappingRecord::Symbol),
+    MappingKind::UnicodeFull | MappingKind::UnicodeBmp => index.map(MappingRecord::Unicode),
+  };
+  mapping_index.cmap12_limits = CmapIterLimits::default_for_font(font);
+
+  Ok(MappingSelection {
+    mapping_index,
+    codepoint_subtable,
+    variant_subtable,
+  })
 }
 
 #[cfg(test)]

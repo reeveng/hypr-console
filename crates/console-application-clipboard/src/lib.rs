@@ -2,10 +2,10 @@ use console_core_time::Duration;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
 use console_compositor::{ActiveWindow, DispatchResult, Layers};
-use console_core_arguments::{Command, Flag, Operands, Takes};
+use console_core_arguments::{Command, Operands};
 use console_core_controls::switch::Switch;
 use console_core_internal_programs::{
-  CLIPBOARD_COPY_PNG, CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT,
+  CLIPBOARD_COPY_PNG, CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, CLIPBOARD_WATCH,
 };
 use console_core_never::Never;
 use console_panel_user_interface::card::{Card, Door};
@@ -14,27 +14,19 @@ use console_panel_user_interface::page::{
 };
 use console_waiting::{Outcome, Ready, Schedule, until};
 
-mod copying;
-mod history;
-mod ipc;
-mod wayland;
-
-use history::{Capture, Preview};
-pub use ipc::{ClipboardServices, Effect, LocalClipboard};
-use ipc::{Reply, Request};
-pub use wayland::{SelectionServices, TransferPipes, WatchServices, read_system_text, watch};
+use console_clipboard_client::{self as clipboard, Capture, Preview, Reply, Request};
+pub use console_clipboard_client::{ClipboardServices, Effect, LocalClipboard};
 
 pub const WHO: &str = "console-clipboard";
-pub const WATCH: Flag = Flag {
-  spelling: "--watch",
-  takes: Takes::None,
-  about: "run the clipboard history service for this session",
-};
-pub const READ_TEXT: Flag = CLIPBOARD_READ_TEXT;
 pub const COMMAND: Command = Command {
   name: env!("CARGO_PKG_NAME"),
   about: "choose an item from the system clipboard history",
-  flags: &[WATCH, READ_TEXT, CLIPBOARD_COPY_TEXT, CLIPBOARD_COPY_PNG],
+  flags: &[
+    CLIPBOARD_WATCH,
+    CLIPBOARD_READ_TEXT,
+    CLIPBOARD_COPY_TEXT,
+    CLIPBOARD_COPY_PNG,
+  ],
   operands: Operands::None,
 };
 
@@ -45,9 +37,9 @@ pub fn copy_text<Dependency: ClipboardServices>(
   move |services: &mut Dependency| {
     let text = console_core_bounded_reads::run(
       input,
-      console_core_bounded_reads::text(history::MAX_TEXT_BYTES),
+      console_core_bounded_reads::text(clipboard::MAX_TEXT_BYTES),
     )?;
-    let answer = ipc::ask(Request::CopyText(text)).run(services)?;
+    let answer = clipboard::ask(Request::CopyText(text)).run(services)?;
 
     copied(answer)
   }
@@ -58,7 +50,7 @@ pub fn copy_png<Dependency: ClipboardServices>(
   input: impl std::io::Read,
 ) -> impl Effect<(), std::io::Error, Dependency> {
   move |services: &mut Dependency| {
-    let reply = ipc::copy_png(input).run(services)?;
+    let reply = clipboard::copy_png(input).run(services)?;
 
     copied(reply)
   }
@@ -74,7 +66,7 @@ fn copied(reply: Reply) -> std::io::Result<()> {
 }
 
 fn panel_reply(request: Request) -> Result<Option<Reply>, Never> {
-  Ok(match LocalClipboard::run(ipc::ask(request)) {
+  Ok(match LocalClipboard::run(clipboard::ask(request)) {
     Ok(reply) => Some(reply),
     Err(fault) => {
       console_core_logging::debug!("clipboard panel request failed: {:?}", fault.kind());
@@ -95,8 +87,8 @@ fn privacy(capture: Capture) -> Result<Row, Never> {
       Some(Reply::Finished) => showing.replace(0),
       Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
         let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::notify(
-            console_notifications::Application("Clipboard"),
+          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+            console_notifications_client::Application("Clipboard"),
             "Couldn’t change clipboard privacy",
             None,
           ));
@@ -187,8 +179,8 @@ fn restore_row(entry: Preview, paste: SyncSender<String>) -> Result<Row, Never> 
       }
       Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
         let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::notify(
-            console_notifications::Application("Clipboard"),
+          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+            console_notifications_client::Application("Clipboard"),
             "That clipboard item is no longer available",
             None,
           ));
@@ -215,8 +207,8 @@ fn clear_row() -> Result<Row, Never> {
           Some(Reply::Finished) => confirming.replace(0),
           Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
             let Ok(()) =
-              console_notifications::LocalNotifications::run(console_notifications::notify(
-                console_notifications::Application("Clipboard"),
+              console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+                console_notifications_client::Application("Clipboard"),
                 "Couldn’t clear clipboard history",
                 None,
               ));

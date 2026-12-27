@@ -29,8 +29,8 @@ use console_core_state_machine::Machine;
 use console_music_service::bus::{
   LocalPlayer, Modified, PlaybackRequest, PlayerState, changed, handle_message, moved,
 };
-use console_music_service::sounding::{Completion, LocalPlayback, Progress, Sounding};
-use console_operating_system_linux::{run_shared, unix_datagram};
+use console_music_playback::sounding::{Completion, LocalPlayback, Progress, Sounding};
+use console_operating_system::{run_shared, unix_datagram};
 #[path = "music-player/checkpoints.rs"]
 #[doc = "Uses no services."]
 mod checkpoints;
@@ -41,7 +41,7 @@ use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use console_music_service::answers;
+use console_music_client::answers;
 
 struct Answering {
   player: PlayerState,
@@ -88,40 +88,71 @@ impl Answering {
 
   fn progress(&mut self) -> Result<(), ConnectionError> {
     let mut signal = [0];
+    let heard =
+      wakeup_heard(run_shared(unix_datagram::receive(&mut signal), &self.wakeup).map(drop))?;
 
-    match run_shared(unix_datagram::receive(&mut signal), &self.wakeup) {
-      Ok(_received) => {}
-      Err(fault) => {
-        match (!matches!(fault.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted))
-          .then_some(fault)
-        {
-          Some(failure) => return Err(ConnectionError::from(failure)),
-          None => return Ok(()),
-        }
-      }
+    match heard {
+      WakeupHeard::Quiet => return Ok(()),
+      WakeupHeard::Ready => {}
     }
 
     let Ok(completed) = self.player.sounding.completed();
-
     let Ok(turn) = Checkpoints::transition(self.since_checkpoint, (completed, signal));
     self.since_checkpoint = turn.state;
 
     for effect in turn.effects {
-      let Ok(()) = match effect {
-        Work::Advance => self
-          .player
-          .apply(PlaybackRequest::Ended)
-          .run(&mut self.services),
-        Work::Save => self
-          .player
-          .apply(PlaybackRequest::SavePosition)
-          .run(&mut self.services),
-        Work::NotifyChange => run_shared(changed(&self.player), &self.saying),
-        Work::Moved => run_shared(moved(), &self.saying),
-      };
+      self.apply_work(effect)?;
     }
 
     Ok(())
+  }
+
+  fn apply_work(&mut self, effect: Work) -> Result<(), ConnectionError> {
+    match effect {
+      Work::Advance => {
+        let Ok(()) = self
+          .player
+          .apply(PlaybackRequest::Ended)
+          .run(&mut self.services);
+
+        Ok(())
+      }
+      Work::Save => {
+        let Ok(()) = self
+          .player
+          .apply(PlaybackRequest::SavePosition)
+          .run(&mut self.services);
+
+        Ok(())
+      }
+      Work::NotifyChange => {
+        let Ok(()) = run_shared(changed(&self.player), &self.saying);
+
+        Ok(())
+      }
+      Work::Moved => {
+        let Ok(()) = run_shared(moved(), &self.saying);
+
+        Ok(())
+      }
+    }
+  }
+}
+
+enum WakeupHeard {
+  Quiet,
+  Ready,
+}
+
+fn wakeup_heard(received: Result<(), std::io::Error>) -> Result<WakeupHeard, ConnectionError> {
+  match received {
+    Ok(()) => Ok(WakeupHeard::Ready),
+    Err(fault) => match (!matches!(fault.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted))
+      .then_some(fault)
+    {
+      Some(failure) => Err(ConnectionError::from(failure)),
+      None => Ok(WakeupHeard::Quiet),
+    },
   }
 }
 
@@ -131,33 +162,44 @@ fn wake(socket: &UnixDatagram, progress: Progress) -> Result<(), Never> {
     Progress::ASecondPlayed => SECOND,
   };
 
-  let woken = console_core_iteration::iterate((), |()| {
-    Ok(match run_shared(unix_datagram::send(&[signal]), socket) {
-      Ok(()) => Step::Halt(()),
-      Err(fault) => match (
-        fault.kind() == ErrorKind::Interrupted,
-        fault.kind() == ErrorKind::WouldBlock,
-      ) {
-        (true, _) => Step::Again(()),
-        (false, true) => Step::Halt(()),
-        (false, false) => {
-          console_core_logging::warn!("could not wake the player for an audio update: {fault}");
-
-          Step::Halt(())
-        }
-      },
-    })
-  });
+  let woken = console_core_iteration::iterate((socket, signal), wake_step);
 
   match woken {
     Ok(()) | Err(Endless) => Ok(()),
   }
 }
 
+fn wake_step(
+  (socket, signal): (&UnixDatagram, u8),
+) -> Result<Step<(&UnixDatagram, u8), ()>, Never> {
+  match run_shared(unix_datagram::send(&[signal]), socket) {
+    Ok(()) => Ok(Step::Halt(())),
+    Err(fault) => wake_fault((socket, signal), fault),
+  }
+}
+
+fn wake_fault(
+  state: (&UnixDatagram, u8),
+  fault: std::io::Error,
+) -> Result<Step<(&UnixDatagram, u8), ()>, Never> {
+  Ok(match (
+    fault.kind() == ErrorKind::Interrupted,
+    fault.kind() == ErrorKind::WouldBlock,
+  ) {
+    (true, _) => Step::Again(state),
+    (false, true) => Step::Halt(()),
+    (false, false) => {
+      console_core_logging::warn!("could not wake the player for an audio update: {fault}");
+
+      Step::Halt(())
+    }
+  })
+}
+
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
   let Ok(code) = console_core_arguments::run_main(&COMMAND, &words, starting, |asked| {
-    answering(asked).run(&mut LocalBus)
+    answering(asked).provide_service(LocalBus).run(&mut ())
   });
 
   code
@@ -210,47 +252,57 @@ enum Ordered {
 fn starting(words: &[String]) -> Result<Starting, ValidationError> {
   let line = console_core_arguments::read(&COMMAND, words)?;
   let Ok(named) = line.operands();
-  let uri_path = |flag: Flag| {
-    let Ok(uri) = line.value(flag);
-
-    let text = match uri {
-      Some(matched_text) => matched_text,
-      ::core::option::Option::None => return Ok(None),
-    };
-
-    let Ok(location) = console_core_file_uniform_resource_locators::path(text);
-
-    match location {
-      Some(path) => Ok(Some(path)),
-      None => {
-        let Ok(refusal) = line.refusal(Reason::InvalidValue {
-          of: flag.spelling,
-          value: text.to_owned(),
-        });
-
-        Err(refusal)
-      }
-    }
-  };
-
-  let Ok(album) = line.value(ALBUM_URIS);
-  let Ok(tracks) = line.value(TRACK_URIS);
-  let ordered = match (album, tracks) {
-    (Some(album_uris), None) => Some(Ordered::Album(album_uris.to_owned())),
-    (None, Some(track_uris)) => Some(Ordered::Tracks(track_uris.to_owned())),
-    (None, None) => None,
-    (Some(_), Some(_)) => {
-      let Ok(refusal) = line.refusal(Reason::ExtraArgument(TRACK_URIS.spelling.to_owned()));
-
-      return Err(refusal);
-    }
-  };
+  let ordered = ordered_from(&line)?;
+  let folder_uri = uri_path(&line, FOLDER_URI)?;
+  let song = uri_path(&line, OPEN_URI)?;
 
   Ok(Starting {
     ordered,
-    folder: { uri_path(FOLDER_URI)? }.or_else(|| named.first().map(PathBuf::from)),
-    song: { uri_path(OPEN_URI)? },
+    folder: folder_uri.or_else(|| named.first().map(PathBuf::from)),
+    song,
   })
+}
+
+fn uri_path(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+  flag: Flag,
+) -> Result<Option<PathBuf>, ValidationError> {
+  let Ok(uri) = line.value(flag);
+  let text = match uri {
+    Some(matched_text) => matched_text,
+    ::core::option::Option::None => return Ok(None),
+  };
+  let Ok(location) = console_core_file_uniform_resource_locators::path(text);
+
+  match location {
+    Some(path) => Ok(Some(path)),
+    None => {
+      let Ok(refusal) = line.refusal(Reason::InvalidValue {
+        of: flag.spelling,
+        value: text.to_owned(),
+      });
+
+      Err(refusal)
+    }
+  }
+}
+
+fn ordered_from(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+) -> Result<Option<Ordered>, ValidationError> {
+  let Ok(album) = line.value(ALBUM_URIS);
+  let Ok(tracks) = line.value(TRACK_URIS);
+
+  match (album, tracks) {
+    (Some(album_uris), None) => Ok(Some(Ordered::Album(album_uris.to_owned()))),
+    (None, Some(track_uris)) => Ok(Some(Ordered::Tracks(track_uris.to_owned()))),
+    (None, None) => Ok(None),
+    (Some(_), Some(_)) => {
+      let Ok(refusal) = line.refusal(Reason::ExtraArgument(TRACK_URIS.spelling.to_owned()));
+
+      Err(refusal)
+    }
+  }
 }
 
 enum OpenRequest<'a> {
@@ -275,6 +327,10 @@ fn tell_existing(bus: &mut Bus, request: OpenRequest<'_>) -> Result<(), Connecti
   let Ok(asked_2) = asked.carrying("s", vec![value]);
   let answer = Bus::call(&asked_2).run(bus)?;
 
+  accepted(answer)
+}
+
+fn accepted(answer: Message) -> Result<(), ConnectionError> {
   match answer.kind {
     Kind::Answer => Ok(()),
     Kind::Call | Kind::ErrorReply | Kind::Signal => {
@@ -303,24 +359,67 @@ fn answer_with(
   let got = Bus::request_name(answers::NAME).run(&mut bus)?;
 
   match got {
-    NameRequestResult::PrimaryOwner | NameRequestResult::AlreadyOwner => {}
+    NameRequestResult::PrimaryOwner | NameRequestResult::AlreadyOwner => start_owner(
+      Starting {
+        folder,
+        song,
+        ordered,
+      },
+      bus,
+    ),
     NameRequestResult::InQueue | NameRequestResult::Exists => {
-      return match (ordered, song) {
-        (Some(Ordered::Album(tracks)), _) => tell_existing(&mut bus, OpenRequest::Album(&tracks)),
-        (Some(Ordered::Tracks(tracks)), _) => {
-          tell_existing(&mut bus, OpenRequest::Tracks(&tracks))
-        }
-        (None, Some(path)) => {
-          let Ok(uri) = console_core_file_uniform_resource_locators::url(&path);
-
-          tell_existing(&mut bus, OpenRequest::Song(&uri))
-        }
-        (None, None) => Ok(()),
-      };
+      tell_or_idle(&mut bus, ordered, song)
     }
   }
+}
 
-  use console_operating_system_linux::unix_datagram::{
+fn tell_or_idle(
+  bus: &mut Bus,
+  ordered: Option<Ordered>,
+  song: Option<PathBuf>,
+) -> Result<(), ConnectionError> {
+  match (ordered, song) {
+    (Some(Ordered::Album(tracks)), _) => tell_existing(bus, OpenRequest::Album(&tracks)),
+    (Some(Ordered::Tracks(tracks)), _) => tell_existing(bus, OpenRequest::Tracks(&tracks)),
+    (None, Some(path)) => {
+      let Ok(uri) = console_core_file_uniform_resource_locators::url(&path);
+
+      tell_existing(bus, OpenRequest::Song(&uri))
+    }
+    (None, None) => Ok(()),
+  }
+}
+
+fn start_owner(starting: Starting, bus: Bus) -> Result<(), ConnectionError> {
+  let owned = answering_ready(starting, bus)?;
+
+  run_answering(owned)
+}
+
+fn answering_ready(starting: Starting, bus: Bus) -> Result<Answering, ConnectionError> {
+  let Starting {
+    folder,
+    song,
+    ordered,
+  } = starting;
+  let (wakeup, mut services, mut player) = player_ready(folder)?;
+  apply_requested(&mut player, &mut services, ordered.as_ref(), song.as_deref())?;
+  let Ok((hearing, saying)) = bus.split();
+
+  Ok(Answering {
+    hearing,
+    saying,
+    wakeup,
+    player,
+    services,
+    since_checkpoint: 0,
+  })
+}
+
+fn player_ready(
+  folder: Option<PathBuf>,
+) -> Result<(UnixDatagram, LocalPlayer, PlayerState), ConnectionError> {
+  use console_operating_system::unix_datagram::{
     DatagramPair, LocalDatagrams, PairMode, pair,
   };
 
@@ -328,44 +427,45 @@ fn answer_with(
     receiver: wakeup,
     sender: audio,
   } = LocalDatagrams::run(pair(PairMode::Nonblocking))?;
-
   let Ok(sounding) = LocalPlayback::run(Sounding::new(move |progress| wake(&audio, progress)));
   let Ok(mut services) = LocalPlayer::new();
-  let Ok(mut player) = PlayerState::new(sounding, folder).run(&mut services);
+  let Ok(player) = PlayerState::new(sounding, folder).run(&mut services);
 
-  let requested = match (ordered.as_ref(), song.as_deref()) {
+  Ok((wakeup, services, player))
+}
+
+fn apply_requested(
+  player: &mut PlayerState,
+  services: &mut LocalPlayer,
+  ordered: Option<&Ordered>,
+  song: Option<&std::path::Path>,
+) -> Result<(), ConnectionError> {
+  let Ok(requested) = requested_of(ordered, song);
+
+  match requested {
+    Some(request) => {
+      let Ok(()) = player.apply(request).run(services);
+
+      Ok(())
+    }
+    None => Ok(()),
+  }
+}
+
+fn requested_of<'a>(
+  ordered: Option<&'a Ordered>,
+  song: Option<&'a std::path::Path>,
+) -> Result<Option<PlaybackRequest<'a>>, Never> {
+  Ok(match (ordered, song) {
     (Some(Ordered::Album(tracks)), _) => Some(PlaybackRequest::OpenAlbum(tracks)),
     (Some(Ordered::Tracks(tracks)), _) => Some(PlaybackRequest::OpenTracks(tracks)),
     (None, Some(path)) => Some(PlaybackRequest::OpenTrack(path)),
     (None, None) => None,
-  };
+  })
+}
 
-  match requested {
-    Some(request) => {
-      let Ok(()) = player.apply(request).run(&mut services);
-    }
-    None => {}
-  }
-
-  let Ok((hearing, saying)) = bus.split();
-  let owned = Answering {
-    hearing,
-    saying,
-    wakeup,
-    player,
-    services,
-    since_checkpoint: 0,
-  };
-  let heard = console_core_iteration::iterate(owned, |mut answering| {
-    Ok(match answering.turn() {
-      Ok(()) => Step::Again(answering),
-      Err(fault) => {
-        let Ok(()) = LocalPlayback::run(answering.player.sounding.close());
-
-        Step::Halt(Err(fault))
-      }
-    })
-  });
+fn run_answering(owned: Answering) -> Result<(), ConnectionError> {
+  let heard = console_core_iteration::iterate(owned, answering_step);
 
   match heard {
     Ok(heard_2) => heard_2,
@@ -375,6 +475,19 @@ fn answer_with(
       Ok(())
     }
   }
+}
+
+fn answering_step(
+  mut answering: Answering,
+) -> Result<Step<Answering, Result<(), ConnectionError>>, Never> {
+  Ok(match answering.turn() {
+    Ok(()) => Step::Again(answering),
+    Err(fault) => {
+      let Ok(()) = LocalPlayback::run(answering.player.sounding.close());
+
+      Step::Halt(Err(fault))
+    }
+  })
 }
 
 #[cfg(test)]

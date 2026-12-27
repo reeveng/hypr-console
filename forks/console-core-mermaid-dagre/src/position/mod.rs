@@ -3,6 +3,7 @@
 //! Dagre uses the Brandes & Köpf (BK) algorithm for horizontal compaction. Mermaid relies on this
 //! for Dagre-based layouts. This module is a parity-oriented port of Dagre's positioning code.
 
+use console_core_iteration::reject::*;
 use crate::graphlib::Graph;
 use crate::{EdgeLabel, GraphLabel, NodeLabel};
 use std::collections::BTreeMap;
@@ -15,7 +16,7 @@ pub fn position(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
     let leaf_ids: Vec<String> = g
         .node_ids()
         .into_iter()
-        .filter(|id| !g.options().compound || g.children(id).is_empty())
+        .reject(|id| g.options().compound && !g.children(id).is_empty())
         .collect();
 
     let mut ranks: BTreeMap<i32, Vec<String>> = BTreeMap::new();

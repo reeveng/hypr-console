@@ -1,6 +1,9 @@
 //! Measure wrapped labels and space between groups once for drawing, focus,
 //! scrolling and hit testing.
 
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::ops::Range;
 
 use crate::fitting;
@@ -81,21 +84,21 @@ impl RowLayout {
     let mut measured = Vec::with_capacity(rows.len());
 
     for row in rows {
-      match row.space_above.then_some(strip::GAP.saturating_mul(2)) {
-        Some(gap) => top = top.saturating_add(gap),
+      match row.space_above.then_some(strip::GAP.within_limits_multiply(2)) {
+        Some(gap) => top = top.within_limits_add(gap),
         None => {}
       }
 
       let stacked = row.stacked.then(|| {
-        let Ok(wide) = label_width(row, right.saturating_sub(left), marks);
+        let Ok(wide) = label_width(row, right.within_limits_subtract(left), marks);
         let Ok(text) = StackedText::measure(row, wide);
         text
       });
       let height = match stacked {
         Some(text) => text
           .height
-          .saturating_add(strip::GAP.saturating_mul(2))
-          .saturating_add(BETWEEN_ROWS)
+          .within_limits_add(strip::GAP.within_limits_multiply(2))
+          .within_limits_add(BETWEEN_ROWS)
           .max(fitting::ROW),
         None => fitting::ROW,
       };
@@ -103,7 +106,7 @@ impl RowLayout {
         band: Band { top, height },
         stacked,
       });
-      top = top.saturating_add(height);
+      top = top.within_limits_add(height);
     }
 
     Ok(Self::Wrapped(measured))
@@ -125,7 +128,7 @@ impl RowLayout {
     let Ok(position) = fitted::<u64, i32>(at);
     Ok((
       Band {
-        top: position.saturating_mul(fitting::ROW),
+        top: position.within_limits_multiply(fitting::ROW),
         height: fitting::ROW,
       },
       None,
@@ -136,10 +139,10 @@ impl RowLayout {
     Ok(match self {
       Self::Uniform => {
         let Ok(many) = fitted::<u64, i32>(count);
-        many.saturating_mul(fitting::ROW)
+        many.within_limits_multiply(fitting::ROW)
       }
       Self::Wrapped(rows) => match rows.last() {
-        Some(row) => row.band.top.saturating_add(row.band.height),
+        Some(row) => row.band.top.within_limits_add(row.band.height),
         None => 0,
       },
     })
@@ -160,15 +163,15 @@ impl RowLayout {
       row
         .band
         .top
-        .saturating_add(row.band.height)
-        .saturating_add(viewport.stage)
+        .within_limits_add(row.band.height)
+        .within_limits_add(viewport.stage)
     };
-    let end = viewport.scroll.saturating_add(viewport.height);
+    let end = viewport.scroll.within_limits_add(viewport.height);
     let Ok(first) = fitted::<_, u64>(rows.partition_point(|row| bottom(row) <= viewport.scroll));
     let Ok(last) = fitted::<_, u64>(rows.partition_point(|row| bottom(row) < end));
     let Ok(count) = fitted::<_, u64>(rows.len());
 
-    Ok(first..last.saturating_add(1).min(count))
+    Ok(first..last.within_limits_add(1).min(count))
   }
 }
 
@@ -176,27 +179,27 @@ fn label_width(row: &Row, inside: i32, marks: MeasuredMarks) -> Result<u32, Neve
   let Ok(picture) = beside_the_words(&row.picture);
   let Ok(wears) = crate::page::wears(row);
   let end = match wears {
-    Wears::WhatElse => FINGER.saturating_add(strip::GAP.saturating_mul(3)),
+    Wears::WhatElse => FINGER.within_limits_add(strip::GAP.within_limits_multiply(3)),
     Wears::None => INSIDE_A_ROW,
   };
   let arrow = match row.opens.then_some(marks.into.width) {
     Some(mark_width) => {
       let Ok(into) = fitted::<u32, i32>(mark_width);
-      into.saturating_add(strip::GAP.saturating_mul(3))
+      into.within_limits_add(strip::GAP.within_limits_multiply(3))
     }
     None => 0,
   };
   let selected = row.key.as_ref().map_or(0, |_| {
-    SELECTED_MARK.saturating_add(strip::GAP.saturating_mul(3))
+    SELECTED_MARK.within_limits_add(strip::GAP.within_limits_multiply(3))
   });
 
   width(
     inside
-      .saturating_sub(INSIDE_A_ROW)
-      .saturating_sub(picture)
-      .saturating_sub(end)
-      .saturating_sub(arrow)
-      .saturating_sub(selected)
+      .within_limits_subtract(INSIDE_A_ROW)
+      .within_limits_subtract(picture)
+      .within_limits_subtract(end)
+      .within_limits_subtract(arrow)
+      .within_limits_subtract(selected)
       .max(1),
   )
 }
@@ -220,7 +223,7 @@ impl StackedText {
       &body,
     );
     let Ok(title_height) = fitted::<u32, i32>(title.height);
-    let detail_at = title_height.saturating_add(strip::GAP);
+    let detail_at = title_height.within_limits_add(strip::GAP);
     let height = match row.aside.as_str() {
       "" => title_height,
       aside => {
@@ -234,7 +237,7 @@ impl StackedText {
           &callout,
         );
         let Ok(detail_height) = fitted::<u32, i32>(detail.height);
-        detail_at.saturating_add(detail_height)
+        detail_at.within_limits_add(detail_height)
       }
     };
 
@@ -251,12 +254,12 @@ impl StackedText {
     text: RowText,
     shapes: &mut Vec<Shape>,
   ) -> Result<(), Never> {
-    let top = text.band.top.saturating_add(
+    let top = text.band.top.within_limits_add(
       text
         .band
         .height
-        .saturating_sub(self.height)
-        .saturating_div(2),
+        .within_limits_subtract(self.height)
+        .within_limits_divide(2),
     );
     let Ok(body) = font(TextStyle::Body);
     shapes.push(Shape::Text(Text {
@@ -278,7 +281,7 @@ impl StackedText {
         shapes.push(Shape::Text(Text {
           at: Point {
             x: text.words_x,
-            y: top.saturating_add(self.detail_at),
+            y: top.within_limits_add(self.detail_at),
           },
           width: self.width,
           said: aside.to_owned(),
@@ -295,6 +298,7 @@ impl StackedText {
 
 #[cfg(test)]
 mod tests {
+  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use crate::page::Aside;
 
@@ -317,8 +321,8 @@ mod tests {
     assert_eq!(first.top, 0);
     assert_eq!(second.height, first.height);
     assert_eq!(
-      second.top.saturating_sub(first.height),
-      strip::GAP.saturating_mul(2)
+      second.top.within_limits_subtract(first.height),
+      strip::GAP.within_limits_multiply(2)
     );
   }
 }

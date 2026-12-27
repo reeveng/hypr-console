@@ -58,7 +58,7 @@ impl Platform for Linux {
 mod tests {
   use super::*;
   use console_core_never::Never;
-  use console_panel_user_interface::page::{Handler, Nowhere};
+  use console_panel_user_interface::page::{Handler, Nowhere, Page, Row};
   use microphone_contract::{Change, Input, Inputs, Microphones, Mute};
 
   struct Desktop;
@@ -148,49 +148,128 @@ mod tests {
       (&wifi, EventGroup::Network),
       (&battery, EventGroup::Battery),
     ] {
-      let filter = pages
+      let interest = pages
         .iter()
         .find(|page| &page.title == title)
         .and_then(|page| page.listens.get(&group))
         .ok_or("missing hardware subscription")?;
       assert_eq!(
-        filter("refresh-hardware"),
-        Ok(console_events::again::Worth::Querying)
+        interest("refresh-hardware"),
+        Ok(console_events_client::again::Worth::Querying)
       );
     }
 
     Ok(())
   }
 
+  #[derive(Clone, Copy)]
+  enum Missing {
+    SoundTab,
+    SoundPreview,
+    Inputs,
+    Volume,
+    Adjustment,
+    MuteAction,
+  }
+
   #[test]
   fn a_desktop_can_replace_only_microphone_controls() -> Result<(), &'static str> {
+    match replaced() {
+      Ok(()) => Ok(()),
+      Err(missing) => {
+        let Ok(sentence) = missing_sentence(missing);
+
+        Err(sentence)
+      }
+    }
+  }
+
+  fn replaced() -> Result<(), Missing> {
+    let Ok(pages) = desktop_pages();
+    let Ok(expected) = crate::rows::tabs();
+    assert!(pages.iter().map(|page| &page.title).eq(expected.iter()));
+    let rows = microphone_rows(&pages)?;
+    check_inputs(&rows)?;
+    check_volume(&rows)?;
+
+    press_mute(&rows)
+  }
+
+  fn desktop_pages() -> Result<Vec<Page>, Never> {
     let Ok(card) = crate::card_with::<Desktop>(&[]);
     let pages = (card.build)();
     let Ok(()) = (card.done)();
-    let Ok(expected) = crate::rows::tabs();
-    assert!(pages.iter().map(|page| &page.title).eq(expected.iter()));
-    let sound = pages.first().ok_or("missing Sound tab")?;
-    let preview = sound.meanwhile.as_ref().ok_or("missing Sound preview")?;
-    let rows = preview();
-    let find = |name: &str| rows.iter().find(|row| row.says == name);
-    let picker = find("Input")
+
+    Ok(pages)
+  }
+
+  fn microphone_rows(pages: &[Page]) -> Result<Vec<Row>, Missing> {
+    let sound = match pages.first() {
+      Some(sound) => sound,
+      None => return Err(Missing::SoundTab),
+    };
+    let preview = match sound.meanwhile.as_ref() {
+      Some(preview) => preview,
+      None => return Err(Missing::SoundPreview),
+    };
+
+    Ok(preview())
+  }
+
+  fn check_inputs(rows: &[Row]) -> Result<(), Missing> {
+    let picker = match rows
+      .iter()
+      .find(|row| row.says == "Input")
       .and_then(|row| row.choices.as_ref())
-      .ok_or("missing inputs")?;
+    {
+      Some(picker) => picker,
+      None => return Err(Missing::Inputs),
+    };
     assert_eq!(picker.said, ["Array", "USB"]);
     assert_eq!(picker.chosen, 1);
     (picker.choose)(&Nowhere, 0);
-    let volume = find("Microphone Volume").ok_or("missing volume")?;
-    assert_eq!(volume.aside, "25%");
-    let adjust = volume.level.as_ref().ok_or("missing adjustment")?;
-    adjust(1);
-
-    match find("Mute Microphone").and_then(|row| row.does.as_ref()) {
-      Some(Handler::Call(press)) => {
-        let _ = press(&Nowhere);
-      }
-      Some(Handler::Run(_) | Handler::AfterClose(_)) | None => return Err("missing mute action"),
-    }
 
     Ok(())
+  }
+
+  fn check_volume(rows: &[Row]) -> Result<(), Missing> {
+    let volume = match rows.iter().find(|row| row.says == "Microphone Volume") {
+      Some(volume) => volume,
+      None => return Err(Missing::Volume),
+    };
+    assert_eq!(volume.aside, "25%");
+    let adjust = match volume.level.as_ref() {
+      Some(adjust) => adjust,
+      None => return Err(Missing::Adjustment),
+    };
+    adjust(1);
+
+    Ok(())
+  }
+
+  fn press_mute(rows: &[Row]) -> Result<(), Missing> {
+    match rows
+      .iter()
+      .find(|row| row.says == "Mute Microphone")
+      .and_then(|row| row.does.as_ref())
+    {
+      Some(Handler::Call(press)) => {
+        let _ = press(&Nowhere);
+
+        Ok(())
+      }
+      Some(Handler::Run(_) | Handler::AfterClose(_)) | None => Err(Missing::MuteAction),
+    }
+  }
+
+  fn missing_sentence(missing: Missing) -> Result<&'static str, Never> {
+    match missing {
+      Missing::SoundTab => Ok("missing Sound tab"),
+      Missing::SoundPreview => Ok("missing Sound preview"),
+      Missing::Inputs => Ok("missing inputs"),
+      Missing::Volume => Ok("missing volume"),
+      Missing::Adjustment => Ok("missing adjustment"),
+      Missing::MuteAction => Ok("missing mute action"),
+    }
   }
 }

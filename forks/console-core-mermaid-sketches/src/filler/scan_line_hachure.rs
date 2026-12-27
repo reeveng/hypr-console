@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use std::borrow::BorrowMut;
 use std::cmp::Ordering;
 use std::marker::PhantomData;
@@ -160,7 +161,7 @@ fn straight_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
 
     let mut edges: Vec<EdgeEntry<F>> = vec![];
 
-    for vertices in polygon_list.iter().filter(|vertices| vertices.len() > 2) {
+    for vertices in polygon_list.iter().reject(|vertices| !(vertices.len() > 2)) {
         control.charge(1)?;
 
         for w in vertices.windows(2) {

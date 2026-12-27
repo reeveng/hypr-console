@@ -1,6 +1,8 @@
 # Console vs Hyprland after deferring full buffer reads
 
-16 December 2026 · [All three rounds and target checks](compositor-buffer-pacing.csv) · [Earlier comparison](compositor-optimization.md)
+16 December 2026
+
+[All three rounds and target checks](compositor-buffer-pacing.csv), [Earlier comparison](compositor-optimization.md)
 
 The [follow-up Criterion comparison](compositor-criterion.md) uses this
 version of Console as the baseline for event-loop and software drawing changes.
@@ -122,7 +124,7 @@ medians does not establish a memory regression.
 
 ## What changed
 
-The [nested compositor](../crates/console-compositor-service-wayland/src/desktop/window.rs)
+The [nested compositor](../crates/console-compositor-wayland-service/src/desktop/window.rs)
 keeps the most recent full update for each mapped window until drawing or
 capture needs its pixels. Replacing a pending update releases the old buffer.
 Repeated use of the same buffer keeps one pending release. A partial update
@@ -139,14 +141,14 @@ I tested an earlier reply flush and dropped it. Sending replies immediately
 after dispatch broke four integration tests. Sending them after focus and
 configuration updates on every turn made a polling capture client wait
 another 10 ms in many iterations. The final implementation keeps the earlier
-flush policy. The [capture test](../crates/console-compositor-service-wayland/tests/support/desktop_shell.rs)
+flush policy. The [capture test](../crates/console-compositor-wayland-service/tests/support/desktop_shell.rs)
 now waits for the Wayland completion or failure event with a timeout. The
 older client remains a separate cross-check in this report.
 
 ## How to repeat the comparison
 
 Follow the [host setup and supplemental probes](compositor-comparison.md#how-to-repeat-the-measurements)
-and [release benchmark instructions](../crates/console-compositor-service-wayland/README.md#comparing-with-hyprland-and-other-compositors).
+and [release benchmark instructions](../crates/console-compositor-wayland-service/README.md#comparing-with-hyprland-and-other-compositors).
 Use a private session for virtual pointer events. This run used a Ryzen 7
 PRO 8840U, Radeon 780M, KWin 6.8.1 and Hyprland 0.56.2. Each child output
 was checked at 800 × 480, scale 1, 60 Hz. Hyprland used Dwindle with effects,

@@ -9,7 +9,7 @@ description = "Linux descriptor readiness and timed polling."
 [target.'cfg(target_os = "linux")'.dependencies]
 console-core-effect.workspace = true
 console-core-time.workspace = true
-rustix.workspace = true
+console-operating-system-descriptors.workspace = true
 
 [lints]
 workspace = true

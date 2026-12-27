@@ -17,6 +17,7 @@
 //! its bytes are asked for. `make_shared_face_data` reads it once and hands every
 //! face of that file the same owned bytes.
 
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "memmap")]
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -103,7 +104,12 @@ pub struct LocalFontSources {
 
 impl LocalFontSources {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self::default())
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| Ok(Self::default())
   }
 }
 
@@ -360,7 +366,7 @@ fn font_files(
 }
 
 fn read_files(files: &[PathBuf]) -> Result<Vec<std::io::Result<Vec<FaceInfo>>>, Never> {
-  let Ok(cores) = Cores::limited(NonZeroU32::MIN.saturating_add(3));
+  let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
 
   Ok(
     match for_each(cores, files, |path| read_faces(path, &mut LocalFiles)) {

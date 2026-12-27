@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use console_core_text_layout::{
   Align, Attrs, AttrsList, BidiParagraphs, Buffer, Family, FontSize, FontSystem, Hinting,
   Metrics, ShapeLine, Shaping, Weight, Wrap, console_core_font_database,
@@ -15,21 +16,8 @@ fn stable_wrap() -> Result<(), Box<dyn std::error::Error>> {
     let Ok(adapted) = console_core_font_database::Database::new();
     adapted
   });
-  let font = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read("fonts/FiraMono-Medium.ttf"),
-  ) {
-    Ok(value) => value,
-    Err(error) => return Err(Box::new(error)),
-  };
-  let Ok(db_mut) = font_system.db_mut();
-  let Ok(()) = db_mut.load_font_data(font);
-
-  let hello_sample = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text("sample/hello.txt"),
-  ) {
-    Ok(value) => value,
-    Err(error) => return Err(Box::new(error)),
-  };
+  load_fixture_font(&mut font_system)?;
+  let hello_sample = fixture_text("sample/hello.txt")?;
   let cases = [
     "(6)  SomewhatBoringDisplayTransform",
     "",
@@ -43,8 +31,44 @@ fn stable_wrap() -> Result<(), Box<dyn std::error::Error>> {
     Ok(value) => value,
   });
 
+  check_cases(&mut font_system, cases, &attrs)
+}
+
+fn load_fixture_font(
+  font_system: &mut FontSystem,
+) -> Result<(), Box<dyn std::error::Error>> {
+  let font = fixture_bytes("fonts/FiraMono-Medium.ttf")?;
+  let Ok(db_mut) = font_system.db_mut();
+  let Ok(()) = db_mut.load_font_data(font);
+
+  Ok(())
+}
+
+fn fixture_bytes(path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(path),
+  ) {
+    Ok(value) => Ok(value),
+    Err(error) => Err(Box::new(error)),
+  }
+}
+
+fn fixture_text(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(path),
+  ) {
+    Ok(value) => Ok(value),
+    Err(error) => Err(Box::new(error)),
+  }
+}
+
+fn check_cases<'a>(
+  font_system: &mut FontSystem,
+  cases: impl IntoIterator<Item = &'a str>,
+  attrs: &AttrsList,
+) -> Result<(), Box<dyn std::error::Error>> {
   for text in cases {
-    let Ok(()) = check_variants(&mut font_system, text, &attrs);
+    let Ok(()) = check_variants(font_system, text, attrs);
   }
 
   Ok(())
@@ -117,8 +141,8 @@ fn wrap_extra_line() -> Result<(), Box<dyn std::error::Error>> {
   let Ok(layout_runs) = buffer_2.layout_runs();
   let Ok(empty_lines) = console_core_number_conversion::fitted::<_, u32>(
     layout_runs
-      .filter(|x| {
-        ::core::matches!(
+      .reject(|x| {
+        !::core::matches!(
           ::core::primitive::f32::classify(x.line_w),
           ::core::num::FpCategory::Zero
         )
@@ -127,7 +151,7 @@ fn wrap_extra_line() -> Result<(), Box<dyn std::error::Error>> {
   );
   let Ok(buffer_2_layout_runs) = buffer_2.layout_runs();
   let Ok(overflow_lines) = console_core_number_conversion::fitted::<_, u32>(
-    buffer_2_layout_runs.filter(|x| x.line_w > 50.).count(),
+    buffer_2_layout_runs.reject(|x| !(x.line_w > 50.)).count(),
   );
 
   assert_eq!(empty_lines, 1);

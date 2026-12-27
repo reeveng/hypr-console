@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use super::{Span, visible_spans_bounded};
 
 #[kani::proof]
@@ -6,7 +7,7 @@ fn visible_spans_partition_exact_complement_without_overflow() {
   let start: u32 = kani::any();
   let width: u32 = kani::any();
   kani::assume(width <= 64);
-  let end = start.saturating_add(width);
+  let end = start.within_limits_add(width);
   let range = Span { start, end };
   let b0 = Span {
     start: kani::any(),

@@ -35,9 +35,13 @@
 //! The incoming and outgoing panels can overlap during handoff. Each drawing
 //! thread has its own queue so either can drain notices while the other sleeps.
 
+use console_core_iteration::reject::*;
+
+#[cfg(test)]
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_operation_slots::{InsertError, LatestOperation, ReplyStatus};
 use console_core_time::Duration;
-use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -49,9 +53,7 @@ use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_shapes::Pixels;
 use console_waiting::{Schedule, clock::LiveClock};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
-use rustix::net::{SendFlags, send};
+use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FrameState {
@@ -244,18 +246,17 @@ impl WakeReceiver {
     sender.set_nonblocking(true)?;
     let mut registered = listeners()?;
     registered.retain(|peer| {
-      let mut watch = [PollFd::new(peer, PollFlags::empty())];
+      let mut watch = [WatchSource::new(peer, Conditions::empty())];
 
-      match poll(&mut watch, Some(&Timespec::default())) {
+      match wait_sources(&mut watch, Some(&console_core_time::Duration::default())) {
         Ok(_ready) => {
           let [checked_peer] = watch;
           !checked_peer
-            .revents()
-            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+            .observed()
+            .intersects(Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)
         }
-        Err(Errno::INTR) => true,
         Err(fault) => {
-          console_core_logging::warn!("console-panel: checking a wake socket: {fault}");
+          let Ok(()) = report_wake_error("checking a wake socket", fault, std::io::ErrorKind::Interrupted);
           true
         }
       }
@@ -324,6 +325,21 @@ pub(crate) fn subscription_ready() -> Result<(), Never> {
   signal_ready(b'e')
 }
 
+fn report_wake_error(
+  operation: &str,
+  fault: std::io::Error,
+  transient: std::io::ErrorKind,
+) -> Result<(), Never> {
+  match fault.kind().cmp(&transient) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      console_core_logging::warn!("console-panel: {operation}: {fault}");
+    }
+  }
+
+  Ok(())
+}
+
 fn signal_ready(byte: u8) -> Result<(), Never> {
   let mut registered = match listeners() {
     Ok(registered) => registered,
@@ -333,12 +349,20 @@ fn signal_ready(byte: u8) -> Result<(), Never> {
     }
   };
   registered.retain(
-    |destination| match send(destination, &[byte], SendFlags::NOSIGNAL) {
-      Ok(_) | Err(Errno::AGAIN) => true,
-      Err(Errno::PIPE | Errno::CONNRESET | Errno::NOTCONN) => false,
+    |destination| match console_operating_system::sockets::send_packet(destination, &[byte]) {
+      Ok(_) => true,
       Err(fault) => {
-        console_core_logging::warn!("console-panel: waking the card: {fault}");
-        true
+        use io::ErrorKind::{BrokenPipe, ConnectionReset, NotConnected, WouldBlock};
+        let disconnected = matches!(fault.kind(), BrokenPipe | ConnectionReset | NotConnected);
+
+        match (disconnected, fault.kind() == WouldBlock) {
+          (true, _) => false,
+          (false, true) => true,
+          (false, false) => {
+            console_core_logging::warn!("console-panel: waking the card: {fault}");
+            true
+          }
+        }
       }
     },
   );
@@ -350,11 +374,11 @@ fn read_wakes(told: BorrowedFd<'_>) -> Result<WakeState, Never> {
   let read = (0..1024).map_while(|_batch| {
     let mut read = [0u8; 64];
 
-    match rustix::io::read(told, read.as_mut_slice()) {
-      Ok(0) | Err(rustix::io::Errno::AGAIN) => None,
+    match console_operating_system_descriptors::read_available(told, read.as_mut_slice()) {
+      Ok(0) => None,
       Ok(many) => Some(read.into_iter().take(many)),
       Err(fault) => {
-        console_core_logging::warn!("console-panel: reading the wake queue: {fault}");
+        let Ok(()) = report_wake_error("reading the wake queue", fault, std::io::ErrorKind::WouldBlock);
         None
       }
     }
@@ -425,7 +449,7 @@ pub(crate) fn with_current<Context, T>(
   match holding
     .frame
     .as_mut()
-    .filter(|looked| looked.of.as_path() == of)
+    .reject(|looked| looked.of.as_path() != of)
   {
     Some(looked) => {
       looked.room = room;
@@ -548,7 +572,7 @@ pub fn room(of: &Path) -> Result<Option<Size<u32>>, Never> {
     holding
       .frame
       .as_ref()
-      .filter(|looked| looked.of.as_path() == of)
+      .reject(|looked| looked.of.as_path() != of)
       .map(|looked| looked.room),
   )
 }
@@ -564,7 +588,7 @@ pub fn said(of: &Path) -> Result<Vec<String>, Never> {
     match holding
       .frame
       .as_ref()
-      .filter(|looked| looked.of.as_path() == of)
+      .reject(|looked| looked.of.as_path() != of)
     {
       Some(looked) => looked.said.clone(),
       None => Vec::new(),
@@ -582,7 +606,7 @@ pub fn insert(of: &Path, pixels: Pixels, said: Vec<String>) -> Result<(), Never>
   let looked = match holding
     .frame
     .as_mut()
-    .filter(|frame| frame.of.as_path() == of)
+    .reject(|frame| frame.of.as_path() != of)
   {
     Some(frame) => frame,
     None => return Ok(()),
@@ -640,9 +664,9 @@ pub fn device_room(of: &Path) -> Result<Option<Size<u32>>, Never> {
     resident
       .as_deref()
       .and_then(|store| store.frame.as_ref())
-      .filter(|looked| {
-        looked.of.as_path() == of
-          && matches!(
+      .reject(|looked| {
+        looked.of.as_path() != of
+          || !matches!(
             looked.device,
             DeviceTarget::Waiting | DeviceTarget::Frame(_)
           )
@@ -656,7 +680,7 @@ pub(crate) fn device_frame(of: &Path) -> io::Result<Option<DeviceFrame>> {
   let target = resident
     .as_deref()
     .and_then(|store| store.frame.as_ref())
-    .filter(|looked| looked.of.as_path() == of)
+    .reject(|looked| looked.of.as_path() != of)
     .map(|looked| &looked.device);
 
   match target {
@@ -687,7 +711,7 @@ pub fn insert_device(
   let looked = match holding
     .frame
     .as_mut()
-    .filter(|frame| frame.of.as_path() == of)
+    .reject(|frame| frame.of.as_path() != of)
   {
     Some(frame) => frame,
     None => return Ok(DeviceInsertion::NotTargeted),
@@ -744,7 +768,7 @@ pub(crate) fn a_red_picture(
   at: &Path,
   size: Size<u32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-  let area = u64::from(size.width).saturating_mul(u64::from(size.height));
+  let area = u64::from(size.width).within_limits_multiply(u64::from(size.height));
   let Ok(area_2) = console_core_number_conversion::index(area);
   let rgba = [255, 0, 0, 255].repeat(area_2);
   let written = console_core_portable_network_graphics_files::encoded(

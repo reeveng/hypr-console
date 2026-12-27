@@ -3,6 +3,7 @@
 //! Closure callers request partial results. An unreadable COLR record is an absent dependency.
 //! Each distinct paint starts inside the table and can schedule at most 255 children.
 //! The work stack follows their table order, retaining the first-visit rule for shared paints.
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_font_types::{GlyphId, GlyphId16};
 use console_core_integer_sets::{Domain, Membership};
 use console_core_never::Never;
@@ -245,8 +246,8 @@ impl<'a> Colrv1ClosureContext<'a> {
       pending: Vec::new(),
       children: Vec::new(),
       visit_limit: table_length
-        .saturating_mul(u64::from(u8::MAX))
-        .saturating_add(1),
+        .within_limits_multiply(u64::from(u8::MAX))
+        .within_limits_add(1),
       visited_paints,
       colr_head,
     })

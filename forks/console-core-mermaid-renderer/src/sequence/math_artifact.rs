@@ -1,5 +1,7 @@
 //! Operation-local prepared browser math for Sequence layout and SVG emission.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -27,7 +29,7 @@ pub(crate) enum SequenceMathOccurrence {
 impl SequenceMathOccurrence {
     #[must_use]
     fn retained_bytes(&self) -> usize {
-        std::mem::size_of::<Self>().saturating_add(match self {
+        std::mem::size_of::<Self>().within_limits_add(match self {
             Self::BlockLabel(label) => label.len(),
             Self::Actor(_) | Self::HiddenActor(_) | Self::Message(_) | Self::Note(_) => 0,
         })
@@ -95,8 +97,8 @@ impl SequencePreparedMathEntry {
     ) -> usize {
         let owner_bytes = Self::owner_retained_bytes(occurrence, source);
         outcome.prepared().map_or_else(
-            || owner_bytes.saturating_add(occurrence_id.as_str().len()),
-            |artifact| owner_bytes.saturating_add(artifact.retained_bytes()),
+            || owner_bytes.within_limits_add(occurrence_id.as_str().len()),
+            |artifact| owner_bytes.within_limits_add(artifact.retained_bytes()),
         )
     }
 
@@ -175,7 +177,7 @@ impl SequenceMathSidecar {
         let entry = self
             .entries
             .get(occurrence)
-            .filter(|entry| entry.source.as_ref() == source)?;
+            .reject(|entry| entry.source.as_ref() != source)?;
         let artifact = entry.outcome.prepared()?;
         Some(artifact)
     }
@@ -185,7 +187,7 @@ impl SequenceMathSidecar {
         let entries = self
             .entries
             .values()
-            .filter_map(|entry| {
+            .flat_map(|entry| {
                 Some((
                     { let checked_value = entry.terminal_expectation()?; checked_value },
                     entry
@@ -199,7 +201,7 @@ impl SequenceMathSidecar {
         let reservations = self
             .entries
             .values()
-            .filter_map(SequencePreparedMathEntry::take_terminal_reservation)
+            .flat_map(SequencePreparedMathEntry::take_terminal_reservation)
             .collect();
         PreparedMathEvidenceLease::with_native_projections(entries, reservations)
     }
@@ -213,7 +215,7 @@ impl SequenceMathSidecar {
         let entry = self
             .entries
             .get(occurrence)
-            .filter(|entry| entry.source.as_ref() == source)?;
+            .reject(|entry| entry.source.as_ref() != source)?;
         match &entry.outcome {
             MathPreparationOutcome::Prepared(artifact) => Some(artifact),
             MathPreparationOutcome::Unavailable(_) => None,
@@ -260,7 +262,7 @@ impl SequenceMathArtifactStore for SequenceMathSidecar {
         let entry = self
             .entries
             .get(&occurrence)
-            .filter(|entry| entry.source.as_ref() == source)?;
+            .reject(|entry| entry.source.as_ref() != source)?;
 
         match &entry.outcome {
             MathPreparationOutcome::Prepared(artifact) => Some(Arc::clone(artifact)),
@@ -410,7 +412,7 @@ impl<'a> SequenceMathSidecarBuilder<'a> {
         let entries = self.entries.borrow();
         let entry = entries
             .get(occurrence)
-            .filter(|entry| entry.source.as_ref() == source)?;
+            .reject(|entry| entry.source.as_ref() != source)?;
 
         match &entry.outcome {
             MathPreparationOutcome::Prepared(artifact) => Some(Arc::clone(artifact)),
@@ -444,7 +446,7 @@ impl<'a> SequenceMathSidecarBuilder<'a> {
         self.entries
             .borrow()
             .values()
-            .filter_map(|entry| {
+            .flat_map(|entry| {
                 entry
                     .retained_reservation
                     .borrow()

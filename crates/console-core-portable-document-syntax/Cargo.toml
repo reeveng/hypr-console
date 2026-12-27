@@ -59,6 +59,8 @@ name = "console_core_portable_document_syntax"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
 console-core-geometry.workspace = true
 console-core-synchronization = { workspace = true, optional = true }
 

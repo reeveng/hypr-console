@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_iteration::reject::*;
+
 mod activity;
 mod browser;
 mod dashboard;
@@ -22,7 +24,7 @@ use console_core_atomic_writes::whole;
 use console_core_number_conversion::{Float, whole_u64};
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
-use console_operating_system_linux::Effect;
+use console_operating_system::Effect;
 use console_operating_system_wall_clock::WallClock;
 
 const APP_ID: &str = "console-habits";
@@ -77,7 +79,7 @@ impl Paths {
 fn xdg(base: Base, home: &Path) -> core::result::Result<PathBuf, console_core_never::Never> {
   let Ok(configured) = LocalPlaces::run(base.configured());
 
-  match configured.filter(|path| path.is_absolute()) {
+  match configured.reject(|path| !path.is_absolute()) {
     Some(path) => Ok(path),
     None => base.under(home),
   }
@@ -105,14 +107,9 @@ fn now<'clock, Dependency: WallClock + ?Sized>()
 }
 
 fn seconds(minutes: &str) -> Result<u64> {
-  let minutes_2 = minutes.parse::<f64>()?;
-
-  match RangeMembership::from((0.25..=10.0).contains(&minutes_2)) {
-    RangeMembership::Outside => {
-      return Err(Box::from("choose an interval between 0.25 and 10 minutes"));
-    }
-    RangeMembership::Within => {}
-  }
+  let parsed = minutes.parse::<f64>()?;
+  let minutes_2 = console_core_arithmetic::checked_in(parsed, 0.25..=10.0)
+    .map_err(|_| "choose an interval between 0.25 and 10 minutes")?;
 
   let Ok(seconds) = whole_u64(minutes_2 * 60.0);
   Ok(seconds)
@@ -159,11 +156,11 @@ fn run(arguments: &[String]) -> Result<()> {
     }
     ["browser-setup", name] => browser::setup(&paths, name),
     ["install"] => setup::install(&paths),
-    ["native-messaging", ..] => console_operating_system_linux::Effect::run(
+    ["native-messaging", ..] => console_operating_system::Effect::run(
       browser::host(&paths),
       &mut (
         std::io::stdin(),
-        console_operating_system_linux::unix_datagram::LocalDatagrams,
+        console_operating_system::unix_datagram::LocalDatagrams,
       ),
     ),
     _ => Err(Box::from(format!("unknown arguments\n\n{USAGE}"))),
@@ -178,20 +175,6 @@ fn main() -> ExitCode {
     Err(fault) => {
       console_core_logging::warn!("{fault}");
       ExitCode::FAILURE
-    }
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
     }
   }
 }

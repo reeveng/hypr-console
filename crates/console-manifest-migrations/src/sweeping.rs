@@ -28,6 +28,7 @@
 //!
 //! [`holds`]: crate::holds
 
+use console_core_iteration::reject::*;
 use crate::{Section, holds};
 use console_core_never::Never;
 use std::collections::BTreeSet;
@@ -122,10 +123,10 @@ impl Migration {
 
   pub fn first_apply(&self) -> Result<FirstApply, Never> {
     Ok(
-      match Membership::from(self.steps.contains(&Step::SetupNixDaemon)) {
-        Membership::Included => FirstApply::Run,
-        Membership::Excluded => FirstApply::Remember,
-      },
+      self.steps
+        .iter()
+        .find(|step| matches!(step, Step::SetupNixDaemon))
+        .map_or(FirstApply::Remember, |_| FirstApply::Run),
     )
   }
 }
@@ -135,7 +136,7 @@ pub fn sweeps(migration: &Migration) -> Result<BTreeSet<String>, Never> {
     migration
       .steps
       .iter()
-      .filter_map(|step| {
+      .flat_map(|step| {
         let (section, entry) = match step {
           Step::Attic(at) => (Section::Files, *at),
           Step::Disable(unit) | Step::DisableGlobally(unit) => (Section::Services, *unit),
@@ -175,7 +176,7 @@ pub fn on_purpose(said: &str) -> Result<BTreeSet<String>, Never> {
     said
       .lines()
       .map(|line| line.split('#').next().map_or("", str::trim))
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .map(str::to_owned)
       .collect(),
   )
@@ -187,7 +188,7 @@ pub fn setting(said: &str, copy: &CopySetting) -> Result<Option<String>, Never> 
       .lines()
       .find_map(|line| line.trim_start().strip_prefix(copy.key))
       .map(str::trim)
-      .filter(|value| !value.is_empty())
+      .reject(|value| value.is_empty())
       .map(str::to_owned),
   )
 }
@@ -229,20 +230,6 @@ pub fn rewrite(said: &str, rewrite: &Rewrite) -> Result<Option<String>, Never> {
 
 pub fn beside(root: &Path) -> Result<PathBuf, Never> {
   Ok(root.join(UNDER))
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
 }
 
 #[cfg(test)]

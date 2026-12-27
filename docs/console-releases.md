@@ -12,6 +12,11 @@ the selected source commit, runs the privacy check, and pushes the resulting
 public commit and annotated tag together. GitHub Actions builds and publishes
 the release.
 
+Commit the intended changes first, including new files. The exporter reads
+the selected commit and skips uncommitted changes. Use `just publish`
+for a public release. The separate `just release` recipe deploys directly to
+the configured device and skips its usual tests.
+
 ```sh
 just publish 0.1.14                  # source HEAD
 just publish 0.1.14 HEAD~2           # a specific source commit
@@ -125,12 +130,44 @@ a previous managed checkout. Background checks hold the rolled-back tag until
 a newer stable tag appears. Where the boot menu supports snapshots, the
 previous snapshots are available there.
 
+## Automatic system package upgrades
+
+The desktop manifest installs `console-system-packages.timer` and a pacman
+hook. The timer checks for system packages every six hours on AC power, with
+up to 30 minutes of random delay. These upgrades run without a pattern
+prompt. Automatic upgrades require a Snapper configuration named `root`
+covering `/`, a readable Limine menu and an active
+`limine-snapper-sync.service`. Hosts without this integration keep their
+usual package upgrade workflow.
+
+After a successful Console package upgrade, the hook blocks direct full
+upgrades such as `pacman -Syu` while the timer and snapshot watcher are
+active, the root configuration still applies and the recorded snapshot
+remains in the boot menu. A failed attempt to create or publish the next
+snapshot releases the restriction. Individual installs remain available.
+
+Console checks for upgrades with a temporary configuration and private
+repository databases. It reads installed packages from the host database.
+Only after verifying a new rollback entry does it update `/etc/pacman.conf`
+for the full transaction. The `core`, `extra` and enabled `multilib` servers
+use the Arch Linux Archive from 30 days earlier. Other repositories keep
+their configured servers. An idle check leaves the host configuration alone.
+
+Before upgrading, Console requires at least 5 GiB free on the root filesystem,
+trims the package cache to two versions with `paccache` from `pacman-contrib`,
+and waits up to two minutes for the new Snapper root snapshot to appear in
+`/boot/limine.conf`. If it cannot find the boot entry, it stops before
+installing packages. Check `journalctl -u console-system-packages.service`
+for the scheduled run. **Undo last update** restores the Console release
+and does not undo a system package upgrade.
+
 ## Allow full system upgrades with a pattern
 
 On Arch and CachyOS, an administrator can opt in to a separate **System Updates**
 launcher entry for the desktop account (UID 1000). It uses the pattern enrolled
 for Console updates. Drawing it approves a full `pacman -Syu --noconfirm` with
-the system repositories and default answers. It excludes AUR builds and Flatpaks.
+the repository and snapshot rules above and default answers. It excludes
+AUR builds and Flatpaks.
 The helper accepts no package names or additional options. Other administrator
 prompts keep their existing authentication methods.
 

@@ -13,6 +13,7 @@
 //! lands from the picture. A nought at a chance of `p` in 256 costs the
 //! logarithm of `256 / p`, and a one costs the same of `256 / (256 - p)`.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
@@ -67,7 +68,7 @@ impl BooleanEncoder {
       }
     }
 
-    let shift = self.range.leading_zeros().saturating_sub(SETTLED);
+    let shift = self.range.leading_zeros().within_limits_subtract(SETTLED);
 
     for _each in 0..shift {
       let Ok(()) = self.shifted();
@@ -179,7 +180,7 @@ impl Costs {
 
     let likely = match bit {
       0 => u32::from(chance),
-      _ => CERTAIN.saturating_sub(u32::from(chance)),
+      _ => CERTAIN.within_limits_subtract(u32::from(chance)),
     };
 
     let Ok(at) = index(likely);

@@ -1,5 +1,7 @@
 //! Browser history uses Console's standard list rows and date controls.
 
+use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -10,19 +12,22 @@ use console_panel_user_interface_strip::strip;
 
 use super::{BrowserHistory, Coverage, SCOPE_WIDTH, Scene, VisitedPage, scope_choices};
 
-const ROW: i32 = strip::HEIGHT.saturating_add(strip::PAD);
+const ROW: i32 = {
+  let Ok(value) = WithinLimits(strip::HEIGHT).add(strip::PAD);
+  value
+};
 
 pub(super) fn draw(scene: &mut Scene<'_>, column: Area) -> Result<i32, Never> {
   let Ok(right) = column.right();
   let (title_width, scope_top, header_height) =
     match ::core::cmp::PartialOrd::partial_cmp(&(column.size.width), &(500)) {
       Some(::core::cmp::Ordering::Less) => {
-        (column.size.width, column.origin.y.saturating_add(32), 86)
+        (column.size.width, column.origin.y.within_limits_add(32), 86)
       }
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => (
-        column.size.width.saturating_sub(SCOPE_WIDTH),
+        column.size.width.within_limits_subtract(SCOPE_WIDTH),
         column.origin.y,
-        strip::HEIGHT.saturating_add(strip::GAP),
+        strip::HEIGHT.within_limits_add(strip::GAP),
       ),
     };
   let Ok(()) = scope_choices(
@@ -47,7 +52,7 @@ pub(super) fn draw(scene: &mut Scene<'_>, column: Area) -> Result<i32, Never> {
   );
   let rows = Area {
     origin: Point {
-      y: column.origin.y.saturating_add(header_height),
+      y: column.origin.y.within_limits_add(header_height),
       ..column.origin
     },
     ..column
@@ -110,15 +115,15 @@ fn message(scene: &mut Scene<'_>, area: Area, text: &str) -> Result<i32, Never> 
 }
 
 fn list_pages(scene: &mut Scene<'_>, area: Area, pages: &[VisitedPage]) -> Result<i32, Never> {
-  let stride = ROW.saturating_add(strip::GAP);
+  let stride = ROW.within_limits_add(strip::GAP);
   let y = area.origin.y;
   let Ok(visible) = scene.rows_on_screen(area.origin, stride);
   let Ok(skip) = index(visible.start);
-  let Ok(take) = index(visible.end.saturating_sub(visible.start));
+  let Ok(take) = index(visible.end.within_limits_subtract(visible.start));
   let Ok(skipped) = fitted::<u32, i32>(visible.start);
   let mut row = Area {
     origin: Point {
-      y: y.saturating_add(skipped.saturating_mul(stride)),
+      y: y.within_limits_add(skipped.within_limits_multiply(stride)),
       ..area.origin
     },
     size: Size {
@@ -129,26 +134,26 @@ fn list_pages(scene: &mut Scene<'_>, area: Area, pages: &[VisitedPage]) -> Resul
 
   for page in pages.iter().skip(skip).take(take) {
     let Ok(()) = page_row(scene, row, page);
-    row.origin.y = row.origin.y.saturating_add(stride);
+    row.origin.y = row.origin.y.within_limits_add(stride);
   }
 
   let Ok(count) = fitted::<_, i32>(pages.len());
-  Ok(y.saturating_add(count.saturating_mul(stride)))
+  Ok(y.within_limits_add(count.within_limits_multiply(stride)))
 }
 
 fn page_row(scene: &mut Scene<'_>, row: Area, page: &VisitedPage) -> Result<(), Never> {
   let Ok(colors) = RowTone::Normal.colors(&scene.palette.chrome);
   let Ok(()) = scene.canvas.panel(row, colors.fill, ROW_RADIUS, None);
-  let inset = strip::PAD.saturating_mul(2);
-  let width = row.size.width.saturating_sub(inset.saturating_mul(2));
+  let inset = strip::PAD.within_limits_multiply(2);
+  let width = row.size.width.within_limits_subtract(inset.within_limits_multiply(2));
   let count_width = 96;
   let area = Area {
     origin: Point {
-      x: row.origin.x.saturating_add(inset),
+      x: row.origin.x.within_limits_add(inset),
       ..row.origin
     },
     size: Size {
-      width: width.saturating_sub(count_width),
+      width: width.within_limits_subtract(count_width),
       ..row.size
     },
   };

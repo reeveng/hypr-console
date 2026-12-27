@@ -8,12 +8,11 @@ use std::time::Instant;
 use console_concurrency::{HostWorkers, Workers};
 use console_core_never::Never;
 use console_core_time::{Duration, MonotonicClock};
-use console_operating_system_linux::Effect;
-use console_operating_system_linux::descriptor_wait::{LocalPolling, Polling, Wake};
+use console_operating_system::Effect;
+use console_operating_system::descriptor_wait::{LocalPolling, Polling, Wake};
 use console_panel_user_interface::surface::Drawing;
 use console_waiting::clock::SystemMonotonicClock;
-use rustix::event::PollFd;
-use rustix::pipe::{PipeFlags, pipe_with};
+use console_operating_system_descriptors::WatchSource;
 
 pub trait Host: MonotonicClock<Instant = Instant> + Polling {
   type Workers: Workers<StartError = io::Error>;
@@ -55,7 +54,7 @@ impl MonotonicClock for LocalHost {
 impl Polling for LocalHost {
   fn wait(
     &mut self,
-    descriptors: &mut [PollFd<'_>],
+    descriptors: &mut [WatchSource<'_>],
     timeout: Option<Duration>,
   ) -> io::Result<Wake> {
     LocalPolling.wait(descriptors, timeout)
@@ -74,7 +73,7 @@ impl Host for LocalHost {
   }
 
   fn drawing_lifetime(&mut self) -> io::Result<DrawingLifetime> {
-    let (drawing, monitor) = pipe_with(PipeFlags::CLOEXEC)?;
+    let (drawing, monitor) = console_operating_system_descriptors::transfer_pipe()?;
 
     Ok(DrawingLifetime { monitor, drawing })
   }

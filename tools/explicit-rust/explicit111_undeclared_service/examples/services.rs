@@ -112,3 +112,57 @@ fn builders() {
   let _ = std::fs::OpenOptions::new().read(true);
   let _ = std::process::Command::new("example");
 }
+
+struct Decision;
+
+impl console_core_state_machine::Machine for Decision {
+  type Input = ();
+  type State = ();
+  type Request = ();
+  type Effect = Never;
+
+  fn initialize(
+    _: &(),
+    _: Option<()>,
+    _: &mut console_core_state_machine::Queue<Never>,
+  ) -> Result<(), Never> {
+    save();
+    Ok(())
+  }
+
+  #[doc = "Uses services `Clock`."]
+  fn handle(_: (), _: (), _: &mut console_core_state_machine::Queue<Never>) -> Result<(), Never> {
+    let _ = std::time::Instant::now();
+    Ok(())
+  }
+}
+
+impl console_core_state_machine::SingleEffectMachine for Decision {
+  type Input = ();
+  type State = ();
+  type Request = ();
+  type Effect = Work;
+
+  fn initialize(
+    _: &(),
+    _: Option<()>,
+  ) -> Result<console_core_state_machine::SingleTransition<(), Work>, Never> {
+    Ok(console_core_state_machine::SingleTransition { state: (), effect: Some(Work::Read(0)) })
+  }
+
+  fn handle(
+    _: (),
+    _: (),
+  ) -> Result<console_core_state_machine::SingleTransition<(), Work>, Never> {
+    let _ = console_core_atomic_writes::LocalFiles::run(
+      |_: &mut console_core_atomic_writes::LocalFiles| Ok::<(), ()>(()),
+    );
+    Ok(console_core_state_machine::SingleTransition { state: (), effect: None })
+  }
+}
+
+impl Decision {
+  fn handle() {
+    save();
+  }
+}

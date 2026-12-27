@@ -1,5 +1,6 @@
 //! Source-owned CSS font decisions.
 
+use console_core_iteration::reject::*;
 use crate::diagram_theme::{GenericFontFamily, validate_font_stack_families};
 use cssparser::Parser;
 use std::collections::BTreeMap;
@@ -100,7 +101,7 @@ pub(crate) fn resolve_css_font_weight(value: &str, inherited: u16) -> Option<u16
         "lighter" => Some(relative_font_weight(inherited, false)),
         value_2 => match value_2
             .parse::<u16>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }
-            .filter(|weight| (1..=1000).contains(weight)),
+            .reject(|weight| !(1..=1000).contains(weight)),
     }
 }
 

@@ -25,6 +25,8 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+use console_core_iteration::reject::*;
+
 extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
@@ -118,7 +120,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit065CheckedConstructors {
                 let opened: Vec<_> = data
                     .fields()
                     .iter()
-                    .filter(|field| cx.tcx.visibility(field.def_id.to_def_id()).is_public())
+                    .reject(|field| !cx.tcx.visibility(field.def_id.to_def_id()).is_public())
                     .map(|field| (field.hir_id, field.ty.span))
                     .collect();
 
@@ -187,7 +189,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit065CheckedConstructors {
             let routes: Vec<_> = self
                 .unchecked
                 .iter()
-                .filter(|(of, _, _)| of == def_id)
+                .reject(|(of, _, _)| of != def_id)
                 .map(|(_, named, at)| (named.as_str(), *at))
                 .collect();
 

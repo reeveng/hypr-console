@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use super::super::working::WorkingLayout;
 use super::LayoutWorkBudget;
 use super::geometry::{
@@ -31,12 +33,12 @@ fn segment_crosses_other_edge(
     own_segments: &HashSet<String>,
     work_budget: &mut LayoutWorkBudget,
 ) -> Result<bool> {
-    work_budget.charge(layout.original_edges.len().saturating_sub(1))?;
+    work_budget.charge(layout.original_edges.len().within_limits_subtract(1))?;
     Ok(layout
         .original_edges
         .iter()
         .enumerate()
-        .filter(|(other_index, _)| *other_index != edge_index)
+        .reject(|(other_index, _)| *other_index == edge_index)
         .flat_map(|(_, edge)| edge.points.windows(2))
         .any(|segment| {
             !own_segments.contains(&own_segment_key(&segment[0], &segment[1]))
@@ -73,7 +75,7 @@ fn label_anchor_for_rewrite(
 
     let mut best = None;
     let mut best_length = -1.0;
-    work_budget.charge(points.len().saturating_sub(1))?;
+    work_budget.charge(points.len().within_limits_subtract(1))?;
 
     for [segment_0, segment_1] in <[_]>::array_windows::<2>(points) {
         let start = &*segment_0;
@@ -221,7 +223,7 @@ fn rewrite_for_edge(
         return Ok(None);
     }
 
-    work_budget.charge(points.len().saturating_sub(1))?;
+    work_budget.charge(points.len().within_limits_subtract(1))?;
     let own_segments = points
         .windows(2)
         .map(|segment| own_segment_key(&segment[0], &segment[1]))

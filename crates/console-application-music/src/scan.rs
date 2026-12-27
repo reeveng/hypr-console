@@ -31,10 +31,17 @@ pub struct LocalScan {
 
 impl LocalScan {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self {
-      files: LocalFiles,
-      places: LocalPlaces,
-    })
+    effect.provide_with(Self::acquire()).run(&mut ())
+  }
+
+  #[must_use = "acquire the local provider when the program runs"]
+  pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
+    |_: &mut ()| {
+      Ok(Self {
+        files: LocalFiles,
+        places: LocalPlaces,
+      })
+    }
   }
 }
 
@@ -71,6 +78,7 @@ impl Drop for Guard {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Activity {
+  Unknown,
   Idle,
   Running,
 }
@@ -108,14 +116,16 @@ fn acquire(at: &Path, files: &mut impl Writer) -> io::Result<Claim> {
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn activity<Dependency: ScanServices>() -> impl Effect<Activity, Never, Dependency> {
-  |services: &mut Dependency| observe_scan(services)
+  |services: &mut Dependency| {
+    let Ok(cache) = directory().run(services.places());
+    observe_scan(cache.as_deref(), services.files())
+  }
 }
 
-fn observe_scan(services: &mut impl ScanServices) -> Result<Activity, Never> {
-  let Ok(directory) = directory().run(services.places());
+fn observe_scan(directory: Option<&Path>, files: &mut impl FileSystem) -> Result<Activity, Never> {
   let active = match directory {
-    Some(cache) => observed(&cache.join(LOCK_NAME), services.files()),
-    None => return Ok(Activity::Idle),
+    Some(cache) => observed(&cache.join(LOCK_NAME), files),
+    None => return Ok(Activity::Unknown),
   };
 
   Ok(match active {
@@ -123,7 +133,7 @@ fn observe_scan(services: &mut impl ScanServices) -> Result<Activity, Never> {
     Err(fault) => {
       console_core_logging::warn!("could not check the Music Library scan: {fault}");
 
-      Activity::Idle
+      Activity::Unknown
     }
   })
 }
@@ -147,6 +157,11 @@ fn observed(at: &Path, files: &mut impl FileSystem) -> io::Result<Activity> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_unavailable_cache_cannot_confirm_that_the_scan_is_idle() {
+    assert_eq!(observe_scan(None, &mut LocalFiles), Ok(Activity::Unknown));
+  }
 
   #[test]
   fn a_second_scan_observes_the_first_until_it_finishes() -> io::Result<()> {

@@ -21,6 +21,8 @@ License: ISC.
 #![warn(missing_copy_implementations)]
 #![warn(missing_debug_implementations)]
 
+use console_core_iteration::reject::*;
+
 extern crate alloc;
 
 use core::cmp::Ordering;
@@ -932,7 +934,7 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
 
     #[must_use]
     pub fn last_element_child(&self) -> Option<Self> {
-        self.children().filter(|n| n.is_element()).next_back()
+        self.children().reject(|n| !n.is_element()).next_back()
     }
 
     #[inline]

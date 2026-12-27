@@ -5,6 +5,7 @@
 //! ffmpeg's muxer nor any tool packaged here will write the durations this
 //! needs, so the container is written out here. It is a header and a loop.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -40,7 +41,7 @@ fn side(pixels: i32) -> Result<u32, Unpainted> {
 fn chunk(tag: &[u8; 4], body: &[u8]) -> Result<Vec<u8>, Unpainted> {
   let Ok(bytes) = fitted::<_, u64>(body.len());
   let measured = riff_length(bytes)?;
-  let mut out = Vec::with_capacity(body.len().saturating_add(9));
+  let mut out = Vec::with_capacity(body.len().within_limits_add(9));
   out.extend_from_slice(tag);
   out.extend_from_slice(&measured.to_le_bytes());
   out.extend_from_slice(body);
@@ -53,34 +54,51 @@ fn chunk(tag: &[u8; 4], body: &[u8]) -> Result<Vec<u8>, Unpainted> {
   Ok(out)
 }
 
+fn chunk_head(rest: &[u8]) -> Result<Option<(&[u8; 4], u32)>, Never> {
+  Ok(
+    rest.split_first_chunk::<4>().and_then(|(tag, after)| {
+      after
+        .first_chunk::<4>()
+        .map(|size| (tag, u32::from_le_bytes(*size)))
+    }),
+  )
+}
+
+fn next_chunk<'a>(
+  rest: &'a [u8],
+  whole: u32,
+) -> Result<Step<&'a [u8], Result<&'a [u8], Unpainted>>, Never> {
+  let Ok(offset) = index(whole);
+  Ok(match rest.get(offset..) {
+    Some(rest_3) => Step::Again(rest_3),
+    None => Step::Halt(Err(Unpainted::NoPicture)),
+  })
+}
+
+fn webp_step(rest: &[u8]) -> Result<Step<&[u8], Result<&[u8], Unpainted>>, Never> {
+  let Ok(head) = chunk_head(rest);
+  let (tag, size) = match head {
+    Some(chunk) => chunk,
+    None => return Ok(Step::Halt(Err(Unpainted::NoPicture))),
+  };
+  let whole = size.within_limits_add(size & 1).within_limits_add(8);
+
+  match tag {
+    b"VP8 " | b"VP8L" => {
+      let Ok(end) = index(whole);
+      Ok(Step::Halt(rest.get(..end).ok_or(Unpainted::CutShort)))
+    }
+    _other_tag => next_chunk(rest, whole),
+  }
+}
+
 pub fn image_of(single: &[u8]) -> Result<&[u8], Unpainted> {
   let Ok(header) = index(RIFF_HEADER);
-
   let rest = match single.get(header..) {
     Some(rest) => rest,
     None => return Err(Unpainted::NoPicture),
   };
-
-  let found = console_core_iteration::iterate(rest, |rest_2| {
-    let (tag, size) = match rest_2.split_first_chunk::<4>().and_then(|(tag, after)| {
-      after
-        .first_chunk::<4>()
-        .map(|size| (tag, u32::from_le_bytes(*size)))
-    }) {
-      Some(chunk) => chunk,
-      None => return Ok(Step::Halt(Err(Unpainted::NoPicture))),
-    };
-
-    let Ok(whole) = index(size.saturating_add(size & 1).saturating_add(8));
-
-    Ok(match tag {
-      b"VP8 " | b"VP8L" => Step::Halt(rest_2.get(..whole).ok_or(Unpainted::CutShort)),
-      _other_tag => match rest_2.get(whole..) {
-        Some(rest_3) => Step::Again(rest_3),
-        None => Step::Halt(Err(Unpainted::NoPicture)),
-      },
-    })
-  });
+  let found = console_core_iteration::iterate(rest, webp_step);
 
   match found {
     Ok(found_2) => found_2,
@@ -89,13 +107,17 @@ pub fn image_of(single: &[u8]) -> Result<&[u8], Unpainted> {
 }
 
 pub fn animation(size: Size<i32>, frames: &[Frame]) -> Result<Vec<u8>, Unpainted> {
+  let mut body = animation_header(size)?;
+  append_frames(&mut body, frames)?;
+
+  wrap_riff(body)
+}
+
+fn animation_header(size: Size<i32>) -> Result<Vec<u8>, Unpainted> {
   let across = side(size.width)?;
   let down = side(size.height)?;
-
-  let Ok(wide) = three(across.saturating_sub(1));
-
-  let Ok(tall) = three(down.saturating_sub(1));
-
+  let Ok(wide) = three(across.within_limits_subtract(1));
+  let Ok(tall) = three(down.within_limits_subtract(1));
   let mut body = chunk(
     b"VP8X",
     &[[0x02u8, 0, 0, 0].as_slice(), &wide, &tall].concat(),
@@ -104,39 +126,58 @@ pub fn animation(size: Size<i32>, frames: &[Frame]) -> Result<Vec<u8>, Unpainted
 
   body.extend(animation);
 
+  Ok(body)
+}
+
+fn append_frames(body: &mut Vec<u8>, frames: &[Frame]) -> Result<(), Unpainted> {
   for frame in frames {
-    let x = side(frame.x)?;
-    let y = side(frame.y)?;
-    let wide_2 = side(frame.width)?;
-    let tall_2 = side(frame.height)?;
-
-    let Ok(across_2) = three(x.saturating_div(2));
-
-    let Ok(down_2) = three(y.saturating_div(2));
-
-    let Ok(over) = three(wide_2.saturating_sub(1));
-
-    let Ok(under) = three(tall_2.saturating_sub(1));
-
-    let Ok(lasting) = three(frame.milliseconds);
-
-    let head = [
-      across_2.as_slice(),
-      &down_2,
-      &over,
-      &under,
-      &lasting,
-      &[0b10],
-    ]
-    .concat();
-    let picture = image_of(&frame.picture)?;
-    let anmf = chunk(b"ANMF", &[head.as_slice(), picture].concat())?;
+    let anmf = frame_chunk(frame)?;
 
     body.extend(anmf);
   }
 
+  Ok(())
+}
+
+struct Placed {
+  x: u32,
+  y: u32,
+  wide: u32,
+  tall: u32,
+}
+
+fn frame_chunk(frame: &Frame) -> Result<Vec<u8>, Unpainted> {
+  let x = side(frame.x)?;
+  let y = side(frame.y)?;
+  let wide = side(frame.width)?;
+  let tall = side(frame.height)?;
+  let picture = image_of(&frame.picture)?;
+
+  anmf(frame.milliseconds, Placed { x, y, wide, tall }, picture)
+}
+
+fn anmf(milliseconds: u32, placed: Placed, picture: &[u8]) -> Result<Vec<u8>, Unpainted> {
+  let Ok(across) = three(placed.x.within_limits_divide(2));
+  let Ok(down) = three(placed.y.within_limits_divide(2));
+  let Ok(over) = three(placed.wide.within_limits_subtract(1));
+  let Ok(under) = three(placed.tall.within_limits_subtract(1));
+  let Ok(lasting) = three(milliseconds);
+  let head = [
+    across.as_slice(),
+    &down,
+    &over,
+    &under,
+    &lasting,
+    &[0b10],
+  ]
+  .concat();
+
+  chunk(b"ANMF", &[head.as_slice(), picture].concat())
+}
+
+fn wrap_riff(body: Vec<u8>) -> Result<Vec<u8>, Unpainted> {
   let Ok(bytes) = fitted::<_, u64>(body.len());
-  let whole = riff_length(bytes.saturating_add(4))?;
+  let whole = riff_length(bytes.within_limits_add(4))?;
 
   Ok(
     [

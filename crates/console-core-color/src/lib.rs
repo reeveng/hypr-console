@@ -39,6 +39,7 @@
 //! has an ink and a ground in hand, and a reader should not have to know which
 //! of the two functions cares.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_bytes::hex::{self, Case};
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
@@ -318,18 +319,7 @@ impl Rgba {
   };
 
   pub fn of(six: &str) -> Result<Rgba, ParseError> {
-    let said = match six.strip_prefix('#') {
-      Some(after) => after,
-      None => six,
-    };
-
-    let Ok(many) = fitted::<_, u32>(said.chars().count());
-
-    match many {
-      6 => {}
-      many_2 => return Err(ParseError::Length(many_2)),
-    }
-
+    let said = six_digits(six)?;
     let mut digits = said.chars();
     let red = band(&mut digits)?;
     let green = band(&mut digits)?;
@@ -398,19 +388,33 @@ impl Rgba {
   }
 }
 
+fn six_digits(six: &str) -> Result<&str, ParseError> {
+  let said = match six.strip_prefix('#') {
+    Some(after) => after,
+    None => six,
+  };
+  let Ok(many) = fitted::<_, u32>(said.chars().count());
+
+  match many {
+    6 => Ok(said),
+    many_2 => Err(ParseError::Length(many_2)),
+  }
+}
+
+fn next_digit(digits: &mut impl Iterator<Item = char>) -> Result<char, ParseError> {
+  match digits.next() {
+    Some(digit) => Ok(digit),
+    None => Err(ParseError::Length(0)),
+  }
+}
+
 fn band(digits: &mut impl Iterator<Item = char>) -> Result<u8, ParseError> {
-  let high = match digits.next() {
-    Some(digit) => digit,
-    None => return Err(ParseError::Length(0)),
-  };
-  let low = match digits.next() {
-    Some(digit) => digit,
-    None => return Err(ParseError::Length(0)),
-  };
+  let high = next_digit(digits)?;
+  let low = next_digit(digits)?;
   let sixteens = nibble(high)?;
   let ones = nibble(low)?;
 
-  Ok(sixteens.saturating_mul(16).saturating_add(ones))
+  Ok(sixteens.within_limits_multiply(16).within_limits_add(ones))
 }
 
 fn nibble(digit: char) -> Result<u8, ParseError> {
@@ -550,36 +554,51 @@ pub fn hexcode(color: Oklch) -> Result<String, Never> {
   Ok(code)
 }
 
+fn hex_byte(pair: &str) -> Result<u8, Never> {
+  Ok(match u8::from_str_radix(pair, 16) {
+    Ok(number) => number,
+    Err(_not_hex) => {
+      console_core_logging::warn!("{pair:?} in a color is not a hex number; read as zero");
+
+      0
+    }
+  })
+}
+
+fn text_pair(two: &[u8]) -> Result<Option<&str>, Never> {
+  Ok(match std::str::from_utf8(two) {
+    Ok(said) => Some(said),
+    Err(_not_text) => {
+      console_core_logging::warn!("a color holds bytes that are not text; read as zero");
+
+      None
+    }
+  })
+}
+
+fn channel_byte(pair: Option<&[u8]>) -> Result<u8, Never> {
+  let two = match pair {
+    Some(two) => two,
+    None => {
+      console_core_logging::warn!("a color is too short to hold three channels; read as zero");
+
+      return Ok(0);
+    }
+  };
+
+  match text_pair(two) {
+    Ok(Some(text)) => hex_byte(text),
+    Ok(None) => Ok(0),
+  }
+}
+
 fn bytes(code: &str) -> Result<[u8; 3], Never> {
-  let code_2 = code.trim_start_matches('#').as_bytes();
+  let mut pairs = code.trim_start_matches('#').as_bytes().chunks_exact(2);
   let mut out = [0u8; 3];
 
-  for (channel, offset) in out.iter_mut().zip([0usize, 2, 4]) {
-    let two = match code_2.get(offset..offset.saturating_add(2)) {
-      Some(two) => two,
-      None => {
-        console_core_logging::warn!("a color is too short to hold three channels; read as zero");
-        *channel = 0;
-        continue;
-      }
-    };
-
-    let pair = match std::str::from_utf8(two) {
-      Ok(said) => said,
-      Err(_not_text) => {
-        console_core_logging::warn!("a color holds bytes that are not text; read as zero");
-        *channel = 0;
-        continue;
-      }
-    };
-
-    *channel = match u8::from_str_radix(pair, 16) {
-      Ok(number) => number,
-      Err(_not_hex) => {
-        console_core_logging::warn!("{pair:?} in a color is not a hex number; read as zero");
-        0
-      }
-    };
+  for channel in &mut out {
+    let Ok(value) = channel_byte(pairs.next());
+    *channel = value;
   }
 
   Ok(out)
@@ -643,25 +662,29 @@ fn apca_luminance(code: &str) -> Result<f64, Never> {
   })
 }
 
-pub fn lightness_contrast(ink: Ansi<'_>, ground: Ground<'_>) -> Result<f64, Never> {
-  let Ok(ink_2) = apca_luminance(ink.0);
-  let Ok(ground_2) = apca_luminance(ground.0);
+fn scaled_contrast(ink: Ansi<'_>, ground: Ground<'_>) -> Result<(f64, f64), Never> {
+  let Ok(text) = apca_luminance(ink.0);
+  let Ok(background) = apca_luminance(ground.0);
 
-  match (ground_2 - ink_2).abs().partial_cmp(&SAME) {
-    Some(Ordering::Less) => return Ok(0.0),
+  match (background - text).abs().partial_cmp(&SAME) {
+    Some(Ordering::Less) => return Ok((0.0, 0.0)),
     Some(Ordering::Equal | Ordering::Greater) | None => {}
   }
 
-  let (raw, offset) = match ground_2.partial_cmp(&ink_2) {
+  Ok(match background.partial_cmp(&text) {
     Some(Ordering::Greater) => (
-      (ground_2.powf(GROUND_ON_LIGHT) - ink_2.powf(INK_ON_LIGHT)) * SCALE,
+      (background.powf(GROUND_ON_LIGHT) - text.powf(INK_ON_LIGHT)) * SCALE,
       -OFFSET,
     ),
     Some(Ordering::Less | Ordering::Equal) | None => (
-      (ground_2.powf(GROUND_ON_DARK) - ink_2.powf(INK_ON_DARK)) * SCALE,
+      (background.powf(GROUND_ON_DARK) - text.powf(INK_ON_DARK)) * SCALE,
       OFFSET,
     ),
-  };
+  })
+}
+
+pub fn lightness_contrast(ink: Ansi<'_>, ground: Ground<'_>) -> Result<f64, Never> {
+  let Ok((raw, offset)) = scaled_contrast(ink, ground);
 
   Ok(match raw.abs().partial_cmp(&CLIP) {
     Some(Ordering::Less) => 0.0,
@@ -756,48 +779,104 @@ pub fn over(ink: Ansi<'_>, ground: Ground<'_>, alpha: f64) -> Result<String, Nev
   Ok(code)
 }
 
+#[derive(Clone, Copy)]
+enum Search {
+  Lightest,
+  Darkest,
+}
+
+fn clearing_at<'a>(
+  from: Oklch,
+  grounds: &'a [String],
+  floor: Floor,
+) -> Result<impl Fn(f64) -> Clears + 'a, Never> {
+  Ok(move |lightness| {
+    let Ok(at) = from.at(lightness);
+    let Ok(code) = hexcode(at);
+    let Ok(clears) = floor.clears_all(Ansi(&code), grounds);
+
+    clears
+  })
+}
+
+fn search(
+  lightness: std::ops::RangeInclusive<f64>,
+  way: Search,
+  clears: impl Fn(f64) -> Clears,
+) -> Result<f64, Never> {
+  let (mut low, mut high) = lightness.into_inner();
+
+  for _step in 0..48 {
+    let middle = (low + high) / 2.0;
+
+    match (way, clears(middle)) {
+      (Search::Lightest, Clears::Yes) | (Search::Darkest, Clears::No) => high = middle,
+      (Search::Lightest, Clears::No) | (Search::Darkest, Clears::Yes) => low = middle,
+    }
+  }
+
+  Ok(match way {
+    Search::Lightest => high,
+    Search::Darkest => low,
+  })
+}
+
+fn climb_lighter(
+  from: Oklch,
+  grounds: &[String],
+  floor: Floor,
+  clears: impl Fn(f64) -> Clears,
+) -> Result<f64, Short> {
+  match clears(1.0) {
+    Clears::Yes => {
+      let Ok(returned) = search(from.lightness..=1.0, Search::Lightest, clears);
+
+      Ok(returned)
+    }
+    Clears::No => {
+      let hue = from.hue;
+
+      Err(Short(format!(
+        "nothing at hue {hue} clears {floor} against {grounds:?}"
+      )))
+    }
+  }
+}
+
+fn climb_darker(
+  from: Oklch,
+  ceilings: &[String],
+  floor: Floor,
+  clears: impl Fn(f64) -> Clears,
+) -> Result<f64, Short> {
+  match clears(0.0) {
+    Clears::Yes => {
+      let Ok(returned) = search(0.0..=from.lightness, Search::Darkest, clears);
+
+      Ok(returned)
+    }
+    Clears::No => {
+      let hue = from.hue;
+
+      Err(Short(format!(
+        "nothing at hue {hue} clears {floor} under {ceilings:?}"
+      )))
+    }
+  }
+}
+
 pub fn lightest_clearing(from: Oklch, grounds: &[String], floor: Floor) -> Result<f64, Short> {
   match grounds {
     [] => return Ok(from.lightness),
     [_, ..] => {}
   }
 
-  let clears = |lightness: f64| {
-    let Ok(at) = from.at(lightness);
-    let Ok(code) = hexcode(at);
-    let Ok(clears) = floor.clears_all(Ansi(&code), grounds);
-
-    clears
-  };
+  let Ok(clears) = clearing_at(from, grounds, floor);
 
   match clears(from.lightness) {
-    Clears::Yes => return Ok(from.lightness),
-    Clears::No => {}
+    Clears::Yes => Ok(from.lightness),
+    Clears::No => climb_lighter(from, grounds, floor, clears),
   }
-
-  let (mut low, mut high) = (from.lightness, 1.0);
-
-  match clears(high) {
-    Clears::Yes => {}
-    Clears::No => {
-      let hue = from.hue;
-
-      return Err(Short(format!(
-        "nothing at hue {hue} clears {floor} against {grounds:?}"
-      )));
-    }
-  }
-
-  for _ in 0..48 {
-    let middle = (low + high) / 2.0;
-
-    match clears(middle) {
-      Clears::Yes => high = middle,
-      Clears::No => low = middle,
-    }
-  }
-
-  Ok(high)
 }
 
 pub fn darkest_clearing(from: Oklch, ceilings: &[String], floor: Floor) -> Result<f64, Short> {
@@ -806,42 +885,12 @@ pub fn darkest_clearing(from: Oklch, ceilings: &[String], floor: Floor) -> Resul
     [_, ..] => {}
   }
 
-  let clears = |lightness: f64| {
-    let Ok(at) = from.at(lightness);
-    let Ok(code) = hexcode(at);
-    let Ok(clears) = floor.clears_all(Ansi(&code), ceilings);
-
-    clears
-  };
+  let Ok(clears) = clearing_at(from, ceilings, floor);
 
   match clears(from.lightness) {
-    Clears::Yes => return Ok(from.lightness),
-    Clears::No => {}
+    Clears::Yes => Ok(from.lightness),
+    Clears::No => climb_darker(from, ceilings, floor, clears),
   }
-
-  let (mut low, mut high) = (0.0, from.lightness);
-
-  match clears(low) {
-    Clears::Yes => {}
-    Clears::No => {
-      let hue = from.hue;
-
-      return Err(Short(format!(
-        "nothing at hue {hue} clears {floor} under {ceilings:?}"
-      )));
-    }
-  }
-
-  for _ in 0..48 {
-    let middle = (low + high) / 2.0;
-
-    match clears(middle) {
-      Clears::Yes => low = middle,
-      Clears::No => high = middle,
-    }
-  }
-
-  Ok(low)
 }
 
 pub fn to_oklch(code: &str) -> Result<Oklch, Never> {

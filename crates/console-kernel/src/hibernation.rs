@@ -69,6 +69,10 @@ impl Image {
       Equality::Unequal => return Err(Invalid::Frame),
     }
 
+    self.verify_header(site)
+  }
+
+  fn verify_header(&self, site: &Checkpoint<'_>) -> Result<[u8; 512], Invalid> {
     let [_, floating, ..] = &self.0;
 
     match (floating.first_chunk::<2>(), floating.get(24..28)) {

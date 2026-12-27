@@ -18,6 +18,7 @@
 //! that skips when the program is missing is a check that says nothing on the
 //! one day it had something to say.
 
+use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use console_core_internal_programs::LocalInternalPrograms;
 use std::ffi::OsString;
@@ -85,35 +86,36 @@ fn here(_stage: &mut Here) -> CheckResult {
 fn unzip_fixture(at: &Path) -> CheckResult {
   let holding = at.join("holding");
   let archive = at.join(WRAPPED).with_extension("zip");
-
-  prepare_folders(&holding.join(WRAPPED))?;
-
+  let () = prepare_folders(&holding.join(WRAPPED))?;
   let Ok(zipped) = zipped(&holding, &archive);
 
   match zipped {
-    Ran::Badly(why) => return failed(format!("nothing made an archive to unzip: {why}")),
-    Ran::Fine => {}
+    Ran::Badly(why) => failed(format!("nothing made an archive to unzip: {why}")),
+    Ran::Fine => unpack(at, &archive),
   }
+}
 
+fn unpack(at: &Path, archive: &Path) -> CheckResult {
   let Ok(unzipping) = LocalInternalPrograms::run(
     console_core_internal_programs::beside_this_program(UNZIPS_WITH),
   );
-
   let status = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {
       let Ok(prepared_command) = console_core_external_programs::command_for(&unzipping);
       prepared_command
     }
-    .arg(&archive),
+    .arg(archive),
   )
-  .map_err(|fault| Why::Failed(format!("{}: {fault}", unzipping.display())))?;
+  .map_err(|cause| Why::Failed(format!("{}: {cause}", unzipping.display())))?;
 
   match status.code() {
-    Some(0) => {}
-    Some(_) | None => return failed(format!("{} ended with {status}", unzipping.display())),
+    Some(0) => landed_names(at),
+    Some(_) | None => failed(format!("{} ended with {status}", unzipping.display())),
   }
+}
 
+fn landed_names(at: &Path) -> CheckResult {
   let Ok(landed) = list_names(&at.join(WRAPPED));
   let expected = HOLDS.map(OsString::from);
 
@@ -147,7 +149,7 @@ fn there(stage: &mut Device) -> CheckResult {
   let landed_2: Vec<String> = landed
     .lines()
     .map(str::trim)
-    .filter(|line| !line.is_empty())
+    .reject(|line| line.is_empty())
     .map(String::from)
     .collect();
 
@@ -192,20 +194,22 @@ fn zipped(holding: &Path, into: &Path) -> Result<Ran, Never> {
       .arg(WRAPPED),
   );
 
-  let done = match ran {
-    Ok(done) => done,
-    Err(fault) => {
+  match ran {
+    Ok(done) => zipped_status(done),
+    Err(cause) => {
       let Ok(named) = Program::SevenZip.name();
 
-      return Ok(Ran::Badly(format!("{named}: {fault}")));
+      Ok(Ran::Badly(format!("{named}: {cause}")))
     }
-  };
+  }
+}
 
+fn zipped_status(done: std::process::Output) -> Result<Ran, Never> {
   Ok(match done.status.code() {
     Some(0) => Ran::Fine,
     Some(_) | None => match String::from_utf8(done.stderr) {
       Ok(text) => Ran::Badly(text.trim().to_string()),
-      Err(fault) => Ran::Badly(format!("7z wrote invalid UTF-8: {fault}")),
+      Err(cause) => Ran::Badly(format!("7z wrote invalid UTF-8: {cause}")),
     },
   })
 }

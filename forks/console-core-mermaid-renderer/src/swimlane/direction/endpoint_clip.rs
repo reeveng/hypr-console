@@ -100,7 +100,7 @@ fn node_rects(layout: &WorkingLayout) -> HashMap<String, RectBounds> {
     layout
         .nodes
         .values()
-        .filter_map(|node| Some((node.id.clone(), { let checked_value = rect_of_node_bounds(node)?; checked_value })))
+        .flat_map(|node| Some((node.id.clone(), { let checked_value = rect_of_node_bounds(node)?; checked_value })))
         .collect()
 }
 

@@ -2,6 +2,8 @@
 //!
 //! This means taking a set of glyphs and updating it to include any other glyphs
 //! reachable from those glyphs via substitution, recursively.
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_types::GlyphId;
 use console_core_integer_sets::Overlap;
 
@@ -322,7 +324,7 @@ fn apply_closure_stage(
       let Ok(count) = lookup_list.lookup_count();
 
       for position in
-        (0..count).filter(|&position| matches!(lookups.contains(position), Ok(Presence::Present)))
+        (0..count).reject(|&position| !matches!(lookups.contains(position), Ok(Presence::Present)))
       {
         let lookup = match offsets.get(u64::from(position)) {
           Ok(lookup) => lookup,
@@ -369,7 +371,7 @@ impl Gsub<'_> {
 
     let lookup_list = self.lookup_list()?;
     let Ok(mut ctx) = ClosureCtx::new(glyphs);
-    let total_stages = u16::from(CLOSURE_MAX_STAGES).saturating_add(2);
+    let total_stages = u16::from(CLOSURE_MAX_STAGES).within_limits_add(2);
 
     for _ in 0..total_stages {
       let Ok(()) = ctx.reset_lookup_visit_count();
@@ -558,7 +560,7 @@ impl<'a, T: FontRead<'a> + GlyphClosure + 'a, Ext: ExtensionLookup<'a, T> + 'a> 
     lookup_list: &SubstitutionLookupList,
     lookup_index: u16,
   ) -> Result<(), ReadError> {
-    for t in self.iter().filter_map(|table| match table {
+    for t in self.iter().flat_map(|table| match table {
       Err(ReadError::NullOffset) => None,
       Ok(value) => Some(Ok(value)),
       Err(unreadable_layout_record) => Some(Err(unreadable_layout_record)),
@@ -694,8 +696,8 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
         let Ok(value_22) = glyph_set.iter();
 
         value_22
-          .filter_map(|g| coverage.get(g))
-          .filter_map(|idx| {
+          .flat_map(|g| coverage.get(g))
+          .flat_map(|idx| {
             let Ok(value_56) = console_core_number_conversion::index({
               let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
               migrated_value
@@ -712,10 +714,10 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .zip(subs_glyphs)
-        .filter(|&(g, _)| {
+        .reject(|&(g, _)| {
           let Ok(value_61) = glyph_set.contains(GlyphId::from(g));
 
-          value_61 == console_core_integer_sets::Presence::Present
+          value_61 != console_core_integer_sets::Presence::Present
         })
         .map(|(_, &new_g)| {
           let Ok(value_80) = new_g.get();
@@ -769,8 +771,8 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
         let Ok(value_26) = glyph_set.iter();
 
         value_26
-          .filter_map(|g| coverage.get(g))
-          .filter_map(|idx| {
+          .flat_map(|g| coverage.get(g))
+          .flat_map(|idx| {
             match sequences.get({
               let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
               migrated_value
@@ -796,7 +798,7 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
         coverage
           .iter()
           .zip(value_82)
-          .filter_map(|(g, seq)| {
+          .flat_map(|(g, seq)| {
             let Ok(value_83) = glyph_set.contains(GlyphId::from(g));
 
             (value_83 == console_core_integer_sets::Presence::Present)
@@ -869,8 +871,8 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
         let Ok(value_29) = glyph_set.iter();
 
         value_29
-          .filter_map(|g| coverage.get(g))
-          .filter_map(|idx| {
+          .flat_map(|g| coverage.get(g))
+          .flat_map(|idx| {
             match alts.get({
               let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
               migrated_value
@@ -896,7 +898,7 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
         coverage
           .iter()
           .zip(value_86)
-          .filter_map(|(g, alt_set)| {
+          .flat_map(|(g, alt_set)| {
             let Ok(value_87) = glyph_set.contains(GlyphId::from(g));
 
             (value_87 == console_core_integer_sets::Presence::Present)
@@ -964,7 +966,7 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
         let Ok(value_32) = parent_glyphs.iter();
 
         value_32
-          .filter_map(|g| coverage.get(g))
+          .flat_map(|g| coverage.get(g))
           .map(|idx| {
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
             migrated_value
@@ -974,10 +976,10 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .enumerate()
-        .filter(|&(_idx, g)| {
+        .reject(|&(_idx, g)| {
           let Ok(value_62) = parent_glyphs.contains(GlyphId::from(g));
 
-          value_62 == console_core_integer_sets::Presence::Present
+          value_62 != console_core_integer_sets::Presence::Present
         })
         .map(|(idx, _)| {
           let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
@@ -1054,7 +1056,7 @@ impl GlyphClosure for ReverseChainSingleSubstFormat1<'_> {
         let Ok(value_35) = glyph_set.iter();
 
         value_35
-          .filter_map(|g| coverage.get(g))
+          .flat_map(|g| coverage.get(g))
           .map(|idx| {
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
             migrated_value
@@ -1064,10 +1066,10 @@ impl GlyphClosure for ReverseChainSingleSubstFormat1<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .enumerate()
-        .filter(|&(_idx, g)| {
+        .reject(|&(_idx, g)| {
           let Ok(value_63) = glyph_set.contains(GlyphId::from(g));
 
-          value_63 == console_core_integer_sets::Presence::Present
+          value_63 != console_core_integer_sets::Presence::Present
         })
         .map(|(idx, _)| {
           let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
@@ -1161,14 +1163,14 @@ impl GlyphClosure for ContextFormat1<'_> {
     let Ok(lookups) = lookup_list.lookups();
     let Ok(rule_sets) = self.rule_sets();
 
-    for (gid, rule_set) in coverage.iter().zip(rule_sets).filter_map(|(glyph, rules)| {
+    for (gid, rule_set) in coverage.iter().zip(rule_sets).flat_map(|(glyph, rules)| {
       let available = matches!(
         active.contains(GlyphId::from(glyph)),
         Ok(crate::Presence::Present)
       );
       rules
         .transpose()
-        .filter(|_| available)
+        .reject(|_| !available)
         .map(|set| (glyph, set))
     }) {
       match ctx.lookup_budget() {
@@ -1364,7 +1366,7 @@ impl GlyphClosure for ContextFormat2<'_> {
     let Ok(lookups) = lookup_list.lookups();
 
     let Ok(rule_sets) = self.rule_sets();
-    let reachable = rule_sets.enumerate().filter_map(|(ordinal, rule_set)| {
+    let reachable = rule_sets.enumerate().flat_map(|(ordinal, rule_set)| {
       let Ok(class) = console_core_number_conversion::wrapped::<_, u16>(ordinal);
 
       match coverage_glyph_classes.contains(class) {
@@ -1814,7 +1816,7 @@ impl Intersect for LigatureSubstFormat1<'_> {
     let Ok(lig_sets) = self.ligature_sets();
     let Ok(value_107) = lig_sets.iter_as_nullable();
 
-    for lig_set in coverage.iter().zip(value_107).filter_map(|(g, lig_set)| {
+    for lig_set in coverage.iter().zip(value_107).flat_map(|(g, lig_set)| {
       let Ok(value_54) = glyph_set.contains(GlyphId::from(g));
 
       (value_54 == console_core_integer_sets::Presence::Present).then_some(lig_set)
@@ -1945,6 +1947,7 @@ impl Intersect for ReverseChainSingleSubstFormat1<'_> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_iteration::reject::*;
   use console_core_computer_concepts::Equality;
   use std::collections::{HashMap, HashSet};
 
@@ -1966,7 +1969,7 @@ mod tests {
       let names = raw_order
         .lines()
         .map(str::trim)
-        .filter(|line| !(line.starts_with('#') || line.is_empty()));
+        .reject(|line| line.starts_with('#') || line.is_empty());
 
       for (index, name) in names.enumerate() {
         let id = u32::try_from(index)?;

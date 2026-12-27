@@ -1,3 +1,4 @@
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(feature = "diagram-class")]
 use merman_model::families::class::ClassDiagram;
 #[cfg(any(
@@ -461,7 +462,7 @@ impl RenderResourcePolicy {
     pub fn explicit_overrides(&self) -> impl Iterator<Item = (ResourceLimitId, usize)> + '_ {
         ResourceLimitId::ALL
             .into_iter()
-            .filter_map(|id| self.explicit_override(id).map(|value| (id, value)))
+            .flat_map(|id| self.explicit_override(id).map(|value| (id, value)))
     }
 
     pub fn apply_override(
@@ -654,7 +655,7 @@ impl RenderResourcePolicy {
             merman_model::resources::model_complexity_from_render_model(parsed.model());
         complexity.text_bytes = complexity
             .text_bytes
-            .saturating_add(parsed.retained_render_context_bytes());
+            .within_limits_add(parsed.retained_render_context_bytes());
         self.check_model_complexity(complexity)?;
         Ok(())
     }
@@ -902,7 +903,7 @@ impl SvgByteBudget<'_> {
         additional: usize,
     ) -> Result<usize, OperationWorkError> {
         let required = self.appended_len(current_len, additional)?;
-        let target = required.max(current_capacity.saturating_mul(2));
+        let target = required.max(current_capacity.within_limits_multiply(2));
         Ok(target.min(match self.maximum {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => usize::MAX,
@@ -1157,7 +1158,7 @@ impl OperationWorkMeter {
         let maximum = self
             .policy
             .value(ResourceLimitId::MaxPreparedTextRetainedBytes)?;
-        Some(maximum.saturating_sub(self.prepared_text_retained_bytes()))
+        Some(maximum.within_limits_subtract(self.prepared_text_retained_bytes()))
     }
 
     fn release_prepared_text_retained_bytes(&self, released_bytes: usize) {
@@ -1393,9 +1394,9 @@ impl OperationWorkMeter {
                         id: error.limit,
                         phase,
                         resource_phase: error.phase.as_str(),
-                        limit: saturating_u64(error.max),
-                        consumed: saturating_u64(consumed),
-                        requested: saturating_u64(requested),
+                        limit: count_or_largest_count(error.max),
+                        consumed: count_or_largest_count(consumed),
+                        requested: count_or_largest_count(requested),
                         provenance,
                     })
             }
@@ -1403,8 +1404,8 @@ impl OperationWorkMeter {
                 error.limit,
                 phase,
                 error.phase.as_str(),
-                saturating_u64(error.actual),
-                saturating_u64(error.max),
+                count_or_largest_count(error.actual),
+                count_or_largest_count(error.max),
                 provenance,
             ),
         };
@@ -1420,7 +1421,7 @@ impl OperationWorkMeter {
                 .explicit_overrides()
                 .map(|(id, value)| OperationResourceOverride {
                     id: id.as_str(),
-                    value: saturating_u64(value),
+                    value: count_or_largest_count(value),
                 }),
         )
     }
@@ -1456,8 +1457,8 @@ impl OperationWorkMeter {
             cause: ResourceLimitCause::Ceiling,
             phase: { let checked_value = ResourceLimitPhase::from_stable_id(error.resource_phase)?; checked_value },
             limit: error.id,
-            actual: saturating_usize(error.consumed.saturating_add(error.requested)),
-            max: saturating_usize(error.limit),
+            actual: size_or_largest_size(error.consumed.within_limits_add(error.requested)),
+            max: size_or_largest_size(error.limit),
             profile,
             explicit_overrides,
         })
@@ -1485,8 +1486,8 @@ impl OperationWorkMeter {
             cause: ResourceLimitCause::ArithmeticOverflow,
             phase: { let checked_value = ResourceLimitPhase::from_stable_id(resource_phase)?; checked_value },
             limit: id,
-            actual: saturating_usize(*actual),
-            max: saturating_usize(*maximum),
+            actual: size_or_largest_size(*actual),
+            max: size_or_largest_size(*maximum),
             profile,
             explicit_overrides,
         })
@@ -1498,7 +1499,7 @@ impl OperationWorkMeter {
         let used = self
             .projected_svg_bytes
             .load(std::sync::atomic::Ordering::Relaxed);
-        Some(maximum.saturating_sub(used))
+        Some(maximum.within_limits_subtract(used))
     }
 
     pub(crate) fn reserve_svg_bytes_up_to(
@@ -1521,7 +1522,7 @@ impl OperationWorkMeter {
             .load(std::sync::atomic::Ordering::Relaxed);
 
         loop {
-            let available = maximum.saturating_sub(used);
+            let available = maximum.within_limits_subtract(used);
             let additional_bytes = requested.min(available);
 
             let Some(next) = used.checked_add(additional_bytes) else {
@@ -1627,7 +1628,7 @@ fn project_render_provenance(
         .map(|override_| {
             Some(ResourceLimitOverride {
                 id: { let checked_value = ResourceLimitId::from_stable_id(override_.id)?; checked_value },
-                value: saturating_usize(override_.value),
+                value: size_or_largest_size(override_.value),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -1636,12 +1637,12 @@ fn project_render_provenance(
 }
 
 #[must_use]
-fn saturating_usize(value: u64) -> usize {
+fn size_or_largest_size(value: u64) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
 
 #[must_use]
-fn saturating_u64(value: usize) -> u64 {
+fn count_or_largest_count(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
@@ -1682,7 +1683,7 @@ fn svg_byte_limit_error(policy: RenderResourcePolicy, maximum: usize) -> Resourc
         cause: ResourceLimitCause::Ceiling,
         phase: ResourceLimitPhase::SvgOutput,
         limit: ResourceLimitId::MaxSvgBytes.as_str(),
-        actual: maximum.saturating_add(1),
+        actual: maximum.within_limits_add(1),
         max: maximum,
         profile: policy.profile(),
         explicit_overrides: policy
@@ -1786,6 +1787,7 @@ pub struct ResourceLimitOverride {
 
 #[cfg(all(test, feature = "all-diagrams"))]
 mod tests {
+    use console_core_iteration::reject::*;
     use super::*;
     use merman_core::{MermaidEngine, ParseOptions};
     use merman_model::families::flowchart::{
@@ -1828,7 +1830,7 @@ mod tests {
         assert_eq!(
             RESOURCE_PROFILE_DESCRIPTORS
                 .iter()
-                .filter(|descriptor| descriptor.recommended_binding_default)
+                .reject(|descriptor| !descriptor.recommended_binding_default)
                 .map(|descriptor| descriptor.profile)
                 .collect::<Vec<_>>(),
             vec![GENERAL_BINDING_DEFAULT_RESOURCE_PROFILE]
@@ -1889,7 +1891,7 @@ mod tests {
         for descriptor in RESOURCE_LIMIT_DESCRIPTORS
             .iter()
             .copied()
-            .filter(|descriptor| descriptor.overridable)
+            .reject(|descriptor| !descriptor.overridable)
         {
             let host = RenderResourcePolicy::interactive();
             let ceiling = host

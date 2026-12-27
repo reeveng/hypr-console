@@ -1,3 +1,4 @@
+use console_core_iteration::reject::*;
 use super::*;
 use crate::model::RailroadElementLayout;
 use merman_model::families::railroad::RailroadDiagramModel;
@@ -14,12 +15,12 @@ pub(crate) fn render_railroad_diagram_svg_model(
         .acc_title
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty());
+        .reject(|value| value.is_empty());
     let acc_descr = model
         .acc_descr
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty());
+        .reject(|value| value.is_empty());
     let aria_labelledby = acc_title.map(|_| format!("chart-title-{diagram_id}"));
     let aria_describedby = acc_descr.map(|_| format!("chart-desc-{diagram_id}"));
     let root_bounds = root_svg::DiagramBounds::from_view_box(0.0, 0.0, layout.width, layout.height);

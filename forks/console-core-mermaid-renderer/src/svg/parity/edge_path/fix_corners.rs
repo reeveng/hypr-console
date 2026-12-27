@@ -4,6 +4,7 @@
 //! before feeding the polyline into D3's line generator. This helps avoid sharp right-angle
 //! corners when using curved interpolators.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 pub(in crate::svg::parity) fn maybe_fix_corners(points: &mut Vec<crate::model::LayoutPoint>) {
     if points.is_empty() {
         return;
@@ -12,7 +13,7 @@ pub(in crate::svg::parity) fn maybe_fix_corners(points: &mut Vec<crate::model::L
     const CORNER_DIST: f64 = 5.0;
     let mut corner_positions: Vec<usize> = Vec::new();
 
-    for i in 1..points.len().saturating_sub(1) {
+    for i in 1..points.len().within_limits_subtract(1) {
         let prev = &points[i.wrapping_sub(1)];
         let curr = &points[i];
         let next = &points[i.wrapping_add(1)];

@@ -1,5 +1,7 @@
 //! Canonical Agentflow graph, authored style facts, and pure containment views.
 
+use console_core_iteration::reject::*;
+
 #[cfg(feature = "compat-json")]
 pub mod compat;
 
@@ -311,7 +313,7 @@ impl<'a> AgentflowContainment<'a> {
         let mut pending: Vec<&str> = graphs
             .iter()
             .rev()
-            .filter(|graph| !self.parents.contains_key(graph.id.as_str()))
+            .reject(|graph| self.parents.contains_key(graph.id.as_str()))
             .map(|graph| graph.id.as_str())
             .collect();
 

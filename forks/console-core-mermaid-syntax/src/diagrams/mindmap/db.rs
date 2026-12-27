@@ -1,3 +1,4 @@
+use console_core_arithmetic::WithinLimitsAdd;
 use crate::sanitize::sanitize_text;
 use crate::{Error, MermaidConfig, OperationControl, OperationControlResult, Result};
 
@@ -95,7 +96,7 @@ impl MindmapDb {
             }
 
             self.ancestry.pop();
-            popped = popped.saturating_add(1);
+            popped = popped.within_limits_add(1);
         }
 
         match self.ancestry.last().copied() {

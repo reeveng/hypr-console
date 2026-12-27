@@ -3,23 +3,44 @@
 | Dependency | Implementation to replace |
 | --- | --- |
 | `xdg-open`, `xdg-mime`, `xdg-settings` | `console-default-applications`. Installed Syncthing and indexed bookmarks enter through `console-open`. Opening the browser and launching a specific desktop entry are separate operations. |
-| `gio` | `console-operating-system-linux::gio` implements the launch and recoverable trash services defined by `console-applications::service`. |
+| `gio` | `console_operating_system::gio` implements the launch and recoverable trash services defined by `console-applications::service`. |
 | Hyprland IPC and launch | `console-compositor`. The installed Wayland session and NixOS bootstrap call `console-compositor start`. The idle unit and Hypridle call its display power commands. |
-| Wayland client protocols | `console-wayland`. The optional Hyprland thumbnail and color transform bindings live in `console-compositor`. |
-| Night Light | `console-night-light` builds `console-warm` and sends per-output color transforms to Hyprland. |
+| Wayland client and server protocols | `console-wayland` owns the bindings, including optional Hyprland thumbnail, lock notification and color transform protocols. Hosted callers enable the corresponding feature on `console-operating-system`. |
+| Night Light | `console-night-light-service` builds `console-warm` and sends per-output color transforms to Hyprland. |
 | Steam Game Mode switching | `console-session-cachyos` implements `console-session::SwitchBackend`. It builds the installed session buttons and the Steam compatibility switcher. The handheld profile in `machines.conf` supplies the Gamescope configuration and systemd units. |
 | Next login session | The login window enables the `plasma` feature of `console-session` and reads the autologin entry through `LoginBackend`. |
 | `pacman` | `console-package-manager-pacman` through `console-package-manager::system`. The package list and handheld policy live in the deployment manifests. |
 | `nix` | `console-package-manager-nix` through `console-package-manager::user`. The Console Store supplies the path to its per-user profile. |
 | `mise` | `console-package-manager-mise` through `console-package-manager::tools`. `just dev-tools` uses the checkout's `mise.toml` and `mise.lock`. |
 | Selecting the next boot entry | `console-boot-entries` owns `bootctl set-oneshot`. The boot-complete and recovery units use `bootctl set-timeout-oneshot` separately to manage boot-menu visibility. |
-| `notify-send` | `console-operating-system-linux::notification`. The notifications integration check exercises the external client separately. |
+| `notify-send` | `console_operating_system::notification`. The notifications integration check exercises the external client separately. |
 | D-Bus | `console-bus` owns the native transport and the remaining `busctl` commands. The notifications integration check uses `gdbus` as an external peer. |
 | InputPlumber | `console-input-gamepad::front` owns profile queries and changes, device queries, and button chord commands. The Legion Go device override and game profile are installed by `machines.conf`. |
 
 The ownership tests in `crates/console-architecture/tests/dependencies` read the current source and configuration. They check named Rust program variants, common literal executable arguments, and direct Cargo Wayland dependencies. They also check commands in systemd units and drop-ins, desktop entries, Hypridle and Lua hooks, and Nix bootstrap configuration. Run `just map-check` to check the saved map and its rules in a NixOS guest.
 
 ## Crate dependency policy
+
+### Platform boundaries
+
+Hosted callers reach `console-operating-system-linux` through `console-operating-system`.
+Only the facade selects that provider, under `cfg(target_os = "linux")`. Hosted
+callers use its `battery`, `file_changes`, `calendar`, `wall_clock`,
+`processor_budget` and `program_lifetime` modules. The facade and its
+providers own target selection. Logging and response timing use the clock
+selector below the facade to avoid depending on their own runtime.
+
+Clients send requests without linking resident executables. Notifications,
+the keyboard, wallpaper rendering and night light each have separate
+`-client` and `-service` packages. The notification command-line tools live
+in `console-notification-commands`. Music playback control belongs to
+`console-music-client`, and pairing requests belong to `console-bluetooth-client`.
+
+Only the platform adapters listed in `RUSTIX_ADAPTERS` may depend on Rustix.
+Only `console-wayland` may depend on `wayland-*`. Portable contracts use
+domain types and keep both libraries out of signatures and re-exports.
+The manifest checks cover renamed, optional, development and build dependencies.
+The compiler facts check resolved definitions, including imports through facades.
 
 ### One home per responsibility
 
@@ -61,7 +82,7 @@ with contract tests.
 
 ### Dependency tiers
 
-The dependency policy classifies workspace packages as portable libraries, shared libraries and services, privileged adapters, applications, or development tools. Portable packages can use shared abstractions, with a separate compiler audit for transitive host access. Production dependencies cannot reach development tools. The ownership checks also require explicit consumers for the external process launcher, boot selection, and the Linux facade’s opt-in raw input feature.
+The dependency policy classifies workspace packages as portable libraries, shared libraries and services, privileged adapters, applications, or development tools. Portable packages can use shared abstractions, with a separate compiler audit for transitive host access. Production dependencies cannot reach development tools. The ownership checks also require explicit consumers for the external process launcher, boot selection, and the operating-system facade’s opt-in raw input feature.
 
 The raw input adapter opens the input directory once and resolves nodes relative to that descriptor. Linux rejects symlinks, mount crossings, and paths that escape the directory. The raw input test exercises the same descriptor-relative open and checks the kernel errors for a symlink and a parent-directory traversal.
 

@@ -92,23 +92,29 @@ fn observe(told: &mut Notified, compositor: &mut impl Connection) -> Result<Cove
   let reply = console_compositor::ask_together(ActiveWorkspace, Layers).run(compositor);
   let (front, layers) = match reply {
     Ok(workspace_and_layers) => workspace_and_layers,
-    Err(why) => {
-      match *told {
-        Notified::NotYet => {
-          *told = Notified::Already;
-
-          console_core_logging::warn!("{why} -- the picture stays still until it does");
-        }
-        Notified::Already => {}
-      }
-
-      return Ok(Covered::Yes);
-    }
+    Err(why) => return stayed(told, &why),
   };
   *told = Notified::NotYet;
   let Ok(window) = holds_a_window(front.as_ref());
   let Ok(over) = something_over_it(&layers);
 
+  covered(window, over)
+}
+
+fn stayed(told: &mut Notified, why: &impl std::fmt::Display) -> Result<Covered, Never> {
+  match *told {
+    Notified::NotYet => {
+      *told = Notified::Already;
+
+      console_core_logging::warn!("{why} -- the picture stays still until it does");
+    }
+    Notified::Already => {}
+  }
+
+  Ok(Covered::Yes)
+}
+
+fn covered(window: Covered, over: Covered) -> Result<Covered, Never> {
   Ok(match (window, over) {
     (Covered::No, Covered::No) => Covered::No,
     (Covered::Yes, _) | (_, Covered::Yes) => Covered::Yes,

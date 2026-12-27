@@ -18,7 +18,7 @@ use console_compositor::{ActiveWorkspace, Clients, Layers, Monitors, Query, Ques
 use console_core_external_programs::{Effect, LocalPrograms, Programs};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_program_lifetime::Still;
 use console_screen::Screen;
 use console_waiting::clock::{Clock, LiveClock};
@@ -45,7 +45,7 @@ const WINDOWED: &str = "WAYLAND-1";
 pub use console_waiting::Outcome;
 
 fn still_there(pid: i32) -> Result<Process, Never> {
-  match rustix::process::Pid::from_raw(pid) {
+  match std::num::NonZeroI32::new(pid) {
     Some(process) => process_presence(process),
     None => Ok(Process::Gone),
   }
@@ -195,61 +195,72 @@ impl Inside {
   }
 
   pub fn make_the_screen(&self, screen: &Screen) -> Result<Outcome, Never> {
+    let Ok(()) = self.create_headless();
+    let Ok(arrived) = self.wait_for_monitors(HEADLESS, Ready::Yes);
+    let Ok(()) = self.note_arrival(arrived);
+    let Ok(sized) = self.apply_mode(screen);
+    let Ok(alone) = self.hide_windowed();
+
+    screen_outcome(arrived, sized, alone)
+  }
+
+  fn create_headless(&self) -> Result<(), Never> {
     let Ok(control) = self.control();
     let Ok(created) = console_core_external_programs::LocalPrograms::run(
       console_compositor::session::create_headless(control),
     );
 
     match created {
-      console_compositor::DispatchResult::Success => {}
+      console_compositor::DispatchResult::Success => Ok(()),
       console_compositor::DispatchResult::Failure(reason) => {
         console_core_logging::warn!("console-desktop: could not create {HEADLESS}: {reason}");
+
+        Ok(())
       }
     }
+  }
 
-    let Ok(arrived) = self.wait_for_monitors(HEADLESS, Ready::Yes);
-
+  fn note_arrival(&self, arrived: Outcome) -> Result<(), Never> {
     match arrived {
-      Outcome::Happened => {}
+      Outcome::Happened => Ok(()),
       Outcome::RanOut => {
-        console_core_logging::warn!("console-desktop: {HEADLESS} never appeared")
+        console_core_logging::warn!("console-desktop: {HEADLESS} never appeared");
+
+        Ok(())
       }
     }
+  }
 
+  fn apply_mode(&self, screen: &Screen) -> Result<Outcome, Never> {
     let Ok(made) = nested::made_headless(screen);
     let Ok(_said) = self.request(Request::Script, &made);
     let Ok(sized) = self.wait_for_mode(screen);
 
     match sized {
-      Outcome::Happened => {}
+      Outcome::Happened => Ok(sized),
       Outcome::RanOut => {
         console_core_logging::warn!(
           "console-desktop: {HEADLESS} never took the mode it was given"
         );
+
+        Ok(sized)
       }
     }
+  }
 
+  fn hide_windowed(&self) -> Result<Outcome, Never> {
     let Ok(disable) = console_compositor::lua::disable_monitor(WINDOWED);
     let Ok(_disabled) = self.request(Request::Script, &disable);
     let Ok(alone) = self.wait_for_monitors(WINDOWED, Ready::NotYet);
 
     match alone {
-      Outcome::Happened => {}
+      Outcome::Happened => Ok(alone),
       Outcome::RanOut => {
-        console_core_logging::warn!("console-desktop: {WINDOWED} would not go away")
+        console_core_logging::warn!("console-desktop: {WINDOWED} would not go away");
+
+        Ok(alone)
       }
     }
-
-    Ok(match (arrived, sized, alone) {
-      (Outcome::Happened, Outcome::Happened, Outcome::Happened) => Outcome::Happened,
-      (
-        Outcome::RanOut,
-        Outcome::Happened | Outcome::RanOut,
-        Outcome::Happened | Outcome::RanOut,
-      )
-      | (Outcome::Happened, Outcome::RanOut, Outcome::Happened | Outcome::RanOut)
-      | (Outcome::Happened, Outcome::Happened, Outcome::RanOut) => Outcome::RanOut,
-    })
   }
 
   fn wait_for_mode(&self, screen: &Screen) -> Result<Outcome, Never> {
@@ -326,7 +337,7 @@ impl Inside {
 
     match screens {
       Some(surfaces) => {
-        on.extend(surfaces.into_iter().filter_map(|surface| surface.address));
+        on.extend(surfaces.into_iter().flat_map(|surface| surface.address));
       }
       None => {}
     }
@@ -369,39 +380,41 @@ impl Inside {
       Ok(None) => return Ok(()),
     };
 
+    self.bring_forward(&mut programs, &clients)
+  }
+
+  fn bring_forward(
+    &self,
+    programs: &mut LocalPrograms,
+    clients: &[console_compositor::Window],
+  ) -> Result<(), Never> {
     let where_ = match clients.first() {
       Some(client) => client.workspace_named.clone(),
       None => return Ok(()),
     };
+    let Ok(()) = self.focus_workspace(programs, &where_);
+    let Ok(_still) = LiveClock::run(self.wait_for_a_still_screen(programs));
 
-    let workspace = where_.as_str();
+    Ok(())
+  }
 
+  fn focus_workspace(&self, programs: &mut LocalPrograms, workspace: &str) -> Result<(), Never> {
     let Ok(lua) = console_compositor::onto(workspace, console_compositor::Carrying::None);
     let Ok(_focused) = self.request(Request::Dispatch, &lua);
     let Ok(patience) = Schedule::asking_every(A_GOODBYE, Duration::from_millis(50));
     let Ok(there) =
-      console_waiting::clock::LiveClock::run(until_handed(patience, &mut programs, |commands| {
-        let Ok(now) = self.query(ActiveWorkspace, commands);
-
-        Ok(match now.flatten() {
-          Some(active) => match active.named.as_str().cmp(workspace) {
-            std::cmp::Ordering::Equal => Ready::Yes,
-            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ready::NotYet,
-          },
-          None => Ready::NotYet,
-        })
+      console_waiting::clock::LiveClock::run(until_handed(patience, programs, |commands| {
+        workspace_ready(self, commands, workspace)
       }));
 
     match there {
-      Outcome::Happened => {}
+      Outcome::Happened => Ok(()),
       Outcome::RanOut => {
-        console_core_logging::warn!("console-desktop: {workspace} never came to the front")
+        console_core_logging::warn!("console-desktop: {workspace} never came to the front");
+
+        Ok(())
       }
     }
-
-    let Ok(_still) = LiveClock::run(self.wait_for_a_still_screen(&mut programs));
-
-    Ok(())
   }
 
   pub fn focus_a_window(&self) -> Result<(), Never> {
@@ -440,29 +453,8 @@ impl Inside {
 
     let Ok(patience) = Schedule::asking_every(A_PAINT, Duration::from_millis(250));
     let mut painting = (programs, String::new());
-    let Ok(painted) = until_handed(patience, &mut painting, |(commands, last)| {
-      let Ok(paper) = InternalProgram::Paper.name();
-      let Ok(mut asking) = self.command(paper);
-      let told = commands.capture(asking.args(["img"]).arg(picture));
-
-      Ok(match told {
-        Ok(done) => match done.status.code() {
-          Some(0) => Ready::Yes,
-          Some(_) | None => {
-            *last = match std::str::from_utf8(&done.stderr) {
-              Ok(text) => text.trim().to_string(),
-              Err(fault) => format!("console-paper's error output is not UTF-8: {fault}"),
-            };
-
-            Ready::NotYet
-          }
-        },
-        Err(_paper_unavailable) => {
-          *last = "console-paper is not on this machine".to_string();
-
-          Ready::Yes
-        }
-      })
+    let Ok(painted) = until_handed(patience, &mut painting, |state| {
+      paint_step(self, picture, state)
     })
     .run(clock);
     let (programs_2, last) = painting;
@@ -470,21 +462,25 @@ impl Inside {
     match painted {
       Outcome::Happened => {
         let Ok(_still) = self.wait_for_a_still_screen(programs_2).run(clock);
-      }
-      Outcome::RanOut => console_core_logging::warn!("the wallpaper was never painted: {last}"),
-    }
 
-    Ok(())
+        Ok(())
+      }
+      Outcome::RanOut => {
+        console_core_logging::warn!("the wallpaper was never painted: {last}");
+
+        Ok(())
+      }
+    }
   }
 
   pub fn stop_the_bar(&self) -> Result<(), Never> {
     let Ok(bars) = self.talking_to(console_onscreen::BAR);
 
     for bar in &bars {
-      let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
-        console_operating_system_process_supervision_local::signal(
+      let Ok(()) = console_operating_system::program_lifetime::LocalSignals::run(
+        console_operating_system::program_lifetime::signal(
           *bar,
-          rustix::process::Signal::TERM,
+          console_program_lifetime::Insistence::Ask,
         ),
       );
     }
@@ -512,9 +508,10 @@ impl Inside {
       Some(socket) => socket,
       None => return Ok(Vec::new()),
     };
-
-    let wanted = format!("WAYLAND_DISPLAY={}", socket.1);
-
+    let wanted = DisplayProcess {
+      program,
+      variable: format!("WAYLAND_DISPLAY={}", socket.1),
+    };
     let all = match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_directory("/proc"),
     ) {
@@ -525,40 +522,10 @@ impl Inside {
     Ok(
       all
         .flatten()
-        .filter_map(|found| {
-          let at = found.path();
+        .flat_map(|found| {
+          let Ok(pid) = wanted.at(&found.path());
 
-          let called = at.file_name()?;
-          let said = called.to_str()?;
-
-          let pid = match said.parse::<i32>() {
-            Ok(pid) => pid,
-            Err(_not_a_pid) => return None,
-          };
-
-          let named = match console_core_atomic_writes::LocalFiles::run(
-            console_core_atomic_writes::filesystem::read_text(at.join("comm")),
-          ) {
-            Ok(named) => named,
-            Err(_unreadable) => return None,
-          };
-
-          match Equality::from(named.trim() == program) {
-            Equality::Equal => {}
-            Equality::Unequal => return None,
-          }
-
-          let held = match console_core_atomic_writes::LocalFiles::run(
-            console_core_atomic_writes::filesystem::read(at.join("environ")),
-          ) {
-            Ok(held) => held,
-            Err(_unreadable) => return None,
-          };
-
-          held
-            .split(|byte| *byte == 0)
-            .any(|said_2| said_2 == wanted.as_bytes())
-            .then_some(pid)
+          pid
         })
         .collect(),
     )
@@ -570,70 +537,65 @@ impl Inside {
     palette: &Path,
     programs: &mut impl Programs,
   ) -> impl Effect<Option<BoundToParent>, Never, TimeSource> {
-    move |clock: &mut TimeSource| self.start_wallpaper_with(palette, programs, clock)
+    move |clock: &mut TimeSource| {
+      let Ok(settings) =
+        console_operating_system_palette::LocalPalette::run(console_palette::current_settings());
+
+      self.start_wallpaper_with(palette, &settings, programs, clock)
+    }
   }
 
   fn start_wallpaper_with(
     &self,
     palette: &Path,
+    settings: &console_core_color::palette::ThemeSettings,
     programs: &mut impl Programs,
     clock: &mut impl Clock,
   ) -> Result<Option<BoundToParent>, Never> {
-    let palette_text = match LocalFiles::run(console_core_atomic_writes::read_text(palette)) {
-      Ok(text) => text,
-      Err(fault) => {
-        console_core_logging::warn!("console-desktop: {}: {fault}", palette.display());
-        return Ok(None);
-      }
-    };
+    let Ok(ground) = wallpaper_ground(palette, settings);
 
-    let night = palette_text
-      .lines()
-      .find_map(|line| line.strip_prefix("night="));
-    let ground = match night {
-      Some(ground) => ground,
-      None => {
-        console_core_logging::warn!("console-desktop: {} has no night color", palette.display());
-        return Ok(None);
-      }
-    };
+    match ground {
+      Some(ground_2) => self.serve_ground(&ground_2, programs, clock),
+      None => Ok(None),
+    }
+  }
 
+  fn serve_ground(
+    &self,
+    ground: &str,
+    programs: &mut impl Programs,
+    clock: &mut impl Clock,
+  ) -> Result<Option<BoundToParent>, Never> {
     let Ok(program) = InternalProgram::Paper.name();
     let Ok(mut asking) = self.command(program);
     asking.args(["serve", ground]);
 
-    let daemon = match console_operating_system_linux::Effect::run(alongside(), &mut asking) {
+    let daemon = match console_operating_system::Effect::run(alongside(), &mut asking) {
       Ok(daemon) => daemon,
-      Err(fault) => {
-        console_core_logging::warn!("console-desktop: starting the wallpaper: {fault}");
+      Err(cause) => {
+        console_core_logging::warn!("console-desktop: starting the wallpaper: {cause}");
 
         return Ok(None);
       }
     };
 
+    self.wait_for_ground(daemon, programs, clock)
+  }
+
+  fn wait_for_ground(
+    &self,
+    daemon: BoundToParent,
+    programs: &mut impl Programs,
+    clock: &mut impl Clock,
+  ) -> Result<Option<BoundToParent>, Never> {
     let Ok(client) = InternalProgram::Paper.name();
     let Ok(mut clearing) = self.command(client);
     clearing.arg("query");
 
     let mut starting = (daemon, clearing, programs);
     let Ok(patience) = Schedule::asking_every(A_PAINT, Duration::from_millis(100));
-    let Ok(painted) = until_handed(
-      patience,
-      &mut starting,
-      |(daemon_2, clearing_2, processes)| {
-        let Ok(still) = console_program_lifetime::LocalChildren::run(daemon_2.still());
-
-        Ok(match still {
-          Still::Ended => Ready::Yes,
-          Still::Running => Ready::from(
-            processes
-              .capture(clearing_2)
-              .is_ok_and(|done| done.status.success() && !done.stdout.is_empty()),
-          ),
-        })
-      },
-    )
-    .run(clock);
+    let Ok(painted) =
+      until_handed(patience, &mut starting, |state| ground_painted(state)).run(clock);
 
     match painted {
       Outcome::Happened => {}
@@ -676,20 +638,194 @@ impl Inside {
     let _told = programs.capture(asking.arg("quit"));
 
     let Ok(patience) = Schedule::asking_every(A_GOODBYE, Duration::from_millis(50));
-    let Ok(_went) = until_handed(patience, &mut daemon, |daemon_2| {
-      let Ok(still_2) = console_program_lifetime::LocalChildren::run(daemon_2.still());
-
-      Ok(match still_2 {
-        Still::Running => Ready::NotYet,
-        Still::Ended => Ready::Yes,
-      })
-    })
-    .run(clock);
+    let Ok(_went) = until_handed(patience, &mut daemon, wallpaper_ready).run(clock);
 
     drop(daemon);
 
     Ok(())
   }
+}
+
+fn screen_outcome(arrived: Outcome, sized: Outcome, alone: Outcome) -> Result<Outcome, Never> {
+  Ok(match (arrived, sized, alone) {
+    (Outcome::Happened, Outcome::Happened, Outcome::Happened) => Outcome::Happened,
+    (
+      Outcome::RanOut,
+      Outcome::Happened | Outcome::RanOut,
+      Outcome::Happened | Outcome::RanOut,
+    )
+    | (Outcome::Happened, Outcome::RanOut, Outcome::Happened | Outcome::RanOut)
+    | (Outcome::Happened, Outcome::Happened, Outcome::RanOut) => Outcome::RanOut,
+  })
+}
+
+fn workspace_ready(
+  inside: &Inside,
+  commands: &mut impl Programs,
+  workspace: &str,
+) -> Result<Ready, Never> {
+  let Ok(now) = inside.query(ActiveWorkspace, commands);
+
+  Ok(match now.flatten() {
+    Some(active) => match active.named.as_str().cmp(workspace) {
+      std::cmp::Ordering::Equal => Ready::Yes,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ready::NotYet,
+    },
+    None => Ready::NotYet,
+  })
+}
+
+fn paint_step(
+  inside: &Inside,
+  picture: &Path,
+  painting: &mut (&mut impl Programs, String),
+) -> Result<Ready, Never> {
+  let Ok(paper) = InternalProgram::Paper.name();
+  let Ok(mut asking) = inside.command(paper);
+  let told = painting.0.capture(asking.args(["img"]).arg(picture));
+
+  paper_ready(told, &mut painting.1)
+}
+
+fn paper_ready(
+  told: Result<std::process::Output, std::io::Error>,
+  last: &mut String,
+) -> Result<Ready, Never> {
+  match told {
+    Ok(done) => paper_status(&done, last),
+    Err(_paper_unavailable) => {
+      *last = "console-paper is not on this machine".to_string();
+
+      Ok(Ready::Yes)
+    }
+  }
+}
+
+fn paper_status(done: &std::process::Output, last: &mut String) -> Result<Ready, Never> {
+  match done.status.code() {
+    Some(0) => Ok(Ready::Yes),
+    Some(_) | None => {
+      let Ok(said) = paper_error(&done.stderr);
+      *last = said;
+
+      Ok(Ready::NotYet)
+    }
+  }
+}
+
+fn paper_error(stderr: &[u8]) -> Result<String, Never> {
+  Ok(match std::str::from_utf8(stderr) {
+    Ok(text) => text.trim().to_string(),
+    Err(cause) => format!("console-paper's error output is not UTF-8: {cause}"),
+  })
+}
+
+struct DisplayProcess<'a> {
+  program: &'a str,
+  variable: String,
+}
+
+impl DisplayProcess<'_> {
+  fn at(&self, at: &Path) -> Result<Option<i32>, Never> {
+    let name = at.file_name().and_then(|called| called.to_str());
+    let pid = match name.map(str::parse::<i32>) {
+      Some(Ok(pid)) => pid,
+      Some(Err(_not_a_pid)) => return Ok(None),
+      None => return Ok(None),
+    };
+    let named = match LocalFiles::run(console_core_atomic_writes::filesystem::read_text(
+      at.join("comm"),
+    )) {
+      Ok(named) => named,
+      Err(_unreadable) => return Ok(None),
+    };
+
+    match Equality::from(named.trim() == self.program) {
+      Equality::Equal => self.on_display(at, pid),
+      Equality::Unequal => Ok(None),
+    }
+  }
+
+  fn on_display(&self, at: &Path, pid: i32) -> Result<Option<i32>, Never> {
+    let held = match LocalFiles::run(console_core_atomic_writes::filesystem::read(
+      at.join("environ"),
+    )) {
+      Ok(held) => held,
+      Err(_unreadable) => return Ok(None),
+    };
+
+    Ok(
+      held
+        .split(|byte| *byte == 0)
+        .any(|said| said == self.variable.as_bytes())
+        .then_some(pid),
+    )
+  }
+}
+
+fn wallpaper_ground(
+  palette: &Path,
+  settings: &console_core_color::palette::ThemeSettings,
+) -> Result<Option<String>, Never> {
+  let text = match LocalFiles::run(console_core_atomic_writes::read_text(palette)) {
+    Ok(text) => text,
+    Err(cause) => {
+      console_core_logging::warn!("console-desktop: {}: {cause}", palette.display());
+
+      return Ok(None);
+    }
+  };
+
+  match console_core_color::palette::with_theme(&text, settings) {
+    Ok(colors) => night_color(palette, &colors),
+    Err(cause) => {
+      console_core_logging::warn!("console-desktop: wearing the palette: {cause}");
+
+      Ok(None)
+    }
+  }
+}
+
+fn night_color(
+  palette: &Path,
+  colors: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<String>, Never> {
+  match colors.get("night") {
+    Some(ground) => Ok(Some(ground.clone())),
+    None => {
+      console_core_logging::warn!("console-desktop: {} has no night color", palette.display());
+
+      Ok(None)
+    }
+  }
+}
+
+fn ground_painted<P: Programs>(
+  starting: &mut (BoundToParent, Command, &mut P),
+) -> Result<Ready, Never> {
+  let Ok(still) = console_program_lifetime::LocalChildren::run(starting.0.still());
+
+  match still {
+    Still::Ended => Ok(Ready::Yes),
+    Still::Running => painted_answer(starting.2, &mut starting.1),
+  }
+}
+
+fn painted_answer(processes: &mut impl Programs, clearing: &mut Command) -> Result<Ready, Never> {
+  let answered = processes
+    .capture(clearing)
+    .is_ok_and(|done| done.status.success() && !done.stdout.is_empty());
+
+  Ok(Ready::from(answered))
+}
+
+fn wallpaper_ready(daemon: &mut BoundToParent) -> Result<Ready, Never> {
+  let Ok(still) = console_program_lifetime::LocalChildren::run(daemon.still());
+
+  Ok(match still {
+    Still::Running => Ready::NotYet,
+    Still::Ended => Ready::Yes,
+  })
 }
 
 #[cfg(test)]
@@ -709,11 +845,7 @@ mod tests {
     Ok(())
   }
 
-  #[test]
-  fn the_wallpaper_process_exits_before_its_compositor_can_be_stopped() -> Result<(), Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("wallpaper-exit"),
-    )?;
+  fn paper_script(here: &std::path::Path) -> Result<std::path::PathBuf, Failure> {
     executable(
       &here.join("console-paper"),
       r#"#!/bin/sh
@@ -737,8 +869,45 @@ esac
     let palette = here.join("palette.sh");
     LocalFiles::run(console_core_atomic_writes::whole(
       &palette,
-      b"night=ground-from-test\n",
+      b"night=191724\n",
     ))?;
+
+    Ok(palette)
+  }
+
+  fn stop_started(inside: &Inside, palette: &std::path::Path) -> Result<i32, Failure> {
+    let settings = console_core_color::palette::ThemeSettings::default();
+    let Ok(mut clock) = LiveClock::started();
+    let wallpaper =
+      inside.start_wallpaper_with(palette, &settings, &mut LocalPrograms, &mut clock)?;
+    let daemon = wallpaper.ok_or("the wallpaper was not started")?;
+    let pid = daemon.id()?;
+    let Ok(raw_pid) = console_core_number_conversion::fitted::<_, i32>(pid);
+    LiveClock::run(inside.stop_the_wallpaper(Some(daemon), &mut LocalPrograms))?;
+
+    Ok(raw_pid)
+  }
+
+  fn wallpaper_files(here: &std::path::Path) -> Result<(String, String, String), Failure> {
+    let display = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(here.join("display")),
+    )?;
+    let ground = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(here.join("ground")),
+    )?;
+    let exited = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(here.join("exited")),
+    )?;
+
+    Ok((display, ground, exited))
+  }
+
+  #[test]
+  fn the_wallpaper_process_exits_before_its_compositor_can_be_stopped() -> Result<(), Failure> {
+    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("wallpaper-exit"),
+    )?;
+    let palette = paper_script(&here)?;
     let Ok(inside) = Inside::new(
       vec![
         (
@@ -752,24 +921,11 @@ esac
         signature: "wallpaper-test",
       },
     );
-
-    let wallpaper = LiveClock::run(inside.start_the_wallpaper(&palette, &mut LocalPrograms))?;
-    let daemon = wallpaper.ok_or("the wallpaper was not started")?;
-    let pid = daemon.id()?;
-    let Ok(raw_pid) = console_core_number_conversion::fitted::<_, i32>(pid);
-    LiveClock::run(inside.stop_the_wallpaper(Some(daemon), &mut LocalPrograms))?;
-    let display = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(here.join("display")),
-    )?;
-    let ground = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(here.join("ground")),
-    )?;
-    let exited = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(here.join("exited")),
-    )?;
+    let raw_pid = stop_started(&inside, &palette)?;
+    let (display, ground, exited) = wallpaper_files(&here)?;
 
     assert_eq!(display, "wayland-wallpaper-test");
-    assert_eq!(ground, "ground-from-test");
+    assert_eq!(ground, "191724");
     assert_eq!(exited, "done");
     assert_eq!(still_there(raw_pid), Ok(Process::Gone));
 

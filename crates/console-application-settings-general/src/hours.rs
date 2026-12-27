@@ -18,6 +18,7 @@
 //! only offers it, so `console_default_applications::clock` is where it lives
 //! and both of them read the one answer.
 
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -34,7 +35,7 @@ pub fn zones(said: &str) -> Result<Vec<String>, Never> {
     said
       .lines()
       .map(str::trim)
-      .filter(|line| !line.is_empty())
+      .reject(|line| line.is_empty())
       .map(str::to_string)
       .collect(),
   )

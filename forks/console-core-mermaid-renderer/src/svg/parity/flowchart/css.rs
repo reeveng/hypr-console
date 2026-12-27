@@ -1,5 +1,6 @@
 //! Flowchart CSS generation.
 
+use console_core_iteration::reject::*;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -299,7 +300,7 @@ where
         "}}#{id} .cluster-label span p{{background-color:transparent;}}#{id} .label text,#{id} span{{fill:{node_text_color};color:{node_text_color};}}"
     );
 
-    if let Some(plan) = text_surface_paint.filter(|plan| plan.generic_text.requested()) {
+    if let Some(plan) = text_surface_paint.reject(|plan| !plan.generic_text.requested()) {
         let edge_text_color = plan.generic_text.color(
             crate::flowchart::FlowchartTextPaintChannel::Edge,
             theme.node_text_color.as_str(),

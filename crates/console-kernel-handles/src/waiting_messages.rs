@@ -1,6 +1,8 @@
 //! Keep the oldest message in the endpoint. Additional messages retain their
 //! ordered index, including for revocation of capabilities in transit.
 
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use alloc::collections::BTreeMap;
 
 use console_core_never::Never;
@@ -31,7 +33,7 @@ impl WaitingMessages {
       self
         .first
         .as_ref()
-        .map_or(additional, |_| additional.saturating_add(1)),
+        .map_or(additional, |_| additional.within_limits_add(1)),
     )
   }
 
@@ -77,7 +79,7 @@ impl WaitingMessages {
     identifier: MessageId,
   ) -> Result<Option<&mut QueuedMessage>, Never> {
     Ok(
-      match self.first.as_mut().filter(|(key, _)| *key == identifier) {
+      match self.first.as_mut().reject(|(key, _)| *key != identifier) {
         Some((_, message)) => Some(message),
         None => self.additional.get_mut(&identifier),
       },

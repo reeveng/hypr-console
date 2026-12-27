@@ -1,3 +1,5 @@
+use console_core_iteration::reject::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 use merman::render::{ResourceLimitCause, ResourceLimitExceeded};
 use merman::svg::{RenderResourcePolicy, RenderResourceProfile, ResourceLimitId};
 use merman::{
@@ -714,7 +716,7 @@ fn resolve_probe_source(
                     name: format!("linear_flowchart_{nodes}"),
                     source_path: None,
                     nodes: Some(*nodes),
-                    edges: Some(nodes.saturating_sub(1)),
+                    edges: Some(nodes.within_limits_subtract(1)),
                     source_sha256: sha256_hex(source.as_bytes()),
                     source_bytes: source.len(),
                 },
@@ -1223,7 +1225,7 @@ fn verify_exact_work_limit(
     let observed_layout_work_units = expected.layout_work_units;
     let rejected_limit = observed_layout_work_units
         .checked_sub(1)
-        .filter(|limit| *limit > 0)
+        .reject(|limit| !(*limit > 0))
         .ok_or("maximum fixture must consume at least two layout-work units")?;
 
     let accepted_policy = policy.with_limit(
@@ -1413,7 +1415,7 @@ fn scan_linear_flowchart_admission(
             RenderError::ResourceLimitExceeded(limit) => Ok(CardinalityScanProbe::Rejected(
                 CardinalityBoundaryRejected {
                     nodes,
-                    edges: nodes.saturating_sub(1),
+                    edges: nodes.within_limits_subtract(1),
                     source_sha256: sha256_hex(source.as_bytes()),
                     source_bytes: source.len(),
                     rejection: validate_layout_rejection(limit, renderer.policy)?,
@@ -1431,7 +1433,7 @@ fn probe_linear_flowchart(
     let source = linear_flowchart_source(nodes);
     let source_sha256 = sha256_hex(source.as_bytes());
     let source_bytes = source.len();
-    let edges = nodes.saturating_sub(1);
+    let edges = nodes.within_limits_subtract(1);
 
     match renderer.render_svg(&source) {
         Ok(Some(rendered)) => {
@@ -1619,9 +1621,9 @@ fn architecture_iteration_source(configured_iterations: usize) -> String {
 fn svg_element_count(document: &roxmltree::Document<'_>) -> usize {
     let Ok(descendants) = document.descendants();
     descendants
-        .filter(|node| {
+        .reject(|node| {
             let Ok(kind) = node.is_element();
-            kind == roxmltree::NodeMatch::Matches
+            kind != roxmltree::NodeMatch::Matches
         })
         .count()
 }

@@ -80,28 +80,28 @@ impl<'a> CffHeader<'a> {
 
     pub fn major_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn minor_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.major_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn hdr_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.minor_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn off_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.hdr_size_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -112,7 +112,7 @@ impl<'a> CffHeader<'a> {
         let Ok(value_2) = transforms::subtract(hdr_size, 4_u64);
 
         let end =
-            start.saturating_add(value_2.saturating_mul(u8::RAW_BYTE_LEN));
+            start.within_limits_add(value_2.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -122,7 +122,7 @@ impl<'a> CffHeader<'a> {
         let Ok(value_7) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_7.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_7.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -232,14 +232,14 @@ impl<'a> Index<'a> {
 
     pub fn count_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn off_size_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.count_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -250,7 +250,7 @@ impl<'a> Index<'a> {
         let start = previous.end;
         let Ok(value_5) = transforms::add_multiply(count, 1_u64, off_size);
 
-        let end = start.saturating_add(value_5.saturating_mul(u8::RAW_BYTE_LEN));
+        let end = start.within_limits_add(value_5.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
@@ -260,7 +260,7 @@ impl<'a> Index<'a> {
         let Ok(value_8) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_8.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_8.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -467,7 +467,7 @@ impl<'a> FdSelectFormat0<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -477,7 +477,7 @@ impl<'a> FdSelectFormat0<'a> {
         let Ok(value_42) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_42.saturating_sub(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_42.within_limits_subtract(start), item_width: u8::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -589,14 +589,14 @@ impl<'a> FdSelectFormat3<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_ranges_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -607,14 +607,14 @@ impl<'a> FdSelectFormat3<'a> {
         let Ok(value_13) = transforms::to_u64(n_ranges);
 
         let end =
-            start.saturating_add(value_13.saturating_mul(FdSelectRange3::RAW_BYTE_LEN));
+            start.within_limits_add(value_13.within_limits_multiply(FdSelectRange3::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn sentinel_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ranges_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u16::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -765,14 +765,14 @@ impl<'a> FdSelectFormat4<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
     pub fn n_ranges_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -783,14 +783,14 @@ impl<'a> FdSelectFormat4<'a> {
         let Ok(value_17) = transforms::to_u64(n_ranges);
 
         let end =
-            start.saturating_add(value_17.saturating_mul(FdSelectRange4::RAW_BYTE_LEN));
+            start.within_limits_add(value_17.within_limits_multiply(FdSelectRange4::RAW_BYTE_LEN));
         Ok(start..end)
     }
 
     pub fn sentinel_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.ranges_byte_range();
         let start = previous.end;
-        let end = start.saturating_add(u32::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
         Ok(start..end)
     }
 }
@@ -1036,7 +1036,7 @@ impl<'a> CharsetFormat0<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1046,7 +1046,7 @@ impl<'a> CharsetFormat0<'a> {
         let Ok(value_48) = self.data.len();
 
         let end =
-            start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_48.saturating_sub(start), item_width: u16::RAW_BYTE_LEN }); explicit_value });
+            start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_48.within_limits_subtract(start), item_width: u16::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -1144,7 +1144,7 @@ impl<'a> CharsetFormat1<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1153,7 +1153,7 @@ impl<'a> CharsetFormat1<'a> {
         let start = previous.end;
         let Ok(value_49) = self.data.len();
 
-        let end = start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_49.saturating_sub(start), item_width: CharsetRange1::RAW_BYTE_LEN }); explicit_value });
+        let end = start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_49.within_limits_subtract(start), item_width: CharsetRange1::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
@@ -1302,7 +1302,7 @@ impl<'a> CharsetFormat2<'a> {
 
     pub fn format_byte_range(&self) -> Result<Range<u64>, Never> {
         let start = 0u64;
-        let end = start.saturating_add(u8::RAW_BYTE_LEN);
+        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
         Ok(start..end)
     }
 
@@ -1311,7 +1311,7 @@ impl<'a> CharsetFormat2<'a> {
         let start = previous.end;
         let Ok(value_50) = self.data.len();
 
-        let end = start.saturating_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_50.saturating_sub(start), item_width: CharsetRange2::RAW_BYTE_LEN }); explicit_value });
+        let end = start.within_limits_add({ let Ok(explicit_value) = transforms::whole_records(transforms::RecordExtent { bytes: value_50.within_limits_subtract(start), item_width: CharsetRange2::RAW_BYTE_LEN }); explicit_value });
         Ok(start..end)
     }
 }
